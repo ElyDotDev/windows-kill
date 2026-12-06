@@ -1,0 +1,137 @@
+#include "dispatch.hpp"
+
+#include <array>
+#include <cstdio>
+
+#include "process_util.hpp"
+#include "strategies.hpp"
+
+#include "../common/helper_codes.hpp"
+
+namespace wk::core {
+
+namespace {
+
+constexpr std::array<Strategy, 4> kStrategies{{
+    {WK_METHOD_KERNEL32_LOOKUP, "kernel32-lookup", kernel32_lookup},
+    {WK_METHOD_HELPER_ATTACH,   "helper-attach",   helper_attach},
+    {WK_METHOD_WINDOW_CLOSE,    "window-close",    window_close},
+    {WK_METHOD_TERMINATE,       "terminate",       terminate},
+}};
+
+void trace(std::uint32_t flags, const char* name, const Outcome& outcome) {
+    if ((flags & WK_FLAG_DEBUG_TRACE) == 0) {
+        return;
+    }
+    std::fprintf(stderr, "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx\n",
+                 name, static_cast<int>(outcome.attempt),
+                 static_cast<unsigned long>(outcome.win32_error), static_cast<unsigned long>(outcome.notes));
+}
+
+} // namespace
+
+std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags) {
+    if ((methods & WK_METHOD_DEFAULT) == 0) {
+        return methods; /* narrowed by the caller: used as given */
+    }
+    std::uint32_t enabled = (methods & ~WK_METHOD_DEFAULT) | kDefaultMethods;
+    if ((flags & WK_FLAG_ALLOW_TERMINATE) != 0) {
+        enabled |= WK_METHOD_TERMINATE;
+    }
+    return enabled;
+}
+
+const Strategy* strategies(std::size_t& count) {
+    count = kStrategies.size();
+    return kStrategies.data();
+}
+
+int reason_rank(wk_reason reason) {
+    switch (reason) {
+        case WK_REASON_FLAG_REQUIRED:     return 6;
+        case WK_REASON_HELPER_MISSING:    return 5;
+        case WK_REASON_HELPER_MISMATCH:   return 5;
+        case WK_REASON_ROUTINE_MISMATCH:  return 5;
+        case WK_REASON_SHARED_CONSOLE:    return 4;
+        case WK_REASON_OTHERS_ON_CONSOLE: return 4;
+        case WK_REASON_NO_WINDOW:         return 3;
+        case WK_REASON_NOT_SUPPORTED:     return 1;
+        default:                          return 0;
+    }
+}
+
+wk_result dispatch_send(const Request& request, std::uint32_t methods) {
+    std::size_t count = 0;
+    const Strategy* table = strategies(count);
+    return dispatch_send_with(request, methods, table, count);
+}
+
+wk_result dispatch_send_with(const Request& caller_request, std::uint32_t methods, const Strategy* table,
+                             std::size_t count) {
+    /* A method that reuses another's mechanism checks this list, so a narrowed list holds. */
+    Request request = caller_request;
+    request.methods = methods;
+    wk_result result{};
+    result.status = WK_ERR_METHOD_UNAVAILABLE;
+    result.reason = WK_REASON_NOT_SUPPORTED;
+    wk_reason best = WK_REASON_NONE;
+    bool saw_no_console = false;
+
+    for (std::size_t i = 0; i < count; ++i) {
+        const Strategy& strategy = table[i];
+        if ((methods & static_cast<std::uint32_t>(strategy.method)) == 0) {
+            continue;
+        }
+
+        const Outcome outcome = strategy.run(request);
+        trace(request.flags, strategy.name, outcome);
+
+        if (outcome.attempt == Attempt::Unknown) {
+            /* The helper's outcome is unknown. It may already have sent the signal, so no other method runs. */
+            result.status = WK_ERR_SYSTEM;
+            result.method_used = static_cast<std::uint32_t>(strategy.method);
+            result.win32_error = outcome.win32_error != 0 ? outcome.win32_error : wk::common::kWinErrorTimeout;
+            result.reason = WK_REASON_NONE;
+            return result;
+        }
+        if (outcome.attempt == Attempt::Delivered || outcome.attempt == Attempt::Requested) {
+            result.status = outcome.attempt == Attempt::Requested ? WK_REQUESTED : WK_OK;
+            result.method_used = static_cast<std::uint32_t>(strategy.method);
+            /* The delivering method's own error (normally 0), not one left by an earlier failed method. */
+            result.win32_error = outcome.win32_error;
+            result.reason = WK_REASON_NONE;
+            result.notes = outcome.notes;
+            return result;
+        }
+        if (reason_rank(outcome.reason) > reason_rank(best)) {
+            best = outcome.reason;
+        }
+        if (outcome.win32_error != 0) {
+            result.win32_error = outcome.win32_error;
+        }
+        if (outcome.not_attached) {
+            saw_no_console = true;
+        }
+    }
+
+    /* Nothing succeeded. Say why, as far as the attempts can tell. */
+    if (request.process != nullptr ? target_exited(request.process) : !process_exists(request.pid)) {
+        result.status = WK_ERR_NO_SUCH_PROCESS;
+    } else if (result.win32_error == wk::common::kWinErrorAccessDenied) {
+        result.status = WK_ERR_PERMISSION;
+    } else if (saw_no_console) {
+        result.status = WK_ERR_NOT_ATTACHED;
+    }
+    if (result.status == WK_ERR_METHOD_UNAVAILABLE) {
+        result.reason = best == WK_REASON_NONE ? WK_REASON_NOT_SUPPORTED : best;
+        /* SIGKILL's only method is opt-in: without the flag it isn't enabled, so it never said why. */
+        if (request.sig == WK_SIGKILL && (request.flags & WK_FLAG_ALLOW_TERMINATE) == 0) {
+            result.reason = WK_REASON_FLAG_REQUIRED;
+        }
+    } else {
+        result.reason = WK_REASON_NONE;
+    }
+    return result;
+}
+
+} // namespace wk::core

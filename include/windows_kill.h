@@ -1,0 +1,340 @@
+/*
+ * windows_kill.h - send POSIX-style signals to a process on Windows.
+ *
+ * C11-compatible public API. No C++ types, no exceptions.
+ */
+/*
+ * Deployment: the helper executables are required by HELPER_ATTACH (and by the kernel32 and close
+ * methods for cross-bitness targets). Place wk-helper-x64.exe (x64 builds), wk-helper-x86.exe
+ * (32-bit builds) or wk-helper-arm64.exe (ARM64 builds) in the directory of the module that contains the library code:
+ *   - DLL build: the directory of windows_kill.dll.
+ *   - Static build: the directory of the executable that links the library, since the code is
+ *     linked into it. Copy the helper next to that executable.
+ * Without the helper, the helper-based methods are unavailable and the other methods still work.
+ */
+#ifndef WINDOWS_KILL_H
+#define WINDOWS_KILL_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32) && defined(WK_SHARED)
+#  if defined(WK_BUILDING)
+#    define WK_API __declspec(dllexport)
+#  else
+#    define WK_API __declspec(dllimport)
+#  endif
+#else
+#  define WK_API
+#endif
+
+/*
+ * Calling convention of every function, stated so other languages can bind to it: on 32-bit
+ * Windows, C#'s DllImport assumes stdcall unless told otherwise (CallingConvention.Cdecl). The
+ * parameters and results are fixed-width integers and plain structs, with no enums or structs
+ * returned by value, so any FFI can call them.
+ */
+#if defined(_WIN32)
+#  define WK_CALL __cdecl
+#else
+#  define WK_CALL
+#endif
+
+/* Public API version. Bumped on breaking changes. */
+#define WK_API_VERSION 4
+
+/*
+ * Library version. The one place it is defined: the build, wk_version() and the version resources
+ * are made from these. Compare WK_VERSION at compile time to require a 4.x feature, and
+ * wk_version() at run time for the DLL actually loaded.
+ */
+#define WK_VERSION_MAJOR 4
+#define WK_VERSION_MINOR 0
+#define WK_VERSION_PATCH 0
+#define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
+/*
+ * Pre-release label: "beta.1" makes this 4.0.0-beta.1; "" for a release. Shown by the CLI and in the
+ * version resources. WK_VERSION and wk_version() carry the numbers only.
+ */
+#define WK_VERSION_PRERELEASE "beta.1"
+
+/*
+ * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
+ * at 4.0; later 4.x releases only add. What a caller can rely on, and must allow for:
+ *   - Statuses: new ones are only ever errors. A new kind of success comes as WK_OK or WK_REQUESTED
+ *     plus a note, so wk_succeeded() stays correct. Treat an unknown status as an error.
+ *   - Reasons, notes, flags and methods may gain values. Treat unknown reasons and notes as opaque:
+ *     print wk_reason_string(), ignore note bits you don't know. Passing a flag or method bit this
+ *     library doesn't know is WK_ERR_INVALID_ARGUMENT, so a newer caller can tell an older DLL lacks it.
+ *   - wk_options and wk_result grow at the end, versioned by struct_size (see each).
+ *   - Values never change meaning or get reused, removed ones included.
+ * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
+ * send can take up to the helper timeout (10 s), or close_end_ms for WK_SIGCLOSE. They start and
+ * wait for processes, so never call them from DllMain or with the loader lock held.
+ */
+
+/*
+ * Signals (wk_signal). The type is a fixed-width integer, not an enum, so its size never depends
+ * on the compiler; the WK_SIG* names are its values.
+ */
+typedef int32_t wk_signal;
+enum {
+    WK_SIGBREAK = 1, /* CTRL_BREAK_EVENT. Numbers 1 and 3 are kept from the v1 CLI (-1, -2, -3) and are not POSIX. */
+    WK_SIGINT   = 2, /* CTRL_C_EVENT */
+    WK_SIGCLOSE = 3, /* CTRL_CLOSE_EVENT to the target only, as when its console is closed */
+    WK_SIGKILL  = 9, /* forced termination (TerminateProcess); opt-in with WK_FLAG_ALLOW_TERMINATE */
+    WK_SIGTERM  = 15 /* graceful close: WM_CLOSE to the process's top-level windows */
+};
+
+/* wk_status: a fixed-width integer; the WK_OK, WK_ERR_* and WK_REQUESTED names are its values. */
+typedef int32_t wk_status;
+enum {
+    WK_OK = 0,
+    WK_ERR_INVALID_ARGUMENT,   /* bad signal, pid 0, or bad options struct (or close_end_ms too large) */
+    WK_ERR_NO_SUCH_PROCESS,    /* ESRCH */
+    WK_ERR_PERMISSION,         /* EPERM */
+    WK_ERR_NOT_ATTACHED,       /* target has no console and console methods can't reach it */
+    WK_ERR_METHOD_UNAVAILABLE, /* every enabled method failed before delivering */
+    WK_ERR_SYSTEM,             /* unexpected Win32 error, see wk_result.win32_error */
+    WK_REQUESTED               /* the request was posted, but the target may still refuse it (e.g. WK_SIGTERM) */
+};
+
+/*
+ * True for a status that means the signal was sent (WK_OK) or the request posted (WK_REQUESTED).
+ * A function, not a macro, so wk_succeeded(wk_send(...)) sends once.
+ */
+static inline int wk_succeeded(wk_status status) {
+    return status == WK_OK || status == WK_REQUESTED;
+}
+
+/*
+ * Statuses (wk_status):
+ *   WK_OK         the signal was delivered to the target: a Ctrl event was generated, a thread
+ *                 was started in the target, or the process was terminated.
+ *   WK_REQUESTED  the request was posted (WM_CLOSE), but the target may still refuse it. Check
+ *                 whether the process actually exited.
+ *   WK_ERR_SYSTEM with method_used set: a helper process ran but its outcome is unknown. Either it
+ *                 timed out (win32_error 1460, ERROR_TIMEOUT) or its exit code could not be read
+ *                 (win32_error is that error). The signal may already have been sent, so no other
+ *                 method was tried.
+ *   Errors: WK_ERR_* values. WK_ERR_METHOD_UNAVAILABLE means no enabled method could run.
+ *
+ * Delivery methods (wk_method). Bit values; the library tries the enabled ones in this order.
+ * Only the target is signaled, unless the caller sets WK_FLAG_ALLOW_CONSOLE_WIDE.
+ *
+ *   WK_METHOD_KERNEL32_LOOKUP (Ctrl+C, Ctrl+Break, close) Starts a thread at kernelbase!CtrlRoutine in the
+ *                             target, with the event as its parameter: the target's handlers run as for
+ *                             the real event, in the target only. CtrlRoutine is not a documented
+ *                             export; it is found by name, and its address is valid only for the
+ *                             target's machine type, which is checked. A 64-bit caller with a 32-bit
+ *                             (WOW64) target runs the injection in wk-helper-x86.exe. A 32-bit caller
+ *                             cannot reach a 64-bit target this way, and the method is skipped. Needs
+ *                             thread-creation access to the target, so an elevated target refuses a
+ *                             caller that isn't elevated.
+ *                             For WK_SIGCLOSE it passes CTRL_CLOSE_EVENT, on classic and pseudo
+ *                             (ConPTY) consoles alike, with or without a console window. A handler that
+ *                             returns FALSE, or no handler, ends the process (exit code 0xC000013A). A
+ *                             handler that returns TRUE leaves it running, unlike a real console close,
+ *                             unless wk_options.close_end_ms is set.
+ *                             Where Windows doesn't export CtrlRoutine, the helper finds it instead:
+ *                             it raises Ctrl+Break on its own console, and the thread Windows starts
+ *                             for it begins at CtrlRoutine. The address is used only if it lies in
+ *                             kernelbase.dll or kernel32.dll.
+ *                             Before starting the thread, the first bytes at the address are read
+ *                             from the target and compared with the caller's. A target that loads
+ *                             kernelbase.dll elsewhere (a process-isolated container, for example)
+ *                             is skipped with WK_REASON_ROUTINE_MISMATCH rather than crashed.
+ *
+ *   WK_METHOD_HELPER_ATTACH   (Ctrl+C, Ctrl+Break) Fallback. A helper process attaches to the target's
+ *                             console and generates the event with documented APIs. Windows delivers it
+ *                             to EVERY process on that console, so the method runs only when the target
+ *                             is alone on its console, or with WK_FLAG_ALLOW_CONSOLE_WIDE; otherwise it
+ *                             reports WK_REASON_OTHERS_ON_CONSOLE. It always refuses when the caller is
+ *                             on that console (WK_REASON_SHARED_CONSOLE), and never touches the caller's
+ *                             own console. Needs a target with a console.
+ *
+ *   WK_METHOD_WINDOW_CLOSE    (WK_SIGTERM) Asks the target to close, and returns WK_REQUESTED: it may
+ *                             refuse. A program with visible top-level windows gets WM_CLOSE on them,
+ *                             as taskkill without /F sends. A console program without one gets a
+ *                             target-only CTRL_CLOSE_EVENT instead, as through KERNEL32_LOOKUP, so its
+ *                             close handler runs; with no handler, Windows ends it (0xC000013A). Its
+ *                             console window is never closed, since that would signal every process
+ *                             on the console. A GUI program without a visible window is not reached
+ *                             (WK_REASON_NO_WINDOW). The console close event starts a thread in the
+ *                             target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too
+ *                             (it is by default); without it, a console program gets
+ *                             WK_REASON_NO_WINDOW. When the close event is sent, method_used is
+ *                             WK_METHOD_WINDOW_CLOSE, as for WM_CLOSE.
+ *
+ *   WK_METHOD_TERMINATE       (WK_SIGKILL) TerminateProcess. Opt-in with WK_FLAG_ALLOW_TERMINATE. Ends the
+ *                             process with no cleanup; its children keep running.
+ */
+/*
+ * Delivery methods. Bit values; the library decides the order it tries them. They are unsigned
+ * macros, not an enum, so they fit the uint32_t fields of wk_options and wk_result without a
+ * narrowing conversion in C++ brace initializers.
+ */
+typedef uint32_t wk_method;
+#define WK_METHOD_NONE            0x00u /* wk_result.method_used only: nothing delivered */
+#define WK_METHOD_HELPER_ATTACH   0x01u /* helper process: AttachConsole + GenerateConsoleCtrlEvent */
+#define WK_METHOD_KERNEL32_LOOKUP 0x02u /* GetProcAddress("CtrlRoutine") + remote thread */
+/* 0x04 and 0x08 are reserved: CLOSE_WINDOW and STACKWALK, removed before 4.0. Any bit not defined
+   here, reserved ones included, makes wk_send return WK_ERR_INVALID_ARGUMENT. */
+#define WK_METHOD_WINDOW_CLOSE    0x10u /* WM_CLOSE to the target's top-level windows (WK_SIGTERM) */
+#define WK_METHOD_TERMINATE       0x20u /* TerminateProcess (WK_SIGKILL); opt-in only */
+/*
+ * This library's default set: a marker, expanded when the call runs, so a caller built against 4.0
+ * gets whatever default set the DLL it loads has. In 4.0 that is KERNEL32_LOOKUP, HELPER_ATTACH and
+ * WINDOW_CLOSE. Method bits OR-ed with it add to the default set. A list without the marker is used
+ * exactly as given. An empty list (methods 0, WK_METHOD_NONE) is WK_ERR_INVALID_ARGUMENT, so a list
+ * built up from nothing that ends up empty never turns into the default set.
+ */
+#define WK_METHOD_DEFAULT         0x80000000u
+
+/*
+ * Option flags. With the default set (WK_METHOD_DEFAULT), each WK_FLAG_ALLOW_* also
+ * enables its method (for example WK_FLAG_ALLOW_TERMINATE adds WK_METHOD_TERMINATE), so the flag
+ * alone is enough. A list without WK_METHOD_DEFAULT is used exactly as given: the flag then only
+ * permits a method already listed.
+ */
+#define WK_FLAG_DEBUG_TRACE 0x00000001u /* write each attempt to stderr */
+/* 0x02 and 0x04 are reserved: ALLOW_STACKWALK and ALLOW_CLOSE_WINDOW, removed before 4.0. Any flag
+   not defined here, reserved ones included, makes wk_send return WK_ERR_INVALID_ARGUMENT. */
+
+/*
+ * Required for WK_SIGKILL. TerminateProcess ends the process at once, with no cleanup, and its
+ * children keep running.
+ */
+#define WK_FLAG_ALLOW_TERMINATE 0x00000008u
+
+/*
+ * Lets WK_METHOD_HELPER_ATTACH signal every process on the target's console, as Ctrl+C typed in it
+ * would: siblings, the parent shell, and the target's own children (a wrapper such as `npm run` or a
+ * batch file then passes it on). Without it, only the target is signaled. The caller is never
+ * signaled, with or without it.
+ */
+#define WK_FLAG_ALLOW_CONSOLE_WIDE 0x00000010u
+
+typedef struct wk_options {
+    /*
+     * Set to sizeof(wk_options). It lets the struct grow without breaking callers. Fields past
+     * struct_size read as 0, so a caller built against an older, smaller struct keeps working (from
+     * the first three fields, 12 bytes, up). A caller built against a newer, larger struct works with
+     * an older library only if every field the library doesn't know is 0; otherwise the call is
+     * WK_ERR_INVALID_ARGUMENT, so an option the library can't apply is never silently dropped.
+     * Sizes below 12, above 4096, or not a multiple of 4 are WK_ERR_INVALID_ARGUMENT.
+     */
+    uint32_t struct_size;
+    uint32_t methods;      /* bitmask of wk_method; WK_METHOD_DEFAULT (or NULL options): the default set; 0 is invalid */
+    uint32_t flags;        /* bitmask of WK_FLAG_* */
+    /*
+     * WK_SIGCLOSE only. 0 (the default) delivers the close event only: a handler that returns TRUE
+     * keeps the process running. Otherwise, behave like a real console close: wait up to this many
+     * milliseconds for the target's close handler, then end the process (exit code 0xC000013A) if it
+     * is still running. Windows itself allows 5000. wk_send can take that long. At most
+     * WK_CLOSE_END_MS_MAX; larger values are WK_ERR_INVALID_ARGUMENT.
+     */
+    uint32_t close_end_ms;
+} wk_options;
+
+#define WK_CLOSE_END_MS_MAX 3600000u
+
+/*
+ * Why a request could not be delivered, when status is WK_ERR_METHOD_UNAVAILABLE (wk_reason): a
+ * fixed-width integer; the WK_REASON_* names are its values.
+ */
+typedef int32_t wk_reason;
+enum {
+    WK_REASON_NONE = 0,
+    WK_REASON_NOT_SUPPORTED,     /* the signal or target isn't handled by any enabled method */
+    WK_REASON_FLAG_REQUIRED,     /* an opt-in flag is missing (WK_FLAG_ALLOW_*) */
+    WK_REASON_HELPER_MISSING,    /* a helper executable is missing next to the library, or can't start */
+    WK_REASON_SHARED_CONSOLE,    /* the caller shares the target's console */
+    WK_REASON_NO_WINDOW,         /* the target has no top-level window to close */
+    WK_REASON_HELPER_MISMATCH,   /* a helper next to the library is from another version */
+    WK_REASON_OTHERS_ON_CONSOLE, /* other processes share the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE) */
+    WK_REASON_ROUTINE_MISMATCH   /* the Ctrl handler routine is not at the same address in the target */
+};
+
+/*
+ * Notes on a delivered send (wk_result.notes): bits, 0 unless set. The values never change.
+ *   WK_NOTE_OTHERS_MAY_HAVE_RECEIVED  HELPER_ATTACH in target-only mode checks the target is alone on
+ *       its console before sending, but a process joined the console between that check and the end
+ *       of the delivery, so it may have received the signal too. The signal was sent; status stays
+ *       WK_OK.
+ */
+#define WK_NOTE_OTHERS_MAY_HAVE_RECEIVED 0x00000001u
+/*
+ *   WK_NOTE_PROCESS_NOT_ENDED  WK_SIGCLOSE with close_end_ms: the close event was sent, but the
+ *       process was still running after close_end_ms and could not be ended. win32_error has the
+ *       error of that attempt. The status stays WK_OK, since the event was delivered.
+ */
+#define WK_NOTE_PROCESS_NOT_ENDED 0x00000002u
+
+/* sizeof(wk_result) in 4.0, the layout struct_size 0 asks for. */
+#define WK_RESULT_SIZE_4_0 24u
+
+typedef struct wk_result {
+    /*
+     * In: sizeof(wk_result), or 0 for the 4.0 layout (so `wk_result r = {0};` works). Out: the bytes
+     * the library filled. A library newer than the caller's header fills only what struct_size
+     * covers; an older one fills its own fields and writes back its own size, so the caller can tell
+     * which fields are real (zero the struct first: fields past that size are left as they were).
+     * A non-zero size below WK_RESULT_SIZE_4_0, or not a multiple of 4, is WK_ERR_INVALID_ARGUMENT,
+     * with nothing sent and nothing written.
+     */
+    uint32_t  struct_size;
+    wk_status status;      /* the same value wk_send returns */
+    uint32_t  method_used; /* a wk_method value, or 0 if nothing delivered the signal */
+    uint32_t  win32_error; /* GetLastError() of the failing attempt, 0 if none. On WK_OK it is 0, except
+                              with WK_NOTE_PROCESS_NOT_ENDED, where it is the error of ending it. */
+    wk_reason reason;      /* set when status is WK_ERR_METHOD_UNAVAILABLE; WK_REASON_NONE otherwise */
+    uint32_t  notes;       /* WK_NOTE_* bits about a delivered send; 0 unless set */
+} wk_result;
+
+/*
+ * Send a signal. Returns the status; `result`, if not NULL, is filled with the full result (status,
+ * method, Win32 error, reason, notes). Zero it first (`wk_result r = {0};`): an uninitialized
+ * struct_size makes the call return WK_ERR_INVALID_ARGUMENT, with nothing sent, which looks like a
+ * bad PID or signal. opts may be NULL. A PID with either of its two low bits set is
+ * WK_ERR_INVALID_ARGUMENT: Windows never gives one out, and would open the process whose PID has
+ * those bits clear. The library holds a handle on the target for the
+ * whole call, so its PID can't be reused by another process meanwhile. If the target can't be opened
+ * at all (not even PROCESS_QUERY_LIMITED_INFORMATION), nothing is sent: WK_ERR_PERMISSION, or
+ * WK_ERR_SYSTEM, with the open's error in win32_error. A PID reused before the call starts can't be
+ * detected; wk_send_handle avoids that.
+ */
+WK_API wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, wk_result* result);
+
+/*
+ * Send a signal to a process given by a handle (a Windows HANDLE) instead of a PID. For callers
+ * that started the process and still hold its handle: while it is open, the process's PID can't be
+ * reused, so the signal can't reach another process. The handle needs
+ * PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE (without SYNCHRONIZE, a process that exited with
+ * code 259 can't be told from a running one). This is stricter than wk_send, which makes do with query
+ * access alone for its own handle when the target refuses SYNCHRONIZE. It is not closed. NULL, or a handle without that
+ * access, is WK_ERR_INVALID_ARGUMENT; a process that has exited is WK_ERR_NO_SUCH_PROCESS. The handle's own access is used by the methods that run in this process
+ * (WK_METHOD_TERMINATE, and WK_METHOD_KERNEL32_LOOKUP when this process and the target run the
+ * same machine code), so a handle with more rights than an open by PID would get still works for
+ * them. A helper process opens the target by PID: WK_METHOD_HELPER_ATTACH, a 32-bit target of a
+ * 64-bit caller, and Windows builds where CtrlRoutine isn't exported.
+ */
+WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result);
+
+/* Human-readable name for a status. Never returns NULL. */
+WK_API const char* WK_CALL wk_status_string(wk_status status);
+
+/* Human-readable name for a reason. Never returns NULL. */
+WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
+
+/* Library version as (major << 16) | (minor << 8) | patch. */
+WK_API uint32_t WK_CALL wk_version(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* WINDOWS_KILL_H */

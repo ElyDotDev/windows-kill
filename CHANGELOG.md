@@ -1,0 +1,55 @@
+# Changelog
+
+## 4.0.0-beta.1
+
+A beta: the interface (C API, structs, status codes, CLI options and exit codes) may still change before 4.0.0, based on feedback. The binaries are not code-signed yet.
+
+One version from now on. v1 shipped the tool as 1.1.4 and the library as windows-kill-library 3.1.3. Both are now built from one source and share one version, 4.0, which continues the library's numbering so neither goes backwards.
+
+A rewrite. Upgrading from v1: see [docs/migration-from-v1.md](docs/migration-from-v1.md).
+
+### Behavior
+
+- Only the target is signaled. Ctrl+C and Ctrl+Break start a thread at Windows' Ctrl handler routine in the target, so its handlers run and nothing else on its console is touched. Console-wide delivery, which also reaches the target's children and siblings, is opt-in: `--allow-console-wide`, `WK_FLAG_ALLOW_CONSOLE_WIDE`.
+- The caller is never signaled. v1 raised a Ctrl event in its own process to find the Ctrl handler routine, which could end the caller or processes sharing its console (#5).
+- If the export the library relies on (`CtrlRoutine`) is ever missing, a helper finds the routine from a Ctrl event on its own console instead. A probe test checks both give the same address.
+- A 64-bit caller reaches 32-bit targets through `wk-helper-x86.exe`. Targets are matched by machine type, including ARM64 and x64 emulation on ARM64. A target whose machine type can't be read while the caller's can is not assumed to match.
+- Works on current Windows 10, 11 and Server 2016 to 2025 builds (#9, #14).
+
+### New signals
+
+- `-SIGCLOSE` / `WK_SIGCLOSE`: the console close event (`CTRL_CLOSE_EVENT`), to the target only (#10; based on PR #13 by [HoodyHuo](https://github.com/HoodyHuo)). `--close-ends-process[=MS]` / `wk_options.close_end_ms` ends the process after its handler, as a real console close does.
+- `-SIGTERM` / `WK_SIGTERM`: asks the app to close. WM_CLOSE to its windows, as `taskkill` without `/F` sends; a console app without a window gets its close event instead, when `KERNEL32_LOOKUP` is enabled (it is by default). Reported as requested, since the app may refuse.
+- `-SIGKILL` / `WK_SIGKILL`: TerminateProcess, opt-in with `--allow-terminate` / `WK_FLAG_ALLOW_TERMINATE`.
+
+### Library
+
+- New C API, `windows_kill.h` (C11), replacing v1's C++ library. `wk_send` by PID; `wk_send_handle` by a process handle, which rules out PID reuse. Both return the status and fill an optional `wk_result` with the method used, the Win32 error and a reason; the library never throws.
+- Built for other languages too: every function is `__cdecl`, the types are fixed-width integers rather than enums, and no struct is returned by value, so C#, Go and other FFIs can call it directly.
+- Before starting a thread at CtrlRoutine in a target, the library checks that the target has the same code at that address. A target that loads `kernelbase.dll` elsewhere (a process-isolated container, for example) is skipped with `WK_REASON_ROUTINE_MISMATCH` instead of crashing.
+- A call holds a handle on its target for its whole duration, so the PID can't be reused while it runs. A target that can't be opened at all (not even `PROCESS_QUERY_LIMITED_INFORMATION`) is refused (`WK_ERR_PERMISSION`) rather than signaled by PID alone. `wk_send_handle` needs `PROCESS_QUERY_LIMITED_INFORMATION` and `SYNCHRONIZE` on the handle.
+- `wk_send_handle` uses the access the caller's handle carries for the methods that run in the caller's process: `TERMINATE`, and `KERNEL32_LOOKUP` when caller and target run the same machine code. A handle a broker passed over then works even where an open by PID would be refused. What runs in a helper (`HELPER_ATTACH`, 32-bit targets of a 64-bit caller, Windows builds without the `CtrlRoutine` export) still opens the target by PID. `wk_send` refuses a PID with either of its two low bits set (`WK_ERR_INVALID_ARGUMENT`): Windows never gives one out, and ignores those bits when opening a process, so it would reach the process whose PID has them clear.
+- `WK_SIGKILL` without `WK_FLAG_ALLOW_TERMINATE` reports `WK_REASON_FLAG_REQUIRED`.
+- Header-only C++17 wrapper, `windows_kill.hpp`: `wk::send` throws `wk::error`, `wk::try_send` returns the result (`[[nodiscard]]`).
+- `wk_options` is versioned by `struct_size`; callers built against an older, smaller struct keep working. A caller built against a newer, larger struct is accepted only if the fields this library doesn't know are 0, so a setting it can't honor is refused rather than ignored (sizes above 4096 bytes, or not a multiple of 4, are refused too). Method and flag bits the library doesn't define are refused (`WK_ERR_INVALID_ARGUMENT`), so new bits can be added later without changing what existing callers get.
+- `WK_METHOD_DEFAULT` is a marker bit (`0x80000000`), not a fixed set of methods: the library expands it at run time, so a program built against 4.0 gets a later 4.x's default set. Other bits added to the marker are tried as well; a list without the marker is used exactly as given. An empty list (`methods = 0`) is `WK_ERR_INVALID_ARGUMENT`, so a list built up from nothing that ends up empty never sends with the defaults; `WK_METHOD_NONE` is only for `wk_result.method_used`.
+- The header says how 4.x may grow (new statuses are only errors; unknown reasons and notes are opaque; structs grow at the end; values are never reused), that the functions may be called from several threads, and that they must not be called from `DllMain`. `wk_succeeded(status)`, an inline function, so its argument runs once, is true for `WK_OK` and `WK_REQUESTED`.
+- The C functions never let a C++ exception out: an allocation failure is reported as `WK_ERR_SYSTEM` with Win32 error 8 (`ERROR_NOT_ENOUGH_MEMORY`).
+- `WK_VERSION_MAJOR`/`MINOR`/`PATCH`, `WK_VERSION` and `WK_VERSION_PRERELEASE` in the header are the single source of the version: CMake reads them, and `wk_version()` returns `WK_VERSION`. `windows-kill --version` and the version resources show the full version, such as `4.0.0-beta.1`. The DLL, the CLI and the helpers carry a Windows version resource.
+- `WK_FLAG_DEBUG_TRACE` / `--trace` prints each delivery attempt.
+- v1's `warmUp` is gone: there is nothing to warm up.
+- Helpers check a protocol version first, so a helper from another release is refused (`WK_REASON_HELPER_MISMATCH`) instead of misread. A helper the Windows loader stops before it runs (a missing DLL) is reported as `WK_REASON_HELPER_MISSING`, and the next method is tried. A helper that finds the target gone from its console after attaching sends nothing and says so. A helper ignores Ctrl events right after it attaches to the target's console, before it looks at who else is there, so another send to that console rarely ends it midway (if one does, the call reports `WK_ERR_SYSTEM`; it never sends twice). Every helper exit code is one of its own, so a helper that crashes or is ended from outside (even with exit code 0 or 1) stops the method chain: a signal is never sent twice.
+- `wk_result` has a `struct_size`, as `wk_options` does, so it can grow after 4.0 (0 asks for the 4.0 layout; a non-zero size below it, or not a multiple of 4, is refused), and `notes`: `WK_NOTE_OTHERS_MAY_HAVE_RECEIVED` when a process joined the target's console during a target-only console send (the CLI prints a warning for it), and `WK_NOTE_PROCESS_NOT_ENDED` when SIGCLOSE was delivered but `close_end_ms` couldn't end the process.
+
+### Command line
+
+- Exit codes now reflect the result (#8 by [SigmundVik](https://github.com/SigmundVik), merged into the unreleased `development` branch; requested again in #9): 0 sent, 1 usage, 2 invalid argument, 3 no such process, 4 permission, 5 not attached, 6 no method, 7 system error, 8 still running. Released v1 (1.1.4) always exited 0. Errors go to stderr.
+- New options: `--allow-console-wide`, `--allow-terminate`, `--close-ends-process[=MS]`, `--wait=MS`, `--method=LIST`, `--trace`, `--version`.
+- `--wait` holds the process from before the send. If it can't be opened, nothing is sent (exit 3 or 4). `--wait=0` checks once, without waiting.
+
+### Build
+
+- The DLL is named `windows_kill.dll` with every compiler (MinGW no longer adds a `lib` prefix).
+- The DLL, the CLI and the helpers carry their C/C++ runtime (MSVC `/MT`, MinGW static), so nothing needs the VC++ Redistributable. The helpers keep it even when a build sets `CMAKE_MSVC_RUNTIME_LIBRARY` to the DLL runtime, so they start from any folder, such as a Python package's.
+- CMake 3.21+, C++20. Visual Studio 2022 (`scripts/build-msvc.ps1` builds x86, x64 and ARM64) or MinGW-w64 (#11). Warnings as errors with `WK_WERROR=ON`.
+- Windows 10 / Server 2016 or newer. v1 supported Windows 7.

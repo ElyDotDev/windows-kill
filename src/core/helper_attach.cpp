@@ -1,0 +1,52 @@
+/*
+ * HELPER_ATTACH delivery method (Windows only).
+ *
+ * Launches the helper in console mode, which attaches to the target's console and generates the
+ * Ctrl event. The helper is a separate process, so the caller's console is never touched. Windows
+ * delivers the event to every process on that console, so the helper refuses when any other
+ * process is on it, unless WK_FLAG_ALLOW_CONSOLE_WIDE is set (console-wide mode).
+ */
+#include "strategies.hpp"
+
+#include "helper_outcome.hpp"
+#include "process_util.hpp"
+
+#include "../common/helper_codes.hpp"
+
+#if defined(_WIN32)
+
+#include <windows.h>
+
+#include <string>
+
+namespace wk::core {
+
+Outcome helper_attach(const Request& request) {
+    if (!is_ctrl_signal(request.sig)) {
+        /* Only Ctrl+C and Ctrl+Break may use this path. Any other signal sent here would become Ctrl+C. */
+        return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+    }
+
+    /* "console" refuses when other processes share the target's console; "console-wide" allows it. */
+    const wchar_t* mode = (request.flags & WK_FLAG_ALLOW_CONSOLE_WIDE) != 0 ? L"console-wide " : L"console ";
+    const std::wstring args = mode + std::to_wstring(request.pid) + L" " +
+                              std::to_wstring(request.sig == WK_SIGBREAK ? wk::common::kHelperEventBreak
+                                                                         : wk::common::kHelperEventCtrlC) + L" " +
+                              std::to_wstring(GetCurrentProcessId());
+
+    return helper_run_outcome(run_helper(native_helper_name(), args));
+}
+
+} // namespace wk::core
+
+#else
+
+namespace wk::core {
+
+Outcome helper_attach(const Request&) {
+    return {Attempt::NotAttempted, 0};
+}
+
+} // namespace wk::core
+
+#endif

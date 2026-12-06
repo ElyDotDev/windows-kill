@@ -1,0 +1,89 @@
+# Builds and tests every push to develop or master, and every pull request.
+name: CI
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (portable tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: cmake -S . -B build -DWK_WERROR=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  mingw:
+    name: MinGW-w64 cross-build (x64, x86)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: Build x64
+        run: |
+          cmake -S . -B build-x64 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
+          cmake --build build-x64 --parallel
+      - name: Build x86
+        run: |
+          cmake -S . -B build-x86 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
+          cmake --build build-x86 --parallel
+
+  msvc:
+    name: MSVC (x86, x64, ARM64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build-msvc.ps1 -Out build-msvc
+      - name: Build log
+        if: always()
+        shell: pwsh
+        run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
+      - name: Test x64 and x86
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'x86') {
+            ctest --test-dir "build-msvc/$arch" -C Release -LE integration --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # The integration tests start real console and GUI processes, one at a time.
+      - name: Integration tests x64 and x86
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'x86') {
+            ctest --test-dir "build-msvc/$arch" -C Release -L integration --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+  # ARM64 built and tested on an ARM64 machine.
+  msvc-arm64:
+    name: MSVC ARM64 on ARM64
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build-msvc.ps1 -Out build-msvc -Arch arm64
+      - name: Build log
+        if: always()
+        shell: pwsh
+        run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build-msvc/arm64 -C Release --output-on-failure

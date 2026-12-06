@@ -1,0 +1,351 @@
+cmake_minimum_required(VERSION 3.21)
+
+# The version is defined once, in the public header (WK_VERSION_MAJOR/MINOR/PATCH).
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/windows_kill.h" WK_VERSION_LINES
+     REGEX "^#define WK_VERSION_(MAJOR|MINOR|PATCH) +[0-9]+$")
+foreach(part MAJOR MINOR PATCH)
+    string(REGEX MATCH "WK_VERSION_${part} +([0-9]+)" _ "${WK_VERSION_LINES}")
+    set(WK_VERSION_${part} "${CMAKE_MATCH_1}")
+    if(NOT WK_VERSION_${part} MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "WK_VERSION_${part} not found in include/windows_kill.h")
+    endif()
+endforeach()
+
+# The pre-release label ("beta.1", or "" for a release) is appended as -label where the version is shown.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/windows_kill.h" WK_PRERELEASE_LINE
+     REGEX "^#define WK_VERSION_PRERELEASE +\"[0-9A-Za-z.]*\"$")
+if(NOT WK_PRERELEASE_LINE MATCHES "\"([0-9A-Za-z.]*)\"")
+    message(FATAL_ERROR "WK_VERSION_PRERELEASE not found in include/windows_kill.h")
+endif()
+set(WK_VERSION_PRERELEASE "${CMAKE_MATCH_1}")
+
+project(windows_kill
+    VERSION ${WK_VERSION_MAJOR}.${WK_VERSION_MINOR}.${WK_VERSION_PATCH}
+    DESCRIPTION "Send POSIX-style signals to processes on Windows"
+    LANGUAGES C CXX)
+
+if(WIN32)
+    enable_language(RC)
+endif()
+
+# The full version, as shown: 4.0.0, or 4.0.0-beta.1 with a pre-release label.
+set(WK_VERSION_STRING "${PROJECT_VERSION}")
+set(WK_RC_FILEFLAGS "0")
+if(NOT WK_VERSION_PRERELEASE STREQUAL "")
+    string(APPEND WK_VERSION_STRING "-${WK_VERSION_PRERELEASE}")
+    set(WK_RC_FILEFLAGS "VS_FF_PRERELEASE")
+endif()
+message(STATUS "windows-kill ${WK_VERSION_STRING}")
+
+# A VERSIONINFO resource for a Windows binary (shown in its Properties > Details).
+function(wk_add_version_resource target description filename filetype)
+    if(NOT WIN32)
+        return()
+    endif()
+    set(WK_RC_DESCRIPTION "${description}")
+    set(WK_RC_FILENAME "${filename}")
+    set(WK_RC_FILETYPE "${filetype}")
+    configure_file("${PROJECT_SOURCE_DIR}/src/version.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/version-${target}.rc" @ONLY)
+    target_sources(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/version-${target}.rc")
+endfunction()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MINGW)
+    # Link the C++ runtime statically so the DLL and tools run without MinGW runtime DLLs next to them.
+    # The public C API exposes no C++ types, so this is safe for callers.
+    add_link_options(-static-libgcc -static-libstdc++)
+endif()
+# The same for MSVC: link the C/C++ runtime statically (/MT), so the DLL and CLI run on a machine
+# without the VC++ Redistributable. Safe for the same reason: no memory or CRT object crosses the C
+# API. A build that wants the DLL runtime sets CMAKE_MSVC_RUNTIME_LIBRARY itself.
+if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+option(WK_BUILD_TESTS "Build unit tests" ON)
+option(WK_WERROR "Treat compiler warnings as errors" OFF)
+
+# BUILD_SHARED_LIBS selects DLL (ON) or static library (OFF).
+set(WK_CORE_SOURCES
+    src/core/api.cpp
+    src/core/dispatch.cpp
+    src/core/process_util.cpp
+    src/core/helper_attach.cpp
+    src/core/helper_outcome.cpp
+    src/core/kernel32_lookup.cpp
+    src/core/window_close.cpp
+    src/core/terminate.cpp)
+add_library(windows_kill ${WK_CORE_SOURCES})
+add_library(windows_kill::windows_kill ALIAS windows_kill)
+
+# Path to a 32-bit wk-helper-x86.exe, copied next to the 64-bit library. Needed so a 64-bit caller
+# can use the 32-bit helper for 32-bit (WOW64) targets. Build it with the i686 toolchain.
+set(WK_HELPER_X86 "" CACHE FILEPATH "Path to a built 32-bit wk-helper-x86.exe to ship with the x64 library")
+
+if(WIN32)
+    # Helper process, one per bitness. At runtime it must sit in the directory of the module that
+    # contains the library code: next to the DLL, or next to the executable for a static build.
+    add_executable(wk-helper src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
+    target_compile_definitions(wk-helper PRIVATE UNICODE _UNICODE)
+    if(MINGW)
+        # Use wmain as the console entry point (MinGW defaults to main).
+        target_link_options(wk-helper PRIVATE -municode)
+    endif()
+    # MSVC reports the target architecture; MinGW toolchains report it as the system processor.
+    if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^ARM64$" OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
+        set(WK_HELPER_NAME wk-helper-arm64)
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(WK_HELPER_NAME wk-helper-x64)
+    else()
+        set(WK_HELPER_NAME wk-helper-x86)
+    endif()
+    # The helper runs as its own process from the library's folder, which may not hold the VC++
+    # runtime (a Python package, say, whose interpreter brought its own into its process). A missing
+    # runtime DLL would stop it before wmain, so it carries the C++ runtime inside (MinGW: -static-*),
+    # even when CMAKE_MSVC_RUNTIME_LIBRARY picks the DLL runtime for the rest.
+    set_property(TARGET wk-helper PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    set_target_properties(wk-helper PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+        OUTPUT_NAME "${WK_HELPER_NAME}")
+    wk_add_version_resource(wk-helper "windows-kill helper" "${WK_HELPER_NAME}.exe" "VFT_APP")
+    add_dependencies(windows_kill wk-helper)
+
+    # Only x64 builds use the 32-bit helper (for 32-bit targets).
+    if(WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
+        add_custom_command(TARGET windows_kill POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WK_HELPER_X86}"
+                    "$<TARGET_FILE_DIR:windows_kill>/wk-helper-x86.exe")
+    endif()
+endif()
+
+if(WIN32)
+    # Windows 10 is the 4.0 floor; this enables the matching SDK declarations (e.g. IsWow64Process2).
+    target_compile_definitions(windows_kill PRIVATE _WIN32_WINNT=0x0A00)
+    target_compile_definitions(wk-helper PRIVATE _WIN32_WINNT=0x0A00)
+endif()
+
+target_include_directories(windows_kill
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>)
+
+if(BUILD_SHARED_LIBS)
+    target_compile_definitions(windows_kill PUBLIC WK_SHARED PRIVATE WK_BUILDING)
+    # One DLL name on every compiler: windows_kill.dll. Other languages load it by name, so it can't
+    # change after release. (MinGW would otherwise name it libwindows_kill.dll.)
+    set_target_properties(windows_kill PROPERTIES PREFIX "")
+    wk_add_version_resource(windows_kill "windows-kill library" "windows_kill.dll" "VFT_DLL")
+endif()
+
+if(MSVC)
+    target_compile_options(windows_kill PRIVATE /W4 /permissive- /utf-8)
+    target_compile_definitions(windows_kill PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(windows_kill PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(WK_WERROR)
+    if(MSVC)
+        target_compile_options(windows_kill PRIVATE /WX)
+    else()
+        target_compile_options(windows_kill PRIVATE -Werror)
+    endif()
+endif()
+
+# Command-line tool. Its output file is windows-kill(.exe).
+add_executable(wk-cli cli/windows_kill_cli.cpp)
+target_link_libraries(wk-cli PRIVATE windows_kill)
+set_target_properties(wk-cli PROPERTIES OUTPUT_NAME windows-kill)
+wk_add_version_resource(wk-cli "windows-kill command-line tool" "windows-kill.exe" "VFT_APP")
+
+if(WK_BUILD_TESTS)
+    enable_testing()
+    # The unit tests compile the core sources directly, so they can reach internal functions
+    # (the dispatch loop with a fake strategy table) that the DLL does not export.
+    add_executable(wk_unit_tests tests/unit_tests.cpp ${WK_CORE_SOURCES})
+    target_include_directories(wk_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    if(WIN32)
+        target_compile_definitions(wk_unit_tests PRIVATE _WIN32_WINNT=0x0A00)
+    endif()
+    add_test(NAME unit_tests COMMAND wk_unit_tests)
+
+    # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
+    add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
+    target_link_libraries(wk_cpp_wrapper_test PRIVATE windows_kill)
+    set_target_properties(wk_cpp_wrapper_test PROPERTIES CXX_STANDARD 17)
+    add_test(NAME cpp_wrapper COMMAND wk_cpp_wrapper_test)
+
+    # The public header compiled as C11, with the same warnings as the library.
+    add_executable(wk_c_header_test tests/c_header_test.c)
+    target_link_libraries(wk_c_header_test PRIVATE windows_kill)
+    set_target_properties(wk_c_header_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(wk_c_header_test PRIVATE /W4 $<$<BOOL:${WK_WERROR}>:/WX>)
+    else()
+        target_compile_options(wk_c_header_test PRIVATE -Wall -Wextra -Wpedantic $<$<BOOL:${WK_WERROR}>:-Werror>)
+    endif()
+    add_test(NAME c_header COMMAND wk_c_header_test)
+
+    # CLI tests that never send a signal, so they're safe on any platform.
+    add_test(NAME cli_help COMMAND wk-cli -h)
+    add_test(NAME cli_list COMMAND wk-cli -l)
+    # --version shows the full version, pre-release label included.
+    string(REPLACE "." "\\." WK_VERSION_REGEX "Windows Kill ${WK_VERSION_STRING} ")
+    add_test(NAME cli_version COMMAND wk-cli --version)
+    set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "${WK_VERSION_REGEX}")
+    # Each usage error must print its own message. Matching the text (not just a non-zero exit)
+    # means a parser that accepts the bad input fails these tests.
+    add_test(NAME cli_no_arguments COMMAND wk-cli)
+    set_tests_properties(cli_no_arguments PROPERTIES PASS_REGULAR_EXPRESSION "Not enough argument")
+    add_test(NAME cli_bad_signal COMMAND wk-cli -SIGFOO 1236)
+    set_tests_properties(cli_bad_signal PROPERTIES PASS_REGULAR_EXPRESSION "Signal type -SIGFOO not supported")
+    add_test(NAME cli_bad_method COMMAND wk-cli --method=bogus -SIGINT 1236)
+    set_tests_properties(cli_bad_method PROPERTIES PASS_REGULAR_EXPRESSION "Unknown method in --method=bogus")
+    add_test(NAME cli_zero_pid COMMAND wk-cli -SIGINT 0)
+    set_tests_properties(cli_zero_pid PROPERTIES PASS_REGULAR_EXPRESSION "Invalid pid: 0")
+    add_test(NAME cli_unaligned_pid COMMAND wk-cli -SIGINT 1233)
+    set_tests_properties(cli_unaligned_pid PROPERTIES PASS_REGULAR_EXPRESSION "Invalid pid: 1233 \\(a Windows process ID never has its two low bits set\\)")
+    add_test(NAME cli_signal_without_pid COMMAND wk-cli -SIGINT)
+    set_tests_properties(cli_signal_without_pid PROPERTIES PASS_REGULAR_EXPRESSION "Not enough argument")
+    add_test(NAME cli_negative_wait COMMAND wk-cli -SIGTERM 1236 --wait=-1)
+    set_tests_properties(cli_negative_wait PROPERTIES PASS_REGULAR_EXPRESSION "Invalid --wait=-1")
+    add_test(NAME cli_zero_close_end COMMAND wk-cli -SIGCLOSE 1236 --close-ends-process=0)
+    set_tests_properties(cli_zero_close_end PROPERTIES PASS_REGULAR_EXPRESSION "Invalid --close-ends-process=0")
+    add_test(NAME cli_close_end_needs_sigclose COMMAND wk-cli -SIGINT 1236 --close-ends-process)
+    set_tests_properties(cli_close_end_needs_sigclose PROPERTIES PASS_REGULAR_EXPRESSION "applies to -SIGCLOSE only")
+
+    if(WIN32)
+        # Integration tests send real console signals, so they only run on Windows.
+        add_executable(wk_ctrl_child tests/integration/ctrl_child.cpp)
+        target_compile_definitions(wk_ctrl_child PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_ctrl_child PRIVATE -municode)
+        endif()
+
+        add_executable(wk_helper_attach_test tests/integration/helper_attach_test.cpp)
+        target_compile_definitions(wk_helper_attach_test PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_helper_attach_test PRIVATE windows_kill)
+        if(MINGW)
+            target_link_options(wk_helper_attach_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_helper_attach_test wk_ctrl_child)
+
+        # The helper's CtrlRoutine finder must find the same address as the export, where there is one.
+        add_executable(wk_ctrl_routine_probe tests/integration/ctrl_routine_probe.cpp src/helper/ctrl_routine_finder.cpp)
+        target_compile_definitions(wk_ctrl_routine_probe PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+        if(MINGW)
+            target_link_options(wk_ctrl_routine_probe PRIVATE -municode)
+        endif()
+        add_test(NAME ctrl_routine_probe COMMAND wk_ctrl_routine_probe)
+
+        add_executable(wk_launch_test tests/integration/launch_styles_test.cpp)
+        target_compile_definitions(wk_launch_test PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_launch_test PRIVATE windows_kill)
+        if(MINGW)
+            target_link_options(wk_launch_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_launch_test wk_ctrl_child)
+
+        add_executable(wk_gui_child tests/integration/gui_child.cpp)
+        target_compile_definitions(wk_gui_child PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_gui_child PRIVATE user32)
+        if(MINGW)
+            target_link_options(wk_gui_child PRIVATE -municode)
+        endif()
+
+        add_executable(wk_gui_test tests/integration/gui_test.cpp)
+        target_compile_definitions(wk_gui_test PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_gui_test PRIVATE windows_kill)
+        if(MINGW)
+            target_link_options(wk_gui_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_gui_test wk_gui_child wk_ctrl_child)
+
+        add_executable(wk_cli_wait_test tests/integration/cli_wait_test.cpp)
+        target_compile_definitions(wk_cli_wait_test PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_cli_wait_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_cli_wait_test wk-cli wk_gui_child)
+
+        add_executable(wk_sibling_host tests/integration/sibling_host.cpp)
+        target_compile_definitions(wk_sibling_host PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_sibling_host PRIVATE -municode)
+        endif()
+        add_dependencies(wk_sibling_host wk_ctrl_child)
+
+        add_executable(wk_sibling_test tests/integration/sibling_test.cpp)
+        target_compile_definitions(wk_sibling_test PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_sibling_test PRIVATE windows_kill)
+        if(MINGW)
+            target_link_options(wk_sibling_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_sibling_test wk_ctrl_child wk-cli wk_sibling_host)
+
+        add_executable(wk_cli_break_test tests/integration/cli_break_test.cpp)
+        target_compile_definitions(wk_cli_break_test PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_cli_break_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_cli_break_test wk-cli wk_ctrl_child wk_sibling_host)
+
+        add_executable(wk_sibling_break_test tests/integration/sibling_break_test.cpp)
+        target_compile_definitions(wk_sibling_break_test PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_sibling_break_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_sibling_break_test wk_ctrl_child wk_sibling_host)
+
+        # Register the integration tests with CTest. They send real console signals, so they run one
+        # at a time, and each gets its own scratch directory.
+        set(WK_TEST_SCRATCH "${CMAKE_BINARY_DIR}/test-scratch")
+        file(MAKE_DIRECTORY "${WK_TEST_SCRATCH}")
+        set(WK_CHILD $<TARGET_FILE:wk_ctrl_child>)
+        set(WK_HOST $<TARGET_FILE:wk_sibling_host>)
+        set(WK_CLI $<TARGET_FILE:wk-cli>)
+        set(WK_GUI_CHILD $<TARGET_FILE:wk_gui_child>)
+        add_test(NAME helper_attach COMMAND wk_helper_attach_test ${WK_CHILD} ${WK_TEST_SCRATCH})
+        add_test(NAME launch_styles COMMAND wk_launch_test ${WK_CHILD} ${WK_TEST_SCRATCH})
+        add_test(NAME gui_refusal COMMAND wk_gui_test ${WK_GUI_CHILD} ${WK_CHILD} ${WK_TEST_SCRATCH})
+        add_test(NAME cli_wait COMMAND wk_cli_wait_test ${WK_CLI} ${WK_GUI_CHILD} ${WK_TEST_SCRATCH})
+        add_test(NAME sibling COMMAND wk_sibling_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
+        add_test(NAME sibling_break_all COMMAND wk_sibling_break_test ${WK_HOST} ${WK_CHILD} ${WK_TEST_SCRATCH} all)
+        add_test(NAME sibling_break_group COMMAND wk_sibling_break_test ${WK_HOST} ${WK_CHILD} ${WK_TEST_SCRATCH} group)
+        add_test(NAME cli_break_group COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} group)
+        add_test(NAME cli_break_none COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} none)
+        add_test(NAME cli_break_refused COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} refused)
+        set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused
+                             PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
+        # Label the tests that start real console and GUI processes, so CI can run them apart from
+        # the rest (ctest -L integration / -LE integration).
+        set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused
+                             PROPERTIES LABELS integration)
+    endif()
+endif()
+
+# Warnings for the command-line tool and the test programs, the same as the library.
+function(wk_apply_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+        if(WK_WERROR)
+            target_compile_options(${target} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        if(WK_WERROR)
+            target_compile_options(${target} PRIVATE -Werror)
+        endif()
+    endif()
+endfunction()
+
+foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe)
+    if(TARGET ${t})
+        wk_apply_warnings(${t})
+    endif()
+endforeach()
