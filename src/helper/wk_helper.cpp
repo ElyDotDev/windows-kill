@@ -26,8 +26,13 @@
  *   nothing sent:    helper_error_code(err), helper_attach_failure_code(err), kHelperSharedConsole,
  *                    kHelperOthersOnConsole, kHelperRoutineMismatch, kHelperProtocolMismatch
  *
- * Runs as a separate process so the caller's own console is never attached or detached.
+ * Runs as a separate process so the caller's own console is never attached or detached. The code
+ * is in helper_main (wk_helper.hpp): wk-helper-*.exe runs it from wmain (wk_helper_main.cpp), and
+ * windows-kill.exe from main when its first argument is --wk-helper, so the command-line tool can be
+ * its own native helper.
  */
+#include "wk_helper.hpp"
+
 #include <windows.h>
 
 #include "../../include/windows_kill.h" /* WK_CLOSE_END_MS_MAX only; the helper doesn't link the library */
@@ -177,7 +182,9 @@ bool console_processes(std::vector<DWORD>& list, DWORD& error) {
 
 } // namespace
 
-int wmain(int argc, wchar_t* argv[]) {
+namespace wk::helper {
+
+int helper_main(int argc, wchar_t* argv[]) {
     /* Checked before anything else: another version may mean anything by the other arguments. */
     DWORD protocol = 0;
     if (argc < 2 || !parse_number(argv[1], 0xFFFFul, protocol) || protocol != wk::common::kHelperProtocol) {
@@ -334,3 +341,5 @@ int wmain(int argc, wchar_t* argv[]) {
     FreeConsole();
     return static_cast<int>(exit_code);
 }
+
+} // namespace wk::helper

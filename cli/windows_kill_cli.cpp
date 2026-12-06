@@ -20,6 +20,11 @@
  * Exit codes: 0 success; 1 usage; 2 invalid argument; 3 no such process; 4 permission denied;
  * 5 target not attached to a console; 6 no delivery method succeeded; 7 system error;
  * 8 still running (after --wait, or -SIGCLOSE --close-ends-process could not end it).
+ *
+ * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
+ * is also the library's native helper: run with --wk-helper first, it is wk-helper-*.exe instead of
+ * the command-line tool (see run_as_helper). Only a 64-bit build's 32-bit targets still need a
+ * helper file, wk-helper-x86.exe, next to it.
  */
 #include <cstdio>
 #include <cerrno>
@@ -31,6 +36,14 @@
 #endif
 
 #include "windows_kill.h"
+
+#if defined(_WIN32) && defined(WK_SELF_HELPER)
+#include "common/helper_codes.hpp"
+#include "helper/wk_helper.hpp"
+
+#include <string>
+#include <vector>
+#endif
 
 namespace {
 
@@ -274,9 +287,35 @@ void print_result(const wk_result& result, wk_signal sig, unsigned long pid) {
     }
 }
 
+#if defined(_WIN32) && defined(WK_SELF_HELPER)
+/*
+ * The helper mode: argv[0] is --wk-helper, then the helper's arguments. Every one of them is a word
+ * or a decimal number in ASCII, so each byte becomes one wide character; any other byte becomes '?',
+ * which the helper refuses like any bad argument.
+ */
+int run_as_helper(int argc, char* argv[]) {
+    std::vector<std::wstring> wide(static_cast<std::size_t>(argc));
+    std::vector<wchar_t*> pointers(static_cast<std::size_t>(argc) + 1, nullptr);
+    for (int i = 0; i < argc; ++i) {
+        for (const char* c = argv[i]; *c != '\0'; ++c) {
+            const unsigned char byte = static_cast<unsigned char>(*c);
+            wide[i].push_back(byte < 0x80 ? static_cast<wchar_t>(byte) : L'?');
+        }
+        pointers[i] = wide[i].data();
+    }
+    return wk::helper::helper_main(argc, pointers.data());
+}
+#endif
+
 } // namespace
 
 int main(int argc, char* argv[]) {
+#if defined(_WIN32) && defined(WK_SELF_HELPER)
+    /* First, before any output or other work: in helper mode this process is only the helper. */
+    if (argc >= 2 && std::strcmp(argv[1], wk::common::kHelperModeArgumentNarrow) == 0) {
+        return run_as_helper(argc - 1, argv + 1);
+    }
+#endif
     if (argc == 1) {
         std::fprintf(stderr, "Not enough argument. Use -h for help.\n");
         return kUsage;

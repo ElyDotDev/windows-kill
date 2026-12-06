@@ -38,8 +38,8 @@ struct MachineTypeInfo {
     ULONG  machine_attributes;
 };
 
-/* The module's directory, or an empty path and the Win32 error (never 0) of the step that failed. */
-struct ModuleDirectory {
+/* A path, or an empty path and the Win32 error (never 0) of the step that failed. */
+struct PathOrError {
     std::wstring path;
     DWORD error = 0;
 };
@@ -49,14 +49,8 @@ DWORD error_or(DWORD fallback) {
     return error != 0 ? error : fallback;
 }
 
-ModuleDirectory compute_module_directory() {
-    HMODULE module = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(&module_directory), &module)) {
-        return {{}, error_or(ERROR_MOD_NOT_FOUND)};
-    }
-
+/* The full path of `module` (nullptr: the executable), or an empty path and the Win32 error (never 0). */
+PathOrError module_path(HMODULE module) {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
         const DWORD length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
@@ -65,16 +59,40 @@ ModuleDirectory compute_module_directory() {
         }
         if (length < path.size() - 1) {
             path.resize(length);
-            break;
+            return {path, 0};
         }
         path.resize(path.size() * 2);
     }
+}
 
-    const std::size_t slash = path.find_last_of(L"\\/");
+PathOrError compute_module_directory() {
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&module_directory), &module)) {
+        return {{}, error_or(ERROR_MOD_NOT_FOUND)};
+    }
+
+    PathOrError found = module_path(module);
+    if (found.error != 0) {
+        return found;
+    }
+    const std::size_t slash = found.path.find_last_of(L"\\/");
     if (slash == std::wstring::npos) {
         return {{}, ERROR_PATH_NOT_FOUND};
     }
-    return {path.substr(0, slash + 1), 0};
+    return {found.path.substr(0, slash + 1), 0};
+}
+
+/* The helper file for this build's machine. */
+const wchar_t* native_helper_name() {
+#if defined(_M_ARM64) || defined(__aarch64__)
+    return L"wk-helper-arm64.exe";
+#elif defined(_WIN64)
+    return L"wk-helper-x64.exe";
+#else
+    return L"wk-helper-x86.exe";
+#endif
 }
 
 } // namespace
@@ -84,22 +102,12 @@ std::uint32_t module_directory(std::wstring& out) {
      * Looked up once: the module does not move while the process runs. The error is kept with it,
      * since a later call runs no Win32 function that would set the thread's last error.
      */
-    static const ModuleDirectory cached = compute_module_directory();
+    static const PathOrError cached = compute_module_directory();
     if (cached.error != 0) {
         return cached.error;
     }
     out = cached.path;
     return 0;
-}
-
-std::wstring native_helper_name() {
-#if defined(_M_ARM64) || defined(__aarch64__)
-    return L"wk-helper-arm64.exe";
-#elif defined(_WIN64)
-    return L"wk-helper-x64.exe";
-#else
-    return L"wk-helper-x86.exe";
-#endif
 }
 
 bool process_is_wow64(void* process) {
@@ -345,15 +353,33 @@ RouteResult route_for(std::uint32_t pid, void* held) {
     return {true, 0, route_to_target(process.get())};
 }
 
-HelperResult run_helper(const std::wstring& helper_name, const std::wstring& args, std::uint32_t extra_wait_ms) {
-    std::wstring directory;
-    if (const std::uint32_t error = module_directory(directory); error != 0) {
-        return {false, error, 0};
+HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
+    std::wstring path;
+    std::wstring mode_argument;
+#if defined(WK_SELF_HELPER)
+    if (program == HelperProgram::Native) {
+        /*
+         * The command-line tool is its own native helper: the same build, so the protocol always
+         * matches, and nothing else needs to sit next to it. Looked up once, like the module directory.
+         */
+        static const PathOrError self = module_path(nullptr);
+        if (self.error != 0) {
+            return {false, self.error, 0};
+        }
+        path = self.path;
+        mode_argument = std::wstring(wk::common::kHelperModeArgument) + L" ";
     }
-    const std::wstring path = directory + helper_name;
+#endif
+    if (path.empty()) {
+        std::wstring directory;
+        if (const std::uint32_t error = module_directory(directory); error != 0) {
+            return {false, error, 0};
+        }
+        path = directory + (program == HelperProgram::X86 ? L"wk-helper-x86.exe" : native_helper_name());
+    }
     /* The protocol version goes first, so a helper from another version refuses (helper_codes.hpp). */
-    std::wstring command_line =
-        L"\"" + path + L"\" " + std::to_wstring(wk::common::kHelperProtocol) + L" " + args;
+    std::wstring command_line = L"\"" + path + L"\" " + mode_argument +
+                                std::to_wstring(wk::common::kHelperProtocol) + L" " + args;
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -392,7 +418,6 @@ HelperResult run_helper(const std::wstring& helper_name, const std::wstring& arg
 namespace wk::core {
 
 std::uint32_t module_directory(std::wstring&) { return 50; /* ERROR_NOT_SUPPORTED */ }
-std::wstring native_helper_name() { return L""; }
 bool process_is_wow64(void*) { return false; }
 bool self_is_wow64() { return false; }
 unsigned short native_machine() { return 0; }
@@ -414,7 +439,7 @@ WaitState poll_target(void*) { return WaitState::Running; }
 bool target_exited(void*) { return false; }
 std::uint32_t target_pid(void*) { return 0; }
 bool is_console_program(void*) { return false; }
-HelperResult run_helper(const std::wstring&, const std::wstring&, std::uint32_t) {
+HelperResult run_helper(HelperProgram, const std::wstring&, std::uint32_t) {
     return {false, 0, 0};
 }
 

@@ -34,7 +34,7 @@ Outcome helper_attach(const Request& request) {
                                                                          : wk::common::kHelperEventCtrlC) + L" " +
                               std::to_wstring(GetCurrentProcessId());
 
-    return helper_run_outcome(run_helper(native_helper_name(), args));
+    return helper_run_outcome(run_helper(HelperProgram::Native, args));
 }
 
 } // namespace wk::core

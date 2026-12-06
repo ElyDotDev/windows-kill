@@ -102,6 +102,8 @@ $results += Run-Test "cli_break_none" "wk_cli_break_test.exe" @((Join-Path $Dir 
 
 $results += Run-Test "cli_break_refused" "wk_cli_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch, "refused") $null
 
+$results += Run-Test "cli_single" "wk_cli_single_test.exe" @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
+
 $results | Set-Content -Path (Join-Path $Dir "test-results.txt")
 
 Add-Content -Path (Join-Path $Dir "test-results.txt") -Value "CTEST DONE"

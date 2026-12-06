@@ -88,7 +88,7 @@ set(WK_HELPER_X86 "" CACHE FILEPATH "Path to a built 32-bit wk-helper-x86.exe to
 if(WIN32)
     # Helper process, one per bitness. At runtime it must sit in the directory of the module that
     # contains the library code: next to the DLL, or next to the executable for a static build.
-    add_executable(wk-helper src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
+    add_executable(wk-helper src/helper/wk_helper_main.cpp src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
     target_compile_definitions(wk-helper PRIVATE UNICODE _UNICODE)
     if(MINGW)
         # Use wmain as the console entry point (MinGW defaults to main).
@@ -140,24 +140,28 @@ if(BUILD_SHARED_LIBS)
     wk_add_version_resource(windows_kill "windows-kill library" "windows_kill.dll" "VFT_DLL")
 endif()
 
-if(MSVC)
-    target_compile_options(windows_kill PRIVATE /W4 /permissive- /utf-8)
-    target_compile_definitions(windows_kill PRIVATE _CRT_SECURE_NO_WARNINGS)
-else()
-    target_compile_options(windows_kill PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-if(WK_WERROR)
+# The library's warning settings, for every target that compiles its sources.
+function(wk_library_warnings target)
     if(MSVC)
-        target_compile_options(windows_kill PRIVATE /WX)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 $<$<BOOL:${WK_WERROR}>:/WX>)
+        target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
     else()
-        target_compile_options(windows_kill PRIVATE -Werror)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic $<$<BOOL:${WK_WERROR}>:-Werror>)
     endif()
-endif()
+endfunction()
+wk_library_warnings(windows_kill)
 
-# Command-line tool. Its output file is windows-kill(.exe).
-add_executable(wk-cli cli/windows_kill_cli.cpp)
-target_link_libraries(wk-cli PRIVATE windows_kill)
+# Command-line tool. Its output file is windows-kill(.exe). It compiles the library in rather than
+# loading windows_kill.dll, and on Windows the helper too (WK_SELF_HELPER): it runs itself as the
+# native helper, so windows-kill.exe needs no other file, except wk-helper-x86.exe in a 64-bit
+# build for 32-bit targets.
+add_executable(wk-cli cli/windows_kill_cli.cpp ${WK_CORE_SOURCES})
+target_include_directories(wk-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(WIN32)
+    target_sources(wk-cli PRIVATE src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
+    target_compile_definitions(wk-cli PRIVATE WK_SELF_HELPER _WIN32_WINNT=0x0A00)
+endif()
+wk_library_warnings(wk-cli)
 set_target_properties(wk-cli PROPERTIES OUTPUT_NAME windows-kill)
 wk_add_version_resource(wk-cli "windows-kill command-line tool" "windows-kill.exe" "VFT_APP")
 
@@ -300,6 +304,13 @@ if(WK_BUILD_TESTS)
         endif()
         add_dependencies(wk_sibling_break_test wk_ctrl_child wk_sibling_host)
 
+        add_executable(wk_cli_single_test tests/integration/cli_single_test.cpp)
+        target_compile_definitions(wk_cli_single_test PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_cli_single_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_cli_single_test wk-cli wk_ctrl_child)
+
         # Register the integration tests with CTest. They send real console signals, so they run one
         # at a time, and each gets its own scratch directory.
         set(WK_TEST_SCRATCH "${CMAKE_BINARY_DIR}/test-scratch")
@@ -318,13 +329,14 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_break_group COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} group)
         add_test(NAME cli_break_none COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} none)
         add_test(NAME cli_break_refused COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} refused)
+        add_test(NAME cli_single COMMAND wk_cli_single_test ${WK_CLI} ${WK_CHILD} ${WK_TEST_SCRATCH})
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single
                              PROPERTIES LABELS integration)
     endif()
 endif()

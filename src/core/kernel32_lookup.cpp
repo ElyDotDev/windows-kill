@@ -149,7 +149,7 @@ unsigned helper_event_for(const Request& request) {
  * target. Used for a 32-bit target of a 64-bit caller, and where this process can't find
  * CtrlRoutine because it isn't exported (the helper then finds it another way).
  */
-Outcome inject_via_helper(const Request& request, const std::wstring& helper) {
+Outcome inject_via_helper(const Request& request, HelperProgram helper) {
     const std::uint32_t end_ms = close_end_ms(request);
     const unsigned helper_event = helper_event_for(request);
     std::wstring args = L"kernel32 " + std::to_wstring(request.pid) + L" " + std::to_wstring(helper_event) + L" " +
@@ -185,7 +185,7 @@ Outcome kernel32_lookup(const Request& request) {
      */
     switch (route) {
         case TargetRoute::ViaX86Helper:
-            return inject_via_helper(request, L"wk-helper-x86.exe");
+            return inject_via_helper(request, HelperProgram::X86);
         case TargetRoute::Unsupported:
             return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
         case TargetRoute::SameMachine:
@@ -194,7 +194,7 @@ Outcome kernel32_lookup(const Request& request) {
 
     if (resolve_ctrl_routine() == nullptr) {
         /* Not exported on this Windows build: the native helper finds CtrlRoutine and injects. */
-        return inject_via_helper(request, native_helper_name());
+        return inject_via_helper(request, HelperProgram::Native);
     }
 
     std::uint32_t error = 0;

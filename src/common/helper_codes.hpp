@@ -97,6 +97,13 @@ constexpr std::uint32_t kHelperOutcomeUnknown = 0xFFFF0003u;
  */
 constexpr unsigned kHelperProtocol = 3; /* 2: kHelperRoutineMismatch. 3: every exit code marked */
 
+/*
+ * The first argument that runs windows-kill.exe as its own native helper: the helper's arguments
+ * follow it, protocol version first. Not a documented option of the command-line tool.
+ */
+constexpr char kHelperModeArgumentNarrow[] = "--wk-helper";
+constexpr wchar_t kHelperModeArgument[] = L"--wk-helper";
+
 /* Helper exit code: the helper doesn't speak the library's protocol version. Nothing was sent. */
 constexpr std::uint32_t kHelperProtocolMismatch = 0xFFFF0004u;
 
