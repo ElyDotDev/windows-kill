@@ -1,0 +1,152 @@
+/*
+ * WINDOW_CLOSE delivery method (Windows only). Used for WK_SIGTERM.
+ *
+ * Posts WM_CLOSE to every top-level window owned by the target, which is what `taskkill` does
+ * without /F. The app decides what to do: it may close, show a prompt, or ignore the request. So a
+ * Delivered result means the request was posted, not that the process has exited.
+ *
+ * A console program has no window of its own (its console window belongs to the console host, and
+ * closing it would signal every process on that console). For one, the method instead starts a
+ * target-only CTRL_CLOSE_EVENT through KERNEL32_LOOKUP: the program's close handler runs, as on a
+ * console close. A handler that returns TRUE keeps it running, so this is a request too. A program
+ * with no handler is ended by Windows' default one (exit code 0xC000013A). Only programs built for
+ * the console subsystem get it: a GUI program with only hidden windows has no close handler, and the
+ * default one would end it abruptly. The close event starts a thread in the target, so it is sent
+ * only when WK_METHOD_KERNEL32_LOOKUP is enabled too, which it is by default.
+ */
+#include "strategies.hpp"
+
+#include "process_util.hpp"
+
+#include "../common/unique_handle.hpp"
+
+#if defined(_WIN32)
+
+#include <windows.h>
+
+#include <cwchar>
+
+namespace wk::core {
+
+namespace {
+
+struct Scan {
+    DWORD pid;
+    DWORD owned;   /* top-level windows owned by the target */
+    DWORD posted;  /* of those, WM_CLOSE posted successfully */
+    DWORD error;   /* last PostMessage error, if any */
+};
+
+/*
+ * Windows the system creates for a process that aren't app windows: console windows and the input
+ * method (IME) windows. An IME window shows up as a top-level window of the app, but closing it
+ * doesn't close the app, so it is skipped too.
+ */
+bool is_console_or_ime_class(const wchar_t* class_name) {
+    return wcscmp(class_name, L"ConsoleWindowClass") == 0 || wcscmp(class_name, L"PseudoConsoleWindow") == 0 ||
+           wcscmp(class_name, L"IME") == 0 || wcscmp(class_name, L"MSCTFIME UI") == 0 ||
+           wcscmp(class_name, L"Default IME") == 0;
+}
+
+BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
+    Scan* scan = reinterpret_cast<Scan*>(lparam);
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    if (owner != scan->pid) {
+        return TRUE;
+    }
+    /*
+     * Only visible windows with no owner are the app's own windows, as taskkill uses. Hidden
+     * windows (COM's, for example) and owned dialogs are internal to the app, so they are not closed.
+     */
+    if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) != nullptr) {
+        return TRUE;
+    }
+    /*
+     * A console window is not the app's own window. WM_CLOSE to it closes the console, and the
+     * console host then sends a close event to every process on that console. That ends the target
+     * and anything sharing its console, so it is skipped here. A console app has no window this
+     * method can use.
+     */
+    wchar_t class_name[64] = {0};
+    GetClassNameW(window, class_name, 64);
+    if (is_console_or_ime_class(class_name)) {
+        return TRUE;
+    }
+    ++scan->owned;
+    if (PostMessageW(window, WM_CLOSE, 0, 0)) {
+        ++scan->posted;
+    } else {
+        scan->error = GetLastError();
+    }
+    return TRUE;
+}
+
+/*
+ * SIGTERM for a target without a window: a target-only close event, for console programs only. It
+ * starts a thread in the target, as KERNEL32_LOOKUP does, so it runs only when that method is enabled.
+ */
+Outcome close_console_program(const Request& request) {
+    if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+    bool console = false;
+    if (request.process != nullptr) {
+        console = is_console_program(request.process);
+    } else {
+        /* No held handle (only a caller of dispatch_send that doesn't hold one); report a refused open. */
+        const wk::common::UniqueHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, request.pid)};
+        if (!process) {
+            return {Attempt::Failed, GetLastError()};
+        }
+        console = is_console_program(process.get());
+    }
+    if (!console) {
+        /* A GUI or background program with no visible window: nothing to ask. */
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+
+    Request close = request;
+    close.sig = WK_SIGCLOSE;
+    close.close_end_ms = 0;
+    Outcome outcome = kernel32_lookup(close);
+    if (outcome.attempt == Attempt::Delivered) {
+        /* The handler may keep the program running, as WM_CLOSE may be refused. */
+        outcome.attempt = Attempt::Requested;
+    }
+    /* Otherwise KERNEL32_LOOKUP's reason stands: NOT_SUPPORTED, HELPER_MISSING, and so on. */
+    return outcome;
+}
+
+} // namespace
+
+Outcome window_close(const Request& request) {
+    if (request.sig != WK_SIGTERM) {
+        return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+    }
+
+    Scan scan{request.pid, 0, 0, 0};
+    EnumWindows(post_close, reinterpret_cast<LPARAM>(&scan));
+
+    if (scan.owned == 0) {
+        return close_console_program(request);
+    }
+    if (scan.posted == 0) {
+        return {Attempt::Failed, scan.error};
+    }
+    return {Attempt::Requested, 0};
+}
+
+} // namespace wk::core
+
+#else
+
+namespace wk::core {
+
+Outcome window_close(const Request&) {
+    return {Attempt::NotAttempted, 0};
+}
+
+} // namespace wk::core
+
+#endif

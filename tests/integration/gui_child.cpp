@@ -1,0 +1,84 @@
+/*
+ * GUI test child. Creates a top-level window and runs a message loop.
+ *
+ * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse]
+ *   On WM_CLOSE it writes "close" to the marker and destroys its window, so it exits with 0.
+ *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt.
+ *   The ready file gets this process's PID once its window exists.
+ */
+#include <windows.h>
+
+#include <cstdio>
+#include <cstring>
+
+namespace {
+
+const wchar_t kClassName[] = L"WkGuiChild";
+wchar_t g_marker[MAX_PATH];
+bool g_refuse = false;
+
+void write_text(const wchar_t* path, const char* text) {
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                              nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    DWORD written = 0;
+    WriteFile(file, text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
+    CloseHandle(file);
+}
+
+LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    switch (message) {
+        case WM_CLOSE:
+            if (g_refuse) {
+                return 0;
+            }
+            write_text(g_marker, "close");
+            DestroyWindow(window);
+            return 0;
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(window, message, wparam, lparam);
+    }
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc < 3) {
+        return 2;
+    }
+    lstrcpynW(g_marker, argv[1], MAX_PATH);
+    g_refuse = argc >= 4 && lstrcmpW(argv[3], L"refuse") == 0;
+
+    WNDCLASSW cls{};
+    cls.lpfnWndProc = window_proc;
+    cls.hInstance = GetModuleHandleW(nullptr);
+    cls.lpszClassName = kClassName;
+    if (!RegisterClassW(&cls)) {
+        return 3;
+    }
+
+    /* Shown, like a real app's window: the SIGTERM path only closes visible, unowned windows. */
+    HWND window = CreateWindowExW(0, kClassName, L"wk-gui-child", WS_OVERLAPPEDWINDOW,
+                                  CW_USEDEFAULT, CW_USEDEFAULT, 200, 100, nullptr, nullptr,
+                                  cls.hInstance, nullptr);
+    if (window == nullptr) {
+        return 4;
+    }
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+
+    char pid_text[32];
+    std::snprintf(pid_text, sizeof(pid_text), "%lu", GetCurrentProcessId());
+    write_text(argv[2], pid_text);
+
+    MSG message;
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return 0;
+}

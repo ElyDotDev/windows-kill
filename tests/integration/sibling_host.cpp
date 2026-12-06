@@ -1,0 +1,45 @@
+/*
+ * Sibling host. Starts two children that inherit this process's console, then waits.
+ *
+ * Usage: wk_sibling_host.exe <wk_ctrl_child.exe> <target marker> <target ready>
+ *                            <sibling marker> <sibling ready>
+ *
+ * The children are started directly, not through a shell, so they don't inherit a shell's
+ * Ctrl-handling state.
+ */
+#include <windows.h>
+
+#include <string>
+
+namespace {
+
+bool start_in_this_console(const std::wstring& exe, const std::wstring& marker, const std::wstring& ready,
+                          DWORD flags = 0) {
+    std::wstring command = L"\"" + exe + L"\" \"" + marker + L"\" \"" + ready + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info{};
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr,
+                        &startup, &info)) {
+        return false;
+    }
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return true;
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc != 6 && argc != 7) {
+        return 2;
+    }
+    /* Optional 7th argument "group": the target gets its own process group, so it can be signaled alone. */
+    const DWORD target_flags = (argc == 7 && lstrcmpW(argv[6], L"group") == 0) ? CREATE_NEW_PROCESS_GROUP : 0;
+    if (!start_in_this_console(argv[1], argv[2], argv[3], target_flags) ||
+        !start_in_this_console(argv[1], argv[4], argv[5])) {
+        return 3;
+    }
+    Sleep(INFINITE);
+    return 0;
+}

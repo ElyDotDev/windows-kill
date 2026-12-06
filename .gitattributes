@@ -1,0 +1,14 @@
+# Store text with LF in the repository; check out with the platform's line endings.
+* text=auto
+
+# Windows-only script files always use CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets.
+*.png binary
+*.ico binary
+*.lib binary
+*.dll binary
+*.exe binary

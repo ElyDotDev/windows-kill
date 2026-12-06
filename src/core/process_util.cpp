@@ -1,0 +1,423 @@
+#include "process_util.hpp"
+
+#include "../common/helper_codes.hpp"
+#include "../common/function_cast.hpp"
+#include "../common/unique_handle.hpp"
+
+#if defined(_WIN32)
+
+#include <windows.h>
+
+#include <cstddef>
+
+namespace wk::core {
+
+namespace {
+
+using IsWow64Process2Fn = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
+using IsWow64ProcessFn = BOOL(WINAPI*)(HANDLE, PBOOL);
+
+/*
+ * A kernel32 function that not every supported Windows has, looked up at run time; nullptr if
+ * missing. Linking it directly would stop the library from loading there (STATUS_ENTRYPOINT_NOT_FOUND):
+ * IsWow64Process2, for one, isn't on every Windows Server 2016 build, and GetProcessInformation's
+ * machine class is Windows 11's.
+ */
+template <typename Fn>
+Fn load_kernel32(const char* name) {
+    const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    return kernel32 != nullptr ? wk::common::function_cast<Fn>(GetProcAddress(kernel32, name)) : nullptr;
+}
+
+/* GetProcessInformation and its ProcessMachineTypeInfo class (9), declared here for older SDK headers. */
+using GetProcessInformationFn = BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD);
+constexpr int kProcessMachineTypeInfo = 9;
+struct MachineTypeInfo {
+    USHORT process_machine;
+    USHORT reserved;
+    ULONG  machine_attributes;
+};
+
+/* The module's directory, or an empty path and the Win32 error (never 0) of the step that failed. */
+struct ModuleDirectory {
+    std::wstring path;
+    DWORD error = 0;
+};
+
+DWORD error_or(DWORD fallback) {
+    const DWORD error = GetLastError();
+    return error != 0 ? error : fallback;
+}
+
+ModuleDirectory compute_module_directory() {
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&module_directory), &module)) {
+        return {{}, error_or(ERROR_MOD_NOT_FOUND)};
+    }
+
+    std::wstring path(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+        if (length == 0) {
+            return {{}, error_or(ERROR_PATH_NOT_FOUND)};
+        }
+        if (length < path.size() - 1) {
+            path.resize(length);
+            break;
+        }
+        path.resize(path.size() * 2);
+    }
+
+    const std::size_t slash = path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) {
+        return {{}, ERROR_PATH_NOT_FOUND};
+    }
+    return {path.substr(0, slash + 1), 0};
+}
+
+} // namespace
+
+std::uint32_t module_directory(std::wstring& out) {
+    /*
+     * Looked up once: the module does not move while the process runs. The error is kept with it,
+     * since a later call runs no Win32 function that would set the thread's last error.
+     */
+    static const ModuleDirectory cached = compute_module_directory();
+    if (cached.error != 0) {
+        return cached.error;
+    }
+    out = cached.path;
+    return 0;
+}
+
+std::wstring native_helper_name() {
+#if defined(_M_ARM64) || defined(__aarch64__)
+    return L"wk-helper-arm64.exe";
+#elif defined(_WIN64)
+    return L"wk-helper-x64.exe";
+#else
+    return L"wk-helper-x86.exe";
+#endif
+}
+
+bool process_is_wow64(void* process) {
+    const HANDLE handle = static_cast<HANDLE>(process);
+
+    static const auto is_wow64_2_fn = load_kernel32<IsWow64Process2Fn>("IsWow64Process2");
+    if (const auto is_wow64_2 = is_wow64_2_fn) {
+        USHORT machine = 0;
+        if (!is_wow64_2(handle, &machine, nullptr)) {
+            return false;
+        }
+        return machine != IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+
+    static const auto is_wow64_fn = load_kernel32<IsWow64ProcessFn>("IsWow64Process");
+    if (const auto is_wow64 = is_wow64_fn) {
+        BOOL wow64 = FALSE;
+        if (!is_wow64(handle, &wow64)) {
+            return false;
+        }
+        return wow64 != FALSE;
+    }
+
+    return false;
+}
+
+using wk::common::UniqueHandle;
+
+bool process_exists(std::uint32_t pid) {
+    if (const UniqueHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)}) {
+        return true;
+    }
+    /* Access denied still means the process exists. */
+    return GetLastError() != ERROR_INVALID_PARAMETER;
+}
+
+void* open_target(std::uint32_t pid, std::uint32_t& error) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+    if (process == nullptr && GetLastError() == ERROR_ACCESS_DENIED) {
+        /*
+         * A process may grant query access but not SYNCHRONIZE; any handle keeps the PID. Other
+         * errors (no such PID) would only fail again.
+         */
+        process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    }
+    error = process == nullptr ? GetLastError() : 0;
+    return process;
+}
+
+void* open_for(std::uint32_t pid, void* held, std::uint32_t access, std::uint32_t& error) {
+    HANDLE copy = nullptr;
+    if (held != nullptr && DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(held), GetCurrentProcess(),
+                                           &copy, access, FALSE, 0)) {
+        error = 0;
+        return copy;
+    }
+    HANDLE process = OpenProcess(access, FALSE, pid);
+    error = process == nullptr ? GetLastError() : 0;
+    return process;
+}
+
+void close_target(void* process) {
+    if (process != nullptr) {
+        CloseHandle(static_cast<HANDLE>(process));
+    }
+}
+
+WaitState poll_target(void* process) {
+    switch (WaitForSingleObject(static_cast<HANDLE>(process), 0)) {
+    case WAIT_OBJECT_0:
+        return WaitState::Exited;
+    case WAIT_FAILED:
+        return WaitState::CannotWait;
+    default:
+        return WaitState::Running;
+    }
+}
+
+bool target_exited(void* process) {
+    const HANDLE handle = static_cast<HANDLE>(process);
+    const WaitState state = poll_target(process);
+    if (state != WaitState::CannotWait) {
+        return state == WaitState::Exited;
+    }
+    /*
+     * No SYNCHRONIZE: only the library's own handle, opened with query access alone (wk_send_handle
+     * refuses a caller's handle without it). The exit code tells, except for a process that exited
+     * with 259 (STILL_ACTIVE), which reads as running. Harmless: the handle keeps its PID from being
+     * reused, so the methods reach that exited process and fail; only the status is less exact.
+     */
+    DWORD code = 0;
+    return GetExitCodeProcess(handle, &code) && code != STILL_ACTIVE;
+}
+
+namespace {
+
+/*
+ * SECTION_IMAGE_INFORMATION, which NtQueryInformationProcess returns for ProcessImageInformation:
+ * the image the process was started from, as loaded, not the file now on disk.
+ */
+struct SectionImageInformation {
+    void*         transfer_address;
+    ULONG         zero_bits;
+    SIZE_T        maximum_stack_size;
+    SIZE_T        committed_stack_size;
+    ULONG         subsystem_type;
+    ULONG         subsystem_version;
+    ULONG         operating_system_version;
+    USHORT        image_characteristics;
+    USHORT        dll_characteristics;
+    USHORT        machine;
+    BOOLEAN       image_contains_code;
+    UCHAR         image_flags;
+    ULONG         loader_flags;
+    ULONG         image_file_size;
+    ULONG         checksum;
+};
+
+constexpr int kProcessImageInformation = 37;
+
+using NtQueryInformationProcessFn = LONG(WINAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+
+NtQueryInformationProcessFn query_process_fn() {
+    static const NtQueryInformationProcessFn fn = [] {
+        NtQueryInformationProcessFn result = nullptr;
+        if (const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
+            result = wk::common::function_cast<NtQueryInformationProcessFn>(
+                GetProcAddress(ntdll, "NtQueryInformationProcess"));
+        }
+        return result;
+    }();
+    return fn;
+}
+
+} // namespace
+
+bool is_console_program(void* process) {
+    const NtQueryInformationProcessFn query = query_process_fn();
+    if (query == nullptr) {
+        return false;
+    }
+    SectionImageInformation info{};
+    if (query(static_cast<HANDLE>(process), kProcessImageInformation, &info, sizeof(info), nullptr) < 0) {
+        return false;
+    }
+    return info.subsystem_type == IMAGE_SUBSYSTEM_WINDOWS_CUI;
+}
+
+std::uint32_t target_pid(void* process) {
+    return GetProcessId(static_cast<HANDLE>(process));
+}
+
+/* This process's machine and WOW64 state never change, so they are looked up once. */
+bool self_is_wow64() {
+    static const bool cached = process_is_wow64(GetCurrentProcess());
+    return cached;
+}
+
+namespace {
+
+unsigned short native_machine_uncached() {
+    static const auto is_wow64_2_fn = load_kernel32<IsWow64Process2Fn>("IsWow64Process2");
+    if (const auto is_wow64_2 = is_wow64_2_fn) {
+        USHORT process_machine = 0;
+        USHORT native = 0;
+        if (is_wow64_2(GetCurrentProcess(), &process_machine, &native)) {
+            return native;
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+unsigned short native_machine() {
+    static const unsigned short cached = native_machine_uncached();
+    return cached;
+}
+
+unsigned short running_machine(void* process) {
+    const HANDLE handle = static_cast<HANDLE>(process);
+    /*
+     * GetProcessInformation(ProcessMachineTypeInfo) gives the machine a process really runs, including
+     * x64 under ARM64 emulation. It exists from Windows 11 (build 22000); older systems fail the call.
+     */
+    static const auto get_info_fn = load_kernel32<GetProcessInformationFn>("GetProcessInformation");
+    if (const auto get_info = get_info_fn) {
+        MachineTypeInfo info{};
+        if (get_info(handle, kProcessMachineTypeInfo, &info, sizeof(info)) && info.process_machine != 0) {
+            return info.process_machine;
+        }
+    }
+    static const auto is_wow64_2_fn = load_kernel32<IsWow64Process2Fn>("IsWow64Process2");
+    if (const auto is_wow64_2 = is_wow64_2_fn) {
+        USHORT process_machine = 0;
+        USHORT native = 0;
+        if (!is_wow64_2(handle, &process_machine, &native)) {
+            return 0;
+        }
+        if (process_machine != IMAGE_FILE_MACHINE_UNKNOWN) {
+            return process_machine; /* a WOW64 process (x86 or ARM32) */
+        }
+        /*
+         * Not WOW64. On ARM64 Windows that covers both native ARM64 and emulated x64 processes,
+         * which IsWow64Process2 cannot tell apart. Report unknown rather than guess.
+         */
+        return native == kMachineArm64 ? 0 : native;
+    }
+    return 0;
+}
+
+unsigned short self_machine() {
+    static const unsigned short cached = running_machine(GetCurrentProcess());
+    return cached;
+}
+
+TargetRoute route_to_target(void* process) {
+    const unsigned short caller = self_machine();
+    const unsigned short target = running_machine(process);
+    const unsigned short native = native_machine();
+    /* WOW64 state matters only when neither machine type is known (Windows without IsWow64Process2). */
+    const bool types_known = caller != 0 || target != 0;
+    const bool caller_wow64 = !types_known && self_is_wow64();
+    const bool target_wow64 = !types_known && process_is_wow64(process);
+    if (machines_match(caller, target, native, caller_wow64, target_wow64)) {
+        return TargetRoute::SameMachine;
+    }
+    if ((caller == IMAGE_FILE_MACHINE_AMD64 && target == IMAGE_FILE_MACHINE_I386) ||
+        (!types_known && native != kMachineArm64 && !caller_wow64 && target_wow64)) {
+        return TargetRoute::ViaX86Helper;
+    }
+    return TargetRoute::Unsupported;
+}
+
+RouteResult route_for(std::uint32_t pid, void* held) {
+    if (held != nullptr) {
+        return {true, 0, route_to_target(held)};
+    }
+    const UniqueHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
+    if (!process) {
+        return {false, GetLastError(), TargetRoute::Unsupported};
+    }
+    return {true, 0, route_to_target(process.get())};
+}
+
+HelperResult run_helper(const std::wstring& helper_name, const std::wstring& args, std::uint32_t extra_wait_ms) {
+    std::wstring directory;
+    if (const std::uint32_t error = module_directory(directory); error != 0) {
+        return {false, error, 0};
+    }
+    const std::wstring path = directory + helper_name;
+    /* The protocol version goes first, so a helper from another version refuses (helper_codes.hpp). */
+    std::wstring command_line =
+        L"\"" + path + L"\" " + std::to_wstring(wk::common::kHelperProtocol) + L" " + args;
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info{};
+
+    if (!CreateProcessW(path.c_str(), command_line.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info)) {
+        return {false, GetLastError(), 0};
+    }
+    const UniqueHandle helper_thread{info.hThread};
+    const UniqueHandle helper{info.hProcess};
+
+    if (WaitForSingleObject(helper.get(), wk::common::kHelperTimeoutMs + extra_wait_ms) != WAIT_OBJECT_0) {
+        /* A stuck helper must not hang the caller. End it and report the timeout. */
+        TerminateProcess(helper.get(), 1);
+        WaitForSingleObject(helper.get(), 1000);
+        /* The helper may already have sent its event, so the caller must not try another method. */
+        return {true, wk::common::kWinErrorTimeout, wk::common::kHelperOutcomeUnknown};
+    }
+    DWORD exit_code = 0;
+    if (!GetExitCodeProcess(helper.get(), &exit_code)) {
+        /*
+         * The helper ran, but without its exit code we cannot tell whether it sent the signal.
+         * Report the outcome as unknown so no other method sends it a second time.
+         */
+        return {true, GetLastError(), wk::common::kHelperOutcomeUnknown};
+    }
+
+    return {true, 0, static_cast<std::uint32_t>(exit_code)};
+}
+
+} // namespace wk::core
+
+#else
+
+namespace wk::core {
+
+std::uint32_t module_directory(std::wstring&) { return 50; /* ERROR_NOT_SUPPORTED */ }
+std::wstring native_helper_name() { return L""; }
+bool process_is_wow64(void*) { return false; }
+bool self_is_wow64() { return false; }
+unsigned short native_machine() { return 0; }
+unsigned short running_machine(void*) { return 0; }
+unsigned short self_machine() { return 0; }
+TargetRoute route_to_target(void*) { return TargetRoute::Unsupported; }
+RouteResult route_for(std::uint32_t, void*) { return {false, 0, TargetRoute::Unsupported}; }
+bool process_exists(std::uint32_t) { return true; }
+void* open_target(std::uint32_t, std::uint32_t& error) {
+    error = 0;
+    return nullptr;
+}
+void* open_for(std::uint32_t, void*, std::uint32_t, std::uint32_t& error) {
+    error = 0;
+    return nullptr;
+}
+void close_target(void*) {}
+WaitState poll_target(void*) { return WaitState::Running; }
+bool target_exited(void*) { return false; }
+std::uint32_t target_pid(void*) { return 0; }
+bool is_console_program(void*) { return false; }
+HelperResult run_helper(const std::wstring&, const std::wstring&, std::uint32_t) {
+    return {false, 0, 0};
+}
+
+} // namespace wk::core
+
+#endif
