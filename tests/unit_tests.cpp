@@ -54,7 +54,9 @@ inline wk_result send_handle(void* process, wk_signal sig, const wk_options* opt
 
 void test_version() {
     CHECK(wk_version() == WK_VERSION);
-    static_assert(WK_VERSION == ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH));
+    /* Each part comes back out of WK_VERSION, so none overflows into its neighbour. */
+    static_assert((WK_VERSION >> 16) == WK_VERSION_MAJOR && ((WK_VERSION >> 8) & 0xFF) == WK_VERSION_MINOR &&
+                  (WK_VERSION & 0xFF) == WK_VERSION_PATCH);
     CHECK(wk_succeeded(WK_OK) && wk_succeeded(WK_REQUESTED));
     CHECK(!wk_succeeded(WK_ERR_SYSTEM) && !wk_succeeded(WK_ERR_INVALID_ARGUMENT) && !wk_succeeded(99));
     /* The status is evaluated once, so wk_succeeded(wk_send(...)) sends once. */

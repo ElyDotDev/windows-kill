@@ -118,16 +118,16 @@ wk_result with_status(wk_status status) {
     return r;
 }
 
-wk_result invalid(void) {
+wk_result invalid() {
     return with_status(WK_ERR_INVALID_ARGUMENT);
 }
 
-wk_result no_such_process(void) {
+wk_result no_such_process() {
     return with_status(WK_ERR_NO_SUCH_PROCESS);
 }
 
 /* An exception (only std::bad_alloc is possible) never leaves a C function: it becomes this. */
-wk_result out_of_memory(void) {
+wk_result out_of_memory() {
     wk_result r = with_status(WK_ERR_SYSTEM);
     r.win32_error = 8; /* ERROR_NOT_ENOUGH_MEMORY */
     return r;
@@ -152,6 +152,8 @@ public:
     ~HeldTarget() { wk::core::close_target(process_); }
     HeldTarget(const HeldTarget&) = delete;
     HeldTarget& operator=(const HeldTarget&) = delete;
+    HeldTarget(HeldTarget&&) = delete;
+    HeldTarget& operator=(HeldTarget&&) = delete;
 
 private:
     void* process_;

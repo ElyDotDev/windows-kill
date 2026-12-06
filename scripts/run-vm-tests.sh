@@ -42,6 +42,7 @@ run_vm() {
         || { echo "  no active desktop session for $user; log it on and run again"; return; }
     # A run still going there (an interrupted one, say) holds the files: end it and its test processes,
     # and wait until they have exited, since a process lets go of its files only then.
+    # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
     ssh_ "$target" 'schtasks /End /TN wk_tests >nul 2>&1 & powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Path -like \"C:\wk\*\" }; $p | Stop-Process -Force -ErrorAction SilentlyContinue; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue"' >/dev/null 2>&1
     # One retry: a file can stay locked for a moment after its process ends.
     scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:C:/wk/" >/dev/null 2>&1 \
@@ -58,6 +59,7 @@ run_vm() {
     fi
     ssh_ "$target" "del C:\\wk\\test-results.txt 2>nul & schtasks /Create /TN wk_tests /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\run-vm-tests.ps1 -Dir C:\\wk\" /SC ONCE /ST 23:59 /RU $user /IT /F >nul && schtasks /Run /TN wk_tests" >/dev/null
     # The run takes a few minutes; poll the results file.
+    # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
     ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 150;$i++){ if (Test-Path C:\wk\test-results.txt) { if (Select-String -Path C:\wk\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path C:\wk\test-results.txt) { Get-Content C:\wk\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
 }
 

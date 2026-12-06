@@ -32,7 +32,7 @@ std::uintptr_t current_thread_start() {
         return 0;
     }
     PVOID start = nullptr;
-    if (query(GetCurrentThread(), kThreadQuerySetWin32StartAddress, &start, sizeof(start), nullptr) != 0) {
+    if (query(GetCurrentThread(), kThreadQuerySetWin32StartAddress, static_cast<PVOID>(&start), sizeof(start), nullptr) != 0) {
         return 0;
     }
     return reinterpret_cast<std::uintptr_t>(start);
