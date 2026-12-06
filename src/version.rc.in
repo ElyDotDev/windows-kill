@@ -17,7 +17,7 @@ BEGIN
             VALUE "FileDescription",  "@WK_RC_DESCRIPTION@"
             VALUE "FileVersion",      "@WK_VERSION_STRING@"
             VALUE "InternalName",     "@WK_RC_FILENAME@"
-            VALUE "LegalCopyright",   "Copyright (c) Alireza Dabiri Nejad. MIT License."
+            VALUE "LegalCopyright",   "@WK_COPYRIGHT@. MIT License."
             VALUE "OriginalFilename", "@WK_RC_FILENAME@"
             VALUE "ProductName",      "windows-kill"
             VALUE "ProductVersion",   "@WK_VERSION_STRING@"

@@ -261,3 +261,6 @@ paket-files/
 # build directories
 build-*/
 scripts/vm-hosts.txt
+
+# Release zips and checksums from scripts/package-release.ps1
+/dist/

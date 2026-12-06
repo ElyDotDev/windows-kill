@@ -37,6 +37,9 @@ if(NOT WK_VERSION_PRERELEASE STREQUAL "")
 endif()
 message(STATUS "windows-kill ${WK_VERSION_STRING}")
 
+# The copyright line, as in LICENSE: shown by windows-kill --version and -h, and in the version resources.
+set(WK_COPYRIGHT "Copyright (c) 2017-2026 Alireza Dabiri Nejad (ElyDotDev)")
+
 # A VERSIONINFO resource for a Windows binary (shown in its Properties > Details).
 function(wk_add_version_resource target description filename filetype)
     if(NOT WIN32)
@@ -162,6 +165,7 @@ if(WIN32)
     target_compile_definitions(wk-cli PRIVATE WK_SELF_HELPER _WIN32_WINNT=0x0A00)
 endif()
 wk_library_warnings(wk-cli)
+target_compile_definitions(wk-cli PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
 set_target_properties(wk-cli PROPERTIES OUTPUT_NAME windows-kill)
 wk_add_version_resource(wk-cli "windows-kill command-line tool" "windows-kill.exe" "VFT_APP")
 
@@ -200,6 +204,11 @@ if(WK_BUILD_TESTS)
     string(REPLACE "." "\\." WK_VERSION_REGEX "Windows Kill ${WK_VERSION_STRING} ")
     add_test(NAME cli_version COMMAND wk-cli --version)
     set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "${WK_VERSION_REGEX}")
+    # --version and -h show the copyright line, which the MIT License asks to ship with the program.
+    string(REGEX REPLACE "([.()])" "\\\\\\1" WK_COPYRIGHT_REGEX "${WK_COPYRIGHT}. MIT License")
+    add_test(NAME cli_version_copyright COMMAND wk-cli --version)
+    set_tests_properties(cli_version_copyright PROPERTIES PASS_REGULAR_EXPRESSION "${WK_COPYRIGHT_REGEX}")
+    set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "${WK_COPYRIGHT_REGEX}")
     # Each usage error must print its own message. Matching the text (not just a non-zero exit)
     # means a parser that accepts the bad input fails these tests.
     add_test(NAME cli_no_arguments COMMAND wk-cli)
