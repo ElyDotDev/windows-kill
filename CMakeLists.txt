@@ -38,7 +38,7 @@ endif()
 message(STATUS "windows-kill ${WK_VERSION_STRING}")
 
 # The copyright line, as in LICENSE: shown by windows-kill --version and -h, and in the version resources.
-set(WK_COPYRIGHT "Copyright (c) 2017-2026 Alireza Dabiri Nejad (ElyDotDev)")
+set(WK_COPYRIGHT "Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev)")
 
 # A VERSIONINFO resource for a Windows binary (shown in its Properties > Details).
 function(wk_add_version_resource target description filename filetype)
