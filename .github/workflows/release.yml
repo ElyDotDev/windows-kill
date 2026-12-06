@@ -14,7 +14,7 @@ jobs:
     name: Build and draft the release
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
         shell: pwsh
         run: ./scripts/build-msvc.ps1 -Out build-msvc
