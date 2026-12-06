@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.0.0-beta.2
+
+Changes since 4.0.0-beta.1, which lists everything new in 4.0. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
+
+### Command line
+
+- `windows-kill.exe` runs on its own. The library is built into it instead of loaded from `windows_kill.dll`, and it is its own native helper: the library runs it with `--wk-helper` where it ran `wk-helper-x64.exe`, `wk-helper-x86.exe` or `wk-helper-arm64.exe` of the exe's own architecture. That argument is for the library, not a user option. So copying just the exe works, and a link to it (as winget makes) no longer fails to start for a missing DLL.
+- One helper file is still used: the x64 exe's kernel32 method reaches 32-bit processes through `wk-helper-x86.exe`. Without it, that method reports the helper missing; Ctrl+C and Ctrl+Break still reach a 32-bit process alone on its console, through the exe's own helper.
+- The zips are unchanged: `windows_kill.dll`, its import library and the helpers are still there for programs that use the library.
+
 ## 4.0.0-beta.1
 
 A beta: the interface (C API, structs, status codes, CLI options and exit codes) may still change before 4.0.0, based on feedback. The binaries are not code-signed yet.

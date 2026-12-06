@@ -59,7 +59,7 @@ extern "C" {
  * Pre-release label: "beta.1" makes this 4.0.0-beta.1; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only.
  */
-#define WK_VERSION_PRERELEASE "beta.1"
+#define WK_VERSION_PRERELEASE "beta.2"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed

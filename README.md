@@ -30,7 +30,9 @@ The methods and their limits are described in [include/windows_kill.h](include/w
 
 ## Installation
 ### Prebuilt binaries
-Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.1), so its interface may still change.
+Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.2), so its interface may still change.
+
+`windows-kill.exe` runs on its own: the library is built into it, and it is its own helper, so you can copy just the exe. The one exception is 32-bit processes from the x64 exe: its kernel32 method reaches them through `wk-helper-x86.exe`, so keep that file next to the exe for them. Without it, Ctrl+C and Ctrl+Break still reach a 32-bit process that is alone on its console.
 
 ### Build from source (CMake)
 You need CMake 3.21 or newer and a C++20 compiler. Windows 10 and Windows Server 2016 or newer are the supported systems.
@@ -54,7 +56,7 @@ Options:
 - ```WK_WERROR=ON``` treats compiler warnings as errors.
 - ```WK_BUILD_TESTS=OFF``` skips the tests.
 
-The helper executables (```wk-helper-x64.exe``` and ```wk-helper-x86.exe```, or ```wk-helper-arm64.exe``` for an ARM64 build) must sit in the same folder as the library code. For a DLL, that's the folder of ```windows_kill.dll```. For a static build, it's the folder of the executable that links the library.
+The helper executables (```wk-helper-x64.exe``` and ```wk-helper-x86.exe```, or ```wk-helper-arm64.exe``` for an ARM64 build) must sit in the same folder as the library code. For a DLL, that's the folder of ```windows_kill.dll```. For a static build, it's the folder of the executable that links the library. ```windows-kill.exe``` is the exception: it builds the library in and is its own native helper (run with ```--wk-helper```, which is for the library, not for people), so it only needs ```wk-helper-x86.exe```, in a 64-bit build, for 32-bit targets.
 
 ### Running the tests
 The integration tests send real console signals, so run them in an interactive desktop session. ```ctest``` runs them from a Windows build directory. Without CMake on Windows, ```scripts/run-vm-tests.ps1``` runs the same tests from a folder of binaries, in a desktop session:

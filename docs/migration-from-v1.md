@@ -46,6 +46,8 @@ Use the helpers that came with the library. A helper from another version is ref
 
 Without the helpers, sending to targets of your own bitness still works in most cases. Sending to 32-bit targets from a 64-bit program, and the console fallback, need them.
 
+The command-line tool needs none of this: `windows-kill.exe` has the library built in and is its own helper. Only the x64 exe uses `wk-helper-x86.exe`, for 32-bit targets.
+
 ## Command line
 
 Unchanged from v1:

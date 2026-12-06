@@ -19,8 +19,14 @@ struct HelperResult {
  */
 std::uint32_t module_directory(std::wstring& out);
 
-/* Helper executable name for this build's machine: "wk-helper-x64.exe", "wk-helper-x86.exe" or "wk-helper-arm64.exe". */
-std::wstring native_helper_name();
+/*
+ * Which helper a method runs.
+ *   Native: one for this build's machine. That is wk-helper-x64.exe, wk-helper-x86.exe or
+ *           wk-helper-arm64.exe from the module directory; in a build with WK_SELF_HELPER (the
+ *           command-line tool), the running executable itself, in its helper mode.
+ *   X86:    wk-helper-x86.exe from the module directory, for 32-bit targets of a 64-bit caller.
+ */
+enum class HelperProgram { Native, X86 };
 
 /* True if the process is a 32-bit process running under WOW64 on 64-bit Windows. */
 bool process_is_wow64(void* process);
@@ -126,10 +132,10 @@ struct RouteResult {
 RouteResult route_for(std::uint32_t pid, void* held);
 
 /*
- * Launches `helper_name` from the module directory with the protocol version and `args`, waits for it, and returns its exit
- * code. `extra_wait_ms` is added to the usual helper timeout, for a helper that waits on purpose.
+ * Launches the helper with the protocol version and `args`, waits for it, and returns its exit code.
+ * `extra_wait_ms` is added to the usual helper timeout, for a helper that waits on purpose.
  */
-HelperResult run_helper(const std::wstring& helper_name, const std::wstring& args, std::uint32_t extra_wait_ms = 0);
+HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms = 0);
 
 } // namespace wk::core
 
