@@ -278,7 +278,9 @@ DWORD run_native_helper(const std::wstring& args) {
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     std::wstring path = self;
     path = path.substr(0, path.find_last_of(L'\\') + 1);
-#if defined(_WIN64)
+#if defined(_M_ARM64) || defined(__aarch64__)
+    path += L"wk-helper-arm64.exe";
+#elif defined(_WIN64)
     path += L"wk-helper-x64.exe";
 #else
     path += L"wk-helper-x86.exe";

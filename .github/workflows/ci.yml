@@ -62,18 +62,14 @@ jobs:
             ctest --test-dir "build-msvc/$arch" -C Release -LE integration --output-on-failure
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-      # The integration tests start real console and GUI processes. Hosted runners have no desktop
-      # session like the test VMs', so these report only until they are known to pass there.
-      - name: Integration tests x64 and x86 (informational)
-        continue-on-error: true
+      # The integration tests start real console and GUI processes, one at a time.
+      - name: Integration tests x64 and x86
         shell: pwsh
         run: |
-          $failed = 0
           foreach ($arch in 'x64', 'x86') {
             ctest --test-dir "build-msvc/$arch" -C Release -L integration --output-on-failure
-            if ($LASTEXITCODE -ne 0) { $failed = $LASTEXITCODE }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          exit $failed
 
   # ARM64 built and tested on an ARM64 machine. Kept apart and non-blocking until it is known to
   # pass on the hosted ARM64 runner.
