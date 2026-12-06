@@ -11,6 +11,14 @@ foreach(part MAJOR MINOR PATCH)
     endif()
 endforeach()
 
+# The pre-release label ("beta.1", or "" for a release) is appended as -label where the version is shown.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/windows_kill.h" WK_PRERELEASE_LINE
+     REGEX "^#define WK_VERSION_PRERELEASE +\"[0-9A-Za-z.]*\"$")
+if(NOT WK_PRERELEASE_LINE MATCHES "\"([0-9A-Za-z.]*)\"")
+    message(FATAL_ERROR "WK_VERSION_PRERELEASE not found in include/windows_kill.h")
+endif()
+set(WK_VERSION_PRERELEASE "${CMAKE_MATCH_1}")
+
 project(windows_kill
     VERSION ${WK_VERSION_MAJOR}.${WK_VERSION_MINOR}.${WK_VERSION_PATCH}
     DESCRIPTION "Send POSIX-style signals to processes on Windows"
@@ -19,6 +27,15 @@ project(windows_kill
 if(WIN32)
     enable_language(RC)
 endif()
+
+# The full version, as shown: 2.0.0, or 2.0.0-beta.1 with a pre-release label.
+set(WK_VERSION_STRING "${PROJECT_VERSION}")
+set(WK_RC_FILEFLAGS "0")
+if(NOT WK_VERSION_PRERELEASE STREQUAL "")
+    string(APPEND WK_VERSION_STRING "-${WK_VERSION_PRERELEASE}")
+    set(WK_RC_FILEFLAGS "VS_FF_PRERELEASE")
+endif()
+message(STATUS "windows-kill ${WK_VERSION_STRING}")
 
 # A VERSIONINFO resource for a Windows binary (shown in its Properties > Details).
 function(wk_add_version_resource target description filename filetype)
@@ -175,6 +192,10 @@ if(WK_BUILD_TESTS)
     # CLI tests that never send a signal, so they're safe on any platform.
     add_test(NAME cli_help COMMAND wk-cli -h)
     add_test(NAME cli_list COMMAND wk-cli -l)
+    # --version shows the full version, pre-release label included.
+    string(REPLACE "." "\\." WK_VERSION_REGEX "Windows Kill ${WK_VERSION_STRING} ")
+    add_test(NAME cli_version COMMAND wk-cli --version)
+    set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "${WK_VERSION_REGEX}")
     # Each usage error must print its own message. Matching the text (not just a non-zero exit)
     # means a parser that accepts the bad input fails these tests.
     add_test(NAME cli_no_arguments COMMAND wk-cli)
@@ -300,6 +321,11 @@ if(WK_BUILD_TESTS)
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
                              sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
+        # Label the tests that start real console and GUI processes, so CI can run them apart from
+        # the rest (ctest -L integration / -LE integration).
+        set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused
+                             PROPERTIES LABELS integration)
     endif()
 endif()
 

@@ -1,6 +1,8 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.0.0-beta.1
+
+A beta: the interface (C API, structs, status codes, CLI options and exit codes) may still change before 2.0.0, based on feedback. The binaries are not code-signed yet.
 
 A rewrite. Upgrading from v1: see [docs/migration-from-v1.md](docs/migration-from-v1.md).
 
@@ -31,7 +33,7 @@ A rewrite. Upgrading from v1: see [docs/migration-from-v1.md](docs/migration-fro
 - `WK_METHOD_DEFAULT` is a marker bit (`0x80000000`), not a fixed set of methods: the library expands it at run time, so a program built against 2.0 gets a later 2.x's default set. Other bits added to the marker are tried as well; a list without the marker is used exactly as given. An empty list (`methods = 0`) is `WK_ERR_INVALID_ARGUMENT`, so a list built up from nothing that ends up empty never sends with the defaults; `WK_METHOD_NONE` is only for `wk_result.method_used`.
 - The header says how 2.x may grow (new statuses are only errors; unknown reasons and notes are opaque; structs grow at the end; values are never reused), that the functions may be called from several threads, and that they must not be called from `DllMain`. `wk_succeeded(status)`, an inline function, so its argument runs once, is true for `WK_OK` and `WK_REQUESTED`.
 - The C functions never let a C++ exception out: an allocation failure is reported as `WK_ERR_SYSTEM` with Win32 error 8 (`ERROR_NOT_ENOUGH_MEMORY`).
-- `WK_VERSION_MAJOR`/`MINOR`/`PATCH` and `WK_VERSION` in the header are the single source of the version: CMake reads them, and `wk_version()` returns `WK_VERSION`. The DLL, the CLI and the helpers carry a Windows version resource.
+- `WK_VERSION_MAJOR`/`MINOR`/`PATCH`, `WK_VERSION` and `WK_VERSION_PRERELEASE` in the header are the single source of the version: CMake reads them, and `wk_version()` returns `WK_VERSION`. `windows-kill --version` and the version resources show the full version, such as `2.0.0-beta.1`. The DLL, the CLI and the helpers carry a Windows version resource.
 - `WK_FLAG_DEBUG_TRACE` / `--trace` prints each delivery attempt.
 - v1's `warmUp` is gone: there is nothing to warm up.
 - Helpers check a protocol version first, so a helper from another release is refused (`WK_REASON_HELPER_MISMATCH`) instead of misread. A helper the Windows loader stops before it runs (a missing DLL) is reported as `WK_REASON_HELPER_MISSING`, and the next method is tried. A helper that finds the target gone from its console after attaching sends nothing and says so. A helper ignores Ctrl events right after it attaches to the target's console, before it looks at who else is there, so another send to that console rarely ends it midway (if one does, the call reports `WK_ERR_SYSTEM`; it never sends twice). Every helper exit code is one of its own, so a helper that crashes or is ended from outside (even with exit code 0 or 1) stops the method chain: a signal is never sent twice.

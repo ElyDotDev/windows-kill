@@ -1,0 +1,67 @@
+# On a version tag (v2.0.0-beta.1, v2.0.0, ...): builds with MSVC, tests, packages one zip per
+# architecture with SHA-256 checksums, and creates a draft GitHub release to review and publish.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and draft the release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build-msvc.ps1 -Out build-msvc
+      - name: Build log
+        if: always()
+        shell: pwsh
+        run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
+      - name: Test x64 and x86
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'x86') {
+            ctest --test-dir "build-msvc/$arch" -C Release -LE integration --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # Refuses a tag that isn't "v" + the version in include/windows_kill.h.
+      - name: Package
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/package-release.ps1 -Build build-msvc -Out dist -Tag $env:TAG
+      - name: Release notes from CHANGELOG.md
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:TAG.Substring(1)
+          $notes = @()
+          $inside = $false
+          foreach ($line in Get-Content CHANGELOG.md) {
+            if ($line -match '^## ') {
+              if ($inside) { break }
+              $inside = $line -eq "## $version"
+              continue
+            }
+            if ($inside) { $notes += $line }
+          }
+          if (-not $inside -and $notes.Count -eq 0) { throw "CHANGELOG.md has no '## $version' section" }
+          $notes += ''
+          $notes += 'Checksums: `SHA256SUMS.txt` (check with `sha256sum -c SHA256SUMS.txt`).'
+          Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+      - name: Draft the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $files = @(Get-ChildItem dist/*.zip | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
+          $options = @('--draft', '--verify-tag', '--title', "windows-kill $($env:TAG.Substring(1))", '--notes-file', 'release-notes.md')
+          if ($env:TAG.Contains('-')) { $options += '--prerelease' }
+          gh release create $env:TAG @files @options

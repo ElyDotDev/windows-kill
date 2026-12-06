@@ -55,6 +55,11 @@ extern "C" {
 #define WK_VERSION_MINOR 0
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
+/*
+ * Pre-release label: "beta.1" makes this 2.0.0-beta.1; "" for a release. Shown by the CLI and in the
+ * version resources. WK_VERSION and wk_version() carry the numbers only.
+ */
+#define WK_VERSION_PRERELEASE "beta.1"
 
 /*
  * Compatibility within 2.x. The ABI (function signatures, struct layouts, the values below) is fixed

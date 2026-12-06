@@ -146,11 +146,12 @@ bool parse_methods(const char* list, uint32_t& mask) {
     return mask != WK_METHOD_NONE;
 }
 
+/* The tool's version as built (with its pre-release label), and the version of the DLL it loaded. */
 void print_version() {
+    const char* label = WK_VERSION_PRERELEASE;
     const uint32_t v = wk_version();
-    std::printf("Windows Kill %u.%u.%u | Windows Kill Library %u.%u.%u\n",
-                (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF,
-                (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+    std::printf("Windows Kill %u.%u.%u%s%s | Windows Kill Library %u.%u.%u\n", WK_VERSION_MAJOR, WK_VERSION_MINOR,
+                WK_VERSION_PATCH, label[0] != '\0' ? "-" : "", label, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
 }
 
 void print_help() {
