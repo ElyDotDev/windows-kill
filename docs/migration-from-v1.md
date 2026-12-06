@@ -1,0 +1,108 @@
+# Migrating from windows-kill v1 to v2
+
+v2 is a rewrite. The command line keeps v1's signals and options, so most scripts work unchanged. The library has a new C API. This page lists what you need to check or change. The [changelog](../CHANGELOG.md) lists everything new.
+
+## Behavior changes to check first
+
+**Ctrl+C reaches the target only, not its children.** v2 signals the process whose PID you give, and nothing else on its console. If that process is a wrapper (`npm run`, a batch file, a launcher script), its child processes no longer get Ctrl+C with it, as they would if Ctrl+C were typed in the console. To get that behavior back, ask for it explicitly:
+
+```bash
+windows-kill --allow-console-wide -SIGINT 1236
+```
+
+In the library, set `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk::flag::allow_console_wide`). Without the flag, a target that can't be signaled alone and shares its console with other processes is refused with `WK_REASON_OTHERS_ON_CONSOLE` instead of hitting the others.
+
+**The caller is never signaled.** v1 raised a Ctrl event in its own process to find Windows' Ctrl handler routine, so a caller that shared a console with other processes could end them, or itself (v1's README warned about this). v2 never raises a Ctrl event on the caller's console. If you worked around this in v1, for example by starting windows-kill in its own console, you can drop the workaround.
+
+**The exit code means something now.** v1's `windows-kill.exe` always exited 0, even on errors. v2 exits with:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Sent (or, for SIGTERM, requested) |
+| 1 | Usage error |
+| 2 | Invalid argument |
+| 3 | No such process |
+| 4 | Permission denied |
+| 5 | The target isn't attached to a console the tool can reach |
+| 6 | No delivery method could send this signal (the message says why) |
+| 7 | System error, or a send whose outcome is unknown |
+| 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` could not end it |
+
+Scripts that checked the printed text should check the exit code instead. Errors now go to stderr.
+
+**Windows 10 / Server 2016 or newer.** v1 ran on Windows 7. v2 needs Windows 10, Windows Server 2016, or newer.
+
+## Deployment: ship the helpers
+
+v2 comes with helper executables that must sit in the same folder as the library code: next to `windows_kill.dll`, or next to your executable for a static build.
+
+| Your build | Ship |
+|---|---|
+| 64-bit (x64) | `wk-helper-x64.exe`, and `wk-helper-x86.exe` to reach 32-bit targets |
+| 32-bit (x86) | `wk-helper-x86.exe` |
+| ARM64 | `wk-helper-arm64.exe` |
+
+Use the helpers that came with the library. A helper from another version is refused (`WK_REASON_HELPER_MISMATCH`) rather than misused.
+
+Without the helpers, sending to targets of your own bitness still works in most cases. Sending to 32-bit targets from a 64-bit program, and the console fallback, need them.
+
+## Command line
+
+Unchanged from v1:
+
+```bash
+windows-kill -SIGBREAK 1236     # or -1
+windows-kill -SIGINT 1236       # or -2
+windows-kill -l
+windows-kill -h
+```
+
+New in v2:
+
+| Option | What it does |
+|---|---|
+| `-SIGCLOSE`, `-3` | The console close event, to the target only |
+| `-SIGTERM`, `-15` | Ask the app to close: WM_CLOSE to its windows, or its close event for a console app |
+| `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
+| `--allow-console-wide` | Let Ctrl+C / Ctrl+Break reach every process on the target's console (see above) |
+| `--close-ends-process[=MS]` | With `-SIGCLOSE`, end the process after its handler, as a real console close does |
+| `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running |
+| `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |
+| `--trace` | Print each delivery attempt to stderr |
+| `--version` | Print the versions |
+
+## Library
+
+v1's C++ library (`windows-kill-library.h`, namespace `WindowsKillLibrary`) is replaced by a C API, `windows_kill.h`, and a header-only C++17 wrapper over it, `windows_kill.hpp`.
+
+| v1 | v2 C API | v2 C++ wrapper |
+|---|---|---|
+| `#include "windows-kill-library.h"` | `#include <windows_kill.h>` | `#include <windows_kill.hpp>` |
+| `sendSignal(pid, SIGNAL_TYPE_CTRL_C)` | `wk_send(pid, WK_SIGINT, NULL, &result)` | `wk::send(pid, wk::signal::sigint)` |
+| `sendSignal(pid, SIGNAL_TYPE_CTRL_BREAK)` | `wk_send(pid, WK_SIGBREAK, NULL, &result)` | `wk::send(pid, wk::signal::sigbreak)` |
+| `warmUp()` | Remove the call: nothing to warm up | Remove the call |
+| (none) | `wk_send_handle(handle, sig, NULL, &result)` | `wk::send_handle(handle, sig)` |
+
+`wk_send_handle` takes a process handle you already hold, for example one you got from `CreateProcess`. While that handle is open, Windows can't give the PID to another process, so the signal can't reach the wrong one.
+
+### Errors
+
+v1 threw exceptions with short codes in `what()`. The C API never throws: `wk_send` returns the status, and fills a `wk_result` (if you pass one; NULL is allowed) with the status, the method that delivered, the Win32 error, a reason, and notes. Zero the struct first (`wk_result r = {0};`): `struct_size` 0 asks for the 2.0 layout, and an uninitialized one makes the call return `WK_ERR_INVALID_ARGUMENT` without sending anything, easy to mistake for a bad PID. The C++ wrapper's `wk::send` throws `wk::error`, which carries that result; `wk::try_send` returns it. `wk_succeeded(status)` is true for both success statuses: `WK_OK` (sent) and `WK_REQUESTED` (SIGTERM posted; the app may refuse).
+
+| v1 exception | v2 status | C++ wrapper |
+|---|---|---|
+| `std::invalid_argument("ESRCH")` | `WK_ERR_NO_SUCH_PROCESS` | `wk::status::no_such_process` |
+| `std::invalid_argument("EINVAL")` | `WK_ERR_INVALID_ARGUMENT` | `wk::status::invalid_argument` |
+| `std::runtime_error("EPERM")` | `WK_ERR_PERMISSION` | `wk::status::permission` |
+| `std::system_error` | `WK_ERR_SYSTEM`, with `win32_error` | `wk::status::system` |
+| other `std::runtime_error` | `WK_ERR_METHOD_UNAVAILABLE`, with `reason` | `wk::status::method_unavailable` |
+
+`wk_status_string` and `wk_reason_string` give readable text for each.
+
+### Building
+
+v1 shipped a Visual Studio 2015 solution. v2 builds with CMake 3.21+ and a C++20 compiler: Visual Studio 2022 (see `scripts/build-msvc.ps1`) or MinGW-w64. See the [README](../README.md#build-from-source-cmake).
+
+## Node.js
+
+The v1 npm package is not part of this release. A v2 npm package will follow in its own repository.

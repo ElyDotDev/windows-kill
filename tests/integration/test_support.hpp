@@ -1,0 +1,138 @@
+/*
+ * Shared helpers for the Windows integration tests. Header-only, Windows only.
+ */
+#ifndef WK_TESTS_TEST_SUPPORT_HPP
+#define WK_TESTS_TEST_SUPPORT_HPP
+
+#include <windows.h>
+
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <string>
+
+namespace wk_test {
+
+/* Failed checks in the current test program. CHECK increments it; main() returns non-zero if it isn't 0. */
+inline int failures = 0;
+
+/* How long to let a freshly started child install its Ctrl handler before signaling it. */
+constexpr DWORD kSettleMs = 1000;
+
+/* How long to wait for a child to report its PID through its ready file. */
+constexpr DWORD kReadyTimeoutMs = 15000;
+
+/* How long a child has to exit after being signaled, when it should exit. */
+constexpr DWORD kExitTimeoutMs = 10000;
+
+struct Child {
+    PROCESS_INFORMATION info{};
+    bool started = false;
+};
+
+/*
+ * Starts `exe` with `args` (already quoted where needed). Returns false if it could not be started.
+ *
+ * A new console is opened minimized and not activated. Besides not stealing focus, that keeps it
+ * in a classic conhost window: where Windows Terminal is the default terminal, a new visible console
+ * is handed off to it, and when a handed-off console starts while the previous one's Terminal window
+ * is closing, Terminal sometimes closes the new one too. Its process then gets CTRL_CLOSE_EVENT within
+ * milliseconds of starting and exits with STATUS_CONTROL_C_EXIT before the test sends anything.
+ * Minimized and hidden consoles are not handed off.
+ */
+inline bool launch(const std::wstring& exe, const std::wstring& args, DWORD flags, Child& child,
+                   SECURITY_ATTRIBUTES* process_attributes = nullptr) {
+    std::wstring command = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    if ((flags & CREATE_NEW_CONSOLE) != 0) {
+        startup.dwFlags |= STARTF_USESHOWWINDOW;
+        startup.wShowWindow = SW_SHOWMINNOACTIVE;
+    }
+    if (!CreateProcessW(exe.c_str(), command.data(), process_attributes, nullptr, FALSE, flags, nullptr, nullptr,
+                        &startup, &child.info)) {
+        return false;
+    }
+    child.started = true;
+    return true;
+}
+
+/* Closes the child's handles. Does not end the process. */
+inline void release(Child& child) {
+    if (child.started) {
+        CloseHandle(child.info.hThread);
+        CloseHandle(child.info.hProcess);
+        child.started = false;
+    }
+}
+
+/* Reads a child's PID from its ready file, waiting up to timeout_ms. */
+inline bool read_pid(const std::wstring& path, DWORD timeout_ms, DWORD& pid) {
+    for (DWORD waited = 0; waited < timeout_ms; waited += 50) {
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_EXISTING, 0, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            char buffer[32] = {0};
+            DWORD read = 0;
+            ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+            CloseHandle(file);
+            if (read > 0) {
+                pid = std::strtoul(buffer, nullptr, 10);
+                return pid != 0;
+            }
+        }
+        Sleep(50);
+    }
+    return false;
+}
+
+/* True if the process is still running after `ms` milliseconds. */
+inline bool alive_after(HANDLE process, DWORD ms) {
+    return WaitForSingleObject(process, ms) == WAIT_TIMEOUT;
+}
+
+/* Exit code of a child, or -1 if it didn't exit within `timeout_ms`. */
+inline long wait_for_exit(Child& child, DWORD timeout_ms) {
+    if (WaitForSingleObject(child.info.hProcess, timeout_ms) != WAIT_OBJECT_0) {
+        return -1;
+    }
+    DWORD code = 0;
+    GetExitCodeProcess(child.info.hProcess, &code);
+    return static_cast<long>(code);
+}
+
+/* True if the process runs under WOW64. IsWow64Process2 is looked up at runtime: it's missing on some Server 2016 builds. */
+inline bool is_wow64(HANDLE process) {
+    using Fn2 = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
+    using Fn1 = BOOL(WINAPI*)(HANDLE, PBOOL);
+
+    FARPROC proc2 = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+    if (proc2 != nullptr) {
+        Fn2 fn = nullptr;
+        std::memcpy(&fn, &proc2, sizeof(fn));
+        USHORT machine = 0;
+        return fn(process, &machine, nullptr) && machine != IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+
+    FARPROC proc1 = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process");
+    if (proc1 != nullptr) {
+        Fn1 fn = nullptr;
+        std::memcpy(&fn, &proc1, sizeof(fn));
+        BOOL wow64 = FALSE;
+        return fn(process, &wow64) && wow64 != FALSE;
+    }
+    return false;
+}
+
+} // namespace wk_test
+
+/* Records a failed check in wk_test::failures and prints the expression. */
+#define CHECK(cond)                                                                \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++wk_test::failures;                                                   \
+        }                                                                          \
+    } while (0)
+
+#endif

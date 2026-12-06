@@ -1,0 +1,107 @@
+#ifndef WK_CORE_DISPATCH_HPP
+#define WK_CORE_DISPATCH_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include "windows_kill.h"
+
+namespace wk::core {
+
+/* Outcome of one delivery attempt. Only NotAttempted and Failed allow falling back. */
+enum class Attempt {
+    Delivered,    /* signal was sent; stop the chain */
+    NotAttempted, /* method doesn't apply here (e.g. export missing); try the next one */
+    Failed,       /* method tried and failed before sending; try the next one */
+    Requested,    /* request posted, but the target may still refuse it; stop the chain */
+    Unknown       /* the helper's outcome is unknown (timed out, or exit code unreadable); it may have
+                     delivered. Stop the chain, report WK_ERR_SYSTEM */
+};
+
+/* Ctrl+C and Ctrl+Break are the only signals delivered through console Ctrl events. */
+inline bool is_ctrl_signal(wk_signal sig) {
+    return sig == WK_SIGINT || sig == WK_SIGBREAK;
+}
+
+struct Request {
+    std::uint32_t pid = 0;
+    wk_signal     sig = 0;   /* a WK_SIG* value; 0 is none */
+    std::uint32_t flags = 0;
+    std::uint32_t close_end_ms = 0; /* wk_options.close_end_ms */
+    /*
+     * The handle held on the target for the whole call (a HANDLE with at least
+     * PROCESS_QUERY_LIMITED_INFORMATION). On Windows wk_send and wk_send_handle always set it, since
+     * nothing is sent without one; it is nullptr only off Windows and when a unit test runs a method
+     * directly, and a method then opens the target by PID. Methods use it for queries and duplicate
+     * it for more access (open_for), opening by PID only when that fails, which is safe while it is held.
+     */
+    void*         process = nullptr;
+    /*
+     * The enabled methods (set by dispatch). A method that reuses another method's mechanism, as
+     * WINDOW_CLOSE uses KERNEL32_LOOKUP's for console programs, does so only if that one is enabled.
+     */
+    std::uint32_t methods = 0;
+};
+
+struct Outcome {
+    Attempt       attempt = Attempt::NotAttempted; /* the safe default: lets the dispatcher fall back */
+    std::uint32_t win32_error = 0;
+    wk_reason     reason = WK_REASON_NONE; /* set when a method is NotAttempted, to explain why */
+    bool          not_attached = false;    /* the console attach failed; win32_error is its error */
+    std::uint32_t notes = 0;               /* WK_NOTE_* for a delivered send, copied to wk_result.notes */
+};
+
+using StrategyFn = Outcome (*)(const Request&);
+
+struct Strategy {
+    wk_method   method;
+    const char* name;
+    StrategyFn  run;
+};
+
+/*
+ * This library's default set, what WK_METHOD_DEFAULT (a marker bit) expands to when a
+ * call runs. Changing it in a 2.x release reaches callers built against 2.0.
+ */
+constexpr std::uint32_t kDefaultMethods = WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_HELPER_ATTACH | WK_METHOD_WINDOW_CLOSE;
+
+/*
+ * The methods to try, from the caller's list and flags. With the default set (the WK_METHOD_DEFAULT
+ * marker), the marker is replaced by kDefaultMethods, other bits add to it, and each
+ * WK_FLAG_ALLOW_* also adds its method, so the flag alone is enough. A list without the marker was
+ * narrowed by the caller and is used as given: a flag then only permits a method already listed.
+ */
+std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags);
+
+/*
+ * Checks a caller's options (NULL allowed) and fills the methods to try (expanded, never the
+ * WK_METHOD_DEFAULT marker), the flags and close_end_ms. False if the options are invalid.
+ */
+bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags,
+                     std::uint32_t& close_end_ms);
+
+/*
+ * The last WK_REASON_* value. wk_reason is an integer, not an enum, so no compiler warns about a
+ * switch that misses a new reason; a unit test walks 1..kLastReason instead and checks each has a
+ * rank and a string. Update it when adding a reason.
+ */
+constexpr wk_reason kLastReason = WK_REASON_ROUTINE_MISMATCH;
+
+/*
+ * How specific a reason is: higher wins when several methods report one, so the most specific
+ * reason seen is reported. 0 for WK_REASON_NONE and unknown values; every real reason ranks above 0.
+ */
+int reason_rank(wk_reason reason);
+
+/* Fixed dispatch order. Methods not enabled in the caller's mask are skipped. */
+const Strategy* strategies(std::size_t& count);
+
+/* Walks the enabled strategies in order. Fills `result` and returns it. */
+wk_result dispatch_send(const Request& request, std::uint32_t methods);
+
+/* Same as dispatch_send, but with the strategy table given. Unit tests use it to inject strategies. */
+wk_result dispatch_send_with(const Request& request, std::uint32_t methods, const Strategy* table,
+                             std::size_t count);
+
+} // namespace wk::core
+
+#endif

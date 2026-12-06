@@ -1,0 +1,831 @@
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "windows_kill.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <sddl.h>
+#endif
+
+#include "../src/common/console_join.hpp"
+#include "../src/common/helper_codes.hpp"
+#include "../src/core/dispatch.hpp"
+#include "../src/core/process_util.hpp"
+#include "../src/core/strategies.hpp"
+#include "../src/core/helper_outcome.hpp"
+#if defined(_WIN32)
+#include "../src/common/function_cast.hpp"
+#include "../src/common/routine_check.hpp"
+#endif
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(cond)                                                       \
+    do {                                                                  \
+        if (!(cond)) {                                                    \
+            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                   \
+        }                                                                 \
+    } while (0)
+
+/* wk_send / wk_send_handle with the full result returned, as the tests check its fields. */
+inline wk_result send_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
+    wk_result r{};
+    const wk_status status = wk_send(pid, sig, opts, &r);
+    if (status != r.status) {
+        r.status = -1; /* the returned status must match the filled-in one */
+    }
+    return r;
+}
+
+inline wk_result send_handle(void* process, wk_signal sig, const wk_options* opts) {
+    wk_result r{};
+    const wk_status status = wk_send_handle(process, sig, opts, &r);
+    if (status != r.status) {
+        r.status = -1;
+    }
+    return r;
+}
+
+void test_version() {
+    CHECK(wk_version() == WK_VERSION);
+    static_assert(WK_VERSION == ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH));
+    CHECK(wk_succeeded(WK_OK) && wk_succeeded(WK_REQUESTED));
+    CHECK(!wk_succeeded(WK_ERR_SYSTEM) && !wk_succeeded(WK_ERR_INVALID_ARGUMENT) && !wk_succeeded(99));
+    /* The status is evaluated once, so wk_succeeded(wk_send(...)) sends once. */
+    int calls = 0;
+    const auto counted = [&calls]() { ++calls; return static_cast<wk_status>(WK_REQUESTED); };
+    CHECK(wk_succeeded(counted()));
+    CHECK(calls == 1);
+}
+
+void test_status_strings() {
+    CHECK(std::strcmp(wk_status_string(WK_OK), "ok") == 0);
+    CHECK(wk_status_string(WK_ERR_SYSTEM) != nullptr);
+    CHECK(std::strcmp(wk_status_string(999), "unknown status") == 0);
+}
+
+/*
+ * A PID no process has, for tests that must get past option checks without signaling anything:
+ * on Windows the call stops at WK_ERR_NO_SUCH_PROCESS, elsewhere no method exists.
+ */
+constexpr std::uint32_t kNoSuchPid = 0x7FFFFFF0u;
+
+void test_rejects_pid_zero() {
+    wk_result r = send_pid(0, WK_SIGINT, nullptr);
+    CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
+}
+
+/*
+ * A PID with either low bit set is refused before anything runs: Windows would open the process
+ * whose PID has them clear. The same PID with the bits clear gets past the check.
+ */
+void test_rejects_pid_with_low_bits() {
+    for (const std::uint32_t bits : {1u, 2u, 3u}) {
+        CHECK(send_pid(kNoSuchPid | bits, WK_SIGINT, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+    }
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, nullptr).status != WK_ERR_INVALID_ARGUMENT);
+}
+
+void test_rejects_unknown_signal() {
+    wk_result r = send_pid(kNoSuchPid, 42, nullptr);
+    CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
+}
+
+void test_rejects_short_options_struct() {
+    wk_options opts{};
+    opts.struct_size = 1; /* smaller than the struct: caller is from an incompatible ABI */
+    opts.methods = WK_METHOD_DEFAULT;
+    wk_result r = send_pid(kNoSuchPid, WK_SIGINT, &opts);
+    CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* close_end_ms above WK_CLOSE_END_MS_MAX is rejected before anything is sent. */
+void test_rejects_close_end_ms_over_max() {
+    wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, WK_CLOSE_END_MS_MAX + 1};
+    CHECK(send_pid(kNoSuchPid, WK_SIGCLOSE, &opts).status == WK_ERR_INVALID_ARGUMENT);
+}
+
+/*
+ * A caller built against the first, 3-field wk_options passes struct_size 12. It is accepted, and
+ * close_end_ms (past its struct) is not read: garbage there must not be rejected. 11 is too small.
+ */
+void test_accepts_older_options_size() {
+    wk_options opts{12, WK_METHOD_DEFAULT, 0, WK_CLOSE_END_MS_MAX + 1};
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status != WK_ERR_INVALID_ARGUMENT);
+    CHECK(send_pid(kNoSuchPid, WK_SIGCLOSE, &opts).status != WK_ERR_INVALID_ARGUMENT);
+    opts.struct_size = 11;
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* A struct_size that ends inside a field (13 to 15 cover part of close_end_ms) is refused. */
+void test_rejects_partial_field_sizes() {
+    for (const std::uint32_t size : {13u, 14u, 15u}) {
+        wk_options opts{size, WK_METHOD_DEFAULT, 0, 0};
+        CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
+    }
+    for (const std::uint32_t size : {25u, 26u, 27u}) {
+        wk_result result{};
+        result.struct_size = size;
+        result.status = 77;
+        CHECK(wk_send(kNoSuchPid, WK_SIGINT, nullptr, &result) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(result.struct_size == size); /* untouched */
+        CHECK(result.status == 77);
+    }
+}
+
+void test_valid_request_reports_no_method_off_windows() {
+#if !defined(_WIN32)
+    /* Off Windows no method exists, so a valid request can't be delivered. Never run on Windows:
+     * a real send there would signal whatever process has this PID. */
+    wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 0};
+    wk_result r = send_pid(kNoSuchPid, WK_SIGINT, &opts);
+    CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(r.method_used == 0);
+#endif
+}
+
+void test_send_validates_signal() {
+    CHECK(send_pid(kNoSuchPid, 0, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+    CHECK(send_handle(nullptr, WK_SIGINT, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+    wk_options bad{1, WK_METHOD_DEFAULT, 0, 0};
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &bad).status == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* A PID that doesn't exist is reported as such on Windows, before any method runs. */
+void test_send_to_missing_pid() {
+#if defined(_WIN32)
+    const wk_result r = send_pid(kNoSuchPid, WK_SIGINT, nullptr);
+    CHECK(r.status == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(r.method_used == 0);
+#endif
+}
+
+/* The helper exit-code decoder is plain logic, so it runs here on every platform. */
+wk::core::Outcome exited(std::uint32_t code) {
+    return wk::core::helper_run_outcome(wk::core::HelperResult{true, 0, code});
+}
+
+void test_helper_decoder() {
+    using namespace wk::core;
+    using namespace wk::common;
+
+    /* Not launched: nothing sent. A missing helper is NotAttempted, so the next method may run. */
+    const Outcome missing = helper_run_outcome(HelperResult{false, 2, 0});
+    CHECK(missing.attempt == Attempt::NotAttempted);
+    CHECK(missing.reason == WK_REASON_HELPER_MISSING);
+    CHECK(helper_run_outcome(HelperResult{false, 5, 0}).attempt == Attempt::Failed);
+
+    /* The helper's own codes come first, although their high bits are set. */
+    const Outcome unknown = helper_run_outcome(HelperResult{true, kWinErrorTimeout, kHelperOutcomeUnknown});
+    CHECK(unknown.attempt == Attempt::Unknown);
+    CHECK(unknown.win32_error == kWinErrorTimeout);
+    CHECK(exited(kHelperSharedConsole).attempt == Attempt::NotAttempted);
+    CHECK(exited(kHelperSharedConsole).reason == WK_REASON_SHARED_CONSOLE);
+    CHECK(exited(kHelperProtocolMismatch).attempt == Attempt::NotAttempted);
+    CHECK(exited(kHelperProtocolMismatch).reason == WK_REASON_HELPER_MISMATCH);
+    CHECK(exited(kHelperRoutineMismatch).attempt == Attempt::NotAttempted);
+    CHECK(exited(kHelperRoutineMismatch).reason == WK_REASON_ROUTINE_MISMATCH);
+    const Outcome attach = exited(helper_attach_failure_code(6));
+    CHECK(attach.attempt == Attempt::Failed);
+    CHECK(attach.win32_error == 6);
+    CHECK(attach.not_attached);
+    const Outcome end_failed = exited(helper_end_failure_code(5));
+    CHECK(end_failed.attempt == Attempt::Delivered);
+    CHECK(end_failed.win32_error == 5);
+    CHECK(end_failed.notes == WK_NOTE_PROCESS_NOT_ENDED);
+
+    CHECK(exited(kHelperAttachFailedBase).attempt == Attempt::Unknown); /* the helper never writes a 0 low half */
+    CHECK(exited(kHelperEndFailedBase).attempt == Attempt::Unknown);
+
+    /* Sent: exact values only. The others-joined note is carried; other 0xFFFB.... values are Unknown. */
+    const Outcome sent = exited(kHelperSent);
+    CHECK(sent.attempt == Attempt::Delivered);
+    CHECK(sent.notes == 0);
+    const Outcome joined = exited(kHelperSentOthersJoined);
+    CHECK(joined.attempt == Attempt::Delivered);
+    CHECK(joined.notes == WK_NOTE_OTHERS_MAY_HAVE_RECEIVED);
+    CHECK(exited(0xFFFB0002u).attempt == Attempt::Unknown);
+    CHECK(exited(0xFFFBFFFFu).attempt == Attempt::Unknown);
+
+    /* An error before sending, marked: Failed, so the next method may run. */
+    const Outcome error = exited(helper_error_code(87));
+    CHECK(error.attempt == Attempt::Failed);
+    CHECK(error.win32_error == 87);
+    CHECK(!error.not_attached);
+    CHECK(exited(kHelperErrorBase).attempt == Attempt::Unknown);
+
+    /*
+     * Not the helper's codes, so Unknown: the helper was ended from outside (taskkill /F and Task
+     * Manager exit with 1) or crashed, possibly after sending. 0 and bare Win32 errors included.
+     */
+    CHECK(exited(0).attempt == Attempt::Unknown);
+    CHECK(exited(1).attempt == Attempt::Unknown);
+    CHECK(exited(87).attempt == Attempt::Unknown);
+    CHECK(exited(0xFFFFu).attempt == Attempt::Unknown);
+    CHECK(exited(0xC0000005u).attempt == Attempt::Unknown); /* access violation */
+    CHECK(exited(0xC0000005u).win32_error == 0xC0000005u);
+    CHECK(exited(kStatusControlCExit).attempt == Attempt::Unknown);
+    CHECK(exited(0x80000003u).attempt == Attempt::Unknown); /* breakpoint */
+    CHECK(exited(0xE06D7363u).attempt == Attempt::Unknown); /* unhandled C++ exception */
+    CHECK(exited(0x10000u).attempt == Attempt::Unknown);
+    CHECK(exited(0xFFFF00FFu).attempt == Attempt::Unknown);
+
+    /* The loader ended the helper before wmain (a missing runtime DLL, say): nothing was sent. */
+    for (const std::uint32_t loader : {0xC0000135u, 0xC0000139u, 0xC000007Bu, 0xC0000142u}) {
+        CHECK(exited(loader).attempt == Attempt::NotAttempted);
+        CHECK(exited(loader).reason == WK_REASON_HELPER_MISSING);
+        CHECK(exited(loader).win32_error == loader);
+    }
+}
+
+/*
+ * Marked codes never carry 0 in the low half: an error whose low 16 bits are 0 (0, or an
+ * HRESULT-style 0x80070000) is written as ERROR_GEN_FAILURE (31), so it can't read as "error 0".
+ */
+void test_marked_codes() {
+    using namespace wk::common;
+    CHECK(helper_error_code(5) == 0xFFFC0005u);
+    CHECK(helper_error_code(0) == (kHelperErrorBase | kWinErrorGenFailure));
+    CHECK(helper_error_code(0x80070000u) == (kHelperErrorBase | kWinErrorGenFailure));
+    CHECK(helper_attach_failure_code(0) == (kHelperAttachFailedBase | kWinErrorGenFailure));
+    CHECK(helper_end_failure_code(0x10000u) == (kHelperEndFailedBase | kWinErrorGenFailure));
+    CHECK(in_marked_range(helper_error_code(0), kHelperErrorBase));
+}
+
+/* Joined processes are found by PID, not by count. */
+void test_others_joined() {
+    using wk::common::others_joined;
+    const std::vector<std::uint32_t> before{100, 200, 300};
+    CHECK(!others_joined(before, before));
+    CHECK(!others_joined(before, std::vector<std::uint32_t>{100, 300}));    /* one left */
+    CHECK(others_joined(before, std::vector<std::uint32_t>{100, 200, 300, 400}));
+    CHECK(others_joined(before, std::vector<std::uint32_t>{100, 300, 400})); /* same count: one left, one joined */
+    CHECK(others_joined(std::vector<std::uint32_t>{}, std::vector<std::uint32_t>{1}));
+}
+
+/*
+ * wk_result.struct_size: 0 is the 2.0 layout; a non-zero size below it is refused before anything
+ * is sent, with nothing written; the exact size is filled; a larger size (a caller built against a
+ * newer header) gets this library's fields and its size back, and the rest is left alone.
+ */
+void test_result_struct_size() {
+    struct Bigger {
+        wk_result base;
+        std::uint32_t future_field;
+    };
+    wk_result zero{};
+    CHECK(wk_send(0, WK_SIGINT, nullptr, &zero) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(zero.struct_size == WK_RESULT_SIZE_2_0);
+    CHECK(zero.status == WK_ERR_INVALID_ARGUMENT);
+
+    wk_result too_small{};
+    too_small.struct_size = 8;
+    too_small.status = 77;
+    CHECK(wk_send(kNoSuchPid, WK_SIGINT, nullptr, &too_small) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(too_small.struct_size == 8); /* untouched */
+    CHECK(too_small.status == 77);
+
+    wk_result exact{};
+    exact.struct_size = sizeof(wk_result);
+    exact.notes = 5;
+    CHECK(wk_send(0, WK_SIGINT, nullptr, &exact) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(exact.struct_size == sizeof(wk_result));
+    CHECK(exact.notes == 0);
+
+    Bigger bigger{};
+    bigger.base.struct_size = sizeof(Bigger);
+    bigger.future_field = 0xABCD;
+    CHECK(wk_send(0, WK_SIGINT, nullptr, &bigger.base) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(bigger.base.struct_size == sizeof(wk_result));
+    CHECK(bigger.base.status == WK_ERR_INVALID_ARGUMENT);
+    CHECK(bigger.future_field == 0xABCD);
+}
+
+/* Strategies for the dispatch-loop tests. They record how often they ran. */
+int g_later_calls = 0;
+
+wk::core::Outcome timing_out(const wk::core::Request&) {
+    return {wk::core::Attempt::Unknown, 0};
+}
+
+wk::core::Outcome counting_later(const wk::core::Request&) {
+    ++g_later_calls;
+    return {wk::core::Attempt::Delivered, 0};
+}
+
+/* A helper timeout means the outcome is unknown: report WK_ERR_SYSTEM and do not try later methods. */
+void test_timeout_stops_the_chain() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_HELPER_ATTACH, "timing-out", timing_out},
+        {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
+    };
+    g_later_calls = 0;
+    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
+                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    CHECK(r.status == WK_ERR_SYSTEM);
+    CHECK(r.win32_error == 1460); /* ERROR_TIMEOUT */
+    CHECK(r.method_used == WK_METHOD_HELPER_ATTACH);
+    CHECK(r.reason == WK_REASON_NONE);
+    CHECK(g_later_calls == 0);
+}
+
+wk::core::Outcome unreadable_exit_code(const wk::core::Request&) {
+    return {wk::core::Attempt::Unknown, 6}; /* ERROR_INVALID_HANDLE from GetExitCodeProcess */
+}
+
+/* An unreadable helper exit code is unknown too: report its error and do not try later methods. */
+void test_unreadable_exit_code_stops_the_chain() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_HELPER_ATTACH, "unreadable", unreadable_exit_code},
+        {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
+    };
+    g_later_calls = 0;
+    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
+                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    CHECK(r.status == WK_ERR_SYSTEM);
+    CHECK(r.win32_error == 6);
+    CHECK(r.method_used == WK_METHOD_HELPER_ATTACH);
+    CHECK(g_later_calls == 0);
+}
+
+/* A delivered result reports the delivering method's error, not one left by an earlier failed method. */
+void test_delivered_result_drops_earlier_error() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_HELPER_ATTACH, "denied", [](const Request&) { return Outcome{Attempt::Failed, 5}; }},
+        {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
+    };
+    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
+                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    CHECK(r.status == WK_OK);
+    CHECK(r.win32_error == 0);
+}
+
+/* Without a timeout, a later method that delivers is still reached. */
+void test_chain_reaches_later_method() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_HELPER_ATTACH, "not-attempted", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED}; }},
+        {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
+    };
+    g_later_calls = 0;
+    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
+                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    CHECK(r.status == WK_OK);
+    CHECK(r.method_used == WK_METHOD_KERNEL32_LOOKUP);
+    CHECK(g_later_calls == 1);
+}
+
+/* Machine matching: known types are compared; an unknown type on ARM64 Windows is never a match. */
+void test_machines_match() {
+    using wk::core::machines_match;
+    constexpr unsigned short amd64 = 0x8664;
+    constexpr unsigned short i386 = 0x014c;
+    constexpr unsigned short arm64 = wk::core::kMachineArm64;
+    CHECK(machines_match(amd64, amd64, amd64, false, false));
+    CHECK(!machines_match(amd64, i386, amd64, false, true));
+    /* x64 caller under emulation and a native ARM64 target, both known (Windows 11). */
+    CHECK(!machines_match(amd64, arm64, arm64, false, false));
+    /* ARM64 Windows without ProcessMachineTypeInfo: the target's type is unknown, so no match. */
+    CHECK(!machines_match(amd64, 0, arm64, false, false));
+    CHECK(!machines_match(0, 0, arm64, false, false));
+    /* x64 Windows, one type known and the other not (its query failed): never assumed to match. */
+    CHECK(!machines_match(amd64, 0, amd64, false, false));
+    CHECK(!machines_match(0, amd64, amd64, false, false));
+    CHECK(!machines_match(i386, 0, amd64, true, true));
+    /* Old x64 Windows without IsWow64Process2: the WOW64 flags decide. */
+    CHECK(machines_match(0, 0, 0, false, false));
+    CHECK(!machines_match(0, 0, 0, false, true));
+}
+
+/*
+ * Method and flag bits this version doesn't define, the reserved ones of removed methods included,
+ * are refused before anything runs. The defined ones get past the check.
+ */
+void test_rejects_unknown_bits() {
+    for (const std::uint32_t method : {0x04u, 0x08u, 0x40u, 0x40000000u}) {
+        wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT | method, 0, 0};
+        CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
+    }
+    for (const std::uint32_t flag : {0x02u, 0x04u, 0x20u, 0x80000000u}) {
+        wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flag, 0};
+        CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
+    }
+    wk_options all{sizeof(wk_options), WK_METHOD_DEFAULT | WK_METHOD_TERMINATE,
+                   WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE, 0};
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &all).status != WK_ERR_INVALID_ARGUMENT);
+}
+
+/* Strategies see the enabled methods, so one that reuses another's mechanism can check for it. */
+std::uint32_t g_seen_methods = 0;
+
+void test_strategies_see_enabled_methods() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_WINDOW_CLOSE, "records", [](const Request& request) {
+             g_seen_methods = request.methods;
+             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+         }},
+    };
+    g_seen_methods = 0;
+    dispatch_send_with(Request{1234, WK_SIGTERM, 0}, WK_METHOD_WINDOW_CLOSE, table, 1);
+    CHECK(g_seen_methods == WK_METHOD_WINDOW_CLOSE);
+    dispatch_send_with(Request{1234, WK_SIGTERM, 0}, kDefaultMethods, table, 1);
+    CHECK(g_seen_methods == kDefaultMethods);
+}
+
+/* The subsystem is read through a handle with only PROCESS_QUERY_LIMITED_INFORMATION. */
+void test_console_program() {
+#if defined(_WIN32)
+    HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
+    if (self != nullptr) {
+        CHECK(wk::core::is_console_program(self)); /* this test is a console program */
+        CloseHandle(self);
+    }
+#endif
+}
+
+/*
+ * wk_send returns the status and fills the result only when one is given: NULL is allowed, and the
+ * returned status is the one in the result.
+ */
+void test_result_out_parameter() {
+    CHECK(wk_send(0, WK_SIGINT, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    wk_result r{};
+    r.reason = 77;
+    CHECK(wk_send(0, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
+    CHECK(r.reason == WK_REASON_NONE); /* the whole result is written */
+    CHECK(std::strcmp(wk_reason_string(WK_REASON_ROUTINE_MISMATCH), "unknown reason") != 0);
+    CHECK(std::strcmp(wk_reason_string(-1), "unknown reason") == 0);
+}
+
+/*
+ * The CtrlRoutine check compares the routine's bytes in this process and the target. Checked
+ * against a copy of this test that only sleeps (--target): CtrlRoutine (in kernelbase.dll, loaded
+ * at the same address in every process of this boot) compares the same once the copy has loaded
+ * it; a page only this process has allocated compares different. Nothing is started either way.
+ */
+void test_routine_check() {
+#if defined(_WIN32)
+    using wk::common::RoutineCheck;
+    wchar_t path[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, path, MAX_PATH) != 0);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child{};
+    wchar_t command[] = L"wk_unit_tests --target";
+    if (!CreateProcessW(path, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+                        &child)) {
+        std::fprintf(stderr, "could not start the target: %lu\n", GetLastError());
+        ++failures;
+        return;
+    }
+
+    DWORD error = 0;
+    const FARPROC routine = GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CtrlRoutine");
+    if (routine != nullptr) {
+        const auto address = wk::common::function_cast<std::uintptr_t>(routine);
+        /* Until the copy's loader has mapped kernelbase.dll, the address reads as Different. */
+        RoutineCheck check = RoutineCheck::Different;
+        for (int i = 0; i < 100 && check != RoutineCheck::Same; ++i) {
+            check = wk::common::check_routine_in_target(child.hProcess, address, &error);
+            if (check != RoutineCheck::Same) {
+                Sleep(50);
+            }
+        }
+        CHECK(check == RoutineCheck::Same);
+    }
+
+    /* High in the address space and filled with a pattern: the child has nothing there. */
+    void* page = VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT | MEM_TOP_DOWN, PAGE_READWRITE);
+    CHECK(page != nullptr);
+    if (page != nullptr) {
+        std::memset(page, 0xA5, 4096);
+        const auto address = reinterpret_cast<std::uintptr_t>(page);
+        CHECK(wk::common::check_routine_in_target(child.hProcess, address, &error) == RoutineCheck::Different);
+        VirtualFree(page, 0, MEM_RELEASE);
+    }
+
+    TerminateProcess(child.hProcess, 0);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+#endif
+}
+
+/*
+ * Every reason has a rank above 0 (or the dispatcher would drop it for NOT_SUPPORTED) and a string.
+ * This stands in for the missing-case warning an enum switch would give. The value after the last
+ * has neither, so a reason added without updating kLastReason fails here too.
+ */
+void test_every_reason_is_handled() {
+    using wk::core::kLastReason;
+    using wk::core::reason_rank;
+    CHECK(reason_rank(WK_REASON_NONE) == 0);
+    for (wk_reason reason = WK_REASON_NOT_SUPPORTED; reason <= kLastReason; ++reason) {
+        CHECK(reason_rank(reason) > 0);
+        CHECK(std::strcmp(wk_reason_string(reason), "unknown reason") != 0);
+        if (reason_rank(reason) <= 0) {
+            std::fprintf(stderr, "  reason %d has no rank\n", static_cast<int>(reason));
+        }
+    }
+    CHECK(reason_rank(kLastReason + 1) == 0);
+    CHECK(std::strcmp(wk_reason_string(kLastReason + 1), "unknown reason") == 0);
+}
+
+/* A method's ROUTINE_MISMATCH survives the chain: it is reported, not replaced by NOT_SUPPORTED. */
+void test_routine_mismatch_is_reported() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "mismatch", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_ROUTINE_MISMATCH}; }},
+        {WK_METHOD_HELPER_ATTACH, "unsupported", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED}; }},
+    };
+    /* This process's PID: when nothing is sent, Windows reports a PID that doesn't exist as such. */
+#if defined(_WIN32)
+    const std::uint32_t pid = GetCurrentProcessId();
+#else
+    const std::uint32_t pid = 1234;
+#endif
+    const wk_result r = dispatch_send_with(Request{pid, WK_SIGINT, 0},
+                                           WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_HELPER_ATTACH, table, 2);
+    CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(r.reason == WK_REASON_ROUTINE_MISMATCH);
+}
+
+/* SIGKILL without WK_FLAG_ALLOW_TERMINATE says the flag is required, though terminate never ran. */
+void test_sigkill_without_flag() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_WINDOW_CLOSE, "unsupported", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED}; }},
+    };
+#if defined(_WIN32)
+    const std::uint32_t pid = GetCurrentProcessId();
+#else
+    const std::uint32_t pid = 1234;
+#endif
+    const wk_result r = dispatch_send_with(Request{pid, WK_SIGKILL, 0}, kDefaultMethods, table, 1);
+    CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(r.reason == WK_REASON_FLAG_REQUIRED);
+    /* With the flag, the methods' own reason stands. */
+    const wk_result flagged = dispatch_send_with(Request{pid, WK_SIGKILL, WK_FLAG_ALLOW_TERMINATE},
+                                                 kDefaultMethods, table, 1);
+    CHECK(flagged.reason == WK_REASON_NOT_SUPPORTED);
+}
+
+/*
+ * wk_send_handle uses the access the caller's handle carries. The target denies every open by PID
+ * (an empty DACL), as a process a broker hands a handle to might; the handle from CreateProcess
+ * still has full access, so SIGKILL through it works where the same send by PID is refused.
+ */
+#if defined(_WIN32)
+/*
+ * Starts this test as a sleeping target (--target) whose process object carries `sddl`, so opens of
+ * it by PID get only what that DACL grants. The handle from CreateProcess still has full access.
+ */
+bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child) {
+    wchar_t path[MAX_PATH];
+    if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0) {
+        return false;
+    }
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) {
+        return false;
+    }
+    SECURITY_ATTRIBUTES locked{sizeof(locked), sd, FALSE};
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    wchar_t command[] = L"wk_unit_tests --target";
+    const BOOL started =
+        CreateProcessW(path, command, &locked, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child);
+    LocalFree(sd);
+    if (!started) {
+        std::fprintf(stderr, "could not start a locked target: %lu\n", GetLastError());
+        ++failures;
+    }
+    return started != FALSE;
+}
+
+void end_target(PROCESS_INFORMATION& child) {
+    TerminateProcess(child.hProcess, 1);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+}
+
+/* True if this process can open any process (an elevated run with SeDebugPrivilege enabled). */
+bool opens_everything(DWORD pid) {
+    const HANDLE probe = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (probe != nullptr) {
+        CloseHandle(probe);
+        return true;
+    }
+    return false;
+}
+#endif
+
+/*
+ * A target that denies every open by PID (an empty DACL), as a process a broker hands a handle to
+ * might. By PID, no handle can be held, so nothing is sent: WK_ERR_PERMISSION before any method
+ * runs, the target untouched. Through the CreateProcess handle, which has full access, SIGKILL works.
+ */
+void test_send_handle_uses_its_access() {
+#if defined(_WIN32)
+    PROCESS_INFORMATION child{};
+    if (!start_locked_target(L"D:", child)) {
+        return;
+    }
+    if (opens_everything(child.dwProcessId)) {
+        std::printf("locked target: skipped, this process may open any process\n");
+        end_target(child);
+        return;
+    }
+    wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+    for (const wk_signal sig : {WK_SIGINT, WK_SIGBREAK, WK_SIGTERM, WK_SIGKILL}) {
+        const wk_result by_pid = send_pid(child.dwProcessId, sig, &opts);
+        CHECK(by_pid.status == WK_ERR_PERMISSION);
+        CHECK(by_pid.win32_error == ERROR_ACCESS_DENIED);
+        CHECK(by_pid.method_used == 0);
+    }
+    CHECK(WaitForSingleObject(child.hProcess, 500) == WAIT_TIMEOUT);
+
+    /* WINDOW_CLOSE run without a held handle reports the refused open rather than "no window". */
+    wk::core::Request bare{child.dwProcessId, WK_SIGTERM, 0, 0};
+    bare.methods = wk::core::kDefaultMethods;
+    const wk::core::Outcome closed = wk::core::window_close(bare);
+    CHECK(closed.attempt == wk::core::Attempt::Failed);
+    CHECK(closed.win32_error == ERROR_ACCESS_DENIED);
+
+    const wk_result by_handle = send_handle(child.hProcess, WK_SIGKILL, &opts);
+    CHECK(by_handle.status == WK_OK);
+    CHECK(by_handle.method_used == WK_METHOD_TERMINATE);
+    CHECK(WaitForSingleObject(child.hProcess, 5000) == WAIT_OBJECT_0);
+    end_target(child);
+#endif
+}
+
+/*
+ * A target that grants query access but not SYNCHRONIZE: the call still holds a handle on it (query
+ * access alone keeps the PID). A caller's handle without SYNCHRONIZE is refused by wk_send_handle,
+ * since an exit with code 259 couldn't be told from running.
+ */
+void test_held_handle_access() {
+#if defined(_WIN32)
+    using namespace wk::core;
+    PROCESS_INFORMATION child{};
+    if (!start_locked_target(L"D:(A;;0x1000;;;WD)", child)) { /* PROCESS_QUERY_LIMITED_INFORMATION to Everyone */
+        return;
+    }
+    const HANDLE sync_probe = OpenProcess(SYNCHRONIZE, FALSE, child.dwProcessId);
+    if (sync_probe != nullptr) {
+        CloseHandle(sync_probe);
+        std::printf("query-only target: skipped, this process may open any process\n");
+    } else {
+        std::uint32_t error = 0;
+        void* held = open_target(child.dwProcessId, error);
+        CHECK(held != nullptr);
+        if (held != nullptr) {
+            CHECK(poll_target(held) == WaitState::CannotWait);
+            CHECK(!target_exited(held));
+            close_target(held);
+        }
+    }
+
+    const HANDLE query_only = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, child.dwProcessId);
+    CHECK(query_only != nullptr);
+    if (query_only != nullptr) {
+        CHECK(send_handle(query_only, WK_SIGINT, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+        CloseHandle(query_only);
+    }
+    CHECK(WaitForSingleObject(child.hProcess, 200) == WAIT_TIMEOUT);
+    end_target(child);
+#endif
+}
+
+/* Allow flags add their method only to the default list; a narrowed list is used as given. */
+void test_enabled_methods() {
+    using wk::core::enabled_methods;
+    using wk::core::kDefaultMethods;
+    /* The marker means this library's default set, expanded at run time. An empty list stays empty. */
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, 0) == kDefaultMethods);
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE) == (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK(enabled_methods(WK_METHOD_NONE, WK_FLAG_ALLOW_TERMINATE) == WK_METHOD_NONE);
+    /* Bits OR-ed with the marker add to the default set; the marker itself never reaches a method. */
+    CHECK(enabled_methods(WK_METHOD_DEFAULT | WK_METHOD_TERMINATE, 0) == (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK((enabled_methods(WK_METHOD_DEFAULT, 0) & WK_METHOD_DEFAULT) == 0);
+    /* --method=helper --allow-terminate: only helper. A list without the marker is used as given. */
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH, WK_FLAG_ALLOW_TERMINATE) == WK_METHOD_HELPER_ATTACH);
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE) ==
+          (WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE));
+    /* The marker is a bit of its own, not a combination of method bits a caller could narrow to. */
+    static_assert((WK_METHOD_DEFAULT & kDefaultMethods) == 0);
+}
+
+/*
+ * A larger wk_options (a caller built against a newer header): accepted only if every byte past what
+ * this library knows is 0, so an option it can't apply is refused, not dropped. Sizes over 4096 are
+ * refused too.
+ */
+/* NULL options and the marker resolve to the expanded default set, never the bare marker; 0 is refused. */
+void test_resolve_options_expands_defaults() {
+    using namespace wk::core;
+    std::uint32_t methods = 0, flags = 0, close_end_ms = 0;
+    CHECK(resolve_options(nullptr, methods, flags, close_end_ms));
+    CHECK(methods == kDefaultMethods);
+    wk_options zero{sizeof(wk_options), WK_METHOD_NONE, 0, 0};
+    CHECK(!resolve_options(&zero, methods, flags, close_end_ms));
+    wk_options marker{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+    CHECK(resolve_options(&marker, methods, flags, close_end_ms));
+    CHECK(methods == (kDefaultMethods | WK_METHOD_TERMINATE));
+    wk_options narrowed{sizeof(wk_options), WK_METHOD_WINDOW_CLOSE, 0, 0};
+    CHECK(resolve_options(&narrowed, methods, flags, close_end_ms));
+    CHECK(methods == WK_METHOD_WINDOW_CLOSE);
+}
+
+void test_options_unknown_tail() {
+    struct Bigger {
+        wk_options base;
+        std::uint32_t future_option;
+    };
+    Bigger bigger{};
+    bigger.base.struct_size = sizeof(Bigger);
+    bigger.base.methods = WK_METHOD_DEFAULT;
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &bigger.base).status != WK_ERR_INVALID_ARGUMENT);
+    bigger.future_option = 1;
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &bigger.base).status == WK_ERR_INVALID_ARGUMENT);
+
+    alignas(wk_options) static unsigned char huge[8192] = {0};
+    wk_options* too_large = reinterpret_cast<wk_options*>(huge);
+    too_large->methods = WK_METHOD_DEFAULT;
+    too_large->struct_size = 4100;
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, too_large).status == WK_ERR_INVALID_ARGUMENT);
+    too_large->struct_size = 4096;
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, too_large).status != WK_ERR_INVALID_ARGUMENT);
+
+    /* An empty method list is refused: a zeroed struct needs WK_METHOD_DEFAULT to get the default set. */
+    wk_options zeroed{};
+    zeroed.struct_size = sizeof(wk_options);
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &zeroed).status == WK_ERR_INVALID_ARGUMENT);
+    zeroed.methods = WK_METHOD_DEFAULT;
+    CHECK(send_pid(kNoSuchPid, WK_SIGINT, &zeroed).status != WK_ERR_INVALID_ARGUMENT);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
+#if defined(_WIN32)
+        Sleep(30000); /* a target for test_routine_check, which ends it */
+#endif
+        return 0;
+    }
+    test_version();
+    test_status_strings();
+    test_rejects_pid_zero();
+    test_rejects_pid_with_low_bits();
+    test_rejects_unknown_signal();
+    test_rejects_short_options_struct();
+    test_rejects_close_end_ms_over_max();
+    test_accepts_older_options_size();
+    test_valid_request_reports_no_method_off_windows();
+    test_send_validates_signal();
+    test_send_to_missing_pid();
+    test_helper_decoder();
+    test_timeout_stops_the_chain();
+    test_unreadable_exit_code_stops_the_chain();
+    test_chain_reaches_later_method();
+    test_delivered_result_drops_earlier_error();
+    test_machines_match();
+    test_enabled_methods();
+    test_rejects_unknown_bits();
+    test_strategies_see_enabled_methods();
+    test_console_program();
+    test_result_out_parameter();
+    test_routine_check();
+    test_every_reason_is_handled();
+    test_routine_mismatch_is_reported();
+    test_sigkill_without_flag();
+    test_send_handle_uses_its_access();
+    test_held_handle_access();
+    test_marked_codes();
+    test_others_joined();
+    test_rejects_partial_field_sizes();
+    test_result_struct_size();
+    test_resolve_options_expands_defaults();
+    test_options_unknown_tail();
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all unit tests passed\n");
+    return 0;
+}

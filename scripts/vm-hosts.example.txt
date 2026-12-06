@@ -1,0 +1,3 @@
+# Copy to scripts/vm-hosts.txt and fill in. One VM per line: <name> <user>@<ip>
+wk-server2016 administrator@172.17.221.127
+wk-win10 test@172.17.210.244

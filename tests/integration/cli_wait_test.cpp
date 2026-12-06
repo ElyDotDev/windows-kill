@@ -1,0 +1,144 @@
+/*
+ * Integration test for the CLI's --wait option. Windows only.
+ *
+ * Usage: wk_cli_wait_test.exe <windows-kill.exe> <wk_gui_child.exe> <scratch dir>
+ *
+ * Both GUI children are started with CreateProcess, the same way wk_gui_test starts them. Starting
+ * them through a shell (cmd start, PowerShell Start-Process) made a refusing child exit on WM_CLOSE
+ * on several VMs, so the shell path is not used here.
+ *
+ *   1. A refusing child: the CLI reports "still running" (exit 8) and the child keeps running.
+ *   2. A normal child: the CLI reports "exited" (exit 0) and the child exits.
+ *   3. A child the CLI can't open to wait for: refused before sending (exit 4), the child untouched.
+ *   4. --wait=0 checks at once: a refusing child is still running (exit 8).
+ */
+#include <windows.h>
+
+#include <cstdio>
+#include <string>
+
+#include "test_support.hpp"
+
+using namespace wk_test;
+
+namespace {
+
+/* Starts the GUI child, waits for its PID, and returns it. */
+bool start_gui(const std::wstring& gui_exe, const std::wstring& marker, const std::wstring& ready,
+               bool refuse, Child& child, DWORD& pid, SECURITY_ATTRIBUTES* process_attributes = nullptr) {
+    DeleteFileW(marker.c_str());
+    DeleteFileW(ready.c_str());
+    const std::wstring args = L"\"" + marker + L"\" \"" + ready + L"\"" + (refuse ? L" refuse" : L"");
+    if (!launch(gui_exe, args, 0, child, process_attributes)) {
+        return false;
+    }
+    return read_pid(ready, kReadyTimeoutMs, pid);
+}
+
+/* Runs the CLI with `args` in its own console and returns its exit code, or -1 on failure. */
+long run_cli(const std::wstring& cli_exe, const std::wstring& args) {
+    Child cli;
+    if (!launch(cli_exe, args, CREATE_NEW_CONSOLE, cli)) {
+        return -1;
+    }
+    const long code = wait_for_exit(cli, kExitTimeoutMs + 10000);
+    release(cli);
+    return code;
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc != 4) {
+        std::fprintf(stderr, "usage: wk_cli_wait_test <windows-kill.exe> <wk_gui_child.exe> <scratch dir>\n");
+        return 2;
+    }
+    const std::wstring cli_exe = argv[1];
+    const std::wstring gui_exe = argv[2];
+    const std::wstring dir = argv[3];
+
+    /* 1. Refusing child: --wait gives up after 3 s and reports still running (exit 8). */
+    {
+        Child child;
+        DWORD pid = 0;
+        if (start_gui(gui_exe, dir + L"\\wait-refuse-marker.txt", dir + L"\\wait-refuse-ready.txt", true,
+                      child, pid)) {
+            const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=3000");
+            CHECK(cli_code == 8);
+            CHECK(alive_after(child.info.hProcess, 500));
+            /* 4. --wait=0 is a wait too, of no time: still running is exit 8, not 0. */
+            const long poll_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=0");
+            CHECK(poll_code == 8);
+            std::printf("refusing child, --wait=0: cli exit=%ld\n", poll_code);
+            std::printf("refusing child: cli exit=%ld, child still running=%s\n", cli_code,
+                        alive_after(child.info.hProcess, 0) ? "yes" : "no");
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+        } else {
+            std::fprintf(stderr, "could not start refusing GUI child\n");
+            ++failures;
+        }
+    }
+
+    /* 2. Normal child: it closes on WM_CLOSE, and --wait reports exited (exit 0). */
+    {
+        Child child;
+        DWORD pid = 0;
+        const std::wstring marker = dir + L"\\wait-close-marker.txt";
+        if (start_gui(gui_exe, marker, dir + L"\\wait-close-ready.txt", false, child, pid)) {
+            const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=5000");
+            CHECK(cli_code == 0);
+            CHECK(WaitForSingleObject(child.info.hProcess, 1000) == WAIT_OBJECT_0);
+            CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
+            std::printf("normal child: cli exit=%ld\n", cli_code);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            std::fprintf(stderr, "could not start normal GUI child\n");
+            ++failures;
+        }
+    }
+
+    /*
+     * 3. A child that denies every open by PID (an empty DACL): --wait can't hold it, so the CLI
+     *    refuses before sending. WM_CLOSE needs no process handle, so sending first would have
+     *    closed it and then reported a failure.
+     */
+    {
+        SECURITY_DESCRIPTOR sd{};
+        ACL empty_dacl{};
+        InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
+        InitializeAcl(&empty_dacl, sizeof(empty_dacl), ACL_REVISION);
+        SetSecurityDescriptorDacl(&sd, TRUE, &empty_dacl, FALSE);
+        SECURITY_ATTRIBUTES locked{sizeof(locked), &sd, FALSE};
+        Child child;
+        DWORD pid = 0;
+        const std::wstring marker = dir + L"\\wait-locked-marker.txt";
+        if (start_gui(gui_exe, marker, dir + L"\\wait-locked-ready.txt", false, child, pid, &locked)) {
+            const HANDLE probe = OpenProcess(SYNCHRONIZE, FALSE, pid);
+            if (probe != nullptr) {
+                CloseHandle(probe);
+                std::printf("locked child: skipped, this process may open any process\n");
+            } else {
+                const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=3000");
+                CHECK(cli_code == 4);
+                CHECK(alive_after(child.info.hProcess, 1000));
+                CHECK(GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES);
+                std::printf("locked child: cli exit=%ld\n", cli_code);
+            }
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            std::fprintf(stderr, "could not start locked GUI child\n");
+            ++failures;
+        }
+    }
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("cli --wait tests passed\n");
+    return 0;
+}

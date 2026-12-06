@@ -1,0 +1,136 @@
+#ifndef WK_CORE_PROCESS_UTIL_HPP
+#define WK_CORE_PROCESS_UTIL_HPP
+
+#include <cstdint>
+#include <string>
+
+namespace wk::core {
+
+/* Result of launching a helper process. */
+struct HelperResult {
+    bool          launched;     /* false if the helper could not be started */
+    std::uint32_t launch_error; /* Win32 error when !launched, or why the outcome is unknown */
+    std::uint32_t exit_code;    /* helper's exit code when launched; kHelperOutcomeUnknown if unknown */
+};
+
+/*
+ * Directory of the running module (this DLL or EXE), with a trailing backslash. Returns 0, or the
+ * Win32 error that kept it from being found (never 0 then); `out` is set only on success.
+ */
+std::uint32_t module_directory(std::wstring& out);
+
+/* Helper executable name for this build's machine: "wk-helper-x64.exe", "wk-helper-x86.exe" or "wk-helper-arm64.exe". */
+std::wstring native_helper_name();
+
+/* True if the process is a 32-bit process running under WOW64 on 64-bit Windows. */
+bool process_is_wow64(void* process);
+
+/* True if this process is running under WOW64. */
+bool self_is_wow64();
+
+/* IMAGE_FILE_MACHINE_ARM64, kept here so the portable code below does not need windows.h. */
+constexpr unsigned short kMachineArm64 = 0xAA64;
+
+/* The system's native machine type (from IsWow64Process2), or 0 if the system cannot tell. */
+unsigned short native_machine();
+
+/*
+ * The machine type a process runs (AMD64, ARM64, I386, ...), or 0 if the system cannot tell.
+ * Uses GetProcessInformation(ProcessMachineTypeInfo) where it exists (Windows 11 and later), which
+ * tells an x64 process under ARM64 emulation from a native ARM64 one. Elsewhere it uses
+ * IsWow64Process2, which cannot tell those apart on ARM64 Windows, so a non-WOW64 process there
+ * is reported as 0.
+ */
+unsigned short running_machine(void* process);
+
+/* running_machine of this process, looked up once. */
+unsigned short self_machine();
+
+/*
+ * Whether two processes run the same machine code, from their machine types (0 = unknown), the
+ * native machine, and their WOW64 flags. Known types are compared; if only one is known, the other
+ * couldn't be queried, so the answer is false (never assume a match). With both unknown (Windows
+ * without IsWow64Process2), ARM64 Windows gives false (x64 emulation makes the WOW64 flags
+ * unreliable there); other systems compare the WOW64 flags, since they run only x64 and x86 code.
+ */
+constexpr bool machines_match(unsigned short self, unsigned short target, unsigned short native,
+                              bool self_wow64, bool target_wow64) {
+    if (self != 0 || target != 0) {
+        return self != 0 && self == target;
+    }
+    if (native == kMachineArm64) {
+        return false;
+    }
+    return self_wow64 == target_wow64;
+}
+
+/*
+ * How code for `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) can be run: from this
+ * process when both run the same machine code; through wk-helper-x86.exe for a 32-bit (I386) target
+ * of an AMD64 caller (or, without machine types on old Windows, a WOW64 target of a 64-bit caller,
+ * except on ARM64 Windows, where a WOW64 target may be ARM32); otherwise not at all.
+ */
+enum class TargetRoute { SameMachine, ViaX86Helper, Unsupported };
+TargetRoute route_to_target(void* process);
+
+/* False only when the PID is known not to exist (OpenProcess reports an invalid parameter). */
+bool process_exists(std::uint32_t pid);
+
+/*
+ * The handle a call holds on its target from start to end. While any handle to a process is open,
+ * Windows doesn't give its PID to another process, so every later open by PID in the same call
+ * reaches the same process. Opened with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, or, if
+ * the process refuses SYNCHRONIZE, with query access alone (any handle keeps the PID). Returns
+ * nullptr if both opens fail, with `error` set to the last GetLastError().
+ */
+void* open_target(std::uint32_t pid, std::uint32_t& error);
+void close_target(void* process);
+
+/*
+ * A new handle (the caller closes it) to the target with `access`. Duplicated from `held`, the
+ * call's handle (the caller's own, for wk_send_handle), when that gives the access: a handle handed
+ * over by a broker may carry rights an open by PID would be refused. Otherwise opened by `pid`.
+ * Returns nullptr if neither works, with `error` set to the open's GetLastError().
+ */
+void* open_for(std::uint32_t pid, void* held, std::uint32_t access, std::uint32_t& error);
+
+/*
+ * One look at `process` (a HANDLE) with a zero wait: running, exited, or CannotWait when the
+ * handle lacks SYNCHRONIZE access (or isn't a waitable handle).
+ */
+enum class WaitState { Running, Exited, CannotWait };
+WaitState poll_target(void* process);
+
+/*
+ * True if `process` (a HANDLE) has exited. Exact with SYNCHRONIZE; with only
+ * PROCESS_QUERY_LIMITED_INFORMATION, a process that exited with code 259 reads as running.
+ */
+bool target_exited(void* process);
+
+/* The PID of `process` (a HANDLE), or 0 if it can't be read (needs PROCESS_QUERY_LIMITED_INFORMATION). */
+std::uint32_t target_pid(void* process);
+
+/*
+ * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console
+ * program (subsystem IMAGE_SUBSYSTEM_WINDOWS_CUI). Read from the image as loaded, not from the file,
+ * which may be unreadable to the caller or replaced since. False if it isn't, or if that can't be read.
+ */
+bool is_console_program(void* process);
+
+/* route_to_target for a request: through its held handle, or by opening the PID if there is none. */
+struct RouteResult {
+    bool          opened;    /* false if the target couldn't be queried; error says why */
+    std::uint32_t error;
+    TargetRoute   route;
+};
+RouteResult route_for(std::uint32_t pid, void* held);
+
+/*
+ * Launches `helper_name` from the module directory with the protocol version and `args`, waits for it, and returns its exit
+ * code. `extra_wait_ms` is added to the usual helper timeout, for a helper that waits on purpose.
+ */
+HelperResult run_helper(const std::wstring& helper_name, const std::wstring& args, std::uint32_t extra_wait_ms = 0);
+
+} // namespace wk::core
+
+#endif

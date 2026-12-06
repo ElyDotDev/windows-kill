@@ -1,0 +1,133 @@
+/*
+ * Tests for the C++ wrapper (windows_kill.hpp). Built as C++17 to check the header's language
+ * floor. Sends no real signal, so it runs on any platform; the Windows integration test
+ * (helper_attach_test) also sends one through the wrapper.
+ */
+#include "windows_kill.hpp"
+
+#include <cstdio>
+#include <cstring>
+#include <type_traits>
+
+namespace {
+
+int failures = 0;
+
+#define CHECK(cond)                                                                \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                            \
+        }                                                                          \
+    } while (0)
+
+/* The wrapper's values are the C API's values. */
+static_assert(static_cast<int>(wk::signal::sigint) == WK_SIGINT);
+static_assert(static_cast<int>(wk::signal::sigterm) == WK_SIGTERM);
+static_assert(static_cast<int>(wk::status::requested) == WK_REQUESTED);
+static_assert(static_cast<int>(wk::reason::helper_mismatch) == WK_REASON_HELPER_MISMATCH);
+static_assert(static_cast<std::uint32_t>(wk::method::defaults) == WK_METHOD_DEFAULT);
+static_assert(static_cast<std::uint32_t>(wk::method::helper_attach | wk::method::terminate) ==
+              (WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE));
+static_assert(static_cast<std::uint32_t>(wk::flag::allow_terminate | wk::flag::debug_trace) ==
+              (WK_FLAG_ALLOW_TERMINATE | WK_FLAG_DEBUG_TRACE));
+static_assert(std::is_base_of_v<std::runtime_error, wk::error>);
+
+void test_version() {
+    const wk::version_info v = wk::version();
+    CHECK(v.major == 2);
+    CHECK(((v.major << 16) | (v.minor << 8) | v.patch) == wk_version());
+}
+
+void test_default_options() {
+    const wk::options opts;
+    CHECK(opts.methods == wk::method::defaults);
+    CHECK(opts.flags == wk::flag::none);
+}
+
+void test_result_states() {
+    wk::result ok;
+    CHECK(ok.succeeded());
+    CHECK(!ok.requested());
+    CHECK(static_cast<bool>(ok));
+
+    wk::result requested;
+    requested.status = wk::status::requested;
+    CHECK(requested.succeeded());
+    CHECK(requested.requested());
+
+    wk::result failed;
+    failed.status = wk::status::no_such_process;
+    CHECK(!failed);
+}
+
+/* try_send reports; send throws with the same result. */
+void test_invalid_pid() {
+    const wk::result r = wk::try_send(0, wk::signal::sigint);
+    CHECK(r.status == wk::status::invalid_argument);
+    CHECK(!r);
+
+    bool thrown = false;
+    try {
+        wk::send(0, wk::signal::sigint);
+    } catch (const wk::error& e) {
+        thrown = true;
+        CHECK(e.status() == wk::status::invalid_argument);
+        CHECK(e.result().status == wk::status::invalid_argument);
+        CHECK(std::strstr(e.what(), "invalid argument") != nullptr);
+    }
+    CHECK(thrown);
+}
+
+/* A null handle is an invalid argument, on every platform. */
+void test_null_handle() {
+    CHECK(wk::try_send_handle(nullptr, wk::signal::sigint).status == wk::status::invalid_argument);
+    bool thrown = false;
+    try {
+        wk::send_handle(nullptr, wk::signal::sigint);
+    } catch (const wk::error& e) {
+        thrown = true;
+        CHECK(e.status() == wk::status::invalid_argument);
+    }
+    CHECK(thrown);
+}
+
+/* An empty method list is refused rather than read as the default set. */
+void test_empty_method_list() {
+    wk::options opts;
+    opts.methods = wk::method::none;
+    CHECK(wk::try_send(0xFFFFFFF0u, wk::signal::sigint, opts).status == wk::status::invalid_argument);
+}
+
+/* The error message names the status, the reason, and the Win32 error. */
+void test_error_message() {
+    wk::result r;
+    r.status = wk::status::method_unavailable;
+    r.reason = wk::reason::flag_required;
+    r.win32_error = 5;
+    const wk::error e(r);
+    CHECK(std::strstr(e.what(), wk::to_string(wk::status::method_unavailable)) != nullptr);
+    CHECK(std::strstr(e.what(), wk::to_string(wk::reason::flag_required)) != nullptr);
+    CHECK(std::strstr(e.what(), "win32 error 5") != nullptr);
+    CHECK(e.win32_error() == 5);
+    CHECK(e.reason() == wk::reason::flag_required);
+}
+
+} // namespace
+
+int main() {
+    test_version();
+    test_default_options();
+    test_result_states();
+    test_invalid_pid();
+    test_null_handle();
+    test_empty_method_list();
+    test_error_message();
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("C++ wrapper tests passed\n");
+    return 0;
+}
