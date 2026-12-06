@@ -1,8 +1,10 @@
 # Changelog
 
-## 2.0.0-beta.1
+## 4.0.0-beta.1
 
-A beta: the interface (C API, structs, status codes, CLI options and exit codes) may still change before 2.0.0, based on feedback. The binaries are not code-signed yet.
+A beta: the interface (C API, structs, status codes, CLI options and exit codes) may still change before 4.0.0, based on feedback. The binaries are not code-signed yet.
+
+One version from now on. v1 shipped the tool as 1.1.4 and the library as windows-kill-library 3.1.3. Both are now built from one source and share one version, 4.0, which continues the library's numbering so neither goes backwards.
 
 A rewrite. Upgrading from v1: see [docs/migration-from-v1.md](docs/migration-from-v1.md).
 
@@ -30,14 +32,14 @@ A rewrite. Upgrading from v1: see [docs/migration-from-v1.md](docs/migration-fro
 - `WK_SIGKILL` without `WK_FLAG_ALLOW_TERMINATE` reports `WK_REASON_FLAG_REQUIRED`.
 - Header-only C++17 wrapper, `windows_kill.hpp`: `wk::send` throws `wk::error`, `wk::try_send` returns the result (`[[nodiscard]]`).
 - `wk_options` is versioned by `struct_size`; callers built against an older, smaller struct keep working. A caller built against a newer, larger struct is accepted only if the fields this library doesn't know are 0, so a setting it can't honor is refused rather than ignored (sizes above 4096 bytes, or not a multiple of 4, are refused too). Method and flag bits the library doesn't define are refused (`WK_ERR_INVALID_ARGUMENT`), so new bits can be added later without changing what existing callers get.
-- `WK_METHOD_DEFAULT` is a marker bit (`0x80000000`), not a fixed set of methods: the library expands it at run time, so a program built against 2.0 gets a later 2.x's default set. Other bits added to the marker are tried as well; a list without the marker is used exactly as given. An empty list (`methods = 0`) is `WK_ERR_INVALID_ARGUMENT`, so a list built up from nothing that ends up empty never sends with the defaults; `WK_METHOD_NONE` is only for `wk_result.method_used`.
-- The header says how 2.x may grow (new statuses are only errors; unknown reasons and notes are opaque; structs grow at the end; values are never reused), that the functions may be called from several threads, and that they must not be called from `DllMain`. `wk_succeeded(status)`, an inline function, so its argument runs once, is true for `WK_OK` and `WK_REQUESTED`.
+- `WK_METHOD_DEFAULT` is a marker bit (`0x80000000`), not a fixed set of methods: the library expands it at run time, so a program built against 4.0 gets a later 4.x's default set. Other bits added to the marker are tried as well; a list without the marker is used exactly as given. An empty list (`methods = 0`) is `WK_ERR_INVALID_ARGUMENT`, so a list built up from nothing that ends up empty never sends with the defaults; `WK_METHOD_NONE` is only for `wk_result.method_used`.
+- The header says how 4.x may grow (new statuses are only errors; unknown reasons and notes are opaque; structs grow at the end; values are never reused), that the functions may be called from several threads, and that they must not be called from `DllMain`. `wk_succeeded(status)`, an inline function, so its argument runs once, is true for `WK_OK` and `WK_REQUESTED`.
 - The C functions never let a C++ exception out: an allocation failure is reported as `WK_ERR_SYSTEM` with Win32 error 8 (`ERROR_NOT_ENOUGH_MEMORY`).
-- `WK_VERSION_MAJOR`/`MINOR`/`PATCH`, `WK_VERSION` and `WK_VERSION_PRERELEASE` in the header are the single source of the version: CMake reads them, and `wk_version()` returns `WK_VERSION`. `windows-kill --version` and the version resources show the full version, such as `2.0.0-beta.1`. The DLL, the CLI and the helpers carry a Windows version resource.
+- `WK_VERSION_MAJOR`/`MINOR`/`PATCH`, `WK_VERSION` and `WK_VERSION_PRERELEASE` in the header are the single source of the version: CMake reads them, and `wk_version()` returns `WK_VERSION`. `windows-kill --version` and the version resources show the full version, such as `4.0.0-beta.1`. The DLL, the CLI and the helpers carry a Windows version resource.
 - `WK_FLAG_DEBUG_TRACE` / `--trace` prints each delivery attempt.
 - v1's `warmUp` is gone: there is nothing to warm up.
 - Helpers check a protocol version first, so a helper from another release is refused (`WK_REASON_HELPER_MISMATCH`) instead of misread. A helper the Windows loader stops before it runs (a missing DLL) is reported as `WK_REASON_HELPER_MISSING`, and the next method is tried. A helper that finds the target gone from its console after attaching sends nothing and says so. A helper ignores Ctrl events right after it attaches to the target's console, before it looks at who else is there, so another send to that console rarely ends it midway (if one does, the call reports `WK_ERR_SYSTEM`; it never sends twice). Every helper exit code is one of its own, so a helper that crashes or is ended from outside (even with exit code 0 or 1) stops the method chain: a signal is never sent twice.
-- `wk_result` has a `struct_size`, as `wk_options` does, so it can grow after 2.0 (0 asks for the 2.0 layout; a non-zero size below it, or not a multiple of 4, is refused), and `notes`: `WK_NOTE_OTHERS_MAY_HAVE_RECEIVED` when a process joined the target's console during a target-only console send (the CLI prints a warning for it), and `WK_NOTE_PROCESS_NOT_ENDED` when SIGCLOSE was delivered but `close_end_ms` couldn't end the process.
+- `wk_result` has a `struct_size`, as `wk_options` does, so it can grow after 4.0 (0 asks for the 4.0 layout; a non-zero size below it, or not a multiple of 4, is refused), and `notes`: `WK_NOTE_OTHERS_MAY_HAVE_RECEIVED` when a process joined the target's console during a target-only console send (the CLI prints a warning for it), and `WK_NOTE_PROCESS_NOT_ENDED` when SIGCLOSE was delivered but `close_end_ms` couldn't end the process.
 
 ### Command line
 

@@ -258,6 +258,6 @@ paket-files/
 .idea/
 *.sln.iml
 
-# v2 build directories
+# build directories
 build-*/
 scripts/vm-hosts.txt

@@ -44,26 +44,26 @@ extern "C" {
 #endif
 
 /* Public API version. Bumped on breaking changes. */
-#define WK_API_VERSION 2
+#define WK_API_VERSION 4
 
 /*
  * Library version. The one place it is defined: the build, wk_version() and the version resources
- * are made from these. Compare WK_VERSION at compile time to require a 2.x feature, and
+ * are made from these. Compare WK_VERSION at compile time to require a 4.x feature, and
  * wk_version() at run time for the DLL actually loaded.
  */
-#define WK_VERSION_MAJOR 2
+#define WK_VERSION_MAJOR 4
 #define WK_VERSION_MINOR 0
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.1" makes this 2.0.0-beta.1; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.1" makes this 4.0.0-beta.1; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only.
  */
 #define WK_VERSION_PRERELEASE "beta.1"
 
 /*
- * Compatibility within 2.x. The ABI (function signatures, struct layouts, the values below) is fixed
- * at 2.0; later 2.x releases only add. What a caller can rely on, and must allow for:
+ * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
+ * at 4.0; later 4.x releases only add. What a caller can rely on, and must allow for:
  *   - Statuses: new ones are only ever errors. A new kind of success comes as WK_OK or WK_REQUESTED
  *     plus a note, so wk_succeeded() stays correct. Treat an unknown status as an error.
  *   - Reasons, notes, flags and methods may gain values. Treat unknown reasons and notes as opaque:
@@ -181,13 +181,13 @@ typedef uint32_t wk_method;
 #define WK_METHOD_NONE            0x00u /* wk_result.method_used only: nothing delivered */
 #define WK_METHOD_HELPER_ATTACH   0x01u /* helper process: AttachConsole + GenerateConsoleCtrlEvent */
 #define WK_METHOD_KERNEL32_LOOKUP 0x02u /* GetProcAddress("CtrlRoutine") + remote thread */
-/* 0x04 and 0x08 are reserved: CLOSE_WINDOW and STACKWALK, removed before 2.0. Any bit not defined
+/* 0x04 and 0x08 are reserved: CLOSE_WINDOW and STACKWALK, removed before 4.0. Any bit not defined
    here, reserved ones included, makes wk_send return WK_ERR_INVALID_ARGUMENT. */
 #define WK_METHOD_WINDOW_CLOSE    0x10u /* WM_CLOSE to the target's top-level windows (WK_SIGTERM) */
 #define WK_METHOD_TERMINATE       0x20u /* TerminateProcess (WK_SIGKILL); opt-in only */
 /*
- * This library's default set: a marker, expanded when the call runs, so a caller built against 2.0
- * gets whatever default set the DLL it loads has. In 2.0 that is KERNEL32_LOOKUP, HELPER_ATTACH and
+ * This library's default set: a marker, expanded when the call runs, so a caller built against 4.0
+ * gets whatever default set the DLL it loads has. In 4.0 that is KERNEL32_LOOKUP, HELPER_ATTACH and
  * WINDOW_CLOSE. Method bits OR-ed with it add to the default set. A list without the marker is used
  * exactly as given. An empty list (methods 0, WK_METHOD_NONE) is WK_ERR_INVALID_ARGUMENT, so a list
  * built up from nothing that ends up empty never turns into the default set.
@@ -201,7 +201,7 @@ typedef uint32_t wk_method;
  * permits a method already listed.
  */
 #define WK_FLAG_DEBUG_TRACE 0x00000001u /* write each attempt to stderr */
-/* 0x02 and 0x04 are reserved: ALLOW_STACKWALK and ALLOW_CLOSE_WINDOW, removed before 2.0. Any flag
+/* 0x02 and 0x04 are reserved: ALLOW_STACKWALK and ALLOW_CLOSE_WINDOW, removed before 4.0. Any flag
    not defined here, reserved ones included, makes wk_send return WK_ERR_INVALID_ARGUMENT. */
 
 /*
@@ -274,16 +274,16 @@ enum {
  */
 #define WK_NOTE_PROCESS_NOT_ENDED 0x00000002u
 
-/* sizeof(wk_result) in 2.0, the layout struct_size 0 asks for. */
-#define WK_RESULT_SIZE_2_0 24u
+/* sizeof(wk_result) in 4.0, the layout struct_size 0 asks for. */
+#define WK_RESULT_SIZE_4_0 24u
 
 typedef struct wk_result {
     /*
-     * In: sizeof(wk_result), or 0 for the 2.0 layout (so `wk_result r = {0};` works). Out: the bytes
+     * In: sizeof(wk_result), or 0 for the 4.0 layout (so `wk_result r = {0};` works). Out: the bytes
      * the library filled. A library newer than the caller's header fills only what struct_size
      * covers; an older one fills its own fields and writes back its own size, so the caller can tell
      * which fields are real (zero the struct first: fields past that size are left as they were).
-     * A non-zero size below WK_RESULT_SIZE_2_0, or not a multiple of 4, is WK_ERR_INVALID_ARGUMENT,
+     * A non-zero size below WK_RESULT_SIZE_4_0, or not a multiple of 4, is WK_ERR_INVALID_ARGUMENT,
      * with nothing sent and nothing written.
      */
     uint32_t  struct_size;

@@ -37,9 +37,10 @@ run_vm() {
     ssh_ "$target" 'powershell -NoProfile -Command "New-Item -ItemType Directory -Force C:\wk | Out-Null"' >/dev/null 2>&1 \
         || { echo "  cannot reach $target"; return; }
     # The suite runs as a task in the user's desktop session (/IT), which never starts without one
-    # (right after a reboot, say, before the user is logged on).
-    ssh_ "$target" "query user $user 2>nul | findstr /i Active >nul" >/dev/null 2>&1 \
-        || { echo "  no active desktop session for $user; log it on and run again"; return; }
+    # (right after a reboot, say, before the user is logged on). A disconnected session (the VM's
+    # console window closed) is still logged on, and the task runs in it.
+    ssh_ "$target" "query user $user 2>nul | findstr /i /r \"Active Disc\" >nul" >/dev/null 2>&1 \
+        || { echo "  $user is not logged on; log it on and run again"; return; }
     # A run still going there (an interrupted one, say) holds the files: end it and its test processes,
     # and wait until they have exited, since a process lets go of its files only then.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM

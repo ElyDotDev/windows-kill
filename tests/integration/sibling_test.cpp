@@ -4,7 +4,7 @@
  * A host process on its own console starts two children, a target and a sibling, so both share
  * that console. This test process stays on its own console. A separate CLI process sends SIGINT to
  * the target with the default methods. Only the target may receive it: the default reaches the
- * target alone (invariant 4 in docs/v2-plan.md), although the sibling shares its console. The test
+ * target alone (only WK_FLAG_ALLOW_CONSOLE_WIDE reaches the whole console), although the sibling shares its console. The test
  * process itself is not on that console, so it must survive.
  *
  * Usage: wk_sibling_test.exe <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir>

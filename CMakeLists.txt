@@ -28,7 +28,7 @@ if(WIN32)
     enable_language(RC)
 endif()
 
-# The full version, as shown: 2.0.0, or 2.0.0-beta.1 with a pre-release label.
+# The full version, as shown: 4.0.0, or 4.0.0-beta.1 with a pre-release label.
 set(WK_VERSION_STRING "${PROJECT_VERSION}")
 set(WK_RC_FILEFLAGS "0")
 if(NOT WK_VERSION_PRERELEASE STREQUAL "")
@@ -122,7 +122,7 @@ if(WIN32)
 endif()
 
 if(WIN32)
-    # Windows 10 is the v2 floor; this enables the matching SDK declarations (e.g. IsWow64Process2).
+    # Windows 10 is the 4.0 floor; this enables the matching SDK declarations (e.g. IsWow64Process2).
     target_compile_definitions(windows_kill PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_definitions(wk-helper PRIVATE _WIN32_WINNT=0x0A00)
 endif()

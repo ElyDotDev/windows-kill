@@ -1,4 +1,4 @@
-# On a version tag (v2.0.0-beta.1, v2.0.0, ...): builds with MSVC, tests, packages one zip per
+# On a version tag (v4.0.0-beta.1, v4.0.0, ...): builds with MSVC, tests, packages one zip per
 # architecture with SHA-256 checksums, and creates a draft GitHub release to review and publish.
 name: Release
 

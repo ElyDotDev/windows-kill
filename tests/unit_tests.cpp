@@ -272,7 +272,7 @@ void test_others_joined() {
 }
 
 /*
- * wk_result.struct_size: 0 is the 2.0 layout; a non-zero size below it is refused before anything
+ * wk_result.struct_size: 0 is the 4.0 layout; a non-zero size below it is refused before anything
  * is sent, with nothing written; the exact size is filled; a larger size (a caller built against a
  * newer header) gets this library's fields and its size back, and the rest is left alone.
  */
@@ -283,7 +283,7 @@ void test_result_struct_size() {
     };
     wk_result zero{};
     CHECK(wk_send(0, WK_SIGINT, nullptr, &zero) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(zero.struct_size == WK_RESULT_SIZE_2_0);
+    CHECK(zero.struct_size == WK_RESULT_SIZE_4_0);
     CHECK(zero.status == WK_ERR_INVALID_ARGUMENT);
 
     wk_result too_small{};

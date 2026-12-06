@@ -60,7 +60,7 @@ struct Strategy {
 
 /*
  * This library's default set, what WK_METHOD_DEFAULT (a marker bit) expands to when a
- * call runs. Changing it in a 2.x release reaches callers built against 2.0.
+ * call runs. Changing it in a 4.x release reaches callers built against 4.0.
  */
 constexpr std::uint32_t kDefaultMethods = WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_HELPER_ATTACH | WK_METHOD_WINDOW_CLOSE;
 

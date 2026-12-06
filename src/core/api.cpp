@@ -109,7 +109,7 @@ bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, s
 namespace {
 using wk::core::resolve_options;
 
-static_assert(sizeof(wk_result) == WK_RESULT_SIZE_2_0, "wk_result grew: add a WK_RESULT_SIZE_ for the new layout");
+static_assert(sizeof(wk_result) == WK_RESULT_SIZE_4_0, "wk_result grew: add a WK_RESULT_SIZE_ for the new layout");
 
 wk_result with_status(wk_status status) {
     wk_result r{};
@@ -160,22 +160,22 @@ private:
 };
 
 /*
- * A caller's result struct is usable: none, or a struct_size of 0 (the 2.0 layout), or at least that
+ * A caller's result struct is usable: none, or a struct_size of 0 (the 4.0 layout), or at least that
  * and made of whole fields.
  */
 bool result_size_ok(const wk_result* out) {
     return out == nullptr || out->struct_size == 0 ||
-           (out->struct_size >= WK_RESULT_SIZE_2_0 && whole_fields(out->struct_size));
+           (out->struct_size >= WK_RESULT_SIZE_4_0 && whole_fields(out->struct_size));
 }
 
 /*
  * Copies the result out, if the caller asked for it, and returns its status. Fills as much as both
- * sides know: struct_size 0 means the 2.0 layout; a larger size than this library's gets this
+ * sides know: struct_size 0 means the 4.0 layout; a larger size than this library's gets this
  * library's fields. struct_size is written back as the bytes filled. Every send ends here.
  */
 wk_status deliver(const wk_result& r, wk_result* out) {
     if (out != nullptr) {
-        const std::uint32_t asked = out->struct_size == 0 ? WK_RESULT_SIZE_2_0 : out->struct_size;
+        const std::uint32_t asked = out->struct_size == 0 ? WK_RESULT_SIZE_4_0 : out->struct_size;
         const std::uint32_t filled = asked < sizeof(wk_result) ? asked : static_cast<std::uint32_t>(sizeof(wk_result));
         wk_result copy = r;
         copy.struct_size = filled;

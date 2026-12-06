@@ -79,7 +79,7 @@ constexpr bool in_marked_range(std::uint32_t code, std::uint32_t base) {
 /* Helper exit code: the caller shares the target's console, so the event would reach the caller too. */
 constexpr std::uint32_t kHelperSharedConsole = 0xFFFF0001u;
 
-/* 0xFFFF0002 was kHelperNoCloseWindow (the close mode, removed before 2.0). Not reused. */
+/* 0xFFFF0002 was kHelperNoCloseWindow (the close mode, removed before 4.0). Not reused. */
 
 
 /*

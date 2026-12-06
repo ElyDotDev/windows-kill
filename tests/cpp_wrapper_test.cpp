@@ -35,7 +35,7 @@ static_assert(std::is_base_of_v<std::runtime_error, wk::error>);
 
 void test_version() {
     const wk::version_info v = wk::version();
-    CHECK(v.major == 2);
+    CHECK(v.major == WK_VERSION_MAJOR);
     CHECK(((v.major << 16) | (v.minor << 8) | v.patch) == wk_version());
 }
 

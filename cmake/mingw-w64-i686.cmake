@@ -15,5 +15,5 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 
-# Windows 10 is the v2 floor. Use the value from the Windows SDK headers.
+# Windows 10 is the 4.0 floor. Use the value from the Windows SDK headers.
 add_compile_definitions(_WIN32_WINNT=0x0A00)

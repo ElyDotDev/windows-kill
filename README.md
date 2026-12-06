@@ -6,7 +6,7 @@
 Windows has no process signaling mechanism like what POSIX provide using the kill command. But **windows-kill** could send signal to process by PID. :)
 
 ## Why windows-kill?
-Well, I'm a node.js developer. Node has a functionality that could send signals to other process, by their ***PID***. This functionality works great on POSIX OSes but in Windows, no signal is supported (even ```SIGINT``` and ```SIGBREAK```, that node stated is supported in Windows), and sending any of those signals to any process in windows, will result in an immediate kill of those process (Even if those process have listener on sent signals). In one of my project signal sending and listening was a serious need, so I've made some research about signal sending in windows, and found an OLD (2003) project named [SendSignal](http://www.latenighthacking.com/projects/2003/sendSignal/). Well that project doesn’t support 64bit systems and also could only send ```SIGBREAK``` (Ctrl + Break) signal. More searches lead me to an [enhanced version of SendSignal](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal), that add support of 64bit systems, but only support sending ```SIGINT``` (Ctrl + C) signal. So I've decided to write a library that support both 32bit & 64bit systems, and also both ```SIGBREAK``` and ```SIGINT``` signals. The result is the **windows-kill-library** that has all the functionality I've needed, and is the heart of **windows-kill**. The library described here is **windows-kill** v2 (see the [C API header](include/windows_kill.h)).
+Well, I'm a node.js developer. Node has a functionality that could send signals to other process, by their ***PID***. This functionality works great on POSIX OSes but in Windows, no signal is supported (even ```SIGINT``` and ```SIGBREAK```, that node stated is supported in Windows), and sending any of those signals to any process in windows, will result in an immediate kill of those process (Even if those process have listener on sent signals). In one of my project signal sending and listening was a serious need, so I've made some research about signal sending in windows, and found an OLD (2003) project named [SendSignal](http://www.latenighthacking.com/projects/2003/sendSignal/). Well that project doesn’t support 64bit systems and also could only send ```SIGBREAK``` (Ctrl + Break) signal. More searches lead me to an [enhanced version of SendSignal](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal), that add support of 64bit systems, but only support sending ```SIGINT``` (Ctrl + C) signal. So I've decided to write a library that support both 32bit & 64bit systems, and also both ```SIGBREAK``` and ```SIGINT``` signals. The result is the **windows-kill-library** that has all the functionality I've needed, and is the heart of **windows-kill**. The library described here is **windows-kill** 4.0 (see the [C API header](include/windows_kill.h)).
 
 
 ## Features
@@ -14,7 +14,7 @@ Well, I'm a node.js developer. Node has a functionality that could send signals 
 - ```SIGINT``` (Ctrl + C) and ```SIGBREAK``` (Ctrl + Break), delivered to the target process only
 - ```SIGCLOSE``` (the console close event), ```SIGTERM``` (ask the app to close) and ```SIGKILL``` (opt-in)
 - A C API library that can be used directly (#include), as a static library or a DLL, and a header-only C++17 wrapper
-- Prebuilt binaries are planned for the v2.0.0 release
+- Prebuilt binaries (x86, x64, ARM64) on the [releases page](https://github.com/ElyDotDev/windows-kill/releases)
 
 Upgrading from v1? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
@@ -30,7 +30,7 @@ The methods and their limits are described in [include/windows_kill.h](include/w
 
 ## Installation
 ### Prebuilt binaries
-Prebuilt binaries will be published with the v2.0.0 release (not released yet). Until then, build from source.
+Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.1), so its interface may still change.
 
 ### Build from source (CMake)
 You need CMake 3.21 or newer and a C++20 compiler. Windows 10 and Windows Server 2016 or newer are the supported systems.
@@ -132,7 +132,7 @@ The C API is in [include/windows_kill.h](include/windows_kill.h). It's C11-compa
 ```c
 #include <windows_kill.h>
 
-wk_result r = {0};  /* zeroed: struct_size 0 asks for the 2.0 layout */
+wk_result r = {0};  /* zeroed: struct_size 0 asks for the 4.0 layout */
 if (!wk_succeeded(wk_send(pid, WK_SIGINT, NULL, &r))) {  /* NULL options: default methods, target only */
     fprintf(stderr, "%s (%s)\n", wk_status_string(r.status), wk_reason_string(r.reason));
 }

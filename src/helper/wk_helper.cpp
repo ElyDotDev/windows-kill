@@ -226,7 +226,8 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     /*
      * console:      target only. Refused when any other process is on the target's console, since
-     *               the event would reach it too (invariant 4 in docs/v2-plan.md).
+     *               the event would reach it too: only the target is signaled unless the caller
+     *               sets WK_FLAG_ALLOW_CONSOLE_WIDE.
      * console-wide: every process on the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE).
      */
     const bool console_wide = mode == L"console-wide";
