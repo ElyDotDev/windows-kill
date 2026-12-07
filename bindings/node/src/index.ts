@@ -11,8 +11,9 @@ export { version } from './version.js';
 /** The signals windows-kill sends on Windows. */
 export type WindowsSignal = 'SIGINT' | 'SIGBREAK' | 'SIGTERM' | 'SIGKILL' | 'SIGCLOSE';
 /**
- * A signal name or number. Off Windows, any signal process.kill() accepts. Spelled out here rather than
- * taken from @types/node, so the types need nothing else installed.
+ * A signal name or number. Off Windows, any signal process.kill() accepts. Spelled out here (the same
+ * list as @types/node's Signals) so the types need nothing else installed, and a misspelled name
+ * doesn't compile.
  */
 export type Signal =
   | WindowsSignal
@@ -20,7 +21,6 @@ export type Signal =
   | 'SIGIOT' | 'SIGPIPE' | 'SIGPOLL' | 'SIGPROF' | 'SIGPWR' | 'SIGQUIT' | 'SIGSEGV' | 'SIGSTKFLT'
   | 'SIGSTOP' | 'SIGSYS' | 'SIGTRAP' | 'SIGTSTP' | 'SIGTTIN' | 'SIGTTOU' | 'SIGUNUSED' | 'SIGURG'
   | 'SIGUSR1' | 'SIGUSR2' | 'SIGVTALRM' | 'SIGWINCH' | 'SIGXCPU' | 'SIGXFSZ' | 'SIGLOST' | 'SIGINFO'
-  | (string & {})
   | number;
 /** A delivery method on Windows. */
 export type Method = 'kernel32' | 'helper' | 'window' | 'terminate';
@@ -450,7 +450,9 @@ function treeErrorFor(result: TreeResult, listed: Status): WindowsKillError | un
   }
   if (listed !== 'ok') {
     const code = errorCodes[listed] ?? 'ESYSTEM';
-    const text = listed === 'no-such-process' ? `no process ${result.pid}` : `can't list the child processes of ${result.pid}`;
+    const text = listed === 'no-such-process' ? `no process ${result.pid}`
+      : listed === 'invalid-argument' ? `${result.pid} is not a PID Windows gives out`
+      : `can't list the child processes of ${result.pid}`;
     return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, result.pid, result);
   }
   const failed = result.processes.find((p) => !p.ok && !p.skipped && p.status !== 'no-such-process');

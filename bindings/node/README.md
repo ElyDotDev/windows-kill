@@ -25,8 +25,8 @@ if (!result.ok) console.log(result.status, result.reason);
 
 `require('windows-kill')` works too, in CommonJS on Node.js 22.12+, where `require()` loads ES modules. The package is ESM only. Importing it changes nothing: `process.kill` stays Node's own.
 
-- **TypeScript compiling to CommonJS:** needs TypeScript 5.8 or newer with `"module": "nodenext"` (or `"node20"`); older settings report TS1479.
-- **Jest:** in its default CommonJS mode, Jest doesn't transform ES modules in `node_modules`. Run it in ESM mode, or add `windows-kill` to `transformIgnorePatterns`' exceptions.
+- **TypeScript compiling to CommonJS:** needs TypeScript 5.8+ with `"module": "nodenext"`, or 5.9+ with `"node20"`. `node16`, or `nodenext` before 5.8, reports TS1479.
+- **Jest:** run it in ESM mode (`NODE_OPTIONS=--experimental-vm-modules`). In its default CommonJS mode, Babel must transform the package, `import.meta` included: add `windows-kill` to `transformIgnorePatterns`' exceptions and use `babel-plugin-transform-import-meta`.
 
 A `ChildProcess` that has exited is never signaled: Windows may already have given its PID to another process. `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then.
 
