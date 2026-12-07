@@ -6,9 +6,10 @@ import {
   type KillOptions, type KillResult, type KillSignal, type KillTreeOptions, type KillTreeResult,
   type WindowsKillErrorCode,
 } from 'windows-kill';
+import type * as wk from 'windows-kill';
 
 // Marks values as used, for noUnusedLocals.
-function use(..._values: unknown[]): void {}
+function use(..._values: unknown[]): void { /* nothing to do */ }
 
 async function accepted(): Promise<void> {
   const child = spawn('node');
@@ -68,13 +69,13 @@ async function refused(): Promise<void> {
   const status: KillResult['status'] = 'failed';
   // @ts-expect-error not an error code of this package
   const code: WindowsKillErrorCode = 'ENOTATTACHED';
-  // @ts-expect-error send was replaced by { reject: false }
-  await import('windows-kill').then((m) => m.send(1234, 'SIGINT'));
+  // send was replaced by { reject: false }: the module no longer exports it.
+  const noSend: 'send' extends keyof typeof wk ? true : false = false;
   const options: KillOptions = {};
   // @ts-expect-error includeRoot is a tree option
   options.includeRoot = true;
   const treeOptions: KillTreeOptions = { includeRoot: true };
-  use(status, code, treeOptions);
+  use(status, code, treeOptions, noSend);
 }
 
 export { accepted, refused };
