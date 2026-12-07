@@ -22,6 +22,7 @@ npm ci --ignore-scripts      # dev tools and node-api-headers
 npm run build                # TypeScript to dist/
 npm test                     # off Windows: the portable tests
 npm run typecheck            # the public types (test/types.ts)
+npm run lint                 # Oxlint, type-aware: un-awaited Promises and other mistakes
 npm run check                # the package's shape (publint, Are The Types Wrong)
 ```
 
