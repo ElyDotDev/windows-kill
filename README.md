@@ -13,6 +13,7 @@ Well, I'm a node.js developer. Node has a functionality that could send signals 
 - Support **32bit** (x86), **64bit** (x64) and **ARM64** Windows, Windows 10 / Server 2016 and newer
 - ```SIGINT``` (Ctrl + C) and ```SIGBREAK``` (Ctrl + Break), delivered to the target process only
 - ```SIGCLOSE``` (the console close event), ```SIGTERM``` (ask the app to close) and ```SIGKILL``` (opt-in)
+- A process with its child processes (```--tree```), or only its children (```--children```), each signaled on its own
 - A C API library that can be used directly (#include), as a static library or a DLL, and a header-only C++17 wrapper
 - Prebuilt binaries (x86, x64, ARM64) on the [releases page](https://github.com/ElyDotDev/windows-kill/releases)
 
@@ -111,11 +112,18 @@ SIGTERM posts WM_CLOSE to the app's visible windows, or for a console app withou
 ```
 By default only the target gets Ctrl+C. If it can't be signaled alone (for example an elevated target), ```--allow-console-wide``` lets the helper send it on the target's console, which reaches every process there: the target's children (```npm run```, batch wrappers), siblings and the shell. The tool itself is never on that console, so it isn't signaled.
 
+#### Signaling a process tree
+```bash
+> windows-kill -SIGINT --tree 1236
+> windows-kill -SIGINT --children 1236
+```
+When the program you want is a child of the PID you have (```cmd /c```, ```npm run```, nodemon), ```--tree``` signals the process and all its descendants, and ```--children``` only the descendants. Each process gets the signal on its own, to it alone, deepest first and the given process last, with one line of output per process. The exit code is 0 only if every process got it (one that exited meanwhile counts); otherwise it is the first failure's. ```--children``` on a process without children exits 3. ```--wait=MS``` waits for all of them, and ```-SIGKILL --tree --allow-terminate``` ends a whole tree. A child is recognized by its parent's PID and by starting after that parent, so a process that got a reused PID is never mistaken for one. The tool itself and the console's host (```conhost.exe```) are skipped, and a process started after the tool has looked is missed. Not with ```--allow-console-wide```, which would reach the processes on one console more than once.
+
 #### Forcing a process to end (SIGKILL), with the opt-in flag
 ```bash
 > windows-kill --allow-terminate -SIGKILL 1236
 ```
-SIGKILL ends the process at once, with no cleanup. Its child processes keep running. The flag is required.
+SIGKILL ends the process at once, with no cleanup. Its child processes keep running (```--tree``` ends them too). The flag is required.
 
 #### List supported signal types
 ```bash
@@ -129,7 +137,7 @@ SIGKILL ends the process at once, with no cleanup. Its child processes keep runn
 ```
 
 ## Library
-The C API is in [include/windows_kill.h](include/windows_kill.h). It's C11-compatible and has no C++ types. It exposes ```wk_send``` (by PID), ```wk_send_handle``` (by a process handle you hold, so the PID can't be reused under you), the status and reason strings, and the version (```wk_version_string()``` gives it with its pre-release label, such as ```4.0.0-beta.3```). Both send functions return the status and fill an optional `wk_result*` with the details. Every function is `__cdecl`, and the types are fixed-width integers and plain structs, so other languages can bind to it (from C#, use `CallingConvention.Cdecl`). Read the header for the methods, the opt-in flags, and what each status means.
+The C API is in [include/windows_kill.h](include/windows_kill.h). It's C11-compatible and has no C++ types. It exposes ```wk_send``` (by PID), ```wk_send_handle``` (by a process handle you hold, so the PID can't be reused under you), ```wk_open_descendants``` (a process's children and their children, as handles to send to one at a time), the status and reason strings, and the version (```wk_version_string()``` gives it with its pre-release label, such as ```4.0.0-beta.3```). Both send functions return the status and fill an optional `wk_result*` with the details. Every function is `__cdecl`, and the types are fixed-width integers and plain structs, so other languages can bind to it (from C#, use `CallingConvention.Cdecl`). Read the header for the methods, the opt-in flags, and what each status means.
 
 ```c
 #include <windows_kill.h>

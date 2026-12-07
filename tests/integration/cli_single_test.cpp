@@ -42,12 +42,14 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
     return code;
 }
 
+#if defined(_M_X64) || defined(__x86_64__)
 void end_process(DWORD pid) {
     if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid)) {
         TerminateProcess(p, 1);
         CloseHandle(p);
     }
 }
+#endif
 
 } // namespace
 

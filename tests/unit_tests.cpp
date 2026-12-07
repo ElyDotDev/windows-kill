@@ -107,6 +107,25 @@ void test_rejects_short_options_struct() {
     CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
 }
 
+/* wk_open_descendants refuses bad arguments the same way on every platform, and clears its outputs. */
+void test_open_descendants_arguments() {
+    std::uint32_t count = 7;
+    std::uint32_t unopened = 7;
+    void* handles[2] = {nullptr, nullptr};
+    CHECK(wk_open_descendants(0, handles, 2, &count, &unopened) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(count == 0 && unopened == 0);
+    CHECK(wk_open_descendants(kNoSuchPid | 1u, handles, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_open_descendants(kNoSuchPid, handles, 2, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_open_descendants(kNoSuchPid, nullptr, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_open_descendants_handle(nullptr, handles, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+#if defined(_WIN32)
+    CHECK(wk_open_descendants(kNoSuchPid, nullptr, 0, &count, nullptr) == WK_ERR_NO_SUCH_PROCESS);
+#endif
+    wk_close_handles(nullptr, 3); /* no-op */
+    wk_close_handles(handles, 2); /* NULL entries are skipped */
+    CHECK(handles[0] == nullptr && handles[1] == nullptr);
+}
+
 /* close_end_ms above WK_CLOSE_END_MS_MAX is rejected before anything is sent. */
 void test_rejects_close_end_ms_over_max() {
     wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, WK_CLOSE_END_MS_MAX + 1};
@@ -823,6 +842,7 @@ int main(int argc, char** argv) {
     test_result_struct_size();
     test_resolve_options_expands_defaults();
     test_options_unknown_tail();
+    test_open_descendants_arguments();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

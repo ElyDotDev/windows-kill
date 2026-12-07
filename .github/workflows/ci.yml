@@ -43,6 +43,34 @@ jobs:
           cmake -S . -B build-x86 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
           cmake --build build-x86 --parallel
 
+  # MinGW-w64 built and tested on Windows: every test, the integration tests included.
+  mingw-windows:
+    name: MinGW-w64 on Windows (${{ matrix.msystem }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        msystem: [MINGW64, MINGW32]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: false
+          pacboy: gcc:p cmake:p ninja:p
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build -LE integration --output-on-failure
+      # The integration tests start real console and GUI processes, one at a time.
+      - name: Integration tests
+        run: ctest --test-dir build -L integration --output-on-failure
+
   msvc:
     name: MSVC (x86, x64, ARM64)
     runs-on: windows-latest
