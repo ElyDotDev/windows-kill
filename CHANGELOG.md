@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.0-beta.5
+
+Changes since 4.0.0-beta.4. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
+
 ## 4.0.0-beta.4
 
 Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.

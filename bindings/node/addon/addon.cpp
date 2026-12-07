@@ -13,7 +13,7 @@
  *   tree(pid, signal, methods, flags, includeRoot, waitMs, async)
  *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
  *            notes, exited }] }
- *   version() -> "4.0.0-beta.4"
+ *   version() -> "4.0.0-beta.5"
  *
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited). The
  * JavaScript layer checks the arguments; this file only refuses what it can't convert.
