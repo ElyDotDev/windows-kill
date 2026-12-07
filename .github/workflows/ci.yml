@@ -141,15 +141,17 @@ jobs:
         shell: pwsh
         run: |
           foreach ($pair in @(@('x64', 'x64'), @('x86', 'ia32'), @('arm64', 'arm64'))) {
-            $to = "prebuilds/win32-$($pair[1])"
+            $to = "bindings/node/prebuilds/win32-$($pair[1])"
             New-Item -ItemType Directory -Force $to | Out-Null
             Copy-Item "build-msvc/$($pair[0])/node-prebuild/*" $to
           }
-          Get-ChildItem -Recurse prebuilds | ForEach-Object FullName
+          Get-ChildItem -Recurse bindings/node/prebuilds | ForEach-Object FullName
+      - name: Check the Node.js prebuilds
+        run: node bindings/node/scripts/check-prebuilds.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: node-prebuilds
-          path: prebuilds/
+          path: bindings/node/prebuilds/
           if-no-files-found: error
 
   # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit

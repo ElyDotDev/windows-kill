@@ -86,3 +86,17 @@ test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   assert.throws(() => wk.killSync(gone, 'SIGINT'), { code: 'ESRCH' });
   await assert.rejects(wk.kill(0x80000000, 'SIGINT'), { code: 'ERR_OUT_OF_RANGE' });
 });
+
+// An exited ChildProcess is not signaled: its PID may be another process's by now.
+test('an exited ChildProcess is not signaled', async () => {
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' });
+  await new Promise((resolve) => child.once('exit', resolve));
+  await assert.rejects(wk.kill(child, 'SIGINT'), { name: 'WindowsKillError', code: 'ESRCH' });
+  assert.throws(() => wk.killSync(child, 'SIGINT'), { code: 'ESRCH' });
+  const result = await wk.send(child, 'SIGTERM');
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 'no-such-process');
+  await assert.rejects(wk.killTree(child, 'SIGINT'), { code: 'ESRCH' });
+  assert.throws(() => wk.killTreeSync(child, 'SIGINT'), { code: 'ESRCH' });
+});
