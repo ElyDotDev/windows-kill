@@ -104,7 +104,9 @@ $results += Run-Test "cli_break_refused" "wk_cli_break_test.exe" @((Join-Path $D
 
 $results += Run-Test "cli_single" "wk_cli_single_test.exe" @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 
-$results += Run-Test "cli_tree" "wk_cli_tree_test.exe" @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
+$treeArgs = @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch)
+if (Test-Path (Join-Path $Dir "wk_tree_node_x86.exe")) { $treeArgs += (Join-Path $Dir "wk_tree_node_x86.exe") }
+$results += Run-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null
 
 $results | Set-Content -Path (Join-Path $Dir "test-results.txt")
 

@@ -242,7 +242,7 @@ wk_status open_descendants(HANDLE target, void** handles, std::uint32_t capacity
         return WK_OK; /* only the count was asked for */
     }
     if (found > capacity) {
-        return WK_ERR_INVALID_ARGUMENT; /* `count` says how many are needed; nothing is handed out */
+        return WK_ERR_BUFFER_TOO_SMALL; /* `count` says how many are needed; nothing is handed out */
     }
     /* Found breadth first, so backwards is deepest first. */
     std::uint32_t out = 0;

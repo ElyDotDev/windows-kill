@@ -53,6 +53,7 @@ run_vm() {
         scp_ "$x86/wk-helper-x86.exe" "$target:C:/wk/" >/dev/null
         [ -f "$x86/wk_ctrl_routine_probe.exe" ] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:C:/wk/wk_ctrl_routine_probe_x86.exe" >/dev/null
         [ -f "$x86/wk_ctrl_child.exe" ] && scp_ "$x86/wk_ctrl_child.exe" "$target:C:/wk/wk_ctrl_child_x86.exe" >/dev/null
+        [ -f "$x86/wk_tree_node.exe" ] && scp_ "$x86/wk_tree_node.exe" "$target:C:/wk/wk_tree_node_x86.exe" >/dev/null
         if [ -f "$x86/wk_gui_test.exe" ]; then
             ssh_ "$target" 'powershell -NoProfile -Command "New-Item -ItemType Directory -Force C:\wk\x86 | Out-Null"' >/dev/null
             scp_ "$x86/wk_gui_test.exe" "$x86/wk-helper-x86.exe" "$x86"/*.dll "$target:C:/wk/x86/" >/dev/null

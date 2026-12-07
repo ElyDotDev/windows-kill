@@ -236,6 +236,8 @@ if(WK_BUILD_TESTS)
     set_tests_properties(cli_tree_console_wide PROPERTIES PASS_REGULAR_EXPRESSION "not with --allow-console-wide")
     add_test(NAME cli_children_console_wide COMMAND wk-cli -SIGINT --children --allow-console-wide 1236)
     set_tests_properties(cli_children_console_wide PROPERTIES PASS_REGULAR_EXPRESSION "not with --allow-console-wide")
+    add_test(NAME cli_tree_close_end COMMAND wk-cli -SIGCLOSE --tree --close-ends-process 1236)
+    set_tests_properties(cli_tree_close_end PROPERTIES PASS_REGULAR_EXPRESSION "--close-ends-process can't be used with --tree or --children")
 
     if(WIN32)
         # Integration tests send real console signals, so they only run on Windows.

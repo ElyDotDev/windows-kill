@@ -341,6 +341,7 @@ const char* WK_CALL wk_status_string(wk_status status) {
         case WK_ERR_METHOD_UNAVAILABLE:   return "no delivery method succeeded";
         case WK_ERR_SYSTEM:               return "system error";
         case WK_REQUESTED:                return "requested (the target may still refuse)";
+        case WK_ERR_BUFFER_TOO_SMALL:     return "buffer too small";
     }
     return "unknown status";
 }

@@ -83,6 +83,8 @@ A message tells you whether the signal was sent. Errors and warnings go to stder
 > windows-kill -1 1236
 ```
 
+A process started in a new process group (```CREATE_NEW_PROCESS_GROUP```, Node's ```spawn(..., {detached: true})```), and everything it starts, ignores Ctrl+C unless it turns it back on. So do programs started from MSYS2's shell. Ctrl+C is still delivered and reported sent, but nothing happens: send SIGBREAK to such a process.
+
 #### Sending SIGINT (Ctrl + C) to sample 1236 PID
 ```bash
 > windows-kill -SIGINT 1236
@@ -117,7 +119,9 @@ By default only the target gets Ctrl+C. If it can't be signaled alone (for examp
 > windows-kill -SIGINT --tree 1236
 > windows-kill -SIGINT --children 1236
 ```
-When the program you want is a child of the PID you have (```cmd /c```, ```npm run```, nodemon), ```--tree``` signals the process and all its descendants, and ```--children``` only the descendants. Each process gets the signal on its own, to it alone, deepest first and the given process last, with one line of output per process. The exit code is 0 only if every process got it (one that exited meanwhile counts); otherwise it is the first failure's. ```--children``` on a process without children exits 3. ```--wait=MS``` waits for all of them, and ```-SIGKILL --tree --allow-terminate``` ends a whole tree. A child is recognized by its parent's PID and by starting after that parent, so a process that got a reused PID is never mistaken for one. The tool itself and the console's host (```conhost.exe```) are skipped, and a process started after the tool has looked is missed. Not with ```--allow-console-wide```, which would reach the processes on one console more than once.
+When the program you want is a child of the PID you have (```cmd /c```, ```npm run```, nodemon), ```--tree``` signals the process and all its descendants, and ```--children``` only the descendants. Each process gets the signal on its own, to it alone, deepest first and the given process last, with one line of output per process. The exit code is 0 only if every process got it (one that exited meanwhile counts); otherwise it is the first failure's. ```--children``` on a process without children exits 3. ```--wait=MS``` waits for all of them, and ```-SIGKILL --tree --allow-terminate``` ends a whole tree. A child is recognized by its parent's PID and by starting after that parent, so a process that got a reused PID is never mistaken for one. The tool itself and the console's host (```conhost.exe```) are skipped, and a process started after the tool has looked is missed. Not with ```--allow-console-wide```, which would reach the processes on one console more than once, nor with ```--close-ends-process```.
+
+A ```cmd.exe``` with child processes (```cmd /c```, and the ```.cmd``` wrappers such as ```npm.cmd```, ```yarn.cmd``` and ```npx.cmd```) is skipped for Ctrl+C and Ctrl+Break, and the output says so. Given Ctrl+C while running a batch file, cmd.exe asks "Terminate batch job (Y/N)?" once its child exits, and waits for an answer nobody gives. Left alone, it goes on when its children exit, as if answered N: a batch file that ends there ends, one with more lines runs them. ```--wait``` waits for it too.
 
 #### Forcing a process to end (SIGKILL), with the opt-in flag
 ```bash

@@ -44,6 +44,7 @@ enum class status : int {
     method_unavailable = WK_ERR_METHOD_UNAVAILABLE,
     system = WK_ERR_SYSTEM,
     requested = WK_REQUESTED,
+    buffer_too_small = WK_ERR_BUFFER_TOO_SMALL,
 };
 
 enum class reason : int {
