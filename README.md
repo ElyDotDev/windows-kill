@@ -179,6 +179,17 @@ for (void* child : wk::open_descendants(pid)) {    // deepest first; closed when
 - [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) (archived copy; its site is gone)
 - [Enhanced version of SendSignal](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal)
 
+## Code signing policy
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.4 are not signed yet.
+
+Only binaries built by this repository's [release workflow](.github/workflows/release.yml) from a tagged commit are signed, and each signing request is approved by hand.
+
+- Committers and reviewers: [ElyDotDev](https://github.com/ElyDotDev)
+- Approvers: [ElyDotDev](https://github.com/ElyDotDev)
+
+### Privacy
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. windows-kill makes no network connections at all: it sends signals to processes on the same computer.
+
 ## Contributing
 We love contributions from everyone. Please read the [contributing guide](CONTRIBUTING.md).
 

@@ -39,6 +39,7 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 'SIGINT', null), { code: 'ERR_INVALID_ARG_TYPE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { methods: [] }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { methods: ['bogus'] }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { methods: ['toString'] }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { trace: 1 }), { code: 'ERR_INVALID_ARG_TYPE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { closeEndsProcess: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
@@ -83,4 +84,5 @@ test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   assert.throws(() => wk.killTreeSync(gone, 'SIGINT'), { code: 'ENOTSUP' });
   assert.throws(() => wk.killSync(gone, 'SIGINT', { wait: 100 }), { code: 'ENOTSUP' });
   assert.throws(() => wk.killSync(gone, 'SIGINT'), { code: 'ESRCH' });
+  await assert.rejects(wk.kill(0x80000000, 'SIGINT'), { code: 'ERR_OUT_OF_RANGE' });
 });

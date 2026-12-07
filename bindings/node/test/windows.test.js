@@ -103,7 +103,9 @@ test('ESRCH and signal 0', options, async () => {
   assert.equal((await wk.send(gone, 'SIGBREAK')).status, 'no-such-process');
   await assert.rejects(wk.kill(gone, 0), { code: 'ESRCH' });
   assert.equal((await wk.kill(process.pid, 0)).ok, true);
-  await assert.rejects(wk.kill(gone, 'SIGHUP'), { code: 'EINVAL' });
+  await assert.rejects(wk.kill(gone, 'SIGHUP'), { code: 'EINVAL', message: /not supported on Windows/ });
+  assert.equal((await wk.send(gone, 'SIGHUP')).status, 'invalid-argument');
+  await assert.rejects(wk.killTree(gone, 'SIGHUP'), { code: 'EINVAL' });
 });
 
 test('killTree: deepest first, each process once', options, async (t) => {
@@ -165,4 +167,18 @@ test('x64: a 32-bit target', { ...options, skip: skip || process.arch !== 'x64' 
   assert.equal(result.method, 'kernel32');
   assert.equal(result.exited, true);
   assert.deepEqual(logged(log), [`${pids[0]} SIGINT`]);
+});
+
+// The Promise forms run on threads of their own: long waits don't hold libuv's pool (fs, dns, crypto).
+test('long waits leave the thread pool free', options, async (t) => {
+  const { readFile } = await import('node:fs/promises');
+  const { pids: [pid] } = await startReady(process.execPath,
+    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
+  t.after(() => cleanup([pid]));
+  const waits = Array.from({ length: 8 }, () => wk.send(pid, 'SIGINT', { wait: 3000 }));
+  const started = Date.now();
+  await readFile(childScript);
+  assert.ok(Date.now() - started < 1500, `readFile took ${Date.now() - started} ms`);
+  const results = await Promise.all(waits);
+  assert.ok(results.every((r) => r.ok && r.exited === false));
 });
