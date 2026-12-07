@@ -242,7 +242,7 @@ test('a PID with its low bits set is refused, with wait and in killTree', option
     await assert.rejects(wk.kill(alias, 'SIGINT'), { code: 'EINVAL' });
     await assert.rejects(wk.kill(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
     assert.throws(() => wk.killSync(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
-    await assert.rejects(wk.killTree(alias, 'SIGINT'), { code: 'EINVAL' });
+    await assert.rejects(wk.killTree(alias, 'SIGINT'), { code: 'EINVAL', message: /not a PID Windows gives out/ });
     assert.throws(() => wk.killTreeSync(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
   }
   assert.deepEqual(logged(log), []);
