@@ -66,7 +66,7 @@ Off Windows, only `wait` applies. The blocking functions don't take `wait` off W
 { ok, requested, pid, signal, method, status, reason, win32Error, othersMayHaveReceived, processNotEnded, exited }
 ```
 
-Otherwise it rejects with a `WindowsKillError`. Its `code` is Node's where `process.kill` has one: `ESRCH` (no such process), `EPERM` (not allowed: an elevated process, say), `EINVAL`. It is `ETIMEDOUT` when the process was still running after `wait`, `ENOTSUP` for what this platform can't do, and otherwise the library's own: `ENOTATTACHED` (no console it can reach), `EMETHODUNAVAILABLE` (no method could deliver it; see `error.reason`) or `ESYSTEM`. `error.result` holds the result. With `reject: false`, `kill` resolves the result instead. Invalid arguments throw a `TypeError` or `RangeError` with Node's codes (`ERR_INVALID_ARG_TYPE`, ...).
+Otherwise it rejects with a `WindowsKillError`. Its `code` is Node's where `process.kill` has one: `ESRCH` (no such process), `EPERM` (not allowed: an elevated process, say), `EINVAL`. It is `ETIMEDOUT` when the process was still running after `wait`, `ENOTSUP` for what this platform can't do, and otherwise the package's own: `ERR_WINDOWS_KILL_NOT_ATTACHED` (no console it can reach), `ERR_WINDOWS_KILL_NO_METHOD` (no method could deliver it; see `error.reason`) or `ERR_WINDOWS_KILL_SYSTEM` (see `error.win32Error`). The `WindowsKillErrorCode` type lists them all. `error.result` holds the result. With `reject: false`, `kill` resolves the result instead. Invalid arguments throw a `TypeError` or `RangeError` with Node's codes (`ERR_INVALID_ARG_TYPE`, ...).
 
 ### Process trees
 

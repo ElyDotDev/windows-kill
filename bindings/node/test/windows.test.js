@@ -68,7 +68,7 @@ test('the helper method refuses a process on this console', options, async (t) =
   assert.equal(result.reason, 'shared-console');
   const error = await wk.kill(pid, 'SIGINT', { methods: ['helper'] }).catch((e) => e);
   assert.ok(error instanceof wk.WindowsKillError);
-  assert.equal(error.code, 'EMETHODUNAVAILABLE');
+  assert.equal(error.code, 'ERR_WINDOWS_KILL_NO_METHOD');
   assert.equal(error.reason, 'shared-console');
   assert.deepEqual(logged(log), []);
 });
@@ -76,7 +76,7 @@ test('the helper method refuses a process on this console', options, async (t) =
 test('SIGKILL terminates, unless allowTerminate is false', options, async (t) => {
   const { child, pid } = await startChild(t);
   await assert.rejects(wk.kill(pid, 'SIGKILL', { allowTerminate: false }),
-                       { code: 'EMETHODUNAVAILABLE', reason: 'flag-required', message: /allowTerminate: false/ });
+                       { code: 'ERR_WINDOWS_KILL_NO_METHOD', reason: 'flag-required', message: /allowTerminate: false/ });
   const result = await wk.kill(pid, 'SIGKILL', { wait: 15000 });
   assert.equal(result.method, 'terminate');
   assert.equal(result.exited, true);
