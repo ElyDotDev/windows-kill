@@ -181,6 +181,13 @@ jobs:
         if: matrix.arch == 'x64'
         shell: pwsh
         run: Add-Content $env:GITHUB_ENV "WK_TEST_NODE_X86=$(node -p process.execPath)"
+      # Compiled with x64 Node: TypeScript 7 is a native program with no 32-bit Windows build.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          architecture: x64
+      - run: npm ci --ignore-scripts
+      - run: npm run build
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -190,8 +197,6 @@ jobs:
           name: node-prebuilds
           path: bindings/node/prebuilds
       - run: node -p "process.version + ' ' + process.arch"
-      - run: npm ci --ignore-scripts
-      - run: npm run build
       - run: npm test
 
   # ARM64 built and tested on an ARM64 machine.
