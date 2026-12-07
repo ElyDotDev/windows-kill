@@ -178,6 +178,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-package
+      # npm stage needs npm 11.15.0 or newer; refuse an older one rather than fail halfway.
+      - name: npm version
+        run: |
+          npm --version
+          node -e "const [a,b]=process.argv[1].split('.').map(Number); if (a < 11 || (a === 11 && b < 15)) { console.error('npm ' + process.argv[1] + ' is too old for npm stage (needs 11.15.0+)'); process.exit(1); }" "$(npm --version)"
       - name: npm stage publish
         env:
           TAG: ${{ github.ref_name }}

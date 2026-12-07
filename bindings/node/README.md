@@ -78,13 +78,19 @@ The addon loads in Electron as it is. Its helper programs can't run from inside 
 "asarUnpack": ["**/node_modules/windows-kill/prebuilds/**"]
 ```
 
+## Bundlers
+
+The package finds its addon next to its own files (`prebuilds/` beside `dist/`), so it must stay a separate package. When bundling an app (webpack, esbuild, Rollup, Vite), mark `windows-kill` as external.
+
 ## How it works
 
 The package carries the [windows-kill](https://github.com/ElyDotDev/windows-kill) library, built as a Node-API addon, with its helper programs next to it in `prebuilds/win32-<arch>/`. Ctrl+C, Ctrl+Break and the close event start a thread in the target at Windows' own Ctrl handler routine, so they reach that process alone. A small helper process does that for a 32-bit target of a 64-bit Node. Where that can't work, a helper attaches to the target's console instead. It does that only when the target is alone on that console, or with `allowConsoleWide`. The Promise forms run each call on a thread of their own, so a slow send or a long `wait` never holds up Node's thread pool (`fs`, `dns`, `crypto`). The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/develop/include/windows_kill.h) describe the methods and their limits.
 
 ## Upgrading from 0.3
 
-0.3 replaced `process.kill` when it was loaded (`require('windows-kill')()`); 4.x changes nothing on import. Call `kill` from the package where you called `process.kill`. A compatibility layer for the 0.3 interface, with deprecation warnings, is planned for a later beta.
+0.3 replaced `process.kill` when it was loaded (`require('windows-kill')()`); 4.x changes nothing on import. Call `kill` from the package where you called `process.kill`.
+
+One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL', { allowTerminate: true })`. A compatibility layer for the 0.3 interface, with deprecation warnings, is planned for a later beta.
 
 ## License
 

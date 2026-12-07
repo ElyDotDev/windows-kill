@@ -182,3 +182,29 @@ test('long waits leave the thread pool free', options, async (t) => {
   const results = await Promise.all(waits);
   assert.ok(results.every((r) => r.ok && r.exited === false));
 });
+
+// A Worker that ends while one of its calls is still waiting: the thread finishes after the Worker's
+// environment is gone, and must neither crash this process nor touch what Node freed with it.
+test('a Worker ending while a call waits', options, async (t) => {
+  const { Worker } = await import('node:worker_threads');
+  const { pids: [pid] } = await startReady(process.execPath,
+    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
+  t.after(() => cleanup([pid]));
+  const url = new URL('../dist/index.js', import.meta.url).href;
+  for (let i = 0; i < 3; i++) {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      import(workerData.url).then((wk) => {
+        wk.send(workerData.pid, 'SIGINT', { wait: 1500 });
+        wk.killTree(workerData.pid, 'SIGINT', { wait: 1500 }).catch(() => {});
+        parentPort.postMessage('waiting');
+      });
+    `, { eval: true, workerData: { url, pid } });
+    await new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); });
+    await worker.terminate();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 2500)); // the threads finish their waits
+  const after = await wk.send(pid, 'SIGINT', { wait: 100 });
+  assert.equal(after.ok, true);
+  assert.equal(after.exited, false);
+});
