@@ -72,7 +72,7 @@ export interface KillOptions {
   trace?: boolean | undefined;
   /**
    * false: resolve (or return) the result even when the signal wasn't sent, instead of rejecting
-   * (throwing) a WindowsKillError; check result.ok. Invalid arguments still throw. Default true.
+   * (throwing) a WindowsKillError; check result.ok. Invalid arguments still reject (throw). Default true.
    */
   reject?: boolean | undefined;
 }
@@ -437,7 +437,7 @@ function viaProcessKill(request: Request): KillResult {
 
 const reasonText: Readonly<Record<KillReason, string>> = {
   'not-supported': 'no enabled method handles this signal or target',
-  'flag-required': 'an opt-in option is missing',
+  'flag-required': 'the library\'s opt-in flag for this method is not set',
   'helper-missing': 'a helper executable is missing next to the addon, or can\'t start',
   'shared-console': 'this process shares the target\'s console',
   'no-window': 'the target has no window to close',
@@ -659,7 +659,7 @@ function finishTree(result: KillTreeResult, reject: boolean): KillTreeResult {
  * KillTreeEntry.skipped). A process that exits before its turn counts as done. Rejects with a
  * WindowsKillError, with the KillTreeResult as `result`, if any process could not be signaled, could not be
  * opened, or (with wait) was still running; with options.reject false it resolves the KillTreeResult either
- * way (check ok and status). Windows only: rejects with ENOTSUP elsewhere.
+ * way (check ok, and listStatus for why nothing was sent). Windows only: rejects with ENOTSUP elsewhere.
  */
 export async function killTree(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: KillTreeOptions): Promise<KillTreeResult> {
   const reject = rejects(options);
