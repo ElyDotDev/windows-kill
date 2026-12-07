@@ -1,5 +1,7 @@
-/* Version resource, configured by CMake for each binary (see wk_add_version_resource). */
+/* Version resource, and the icon for an exe, configured by CMake for each binary (see wk_add_version_resource). */
 #include <winver.h>
+
+@WK_RC_ICON@
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION     @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0

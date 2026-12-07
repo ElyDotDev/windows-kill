@@ -31,7 +31,7 @@ The methods and their limits are described in [include/windows_kill.h](include/w
 
 ## Installation
 ### Prebuilt binaries
-Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.3), so its interface may still change. To check a download was built from this repository by its release workflow: `gh attestation verify <file> --repo ElyDotDev/windows-kill`.
+Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.4), so its interface may still change. To check a download was built from this repository by its release workflow: `gh attestation verify <file> --repo ElyDotDev/windows-kill`.
 
 `windows-kill.exe` runs on its own: the library is built into it, and it is its own helper, so you can copy just the exe. The one exception is 32-bit processes from the x64 exe: its kernel32 method reaches them through `wk-helper-x86.exe`, so keep that file next to the exe for them. Without it, Ctrl+C and Ctrl+Break still reach a 32-bit process that is alone on its console.
 
@@ -141,7 +141,7 @@ SIGKILL ends the process at once, with no cleanup. Its child processes keep runn
 ```
 
 ## Library
-The C API is in [include/windows_kill.h](include/windows_kill.h). It's C11-compatible and has no C++ types. It exposes ```wk_send``` (by PID), ```wk_send_handle``` (by a process handle you hold, so the PID can't be reused under you), ```wk_open_descendants``` (a process's children and their children, as handles to send to one at a time), the status and reason strings, and the version (```wk_version_string()``` gives it with its pre-release label, such as ```4.0.0-beta.3```). Both send functions return the status and fill an optional `wk_result*` with the details. Every function is `__cdecl`, and the types are fixed-width integers and plain structs, so other languages can bind to it (from C#, use `CallingConvention.Cdecl`). Read the header for the methods, the opt-in flags, and what each status means.
+The C API is in [include/windows_kill.h](include/windows_kill.h). It's C11-compatible and has no C++ types. It exposes ```wk_send``` (by PID), ```wk_send_handle``` (by a process handle you hold, so the PID can't be reused under you), ```wk_open_descendants``` (a process's children and their children, as handles to send to one at a time), the status and reason strings, and the version (```wk_version_string()``` gives it with its pre-release label, such as ```4.0.0-beta.4```). Both send functions return the status and fill an optional `wk_result*` with the details. Every function is `__cdecl`, and the types are fixed-width integers and plain structs, so other languages can bind to it (from C#, use `CallingConvention.Cdecl`). Read the header for the methods, the opt-in flags, and what each status means.
 
 ```c
 #include <windows_kill.h>

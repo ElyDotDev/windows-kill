@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.0-beta.4
+
+Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
+
+### Command line
+
+- `windows-kill.exe` and the helpers (`wk-helper-*.exe`) have the app icon, as Explorer and Task Manager show them. It was in the repository but never built in.
+
 ## 4.0.0-beta.3
 
 Changes since 4.0.0-beta.2. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
