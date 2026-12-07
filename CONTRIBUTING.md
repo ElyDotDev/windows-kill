@@ -10,6 +10,34 @@ Open an issue to report bugs or to propose new features.
 ## Proposing pull requests
 Pull requests are very welcome. Note that if you are going to propose drastic changes, be sure to open an issue for discussion first, to make sure that your PR will be accepted before you spend effort coding it.
 
+## Reporting security problems
+Please don't open a public issue for a vulnerability: see [SECURITY.md](SECURITY.md).
+
+## Working on the npm package
+The package is in [bindings/node](bindings/node). Its addon is built with Visual Studio (MSVC) on Windows; its TypeScript and the tests that don't need Windows work anywhere with Node.js 22.12 or newer.
+
+```bash
+cd bindings/node
+npm ci --ignore-scripts      # dev tools and node-api-headers
+npm run build                # TypeScript to dist/
+npm test                     # off Windows: the portable tests
+npm run typecheck            # the public types (test/types.ts)
+npm run check                # the package's shape (publint, Are The Types Wrong)
+```
+
+On Windows, build the addon too and put it where the package loads it from, then run the tests:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 -Arch x86,x64 -Node
+foreach ($pair in @(@('x64', 'x64'), @('x86', 'ia32'))) {
+    New-Item -ItemType Directory -Force "bindings\node\prebuilds\win32-$($pair[1])" | Out-Null
+    Copy-Item "build-msvc\$($pair[0])\node-prebuild\*" "bindings\node\prebuilds\win32-$($pair[1])"
+}
+cd bindings\node; npm test
+```
+
+The Windows tests start real processes and send them Ctrl+C, so run them from an interactive console. `include/windows_kill.h` holds the version: `package.json` and `src/version.ts` must match it (`npm run version-check`).
+
 ## Code of Conduct
 
 ### Our Pledge

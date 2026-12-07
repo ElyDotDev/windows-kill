@@ -28,15 +28,20 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-  # The npm package (bindings/node) off Windows: its shape (publint, Are The Types Wrong), the version
-  # matching include/windows_kill.h, and the tests that run everywhere (kill is process.kill here).
+  # The npm package (bindings/node) off Windows: its shape (publint, Are The Types Wrong), its types,
+  # the version matching include/windows_kill.h, and the tests that run everywhere (kill is
+  # process.kill here). 22.12.0 is the oldest Node it supports (engines): the first where require()
+  # loads ES modules, which a test uses.
   node-linux:
-    name: npm package on Linux (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    name: npm package on ${{ matrix.os == 'macos-latest' && 'macOS' || 'Linux' }} (Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        os: [ubuntu-latest]
+        node: ['22.12.0', 22, 24, 26]
+        include:
+          - { os: macos-latest, node: 24 }
     defaults:
       run:
         working-directory: bindings/node
@@ -49,6 +54,8 @@ jobs:
       - run: npm run version-check
       - run: npm run build
       - run: npm test
+      - name: Type tests
+        run: npm run typecheck
       - name: Package checks
         run: npm run check
 

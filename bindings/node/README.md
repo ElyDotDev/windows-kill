@@ -6,7 +6,7 @@
 npm install windows-kill@next
 ```
 
-4.x is in beta (`next`); `latest` is still the old 0.3.3 until 4.0.0. Node.js 22.12 or newer. Windows 10 / Server 2016 or newer, x64, 32-bit (ia32) and ARM64. The addon comes prebuilt in the package, so nothing compiles and no install script runs. It uses Node-API, so it works on every Node.js version and in Electron without a rebuild.
+4.x is in beta (`next`); `latest` is still the old 0.3.3 until 4.0.0. What changed in each version: [CHANGELOG](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md). Node.js 22.12 or newer. Windows 10 / Server 2016 or newer, x64, 32-bit (ia32) and ARM64. The addon comes prebuilt in the package, so nothing compiles and no install script runs. It uses Node-API, so it works on every Node.js version and in Electron without a rebuild.
 
 ## Use
 
@@ -105,6 +105,10 @@ The package carries the [windows-kill](https://github.com/ElyDotDev/windows-kill
 0.3 replaced `process.kill` when it was loaded (`require('windows-kill')()`); 4.x changes nothing on import. Call `kill` from the package where you called `process.kill`.
 
 One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`. A compatibility layer for the 0.3 interface, with deprecation warnings, is planned for a later beta.
+
+## Security
+
+Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/develop/SECURITY.md).
 
 ## License
 
