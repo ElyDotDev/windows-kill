@@ -45,6 +45,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --test --test-concurrency=1 test/*.test.js",
+    "typecheck": "tsc -p test/tsconfig.json",
     "check": "publint --strict && attw --pack . --profile esm-only",
     "version-check": "node scripts/check-version.mjs",
     "check-prebuilds": "node scripts/check-prebuilds.mjs",
