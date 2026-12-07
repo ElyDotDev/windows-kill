@@ -254,14 +254,14 @@ typedef struct wk_options {
 typedef int32_t wk_reason;
 enum {
     WK_REASON_NONE = 0,
-    WK_REASON_NOT_SUPPORTED,     /* the signal or target isn't handled by any enabled method */
-    WK_REASON_FLAG_REQUIRED,     /* an opt-in flag is missing (WK_FLAG_ALLOW_*) */
-    WK_REASON_HELPER_MISSING,    /* a helper executable is missing next to the library, or can't start */
-    WK_REASON_SHARED_CONSOLE,    /* the caller shares the target's console */
-    WK_REASON_NO_WINDOW,         /* the target has no top-level window to close */
-    WK_REASON_HELPER_MISMATCH,   /* a helper next to the library is from another version */
-    WK_REASON_OTHERS_ON_CONSOLE, /* other processes share the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE) */
-    WK_REASON_ROUTINE_MISMATCH   /* the Ctrl handler routine is not at the same address in the target */
+    WK_REASON_NOT_SUPPORTED = 1,     /* the signal or target isn't handled by any enabled method */
+    WK_REASON_FLAG_REQUIRED = 2,     /* an opt-in flag is missing (WK_FLAG_ALLOW_*) */
+    WK_REASON_HELPER_MISSING = 3,    /* a helper executable is missing next to the library, or can't start */
+    WK_REASON_SHARED_CONSOLE = 4,    /* the caller shares the target's console */
+    WK_REASON_NO_WINDOW = 5,         /* the target has no top-level window to close */
+    WK_REASON_HELPER_MISMATCH = 6,   /* a helper next to the library is from another version */
+    WK_REASON_OTHERS_ON_CONSOLE = 7, /* other processes share the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE) */
+    WK_REASON_ROUTINE_MISMATCH = 8   /* the Ctrl handler routine is not at the same address in the target */
 };
 
 /*
