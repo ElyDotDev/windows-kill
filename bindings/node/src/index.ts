@@ -73,6 +73,11 @@ export interface Options {
   wait?: number | undefined;
   /** Write each delivery attempt to stderr. Windows only. */
   trace?: boolean | undefined;
+  /**
+   * false: resolve (or return) the result even when the signal wasn't sent, instead of rejecting
+   * (throwing) a WindowsKillError; check result.ok. Invalid arguments still throw. Default true.
+   */
+  reject?: boolean | undefined;
 }
 
 export interface TreeOptions extends Omit<Options, 'allowConsoleWide' | 'closeEndsProcess'> {
@@ -113,6 +118,11 @@ export interface TreeEntry extends Result {
 export interface TreeResult {
   /** Every process was signaled (or skipped, or had already exited), and with wait, every one exited. */
   ok: boolean;
+  /**
+   * Of finding the process and its descendants: 'ok', or why nothing was sent ('no-such-process',
+   * 'permission', 'invalid-argument', 'system'); processes is then empty.
+   */
+  status: Status;
   pid: number;
   signal: string | number;
   /** Descendants this process can't open (an elevated process, say): not signaled. */
@@ -376,7 +386,7 @@ function fromNativeTree(request: Request, t: NativeTree): TreeResult {
   const processes = t.entries.map((e): TreeEntry => ({ ...fromNative(request, e), skipped: e.skipped }));
   const ok = listed === 'ok' && t.unopened === 0 &&
              processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
-  return { ok, pid: request.pid, signal: request.signal, unopened: t.unopened, processes };
+  return { ok, status: listed, pid: request.pid, signal: request.signal, unopened: t.unopened, processes };
 }
 
 function posixResult(request: Request, status: Status): Result {
@@ -458,14 +468,17 @@ function errorFor(result: Result): WindowsKillError | undefined {
   return undefined;
 }
 
-function treeErrorFor(result: TreeResult, listed: Status): WindowsKillError | undefined {
+function treeErrorFor(result: TreeResult): WindowsKillError | undefined {
   if (result.ok) {
     return undefined;
   }
+  const listed = result.status;
   if (listed !== 'ok') {
     const code = errorCodes[listed] ?? 'ESYSTEM';
     const text = listed === 'no-such-process' ? `no process ${result.pid}`
-      : listed === 'invalid-argument' ? `${result.pid} is not a PID Windows gives out`
+      : listed === 'invalid-argument'
+        ? result.pid % 4 !== 0 ? `${result.pid} is not a PID Windows gives out`
+          : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE`
       : `can't list the child processes of ${result.pid}`;
     return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, result.pid, result);
   }
@@ -566,26 +579,21 @@ function sendBlocking(target: Target, signal: Signal, options: Options | undefin
                                                request.closeEndMs, request.waitMs, false));
 }
 
-/**
- * Sends a signal and resolves the result; never rejects for a signal that couldn't be sent (check
- * result.ok), only for invalid arguments.
- */
-export function send(target: Target, signal: Signal = 'SIGTERM', options?: Options): Promise<Result> {
-  return sendAsync(target, signal, options);
-}
-
-/** send(), blocking. */
-export function sendSync(target: Target, signal: Signal = 'SIGTERM', options?: Options): Result {
-  return sendBlocking(target, signal, options);
+/** Whether a failed result rejects (throws): options.reject, default true. */
+function rejects(options: unknown): boolean {
+  const value = (options as { reject?: unknown } | null | undefined)?.reject;
+  return value === undefined ? true : checkBool('reject', value);
 }
 
 /**
  * Sends a signal, like process.kill(). Resolves the result when it was delivered (or, for SIGTERM,
- * requested), and with `wait`, once the process exited. Rejects with a WindowsKillError otherwise.
+ * requested), and with `wait`, once the process exited. Rejects with a WindowsKillError otherwise,
+ * unless options.reject is false: then it resolves the result either way (check result.ok).
  */
 export async function kill(target: Target, signal: Signal = 'SIGTERM', options?: Options): Promise<Result> {
+  const reject = rejects(options);
   const result = await sendAsync(target, signal, options);
-  const error = errorFor(result);
+  const error = reject ? errorFor(result) : undefined;
   if (error !== undefined) {
     throw error;
   }
@@ -594,31 +602,35 @@ export async function kill(target: Target, signal: Signal = 'SIGTERM', options?:
 
 /** kill(), blocking. */
 export function killSync(target: Target, signal: Signal = 'SIGTERM', options?: Options): Result {
+  const reject = rejects(options);
   const result = sendBlocking(target, signal, options);
-  const error = errorFor(result);
+  const error = reject ? errorFor(result) : undefined;
   if (error !== undefined) {
     throw error;
   }
   return result;
 }
 
-function checkTree(target: Target, request: Request): asserts request is Request & { wkSignal: number } {
+/**
+ * Before a tree is looked for: undefined to go on, or the result when nothing can be sent. Off Windows
+ * it throws ENOTSUP, reject or not: there is no tree to report on.
+ */
+function checkTree(target: Target, request: Request): TreeResult | undefined {
+  const nothingSent = (status: Status): TreeResult =>
+    ({ ok: false, status, pid: request.pid, signal: request.signal, unopened: 0, processes: [] });
+  // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it.
   if (hasExited(target)) {
-    // Its PID may be another process's now, and so would the tree found from it.
-    throw new WindowsKillError('ESRCH', `kill ESRCH: process ${request.pid} has exited`, request.pid);
+    return nothingSent('no-such-process');
   }
   if (!isWindows) {
     throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
   }
-  if (request.wkSignal === undefined) {
-    throw new WindowsKillError('EINVAL', `kill EINVAL: signal ${String(request.signal)} is not supported on Windows; ` +
-                               'use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE', request.pid);
-  }
+  return request.wkSignal === undefined ? nothingSent('invalid-argument') : undefined;
 }
 
-function finishTree(request: Request, tree: NativeTree): TreeResult {
-  const result = fromNativeTree(request, tree);
-  const error = treeErrorFor(result, statusNames[tree.status] ?? 'system');
+/** The tree's result, or its WindowsKillError when it failed and options.reject isn't false. */
+function finishTree(result: TreeResult, reject: boolean): TreeResult {
+  const error = reject ? treeErrorFor(result) : undefined;
   if (error !== undefined) {
     throw error;
   }
@@ -630,20 +642,30 @@ function finishTree(request: Request, tree: NativeTree): TreeResult {
  * each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK (see
  * TreeEntry.skipped). A process that exits before its turn counts as done. Rejects with a
  * WindowsKillError, with the TreeResult as `result`, if any process could not be signaled, could not be
- * opened, or (with wait) was still running. Windows only: rejects with ENOTSUP elsewhere.
+ * opened, or (with wait) was still running; with options.reject false it resolves the TreeResult either
+ * way (check ok and status). Windows only: rejects with ENOTSUP elsewhere.
  */
 export async function killTree(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): Promise<TreeResult> {
+  const reject = rejects(options);
   const request = prepare(target, signal, options, true);
-  checkTree(target, request);
-  const tree = await loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
+  const early = checkTree(target, request);
+  if (early !== undefined) {
+    return finishTree(early, reject);
+  }
+  const tree = await loadNative().tree(request.pid, request.wkSignal as number, request.methods, request.flags,
                                        request.includeRoot, request.waitMs, true);
-  return finishTree(request, tree);
+  return finishTree(fromNativeTree(request, tree), reject);
 }
 
 /** killTree(), blocking. */
 export function killTreeSync(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): TreeResult {
+  const reject = rejects(options);
   const request = prepare(target, signal, options, true);
-  checkTree(target, request);
-  return finishTree(request, loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
-                                               request.includeRoot, request.waitMs, false));
+  const early = checkTree(target, request);
+  if (early !== undefined) {
+    return finishTree(early, reject);
+  }
+  const tree = loadNative().tree(request.pid, request.wkSignal as number, request.methods, request.flags,
+                                 request.includeRoot, request.waitMs, false);
+  return finishTree(fromNativeTree(request, tree), reject);
 }
