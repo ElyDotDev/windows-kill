@@ -1,5 +1,27 @@
 # Changelog
 
+## 4.0.0-beta.3
+
+Changes since 4.0.0-beta.2. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
+
+### Fixes
+
+- Started through a symbolic link (as winget makes for a portable package), the x64 `windows-kill.exe` looked for `wk-helper-x86.exe` in the link's folder instead of its own, so it couldn't use the kernel32 method on 32-bit processes: Ctrl+C to a 32-bit app sharing a console, SIGCLOSE, and SIGTERM to a 32-bit console app with no window then failed. The library now follows a link to the file it runs from, for the DLL too. (beta.2 said a link "no longer fails"; that was true only for starting the exe.)
+
+### Library
+
+- `wk_version_string()` returns the full version with its pre-release label (`"4.0.0-beta.3"`), so a program can tell a beta from the release it precedes; `wk::version_string()` in the C++ wrapper. `wk_version()` still carries the numbers only.
+
+### Command line
+
+- `--version` prints the one version, `Windows Kill 4.0.0-beta.3`: the library is built into the tool, so the second "Windows Kill Library" number was the same and dropped the label.
+
+### Releases
+
+- The release workflow runs the same tests as CI before it packages: the x64 and x86 integration tests too, and every test on an ARM64 machine.
+- The zips and `SHA256SUMS.txt` come with build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill` checks they were built by the release workflow from the tagged commit.
+- The workflows' actions are pinned to exact commits.
+
 ## 4.0.0-beta.2
 
 Changes since 4.0.0-beta.1, which lists everything new in 4.0. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.

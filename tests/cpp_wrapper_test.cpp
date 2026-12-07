@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <type_traits>
 
 namespace {
@@ -37,6 +38,7 @@ void test_version() {
     const wk::version_info v = wk::version();
     CHECK(v.major == WK_VERSION_MAJOR);
     CHECK(((v.major << 16) | (v.minor << 8) | v.patch) == wk_version());
+    CHECK(std::string(wk::version_string()) == wk_version_string());
 }
 
 void test_default_options() {

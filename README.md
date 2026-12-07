@@ -30,7 +30,7 @@ The methods and their limits are described in [include/windows_kill.h](include/w
 
 ## Installation
 ### Prebuilt binaries
-Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.2), so its interface may still change.
+Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.3), so its interface may still change. To check a download was built from this repository by its release workflow: `gh attestation verify <file> --repo ElyDotDev/windows-kill`.
 
 `windows-kill.exe` runs on its own: the library is built into it, and it is its own helper, so you can copy just the exe. The one exception is 32-bit processes from the x64 exe: its kernel32 method reaches them through `wk-helper-x86.exe`, so keep that file next to the exe for them. Without it, Ctrl+C and Ctrl+Break still reach a 32-bit process that is alone on its console.
 

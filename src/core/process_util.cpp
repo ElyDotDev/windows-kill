@@ -49,7 +49,43 @@ DWORD error_or(DWORD fallback) {
     return error != 0 ? error : fallback;
 }
 
-/* The full path of `module` (nullptr: the executable), or an empty path and the Win32 error (never 0). */
+/*
+ * The file `path` really is: through a symbolic link, the link's target. A link to windows-kill.exe
+ * (winget makes one for a portable package) would otherwise make the module's folder the link's,
+ * where wk-helper-x86.exe isn't. Returns `path` unchanged if it can't be resolved.
+ */
+std::wstring final_path(const std::wstring& path) {
+    const HANDLE file = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return path;
+    }
+    const wk::common::UniqueHandle closer{file};
+    std::wstring out(MAX_PATH, L'\0');
+    DWORD length = GetFinalPathNameByHandleW(file, out.data(), static_cast<DWORD>(out.size()), FILE_NAME_NORMALIZED);
+    if (length >= out.size()) {
+        /* Too small: length is the size needed, terminator included. */
+        out.resize(length);
+        length = GetFinalPathNameByHandleW(file, out.data(), static_cast<DWORD>(out.size()), FILE_NAME_NORMALIZED);
+    }
+    if (length == 0 || length >= out.size()) {
+        return path;
+    }
+    out.resize(length);
+    /* The result is "\\?\C:\..." or "\\?\UNC\server\share\...": back to the usual forms. */
+    if (out.rfind(L"\\\\?\\UNC\\", 0) == 0) {
+        return L"\\\\" + out.substr(8);
+    }
+    if (out.rfind(L"\\\\?\\", 0) == 0) {
+        return out.substr(4);
+    }
+    return out;
+}
+
+/*
+ * The full path of `module` (nullptr: the executable), with symbolic links followed, or an empty
+ * path and the Win32 error (never 0).
+ */
 PathOrError module_path(HMODULE module) {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
@@ -59,7 +95,7 @@ PathOrError module_path(HMODULE module) {
         }
         if (length < path.size() - 1) {
             path.resize(length);
-            return {path, 0};
+            return {final_path(path), 0};
         }
         path.resize(path.size() * 2);
     }

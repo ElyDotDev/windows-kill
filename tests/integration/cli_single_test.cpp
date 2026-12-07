@@ -9,6 +9,9 @@
  *   - -SIGINT --method=helper reaches a child alone on its console: only the helper mode can do that.
  *   - In a 64-bit x64 build, a 32-bit target: --method=kernel32 needs wk-helper-x86.exe, which isn't
  *     there, so nothing is sent (exit 6); the default methods reach it through the helper mode.
+ *   - In a 64-bit x64 build, through a symbolic link to the built CLI (as winget makes), the
+ *     kernel32 method still finds wk-helper-x86.exe next to the real file. Skipped where this account
+ *     can't create a link (no administrator rights or Developer Mode), or without that helper.
  *
  * Usage: wk_cli_single_test.exe <windows-kill.exe> <wk_ctrl_child.exe> <scratch dir>
  */
@@ -53,7 +56,13 @@ int wmain(int argc, wchar_t* argv[]) {
         std::fprintf(stderr, "usage: wk_cli_single_test <windows-kill.exe> <wk_ctrl_child.exe> <scratch dir>\n");
         return 2;
     }
-    const std::wstring built_cli = argv[1];
+    /* CTest passes C:/...; a symbolic link's target needs backslashes. */
+    std::wstring built_cli = argv[1];
+    for (wchar_t& c : built_cli) {
+        if (c == L'/') {
+            c = L'\\';
+        }
+    }
     const std::wstring child_exe = argv[2];
     const std::wstring dir = std::wstring(argv[3]) + L"\\single-exe";
 
@@ -137,6 +146,26 @@ int wmain(int argc, wchar_t* argv[]) {
         CHECK(kernel32_exit == 6);
         CHECK(alive);
         CHECK(default_exit == 0);
+
+        /* A link to the built CLI, whose folder has wk-helper-x86.exe: the helper is found next to the real file. */
+        const std::wstring built_dir = built_cli.substr(0, built_cli.find_last_of(L"\\/") + 1);
+        const std::wstring link_dir = dir + L"-link";
+        const std::wstring link = link_dir + L"\\windows-kill.exe";
+        CreateDirectoryW(link_dir.c_str(), nullptr);
+        DeleteFileW(link.c_str());
+        constexpr DWORD kAllowUnprivileged = 0x2; /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE (Developer Mode) */
+        if (GetFileAttributesW((built_dir + L"wk-helper-x86.exe").c_str()) == INVALID_FILE_ATTRIBUTES) {
+            std::printf("no wk-helper-x86.exe next to the built CLI: link check skipped\n");
+        } else if (!CreateSymbolicLinkW(link.c_str(), built_cli.c_str(), kAllowUnprivileged) &&
+                   /* Windows before 10 1703 (Server 2016) refuses that flag: ask again without it. */
+                   !(GetLastError() == ERROR_INVALID_PARAMETER && CreateSymbolicLinkW(link.c_str(), built_cli.c_str(), 0))) {
+            std::printf("can't create a symbolic link (error %lu): link check skipped\n", GetLastError());
+        } else {
+            const long link_exit = run_cli(link, L"-SIGINT " + pid + L" --method=kernel32");
+            std::printf("32-bit target through a link: --method=kernel32 exit=%ld\n", link_exit);
+            CHECK(link_exit == 0);
+            DeleteFileW(link.c_str());
+        }
         end_process(target.info.dwProcessId);
         release(target);
     }

@@ -201,7 +201,7 @@ if(WK_BUILD_TESTS)
     add_test(NAME cli_help COMMAND wk-cli -h)
     add_test(NAME cli_list COMMAND wk-cli -l)
     # --version shows the full version, pre-release label included.
-    string(REPLACE "." "\\." WK_VERSION_REGEX "Windows Kill ${WK_VERSION_STRING} ")
+    string(REPLACE "." "\\." WK_VERSION_REGEX "Windows Kill ${WK_VERSION_STRING}[\r\n]")
     add_test(NAME cli_version COMMAND wk-cli --version)
     set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "${WK_VERSION_REGEX}")
     # --version and -h show the copyright line, which the MIT License asks to ship with the program.

@@ -19,7 +19,7 @@ jobs:
     name: Linux (portable tests)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configure
         run: cmake -S . -B build -DWK_WERROR=ON
       - name: Build
@@ -31,7 +31,7 @@ jobs:
     name: MinGW-w64 cross-build (x64, x86)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install MinGW-w64
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
       - name: Build x64
@@ -47,7 +47,7 @@ jobs:
     name: MSVC (x86, x64, ARM64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         shell: pwsh
         run: ./scripts/build-msvc.ps1 -Out build-msvc
@@ -76,7 +76,7 @@ jobs:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         shell: pwsh
         run: ./scripts/build-msvc.ps1 -Out build-msvc -Arch arm64
