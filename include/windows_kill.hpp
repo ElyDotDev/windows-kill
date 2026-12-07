@@ -10,6 +10,10 @@
  *   wk::send_handle(child_handle, wk::signal::sigint);        // a HANDLE you hold: no PID reuse
  *   if (!r) { ... r.status, r.win32_error, r.reason ... }
  *
+ *   for (void* h : wk::open_descendants(pid)) {               // children first; handles closed after
+ *       wk::try_send_handle(h, wk::signal::sigint);
+ *   }
+ *
  * send() returns normally for wk::status::ok and wk::status::requested. A requested result
  * (WK_SIGTERM) means the request was posted but the target may still refuse it, so check
  * r.requested() when that matters. Everything else throws wk::error, which carries the result.
@@ -19,9 +23,12 @@
 #ifndef WINDOWS_KILL_HPP
 #define WINDOWS_KILL_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "windows_kill.h"
 
@@ -218,6 +225,110 @@ inline result send_handle(void* process, signal sig, const options& opts = {}) {
         throw error(r);
     }
     return r;
+}
+
+class descendants;
+namespace detail {
+template <typename Open>
+descendants open_descendants(Open open);
+} // namespace detail
+
+/*
+ * A process's descendants as open process handles (Windows HANDLEs with
+ * PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE), deepest first, from open_descendants() or
+ * open_descendants_handle(). It owns them: they are closed when it is destroyed, so their PIDs can't
+ * be reused while it lives. Move-only. See wk_open_descendants in windows_kill.h for which processes
+ * are found, and for skipping a cmd.exe that runs a batch file when sending Ctrl+C or Ctrl+Break.
+ */
+class descendants {
+public:
+    descendants() noexcept = default;
+    ~descendants() { close(); }
+    descendants(const descendants&) = delete;
+    descendants& operator=(const descendants&) = delete;
+    descendants(descendants&& other) noexcept
+        : handles_(std::exchange(other.handles_, {})), unopened_(std::exchange(other.unopened_, 0)) {}
+    descendants& operator=(descendants&& other) noexcept {
+        if (this != &other) {
+            close();
+            handles_ = std::exchange(other.handles_, {});
+            unopened_ = std::exchange(other.unopened_, 0);
+        }
+        return *this;
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept { return handles_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return handles_.empty(); }
+    [[nodiscard]] void* operator[](std::size_t i) const noexcept { return handles_[i]; }
+    [[nodiscard]] std::vector<void*>::const_iterator begin() const noexcept { return handles_.begin(); }
+    [[nodiscard]] std::vector<void*>::const_iterator end() const noexcept { return handles_.end(); }
+    /* Descendants found but not openable by this process (an elevated one, say); not in the list. */
+    [[nodiscard]] std::uint32_t unopened() const noexcept { return unopened_; }
+
+    /* Gives up ownership: the caller closes the returned handles (wk_close_handles or CloseHandle). */
+    [[nodiscard]] std::vector<void*> release() noexcept {
+        unopened_ = 0;
+        return std::exchange(handles_, {});
+    }
+
+private:
+    template <typename Open>
+    friend descendants detail::open_descendants(Open open);
+
+    void close() noexcept {
+        wk_close_handles(handles_.data(), static_cast<std::uint32_t>(handles_.size()));
+        handles_.clear();
+    }
+
+    std::vector<void*> handles_;
+    std::uint32_t unopened_ = 0;
+};
+
+namespace detail {
+
+/* Lists with room for most trees, and asks again with the count needed while the tree is larger. */
+template <typename Open>
+descendants open_descendants(Open open) {
+    std::vector<void*> buffer(64, nullptr);
+    for (int attempt = 0;; ++attempt) {
+        std::uint32_t count = 0;
+        std::uint32_t unopened = 0;
+        const wk_status status = open(buffer.data(), static_cast<std::uint32_t>(buffer.size()), &count, &unopened);
+        if (status == WK_OK) {
+            buffer.resize(count); /* only drops empty slots */
+            descendants found;
+            found.handles_ = std::move(buffer);
+            found.unopened_ = unopened;
+            return found;
+        }
+        if (status != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
+            wk::result r;
+            r.status = static_cast<wk::status>(status);
+            throw error(r);
+        }
+        buffer.assign(static_cast<std::size_t>(count) + 16, nullptr);
+    }
+}
+
+} // namespace detail
+
+/* The descendants of process `pid`, deepest first. Throws wk::error (no_such_process, permission, ...). */
+[[nodiscard]] inline descendants open_descendants(std::uint32_t pid) {
+    return detail::open_descendants([pid](void** handles, std::uint32_t capacity, std::uint32_t* count,
+                                         std::uint32_t* unopened) {
+        return wk_open_descendants(pid, handles, capacity, count, unopened);
+    });
+}
+
+/*
+ * The descendants of the process a handle you hold refers to (needs PROCESS_QUERY_LIMITED_INFORMATION;
+ * not closed). Throws wk::error.
+ */
+[[nodiscard]] inline descendants open_descendants_handle(void* process) {
+    return detail::open_descendants([process](void** handles, std::uint32_t capacity, std::uint32_t* count,
+                                             std::uint32_t* unopened) {
+        return wk_open_descendants_handle(process, handles, capacity, count, unopened);
+    });
 }
 
 struct version_info {

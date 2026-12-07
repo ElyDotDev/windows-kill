@@ -163,6 +163,10 @@ wk::send(pid, wk::signal::sigint);                 // throws wk::error on failur
 wk::send_handle(child_handle, wk::signal::sigint);  // by a HANDLE you hold
 wk::result r = wk::try_send(pid, wk::signal::sigterm);  // never throws
 if (r.requested()) { /* posted; the target may still refuse */ }
+
+for (void* child : wk::open_descendants(pid)) {    // deepest first; closed when the list goes
+    wk::try_send_handle(child, wk::signal::sigint);
+}
 ```
 
 ## Resources

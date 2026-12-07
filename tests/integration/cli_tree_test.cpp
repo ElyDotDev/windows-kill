@@ -19,9 +19,10 @@
 
 #include <cstdio>
 #include <string>
+#include <utility>
 
 #include "test_support.hpp"
-#include "windows_kill.h"
+#include "windows_kill.hpp"
 
 using namespace wk_test;
 
@@ -146,6 +147,27 @@ void library_case() {
     CHECK(wk_open_descendants_handle(tree.handles[0], handles, 4, &count, &unopened) == WK_OK);
     CHECK(count == 2 && GetProcessId(static_cast<HANDLE>(handles[0])) == tree.pids[2]);
     wk_close_handles(handles, count);
+
+    /* The C++ wrapper: the same two, grandchild first, owned and closed by wk::descendants. */
+    {
+        wk::descendants found = wk::open_descendants(tree.pids[0]);
+        CHECK(found.size() == 2 && found.unopened() == 0);
+        if (found.size() == 2) {
+            CHECK(GetProcessId(static_cast<HANDLE>(found[0])) == tree.pids[2]);
+            CHECK(GetProcessId(static_cast<HANDLE>(found[1])) == tree.pids[1]);
+        }
+        wk::descendants by_handle = wk::open_descendants_handle(tree.handles[0]);
+        CHECK(by_handle.size() == 2);
+        found = std::move(by_handle); /* closes the first list's handles */
+        CHECK(found.size() == 2 && by_handle.empty()); // NOLINT(bugprone-use-after-move): moved-from is empty
+        bool threw = false;
+        try {
+            (void)wk::open_descendants(0x7FFFFFF0u); /* no such process */
+        } catch (const wk::error& e) {
+            threw = e.status() == wk::status::no_such_process;
+        }
+        CHECK(threw);
+    }
 
     /* The grandchild has no children. */
     CHECK(wk_open_descendants(tree.pids[2], handles, 4, &count, &unopened) == WK_OK);
