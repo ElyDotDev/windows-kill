@@ -1,0 +1,583 @@
+// windows-kill: process.kill that works on Windows.
+//
+// On Windows, signals go through the windows-kill library (a Node-API addon): Ctrl+C and Ctrl+Break
+// reach the target process only, SIGTERM asks it to close, SIGCLOSE sends the console close event,
+// SIGKILL (opt-in) terminates it. Everywhere else, kill() is process.kill().
+import type { ChildProcess } from 'node:child_process';
+import { loadNative, type NativeOutcome, type NativeTree } from './native.js';
+
+export { version } from './version.js';
+
+/** The signals windows-kill sends on Windows. */
+export type WindowsSignal = 'SIGINT' | 'SIGBREAK' | 'SIGTERM' | 'SIGKILL' | 'SIGCLOSE';
+/** A signal name or number. Off Windows, any signal process.kill() accepts. */
+export type Signal = WindowsSignal | NodeJS.Signals | number;
+/** A delivery method on Windows. */
+export type Method = 'kernel32' | 'helper' | 'window' | 'terminate';
+/** A process ID, or anything with one (a ChildProcess). */
+export type Target = number | { readonly pid?: number | undefined };
+
+export type Status =
+  | 'ok'
+  | 'requested'
+  | 'invalid-argument'
+  | 'no-such-process'
+  | 'permission'
+  | 'not-attached'
+  | 'method-unavailable'
+  | 'system';
+
+export type Reason =
+  | 'not-supported'
+  | 'flag-required'
+  | 'helper-missing'
+  | 'shared-console'
+  | 'no-window'
+  | 'helper-mismatch'
+  | 'others-on-console'
+  | 'routine-mismatch';
+
+export interface Options {
+  /**
+   * The delivery methods to try, in the library's order. Default: kernel32, helper and window, plus
+   * terminate with allowTerminate. Windows only.
+   */
+  methods?: readonly Method[] | undefined;
+  /** Allow SIGKILL (TerminateProcess: no cleanup, children keep running). Windows only. */
+  allowTerminate?: boolean | undefined;
+  /**
+   * Let the helper method signal every process on the target's console (as Ctrl+C typed in it would)
+   * when the target can't be reached alone. This process is never signaled. Windows only.
+   */
+  allowConsoleWide?: boolean | undefined;
+  /**
+   * SIGCLOSE only: wait this many milliseconds (true: 5000, as Windows does) for the target's close
+   * handler, then end the process if it is still running, as a real console close does. Windows only.
+   */
+  closeEndsProcess?: number | boolean | undefined;
+  /** Wait up to this many milliseconds for the process to exit after the signal. */
+  wait?: number | undefined;
+  /** Write each delivery attempt to stderr. Windows only. */
+  trace?: boolean | undefined;
+}
+
+export interface TreeOptions extends Omit<Options, 'allowConsoleWide' | 'closeEndsProcess'> {
+  /** Signal the process itself too, after its descendants. Default true; false signals its descendants only. */
+  includeRoot?: boolean | undefined;
+}
+
+export interface Result {
+  /** The signal was delivered, or (requested) the request was posted. */
+  ok: boolean;
+  /** SIGTERM: the close request was posted, and the app may still refuse it. */
+  requested: boolean;
+  pid: number;
+  signal: string | number;
+  /** How it was delivered: a Windows method, 'process.kill' (off Windows, and signal 0), or null. */
+  method: Method | 'process.kill' | null;
+  status: Status;
+  /** Why no method could deliver it (status 'method-unavailable'). */
+  reason: Reason | null;
+  /** The Windows error of the failing step, 0 if none. */
+  win32Error: number;
+  /** Helper method: a process joined the target's console during the send and may have received it too. */
+  othersMayHaveReceived: boolean;
+  /** SIGCLOSE with closeEndsProcess: the process was still running afterwards and could not be ended. */
+  processNotEnded: boolean;
+  /** With wait: whether the process exited in time; undefined without wait. */
+  exited: boolean | undefined;
+}
+
+export interface TreeEntry extends Result {
+  /**
+   * Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it
+   * would ask "Terminate batch job (Y/N)?" and wait; left alone, it ends when its children do.
+   */
+  skipped: boolean;
+}
+
+export interface TreeResult {
+  /** Every process was signaled (or skipped, or had already exited), and with wait, every one exited. */
+  ok: boolean;
+  pid: number;
+  signal: string | number;
+  /** Descendants this process can't open (an elevated process, say): not signaled. */
+  unopened: number;
+  /** Deepest first; the process itself last (unless includeRoot is false). */
+  processes: TreeEntry[];
+}
+
+const errorCodes: Readonly<Record<Status, string | undefined>> = {
+  ok: undefined,
+  requested: undefined,
+  'invalid-argument': 'EINVAL',
+  'no-such-process': 'ESRCH',
+  permission: 'EPERM',
+  'not-attached': 'ENOTATTACHED',
+  'method-unavailable': 'EMETHODUNAVAILABLE',
+  system: 'ESYSTEM',
+};
+
+/**
+ * A failed kill. `code` is Node's for process.kill where there is one (ESRCH, EPERM, EINVAL), ETIMEDOUT
+ * when the process was still running after `wait`, ENOTSUP for what this platform can't do, and the
+ * library's own otherwise (ENOTATTACHED, EMETHODUNAVAILABLE, ESYSTEM).
+ */
+export class WindowsKillError extends Error {
+  override name = 'WindowsKillError';
+  readonly code: string;
+  readonly syscall = 'kill';
+  readonly pid: number | undefined;
+  /** The result that failed: a Result, or for killTree a TreeResult. */
+  readonly result: Result | TreeResult | undefined;
+  readonly reason: Reason | null;
+  readonly win32Error: number;
+
+  constructor(code: string, message: string, pid?: number, result?: Result | TreeResult, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.code = code;
+    this.pid = pid;
+    this.result = result;
+    this.reason = result !== undefined && 'reason' in result ? result.reason : null;
+    this.win32Error = result !== undefined && 'win32Error' in result ? result.win32Error : 0;
+  }
+}
+
+// ---- Arguments ---------------------------------------------------------------------------------
+
+function argError(code: 'ERR_INVALID_ARG_TYPE' | 'ERR_INVALID_ARG_VALUE' | 'ERR_OUT_OF_RANGE', message: string): Error {
+  const error = code === 'ERR_OUT_OF_RANGE' ? new RangeError(message) : new TypeError(message);
+  return Object.assign(error, { code });
+}
+
+const isWindows = process.platform === 'win32';
+
+const signalNumbers: Readonly<Record<WindowsSignal, number>> = {
+  SIGBREAK: 1,
+  SIGINT: 2,
+  SIGCLOSE: 3,
+  SIGKILL: 9,
+  SIGTERM: 15,
+};
+// Node's numbers for these on Windows (os.constants.signals).
+const nodeNumbers: Readonly<Record<number, WindowsSignal>> = { 2: 'SIGINT', 9: 'SIGKILL', 15: 'SIGTERM', 21: 'SIGBREAK' };
+
+const methodBits: Readonly<Record<Method, number>> = { helper: 0x01, kernel32: 0x02, window: 0x10, terminate: 0x20 };
+const bitMethods = new Map<number, Method>(Object.entries(methodBits).map(([name, bit]) => [bit, name as Method]));
+const methodDefault = 0x80000000;
+const flagTrace = 0x01;
+const flagAllowTerminate = 0x08;
+const flagAllowConsoleWide = 0x10;
+const noteOthersMayHaveReceived = 0x01;
+const noteProcessNotEnded = 0x02;
+const maxWait = 0xfffffffe;
+const maxCloseEnd = 3600000;
+
+const statusNames: readonly Status[] = [
+  'ok', 'invalid-argument', 'no-such-process', 'permission', 'not-attached', 'method-unavailable', 'system',
+  'requested', 'system', /* 8, buffer too small: only from listing, and the addon retries it */
+];
+const reasonNames: readonly (Reason | null)[] = [
+  null, 'not-supported', 'flag-required', 'helper-missing', 'shared-console', 'no-window', 'helper-mismatch',
+  'others-on-console', 'routine-mismatch',
+];
+
+function pidOf(target: Target): number {
+  const pid = typeof target === 'object' && target !== null ? target.pid : target;
+  if (typeof pid !== 'number') {
+    throw argError('ERR_INVALID_ARG_TYPE',
+                   typeof target === 'object' && target !== null
+                     ? 'The target has no pid (a ChildProcess that failed to start?)'
+                     : 'The "pid" argument must be a number or an object with a pid');
+  }
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff) {
+    throw argError('ERR_OUT_OF_RANGE', `The "pid" argument must be a positive integer. Received ${String(pid)}`);
+  }
+  return pid;
+}
+
+/** The signal as given, checked: a name, or a number. */
+function checkSignal(signal: unknown): string | number {
+  if (typeof signal === 'number') {
+    if (!Number.isInteger(signal) || signal < 0) {
+      throw argError('ERR_OUT_OF_RANGE', `The "signal" argument must be a non-negative integer. Received ${signal}`);
+    }
+    return signal;
+  }
+  if (typeof signal !== 'string') {
+    throw argError('ERR_INVALID_ARG_TYPE', 'The "signal" argument must be a string or a number');
+  }
+  return signal;
+}
+
+function checkMs(name: string, value: unknown, min: number, max: number): number {
+  if (value === Infinity && max === maxWait) {
+    return maxWait;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw argError('ERR_OUT_OF_RANGE',
+                   `The "${name}" option must be an integer from ${min} to ${max}. Received ${String(value)}`);
+  }
+  return value;
+}
+
+function checkBool(name: string, value: unknown): boolean {
+  if (value !== undefined && typeof value !== 'boolean') {
+    throw argError('ERR_INVALID_ARG_TYPE', `The "${name}" option must be a boolean`);
+  }
+  return value === true;
+}
+
+function checkOptions(options: unknown): Options & TreeOptions {
+  if (options === undefined) {
+    return {};
+  }
+  if (typeof options !== 'object' || options === null) {
+    throw argError('ERR_INVALID_ARG_TYPE', 'The "options" argument must be an object');
+  }
+  return options as Options & TreeOptions;
+}
+
+interface Request {
+  pid: number;
+  /** As given (name or number), for the result. */
+  signal: string | number;
+  /** The library's signal number; undefined when process.kill() handles it. */
+  wkSignal: number | undefined;
+  methods: number;
+  flags: number;
+  closeEndMs: number;
+  /** -1: no wait. */
+  waitMs: number;
+  includeRoot: boolean;
+}
+
+function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boolean): Request {
+  const pid = pidOf(target);
+  const given = checkSignal(signal);
+  const options = checkOptions(rawOptions);
+  const wait = options.wait === undefined ? -1 : checkMs('wait', options.wait, 0, maxWait);
+  const request: Request = {
+    pid, signal: given, wkSignal: undefined, methods: methodDefault, flags: 0, closeEndMs: 0, waitMs: wait,
+    includeRoot: options.includeRoot === undefined ? true : checkBool('includeRoot', options.includeRoot),
+  };
+  if (tree && options.allowConsoleWide !== undefined) {
+    throw argError('ERR_INVALID_ARG_VALUE',
+                   'killTree signals each process alone: allowConsoleWide would signal a console\'s processes twice');
+  }
+  if (tree && options.closeEndsProcess !== undefined) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take closeEndsProcess');
+  }
+  if (checkBool('trace', options.trace)) request.flags |= flagTrace;
+  if (checkBool('allowTerminate', options.allowTerminate)) request.flags |= flagAllowTerminate;
+  if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
+  if (options.methods !== undefined) {
+    if (!Array.isArray(options.methods) || options.methods.length === 0) {
+      throw argError('ERR_INVALID_ARG_VALUE', 'The "methods" option must be a non-empty array');
+    }
+    request.methods = 0;
+    for (const method of options.methods as unknown[]) {
+      const bit = typeof method === 'string' ? methodBits[method as Method] : undefined;
+      if (bit === undefined) {
+        throw argError('ERR_INVALID_ARG_VALUE',
+                       `Unknown method ${String(method)}; the methods are ${Object.keys(methodBits).join(', ')}`);
+      }
+      request.methods |= bit;
+    }
+  }
+
+  // The library's number for the signal; off Windows, process.kill() takes every signal.
+  const name = typeof given === 'number' ? (isWindows ? nodeNumbers[given] : undefined) : given;
+  const wkSignal = name !== undefined && Object.hasOwn(signalNumbers, name)
+    ? signalNumbers[name as WindowsSignal] : undefined;
+  request.wkSignal = isWindows ? wkSignal : undefined;
+  if (options.closeEndsProcess !== undefined && options.closeEndsProcess !== false) {
+    if (wkSignal !== signalNumbers.SIGCLOSE) {
+      throw argError('ERR_INVALID_ARG_VALUE', 'closeEndsProcess applies to SIGCLOSE only');
+    }
+    request.closeEndMs = options.closeEndsProcess === true
+      ? 5000 : checkMs('closeEndsProcess', options.closeEndsProcess, 1, maxCloseEnd);
+  }
+  if (isWindows) {
+    if (given === 0) {
+      request.wkSignal = undefined; // existence check: process.kill(pid, 0)
+      if (wait >= 0) {
+        throw argError('ERR_INVALID_ARG_VALUE', 'wait does not apply to signal 0');
+      }
+      if (tree) {
+        throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
+      }
+    } else if (request.wkSignal === undefined) {
+      throw new WindowsKillError('EINVAL',
+                                 `kill EINVAL: signal ${String(given)} is not supported on Windows; ` +
+                                 'use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE', pid);
+    }
+  }
+  return request;
+}
+
+// ---- Results -----------------------------------------------------------------------------------
+
+function fromNative(request: Request, o: NativeOutcome): Result {
+  const status = statusNames[o.status] ?? 'system';
+  return {
+    ok: status === 'ok' || status === 'requested',
+    requested: status === 'requested',
+    pid: o.pid === 0 ? request.pid : o.pid,
+    signal: request.signal,
+    method: bitMethods.get(o.method) ?? null,
+    status,
+    reason: reasonNames[o.reason] ?? null,
+    win32Error: o.win32Error,
+    othersMayHaveReceived: (o.notes & noteOthersMayHaveReceived) !== 0,
+    processNotEnded: (o.notes & noteProcessNotEnded) !== 0,
+    exited: o.exited < 0 ? undefined : o.exited === 1,
+  };
+}
+
+function fromNativeTree(request: Request, t: NativeTree): TreeResult {
+  const listed = statusNames[t.status] ?? 'system';
+  const processes = t.entries.map((e): TreeEntry => ({ ...fromNative(request, e), skipped: e.skipped }));
+  const ok = listed === 'ok' && t.unopened === 0 &&
+             processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
+  return { ok, pid: request.pid, signal: request.signal, unopened: t.unopened, processes };
+}
+
+function posixResult(request: Request, status: Status): Result {
+  return {
+    ok: status === 'ok', requested: false, pid: request.pid, signal: request.signal,
+    method: status === 'ok' ? 'process.kill' : null, status, reason: null, win32Error: 0,
+    othersMayHaveReceived: false, processNotEnded: false, exited: undefined,
+  };
+}
+
+function statusOfErrno(error: unknown): Status {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'ESRCH' ? 'no-such-process' : code === 'EPERM' ? 'permission' : 'invalid-argument';
+}
+
+/** process.kill(), as a Result. Throws only for an error that isn't about the target or signal. */
+function viaProcessKill(request: Request): Result {
+  try {
+    process.kill(request.pid, request.signal);
+    return posixResult(request, 'ok');
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'ESRCH' || code === 'EPERM' || code === 'EINVAL' || code === 'ERR_UNKNOWN_SIGNAL') {
+      return posixResult(request, statusOfErrno(error));
+    }
+    throw error;
+  }
+}
+
+const reasonText: Readonly<Record<Reason, string>> = {
+  'not-supported': 'no enabled method handles this signal or target',
+  'flag-required': 'an opt-in option is missing',
+  'helper-missing': 'a helper executable is missing next to the addon, or can\'t start',
+  'shared-console': 'this process shares the target\'s console',
+  'no-window': 'the target has no window to close',
+  'helper-mismatch': 'a helper next to the addon is from another version',
+  'others-on-console': 'the target can\'t be signaled alone, and other processes share its console ' +
+                       '(allowConsoleWide signals all of them)',
+  'routine-mismatch': 'the Ctrl handler routine is at another address in the target',
+};
+
+function describe(result: Result): string {
+  switch (result.status) {
+    case 'no-such-process': return `no process ${result.pid}`;
+    case 'permission': return `not allowed to signal process ${result.pid}`;
+    case 'invalid-argument': return `invalid argument (signal ${String(result.signal)}, pid ${result.pid})`;
+    case 'not-attached': return `process ${result.pid} has no console this can reach`;
+    case 'method-unavailable':
+      if (result.reason === 'flag-required' && (result.signal === 'SIGKILL' || result.signal === 9)) {
+        return 'SIGKILL needs { allowTerminate: true }';
+      }
+      return `no delivery method succeeded for process ${result.pid}: ` +
+             (result.reason === null ? 'unknown reason' : reasonText[result.reason]);
+    default: return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
+  }
+}
+
+/** The error kill() rejects with for this result, or undefined when it succeeded. */
+function errorFor(result: Result): WindowsKillError | undefined {
+  if (!result.ok) {
+    const code = errorCodes[result.status] ?? 'ESYSTEM';
+    return new WindowsKillError(code, `kill ${code}: ${describe(result)}`, result.pid, result);
+  }
+  if (result.processNotEnded) {
+    return new WindowsKillError('ETIMEDOUT',
+                                `kill ETIMEDOUT: process ${result.pid} was still running after closeEndsProcess ` +
+                                `and could not be ended (win32 error ${result.win32Error})`, result.pid, result);
+  }
+  if (result.exited === false) {
+    return new WindowsKillError('ETIMEDOUT', `kill ETIMEDOUT: process ${result.pid} is still running after the wait`,
+                                result.pid, result);
+  }
+  return undefined;
+}
+
+function treeErrorFor(result: TreeResult, listed: Status): WindowsKillError | undefined {
+  if (result.ok) {
+    return undefined;
+  }
+  if (listed !== 'ok') {
+    const code = errorCodes[listed] ?? 'ESYSTEM';
+    const text = listed === 'no-such-process' ? `no process ${result.pid}` : `can't list the child processes of ${result.pid}`;
+    return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, result.pid, result);
+  }
+  const failed = result.processes.find((p) => !p.ok && !p.skipped && p.status !== 'no-such-process');
+  if (failed !== undefined) {
+    const code = errorCodes[failed.status] ?? 'ESYSTEM';
+    return new WindowsKillError(code, `kill ${code}: ${describe(failed)}`, result.pid, result);
+  }
+  if (result.unopened !== 0) {
+    return new WindowsKillError('EPERM', `kill EPERM: ${result.unopened} child process(es) of ${result.pid} ` +
+                                'can\'t be opened by this process and were not signaled', result.pid, result);
+  }
+  return new WindowsKillError('ETIMEDOUT', `kill ETIMEDOUT: processes of the tree of ${result.pid} are still ` +
+                              'running after the wait', result.pid, result);
+}
+
+// ---- Waiting off Windows -----------------------------------------------------------------------
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as { code?: unknown } | null)?.code === 'EPERM';
+  }
+}
+
+/** Off Windows: resolves whether the process exited within ms. A ChildProcess is watched for 'exit'. */
+async function waitOffWindows(target: Target, pid: number, ms: number): Promise<boolean> {
+  const child = typeof target === 'object' && target !== null && 'once' in target ? target as ChildProcess : undefined;
+  if (child !== undefined) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      return true;
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { child.off('exit', onExit); resolve(false); }, ms);
+      const onExit = (): void => { clearTimeout(timer); resolve(true); };
+      child.once('exit', onExit);
+    });
+  }
+  const deadline = Date.now() + ms;
+  for (;;) {
+    if (!isRunning(pid)) {
+      return true;
+    }
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(25, left)));
+  }
+}
+
+function notOnThisPlatform(what: string, pid: number): WindowsKillError {
+  return new WindowsKillError('ENOTSUP', `kill ENOTSUP: ${what} on ${process.platform}`, pid);
+}
+
+// ---- The API -----------------------------------------------------------------------------------
+
+async function sendAsync(target: Target, signal: Signal, options: Options | undefined): Promise<Result> {
+  const request = prepare(target, signal, options, false);
+  if (request.wkSignal === undefined) {
+    const result = viaProcessKill(request);
+    if (result.ok && request.waitMs >= 0) {
+      result.exited = await waitOffWindows(target, request.pid, request.waitMs);
+    }
+    return result;
+  }
+  const outcome = await loadNative().send(request.pid, request.wkSignal, request.methods, request.flags,
+                                          request.closeEndMs, request.waitMs, true);
+  return fromNative(request, outcome);
+}
+
+function sendBlocking(target: Target, signal: Signal, options: Options | undefined): Result {
+  const request = prepare(target, signal, options, false);
+  if (request.wkSignal === undefined) {
+    if (request.waitMs >= 0) {
+      // A child of this process stays a zombie until Node's event loop reaps it, so a blocking wait
+      // could never see it exit.
+      throw notOnThisPlatform('the wait option of the Sync functions needs the event loop: use the Promise form',
+                              request.pid);
+    }
+    return viaProcessKill(request);
+  }
+  return fromNative(request, loadNative().send(request.pid, request.wkSignal, request.methods, request.flags,
+                                               request.closeEndMs, request.waitMs, false));
+}
+
+/**
+ * Sends a signal and resolves the result; never rejects for a signal that couldn't be sent (check
+ * result.ok), only for invalid arguments.
+ */
+export function send(target: Target, signal: Signal = 'SIGTERM', options?: Options): Promise<Result> {
+  return sendAsync(target, signal, options);
+}
+
+/** send(), blocking. */
+export function sendSync(target: Target, signal: Signal = 'SIGTERM', options?: Options): Result {
+  return sendBlocking(target, signal, options);
+}
+
+/**
+ * Sends a signal, like process.kill(). Resolves the result when it was delivered (or, for SIGTERM,
+ * requested), and with `wait`, once the process exited. Rejects with a WindowsKillError otherwise.
+ */
+export async function kill(target: Target, signal: Signal = 'SIGTERM', options?: Options): Promise<Result> {
+  const result = await sendAsync(target, signal, options);
+  const error = errorFor(result);
+  if (error !== undefined) {
+    throw error;
+  }
+  return result;
+}
+
+/** kill(), blocking. */
+export function killSync(target: Target, signal: Signal = 'SIGTERM', options?: Options): Result {
+  const result = sendBlocking(target, signal, options);
+  const error = errorFor(result);
+  if (error !== undefined) {
+    throw error;
+  }
+  return result;
+}
+
+function finishTree(request: Request, tree: NativeTree): TreeResult {
+  const result = fromNativeTree(request, tree);
+  const error = treeErrorFor(result, statusNames[tree.status] ?? 'system');
+  if (error !== undefined) {
+    throw error;
+  }
+  return result;
+}
+
+/**
+ * Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
+ * each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK (see
+ * TreeEntry.skipped). A process that exits before its turn counts as done. Rejects with a
+ * WindowsKillError, with the TreeResult as `result`, if any process could not be signaled, could not be
+ * opened, or (with wait) was still running. Windows only: rejects with ENOTSUP elsewhere.
+ */
+export async function killTree(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): Promise<TreeResult> {
+  const request = prepare(target, signal, options, true);
+  if (!isWindows || request.wkSignal === undefined) {
+    throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
+  }
+  const tree = await loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
+                                       request.includeRoot, request.waitMs, true);
+  return finishTree(request, tree);
+}
+
+/** killTree(), blocking. */
+export function killTreeSync(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): TreeResult {
+  const request = prepare(target, signal, options, true);
+  if (!isWindows || request.wkSignal === undefined) {
+    throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
+  }
+  return finishTree(request, loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
+                                               request.includeRoot, request.waitMs, false));
+}

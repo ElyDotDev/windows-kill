@@ -1,0 +1,414 @@
+/*
+ * windows-kill Node-API addon: the glue between the JavaScript package (src/native.ts) and the C API.
+ *
+ * It links the library statically, so the library's helpers (wk-helper-*.exe) are looked for next to
+ * this .node file. Every function has a blocking form and a Promise form; the Promise form runs the
+ * same work on a libuv worker thread (napi_async_work), since a send can take seconds.
+ *
+ *   send(pid, signal, methods, flags, closeEndMs, waitMs, async)
+ *       -> { status, method, win32Error, reason, notes, exited }
+ *   tree(pid, signal, methods, flags, includeRoot, waitMs, async)
+ *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
+ *            notes, exited }] }
+ *   version() -> "4.0.0-beta.4"
+ *
+ * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited). The
+ * JavaScript layer checks the arguments; this file only refuses what it can't convert.
+ */
+#ifndef NAPI_VERSION
+#  define NAPI_VERSION 8
+#endif
+#include <node_api.h>
+
+#include <windows.h>
+
+#include <cstdint>
+#include <cwchar>
+#include <memory>
+#include <new>
+#include <vector>
+
+#include "windows_kill.h"
+
+namespace {
+
+/* One send's outcome, as the library reports it, plus whether the process exited during the wait. */
+struct SendOutcome {
+    uint32_t pid = 0;
+    bool skipped = false;
+    wk_result result{};
+    int32_t exited = -1;
+};
+
+struct SendRequest {
+    uint32_t pid = 0;
+    wk_signal sig = 0;
+    wk_options opts{};
+    int64_t wait_ms = -1;
+};
+
+struct TreeRequest {
+    uint32_t pid = 0;
+    wk_signal sig = 0;
+    wk_options opts{};
+    bool include_root = true;
+    int64_t wait_ms = -1;
+};
+
+struct TreeOutcome {
+    wk_status status = WK_OK; /* of opening the target and listing its descendants */
+    uint32_t win32_error = 0;
+    uint32_t unopened = 0;
+    std::vector<SendOutcome> entries;
+};
+
+wk_status status_for_open_error(DWORD error) {
+    return error == ERROR_INVALID_PARAMETER ? WK_ERR_NO_SUCH_PROCESS
+           : error == ERROR_ACCESS_DENIED   ? WK_ERR_PERMISSION
+                                            : WK_ERR_SYSTEM;
+}
+
+DWORD wait_ms_dword(int64_t ms) {
+    return ms >= static_cast<int64_t>(INFINITE) ? INFINITE - 1 : static_cast<DWORD>(ms);
+}
+
+SendOutcome run_send(const SendRequest& request) {
+    SendOutcome out;
+    out.pid = request.pid;
+    out.result.struct_size = sizeof(wk_result);
+    if (request.wait_ms < 0) {
+        wk_send(request.pid, request.sig, &request.opts, &out.result);
+        return out;
+    }
+    /*
+     * With a wait, hold the process from before the send and wait on that same handle: opening it
+     * again afterwards could find a new process given the PID after the target exited.
+     */
+    const HANDLE held = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, request.pid);
+    if (held == nullptr) {
+        const DWORD error = GetLastError();
+        out.result.status = status_for_open_error(error);
+        out.result.win32_error = error;
+        return out;
+    }
+    wk_send_handle(held, request.sig, &request.opts, &out.result);
+    if (wk_succeeded(out.result.status)) {
+        out.exited = WaitForSingleObject(held, wait_ms_dword(request.wait_ms)) == WAIT_OBJECT_0 ? 1 : 0;
+    }
+    CloseHandle(held);
+    return out;
+}
+
+/* Closes the handles it holds, however the run ends. */
+struct HeldHandles {
+    std::vector<void*> handles;
+    HeldHandles() = default;
+    ~HeldHandles() { wk_close_handles(handles.data(), static_cast<uint32_t>(handles.size())); }
+    HeldHandles(const HeldHandles&) = delete;
+    HeldHandles& operator=(const HeldHandles&) = delete;
+};
+
+/*
+ * True for a cmd.exe that has child processes. Sent Ctrl+C or Ctrl+Break while it runs a batch file,
+ * cmd.exe asks "Terminate batch job (Y/N)?" once the child exits, and waits for an answer nobody
+ * gives. Left alone, it goes on when its children exit. The same rule as the CLI's --tree.
+ */
+bool is_cmd_with_children(void* process) {
+    wchar_t path[MAX_PATH] = {0};
+    DWORD size = MAX_PATH;
+    if (!QueryFullProcessImageNameW(static_cast<HANDLE>(process), 0, path, &size)) {
+        return false;
+    }
+    const wchar_t* name = path;
+    for (const wchar_t* c = path; *c != L'\0'; ++c) {
+        if (*c == L'\\' || *c == L'/') {
+            name = c + 1;
+        }
+    }
+    if (_wcsicmp(name, L"cmd.exe") != 0) {
+        return false;
+    }
+    uint32_t children = 0;
+    uint32_t unopened = 0;
+    return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) == WK_OK &&
+           (children != 0 || unopened != 0);
+}
+
+/*
+ * The process's descendants, deepest first, then (include_root) the process, each signaled on its own
+ * through a handle held from before the sends. Mirrors the CLI's --tree and --children.
+ */
+TreeOutcome run_tree(const TreeRequest& request) {
+    TreeOutcome out;
+    HeldHandles held;
+    const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, request.pid);
+    if (target == nullptr) {
+        const DWORD error = GetLastError();
+        out.status = status_for_open_error(error);
+        out.win32_error = error;
+        return out;
+    }
+
+    uint32_t count = 0;
+    wk_status status = WK_ERR_BUFFER_TOO_SMALL;
+    std::size_t capacity = 64;
+    for (int attempt = 0; attempt < 5 && status == WK_ERR_BUFFER_TOO_SMALL; ++attempt) {
+        held.handles.assign(capacity, nullptr);
+        status = wk_open_descendants_handle(target, held.handles.data(), static_cast<uint32_t>(held.handles.size()),
+                                            &count, &out.unopened);
+        capacity = static_cast<std::size_t>(count) + 16;
+    }
+    if (status != WK_OK) {
+        held.handles.clear();
+        CloseHandle(target);
+        out.status = status;
+        return out;
+    }
+    held.handles.resize(count);
+    if (request.include_root) {
+        held.handles.push_back(target); /* closed with the rest */
+    } else {
+        CloseHandle(target);
+    }
+
+    /* Decided before anything is sent: once its children have exited, a cmd.exe has none left to tell by. */
+    std::vector<bool> skip(held.handles.size(), false);
+    if (request.sig == WK_SIGINT || request.sig == WK_SIGBREAK) {
+        for (std::size_t i = 0; i < held.handles.size(); ++i) {
+            skip[i] = is_cmd_with_children(held.handles[i]);
+        }
+    }
+
+    std::vector<std::size_t> waited; /* entries to wait for: signaled or skipped */
+    out.entries.resize(held.handles.size());
+    for (std::size_t i = 0; i < held.handles.size(); ++i) {
+        SendOutcome& entry = out.entries[i];
+        entry.pid = GetProcessId(static_cast<HANDLE>(held.handles[i]));
+        entry.result.struct_size = sizeof(wk_result);
+        if (skip[i]) {
+            entry.skipped = true;
+            waited.push_back(i);
+            continue;
+        }
+        wk_send_handle(held.handles[i], request.sig, &request.opts, &entry.result);
+        if (wk_succeeded(entry.result.status)) {
+            waited.push_back(i);
+        }
+    }
+
+    if (request.wait_ms >= 0) {
+        /* One deadline for all of them. */
+        const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(request.wait_ms);
+        for (const std::size_t i : waited) {
+            const ULONGLONG now = GetTickCount64();
+            const int64_t left = now < deadline ? static_cast<int64_t>(deadline - now) : 0;
+            out.entries[i].exited =
+                WaitForSingleObject(held.handles[i], wait_ms_dword(left)) == WAIT_OBJECT_0 ? 1 : 0;
+        }
+    }
+    return out;
+}
+
+/* ---- JavaScript conversions ---------------------------------------------------------------- */
+
+/* Returns from the calling function with nullptr (a pending exception) when a Node-API call fails. */
+#define WK_NAPI(call)                                                                                  \
+    do {                                                                                               \
+        if ((call) != napi_ok) {                                                                       \
+            return nullptr;                                                                            \
+        }                                                                                              \
+    } while (0)
+
+napi_value throw_type_error(napi_env env, const char* message) {
+    napi_throw_type_error(env, "ERR_INVALID_ARG_TYPE", message);
+    return nullptr;
+}
+
+bool set_number(napi_env env, napi_value object, const char* name, double value) {
+    napi_value v;
+    return napi_create_double(env, value, &v) == napi_ok && napi_set_named_property(env, object, name, v) == napi_ok;
+}
+
+bool set_bool(napi_env env, napi_value object, const char* name, bool value) {
+    napi_value v;
+    return napi_get_boolean(env, value, &v) == napi_ok && napi_set_named_property(env, object, name, v) == napi_ok;
+}
+
+napi_value outcome_to_js(napi_env env, const SendOutcome& o) {
+    napi_value object;
+    WK_NAPI(napi_create_object(env, &object));
+    if (!set_number(env, object, "pid", o.pid) || !set_bool(env, object, "skipped", o.skipped) ||
+        !set_number(env, object, "status", o.result.status) ||
+        !set_number(env, object, "method", o.result.method_used) ||
+        !set_number(env, object, "win32Error", o.result.win32_error) ||
+        !set_number(env, object, "reason", o.result.reason) || !set_number(env, object, "notes", o.result.notes) ||
+        !set_number(env, object, "exited", o.exited)) {
+        return nullptr;
+    }
+    return object;
+}
+
+napi_value tree_to_js(napi_env env, const TreeOutcome& t) {
+    napi_value object;
+    napi_value entries;
+    WK_NAPI(napi_create_object(env, &object));
+    WK_NAPI(napi_create_array_with_length(env, t.entries.size(), &entries));
+    for (std::size_t i = 0; i < t.entries.size(); ++i) {
+        napi_value entry = outcome_to_js(env, t.entries[i]);
+        if (entry == nullptr) {
+            return nullptr;
+        }
+        WK_NAPI(napi_set_element(env, entries, static_cast<uint32_t>(i), entry));
+    }
+    if (!set_number(env, object, "status", t.status) || !set_number(env, object, "win32Error", t.win32_error) ||
+        !set_number(env, object, "unopened", t.unopened)) {
+        return nullptr;
+    }
+    WK_NAPI(napi_set_named_property(env, object, "entries", entries));
+    return object;
+}
+
+bool get_uint32(napi_env env, napi_value value, uint32_t* out) {
+    double d = 0;
+    if (napi_get_value_double(env, value, &d) != napi_ok || !(d >= 0 && d <= 4294967295.0) ||
+        d != static_cast<double>(static_cast<uint32_t>(d))) {
+        return false;
+    }
+    *out = static_cast<uint32_t>(d);
+    return true;
+}
+
+bool get_wait(napi_env env, napi_value value, int64_t* out) {
+    double d = 0;
+    if (napi_get_value_double(env, value, &d) != napi_ok || !(d >= -1 && d <= 4294967294.0)) {
+        return false;
+    }
+    *out = d < 0 ? -1 : static_cast<int64_t>(d);
+    return true;
+}
+
+bool get_bool(napi_env env, napi_value value, bool* out) {
+    return napi_get_value_bool(env, value, out) == napi_ok;
+}
+
+/* ---- Promise forms ------------------------------------------------------------------------- */
+
+template <typename Request, typename Outcome>
+struct Job {
+    Request request;
+    Outcome outcome;
+    napi_deferred deferred = nullptr;
+    napi_async_work work = nullptr;
+};
+
+template <typename Request, typename Outcome, Outcome (*Run)(const Request&),
+          napi_value (*ToJs)(napi_env, const Outcome&)>
+napi_value start_job(napi_env env, const Request& request, const char* name) {
+    auto job = std::unique_ptr<Job<Request, Outcome>>(new (std::nothrow) Job<Request, Outcome>());
+    if (!job) {
+        napi_throw_error(env, nullptr, "out of memory");
+        return nullptr;
+    }
+    job->request = request;
+    napi_value promise;
+    napi_value resource_name;
+    WK_NAPI(napi_create_promise(env, &job->deferred, &promise));
+    WK_NAPI(napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &resource_name));
+    const auto execute = [](napi_env, void* data) {
+        auto* j = static_cast<Job<Request, Outcome>*>(data);
+        j->outcome = Run(j->request);
+    };
+    const auto complete = [](napi_env env, napi_status status, void* data) {
+        std::unique_ptr<Job<Request, Outcome>> j(static_cast<Job<Request, Outcome>*>(data));
+        napi_delete_async_work(env, j->work);
+        napi_value value = status == napi_ok ? ToJs(env, j->outcome) : nullptr;
+        if (value != nullptr) {
+            napi_resolve_deferred(env, j->deferred, value);
+            return;
+        }
+        /* A conversion failed (and left an exception), or the work was cancelled. */
+        napi_value error = nullptr;
+        bool pending = false;
+        if (napi_is_exception_pending(env, &pending) == napi_ok && pending) {
+            napi_get_and_clear_last_exception(env, &error);
+        }
+        if (error == nullptr) {
+            napi_value message;
+            napi_create_string_utf8(env, "windows-kill: the operation could not complete", NAPI_AUTO_LENGTH,
+                                    &message);
+            napi_create_error(env, nullptr, message, &error);
+        }
+        napi_reject_deferred(env, j->deferred, error);
+    };
+    WK_NAPI(napi_create_async_work(env, nullptr, resource_name, execute, complete, job.get(), &job->work));
+    if (napi_queue_async_work(env, job->work) != napi_ok) {
+        napi_delete_async_work(env, job->work);
+        return nullptr;
+    }
+    job.release(); /* complete() owns it now */
+    return promise;
+}
+
+/* ---- Exported functions -------------------------------------------------------------------- */
+
+napi_value js_send(napi_env env, napi_callback_info info) {
+    size_t argc = 7;
+    napi_value argv[7];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    SendRequest request;
+    uint32_t sig = 0;
+    bool async = false;
+    request.opts.struct_size = sizeof(wk_options);
+    if (argc != 7 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+        !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
+        !get_uint32(env, argv[4], &request.opts.close_end_ms) || !get_wait(env, argv[5], &request.wait_ms) ||
+        !get_bool(env, argv[6], &async)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native send");
+    }
+    request.sig = static_cast<wk_signal>(sig);
+    if (async) {
+        return start_job<SendRequest, SendOutcome, run_send, outcome_to_js>(env, request, "windows-kill:send");
+    }
+    return outcome_to_js(env, run_send(request));
+}
+
+napi_value js_tree(napi_env env, napi_callback_info info) {
+    size_t argc = 7;
+    napi_value argv[7];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    TreeRequest request;
+    uint32_t sig = 0;
+    bool async = false;
+    request.opts.struct_size = sizeof(wk_options);
+    if (argc != 7 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+        !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
+        !get_bool(env, argv[4], &request.include_root) || !get_wait(env, argv[5], &request.wait_ms) ||
+        !get_bool(env, argv[6], &async)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native tree");
+    }
+    request.sig = static_cast<wk_signal>(sig);
+    if (async) {
+        return start_job<TreeRequest, TreeOutcome, run_tree, tree_to_js>(env, request, "windows-kill:tree");
+    }
+    return tree_to_js(env, run_tree(request));
+}
+
+napi_value js_version(napi_env env, napi_callback_info) {
+    napi_value v;
+    WK_NAPI(napi_create_string_utf8(env, wk_version_string(), NAPI_AUTO_LENGTH, &v));
+    return v;
+}
+
+} // namespace
+
+NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
+    const napi_property_descriptor properties[] = {
+        {"send", nullptr, js_send, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"tree", nullptr, js_tree, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+    };
+    if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {
+        return nullptr;
+    }
+    return exports;
+}

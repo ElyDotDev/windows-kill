@@ -1,0 +1,62 @@
+{
+  "name": "windows-kill",
+  "version": "4.0.0-beta.4",
+  "description": "process.kill that works on Windows: send Ctrl+C, Ctrl+Break, close and terminate to a process or a process tree",
+  "keywords": [
+    "kill",
+    "signal",
+    "sigint",
+    "sigbreak",
+    "ctrl-c",
+    "windows",
+    "process",
+    "process-tree"
+  ],
+  "homepage": "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/node#readme",
+  "bugs": {
+    "url": "https://github.com/ElyDotDev/windows-kill/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ElyDotDev/windows-kill.git",
+    "directory": "bindings/node"
+  },
+  "license": "MIT",
+  "author": "Alireza (Ely) Dabirinejad (ElyDotDev)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist/",
+    "prebuilds/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "check": "publint --strict && attw --pack . --profile esm-only",
+    "version-check": "node scripts/check-version.mjs"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@types/node": "24.19.4",
+    "node-api-headers": "1.9.0",
+    "publint": "0.3.25",
+    "typescript": "7.0.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  }
+}

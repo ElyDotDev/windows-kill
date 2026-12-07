@@ -390,6 +390,61 @@ if(WK_BUILD_TESTS)
     endif()
 endif()
 
+# The Node.js addon (bindings/node): windows_kill.node, built against node-api-headers with MSVC.
+# It goes to <build>/node-prebuild with its helpers, ready to be copied to
+# bindings/node/prebuilds/win32-<arch>/.
+option(WK_BUILD_NODE "Build the Node.js addon (bindings/node); MSVC only" OFF)
+set(WK_NODE_API_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/bindings/node/node_modules/node-api-headers"
+    CACHE PATH "The node-api-headers package folder (npm install in bindings/node fetches it)")
+if(WK_BUILD_NODE)
+    if(NOT MSVC)
+        message(FATAL_ERROR "WK_BUILD_NODE needs MSVC.")
+    endif()
+    set(def "${WK_NODE_API_HEADERS}/def/node_api.def")
+    if(NOT EXISTS "${WK_NODE_API_HEADERS}/include/node_api.h" OR NOT EXISTS "${def}")
+        message(FATAL_ERROR "node-api-headers not found at ${WK_NODE_API_HEADERS}: run npm ci in bindings/node, "
+                            "or set WK_NODE_API_HEADERS.")
+    endif()
+    if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^ARM64$")
+        set(machine ARM64)
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(machine X64)
+    else()
+        set(machine X86)
+    endif()
+    # The import library for the Node-API functions, which the host executable exports. The addon
+    # loads them late (/DELAYLOAD), and delay_load_hook.cpp points "node.exe" at whatever executable
+    # the process runs, so Electron and other hosts work too.
+    set(node_lib "${CMAKE_CURRENT_BINARY_DIR}/node-api/node.lib")
+    add_custom_command(OUTPUT "${node_lib}"
+        COMMAND "${CMAKE_AR}" /nologo "/def:${def}" "/out:${node_lib}" "/machine:${machine}"
+        DEPENDS "${def}"
+        COMMENT "Node-API import library (${machine})")
+    add_custom_target(wk-node-implib DEPENDS "${node_lib}")
+
+    add_library(wk-node MODULE bindings/node/addon/addon.cpp bindings/node/addon/delay_load_hook.cpp
+                ${WK_CORE_SOURCES})
+    target_include_directories(wk-node PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src
+                               "${WK_NODE_API_HEADERS}/include")
+    # Node-API version 8: everything the addon needs, and the widest support. Raise it on purpose only.
+    target_compile_definitions(wk-node PRIVATE NAPI_VERSION=8 _WIN32_WINNT=0x0A00)
+    wk_library_warnings(wk-node)
+    target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp)
+    target_link_options(wk-node PRIVATE /DELAYLOAD:node.exe)
+    add_dependencies(wk-node wk-node-implib wk-helper)
+    set_target_properties(wk-node PROPERTIES
+        PREFIX "" SUFFIX ".node" OUTPUT_NAME windows_kill
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/node-prebuild$<$<CONFIG:Debug>:-debug>")
+    wk_add_version_resource(wk-node "windows-kill Node.js addon" "windows_kill.node" "VFT_DLL")
+    # The library looks for its helpers next to the module it is in: this .node file.
+    add_custom_command(TARGET wk-node POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:wk-helper>" "$<TARGET_FILE_DIR:wk-node>/")
+    if(WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
+        add_custom_command(TARGET wk-node POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WK_HELPER_X86}" "$<TARGET_FILE_DIR:wk-node>/wk-helper-x86.exe")
+    endif()
+endif()
+
 # Warnings for the command-line tool and the test programs, the same as the library.
 function(wk_apply_warnings target)
     if(MSVC)

@@ -1,9 +1,11 @@
 # Builds windows-kill with MSVC (Visual Studio 2022 or newer, or its Build Tools) for x86, x64 and ARM64.
 #
-# Usage: powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 [-Source <repo>] [-Out <dir>] [-Arch x86,x64,arm64]
+# Usage: powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 [-Source <repo>] [-Out <dir>] [-Arch x86,x64,arm64] [-Node]
 #   -Source  the repository folder (default: this script's parent folder)
 #   -Out     where the build trees go, one per architecture (default: <Source>\build-msvc)
 #   -Arch    which architectures to build (default: all three)
+#   -Node    also build the Node.js addon (<Out>\<arch>\node-prebuild), against
+#            bindings\node\node_modules\node-api-headers (npm ci in bindings\node first)
 #
 # Release builds, DLL, warnings as errors. x86 is built first so the x64 build can ship its
 # wk-helper-x86.exe (a 64-bit caller uses it for 32-bit targets). Writes build-msvc.log in -Out and
@@ -11,7 +13,8 @@
 param(
     [string]$Source = (Split-Path -Parent $PSScriptRoot),
     [string]$Out = '',
-    [string[]]$Arch = @('x86', 'x64', 'arm64')
+    [string[]]$Arch = @('x86', 'x64', 'arm64'),
+    [switch]$Node
 )
 $ErrorActionPreference = 'Stop'
 # "-Arch x86,x64" arrives as one string through powershell -File; split it, and refuse a name this
@@ -44,6 +47,7 @@ foreach ($a in @('x86', 'x64', 'arm64') | Where-Object { $Arch -contains $_ }) {
     if ($a -eq 'x64' -and (Test-Path $x86Helper)) { $extra += "-DWK_HELPER_X86=$x86Helper" }
     $x86TreeNode = Join-Path $Out 'x86\Release\wk_tree_node.exe'
     if ($a -eq 'x64' -and (Test-Path $x86TreeNode)) { $extra += "-DWK_TEST_TREE_NODE_X86=$x86TreeNode" }
+    if ($Node) { $extra += '-DWK_BUILD_NODE=ON' }
     "== $a" | Tee-Object -FilePath $log -Append
     & $cmake -S $Source -B $dir -G $generator -A $platform[$a] -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON @extra *>> $log
     if ($LASTEXITCODE -ne 0) { "configure failed for $a" | Tee-Object -FilePath $log -Append; $ok = $false; continue }

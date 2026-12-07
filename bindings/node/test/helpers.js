@@ -1,0 +1,78 @@
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', import.meta.url));
+
+export function scratch() {
+  return mkdtempSync(join(tmpdir(), 'wk-node-test-'));
+}
+
+/** The signals each process logged: lines "<pid> <signal>". */
+export function logged(log) {
+  return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
+}
+
+/**
+ * Starts command and resolves { child, pids } once it printed `count` "ready <pid>" lines (deepest
+ * process first, the started one last).
+ */
+export function startReady(command, args, count, options = {}) {
+  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, ...options });
+  return new Promise((resolve, reject) => {
+    let text = '';
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`not ready in time: ${text}`)); }, 30000);
+    child.on('error', (error) => { clearTimeout(timer); reject(error); });
+    child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`exited with ${code} before ready: ${text}`)); });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      text += chunk;
+      const pids = text.split('\n').filter((l) => l.startsWith('ready ')).map((l) => Number(l.slice(6)));
+      if (pids.length >= count) {
+        clearTimeout(timer);
+        child.removeAllListeners('exit');
+        resolve({ child, pids });
+      }
+    });
+  });
+}
+
+/** Resolves once the child has exited (at once if it already has). */
+export function exited(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => child.once('exit', resolve));
+}
+
+/** Ends whatever is left of a test's processes. */
+export function cleanup(pids) {
+  for (const pid of pids) {
+    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+  }
+}
+
+/**
+ * A PID no process has. Not that of a process that just exited: Windows may give it to a new process
+ * at once, and the test would signal that one. Windows and Linux never hand out one this large.
+ */
+export const noSuchPid = 0x3ffffffc;
+
+/**
+ * Windows: starts node-child.js in a console of its own, through cmd's start, and resolves its PID once
+ * it is ready. (Not with start /min: Microsoft Defender has been seen to refuse that command line.)
+ */
+export async function startInOwnConsole(signals, log) {
+  const ready = join(scratch(), 'ready.txt');
+  const line = `/d /c start "" "${process.execPath}" "${childScript}" ${signals} 0 "${log}"`;
+  const starter = spawn('cmd.exe', [line], { windowsVerbatimArguments: true, stdio: 'ignore',
+                                              env: { ...process.env, WK_READY_FILE: ready } });
+  await new Promise((resolve) => starter.once('exit', resolve));
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const pid = logged(ready).map((l) => Number(l.slice(6)))[0];
+    if (pid !== undefined) return pid;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('the process in its own console did not get ready in time');
+}

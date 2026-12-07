@@ -1,0 +1,64 @@
+// Loads the prebuilt addon for this architecture, on first use (importing the package does nothing).
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { version } from './version.js';
+
+/** One process's outcome, as the addon reports it. */
+export interface NativeOutcome {
+  pid: number;
+  skipped: boolean;
+  status: number;
+  method: number;
+  win32Error: number;
+  reason: number;
+  notes: number;
+  /** -1: not waited for; 0: still running after the wait; 1: exited. */
+  exited: number;
+}
+
+export interface NativeTree {
+  /** Of opening the process and listing its descendants. */
+  status: number;
+  win32Error: number;
+  unopened: number;
+  entries: NativeOutcome[];
+}
+
+export interface Native {
+  send(pid: number, signal: number, methods: number, flags: number, closeEndMs: number, waitMs: number,
+       async: false): NativeOutcome;
+  send(pid: number, signal: number, methods: number, flags: number, closeEndMs: number, waitMs: number,
+       async: true): Promise<NativeOutcome>;
+  tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
+       async: false): NativeTree;
+  tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
+       async: true): Promise<NativeTree>;
+  version(): string;
+}
+
+let loaded: Native | undefined;
+
+/** The addon, from prebuilds/win32-<arch>/ next to dist/. Windows only. */
+export function loadNative(): Native {
+  if (loaded !== undefined) {
+    return loaded;
+  }
+  const file = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/windows_kill.node`, import.meta.url));
+  if (!existsSync(file)) {
+    throw Object.assign(
+      new Error(`windows-kill has no prebuilt addon for win32-${process.arch} (looked for ${file}). ` +
+                'The package supports x64, ia32 and arm64.'),
+      { code: 'ERR_WINDOWS_KILL_NO_ADDON' });
+  }
+  const native = createRequire(import.meta.url)(file) as Native;
+  // The addon and this code ship together; a mismatch means a partly replaced install.
+  const nativeVersion = native.version();
+  if (nativeVersion !== version) {
+    throw Object.assign(
+      new Error(`windows-kill: the addon is version ${nativeVersion} but the package is ${version}; reinstall it.`),
+      { code: 'ERR_WINDOWS_KILL_ADDON_VERSION' });
+  }
+  loaded = native;
+  return native;
+}
