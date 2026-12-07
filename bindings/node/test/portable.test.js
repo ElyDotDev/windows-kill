@@ -11,10 +11,11 @@ const isWindows = process.platform === 'win32';
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 test('exports', () => {
-  for (const name of ['kill', 'killSync', 'send', 'sendSync', 'killTree', 'killTreeSync']) {
+  for (const name of ['kill', 'killSync', 'killTree', 'killTreeSync']) {
     assert.equal(typeof wk[name], 'function', name);
   }
   assert.equal(typeof wk.WindowsKillError, 'function');
+  assert.equal(wk.send, undefined, 'send was replaced by { reject: false }');
   assert.equal(wk.version, pkg.version);
 });
 
@@ -47,7 +48,9 @@ test('argument checks', async () => {
   await assert.rejects(wk.killTree(4, 'SIGINT', { allowConsoleWide: true }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
   assert.throws(() => wk.killSync('4'), { code: 'ERR_INVALID_ARG_TYPE' });
-  assert.throws(() => wk.sendSync(4, 'SIGINT', { methods: 'helper' }), { code: 'ERR_INVALID_ARG_VALUE' });
+  assert.throws(() => wk.killSync(4, 'SIGINT', { methods: 'helper' }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { reject: 'no' }), { code: 'ERR_INVALID_ARG_TYPE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { reject: false, wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
 });
 
 test('WindowsKillError', () => {
@@ -75,7 +78,8 @@ test('off Windows: process.kill', { skip: isWindows }, async (t) => {
 
   const gone = noSuchPid;
   await assert.rejects(wk.kill(gone, 'SIGINT'), { name: 'WindowsKillError', code: 'ESRCH' });
-  const sent = await wk.send(gone, 'SIGINT');
+  const sent = await wk.kill(gone, 'SIGINT', { reject: false });
+  assert.equal(wk.killSync(gone, 'SIGINT', { reject: false }).status, 'no-such-process');
   assert.equal(sent.ok, false);
   assert.equal(sent.status, 'no-such-process');
   await assert.rejects(wk.kill(gone, 'SIGBREAK'), { code: 'EINVAL' });
@@ -94,9 +98,10 @@ test('an exited ChildProcess is not signaled', async () => {
   await new Promise((resolve) => child.once('exit', resolve));
   await assert.rejects(wk.kill(child, 'SIGINT'), { name: 'WindowsKillError', code: 'ESRCH' });
   assert.throws(() => wk.killSync(child, 'SIGINT'), { code: 'ESRCH' });
-  const result = await wk.send(child, 'SIGTERM');
+  const result = await wk.kill(child, 'SIGTERM', { reject: false });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'no-such-process');
   await assert.rejects(wk.killTree(child, 'SIGINT'), { code: 'ESRCH' });
+  assert.equal((await wk.killTree(child, 'SIGINT', { reject: false })).status, 'no-such-process');
   assert.throws(() => wk.killTreeSync(child, 'SIGINT'), { code: 'ESRCH' });
 });

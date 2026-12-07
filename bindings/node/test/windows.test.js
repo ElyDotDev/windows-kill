@@ -62,7 +62,7 @@ test('the helper method, on a process with its own console', options, async (t) 
 
 test('the helper method refuses a process on this console', options, async (t) => {
   const { pid, log } = await startChild(t);
-  const result = await wk.send(pid, 'SIGINT', { methods: ['helper'] });
+  const result = await wk.kill(pid, 'SIGINT', { methods: ['helper'], reject: false });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'method-unavailable');
   assert.equal(result.reason, 'shared-console');
@@ -96,7 +96,7 @@ test('wait: ETIMEDOUT when the process stays', options, async (t) => {
   assert.equal(error.code, 'ETIMEDOUT');
   assert.equal(error.result.ok, true);
   assert.equal(error.result.exited, false);
-  const sent = await wk.send(pid, 'SIGINT', { wait: 200 });
+  const sent = await wk.kill(pid, 'SIGINT', { wait: 200, reject: false });
   assert.equal(sent.ok, true);
   assert.equal(sent.exited, false);
 });
@@ -105,11 +105,11 @@ test('ESRCH and signal 0', options, async () => {
   const gone = noSuchPid;
   await assert.rejects(wk.kill(gone, 'SIGINT'), { name: 'WindowsKillError', code: 'ESRCH' });
   assert.throws(() => wk.killSync(gone, 'SIGINT', { wait: 100 }), { code: 'ESRCH' });
-  assert.equal((await wk.send(gone, 'SIGBREAK')).status, 'no-such-process');
+  assert.equal((await wk.kill(gone, 'SIGBREAK', { reject: false })).status, 'no-such-process');
   await assert.rejects(wk.kill(gone, 0), { code: 'ESRCH' });
   assert.equal((await wk.kill(process.pid, 0)).ok, true);
   await assert.rejects(wk.kill(gone, 'SIGHUP'), { code: 'EINVAL', message: /not supported on Windows/ });
-  assert.equal((await wk.send(gone, 'SIGHUP')).status, 'invalid-argument');
+  assert.equal((await wk.kill(gone, 'SIGHUP', { reject: false })).status, 'invalid-argument');
   await assert.rejects(wk.killTree(gone, 'SIGHUP'), { code: 'EINVAL' });
 });
 
@@ -158,7 +158,26 @@ test('killTree: ESRCH for no process', options, async () => {
   const gone = noSuchPid;
   const error = await wk.killTree(gone, 'SIGINT').catch((e) => e);
   assert.equal(error.code, 'ESRCH');
+  assert.equal(error.result.status, 'no-such-process');
   assert.equal(error.result.processes.length, 0);
+});
+
+test('killTree with reject: false resolves a failed tree', options, async (t) => {
+  const gone = noSuchPid;
+  const missing = await wk.killTree(gone, 'SIGINT', { reject: false });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, 'no-such-process');
+  assert.equal(wk.killTreeSync(gone, 'SIGINT', { reject: false }).status, 'no-such-process');
+  assert.equal((await wk.killTree(gone, 'SIGHUP', { reject: false })).status, 'invalid-argument');
+  // A tree that is signaled but still running after the wait: ok false, every process listed.
+  const { pids: [pid] } = await startReady(process.execPath,
+    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
+  t.after(() => cleanup([pid]));
+  const stays = await wk.killTree(pid, 'SIGINT', { wait: 200, reject: false });
+  assert.equal(stays.ok, false);
+  assert.equal(stays.status, 'ok');
+  assert.deepEqual(stays.processes.map((p) => [p.pid, p.ok, p.exited]), [[pid, true, false]]);
+  await assert.rejects(wk.killTree(pid, 'SIGINT', { wait: 200 }), { code: 'ETIMEDOUT' });
 });
 
 // A 64-bit caller reaches a 32-bit target through wk-helper-x86.exe. Needs a 32-bit node.exe, named by
@@ -180,7 +199,7 @@ test('long waits leave the thread pool free', options, async (t) => {
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
   t.after(() => cleanup([pid]));
-  const waits = Array.from({ length: 8 }, () => wk.send(pid, 'SIGINT', { wait: 3000 }));
+  const waits = Array.from({ length: 8 }, () => wk.kill(pid, 'SIGINT', { wait: 3000, reject: false }));
   const started = Date.now();
   await readFile(childScript);
   assert.ok(Date.now() - started < 1500, `readFile took ${Date.now() - started} ms`);
@@ -200,7 +219,7 @@ test('a Worker ending while a call waits', options, async (t) => {
     const worker = new Worker(`
       const { parentPort, workerData } = require('node:worker_threads');
       import(workerData.url).then((wk) => {
-        wk.send(workerData.pid, 'SIGINT', { wait: 1500 });
+        wk.kill(workerData.pid, 'SIGINT', { wait: 1500, reject: false });
         wk.killTree(workerData.pid, 'SIGINT', { wait: 1500 }).catch(() => {});
         parentPort.postMessage('waiting');
       });
@@ -209,7 +228,7 @@ test('a Worker ending while a call waits', options, async (t) => {
     await worker.terminate();
   }
   await new Promise((resolve) => setTimeout(resolve, 2500)); // the threads finish their waits
-  const after = await wk.send(pid, 'SIGINT', { wait: 100 });
+  const after = await wk.kill(pid, 'SIGINT', { wait: 100, reject: false });
   assert.equal(after.ok, true);
   assert.equal(after.exited, false);
 });
@@ -225,7 +244,7 @@ test('a Worker that alone loaded the addon ends while a call waits', options, as
   const workerCode = `
     const { parentPort, workerData } = require('node:worker_threads');
     import(workerData.url).then((wk) => {
-      wk.send(workerData.pid, 'SIGINT', { wait: 1500 }).catch(() => {});
+      wk.kill(workerData.pid, 'SIGINT', { wait: 1500, reject: false }).catch(() => {});
       parentPort.postMessage('waiting');
     });`;
   const main = `
