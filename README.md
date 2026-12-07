@@ -6,7 +6,7 @@
 Windows has no process signaling mechanism like what POSIX provide using the kill command. But **windows-kill** could send signal to process by PID. :)
 
 ## Why windows-kill?
-Well, I'm a node.js developer. Node has a functionality that could send signals to other process, by their ***PID***. This functionality works great on POSIX OSes but in Windows, no signal is supported (even ```SIGINT``` and ```SIGBREAK```, that node stated is supported in Windows), and sending any of those signals to any process in windows, will result in an immediate kill of those process (Even if those process have listener on sent signals). In one of my project signal sending and listening was a serious need, so I've made some research about signal sending in windows, and found an OLD (2003) project named [SendSignal](http://www.latenighthacking.com/projects/2003/sendSignal/). Well that project doesn’t support 64bit systems and also could only send ```SIGBREAK``` (Ctrl + Break) signal. More searches lead me to an [enhanced version of SendSignal](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal), that add support of 64bit systems, but only support sending ```SIGINT``` (Ctrl + C) signal. So I've decided to write a library that support both 32bit & 64bit systems, and also both ```SIGBREAK``` and ```SIGINT``` signals. The result is the **windows-kill-library** that has all the functionality I've needed, and is the heart of **windows-kill**. The library described here is **windows-kill** 4.0 (see the [C API header](include/windows_kill.h)).
+Well, I'm a node.js developer. Node has a functionality that could send signals to other process, by their ***PID***. This functionality works great on POSIX OSes but in Windows, no signal is supported (even ```SIGINT``` and ```SIGBREAK```, that node stated is supported in Windows), and sending any of those signals to any process in windows, will result in an immediate kill of those process (Even if those process have listener on sent signals). In one of my project signal sending and listening was a serious need, so I've made some research about signal sending in windows, and found an OLD (2003) project named [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) (archived copy; its site is gone). Well that project doesn’t support 64bit systems and also could only send ```SIGBREAK``` (Ctrl + Break) signal. More searches lead me to an [enhanced version of SendSignal](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal), that add support of 64bit systems, but only support sending ```SIGINT``` (Ctrl + C) signal. So I've decided to write a library that support both 32bit & 64bit systems, and also both ```SIGBREAK``` and ```SIGINT``` signals. The result is the **windows-kill-library** that has all the functionality I've needed, and is the heart of **windows-kill**. The library described here is **windows-kill** 4.0 (see the [C API header](include/windows_kill.h)).
 
 
 ## Features
@@ -44,7 +44,7 @@ cmake -S . -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
 cmake --build build-mingw
 ```
 
-With Visual Studio 2022 or its Build Tools, ```scripts/build-msvc.ps1``` builds Release DLLs for x86, x64 and ARM64 (in ```build-msvc\<arch>\Release```), with warnings as errors, and gives the x64 build the 32-bit helper:
+With Visual Studio 2022 or 2026, or its Build Tools, ```scripts/build-msvc.ps1``` builds Release DLLs for x86, x64 and ARM64 (in ```build-msvc\<arch>\Release```), with warnings as errors, and gives the x64 build the 32-bit helper:
 
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1
@@ -129,7 +129,7 @@ SIGKILL ends the process at once, with no cleanup. Its child processes keep runn
 ```
 
 ## Library
-The C API is in [include/windows_kill.h](include/windows_kill.h). It's C11-compatible and has no C++ types. It exposes ```wk_send``` (by PID), ```wk_send_handle``` (by a process handle you hold, so the PID can't be reused under you), and the status and reason strings. Both return the status and fill an optional `wk_result*` with the details. Every function is `__cdecl`, and the types are fixed-width integers and plain structs, so other languages can bind to it (from C#, use `CallingConvention.Cdecl`). Read the header for the methods, the opt-in flags, and what each status means.
+The C API is in [include/windows_kill.h](include/windows_kill.h). It's C11-compatible and has no C++ types. It exposes ```wk_send``` (by PID), ```wk_send_handle``` (by a process handle you hold, so the PID can't be reused under you), the status and reason strings, and the version (```wk_version_string()``` gives it with its pre-release label, such as ```4.0.0-beta.3```). Both send functions return the status and fill an optional `wk_result*` with the details. Every function is `__cdecl`, and the types are fixed-width integers and plain structs, so other languages can bind to it (from C#, use `CallingConvention.Cdecl`). Read the header for the methods, the opt-in flags, and what each status means.
 
 ```c
 #include <windows_kill.h>
@@ -154,12 +154,12 @@ if (r.requested()) { /* posted; the target may still refuse */ }
 ```
 
 ## Resources
-The **windows-kill** & **windows-kill-library** are based on:
-- [SendSignal](http://www.latenighthacking.com/projects/2003/sendSignal/)
+**windows-kill** started from these projects:
+- [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) (archived copy; its site is gone)
 - [Enhanced version of SendSignal](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal)
 
 ## Contributing
-We love contributions from everyone. Please read [Contributing guide](https://github.com/alirdn/windows-kill/blob/master/CONTRIBUTING.md).
+We love contributions from everyone. Please read the [contributing guide](CONTRIBUTING.md).
 
 ## License
-[MIT](https://github.com/alirdn/windows-kill/blob/master/LICENSE)
+[MIT](LICENSE). Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev).
