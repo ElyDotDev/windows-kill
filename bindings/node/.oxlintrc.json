@@ -29,7 +29,23 @@
     "typescript/no-explicit-any": "error",
     "typescript/no-extra-non-null-assertion": "error",
     "typescript/no-extraneous-class": "error",
-    "typescript/no-floating-promises": "error",
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          {
+            "from": "package",
+            "name": [
+              "test",
+              "describe",
+              "it",
+              "suite"
+            ],
+            "package": "node:test"
+          }
+        ]
+      }
+    ],
     "typescript/no-for-in-array": "error",
     "typescript/no-implied-eval": "error",
     "typescript/no-invalid-void-type": "error",
@@ -119,22 +135,5 @@
   "ignorePatterns": [
     "dist/**",
     "prebuilds/**"
-  ],
-  "overrides": [
-    {
-      "files": [
-        "**/*.js",
-        "**/*.mjs"
-      ],
-      "rules": {
-        "typescript/no-unsafe-argument": "off",
-        "typescript/no-unsafe-assignment": "off",
-        "typescript/no-unsafe-call": "off",
-        "typescript/no-unsafe-member-access": "off",
-        "typescript/no-unsafe-return": "off",
-        "typescript/prefer-promise-reject-errors": "off",
-        "typescript/use-unknown-in-catch-callback-variable": "off"
-      }
-    }
   ]
 }

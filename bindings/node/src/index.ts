@@ -37,6 +37,9 @@ export type KillStatus =
   | 'method-unavailable'
   | 'system';
 
+/** Of finding a process and its descendants: 'ok' (found; see KillTreeResult.ok for the outcome), or why nothing was sent. */
+export type KillTreeStatus = 'ok' | 'no-such-process' | 'permission' | 'invalid-argument' | 'system';
+
 export type KillReason =
   | 'not-supported'
   | 'flag-required'
@@ -50,15 +53,9 @@ export type KillReason =
 export interface KillOptions {
   /**
    * The delivery methods to try, in the library's order. Default: kernel32, helper and window, plus
-   * terminate with allowTerminate. Windows only.
+   * terminate for SIGKILL. Windows only.
    */
   methods?: readonly KillMethod[] | undefined;
-  /**
-   * Allow SIGKILL (TerminateProcess: no cleanup, children keep running). Default: true for SIGKILL, as
-   * naming it is the opt-in; false refuses it ('method-unavailable', reason 'flag-required'), as the
-   * library and the CLI do without their flag. Windows only.
-   */
-  allowTerminate?: boolean | undefined;
   /**
    * Let the helper method signal every process on the target's console (as Ctrl+C typed in it would)
    * when the target can't be reached alone. This process is never signaled. Windows only.
@@ -81,7 +78,7 @@ export interface KillOptions {
 }
 
 export interface KillTreeOptions extends Omit<KillOptions, 'allowConsoleWide' | 'closeEndsProcess'> {
-  /** KillSignal the process itself too, after its descendants. Default true; false signals its descendants only. */
+  /** Signal the process itself too, after its descendants. Default true; false signals its descendants only. */
   includeRoot?: boolean | undefined;
 }
 
@@ -119,10 +116,10 @@ export interface KillTreeResult {
   /** Every process was signaled (or skipped, or had already exited), and with wait, every one exited. */
   ok: boolean;
   /**
-   * Of finding the process and its descendants: 'ok', or why nothing was sent ('no-such-process',
-   * 'permission', 'invalid-argument', 'system'); processes is then empty.
+   * Of finding the process and its descendants, not the outcome: 'ok' when they were found, even if
+   * some couldn't be signaled (check ok). Otherwise why nothing was sent; processes is then empty.
    */
-  status: KillStatus;
+  status: KillTreeStatus;
   pid: number;
   signal: string | number;
   /** Descendants this process can't open (an elevated process, say): not signaled. */
@@ -326,7 +323,6 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take closeEndsProcess');
   }
   if (checkBool('trace', options.trace)) request.flags |= flagTrace;
-  const allowTerminate = options.allowTerminate === undefined ? undefined : checkBool('allowTerminate', options.allowTerminate);
   if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
   if (options.methods !== undefined) {
     if (!Array.isArray(options.methods) || options.methods.length === 0) {
@@ -348,8 +344,8 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   const wkSignal = name !== undefined && Object.hasOwn(signalNumbers, name)
     ? signalNumbers[name as WindowsSignal] : undefined;
   request.wkSignal = isWindows ? wkSignal : undefined;
-  // SIGKILL terminates unless the caller says otherwise; any other signal only with allowTerminate: true.
-  if (allowTerminate ?? wkSignal === signalNumbers.SIGKILL) request.flags |= flagAllowTerminate;
+  // SIGKILL terminates, as process.kill does; naming it is the opt-in the library's flag stands for.
+  if (wkSignal === signalNumbers.SIGKILL) request.flags |= flagAllowTerminate;
   if (options.closeEndsProcess !== undefined && options.closeEndsProcess !== false) {
     if (wkSignal !== signalNumbers.SIGCLOSE) {
       throw argError('ERR_INVALID_ARG_VALUE', 'closeEndsProcess applies to SIGCLOSE only');
@@ -397,8 +393,15 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
   };
 }
 
+function treeStatus(status: KillStatus | undefined): KillTreeStatus {
+  switch (status) {
+    case 'ok': case 'no-such-process': case 'permission': case 'invalid-argument': return status;
+    default: return 'system';
+  }
+}
+
 function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
-  const listed = statusNames[t.status] ?? 'system';
+  const listed = treeStatus(statusNames[t.status]);
   const processes = t.entries.map((e): KillTreeEntry => ({ ...fromNative(request, e), skipped: e.skipped }));
   const ok = listed === 'ok' && t.unopened === 0 &&
              processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
@@ -457,9 +460,6 @@ function describe(result: KillResult): string {
         : `invalid argument (signal ${String(result.signal)}, pid ${result.pid})`;
     case 'not-attached': return `process ${result.pid} has no console this can reach`;
     case 'method-unavailable':
-      if (result.reason === 'flag-required' && (result.signal === 'SIGKILL' || result.signal === 9)) {
-        return 'SIGKILL is refused with { allowTerminate: false }';
-      }
       return `no delivery method succeeded for process ${result.pid}: ` +
              (result.reason === null ? 'unknown reason' : reasonText[result.reason]);
     default: return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
@@ -632,7 +632,7 @@ export function killSync(target: KillTarget, signal: KillSignal = 'SIGTERM', opt
  * sent. Off Windows it throws ENOTSUP, reject or not: there is no tree to report on.
  */
 function checkTree(target: KillTarget, request: Request): KillTreeResult | number {
-  const nothingSent = (status: KillStatus): KillTreeResult =>
+  const nothingSent = (status: KillTreeStatus): KillTreeResult =>
     ({ ok: false, status, pid: request.pid, signal: request.signal, unopened: 0, processes: [] });
   // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it.
   if (hasExited(target)) {

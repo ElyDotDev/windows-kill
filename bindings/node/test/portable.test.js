@@ -8,7 +8,7 @@ import * as wk from 'windows-kill';
 import { childScript, cleanup, noSuchPid, logged, scratch, startReady } from './helpers.js';
 
 const isWindows = process.platform === 'win32';
-const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const pkg = /** @type {{ version: string }} */ (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')));
 
 test('exports', () => {
   for (const name of ['kill', 'killSync', 'killTree', 'killTreeSync']) {
@@ -20,7 +20,7 @@ test('exports', () => {
 });
 
 test('require() loads the same module', () => {
-  const required = createRequire(import.meta.url)('windows-kill');
+  const required = /** @type {typeof wk} */ (createRequire(import.meta.url)('windows-kill'));
   assert.equal(required.kill, wk.kill);
   assert.equal(required.version, pkg.version);
 });
