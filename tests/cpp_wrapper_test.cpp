@@ -9,6 +9,7 @@
 #include <cstring>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace {
 
@@ -34,6 +35,9 @@ static_assert(static_cast<std::uint32_t>(wk::method::helper_attach | wk::method:
 static_assert(static_cast<std::uint32_t>(wk::flag::allow_terminate | wk::flag::debug_trace) ==
               (WK_FLAG_ALLOW_TERMINATE | WK_FLAG_DEBUG_TRACE));
 static_assert(std::is_base_of_v<std::runtime_error, wk::error>);
+/* wk::descendants owns handles: it moves, but never copies. */
+static_assert(!std::is_copy_constructible_v<wk::descendants> && !std::is_copy_assignable_v<wk::descendants>);
+static_assert(std::is_nothrow_move_constructible_v<wk::descendants> && std::is_nothrow_move_assignable_v<wk::descendants>);
 
 void test_version() {
     const wk::version_info v = wk::version();
@@ -118,6 +122,32 @@ void test_error_message() {
 
 } // namespace
 
+/* open_descendants throws wk::error with the library's status; an empty list is empty. */
+void test_open_descendants_errors() {
+    bool threw = false;
+    try {
+        (void)wk::open_descendants(0);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+
+    threw = false;
+    try {
+        (void)wk::open_descendants_handle(nullptr);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+
+    wk::descendants none;
+    CHECK(none.empty() && none.size() == 0 && none.unopened() == 0);
+    CHECK(none.begin() == none.end());
+    wk::descendants moved = std::move(none);
+    CHECK(moved.empty());
+    CHECK(moved.release().empty());
+}
+
 int main() {
     test_version();
     test_default_options();
@@ -126,6 +156,7 @@ int main() {
     test_null_handle();
     test_empty_method_list();
     test_error_message();
+    test_open_descendants_errors();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
