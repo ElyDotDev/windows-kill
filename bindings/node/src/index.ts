@@ -131,25 +131,40 @@ export interface TreeResult {
   processes: TreeEntry[];
 }
 
-const errorCodes: Readonly<Record<Status, string | undefined>> = {
+/**
+ * A WindowsKillError's code. Node's own where process.kill has one; ETIMEDOUT after `wait`; ENOTSUP for
+ * what this platform can't do; and the package's own, in Node's ERR_ style for library errors.
+ */
+export type WindowsKillErrorCode =
+  | 'ESRCH'                          // no such process
+  | 'EPERM'                          // not allowed to signal it (an elevated process, say)
+  | 'EINVAL'                         // a PID Windows never gives out, or a signal Windows doesn't take
+  | 'ETIMEDOUT'                      // still running after `wait` (or after closeEndsProcess)
+  | 'ENOTSUP'                        // not on this platform (killTree off Windows, ...)
+  | 'ERR_WINDOWS_KILL_NOT_ATTACHED'  // the target has no console this can reach
+  | 'ERR_WINDOWS_KILL_NO_METHOD'     // no delivery method could send it; see error.reason
+  | 'ERR_WINDOWS_KILL_SYSTEM';       // an unexpected Windows error; see error.win32Error
+
+const errorCodes: Readonly<Record<Status, WindowsKillErrorCode | undefined>> = {
   ok: undefined,
   requested: undefined,
   'invalid-argument': 'EINVAL',
   'no-such-process': 'ESRCH',
   permission: 'EPERM',
-  'not-attached': 'ENOTATTACHED',
-  'method-unavailable': 'EMETHODUNAVAILABLE',
-  system: 'ESYSTEM',
+  'not-attached': 'ERR_WINDOWS_KILL_NOT_ATTACHED',
+  'method-unavailable': 'ERR_WINDOWS_KILL_NO_METHOD',
+  system: 'ERR_WINDOWS_KILL_SYSTEM',
 };
 
 /**
  * A failed kill. `code` is Node's for process.kill where there is one (ESRCH, EPERM, EINVAL), ETIMEDOUT
  * when the process was still running after `wait`, ENOTSUP for what this platform can't do, and the
- * library's own otherwise (ENOTATTACHED, EMETHODUNAVAILABLE, ESYSTEM).
+ * package's own otherwise (ERR_WINDOWS_KILL_NOT_ATTACHED, ERR_WINDOWS_KILL_NO_METHOD,
+ * ERR_WINDOWS_KILL_SYSTEM): see WindowsKillErrorCode.
  */
 export class WindowsKillError extends Error {
   override name = 'WindowsKillError';
-  readonly code: string;
+  readonly code: WindowsKillErrorCode;
   readonly syscall = 'kill';
   readonly pid: number | undefined;
   /** The result that failed: a Result, or for killTree a TreeResult. */
@@ -157,7 +172,8 @@ export class WindowsKillError extends Error {
   readonly reason: Reason | null;
   readonly win32Error: number;
 
-  constructor(code: string, message: string, pid?: number, result?: Result | TreeResult, cause?: unknown) {
+  /** @internal The package creates these; the parameters may change. */
+  constructor(code: WindowsKillErrorCode, message: string, pid?: number, result?: Result | TreeResult, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
     this.code = code;
     this.pid = pid;
@@ -453,7 +469,7 @@ function describe(result: Result): string {
 /** The error kill() rejects with for this result, or undefined when it succeeded. */
 function errorFor(result: Result): WindowsKillError | undefined {
   if (!result.ok) {
-    const code = errorCodes[result.status] ?? 'ESYSTEM';
+    const code = errorCodes[result.status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     return new WindowsKillError(code, `kill ${code}: ${describe(result)}`, result.pid, result);
   }
   if (result.processNotEnded) {
@@ -474,7 +490,7 @@ function treeErrorFor(result: TreeResult): WindowsKillError | undefined {
   }
   const listed = result.status;
   if (listed !== 'ok') {
-    const code = errorCodes[listed] ?? 'ESYSTEM';
+    const code = errorCodes[listed] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     const text = listed === 'no-such-process' ? `no process ${result.pid}`
       : listed === 'invalid-argument'
         ? result.pid % 4 !== 0 ? `${result.pid} is not a PID Windows gives out`
@@ -484,7 +500,7 @@ function treeErrorFor(result: TreeResult): WindowsKillError | undefined {
   }
   const failed = result.processes.find((p) => !p.ok && !p.skipped && p.status !== 'no-such-process');
   if (failed !== undefined) {
-    const code = errorCodes[failed.status] ?? 'ESYSTEM';
+    const code = errorCodes[failed.status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     return new WindowsKillError(code, `kill ${code}: ${describe(failed)}`, result.pid, result);
   }
   if (result.unopened !== 0) {
