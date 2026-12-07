@@ -60,6 +60,10 @@ static_assert(WK_OK == 0 && WK_ERR_INVALID_ARGUMENT == 1 && WK_ERR_NO_SUCH_PROCE
               WK_ERR_NOT_ATTACHED == 4 && WK_ERR_METHOD_UNAVAILABLE == 5 && WK_ERR_SYSTEM == 6 &&
               WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8,
               "wk_status values are ABI");
+static_assert(WK_REASON_NONE == 0 && WK_REASON_NOT_SUPPORTED == 1 && WK_REASON_FLAG_REQUIRED == 2 &&
+              WK_REASON_HELPER_MISSING == 3 && WK_REASON_SHARED_CONSOLE == 4 && WK_REASON_NO_WINDOW == 5 &&
+              WK_REASON_HELPER_MISMATCH == 6 && WK_REASON_OTHERS_ON_CONSOLE == 7 && WK_REASON_ROUTINE_MISMATCH == 8,
+              "wk_reason values are ABI");
 
 /* struct_size of the first wk_options layout: struct_size, methods, flags. */
 constexpr std::size_t kMinOptionsSize = offsetof(wk_options, close_end_ms);
