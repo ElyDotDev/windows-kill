@@ -5,6 +5,7 @@
 #include "windows_kill.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static int g_calls = 0;
 
@@ -35,6 +36,15 @@ int main(void) {
     if (wk_version() != WK_VERSION) {
         fprintf(stderr, "FAILED: version\n");
         ++failures;
+    }
+    {
+        char expected[64];
+        snprintf(expected, sizeof expected, "%d.%d.%d%s%s", WK_VERSION_MAJOR, WK_VERSION_MINOR, WK_VERSION_PATCH,
+                 WK_VERSION_PRERELEASE[0] != '\0' ? "-" : "", WK_VERSION_PRERELEASE);
+        if (strcmp(wk_version_string(), expected) != 0) {
+            fprintf(stderr, "FAILED: version string %s, expected %s\n", wk_version_string(), expected);
+            ++failures;
+        }
     }
     if (failures == 0) {
         printf("C header tests passed\n");

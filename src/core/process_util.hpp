@@ -14,7 +14,8 @@ struct HelperResult {
 };
 
 /*
- * Directory of the running module (this DLL or EXE), with a trailing backslash. Returns 0, or the
+ * Directory of the running module (this DLL or EXE), with a trailing backslash: of the file itself,
+ * with a symbolic link to it followed, since the helpers sit next to the file. Returns 0, or the
  * Win32 error that kept it from being found (never 0 then); `out` is set only on success.
  */
 std::uint32_t module_directory(std::wstring& out);

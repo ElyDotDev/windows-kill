@@ -10,6 +10,34 @@ namespace {
 
 constexpr std::uint32_t kVersion = WK_VERSION;
 
+/* wk_version_string's text, built at compile time from the header: "4.0.0", plus "-label" if there is one. */
+#define WK_STRINGIFY2(x) #x
+#define WK_STRINGIFY(x) WK_STRINGIFY2(x)
+struct VersionText {
+    char text[64];
+};
+constexpr VersionText make_version_text() {
+    constexpr char numbers[] =
+        WK_STRINGIFY(WK_VERSION_MAJOR) "." WK_STRINGIFY(WK_VERSION_MINOR) "." WK_STRINGIFY(WK_VERSION_PATCH);
+    constexpr char label[] = WK_VERSION_PRERELEASE;
+    static_assert(sizeof numbers + sizeof label < sizeof(VersionText::text), "version text too long");
+    VersionText version{};
+    std::size_t n = 0;
+    for (std::size_t i = 0; numbers[i] != '\0'; ++i) {
+        version.text[n++] = numbers[i];
+    }
+    if (label[0] != '\0') {
+        version.text[n++] = '-';
+        for (std::size_t i = 0; label[i] != '\0'; ++i) {
+            version.text[n++] = label[i];
+        }
+    }
+    return version;
+}
+constexpr VersionText kVersionText = make_version_text();
+#undef WK_STRINGIFY
+#undef WK_STRINGIFY2
+
 /*
  * The public structs' layouts are the ABI: a swapped or resized field breaks every compiled caller
  * while keeping the size. Pinned field by field.
@@ -319,6 +347,10 @@ const char* WK_CALL wk_status_string(wk_status status) {
 
 uint32_t WK_CALL wk_version(void) {
     return kVersion;
+}
+
+const char* WK_CALL wk_version_string(void) {
+    return kVersionText.text;
 }
 
 } // extern "C"

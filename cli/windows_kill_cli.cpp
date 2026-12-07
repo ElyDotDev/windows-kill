@@ -159,12 +159,9 @@ bool parse_methods(const char* list, uint32_t& mask) {
     return mask != WK_METHOD_NONE;
 }
 
-/* The tool's version as built (with its pre-release label), and the version of the DLL it loaded. */
+/* The version, pre-release label included. The library is built into the tool, so it has the same one. */
 void print_version() {
-    const char* label = WK_VERSION_PRERELEASE;
-    const uint32_t v = wk_version();
-    std::printf("Windows Kill %u.%u.%u%s%s | Windows Kill Library %u.%u.%u\n", WK_VERSION_MAJOR, WK_VERSION_MINOR,
-                WK_VERSION_PATCH, label[0] != '\0' ? "-" : "", label, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+    std::printf("Windows Kill %s\n", wk_version_string());
     /* The MIT License asks for this notice wherever the program is shipped, so it is shown with the version. */
     std::printf("%s. MIT License: https://github.com/ElyDotDev/windows-kill\n", WK_COPYRIGHT);
 }
