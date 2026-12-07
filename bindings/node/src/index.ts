@@ -2,7 +2,7 @@
 //
 // On Windows, signals go through the windows-kill library (a Node-API addon): Ctrl+C and Ctrl+Break
 // reach the target process only, SIGTERM asks it to close, SIGCLOSE sends the console close event,
-// SIGKILL (opt-in) terminates it. Everywhere else, kill() is process.kill().
+// SIGKILL terminates it. Everywhere else, kill() is process.kill().
 import type { ChildProcess } from 'node:child_process';
 import { loadNative, type NativeOutcome, type NativeTree } from './native.js';
 
@@ -53,7 +53,11 @@ export interface Options {
    * terminate with allowTerminate. Windows only.
    */
   methods?: readonly Method[] | undefined;
-  /** Allow SIGKILL (TerminateProcess: no cleanup, children keep running). Windows only. */
+  /**
+   * Allow SIGKILL (TerminateProcess: no cleanup, children keep running). Default: true for SIGKILL, as
+   * naming it is the opt-in; false refuses it ('method-unavailable', reason 'flag-required'), as the
+   * library and the CLI do without their flag. Windows only.
+   */
   allowTerminate?: boolean | undefined;
   /**
    * Let the helper method signal every process on the target's console (as Ctrl+C typed in it would)
@@ -296,7 +300,7 @@ function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boo
     throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take closeEndsProcess');
   }
   if (checkBool('trace', options.trace)) request.flags |= flagTrace;
-  if (checkBool('allowTerminate', options.allowTerminate)) request.flags |= flagAllowTerminate;
+  const allowTerminate = options.allowTerminate === undefined ? undefined : checkBool('allowTerminate', options.allowTerminate);
   if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
   if (options.methods !== undefined) {
     if (!Array.isArray(options.methods) || options.methods.length === 0) {
@@ -318,6 +322,8 @@ function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boo
   const wkSignal = name !== undefined && Object.hasOwn(signalNumbers, name)
     ? signalNumbers[name as WindowsSignal] : undefined;
   request.wkSignal = isWindows ? wkSignal : undefined;
+  // SIGKILL terminates unless the caller says otherwise; any other signal only with allowTerminate: true.
+  if (allowTerminate ?? wkSignal === signalNumbers.SIGKILL) request.flags |= flagAllowTerminate;
   if (options.closeEndsProcess !== undefined && options.closeEndsProcess !== false) {
     if (wkSignal !== signalNumbers.SIGCLOSE) {
       throw argError('ERR_INVALID_ARG_VALUE', 'closeEndsProcess applies to SIGCLOSE only');
@@ -333,6 +339,11 @@ function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boo
       }
       if (tree) {
         throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
+      }
+      if (pid % 4 !== 0) {
+        // OpenProcess ignores a PID's two low bits: process.kill would answer for pid & ~3. EINVAL, as the
+        // library gives for any other signal.
+        request.unsupported = true;
       }
     } else if (request.wkSignal === undefined) {
       request.unsupported = true;
@@ -412,13 +423,16 @@ function describe(result: Result): string {
     case 'no-such-process': return `no process ${result.pid}`;
     case 'permission': return `not allowed to signal process ${result.pid}`;
     case 'invalid-argument':
+      if (isWindows && result.pid % 4 !== 0) {
+        return `${result.pid} is not a PID Windows gives out`;
+      }
       return isWindows && typeof result.signal === 'string' && !Object.hasOwn(signalNumbers, result.signal)
         ? `signal ${result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE`
         : `invalid argument (signal ${String(result.signal)}, pid ${result.pid})`;
     case 'not-attached': return `process ${result.pid} has no console this can reach`;
     case 'method-unavailable':
       if (result.reason === 'flag-required' && (result.signal === 'SIGKILL' || result.signal === 9)) {
-        return 'SIGKILL needs { allowTerminate: true }';
+        return 'SIGKILL is refused with { allowTerminate: false }';
       }
       return `no delivery method succeeded for process ${result.pid}: ` +
              (result.reason === null ? 'unknown reason' : reasonText[result.reason]);
