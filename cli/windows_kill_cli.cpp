@@ -414,8 +414,8 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         void* process = held.handles[i];
         const unsigned long process_pid = GetProcessId(static_cast<HANDLE>(process));
         if (skip[i]) {
-            std::printf("Skipped process %lu: cmd.exe with child processes goes on when they exit (sent %s, it "
-                        "would ask \"Terminate batch job (Y/N)?\" and wait).\n",
+            std::printf("Skipped process %lu (cmd.exe with child processes): it ends when they do; given %s it "
+                        "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
                         process_pid, signal_name(sig));
             signaled.push_back(process); /* --wait waits for it too */
             continue;

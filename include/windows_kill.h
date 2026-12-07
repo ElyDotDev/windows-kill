@@ -94,14 +94,14 @@ enum {
 typedef int32_t wk_status;
 enum {
     WK_OK = 0,
-    WK_ERR_INVALID_ARGUMENT,   /* bad signal, pid 0, or bad options struct (or close_end_ms too large) */
-    WK_ERR_NO_SUCH_PROCESS,    /* ESRCH */
-    WK_ERR_PERMISSION,         /* EPERM */
-    WK_ERR_NOT_ATTACHED,       /* target has no console and console methods can't reach it */
-    WK_ERR_METHOD_UNAVAILABLE, /* every enabled method failed before delivering */
-    WK_ERR_SYSTEM,             /* unexpected Win32 error, see wk_result.win32_error */
-    WK_REQUESTED,              /* the request was posted, but the target may still refuse it (e.g. WK_SIGTERM) */
-    WK_ERR_BUFFER_TOO_SMALL    /* the caller's array is too small; the count says how many are needed (added in 4.0.0-beta.3) */
+    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options struct (or close_end_ms too large) */
+    WK_ERR_NO_SUCH_PROCESS = 2,    /* ESRCH */
+    WK_ERR_PERMISSION = 3,         /* EPERM */
+    WK_ERR_NOT_ATTACHED = 4,       /* target has no console and console methods can't reach it */
+    WK_ERR_METHOD_UNAVAILABLE = 5, /* every enabled method failed before delivering */
+    WK_ERR_SYSTEM = 6,             /* unexpected Win32 error, see wk_result.win32_error */
+    WK_REQUESTED = 7,              /* the request was posted, but the target may still refuse it (e.g. WK_SIGTERM) */
+    WK_ERR_BUFFER_TOO_SMALL = 8    /* the caller's array is too small; the count says how many are needed (added in 4.0.0-beta.3) */
 };
 
 /*
@@ -368,6 +368,11 @@ WK_API const char* WK_CALL wk_version_string(void);
  * console host (conhost.exe, OpenConsole.exe: since Windows 10 a console's host is a child of the
  * process that made the console, and signaling it would end the console). A process started after the
  * call has looked is not found.
+ *
+ * Signaling a tree with these handles: a cmd.exe running a batch file (`cmd /c`, npm.cmd and other
+ * .cmd wrappers) that gets Ctrl+C or Ctrl+Break asks "Terminate batch job (Y/N)?" once its child
+ * exits, and waits for an answer. The CLI's --tree skips a cmd.exe that has children for those two
+ * signals (left alone, it goes on when they exit); a caller signaling a tree should do the same.
  *
  * wk_open_descendants opens the target by PID (WK_ERR_NO_SUCH_PROCESS if there is none,
  * WK_ERR_PERMISSION if it can't be opened) and holds it for the call. wk_open_descendants_handle takes

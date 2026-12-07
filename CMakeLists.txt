@@ -88,6 +88,8 @@ add_library(windows_kill::windows_kill ALIAS windows_kill)
 # Path to a 32-bit wk-helper-x86.exe, copied next to the 64-bit library. Needed so a 64-bit caller
 # can use the 32-bit helper for 32-bit (WOW64) targets. Build it with the i686 toolchain.
 set(WK_HELPER_X86 "" CACHE FILEPATH "Path to a built 32-bit wk-helper-x86.exe to ship with the x64 library")
+# Path to a built 32-bit wk_tree_node.exe: the x64 process tree test then signals a 32-bit tree too.
+set(WK_TEST_TREE_NODE_X86 "" CACHE FILEPATH "Path to a built 32-bit wk_tree_node.exe for the x64 cli_tree test")
 
 if(WIN32)
     # Helper process, one per bitness. At runtime it must sit in the directory of the module that
@@ -362,7 +364,11 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_break_none COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} none)
         add_test(NAME cli_break_refused COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} refused)
         add_test(NAME cli_single COMMAND wk_cli_single_test ${WK_CLI} ${WK_CHILD} ${WK_TEST_SCRATCH})
-        add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
+        set(WK_TREE_NODE_X86_ARG "")
+        if(WK_TEST_TREE_NODE_X86 AND WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
+            set(WK_TREE_NODE_X86_ARG "${WK_TEST_TREE_NODE_X86}")
+        endif()
+        add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
                              sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
