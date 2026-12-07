@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WindowsKillError } from 'windows-kill';
 
 export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', import.meta.url));
 
@@ -10,7 +11,11 @@ export function scratch() {
   return mkdtempSync(join(tmpdir(), 'wk-node-test-'));
 }
 
-/** The signals each process logged: lines "<pid> <signal>". */
+/**
+ * The signals each process logged: lines "<pid> <signal>".
+ * @param {string} log
+ * @returns {string[]}
+ */
 export function logged(log) {
   return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
 }
@@ -18,6 +23,11 @@ export function logged(log) {
 /**
  * Starts command and resolves { child, pids } once it printed `count` "ready <pid>" lines (deepest
  * process first, the started one last).
+ * @param {string} command
+ * @param {readonly string[]} args
+ * @param {number} count
+ * @param {import('node:child_process').SpawnOptions} [options]
+ * @returns {Promise<{ child: import('node:child_process').ChildProcess, pids: number[] }>}
  */
 export function startReady(command, args, count, options = {}) {
   const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, ...options });
@@ -39,13 +49,20 @@ export function startReady(command, args, count, options = {}) {
   });
 }
 
-/** Resolves once the child has exited (at once if it already has). */
+/**
+ * Resolves once the child has exited (at once if it already has).
+ * @param {import('node:child_process').ChildProcess} child
+ * @returns {Promise<void>}
+ */
 export function exited(child) {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => child.once('exit', resolve));
+  return new Promise((resolve) => { child.once('exit', () => { resolve(); }); });
 }
 
-/** Ends whatever is left of a test's processes. */
+/**
+ * Ends whatever is left of a test's processes.
+ * @param {readonly (number | undefined)[]} pids
+ */
 export function cleanup(pids) {
   for (const pid of pids) {
     try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
@@ -61,6 +78,9 @@ export const noSuchPid = 0x3ffffffc;
 /**
  * Windows: starts node-child.js in a console of its own, through cmd's start, and resolves its PID once
  * it is ready. (Not with start /min: Microsoft Defender has been seen to refuse that command line.)
+ * @param {string} signals
+ * @param {string} log
+ * @returns {Promise<number>}
  */
 export async function startInOwnConsole(signals, log) {
   const ready = join(scratch(), 'ready.txt');
@@ -75,4 +95,19 @@ export async function startInOwnConsole(signals, log) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error('the process in its own console did not get ready in time');
+}
+
+/**
+ * The WindowsKillError a call rejects with. Fails the test if it resolves, or rejects with anything else.
+ * @param {Promise<unknown>} promise
+ * @returns {Promise<WindowsKillError>}
+ */
+export async function rejection(promise) {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof WindowsKillError) return error;
+    throw error;
+  }
+  throw new Error('expected a WindowsKillError, and the call succeeded');
 }

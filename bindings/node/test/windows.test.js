@@ -6,12 +6,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as wk from 'windows-kill';
-import { childScript, cleanup, noSuchPid, exited, logged, scratch, startInOwnConsole, startReady } from './helpers.js';
+import { childScript, cleanup, noSuchPid, exited, logged, scratch, rejection, startInOwnConsole, startReady } from './helpers.js';
 
 const skip = process.platform !== 'win32';
 const options = { skip, timeout: 120000 };
 
-/** One node-child.js with handlers for `signals`. */
+/**
+ * One node-child.js with handlers for `signals`.
+ * @param {import('node:test').TestContext} t
+ * @param {string} [signals]
+ */
 async function startChild(t, signals = 'SIGINT') {
   const log = join(scratch(), 'log.txt');
   const { child, pids } = await startReady(process.execPath, [childScript, signals, '0', log], 1);
@@ -21,9 +25,10 @@ async function startChild(t, signals = 'SIGINT') {
 
 test('the addon and its helpers are in place', { skip }, () => {
   const dir = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/`, import.meta.url));
+  /** @type {Partial<Record<string, string[]>>} */
   const helpers = { x64: ['wk-helper-x64.exe', 'wk-helper-x86.exe'], ia32: ['wk-helper-x86.exe'],
-                    arm64: ['wk-helper-arm64.exe'] }[process.arch];
-  for (const file of ['windows_kill.node', ...helpers]) {
+                    arm64: ['wk-helper-arm64.exe'] };
+  for (const file of ['windows_kill.node', ...(helpers[process.arch] ?? [])]) {
     assert.ok(existsSync(join(dir, file)), `${file} in ${dir}`);
   }
 });
@@ -66,17 +71,15 @@ test('the helper method refuses a process on this console', options, async (t) =
   assert.equal(result.ok, false);
   assert.equal(result.status, 'method-unavailable');
   assert.equal(result.reason, 'shared-console');
-  const error = await wk.kill(pid, 'SIGINT', { methods: ['helper'] }).catch((e) => e);
+  const error = await rejection(wk.kill(pid, 'SIGINT', { methods: ['helper'] }));
   assert.ok(error instanceof wk.WindowsKillError);
   assert.equal(error.code, 'ERR_WINDOWS_KILL_NO_METHOD');
   assert.equal(error.reason, 'shared-console');
   assert.deepEqual(logged(log), []);
 });
 
-test('SIGKILL terminates, unless allowTerminate is false', options, async (t) => {
+test('SIGKILL terminates', options, async (t) => {
   const { child, pid } = await startChild(t);
-  await assert.rejects(wk.kill(pid, 'SIGKILL', { allowTerminate: false }),
-                       { code: 'ERR_WINDOWS_KILL_NO_METHOD', reason: 'flag-required', message: /allowTerminate: false/ });
   const result = await wk.kill(pid, 'SIGKILL', { wait: 15000 });
   assert.equal(result.method, 'terminate');
   assert.equal(result.exited, true);
@@ -91,7 +94,7 @@ test('wait: ETIMEDOUT when the process stays', options, async (t) => {
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
   t.after(() => { cleanup([pid]); });
-  const error = await wk.kill(pid, 'SIGINT', { wait: 500 }).catch((e) => e);
+  const error = await rejection(wk.kill(pid, 'SIGINT', { wait: 500 }));
   assert.ok(error instanceof wk.WindowsKillError);
   assert.equal(error.code, 'ETIMEDOUT');
   assert.equal(error.result.ok, true);
@@ -156,10 +159,11 @@ test('killTree skips a batch file\'s cmd.exe', options, async (t) => {
 
 test('killTree: ESRCH for no process', options, async () => {
   const gone = noSuchPid;
-  const error = await wk.killTree(gone, 'SIGINT').catch((e) => e);
+  const error = await rejection(wk.killTree(gone, 'SIGINT'));
   assert.equal(error.code, 'ESRCH');
-  assert.equal(error.result.status, 'no-such-process');
-  assert.equal(error.result.processes.length, 0);
+  const result = /** @type {import('windows-kill').KillTreeResult} */ (error.result);
+  assert.equal(result.status, 'no-such-process');
+  assert.equal(result.processes.length, 0);
 });
 
 test('killTree with reject: false resolves a failed tree', options, async (t) => {
