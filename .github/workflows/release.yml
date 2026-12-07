@@ -94,8 +94,9 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: ./scripts/package-release.ps1 -Build build-msvc -Out dist -Tag $env:TAG
-      # The npm package: the addon and helpers of each architecture, tested here on x64, packed into
-      # dist/ next to the zips and added to SHA256SUMS.txt.
+      # The npm package: the addon and helpers of each architecture (each checked to be there and built
+      # for its machine), tested here on x64, packed into dist/ next to the zips and added to
+      # SHA256SUMS.txt.
       - name: npm package
         working-directory: bindings/node
         shell: pwsh
@@ -105,7 +106,7 @@ jobs:
             New-Item -ItemType Directory -Force $to | Out-Null
             Copy-Item "../../build-msvc/$($pair[0])/node-prebuild/*" $to
           }
-          foreach ($script in 'version-check', 'build', 'test') {
+          foreach ($script in 'version-check', 'check-prebuilds', 'build', 'test') {
             npm run $script
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

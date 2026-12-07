@@ -46,7 +46,9 @@
     "build": "tsc -p tsconfig.json",
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "check": "publint --strict && attw --pack . --profile esm-only",
-    "version-check": "node scripts/check-version.mjs"
+    "version-check": "node scripts/check-version.mjs",
+    "check-prebuilds": "node scripts/check-prebuilds.mjs",
+    "prepublishOnly": "npm run version-check && npm run check-prebuilds"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",

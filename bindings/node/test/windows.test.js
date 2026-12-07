@@ -232,3 +232,18 @@ test('a Worker that alone loaded the addon ends while a call waits', options, as
   const { status, stderr } = spawnSync(process.execPath, ['-e', main], { encoding: 'utf8', timeout: 60000 });
   assert.equal(status, 0, `exit ${status} (0xC0000005 is 3221225477): ${stderr}`);
 });
+
+// OpenProcess ignores a PID's two low bits: 1233 would open 1232. Every path refuses such a PID, the
+// ones that open the process themselves (wait, killTree) too, and the process with the PID's low bits
+// cleared gets nothing.
+test('a PID with its low bits set is refused, with wait and in killTree', options, async (t) => {
+  const { pid, log } = await startChild(t);
+  for (const alias of [pid + 1, pid + 2, pid + 3]) {
+    await assert.rejects(wk.kill(alias, 'SIGINT'), { code: 'EINVAL' });
+    await assert.rejects(wk.kill(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
+    assert.throws(() => wk.killSync(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
+    await assert.rejects(wk.killTree(alias, 'SIGINT'), { code: 'EINVAL' });
+    assert.throws(() => wk.killTreeSync(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
+  }
+  assert.deepEqual(logged(log), []);
+});

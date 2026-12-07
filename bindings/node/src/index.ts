@@ -10,8 +10,18 @@ export { version } from './version.js';
 
 /** The signals windows-kill sends on Windows. */
 export type WindowsSignal = 'SIGINT' | 'SIGBREAK' | 'SIGTERM' | 'SIGKILL' | 'SIGCLOSE';
-/** A signal name or number. Off Windows, any signal process.kill() accepts. */
-export type Signal = WindowsSignal | NodeJS.Signals | number;
+/**
+ * A signal name or number. Off Windows, any signal process.kill() accepts. Spelled out here rather than
+ * taken from @types/node, so the types need nothing else installed.
+ */
+export type Signal =
+  | WindowsSignal
+  | 'SIGABRT' | 'SIGALRM' | 'SIGBUS' | 'SIGCHLD' | 'SIGCONT' | 'SIGFPE' | 'SIGHUP' | 'SIGILL' | 'SIGIO'
+  | 'SIGIOT' | 'SIGPIPE' | 'SIGPOLL' | 'SIGPROF' | 'SIGPWR' | 'SIGQUIT' | 'SIGSEGV' | 'SIGSTKFLT'
+  | 'SIGSTOP' | 'SIGSYS' | 'SIGTRAP' | 'SIGTSTP' | 'SIGTTIN' | 'SIGTTOU' | 'SIGUNUSED' | 'SIGURG'
+  | 'SIGUSR1' | 'SIGUSR2' | 'SIGVTALRM' | 'SIGWINCH' | 'SIGXCPU' | 'SIGXFSZ' | 'SIGLOST' | 'SIGINFO'
+  | (string & {})
+  | number;
 /** A delivery method on Windows. */
 export type Method = 'kernel32' | 'helper' | 'window' | 'terminate';
 /** A process ID, or anything with one (a ChildProcess). */
@@ -181,6 +191,19 @@ const reasonNames: readonly (Reason | null)[] = [
   null, 'not-supported', 'flag-required', 'helper-missing', 'shared-console', 'no-window', 'helper-mismatch',
   'others-on-console', 'routine-mismatch',
 ];
+
+/**
+ * A ChildProcess that has exited: Node has closed its handle, so Windows may already have given its PID
+ * to another process. Node's own child.kill() does nothing then; neither does this package. Until
+ * exitCode or signalCode is set, Node still holds the handle, so the PID is still the child's.
+ */
+function hasExited(target: Target): boolean {
+  if (typeof target !== 'object' || target === null) {
+    return false;
+  }
+  const t = target as { exitCode?: unknown; signalCode?: unknown };
+  return (t.exitCode ?? null) !== null || (t.signalCode ?? null) !== null;
+}
 
 function pidOf(target: Target): number {
   const pid = typeof target === 'object' && target !== null ? target.pid : target;
@@ -488,6 +511,9 @@ function notOnThisPlatform(what: string, pid: number): WindowsKillError {
 
 async function sendAsync(target: Target, signal: Signal, options: Options | undefined): Promise<Result> {
   const request = prepare(target, signal, options, false);
+  if (hasExited(target)) {
+    return posixResult(request, 'no-such-process');
+  }
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
   }
@@ -505,6 +531,9 @@ async function sendAsync(target: Target, signal: Signal, options: Options | unde
 
 function sendBlocking(target: Target, signal: Signal, options: Options | undefined): Result {
   const request = prepare(target, signal, options, false);
+  if (hasExited(target)) {
+    return posixResult(request, 'no-such-process');
+  }
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
   }
@@ -557,7 +586,11 @@ export function killSync(target: Target, signal: Signal = 'SIGTERM', options?: O
   return result;
 }
 
-function checkTree(request: Request): asserts request is Request & { wkSignal: number } {
+function checkTree(target: Target, request: Request): asserts request is Request & { wkSignal: number } {
+  if (hasExited(target)) {
+    // Its PID may be another process's now, and so would the tree found from it.
+    throw new WindowsKillError('ESRCH', `kill ESRCH: process ${request.pid} has exited`, request.pid);
+  }
   if (!isWindows) {
     throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
   }
@@ -585,7 +618,7 @@ function finishTree(request: Request, tree: NativeTree): TreeResult {
  */
 export async function killTree(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): Promise<TreeResult> {
   const request = prepare(target, signal, options, true);
-  checkTree(request);
+  checkTree(target, request);
   const tree = await loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
                                        request.includeRoot, request.waitMs, true);
   return finishTree(request, tree);
@@ -594,7 +627,7 @@ export async function killTree(target: Target, signal: Signal = 'SIGTERM', optio
 /** killTree(), blocking. */
 export function killTreeSync(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): TreeResult {
   const request = prepare(target, signal, options, true);
-  checkTree(request);
+  checkTree(target, request);
   return finishTree(request, loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
                                                request.includeRoot, request.waitMs, false));
 }

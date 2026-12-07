@@ -25,6 +25,11 @@ if (!result.ok) console.log(result.status, result.reason);
 
 `require('windows-kill')` works too, in CommonJS on Node.js 22.12+, where `require()` loads ES modules. The package is ESM only. Importing it changes nothing: `process.kill` stays Node's own.
 
+- **TypeScript compiling to CommonJS:** needs TypeScript 5.8 or newer with `"module": "nodenext"` (or `"node20"`); older settings report TS1479.
+- **Jest:** in its default CommonJS mode, Jest doesn't transform ES modules in `node_modules`. Run it in ESM mode, or add `windows-kill` to `transformIgnorePatterns`' exceptions.
+
+A `ChildProcess` that has exited is never signaled: Windows may already have given its PID to another process. `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then.
+
 ### Signals
 
 | Signal | On Windows |
@@ -43,7 +48,7 @@ A process started in a new process group ignores Ctrl+C unless it turns it back 
 
 | Option | |
 | --- | --- |
-| `wait` | Milliseconds to wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; `send` sets `result.exited`. |
+| `wait` | Milliseconds to wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; `send` sets `result.exited`. A wait can't be cancelled, and it keeps Node running until it ends, even when nothing awaits the Promise any more. |
 | `allowTerminate` | Allow `SIGKILL`. |
 | `allowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. |
 | `closeEndsProcess` | `SIGCLOSE` only: milliseconds (or `true` for 5000) to wait for the close handler before ending the process. |
@@ -76,6 +81,12 @@ The addon loads in Electron as it is. Its helper programs can't run from inside 
 
 ```json
 "asarUnpack": ["**/node_modules/windows-kill/prebuilds/**"]
+```
+
+With Electron Forge, `@electron-forge/plugin-auto-unpack-natives` unpacks only the `.node` file, not the helpers next to it. Unpack the whole folder instead:
+
+```js
+packagerConfig: { asar: { unpack: '**/node_modules/windows-kill/prebuilds/**' } }
 ```
 
 ## Bundlers

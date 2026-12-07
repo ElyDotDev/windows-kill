@@ -77,12 +77,23 @@ DWORD wait_ms_dword(int64_t ms) {
     return ms >= static_cast<int64_t>(INFINITE) ? INFINITE - 1 : static_cast<DWORD>(ms);
 }
 
+/*
+ * As in the library: OpenProcess ignores a PID's two low bits, so 1233 would open process 1232. The
+ * library refuses such a PID in wk_send and wk_open_descendants; this file opens processes by PID
+ * itself and hands the handles on, so it refuses them too.
+ */
+constexpr uint32_t kPidIgnoredBits = 3;
+
 SendOutcome run_send(const SendRequest& request) {
     SendOutcome out;
     out.pid = request.pid;
     out.result.struct_size = sizeof(wk_result);
     if (request.wait_ms < 0) {
         wk_send(request.pid, request.sig, &request.opts, &out.result);
+        return out;
+    }
+    if ((request.pid & kPidIgnoredBits) != 0) {
+        out.result.status = WK_ERR_INVALID_ARGUMENT;
         return out;
     }
     /*
@@ -145,6 +156,10 @@ bool is_cmd_with_children(void* process) {
  */
 TreeOutcome run_tree(const TreeRequest& request) {
     TreeOutcome out;
+    if ((request.pid & kPidIgnoredBits) != 0) {
+        out.status = WK_ERR_INVALID_ARGUMENT;
+        return out;
+    }
     HeldHandles held;
     const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, request.pid);
     if (target == nullptr) {
@@ -195,6 +210,9 @@ TreeOutcome run_tree(const TreeRequest& request) {
     }
 
     std::vector<std::size_t> waited; /* entries to wait for: signaled or skipped */
+    /* Every allocation before the first send: from there on nothing can throw, so a result never
+       loses the record of what was sent. */
+    waited.reserve(held.handles.size());
     out.entries.resize(held.handles.size());
     for (std::size_t i = 0; i < held.handles.size(); ++i) {
         SendOutcome& entry = out.entries[i];
@@ -448,7 +466,10 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
         napi_release_threadsafe_function(link->tsfn, napi_tsfn_release);
         return 0;
     };
-    const HANDLE thread = CreateThread(nullptr, 0, work, job.get(), 0, nullptr);
+    /* A 256 KB stack, reserved: plenty for this code and the library (their largest buffers are a few hundred bytes), and one call
+       per process in a large Promise.all doesn't use up a 32-bit address space. */
+    const HANDLE thread = CreateThread(nullptr, 256 * 1024, work, job.get(), STACK_SIZE_PARAM_IS_A_RESERVATION,
+                                       nullptr);
     if (thread == nullptr) {
         napi_remove_env_cleanup_hook(env, link_closing, job->hook_arg);
         delete job->hook_arg;
