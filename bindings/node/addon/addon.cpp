@@ -514,6 +514,17 @@ napi_value js_version(napi_env env, napi_callback_info) {
 } // namespace
 
 NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
+    /*
+     * A Worker unloads the addons it loaded when it ends (FreeLibrary), but a Promise form's thread can
+     * outlive it, still running code in this module. Keep the module loaded for the life of the process,
+     * as it is when the main thread loads it, which Node never unloads.
+     */
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            reinterpret_cast<LPCWSTR>(&js_send), &self)) {
+        napi_throw_error(env, nullptr, "windows-kill: could not keep the addon loaded");
+        return nullptr;
+    }
     const napi_property_descriptor properties[] = {
         {"send", nullptr, js_send, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"tree", nullptr, js_tree, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
