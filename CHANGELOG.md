@@ -10,6 +10,10 @@ Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0,
 - A prebuilt Node-API addon for x64, ia32 and ARM64 is in the package, with its helpers. It works on every Node.js 22.12+ and in Electron, with nothing compiled and no install script. CI tests it on Node.js 22, 24 and 26 (x64), 22 (ia32, the last Node.js with 32-bit Windows builds) and 24 on an ARM64 machine.
 - The release workflow packs it with build provenance next to the zips, and stages it on npmjs.com through trusted publishing; it goes public only when approved there with 2FA.
 
+### Documentation
+
+- The README has a code signing policy and a privacy statement, for signing through SignPath. The binaries are not signed yet.
+
 ### Command line
 
 - `windows-kill.exe` and the helpers (`wk-helper-*.exe`) have the app icon, as Explorer and Task Manager show them. It was in the repository but never built in.

@@ -190,7 +190,8 @@ function pidOf(target: Target): number {
                      ? 'The target has no pid (a ChildProcess that failed to start?)'
                      : 'The "pid" argument must be a number or an object with a pid');
   }
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff) {
+  // Windows PIDs are 32-bit unsigned; process.kill() elsewhere takes a 32-bit signed one.
+  if (!Number.isInteger(pid) || pid <= 0 || pid > (isWindows ? 0xffffffff : 0x7fffffff)) {
     throw argError('ERR_OUT_OF_RANGE', `The "pid" argument must be a positive integer. Received ${String(pid)}`);
   }
   return pid;
@@ -250,6 +251,8 @@ interface Request {
   /** -1: no wait. */
   waitMs: number;
   includeRoot: boolean;
+  /** Windows: a signal it doesn't send (SIGHUP, say); the result is 'invalid-argument'. */
+  unsupported: boolean;
 }
 
 function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boolean): Request {
@@ -260,6 +263,7 @@ function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boo
   const request: Request = {
     pid, signal: given, wkSignal: undefined, methods: methodDefault, flags: 0, closeEndMs: 0, waitMs: wait,
     includeRoot: options.includeRoot === undefined ? true : checkBool('includeRoot', options.includeRoot),
+    unsupported: false,
   };
   if (tree && options.allowConsoleWide !== undefined) {
     throw argError('ERR_INVALID_ARG_VALUE',
@@ -277,7 +281,7 @@ function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boo
     }
     request.methods = 0;
     for (const method of options.methods as unknown[]) {
-      const bit = typeof method === 'string' ? methodBits[method as Method] : undefined;
+      const bit = typeof method === 'string' && Object.hasOwn(methodBits, method) ? methodBits[method as Method] : undefined;
       if (bit === undefined) {
         throw argError('ERR_INVALID_ARG_VALUE',
                        `Unknown method ${String(method)}; the methods are ${Object.keys(methodBits).join(', ')}`);
@@ -308,9 +312,7 @@ function prepare(target: Target, signal: unknown, rawOptions: unknown, tree: boo
         throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
       }
     } else if (request.wkSignal === undefined) {
-      throw new WindowsKillError('EINVAL',
-                                 `kill EINVAL: signal ${String(given)} is not supported on Windows; ` +
-                                 'use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE', pid);
+      request.unsupported = true;
     }
   }
   return request;
@@ -386,7 +388,10 @@ function describe(result: Result): string {
   switch (result.status) {
     case 'no-such-process': return `no process ${result.pid}`;
     case 'permission': return `not allowed to signal process ${result.pid}`;
-    case 'invalid-argument': return `invalid argument (signal ${String(result.signal)}, pid ${result.pid})`;
+    case 'invalid-argument':
+      return isWindows && typeof result.signal === 'string' && !Object.hasOwn(signalNumbers, result.signal)
+        ? `signal ${result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE`
+        : `invalid argument (signal ${String(result.signal)}, pid ${result.pid})`;
     case 'not-attached': return `process ${result.pid} has no console this can reach`;
     case 'method-unavailable':
       if (result.reason === 'flag-required' && (result.signal === 'SIGKILL' || result.signal === 9)) {
@@ -483,6 +488,9 @@ function notOnThisPlatform(what: string, pid: number): WindowsKillError {
 
 async function sendAsync(target: Target, signal: Signal, options: Options | undefined): Promise<Result> {
   const request = prepare(target, signal, options, false);
+  if (request.unsupported) {
+    return posixResult(request, 'invalid-argument');
+  }
   if (request.wkSignal === undefined) {
     const result = viaProcessKill(request);
     if (result.ok && request.waitMs >= 0) {
@@ -497,6 +505,9 @@ async function sendAsync(target: Target, signal: Signal, options: Options | unde
 
 function sendBlocking(target: Target, signal: Signal, options: Options | undefined): Result {
   const request = prepare(target, signal, options, false);
+  if (request.unsupported) {
+    return posixResult(request, 'invalid-argument');
+  }
   if (request.wkSignal === undefined) {
     if (request.waitMs >= 0) {
       // A child of this process stays a zombie until Node's event loop reaps it, so a blocking wait
@@ -546,6 +557,16 @@ export function killSync(target: Target, signal: Signal = 'SIGTERM', options?: O
   return result;
 }
 
+function checkTree(request: Request): asserts request is Request & { wkSignal: number } {
+  if (!isWindows) {
+    throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
+  }
+  if (request.wkSignal === undefined) {
+    throw new WindowsKillError('EINVAL', `kill EINVAL: signal ${String(request.signal)} is not supported on Windows; ` +
+                               'use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE', request.pid);
+  }
+}
+
 function finishTree(request: Request, tree: NativeTree): TreeResult {
   const result = fromNativeTree(request, tree);
   const error = treeErrorFor(result, statusNames[tree.status] ?? 'system');
@@ -564,9 +585,7 @@ function finishTree(request: Request, tree: NativeTree): TreeResult {
  */
 export async function killTree(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): Promise<TreeResult> {
   const request = prepare(target, signal, options, true);
-  if (!isWindows || request.wkSignal === undefined) {
-    throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
-  }
+  checkTree(request);
   const tree = await loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
                                        request.includeRoot, request.waitMs, true);
   return finishTree(request, tree);
@@ -575,9 +594,7 @@ export async function killTree(target: Target, signal: Signal = 'SIGTERM', optio
 /** killTree(), blocking. */
 export function killTreeSync(target: Target, signal: Signal = 'SIGTERM', options?: TreeOptions): TreeResult {
   const request = prepare(target, signal, options, true);
-  if (!isWindows || request.wkSignal === undefined) {
-    throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
-  }
+  checkTree(request);
   return finishTree(request, loadNative().tree(request.pid, request.wkSignal, request.methods, request.flags,
                                                request.includeRoot, request.waitMs, false));
 }

@@ -432,9 +432,12 @@ if(WK_BUILD_NODE)
     target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp)
     target_link_options(wk-node PRIVATE /DELAYLOAD:node.exe)
     add_dependencies(wk-node wk-node-implib wk-helper)
+    # The addon exports its Node-API entry point, so the linker also writes an import library,
+    # windows_kill.lib: kept out of the output folder, where it would replace the DLL's own.
     set_target_properties(wk-node PROPERTIES
         PREFIX "" SUFFIX ".node" OUTPUT_NAME windows_kill
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/node-prebuild$<$<CONFIG:Debug>:-debug>")
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/node-prebuild$<$<CONFIG:Debug>:-debug>"
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/node-implib$<$<CONFIG:Debug>:-debug>")
     wk_add_version_resource(wk-node "windows-kill Node.js addon" "windows_kill.node" "VFT_DLL")
     # The library looks for its helpers next to the module it is in: this .node file.
     add_custom_command(TARGET wk-node POST_BUILD

@@ -293,18 +293,34 @@ bool get_bool(napi_env env, napi_value value, bool* out) {
 
 /* ---- Promise forms ------------------------------------------------------------------------- */
 
+/*
+ * Each Promise job runs on a thread of its own, not on libuv's thread pool: a send can take seconds and
+ * a wait as long as asked, and the pool's few threads also serve fs, dns and crypto, which would stall
+ * behind them. The result comes back to JavaScript through a threadsafe function, which also keeps the
+ * event loop alive until it has.
+ */
 template <typename Request, typename Outcome>
 struct Job {
     Request request;
     Outcome outcome;
     napi_deferred deferred = nullptr;
-    napi_async_work work = nullptr;
+    napi_threadsafe_function tsfn = nullptr;
 };
+
+void reject_with(napi_env env, napi_deferred deferred, const char* text) {
+    napi_value message;
+    napi_value error = nullptr;
+    if (napi_create_string_utf8(env, text, NAPI_AUTO_LENGTH, &message) == napi_ok) {
+        napi_create_error(env, nullptr, message, &error);
+    }
+    napi_reject_deferred(env, deferred, error);
+}
 
 template <typename Request, typename Outcome, Outcome (*Run)(const Request&),
           napi_value (*ToJs)(napi_env, const Outcome&)>
 napi_value start_job(napi_env env, const Request& request, const char* name) {
-    auto job = std::unique_ptr<Job<Request, Outcome>>(new (std::nothrow) Job<Request, Outcome>());
+    using JobT = Job<Request, Outcome>;
+    auto job = std::unique_ptr<JobT>(new (std::nothrow) JobT());
     if (!job) {
         napi_throw_error(env, nullptr, "out of memory");
         return nullptr;
@@ -314,38 +330,50 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
     napi_value resource_name;
     WK_NAPI(napi_create_promise(env, &job->deferred, &promise));
     WK_NAPI(napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &resource_name));
-    const auto execute = [](napi_env, void* data) {
-        auto* j = static_cast<Job<Request, Outcome>*>(data);
-        j->outcome = Run(j->request);
-    };
-    const auto complete = [](napi_env env, napi_status status, void* data) {
-        std::unique_ptr<Job<Request, Outcome>> j(static_cast<Job<Request, Outcome>*>(data));
-        napi_delete_async_work(env, j->work);
-        napi_value value = status == napi_ok ? ToJs(env, j->outcome) : nullptr;
+
+    /* On the JavaScript thread, with the job the worker thread finished. env is null when the
+       environment is going away (a Worker ending): then only the job is freed. */
+    const auto call_js = [](napi_env env, napi_value, void*, void* data) {
+        std::unique_ptr<JobT> j(static_cast<JobT*>(data));
+        if (env == nullptr) {
+            return;
+        }
+        napi_value value = ToJs(env, j->outcome);
         if (value != nullptr) {
             napi_resolve_deferred(env, j->deferred, value);
             return;
         }
-        /* A conversion failed (and left an exception), or the work was cancelled. */
         napi_value error = nullptr;
         bool pending = false;
         if (napi_is_exception_pending(env, &pending) == napi_ok && pending) {
             napi_get_and_clear_last_exception(env, &error);
+            napi_reject_deferred(env, j->deferred, error);
+            return;
         }
-        if (error == nullptr) {
-            napi_value message;
-            napi_create_string_utf8(env, "windows-kill: the operation could not complete", NAPI_AUTO_LENGTH,
-                                    &message);
-            napi_create_error(env, nullptr, message, &error);
-        }
-        napi_reject_deferred(env, j->deferred, error);
+        reject_with(env, j->deferred, "windows-kill: the operation could not complete");
     };
-    WK_NAPI(napi_create_async_work(env, nullptr, resource_name, execute, complete, job.get(), &job->work));
-    if (napi_queue_async_work(env, job->work) != napi_ok) {
-        napi_delete_async_work(env, job->work);
-        return nullptr;
+    WK_NAPI(napi_create_threadsafe_function(env, nullptr, nullptr, resource_name, 0, 1, nullptr, nullptr, nullptr,
+                                            call_js, &job->tsfn));
+
+    /* A plain Win32 thread: nothing to catch if it can't start. */
+    const auto work = [](void* data) -> DWORD {
+        auto* j = static_cast<JobT*>(data);
+        j->outcome = Run(j->request);
+        const napi_threadsafe_function tsfn = j->tsfn;
+        if (napi_call_threadsafe_function(tsfn, j, napi_tsfn_blocking) != napi_ok) {
+            delete j; /* the environment is closing: call_js won't run with it */
+        }
+        napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+        return 0;
+    };
+    const HANDLE thread = CreateThread(nullptr, 0, work, job.get(), 0, nullptr);
+    if (thread == nullptr) {
+        napi_release_threadsafe_function(job->tsfn, napi_tsfn_abort);
+        reject_with(env, job->deferred, "windows-kill: could not start a thread");
+        return promise;
     }
-    job.release(); /* complete() owns it now */
+    CloseHandle(thread);
+    job.release(); /* the thread and then call_js own it now */
     return promise;
 }
 
