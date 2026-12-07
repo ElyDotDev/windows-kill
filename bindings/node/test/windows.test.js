@@ -73,13 +73,17 @@ test('the helper method refuses a process on this console', options, async (t) =
   assert.deepEqual(logged(log), []);
 });
 
-test('SIGKILL needs allowTerminate', options, async (t) => {
+test('SIGKILL terminates, unless allowTerminate is false', options, async (t) => {
   const { child, pid } = await startChild(t);
-  await assert.rejects(wk.kill(pid, 'SIGKILL'), { code: 'EMETHODUNAVAILABLE', message: /allowTerminate/ });
-  const result = await wk.kill(pid, 'SIGKILL', { allowTerminate: true, wait: 15000 });
+  await assert.rejects(wk.kill(pid, 'SIGKILL', { allowTerminate: false }),
+                       { code: 'EMETHODUNAVAILABLE', reason: 'flag-required', message: /allowTerminate: false/ });
+  const result = await wk.kill(pid, 'SIGKILL', { wait: 15000 });
   assert.equal(result.method, 'terminate');
   assert.equal(result.exited, true);
   await exited(child);
+  const { child: second, pid: secondPid } = await startChild(t);
+  assert.equal(wk.killSync(secondPid, 9, { wait: 15000 }).exited, true, 'Node\'s number for SIGKILL');
+  await exited(second);
 });
 
 test('wait: ETIMEDOUT when the process stays', options, async (t) => {
@@ -240,6 +244,7 @@ test('a PID with its low bits set is refused, with wait and in killTree', option
   const { pid, log } = await startChild(t);
   for (const alias of [pid + 1, pid + 2, pid + 3]) {
     await assert.rejects(wk.kill(alias, 'SIGINT'), { code: 'EINVAL' });
+    await assert.rejects(wk.kill(alias, 0), { code: 'EINVAL', message: /not a PID Windows gives out/ });
     await assert.rejects(wk.kill(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
     assert.throws(() => wk.killSync(alias, 'SIGINT', { wait: 1000 }), { code: 'EINVAL' });
     await assert.rejects(wk.killTree(alias, 'SIGINT'), { code: 'EINVAL', message: /not a PID Windows gives out/ });

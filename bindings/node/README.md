@@ -38,7 +38,7 @@ A `ChildProcess` that has exited is never signaled: Windows may already have giv
 | `'SIGBREAK'` | Ctrl+Break. |
 | `'SIGTERM'` (default) | Asks the program to close: `WM_CLOSE` to its windows, or the console close event for a console program without one. It may refuse: `result.requested` is true, and `wait` tells you whether it exited. |
 | `'SIGCLOSE'` | The console close event, as when its console window is closed. With `closeEndsProcess`, the program is ended if it is still running after its handler, as Windows does. |
-| `'SIGKILL'` | Ends the process at once (TerminateProcess), with no cleanup. Needs `allowTerminate: true`. |
+| `'SIGKILL'` | Ends the process at once (TerminateProcess), with no cleanup; its children keep running. `allowTerminate: false` refuses it. |
 
 Node's signal numbers work too (`2`, `21`, `15`, `9`), and `0` checks that the process exists. Off Windows, any signal `process.kill` accepts.
 
@@ -49,7 +49,7 @@ A process started in a new process group ignores Ctrl+C unless it turns it back 
 | Option | |
 | --- | --- |
 | `wait` | Milliseconds to wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; `send` sets `result.exited`. A wait can't be cancelled, and it keeps Node running until it ends, even when nothing awaits the Promise any more. |
-| `allowTerminate` | Allow `SIGKILL`. |
+| `allowTerminate` | Whether `SIGKILL` may terminate the process. Default `true` for `SIGKILL`; `false` refuses it, for code that passes signals it didn't choose. |
 | `allowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. |
 | `closeEndsProcess` | `SIGCLOSE` only: milliseconds (or `true` for 5000) to wait for the close handler before ending the process. |
 | `methods` | Delivery methods to allow, from `'kernel32'`, `'helper'`, `'window'`, `'terminate'`. The default set is right for nearly everyone. |
@@ -101,7 +101,7 @@ The package carries the [windows-kill](https://github.com/ElyDotDev/windows-kill
 
 0.3 replaced `process.kill` when it was loaded (`require('windows-kill')()`); 4.x changes nothing on import. Call `kill` from the package where you called `process.kill`.
 
-One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL', { allowTerminate: true })`. A compatibility layer for the 0.3 interface, with deprecation warnings, is planned for a later beta.
+One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`. A compatibility layer for the 0.3 interface, with deprecation warnings, is planned for a later beta.
 
 ## License
 
