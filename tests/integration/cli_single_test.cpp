@@ -5,6 +5,7 @@
  * checks that it runs there and is its own native helper:
  *
  *   - --version runs: the library is built in.
+ *   - It carries the app icon (icon group 1), as Explorer shows it.
  *   - The helper mode refuses a missing or wrong protocol version (kHelperProtocolMismatch).
  *   - -SIGINT --method=helper reaches a child alone on its console: only the helper mode can do that.
  *   - In a 64-bit x64 build, a 32-bit target: --method=kernel32 needs wk-helper-x86.exe, which isn't
@@ -84,6 +85,15 @@ int wmain(int argc, wchar_t* argv[]) {
     const long version_exit = run_cli(cli, L"--version");
     std::printf("--version exit=%ld\n", version_exit);
     CHECK(version_exit == 0);
+
+    /* The app icon is built in: icon group 1, the one Explorer shows. Read as data, so any bitness loads. */
+    bool has_icon = false;
+    if (HMODULE image = LoadLibraryExW(cli.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) {
+        has_icon = FindResourceW(image, MAKEINTRESOURCEW(1), RT_GROUP_ICON) != nullptr;
+        FreeLibrary(image);
+    }
+    std::printf("icon=%s\n", has_icon ? "yes" : "no");
+    CHECK(has_icon);
 
     /* The helper mode checks the protocol version first, as wk-helper-*.exe does. */
     const long expected_mismatch = static_cast<long>(wk::common::kHelperProtocolMismatch);
