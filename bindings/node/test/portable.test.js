@@ -102,6 +102,6 @@ test('an exited ChildProcess is not signaled', async () => {
   assert.equal(result.ok, false);
   assert.equal(result.status, 'no-such-process');
   await assert.rejects(wk.killTree(child, 'SIGINT'), { code: 'ESRCH' });
-  assert.equal((await wk.killTree(child, 'SIGINT', { reject: false })).status, 'no-such-process');
+  assert.equal((await wk.killTree(child, 'SIGINT', { reject: false })).listStatus, 'no-such-process');
   assert.throws(() => wk.killTreeSync(child, 'SIGINT'), { code: 'ESRCH' });
 });
