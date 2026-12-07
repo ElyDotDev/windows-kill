@@ -1,5 +1,6 @@
 // Windows: real signals to real processes, through the prebuilt addon for this Node's architecture.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -207,4 +208,27 @@ test('a Worker ending while a call waits', options, async (t) => {
   const after = await wk.send(pid, 'SIGINT', { wait: 100 });
   assert.equal(after.ok, true);
   assert.equal(after.exited, false);
+});
+
+// The same, in a process where only the Worker loads the package: when the Worker ends, Node unloads
+// the addons it loaded, while the call's thread is still waiting in the addon's code. The addon keeps
+// itself loaded, so the thread returns into code that is still there (0xC0000005 otherwise).
+test('a Worker that alone loaded the addon ends while a call waits', options, async (t) => {
+  const { pids: [pid] } = await startReady(process.execPath,
+    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
+  t.after(() => cleanup([pid]));
+  const url = new URL('../dist/index.js', import.meta.url).href;
+  const workerCode = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.url).then((wk) => {
+      wk.send(workerData.pid, 'SIGINT', { wait: 1500 }).catch(() => {});
+      parentPort.postMessage('waiting');
+    });`;
+  const main = `
+    const { Worker } = require('node:worker_threads');
+    const worker = new Worker(${JSON.stringify(workerCode)},
+                              { eval: true, workerData: { url: ${JSON.stringify(url)}, pid: ${pid} } });
+    worker.once('message', () => worker.terminate().then(() => setTimeout(() => {}, 2500)));`;
+  const { status, stderr } = spawnSync(process.execPath, ['-e', main], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(status, 0, `exit ${status} (0xC0000005 is 3221225477): ${stderr}`);
 });
