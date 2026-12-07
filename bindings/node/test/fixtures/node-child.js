@@ -14,7 +14,7 @@ for (const signal of signals.split(',')) {
     process.exit(0);
   });
 }
-setInterval(() => {}, 1000);
+setInterval(() => { /* keeps the process running until it is signaled */ }, 1000);
 
 if (depth > 0) {
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), signals, String(depth - 1), log],

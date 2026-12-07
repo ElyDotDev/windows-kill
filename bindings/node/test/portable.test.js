@@ -66,7 +66,7 @@ test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   const dir = scratch();
   const log = join(dir, 'log.txt');
   const pids = [];
-  t.after(() => cleanup(pids));
+  t.after(() => { cleanup(pids); });
 
   const { child, pids: [pid] } = await startReady(process.execPath, [childScript, 'SIGINT', '0', log], 1);
   pids.push(pid);

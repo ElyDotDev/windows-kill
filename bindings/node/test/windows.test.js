@@ -15,7 +15,7 @@ const options = { skip, timeout: 120000 };
 async function startChild(t, signals = 'SIGINT') {
   const log = join(scratch(), 'log.txt');
   const { child, pids } = await startReady(process.execPath, [childScript, signals, '0', log], 1);
-  t.after(() => cleanup(pids));
+  t.after(() => { cleanup(pids); });
   return { child, pid: pids[0], log };
 }
 
@@ -53,7 +53,7 @@ test('SIGBREAK, by Node\'s signal number, blocking', options, async (t) => {
 test('the helper method, on a process with its own console', options, async (t) => {
   const log = join(scratch(), 'log.txt');
   const pid = await startInOwnConsole('SIGBREAK', log);
-  t.after(() => cleanup([pid]));
+  t.after(() => { cleanup([pid]); });
   const result = await wk.kill(pid, 'SIGBREAK', { methods: ['helper'], wait: 15000 });
   assert.equal(result.method, 'helper');
   assert.equal(result.exited, true);
@@ -90,7 +90,7 @@ test('wait: ETIMEDOUT when the process stays', options, async (t) => {
   // A process that handles Ctrl+C by doing nothing.
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
-  t.after(() => cleanup([pid]));
+  t.after(() => { cleanup([pid]); });
   const error = await wk.kill(pid, 'SIGINT', { wait: 500 }).catch((e) => e);
   assert.ok(error instanceof wk.WindowsKillError);
   assert.equal(error.code, 'ETIMEDOUT');
@@ -116,7 +116,7 @@ test('ESRCH and signal 0', options, async () => {
 test('killTree: deepest first, each process once', options, async (t) => {
   const log = join(scratch(), 'log.txt');
   const { child, pids } = await startReady(process.execPath, [childScript, 'SIGINT', '2', log], 3);
-  t.after(() => cleanup(pids));
+  t.after(() => { cleanup(pids); });
   const result = await wk.killTree(child, 'SIGINT', { wait: 15000 });
   assert.equal(result.ok, true);
   assert.equal(result.unopened, 0);
@@ -129,7 +129,7 @@ test('killTree: deepest first, each process once', options, async (t) => {
 test('killTree with includeRoot: false, blocking', options, async (t) => {
   const log = join(scratch(), 'log.txt');
   const { pids } = await startReady(process.execPath, [childScript, 'SIGINT', '1', log], 2);
-  t.after(() => cleanup(pids));
+  t.after(() => { cleanup(pids); });
   const result = wk.killTreeSync(pids[1], 'SIGINT', { includeRoot: false, wait: 15000 });
   assert.deepEqual(result.processes.map((p) => p.pid), [pids[0]]);
   assert.deepEqual(logged(log), [`${pids[0]} SIGINT`]);
@@ -142,7 +142,7 @@ test('killTree skips a batch file\'s cmd.exe', options, async (t) => {
   const batch = join(dir, 'run.cmd');
   writeFileSync(batch, `@"${process.execPath}" "${childScript}" SIGINT 0 "${log}"\r\n@echo after\r\n`);
   const { child, pids } = await startReady('cmd.exe', ['/d', '/c', batch], 1);
-  t.after(() => cleanup([...pids, child.pid]));
+  t.after(() => { cleanup([...pids, child.pid]); });
   const result = await wk.killTree(child, 'SIGINT', { wait: 15000 });
   assert.equal(result.ok, true);
   const [node, cmd] = result.processes;
@@ -172,7 +172,7 @@ test('killTree with reject: false resolves a failed tree', options, async (t) =>
   // A tree that is signaled but still running after the wait: ok false, every process listed.
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
-  t.after(() => cleanup([pid]));
+  t.after(() => { cleanup([pid]); });
   const stays = await wk.killTree(pid, 'SIGINT', { wait: 200, reject: false });
   assert.equal(stays.ok, false);
   assert.equal(stays.status, 'ok');
@@ -186,7 +186,7 @@ test('x64: a 32-bit target', { ...options, skip: skip || process.arch !== 'x64' 
      async (t) => {
   const log = join(scratch(), 'log.txt');
   const { child, pids } = await startReady(process.env.WK_TEST_NODE_X86, [childScript, 'SIGINT', '0', log], 1);
-  t.after(() => cleanup(pids));
+  t.after(() => { cleanup(pids); });
   const result = await wk.kill(child, 'SIGINT', { wait: 15000 });
   assert.equal(result.method, 'kernel32');
   assert.equal(result.exited, true);
@@ -198,7 +198,7 @@ test('long waits leave the thread pool free', options, async (t) => {
   const { readFile } = await import('node:fs/promises');
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
-  t.after(() => cleanup([pid]));
+  t.after(() => { cleanup([pid]); });
   const waits = Array.from({ length: 8 }, () => wk.kill(pid, 'SIGINT', { wait: 3000, reject: false }));
   const started = Date.now();
   await readFile(childScript);
@@ -213,7 +213,7 @@ test('a Worker ending while a call waits', options, async (t) => {
   const { Worker } = await import('node:worker_threads');
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
-  t.after(() => cleanup([pid]));
+  t.after(() => { cleanup([pid]); });
   const url = new URL('../dist/index.js', import.meta.url).href;
   for (let i = 0; i < 3; i++) {
     const worker = new Worker(`
@@ -239,7 +239,7 @@ test('a Worker ending while a call waits', options, async (t) => {
 test('a Worker that alone loaded the addon ends while a call waits', options, async (t) => {
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
-  t.after(() => cleanup([pid]));
+  t.after(() => { cleanup([pid]); });
   const url = new URL('../dist/index.js', import.meta.url).href;
   const workerCode = `
     const { parentPort, workerData } = require('node:worker_threads');
