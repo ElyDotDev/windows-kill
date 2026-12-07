@@ -91,7 +91,7 @@ Off Windows, every signal `process.kill` accepts.
 | `wait` | `number` (ms) | Wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; with `reject: false`, check `result.exited`. A wait can't be cancelled, and it keeps Node running until it ends. |
 | `reject` | `boolean` | `false`: resolve (or return) the result even when the signal wasn't sent, instead of rejecting (throwing); check `result.ok`. Invalid arguments still reject (throw). Default `true`. |
 | `allowConsoleWide` | `boolean` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
-| `closeEndsProcess` | `number \| true` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process. Not for trees. |
+| `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees. |
 | `methods` | `KillMethod[]` | Delivery methods to allow: `'kernel32'`, `'helper'`, `'window'`, `'terminate'`. The default is right for nearly everyone. |
 | `trace` | `boolean` | Write each delivery attempt to stderr. |
 | `includeRoot` | `boolean` | Trees only: `false` signals the descendants alone. Default `true`. |
@@ -117,7 +117,7 @@ Off Windows, only `wait` and `reject` apply. There the blocking functions don't 
 
 ### Errors
 
-When it wasn't, `kill` rejects with a `WindowsKillError` (`killSync` throws one). It has `code`, `pid`, `reason`, `win32Error` and the failed `result`:
+A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`killSync` throws one). It has `code`, `pid`, `reason`, `win32Error` and the failed `result`:
 
 | `code` | |
 | --- | --- |
@@ -177,7 +177,7 @@ The package carries the [windows-kill](https://github.com/ElyDotDev/windows-kill
 
 - **Ctrl+C, Ctrl+Break and the close event** start a thread in the target at Windows' own Ctrl handler routine, so they reach that process alone. A small helper process does that for a 32-bit target of a 64-bit Node.
 - **Where that can't work,** a helper attaches to the target's console instead. It does that only when the target is alone on that console, or with `allowConsoleWide`.
-- **SIGTERM** posts `WM_CLOSE`; **SIGKILL** calls TerminateProcess.
+- **SIGTERM** posts `WM_CLOSE` to the program's windows, or sends the console close event to a console program without one. **SIGKILL** calls TerminateProcess.
 
 The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/develop/include/windows_kill.h) describe the methods and their limits.
 
