@@ -1,0 +1,86 @@
+// Runs on every platform: the package's shape, argument checks, and off Windows the process.kill path.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import * as wk from 'windows-kill';
+import { childScript, cleanup, noSuchPid, logged, scratch, startReady } from './helpers.js';
+
+const isWindows = process.platform === 'win32';
+const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+test('exports', () => {
+  for (const name of ['kill', 'killSync', 'send', 'sendSync', 'killTree', 'killTreeSync']) {
+    assert.equal(typeof wk[name], 'function', name);
+  }
+  assert.equal(typeof wk.WindowsKillError, 'function');
+  assert.equal(wk.version, pkg.version);
+});
+
+test('require() loads the same module', () => {
+  const required = createRequire(import.meta.url)('windows-kill');
+  assert.equal(required.kill, wk.kill);
+  assert.equal(required.version, pkg.version);
+});
+
+test('importing has no side effects', () => {
+  assert.equal(process.kill.name, 'kill');
+  assert.ok(!Object.keys(wk).includes('default'));
+});
+
+test('argument checks', async () => {
+  await assert.rejects(wk.kill('123', 'SIGINT'), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' });
+  await assert.rejects(wk.kill({}, 'SIGINT'), { name: 'TypeError', code: 'ERR_INVALID_ARG_TYPE' });
+  await assert.rejects(wk.kill(0, 'SIGINT'), { name: 'RangeError', code: 'ERR_OUT_OF_RANGE' });
+  await assert.rejects(wk.kill(-4, 'SIGINT'), { code: 'ERR_OUT_OF_RANGE' });
+  await assert.rejects(wk.kill(1.5, 'SIGINT'), { code: 'ERR_OUT_OF_RANGE' });
+  await assert.rejects(wk.kill(4, {}), { code: 'ERR_INVALID_ARG_TYPE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', null), { code: 'ERR_INVALID_ARG_TYPE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { methods: [] }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { methods: ['bogus'] }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { trace: 1 }), { code: 'ERR_INVALID_ARG_TYPE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { closeEndsProcess: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGCLOSE', { closeEndsProcess: 0 }), { code: 'ERR_OUT_OF_RANGE' });
+  await assert.rejects(wk.killTree(4, 'SIGINT', { allowConsoleWide: true }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.killTree(4, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
+  assert.throws(() => wk.killSync('4'), { code: 'ERR_INVALID_ARG_TYPE' });
+  assert.throws(() => wk.sendSync(4, 'SIGINT', { methods: 'helper' }), { code: 'ERR_INVALID_ARG_VALUE' });
+});
+
+test('WindowsKillError', () => {
+  const error = new wk.WindowsKillError('ESRCH', 'kill ESRCH: no process 4', 4);
+  assert.ok(error instanceof Error);
+  assert.equal(error.name, 'WindowsKillError');
+  assert.equal(error.code, 'ESRCH');
+  assert.equal(error.syscall, 'kill');
+  assert.equal(error.pid, 4);
+});
+
+test('off Windows: process.kill', { skip: isWindows }, async (t) => {
+  const dir = scratch();
+  const log = join(dir, 'log.txt');
+  const pids = [];
+  t.after(() => cleanup(pids));
+
+  const { child, pids: [pid] } = await startReady(process.execPath, [childScript, 'SIGINT', '0', log], 1);
+  pids.push(pid);
+  const result = await wk.kill(child, 'SIGINT', { wait: 10000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.method, 'process.kill');
+  assert.equal(result.exited, true);
+  assert.deepEqual(logged(log), [`${pid} SIGINT`]);
+
+  const gone = noSuchPid;
+  await assert.rejects(wk.kill(gone, 'SIGINT'), { name: 'WindowsKillError', code: 'ESRCH' });
+  const sent = await wk.send(gone, 'SIGINT');
+  assert.equal(sent.ok, false);
+  assert.equal(sent.status, 'no-such-process');
+  await assert.rejects(wk.kill(gone, 'SIGBREAK'), { code: 'EINVAL' });
+  await assert.rejects(wk.kill(gone, 'SIGCLOSE'), { code: 'EINVAL' });
+  await assert.rejects(wk.killTree(gone, 'SIGINT'), { code: 'ENOTSUP' });
+  assert.throws(() => wk.killTreeSync(gone, 'SIGINT'), { code: 'ENOTSUP' });
+  assert.throws(() => wk.killSync(gone, 'SIGINT', { wait: 100 }), { code: 'ENOTSUP' });
+  assert.throws(() => wk.killSync(gone, 'SIGINT'), { code: 'ESRCH' });
+});

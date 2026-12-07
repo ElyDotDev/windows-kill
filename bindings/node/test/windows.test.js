@@ -1,0 +1,168 @@
+// Windows: real signals to real processes, through the prebuilt addon for this Node's architecture.
+import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import * as wk from 'windows-kill';
+import { childScript, cleanup, noSuchPid, exited, logged, scratch, startInOwnConsole, startReady } from './helpers.js';
+
+const skip = process.platform !== 'win32';
+const options = { skip, timeout: 120000 };
+
+/** One node-child.js with handlers for `signals`. */
+async function startChild(t, signals = 'SIGINT') {
+  const log = join(scratch(), 'log.txt');
+  const { child, pids } = await startReady(process.execPath, [childScript, signals, '0', log], 1);
+  t.after(() => cleanup(pids));
+  return { child, pid: pids[0], log };
+}
+
+test('the addon and its helpers are in place', { skip }, () => {
+  const dir = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/`, import.meta.url));
+  const helpers = { x64: ['wk-helper-x64.exe', 'wk-helper-x86.exe'], ia32: ['wk-helper-x86.exe'],
+                    arm64: ['wk-helper-arm64.exe'] }[process.arch];
+  for (const file of ['windows_kill.node', ...helpers]) {
+    assert.ok(existsSync(join(dir, file)), `${file} in ${dir}`);
+  }
+});
+
+test('SIGINT reaches the target once', options, async (t) => {
+  const { child, pid, log } = await startChild(t);
+  const result = await wk.kill(child, 'SIGINT', { wait: 15000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'ok');
+  assert.equal(result.pid, pid);
+  assert.equal(result.signal, 'SIGINT');
+  assert.equal(result.method, 'kernel32');
+  assert.equal(result.exited, true);
+  await exited(child);
+  assert.deepEqual(logged(log), [`${pid} SIGINT`]);
+});
+
+test('SIGBREAK, by Node\'s signal number, blocking', options, async (t) => {
+  const { child, pid, log } = await startChild(t, 'SIGBREAK');
+  const result = wk.killSync(pid, 21, { wait: 15000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.exited, true);
+  await exited(child);
+  assert.deepEqual(logged(log), [`${pid} SIGBREAK`]);
+});
+
+test('the helper method, on a process with its own console', options, async (t) => {
+  const log = join(scratch(), 'log.txt');
+  const pid = await startInOwnConsole('SIGBREAK', log);
+  t.after(() => cleanup([pid]));
+  const result = await wk.kill(pid, 'SIGBREAK', { methods: ['helper'], wait: 15000 });
+  assert.equal(result.method, 'helper');
+  assert.equal(result.exited, true);
+  assert.deepEqual(logged(log), [`${pid} SIGBREAK`]);
+});
+
+test('the helper method refuses a process on this console', options, async (t) => {
+  const { pid, log } = await startChild(t);
+  const result = await wk.send(pid, 'SIGINT', { methods: ['helper'] });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 'method-unavailable');
+  assert.equal(result.reason, 'shared-console');
+  const error = await wk.kill(pid, 'SIGINT', { methods: ['helper'] }).catch((e) => e);
+  assert.ok(error instanceof wk.WindowsKillError);
+  assert.equal(error.code, 'EMETHODUNAVAILABLE');
+  assert.equal(error.reason, 'shared-console');
+  assert.deepEqual(logged(log), []);
+});
+
+test('SIGKILL needs allowTerminate', options, async (t) => {
+  const { child, pid } = await startChild(t);
+  await assert.rejects(wk.kill(pid, 'SIGKILL'), { code: 'EMETHODUNAVAILABLE', message: /allowTerminate/ });
+  const result = await wk.kill(pid, 'SIGKILL', { allowTerminate: true, wait: 15000 });
+  assert.equal(result.method, 'terminate');
+  assert.equal(result.exited, true);
+  await exited(child);
+});
+
+test('wait: ETIMEDOUT when the process stays', options, async (t) => {
+  // A process that handles Ctrl+C by doing nothing.
+  const { pids: [pid] } = await startReady(process.execPath,
+    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
+  t.after(() => cleanup([pid]));
+  const error = await wk.kill(pid, 'SIGINT', { wait: 500 }).catch((e) => e);
+  assert.ok(error instanceof wk.WindowsKillError);
+  assert.equal(error.code, 'ETIMEDOUT');
+  assert.equal(error.result.ok, true);
+  assert.equal(error.result.exited, false);
+  const sent = await wk.send(pid, 'SIGINT', { wait: 200 });
+  assert.equal(sent.ok, true);
+  assert.equal(sent.exited, false);
+});
+
+test('ESRCH and signal 0', options, async () => {
+  const gone = noSuchPid;
+  await assert.rejects(wk.kill(gone, 'SIGINT'), { name: 'WindowsKillError', code: 'ESRCH' });
+  assert.throws(() => wk.killSync(gone, 'SIGINT', { wait: 100 }), { code: 'ESRCH' });
+  assert.equal((await wk.send(gone, 'SIGBREAK')).status, 'no-such-process');
+  await assert.rejects(wk.kill(gone, 0), { code: 'ESRCH' });
+  assert.equal((await wk.kill(process.pid, 0)).ok, true);
+  await assert.rejects(wk.kill(gone, 'SIGHUP'), { code: 'EINVAL' });
+});
+
+test('killTree: deepest first, each process once', options, async (t) => {
+  const log = join(scratch(), 'log.txt');
+  const { child, pids } = await startReady(process.execPath, [childScript, 'SIGINT', '2', log], 3);
+  t.after(() => cleanup(pids));
+  const result = await wk.killTree(child, 'SIGINT', { wait: 15000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.unopened, 0);
+  assert.deepEqual(result.processes.map((p) => p.pid), pids);
+  assert.ok(result.processes.every((p) => p.ok && !p.skipped && p.exited === true));
+  // Sent deepest first, but each process runs its handler in its own time: compare as a set.
+  assert.deepEqual(logged(log).sort(), pids.map((pid) => `${pid} SIGINT`).sort());
+});
+
+test('killTree with includeRoot: false, blocking', options, async (t) => {
+  const log = join(scratch(), 'log.txt');
+  const { pids } = await startReady(process.execPath, [childScript, 'SIGINT', '1', log], 2);
+  t.after(() => cleanup(pids));
+  const result = wk.killTreeSync(pids[1], 'SIGINT', { includeRoot: false, wait: 15000 });
+  assert.deepEqual(result.processes.map((p) => p.pid), [pids[0]]);
+  assert.deepEqual(logged(log), [`${pids[0]} SIGINT`]);
+  assert.doesNotThrow(() => process.kill(pids[1], 0), 'the root still runs');
+});
+
+test('killTree skips a batch file\'s cmd.exe', options, async (t) => {
+  const dir = scratch();
+  const log = join(dir, 'log.txt');
+  const batch = join(dir, 'run.cmd');
+  writeFileSync(batch, `@"${process.execPath}" "${childScript}" SIGINT 0 "${log}"\r\n@echo after\r\n`);
+  const { child, pids } = await startReady('cmd.exe', ['/d', '/c', batch], 1);
+  t.after(() => cleanup([...pids, child.pid]));
+  const result = await wk.killTree(child, 'SIGINT', { wait: 15000 });
+  assert.equal(result.ok, true);
+  const [node, cmd] = result.processes;
+  assert.equal(node.pid, pids[0]);
+  assert.equal(node.skipped, false);
+  assert.equal(cmd.pid, child.pid);
+  assert.equal(cmd.skipped, true);
+  assert.equal(cmd.exited, true, 'cmd.exe went on and ended, with no "Terminate batch job" question');
+  assert.deepEqual(logged(log), [`${pids[0]} SIGINT`]);
+});
+
+test('killTree: ESRCH for no process', options, async () => {
+  const gone = noSuchPid;
+  const error = await wk.killTree(gone, 'SIGINT').catch((e) => e);
+  assert.equal(error.code, 'ESRCH');
+  assert.equal(error.result.processes.length, 0);
+});
+
+// A 64-bit caller reaches a 32-bit target through wk-helper-x86.exe. Needs a 32-bit node.exe, named by
+// WK_TEST_NODE_X86.
+test('x64: a 32-bit target', { ...options, skip: skip || process.arch !== 'x64' || !process.env.WK_TEST_NODE_X86 },
+     async (t) => {
+  const log = join(scratch(), 'log.txt');
+  const { child, pids } = await startReady(process.env.WK_TEST_NODE_X86, [childScript, 'SIGINT', '0', log], 1);
+  t.after(() => cleanup(pids));
+  const result = await wk.kill(child, 'SIGINT', { wait: 15000 });
+  assert.equal(result.method, 'kernel32');
+  assert.equal(result.exited, true);
+  assert.deepEqual(logged(log), [`${pids[0]} SIGINT`]);
+});

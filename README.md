@@ -16,6 +16,7 @@ Well, I'm a node.js developer. Node has a functionality that could send signals 
 - A process with its child processes (```--tree```), or only its children (```--children```), each signaled on its own
 - A C API library that can be used directly (#include), as a static library or a DLL, and a header-only C++17 wrapper
 - Prebuilt binaries (x86, x64, ARM64) on the [releases page](https://github.com/ElyDotDev/windows-kill/releases)
+- An npm package for Node.js and Electron: ```npm install windows-kill@next``` ([bindings/node](bindings/node#readme))
 
 Upgrading from v1? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
@@ -34,6 +35,9 @@ The methods and their limits are described in [include/windows_kill.h](include/w
 Download the zip for your architecture (x86, x64 or ARM64) from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). Each holds `windows-kill.exe`, `windows_kill.dll` with its import library, the helper executables and the headers; keep the helpers next to the DLL. `SHA256SUMS.txt` lists the checksums. 4.0.0 is in beta (4.0.0-beta.4), so its interface may still change. To check a download was built from this repository by its release workflow: `gh attestation verify <file> --repo ElyDotDev/windows-kill`.
 
 `windows-kill.exe` runs on its own: the library is built into it, and it is its own helper, so you can copy just the exe. The one exception is 32-bit processes from the x64 exe: its kernel32 method reaches them through `wk-helper-x86.exe`, so keep that file next to the exe for them. Without it, Ctrl+C and Ctrl+Break still reach a 32-bit process that is alone on its console.
+
+### npm (Node.js)
+```npm install windows-kill@next``` gives Node.js 22.12+ and Electron a ```kill(pid, 'SIGINT')``` that works on Windows, and a ```killTree```, with the library prebuilt in the package. See [bindings/node](bindings/node#readme).
 
 ### Build from source (CMake)
 You need CMake 3.21 or newer and a C++20 compiler. Windows 10 and Windows Server 2016 or newer are the supported systems.
@@ -56,6 +60,7 @@ Options:
 - ```WK_HELPER_X86=<path>``` copies a 32-bit ```wk-helper-x86.exe``` next to the 64-bit library, so 64-bit callers can reach 32-bit targets.
 - ```WK_WERROR=ON``` treats compiler warnings as errors.
 - ```WK_BUILD_TESTS=OFF``` skips the tests.
+- ```WK_BUILD_NODE=ON``` (MSVC) also builds the Node.js addon, into ```node-prebuild``` in the build folder with its helpers. It needs ```npm ci``` in ```bindings/node``` first, for node-api-headers; ```build-msvc.ps1 -Node``` passes it.
 
 The helper executables (```wk-helper-x64.exe``` and ```wk-helper-x86.exe```, or ```wk-helper-arm64.exe``` for an ARM64 build) must sit in the same folder as the library code. For a DLL, that's the folder of ```windows_kill.dll```. For a static build, it's the folder of the executable that links the library. ```windows-kill.exe``` is the exception: it builds the library in and is its own native helper (run with ```--wk-helper```, which is for the library, not for people), so it only needs ```wk-helper-x86.exe```, in a 64-bit build, for 32-bit targets.
 

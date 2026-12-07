@@ -4,6 +4,12 @@
 
 Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
 
+### npm package
+
+- The npm package `windows-kill` is rebuilt on the 4.0 library, in this repository (`bindings/node`), with the same version: `npm install windows-kill@next`. `kill(pid, signal)` sends real Ctrl+C, Ctrl+Break, close and terminate on Windows and is `process.kill` elsewhere. `killTree` signals a process and its descendants, as `--tree` does. Promise and blocking (`*Sync`) forms, `wait` for exit, and detailed results and errors (`WindowsKillError`) are included. ESM, with TypeScript types; `require()` works on Node.js 22.12+. Importing it no longer replaces `process.kill`.
+- A prebuilt Node-API addon for x64, ia32 and ARM64 is in the package, with its helpers. It works on every Node.js 22.12+ and in Electron, with nothing compiled and no install script. CI tests it on Node.js 22, 24 and 26 (x64), 22 (ia32, the last Node.js with 32-bit Windows builds) and 24 on an ARM64 machine.
+- The release workflow packs it with build provenance next to the zips, and stages it on npmjs.com through trusted publishing; it goes public only when approved there with 2FA.
+
 ### Command line
 
 - `windows-kill.exe` and the helpers (`wk-helper-*.exe`) have the app icon, as Explorer and Task Manager show them. It was in the repository but never built in.
@@ -12,6 +18,7 @@ Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0,
 
 - The 64-bit MinGW tests on Windows run in MSYS2's UCRT64 environment instead of the deprecated MINGW64. The 32-bit ones stay in MINGW32, which MSYS2 is phasing out with no replacement; its warning is acknowledged.
 - The unused, damaged `resources/icon.ico` is removed; `resources/app-icon.ico` is the icon.
+- `WK_BUILD_NODE=ON` (MSVC) builds the Node.js addon, and `scripts/build-msvc.ps1 -Node` passes it.
 
 ## 4.0.0-beta.3
 
