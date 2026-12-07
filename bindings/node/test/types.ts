@@ -7,6 +7,9 @@ import {
   type WindowsKillErrorCode,
 } from 'windows-kill';
 
+// Marks values as used, for noUnusedLocals.
+function use(..._values: unknown[]): void {}
+
 async function accepted(): Promise<void> {
   const child = spawn('node');
   const a: KillResult = await kill(child, 'SIGINT');
@@ -20,13 +23,13 @@ async function accepted(): Promise<void> {
   const u: KillTreeResult = killTreeSync(child, 'SIGTERM', { reject: false });
   const fromNode: KillSignal = child.signalCode ?? 'SIGINT'; // NodeJS.Signals values are accepted
   const s: string = version;
-  void [a, b, c, d, e, f, g, t, u, fromNode, s];
+  use(a, b, c, d, e, f, g, t, u, fromNode, s);
 
   // Results narrow on their string unions.
   if (a.status === 'method-unavailable' && a.reason === 'others-on-console') { /* checked names */ }
   for (const p of t.processes) {
     const skipped: boolean = p.skipped;
-    void skipped;
+    use(skipped);
   }
 
   // A switch over error.code is checked against WindowsKillErrorCode.
@@ -41,7 +44,7 @@ async function accepted(): Promise<void> {
           break;
         default: {
           const never: never = code; // every code handled
-          void never;
+          use(never);
         }
       }
     }
@@ -71,8 +74,7 @@ async function refused(): Promise<void> {
   // @ts-expect-error includeRoot is a tree option
   options.includeRoot = true;
   const treeOptions: KillTreeOptions = { includeRoot: true };
-  void [status, code, treeOptions];
+  use(status, code, treeOptions);
 }
 
-void accepted;
-void refused;
+export { accepted, refused };

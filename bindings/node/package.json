@@ -46,6 +46,7 @@
     "build": "tsc -p tsconfig.json",
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "typecheck": "tsc -p test/tsconfig.json",
+    "lint": "oxlint",
     "check": "publint --strict && attw --pack . --profile esm-only",
     "version-check": "node scripts/check-version.mjs",
     "check-prebuilds": "node scripts/check-prebuilds.mjs",
@@ -55,6 +56,8 @@
     "@arethetypeswrong/cli": "0.18.5",
     "@types/node": "24.19.4",
     "node-api-headers": "1.9.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
     "publint": "0.3.25",
     "typescript": "7.0.2"
   },
