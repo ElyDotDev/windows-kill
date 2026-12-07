@@ -43,20 +43,24 @@ jobs:
           cmake -S . -B build-x86 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
           cmake --build build-x86 --parallel
 
-  # MinGW-w64 built and tested on Windows: every test, the integration tests included.
+  # MinGW-w64 built and tested on Windows: every test, the integration tests included. 64-bit in
+  # UCRT64, the environment MSYS2 recommends. 32-bit in MINGW32, which MSYS2 is phasing out with no
+  # replacement: its deprecation warning is acknowledged, and the job stays until MSYS2 drops it
+  # (then 32-bit MinGW rests on the cross-build job above).
   mingw-windows:
     name: MinGW-w64 on Windows (${{ matrix.msystem }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        msystem: [MINGW64, MINGW32]
+        msystem: [UCRT64, MINGW32]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: ${{ matrix.msystem }}
           update: false
+          suppress-deprecation-warnings: ${{ matrix.msystem == 'MINGW32' && 'msystem-mingw32' || '' }}
           pacboy: gcc:p cmake:p ninja:p
       - name: Build
         shell: msys2 {0}
