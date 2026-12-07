@@ -3,7 +3,10 @@
  *
  * It links the library statically, so the library's helpers (wk-helper-*.exe) are looked for next to
  * this .node file. Every function has a blocking form and a Promise form; the Promise form runs the
- * same work on a libuv worker thread (napi_async_work), since a send can take seconds.
+ * same work on a thread of its own (see start_job), since a send can take seconds.
+ *
+ * No C++ exception leaves this file, as none leaves the C library: one that can only come from running
+ * out of memory (a vector growing) becomes WK_ERR_SYSTEM with ERROR_NOT_ENOUGH_MEMORY (run_safely).
  *
  *   send(pid, signal, methods, flags, closeEndMs, waitMs, async)
  *       -> { status, method, win32Error, reason, notes, exited }
@@ -25,7 +28,9 @@
 #include <cstdint>
 #include <cwchar>
 #include <memory>
+#include <mutex>
 #include <new>
+#include <type_traits>
 #include <vector>
 
 #include "windows_kill.h"
@@ -153,7 +158,12 @@ TreeOutcome run_tree(const TreeRequest& request) {
     wk_status status = WK_ERR_BUFFER_TOO_SMALL;
     std::size_t capacity = 64;
     for (int attempt = 0; attempt < 5 && status == WK_ERR_BUFFER_TOO_SMALL; ++attempt) {
-        held.handles.assign(capacity, nullptr);
+        try {
+            held.handles.assign(capacity, nullptr);
+        } catch (...) {
+            CloseHandle(target);
+            throw;
+        }
         status = wk_open_descendants_handle(target, held.handles.data(), static_cast<uint32_t>(held.handles.size()),
                                             &count, &out.unopened);
         capacity = static_cast<std::size_t>(count) + 16;
@@ -166,7 +176,12 @@ TreeOutcome run_tree(const TreeRequest& request) {
     }
     held.handles.resize(count);
     if (request.include_root) {
-        held.handles.push_back(target); /* closed with the rest */
+        try {
+            held.handles.push_back(target); /* closed with the rest */
+        } catch (...) {
+            CloseHandle(target);
+            throw;
+        }
     } else {
         CloseHandle(target);
     }
@@ -207,6 +222,33 @@ TreeOutcome run_tree(const TreeRequest& request) {
         }
     }
     return out;
+}
+
+/* The outcome of a run that threw: only std::bad_alloc can, so it is reported as the library would. */
+void set_system_error(SendOutcome& out, uint32_t error) {
+    out.result.struct_size = sizeof(wk_result);
+    out.result.status = WK_ERR_SYSTEM;
+    out.result.win32_error = error;
+}
+
+void set_system_error(TreeOutcome& out, uint32_t error) {
+    out.status = WK_ERR_SYSTEM;
+    out.win32_error = error;
+}
+
+/* run(request), with any exception turned into WK_ERR_SYSTEM (ERROR_NOT_ENOUGH_MEMORY). */
+template <typename Outcome, typename Request>
+Outcome run_safely(Outcome (*run)(const Request&), const Request& request) noexcept {
+    try {
+        return run(request);
+    } catch (...) {
+        Outcome out{};
+        if constexpr (std::is_same_v<Outcome, SendOutcome>) {
+            out.pid = request.pid;
+        }
+        set_system_error(out, ERROR_NOT_ENOUGH_MEMORY);
+        return out;
+    }
 }
 
 /* ---- JavaScript conversions ---------------------------------------------------------------- */
@@ -298,13 +340,35 @@ bool get_bool(napi_env env, napi_value value, bool* out) {
  * a wait as long as asked, and the pool's few threads also serve fs, dns and crypto, which would stall
  * behind them. The result comes back to JavaScript through a threadsafe function, which also keeps the
  * event loop alive until it has.
+ *
+ * A Worker can end while a job runs. Node then frees the threadsafe function in the Worker's cleanup,
+ * whether or not a thread still holds it, so the thread must not touch it afterwards. A cleanup hook,
+ * added after the threadsafe function so that it runs before the function is freed (hooks run in
+ * reverse order), marks the link closed under its mutex; the thread checks that, under the same mutex,
+ * before it calls or releases the function.
  */
+struct Link {
+    std::mutex mutex;
+    bool alive = true;
+    napi_threadsafe_function tsfn = nullptr;
+};
+
+/* The cleanup hook's argument: its own reference to the link. */
+using LinkRef = std::shared_ptr<Link>;
+
+void link_closing(void* arg) {
+    std::unique_ptr<LinkRef> ref(static_cast<LinkRef*>(arg));
+    const std::lock_guard<std::mutex> lock((*ref)->mutex);
+    (*ref)->alive = false;
+}
+
 template <typename Request, typename Outcome>
 struct Job {
     Request request;
     Outcome outcome;
     napi_deferred deferred = nullptr;
-    napi_threadsafe_function tsfn = nullptr;
+    std::shared_ptr<Link> link;
+    LinkRef* hook_arg = nullptr; /* freed by link_closing, or by call_js with the hook removed */
 };
 
 void reject_with(napi_env env, napi_deferred deferred, const char* text) {
@@ -320,24 +384,32 @@ template <typename Request, typename Outcome, Outcome (*Run)(const Request&),
           napi_value (*ToJs)(napi_env, const Outcome&)>
 napi_value start_job(napi_env env, const Request& request, const char* name) {
     using JobT = Job<Request, Outcome>;
-    auto job = std::unique_ptr<JobT>(new (std::nothrow) JobT());
-    if (!job) {
-        napi_throw_error(env, nullptr, "out of memory");
+    std::unique_ptr<JobT> job;
+    try {
+        job.reset(new JobT());
+        job->link = std::make_shared<Link>();
+        job->hook_arg = new LinkRef(job->link);
+    } catch (...) {
+        napi_throw_error(env, nullptr, "windows-kill: out of memory");
         return nullptr;
     }
+    std::unique_ptr<LinkRef> hook_arg(job->hook_arg); /* until the hook is added */
     job->request = request;
     napi_value promise;
     napi_value resource_name;
     WK_NAPI(napi_create_promise(env, &job->deferred, &promise));
     WK_NAPI(napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &resource_name));
 
-    /* On the JavaScript thread, with the job the worker thread finished. env is null when the
-       environment is going away (a Worker ending): then only the job is freed. */
+    /* On the JavaScript thread, with the job the thread finished. env is null when the environment is
+       going away (a Worker ending) with the job still queued: link_closing has run, so only the job is
+       freed. */
     const auto call_js = [](napi_env env, napi_value, void*, void* data) {
         std::unique_ptr<JobT> j(static_cast<JobT*>(data));
         if (env == nullptr) {
             return;
         }
+        napi_remove_env_cleanup_hook(env, link_closing, j->hook_arg);
+        delete j->hook_arg;
         napi_value value = ToJs(env, j->outcome);
         if (value != nullptr) {
             napi_resolve_deferred(env, j->deferred, value);
@@ -353,22 +425,34 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
         reject_with(env, j->deferred, "windows-kill: the operation could not complete");
     };
     WK_NAPI(napi_create_threadsafe_function(env, nullptr, nullptr, resource_name, 0, 1, nullptr, nullptr, nullptr,
-                                            call_js, &job->tsfn));
+                                            call_js, &job->link->tsfn));
+    if (napi_add_env_cleanup_hook(env, link_closing, job->hook_arg) != napi_ok) {
+        napi_release_threadsafe_function(job->link->tsfn, napi_tsfn_abort);
+        return nullptr;
+    }
+    hook_arg.release(); /* link_closing or call_js frees it now */
 
     /* A plain Win32 thread: nothing to catch if it can't start. */
     const auto work = [](void* data) -> DWORD {
         auto* j = static_cast<JobT*>(data);
-        j->outcome = Run(j->request);
-        const napi_threadsafe_function tsfn = j->tsfn;
-        if (napi_call_threadsafe_function(tsfn, j, napi_tsfn_blocking) != napi_ok) {
-            delete j; /* the environment is closing: call_js won't run with it */
+        j->outcome = run_safely(Run, j->request);
+        const std::shared_ptr<Link> link = j->link; /* j may be gone once handed over */
+        const std::lock_guard<std::mutex> lock(link->mutex);
+        if (!link->alive) {
+            delete j; /* the environment is gone, and the threadsafe function with it */
+            return 0;
         }
-        napi_release_threadsafe_function(tsfn, napi_tsfn_release);
+        if (napi_call_threadsafe_function(link->tsfn, j, napi_tsfn_nonblocking) != napi_ok) {
+            delete j; /* closing: call_js won't run with it */
+        }
+        napi_release_threadsafe_function(link->tsfn, napi_tsfn_release);
         return 0;
     };
     const HANDLE thread = CreateThread(nullptr, 0, work, job.get(), 0, nullptr);
     if (thread == nullptr) {
-        napi_release_threadsafe_function(job->tsfn, napi_tsfn_abort);
+        napi_remove_env_cleanup_hook(env, link_closing, job->hook_arg);
+        delete job->hook_arg;
+        napi_release_threadsafe_function(job->link->tsfn, napi_tsfn_abort);
         reject_with(env, job->deferred, "windows-kill: could not start a thread");
         return promise;
     }
@@ -397,7 +481,7 @@ napi_value js_send(napi_env env, napi_callback_info info) {
     if (async) {
         return start_job<SendRequest, SendOutcome, run_send, outcome_to_js>(env, request, "windows-kill:send");
     }
-    return outcome_to_js(env, run_send(request));
+    return outcome_to_js(env, run_safely(run_send, request));
 }
 
 napi_value js_tree(napi_env env, napi_callback_info info) {
@@ -418,7 +502,7 @@ napi_value js_tree(napi_env env, napi_callback_info info) {
     if (async) {
         return start_job<TreeRequest, TreeOutcome, run_tree, tree_to_js>(env, request, "windows-kill:tree");
     }
-    return tree_to_js(env, run_tree(request));
+    return tree_to_js(env, run_safely(run_tree, request));
 }
 
 napi_value js_version(napi_env env, napi_callback_info) {
