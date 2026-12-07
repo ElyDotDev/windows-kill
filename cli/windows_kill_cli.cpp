@@ -201,9 +201,14 @@ void print_help() {
         "                     for the process to exit; exit 8 if it is still running\n"
         "  --tree             signal the process and all its descendants (children, their\n"
         "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
-        "                     got it. Not with --allow-console-wide\n"
+        "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
+        "                     and Ctrl+Break (it exits when they do). Not with\n"
+        "                     --allow-console-wide or --close-ends-process\n"
         "  --children         signal its descendants only; exit 3 if it has none\n"
-        "  --trace            print each delivery attempt to stderr\n");
+        "  --trace            print each delivery attempt to stderr\n"
+        "A process started in a new process group (and anything it starts) ignores\n"
+        "Ctrl+C: it is delivered and reported sent, but nothing happens. -SIGBREAK reaches\n"
+        "such a process.\n");
 }
 
 void print_list() {
@@ -239,6 +244,7 @@ int exit_for(wk_status status) {
         case WK_ERR_NOT_ATTACHED:         return kNotAttached;
         case WK_ERR_METHOD_UNAVAILABLE:   return kMethodUnavailable;
         case WK_ERR_SYSTEM:               return kSystem;
+        case WK_ERR_BUFFER_TOO_SMALL:     return kSystem;
     }
     return kSystem;
 }
@@ -315,6 +321,32 @@ struct HeldHandles {
 };
 
 /*
+ * True for a cmd.exe that has child processes. Sent Ctrl+C or Ctrl+Break while it runs a batch file,
+ * cmd.exe asks "Terminate batch job (Y/N)?" once the child exits, and waits for an answer nobody
+ * gives. Left alone, it goes on when its children exit: to the next line of the batch file, or out.
+ */
+bool is_cmd_with_children(void* process) {
+    wchar_t path[MAX_PATH] = {0};
+    DWORD size = MAX_PATH;
+    if (!QueryFullProcessImageNameW(static_cast<HANDLE>(process), 0, path, &size)) {
+        return false;
+    }
+    const wchar_t* name = path;
+    for (const wchar_t* c = path; *c != L'\0'; ++c) {
+        if (*c == L'\\' || *c == L'/') {
+            name = c + 1;
+        }
+    }
+    if (_wcsicmp(name, L"cmd.exe") != 0) {
+        return false;
+    }
+    uint32_t children = 0;
+    uint32_t unopened = 0;
+    return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) == WK_OK &&
+           (children != 0 || unopened != 0);
+}
+
+/*
  * --tree and --children: the target's descendants, deepest first, then (with --tree) the target, each
  * signaled on its own through a handle held from before the sends, so a process that exits can't be
  * mixed up with one given its PID. A process that has exited by its turn counts as done.
@@ -330,18 +362,16 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         return exit_for_open_error(error);
     }
 
-    /* Ask for the count, then for the handles; the tree may grow in between, so ask again then. */
+    /* Room for most trees at once; if the tree is larger (or grows), ask again with the count needed. */
     uint32_t count = 0;
     uint32_t unopened = 0;
-    wk_status status = WK_ERR_INVALID_ARGUMENT;
-    for (int attempt = 0; attempt < 5 && status == WK_ERR_INVALID_ARGUMENT; ++attempt) {
-        status = wk_open_descendants_handle(target, nullptr, 0, &count, &unopened);
-        if (status != WK_OK) {
-            break;
-        }
-        held.handles.assign(static_cast<std::size_t>(count) + 8, nullptr);
+    wk_status status = WK_ERR_BUFFER_TOO_SMALL;
+    std::size_t capacity = 64;
+    for (int attempt = 0; attempt < 5 && status == WK_ERR_BUFFER_TOO_SMALL; ++attempt) {
+        held.handles.assign(capacity, nullptr);
         status = wk_open_descendants_handle(target, held.handles.data(), static_cast<uint32_t>(held.handles.size()),
                                             &count, &unopened);
+        capacity = static_cast<std::size_t>(count) + 16;
     }
     if (status != WK_OK) {
         std::fprintf(stderr, "Error: can't list the child processes of %lu: %s; nothing sent.\n",
@@ -371,9 +401,25 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         return code;
     }
 
+    /* Decided before anything is sent: once its children have exited, a cmd.exe has none left to tell by. */
+    std::vector<bool> skip(held.handles.size(), false);
+    if (sig == WK_SIGINT || sig == WK_SIGBREAK) {
+        for (std::size_t i = 0; i < held.handles.size(); ++i) {
+            skip[i] = is_cmd_with_children(held.handles[i]);
+        }
+    }
+
     std::vector<void*> signaled;
-    for (void* process : held.handles) {
+    for (std::size_t i = 0; i < held.handles.size(); ++i) {
+        void* process = held.handles[i];
         const unsigned long process_pid = GetProcessId(static_cast<HANDLE>(process));
+        if (skip[i]) {
+            std::printf("Skipped process %lu: cmd.exe with child processes goes on when they exit (sent %s, it "
+                        "would ask \"Terminate batch job (Y/N)?\" and wait).\n",
+                        process_pid, signal_name(sig));
+            signaled.push_back(process); /* --wait waits for it too */
+            continue;
+        }
         wk_result result{};
         result.struct_size = sizeof(wk_result);
         wk_send_handle(process, sig, &opts, &result);
@@ -567,6 +613,11 @@ int main(int argc, char* argv[]) {
 
     if (tree && children) {
         std::fprintf(stderr, "--tree and --children can't be used together. Use -h for help.\n");
+        return kUsage;
+    }
+    if ((tree || children) && close_end_ms != 0) {
+        /* It would wait for each process's handler in turn; a real console close reaches them all at once. */
+        std::fprintf(stderr, "--close-ends-process can't be used with --tree or --children. Use -h for help.\n");
         return kUsage;
     }
     if ((tree || children) && (flags & WK_FLAG_ALLOW_CONSOLE_WIDE) != 0) {

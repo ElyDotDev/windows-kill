@@ -8,8 +8,12 @@
  *   - --tree --wait: all three get exactly one Ctrl+C and exit; the CLI exits 0.
  *   - --children --wait: the child and grandchild get one each, the root none; the CLI exits 0.
  *   - --children on a process without children: exit 3, nothing sent.
+ *   - --tree on `cmd /c wrap.cmd`, whose batch file runs a node and then a line more: the node gets
+ *     Ctrl+C, cmd.exe is skipped (sent Ctrl+C, it would ask "Terminate batch job (Y/N)?" and hang),
+ *     and the batch file goes on to its last line and ends.
+ *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool.
  *
- * Usage: wk_cli_tree_test.exe <windows-kill.exe> <wk_tree_node.exe> <scratch dir>
+ * Usage: wk_cli_tree_test.exe <windows-kill.exe> <wk_tree_node.exe> <scratch dir> [32-bit wk_tree_node.exe]
  */
 #include <windows.h>
 
@@ -78,7 +82,7 @@ void end_tree(Tree& tree) {
 }
 
 /* Starts a tree of depth `depth` named `name` and waits until every node is ready. */
-bool start_tree(const std::wstring& name, int depth, Tree& tree) {
+bool start_tree(const std::wstring& name, int depth, Tree& tree, const std::wstring& node_exe = g_node_exe) {
     tree.size = depth + 1;
     std::wstring node = name;
     for (int i = 0; i < tree.size; ++i, node += L"c") {
@@ -87,7 +91,7 @@ bool start_tree(const std::wstring& name, int depth, Tree& tree) {
         DeleteFileW((g_dir + L"\\" + node + L".signals").c_str());
     }
     Child root;
-    if (!launch(g_node_exe, L"\"" + g_dir + L"\" " + name + L" " + std::to_wstring(depth), CREATE_NEW_CONSOLE, root)) {
+    if (!launch(node_exe, L"\"" + g_dir + L"\" " + name + L" " + std::to_wstring(depth), CREATE_NEW_CONSOLE, root)) {
         std::fprintf(stderr, "could not start the tree %ls\n", name.c_str());
         return false;
     }
@@ -123,7 +127,7 @@ void library_case() {
     CHECK(unopened == 0);
 
     void* handles[4] = {nullptr, nullptr, nullptr, nullptr};
-    CHECK(wk_open_descendants(tree.pids[0], handles, 1, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_open_descendants(tree.pids[0], handles, 1, &count, nullptr) == WK_ERR_BUFFER_TOO_SMALL);
     CHECK(count == 2);
     CHECK(handles[0] == nullptr);
 
@@ -197,11 +201,84 @@ void leaf_case(const std::wstring& cli) {
     end_tree(tree);
 }
 
+/* cmd /c wrap.cmd: a batch file that runs a node, then writes batch.after. */
+void batch_case(const std::wstring& cli) {
+    const std::wstring script = g_dir + L"\\wrap.cmd";
+    const std::wstring after = g_dir + L"\\batch.after";
+    DeleteFileW(after.c_str());
+    DeleteFileW((g_dir + L"\\batch.ready").c_str());
+    DeleteFileW((g_dir + L"\\batch.signals").c_str());
+    HANDLE file = CreateFileW(script.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        std::fprintf(stderr, "could not write %ls\n", script.c_str());
+        ++failures;
+        return;
+    }
+    const std::wstring wide = L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir + L"\" batch 0\r\necho done> \"" + after + L"\"\r\n";
+    std::string text; /* the paths are ASCII */
+    for (const wchar_t c : wide) {
+        text.push_back(static_cast<char>(c));
+    }
+    DWORD written = 0;
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    CloseHandle(file);
+
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    Child cmd;
+    if (!launch(std::wstring(system) + L"\\cmd.exe", L"/c \"" + script + L"\"", CREATE_NEW_CONSOLE, cmd)) {
+        std::fprintf(stderr, "could not start cmd.exe\n");
+        ++failures;
+        return;
+    }
+    DWORD node_pid = 0;
+    if (!read_pid(g_dir + L"\\batch.ready", kReadyTimeoutMs, node_pid)) {
+        std::fprintf(stderr, "the batch file's node did not start\n");
+        TerminateProcess(cmd.info.hProcess, 1);
+        release(cmd);
+        ++failures;
+        return;
+    }
+    Sleep(kSettleMs);
+    const long code = run_cli(cli, L"-SIGINT --tree " + std::to_wstring(cmd.info.dwProcessId) + L" --wait=10000");
+    const long cmd_exit = wait_for_exit(cmd, 5000);
+    const bool went_on = GetFileAttributesW(after.c_str()) != INVALID_FILE_ATTRIBUTES;
+    std::printf("--tree on cmd /c wrap.cmd exit=%ld node signals=%d cmd exit=%ld batch went on=%s\n", code,
+                signals_of(L"batch"), cmd_exit, went_on ? "yes" : "no");
+    CHECK(code == 0);
+    CHECK(signals_of(L"batch") == 1);
+    CHECK(cmd_exit == 0);
+    CHECK(went_on);
+    if (cmd_exit == -1) {
+        TerminateProcess(cmd.info.hProcess, 1);
+    }
+    release(cmd);
+}
+
+/* A 32-bit root and child, signaled by this tool (through wk-helper-x86.exe from a 64-bit one). */
+void x86_case(const std::wstring& cli, const std::wstring& node_x86) {
+    Tree tree;
+    if (!start_tree(L"wow", 1, tree, node_x86)) {
+        ++failures;
+        return;
+    }
+    const long code = run_cli(cli, L"-SIGINT --tree " + std::to_wstring(tree.pids[0]) + L" --wait=10000");
+    std::printf("--tree on a 32-bit tree exit=%ld signals root=%d child=%d\n", code, signals_of(tree.names[0]),
+                signals_of(tree.names[1]));
+    CHECK(code == 0);
+    for (int i = 0; i < 2; ++i) {
+        CHECK(signals_of(tree.names[i]) == 1);
+        CHECK(exited(tree, i));
+    }
+    end_tree(tree);
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
-    if (argc != 4) {
-        std::fprintf(stderr, "usage: wk_cli_tree_test <windows-kill.exe> <wk_tree_node.exe> <scratch dir>\n");
+    if (argc != 4 && argc != 5) {
+        std::fprintf(stderr, "usage: wk_cli_tree_test <windows-kill.exe> <wk_tree_node.exe> <scratch dir> "
+                             "[32-bit wk_tree_node.exe]\n");
         return 2;
     }
     const std::wstring cli = argv[1];
@@ -218,6 +295,12 @@ int wmain(int argc, wchar_t* argv[]) {
     tree_case(cli);
     children_case(cli);
     leaf_case(cli);
+    batch_case(cli);
+    if (argc == 5) {
+        x86_case(cli, argv[4]);
+    } else {
+        std::printf("no 32-bit wk_tree_node.exe given: 32-bit tree check skipped\n");
+    }
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

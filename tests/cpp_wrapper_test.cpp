@@ -26,6 +26,7 @@ int failures = 0;
 static_assert(static_cast<int>(wk::signal::sigint) == WK_SIGINT);
 static_assert(static_cast<int>(wk::signal::sigterm) == WK_SIGTERM);
 static_assert(static_cast<int>(wk::status::requested) == WK_REQUESTED);
+static_assert(static_cast<int>(wk::status::buffer_too_small) == WK_ERR_BUFFER_TOO_SMALL);
 static_assert(static_cast<int>(wk::reason::helper_mismatch) == WK_REASON_HELPER_MISMATCH);
 static_assert(static_cast<std::uint32_t>(wk::method::defaults) == WK_METHOD_DEFAULT);
 static_assert(static_cast<std::uint32_t>(wk::method::helper_attach | wk::method::terminate) ==

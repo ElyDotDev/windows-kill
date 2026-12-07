@@ -100,7 +100,8 @@ enum {
     WK_ERR_NOT_ATTACHED,       /* target has no console and console methods can't reach it */
     WK_ERR_METHOD_UNAVAILABLE, /* every enabled method failed before delivering */
     WK_ERR_SYSTEM,             /* unexpected Win32 error, see wk_result.win32_error */
-    WK_REQUESTED               /* the request was posted, but the target may still refuse it (e.g. WK_SIGTERM) */
+    WK_REQUESTED,              /* the request was posted, but the target may still refuse it (e.g. WK_SIGTERM) */
+    WK_ERR_BUFFER_TOO_SMALL    /* the caller's array is too small; the count says how many are needed (added in 4.0.0-beta.3) */
 };
 
 /*
@@ -114,7 +115,10 @@ static inline int wk_succeeded(wk_status status) {
 /*
  * Statuses (wk_status):
  *   WK_OK         the signal was delivered to the target: a Ctrl event was generated, a thread
- *                 was started in the target, or the process was terminated.
+ *                 was started in the target, or the process was terminated. A process started
+ *                 in a new process group (CREATE_NEW_PROCESS_GROUP, Node's `detached: true`), or by
+ *                 one, ignores Ctrl+C unless it turns it back on: WK_SIGINT is still WK_OK, and
+ *                 nothing happens. WK_SIGBREAK reaches it.
  *   WK_REQUESTED  the request was posted (WM_CLOSE), but the target may still refuse it. Check
  *                 whether the process actually exited.
  *   WK_ERR_SYSTEM with method_used set: a helper process ran but its outcome is unknown. Either it
@@ -353,7 +357,7 @@ WK_API const char* WK_CALL wk_version_string(void);
  *
  * `count` (required) is set to the number of descendants found. With `capacity` 0 only the count is
  * returned (`handles` may be NULL; nothing is left open). If the descendants don't fit in `capacity`,
- * the call returns WK_ERR_INVALID_ARGUMENT with `count` set to the number needed and nothing left open;
+ * the call returns WK_ERR_BUFFER_TOO_SMALL with `count` set to the number needed and nothing left open;
  * ask again with a larger array (the tree may have grown meanwhile). `unopened`, if not NULL, is set to
  * the number of descendants found but not openable by this process (an elevated one, say); their own
  * children aren't looked for.

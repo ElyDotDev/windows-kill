@@ -10,12 +10,13 @@ Changes since 4.0.0-beta.2. Still a beta: the interface may change before 4.0.0,
 
 ### Library
 
-- `wk_open_descendants(pid, ...)` and `wk_open_descendants_handle(process, ...)` return a process's descendants as handles, deepest first, for sending to each with `wk_send_handle`; `wk_close_handles` closes them. A child must have its parent's PID and have started after that parent, and still show that parent once held, so a reused PID is never returned. The caller and console hosts (`conhost.exe`) are left out. `wk_send` still signals one process.
+- `wk_open_descendants(pid, ...)` and `wk_open_descendants_handle(process, ...)` return a process's descendants as handles, deepest first, for sending to each with `wk_send_handle`; `wk_close_handles` closes them. A child must have its parent's PID and have started after that parent, and still show that parent once held, so a reused PID is never returned. The caller and console hosts (`conhost.exe`) are left out. An array that is too small returns the new status `WK_ERR_BUFFER_TOO_SMALL` (`wk::status::buffer_too_small`), with the count needed. `wk_send` still signals one process.
 - `wk_version_string()` returns the full version with its pre-release label (`"4.0.0-beta.3"`), so a program can tell a beta from the release it precedes; `wk::version_string()` in the C++ wrapper. `wk_version()` still carries the numbers only.
 
 ### Command line
 
-- `--tree` signals a process and all its descendants, and `--children` only its descendants: for a program started through `cmd /c`, `npm run` or nodemon, where the PID you have is the wrapper's. Each one gets the signal alone, deepest first, the given process last. Exit 0 only if every process got it; `--children` with no children exits 3; `--wait` waits for all. Not with `--allow-console-wide`.
+- `--tree` signals a process and all its descendants, and `--children` only its descendants: for a program started through `cmd /c`, `npm run` or nodemon, where the PID you have is the wrapper's. Each one gets the signal alone, deepest first, the given process last. Exit 0 only if every process got it; `--children` with no children exits 3; `--wait` waits for all. A `cmd.exe` with children (`cmd /c`, `npm.cmd` and other `.cmd` wrappers) is skipped for Ctrl+C and Ctrl+Break: it would ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit. Not with `--allow-console-wide` or `--close-ends-process`.
+- `-h` and the README say that a process started in a new process group (or by one) ignores Ctrl+C, which is still reported sent; SIGBREAK reaches it.
 - `--version` prints the one version, `Windows Kill 4.0.0-beta.3`: the library is built into the tool, so the second "Windows Kill Library" number was the same and dropped the label.
 
 ### Releases

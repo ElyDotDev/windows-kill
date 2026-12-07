@@ -68,6 +68,8 @@ void test_version() {
 
 void test_status_strings() {
     CHECK(std::strcmp(wk_status_string(WK_OK), "ok") == 0);
+    CHECK(std::strcmp(wk_status_string(WK_ERR_BUFFER_TOO_SMALL), "buffer too small") == 0);
+    CHECK(!wk_succeeded(WK_ERR_BUFFER_TOO_SMALL));
     CHECK(wk_status_string(WK_ERR_SYSTEM) != nullptr);
     CHECK(std::strcmp(wk_status_string(999), "unknown status") == 0);
 }

@@ -16,6 +16,13 @@ namespace wk_test {
 /* Failed checks in the current test program. CHECK increments it; main() returns non-zero if it isn't 0. */
 inline int failures = 0;
 
+/*
+ * Turns Ctrl+C back on in this process, at startup, if it was started with Ctrl+C ignored (MSYS2's
+ * shell starts Windows programs that way): the processes a test starts inherit the setting, and would
+ * never get the Ctrl+C the test sends. Processes started with CREATE_NEW_PROCESS_GROUP still ignore it.
+ */
+inline const bool ctrl_c_enabled = SetConsoleCtrlHandler(nullptr, FALSE) != FALSE;
+
 /* How long to let a freshly started child install its Ctrl handler before signaling it. */
 constexpr DWORD kSettleMs = 1000;
 
