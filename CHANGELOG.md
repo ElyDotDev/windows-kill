@@ -8,6 +8,11 @@ Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0,
 
 - `windows-kill.exe` and the helpers (`wk-helper-*.exe`) have the app icon, as Explorer and Task Manager show them. It was in the repository but never built in.
 
+### Build and CI
+
+- The 64-bit MinGW tests on Windows run in MSYS2's UCRT64 environment instead of the deprecated MINGW64. The 32-bit ones stay in MINGW32, which MSYS2 is phasing out with no replacement; its warning is acknowledged.
+- The unused, damaged `resources/icon.ico` is removed; `resources/app-icon.ico` is the icon.
+
 ## 4.0.0-beta.3
 
 Changes since 4.0.0-beta.2. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
