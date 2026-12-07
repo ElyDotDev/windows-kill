@@ -55,6 +55,11 @@ static_assert(offsetof(wk_result, reason) == 16);
 static_assert(offsetof(wk_result, notes) == 20);
 static_assert(sizeof(wk_result) == 24);
 static_assert(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reason) == 4);
+/* The status values are ABI too: callers compare them as numbers. */
+static_assert(WK_OK == 0 && WK_ERR_INVALID_ARGUMENT == 1 && WK_ERR_NO_SUCH_PROCESS == 2 && WK_ERR_PERMISSION == 3 &&
+              WK_ERR_NOT_ATTACHED == 4 && WK_ERR_METHOD_UNAVAILABLE == 5 && WK_ERR_SYSTEM == 6 &&
+              WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8,
+              "wk_status values are ABI");
 
 /* struct_size of the first wk_options layout: struct_size, methods, flags. */
 constexpr std::size_t kMinOptionsSize = offsetof(wk_options, close_end_ms);

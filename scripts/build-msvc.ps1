@@ -42,6 +42,8 @@ foreach ($a in @('x86', 'x64', 'arm64') | Where-Object { $Arch -contains $_ }) {
     $extra = @()
     $x86Helper = Join-Path $Out 'x86\Release\wk-helper-x86.exe'
     if ($a -eq 'x64' -and (Test-Path $x86Helper)) { $extra += "-DWK_HELPER_X86=$x86Helper" }
+    $x86TreeNode = Join-Path $Out 'x86\Release\wk_tree_node.exe'
+    if ($a -eq 'x64' -and (Test-Path $x86TreeNode)) { $extra += "-DWK_TEST_TREE_NODE_X86=$x86TreeNode" }
     "== $a" | Tee-Object -FilePath $log -Append
     & $cmake -S $Source -B $dir -G $generator -A $platform[$a] -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON @extra *>> $log
     if ($LASTEXITCODE -ne 0) { "configure failed for $a" | Tee-Object -FilePath $log -Append; $ok = $false; continue }
