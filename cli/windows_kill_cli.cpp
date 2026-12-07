@@ -15,11 +15,15 @@
  *   --allow-terminate  allow the terminate method (SIGKILL)
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit
+ *   --tree             the process and all its descendants, deepest first, each on its own
+ *   --children         its descendants only
  *   --trace            print each delivery attempt to stderr
  *
  * Exit codes: 0 success; 1 usage; 2 invalid argument; 3 no such process; 4 permission denied;
  * 5 target not attached to a console; 6 no delivery method succeeded; 7 system error;
- * 8 still running (after --wait, or -SIGCLOSE --close-ends-process could not end it).
+ * 8 still running (after --wait, or -SIGCLOSE --close-ends-process could not end it). With --tree or
+ * --children: 0 only if every process got the signal (one that exited meanwhile counts), otherwise the
+ * first failure's code; --children with no child processes is 3.
  *
  * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
  * is also the library's native helper: run with --wk-helper first, it is wk-helper-*.exe instead of
@@ -37,12 +41,15 @@
 
 #include "windows_kill.h"
 
+#if defined(_WIN32)
+#include <vector>
+#endif
+
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
 #include "common/helper_codes.hpp"
 #include "helper/wk_helper.hpp"
 
 #include <string>
-#include <vector>
 #endif
 
 namespace {
@@ -192,6 +199,10 @@ void print_help() {
         "                     when the target can't be signaled alone\n"
         "  --wait=MS          after a successful send or request, wait up to MS (at most 3600000)\n"
         "                     for the process to exit; exit 8 if it is still running\n"
+        "  --tree             signal the process and all its descendants (children, their\n"
+        "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
+        "                     got it. Not with --allow-console-wide\n"
+        "  --children         signal its descendants only; exit 3 if it has none\n"
         "  --trace            print each delivery attempt to stderr\n");
 }
 
@@ -286,6 +297,122 @@ void print_result(const wk_result& result, wk_signal sig, unsigned long pid) {
     }
 }
 
+#if defined(_WIN32)
+/* The exit code for a failed OpenProcess. */
+int exit_for_open_error(DWORD error) {
+    return error == ERROR_INVALID_PARAMETER ? kNoSuchProcess : error == ERROR_ACCESS_DENIED ? kPermission : kSystem;
+}
+
+/* Closes the handles it holds, however the run ends. */
+struct HeldHandles {
+    std::vector<void*> handles;
+    HeldHandles() = default;
+    ~HeldHandles() { wk_close_handles(handles.data(), static_cast<uint32_t>(handles.size())); }
+    HeldHandles(const HeldHandles&) = delete;
+    HeldHandles& operator=(const HeldHandles&) = delete;
+    HeldHandles(HeldHandles&&) = delete;
+    HeldHandles& operator=(HeldHandles&&) = delete;
+};
+
+/*
+ * --tree and --children: the target's descendants, deepest first, then (with --tree) the target, each
+ * signaled on its own through a handle held from before the sends, so a process that exits can't be
+ * mixed up with one given its PID. A process that has exited by its turn counts as done.
+ */
+int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_target, bool wait_requested,
+             unsigned long wait_ms) {
+    HeldHandles held;
+    const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    if (target == nullptr) {
+        const DWORD error = GetLastError();
+        std::fprintf(stderr, "Error: can't open process %lu (win32 error %lu); nothing sent.\n",
+                     static_cast<unsigned long>(pid), static_cast<unsigned long>(error));
+        return exit_for_open_error(error);
+    }
+
+    /* Ask for the count, then for the handles; the tree may grow in between, so ask again then. */
+    uint32_t count = 0;
+    uint32_t unopened = 0;
+    wk_status status = WK_ERR_INVALID_ARGUMENT;
+    for (int attempt = 0; attempt < 5 && status == WK_ERR_INVALID_ARGUMENT; ++attempt) {
+        status = wk_open_descendants_handle(target, nullptr, 0, &count, &unopened);
+        if (status != WK_OK) {
+            break;
+        }
+        held.handles.assign(static_cast<std::size_t>(count) + 8, nullptr);
+        status = wk_open_descendants_handle(target, held.handles.data(), static_cast<uint32_t>(held.handles.size()),
+                                            &count, &unopened);
+    }
+    if (status != WK_OK) {
+        std::fprintf(stderr, "Error: can't list the child processes of %lu: %s; nothing sent.\n",
+                     static_cast<unsigned long>(pid), wk_status_string(status));
+        held.handles.clear();
+        CloseHandle(target);
+        return exit_for(status);
+    }
+    held.handles.resize(count);
+    if (include_target) {
+        held.handles.push_back(target); /* closed with the rest */
+    } else {
+        CloseHandle(target);
+    }
+
+    int code = kOk;
+    if (unopened != 0) {
+        std::fprintf(stderr, "Error: %lu child process(es) can't be opened by this process and won't be signaled.\n",
+                     static_cast<unsigned long>(unopened));
+        code = kPermission;
+    }
+    if (held.handles.empty()) {
+        if (code == kOk) {
+            std::fprintf(stderr, "Error: process %lu has no child processes.\n", static_cast<unsigned long>(pid));
+            code = kNoSuchProcess;
+        }
+        return code;
+    }
+
+    std::vector<void*> signaled;
+    for (void* process : held.handles) {
+        const unsigned long process_pid = GetProcessId(static_cast<HANDLE>(process));
+        wk_result result{};
+        result.struct_size = sizeof(wk_result);
+        wk_send_handle(process, sig, &opts, &result);
+        if (result.status == WK_ERR_NO_SUCH_PROCESS) {
+            std::printf("Process %lu has already exited.\n", process_pid);
+            continue;
+        }
+        print_result(result, sig, process_pid);
+        int this_code = exit_for(result.status);
+        if (close_end_failed(result)) {
+            this_code = kStillRunning;
+        }
+        if (result.status == WK_OK || result.status == WK_REQUESTED) {
+            signaled.push_back(process);
+        }
+        if (code == kOk && this_code != kOk) {
+            code = this_code;
+        }
+    }
+
+    if (wait_requested) {
+        /* One deadline for all of them. */
+        const ULONGLONG deadline = GetTickCount64() + wait_ms;
+        bool all_exited = true;
+        for (void* process : signaled) {
+            const ULONGLONG now = GetTickCount64();
+            const unsigned long left = now < deadline ? static_cast<unsigned long>(deadline - now) : 0;
+            const int waited = wait_for_exit_or_report(static_cast<HANDLE>(process),
+                                                       GetProcessId(static_cast<HANDLE>(process)), left);
+            all_exited = all_exited && waited == kOk;
+        }
+        if (code == kOk && !all_exited) {
+            code = kStillRunning;
+        }
+    }
+    return code;
+}
+#endif
+
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
 /*
  * The helper mode: argv[0] is --wk-helper, then the helper's arguments. Every one of them is a word
@@ -327,6 +454,8 @@ int main(int argc, char* argv[]) {
     unsigned long wait_ms = 0;
     bool wait_requested = false; /* --wait=0 is a request too: check at once whether it has exited */
     uint32_t close_end_ms = 0;
+    bool tree = false;     /* --tree */
+    bool children = false; /* --children */
 
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
@@ -381,6 +510,14 @@ int main(int argc, char* argv[]) {
             close_end_ms = static_cast<uint32_t>(value);
             continue;
         }
+        if (std::strcmp(arg, "--tree") == 0) {
+            tree = true;
+            continue;
+        }
+        if (std::strcmp(arg, "--children") == 0) {
+            children = true;
+            continue;
+        }
         if (std::strcmp(arg, "--trace") == 0) {
             flags |= WK_FLAG_DEBUG_TRACE;
             continue;
@@ -428,8 +565,27 @@ int main(int argc, char* argv[]) {
         return kUsage;
     }
 
+    if (tree && children) {
+        std::fprintf(stderr, "--tree and --children can't be used together. Use -h for help.\n");
+        return kUsage;
+    }
+    if ((tree || children) && (flags & WK_FLAG_ALLOW_CONSOLE_WIDE) != 0) {
+        /* A console-wide send reaches every process on the console, so a tree on one console would get it twice. */
+        std::fprintf(stderr, "--tree and --children signal each process alone: not with --allow-console-wide. "
+                             "Use -h for help.\n");
+        return kUsage;
+    }
+
     const uint32_t pid = static_cast<uint32_t>(parsed);
     wk_options opts{sizeof(wk_options), methods, flags, close_end_ms};
+    if (tree || children) {
+#if defined(_WIN32)
+        return run_tree(pid, signal->sig, opts, tree, wait_requested, wait_ms);
+#else
+        std::fprintf(stderr, "--tree and --children are supported on Windows only.\n");
+        return kUsage;
+#endif
+    }
     wk_result result{};
     result.struct_size = sizeof(wk_result);
 #if defined(_WIN32)

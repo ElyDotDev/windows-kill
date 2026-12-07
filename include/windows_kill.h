@@ -341,6 +341,44 @@ WK_API uint32_t WK_CALL wk_version(void);
  */
 WK_API const char* WK_CALL wk_version_string(void);
 
+/*
+ * A process's descendants (its children, their children, and so on), for signaling a process tree one
+ * process at a time with wk_send_handle. Added in 4.0.0-beta.3.
+ *
+ * Fills `handles` with up to `capacity` process handles (Windows HANDLEs with
+ * PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, what wk_send_handle needs), deepest first: every
+ * process comes before its parent. The target itself is not included. While a handle is open, its
+ * process's PID can't be reused, so a signal sent through it can't reach another process. Close them
+ * with wk_close_handles (or CloseHandle).
+ *
+ * `count` (required) is set to the number of descendants found. With `capacity` 0 only the count is
+ * returned (`handles` may be NULL; nothing is left open). If the descendants don't fit in `capacity`,
+ * the call returns WK_ERR_INVALID_ARGUMENT with `count` set to the number needed and nothing left open;
+ * ask again with a larger array (the tree may have grown meanwhile). `unopened`, if not NULL, is set to
+ * the number of descendants found but not openable by this process (an elevated one, say); their own
+ * children aren't looked for.
+ *
+ * A process counts as a child only if its parent PID matches and it started after its parent, and
+ * only if a second look, taken once it is held, still shows that parent: a PID reused by an unrelated
+ * process is never returned. The calling process is never returned, nor anything under it, nor a
+ * console host (conhost.exe, OpenConsole.exe: since Windows 10 a console's host is a child of the
+ * process that made the console, and signaling it would end the console). A process started after the
+ * call has looked is not found.
+ *
+ * wk_open_descendants opens the target by PID (WK_ERR_NO_SUCH_PROCESS if there is none,
+ * WK_ERR_PERMISSION if it can't be opened) and holds it for the call. wk_open_descendants_handle takes
+ * a handle the caller holds, which needs PROCESS_QUERY_LIMITED_INFORMATION; it is not closed. A target
+ * that has exited is accepted: its children may still run. WK_ERR_SYSTEM off Windows, or if the
+ * process list can't be read.
+ */
+WK_API wk_status WK_CALL wk_open_descendants(uint32_t pid, void** handles, uint32_t capacity, uint32_t* count,
+                                             uint32_t* unopened);
+WK_API wk_status WK_CALL wk_open_descendants_handle(void* process, void** handles, uint32_t capacity,
+                                                    uint32_t* count, uint32_t* unopened);
+
+/* Closes `count` handles from wk_open_descendants and sets each to NULL. NULL entries are skipped. */
+WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
+
 #ifdef __cplusplus
 }
 #endif

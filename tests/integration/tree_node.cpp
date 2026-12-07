@@ -1,0 +1,91 @@
+/*
+ * Test process tree for the --tree / --children tests: each node starts the next one on the same
+ * console, so a tree of depth 2 is root -> child -> grandchild, all sharing one console.
+ *
+ * Usage: wk_tree_node.exe <dir> <name> <depth>
+ *
+ * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
+ * then writes its PID to <dir>\<name>.ready. Every Ctrl+C, Ctrl+Break or close event it gets adds a
+ * line to <dir>\<name>.signals, so a test can check that it got exactly one. After the first, it
+ * stays a moment longer (to record a second one, if sent) and exits with 0. Without a signal, it
+ * exits with 3 after 30 seconds.
+ */
+#include <windows.h>
+
+#include <cstdio>
+#include <cwchar>
+#include <string>
+
+namespace {
+
+volatile LONG g_signals = 0;
+std::wstring g_signals_file;
+
+BOOL WINAPI on_ctrl(DWORD ctrl_type) {
+    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
+        HANDLE file = CreateFileW(g_signals_file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            const char line[] = "signal\n";
+            DWORD written = 0;
+            WriteFile(file, line, sizeof(line) - 1, &written, nullptr);
+            CloseHandle(file);
+        }
+        InterlockedIncrement(&g_signals);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void write_pid(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        char text[32];
+        const int length = std::snprintf(text, sizeof(text), "%lu", GetCurrentProcessId());
+        DWORD written = 0;
+        WriteFile(file, text, static_cast<DWORD>(length), &written, nullptr);
+        CloseHandle(file);
+    }
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc != 4) {
+        return 2;
+    }
+    const std::wstring dir = argv[1];
+    const std::wstring name = argv[2];
+    const int depth = _wtoi(argv[3]);
+    g_signals_file = dir + L"\\" + name + L".signals";
+
+    if (!SetConsoleCtrlHandler(on_ctrl, TRUE)) {
+        return 4;
+    }
+
+    if (depth > 0) {
+        wchar_t self[MAX_PATH] = {0};
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        std::wstring command = L"\"" + std::wstring(self) + L"\" \"" + dir + L"\" " + name + L"c " +
+                               std::to_wstring(depth - 1);
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION info{};
+        /* No flags: the child shares this console. */
+        if (!CreateProcessW(self, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info)) {
+            return 5;
+        }
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+    }
+    write_pid(dir + L"\\" + name + L".ready");
+
+    for (int waited_ms = 0; waited_ms < 30000; waited_ms += 50) {
+        if (InterlockedCompareExchange(&g_signals, 0, 0) != 0) {
+            Sleep(1500);
+            return 0;
+        }
+        Sleep(50);
+    }
+    return 3;
+}

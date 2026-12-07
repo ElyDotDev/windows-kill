@@ -74,6 +74,7 @@ option(WK_WERROR "Treat compiler warnings as errors" OFF)
 # BUILD_SHARED_LIBS selects DLL (ON) or static library (OFF).
 set(WK_CORE_SOURCES
     src/core/api.cpp
+    src/core/descendants.cpp
     src/core/dispatch.cpp
     src/core/process_util.cpp
     src/core/helper_attach.cpp
@@ -229,6 +230,12 @@ if(WK_BUILD_TESTS)
     set_tests_properties(cli_zero_close_end PROPERTIES PASS_REGULAR_EXPRESSION "Invalid --close-ends-process=0")
     add_test(NAME cli_close_end_needs_sigclose COMMAND wk-cli -SIGINT 1236 --close-ends-process)
     set_tests_properties(cli_close_end_needs_sigclose PROPERTIES PASS_REGULAR_EXPRESSION "applies to -SIGCLOSE only")
+    add_test(NAME cli_tree_and_children COMMAND wk-cli -SIGINT --tree --children 1236)
+    set_tests_properties(cli_tree_and_children PROPERTIES PASS_REGULAR_EXPRESSION "--tree and --children can't be used together")
+    add_test(NAME cli_tree_console_wide COMMAND wk-cli -SIGINT --tree --allow-console-wide 1236)
+    set_tests_properties(cli_tree_console_wide PROPERTIES PASS_REGULAR_EXPRESSION "not with --allow-console-wide")
+    add_test(NAME cli_children_console_wide COMMAND wk-cli -SIGINT --children --allow-console-wide 1236)
+    set_tests_properties(cli_children_console_wide PROPERTIES PASS_REGULAR_EXPRESSION "not with --allow-console-wide")
 
     if(WIN32)
         # Integration tests send real console signals, so they only run on Windows.
@@ -320,6 +327,20 @@ if(WK_BUILD_TESTS)
         endif()
         add_dependencies(wk_cli_single_test wk-cli wk_ctrl_child)
 
+        add_executable(wk_tree_node tests/integration/tree_node.cpp)
+        target_compile_definitions(wk_tree_node PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_tree_node PRIVATE -municode)
+        endif()
+
+        add_executable(wk_cli_tree_test tests/integration/cli_tree_test.cpp)
+        target_compile_definitions(wk_cli_tree_test PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_cli_tree_test PRIVATE windows_kill)
+        if(MINGW)
+            target_link_options(wk_cli_tree_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_cli_tree_test wk-cli wk_tree_node)
+
         # Register the integration tests with CTest. They send real console signals, so they run one
         # at a time, and each gets its own scratch directory.
         set(WK_TEST_SCRATCH "${CMAKE_BINARY_DIR}/test-scratch")
@@ -339,13 +360,14 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_break_none COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} none)
         add_test(NAME cli_break_refused COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} refused)
         add_test(NAME cli_single COMMAND wk_cli_single_test ${WK_CLI} ${WK_CHILD} ${WK_TEST_SCRATCH})
+        add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree
                              PROPERTIES LABELS integration)
     endif()
 endif()
@@ -365,7 +387,7 @@ function(wk_apply_warnings target)
     endif()
 endfunction()
 
-foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe)
+foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test)
     if(TARGET ${t})
         wk_apply_warnings(${t})
     endif()
