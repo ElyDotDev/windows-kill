@@ -37,8 +37,8 @@ export type KillStatus =
   | 'method-unavailable'
   | 'system';
 
-/** Of finding a process and its descendants: 'ok' (found; see KillTreeResult.ok for the outcome), or why nothing was sent. */
-export type KillTreeStatus = 'ok' | 'no-such-process' | 'permission' | 'invalid-argument' | 'system';
+/** Of listing a process and its descendants: 'ok' (found; KillTreeResult.ok is the outcome), or why nothing was sent. */
+export type KillTreeListStatus = 'ok' | 'no-such-process' | 'permission' | 'invalid-argument' | 'system';
 
 export type KillReason =
   | 'not-supported'
@@ -116,10 +116,10 @@ export interface KillTreeResult {
   /** Every process was signaled (or skipped, or had already exited), and with wait, every one exited. */
   ok: boolean;
   /**
-   * Of finding the process and its descendants, not the outcome: 'ok' when they were found, even if
+   * Of listing the process and its descendants, not the outcome: 'ok' when they were found, even if
    * some couldn't be signaled (check ok). Otherwise why nothing was sent; processes is then empty.
    */
-  status: KillTreeStatus;
+  listStatus: KillTreeListStatus;
   pid: number;
   signal: string | number;
   /** Descendants this process can't open (an elevated process, say): not signaled. */
@@ -393,7 +393,7 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
   };
 }
 
-function treeStatus(status: KillStatus | undefined): KillTreeStatus {
+function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
   switch (status) {
     case 'ok': case 'no-such-process': case 'permission': case 'invalid-argument': return status;
     default: return 'system';
@@ -405,7 +405,7 @@ function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
   const processes = t.entries.map((e): KillTreeEntry => ({ ...fromNative(request, e), skipped: e.skipped }));
   const ok = listed === 'ok' && t.unopened === 0 &&
              processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
-  return { ok, status: listed, pid: request.pid, signal: request.signal, unopened: t.unopened, processes };
+  return { ok, listStatus: listed, pid: request.pid, signal: request.signal, unopened: t.unopened, processes };
 }
 
 function posixResult(request: Request, status: KillStatus): KillResult {
@@ -488,7 +488,7 @@ function treeErrorFor(result: KillTreeResult): WindowsKillError | undefined {
   if (result.ok) {
     return undefined;
   }
-  const listed = result.status;
+  const listed = result.listStatus;
   if (listed !== 'ok') {
     const code = errorCodes[listed] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     const text = listed === 'no-such-process' ? `no process ${result.pid}`
@@ -632,8 +632,8 @@ export function killSync(target: KillTarget, signal: KillSignal = 'SIGTERM', opt
  * sent. Off Windows it throws ENOTSUP, reject or not: there is no tree to report on.
  */
 function checkTree(target: KillTarget, request: Request): KillTreeResult | number {
-  const nothingSent = (status: KillTreeStatus): KillTreeResult =>
-    ({ ok: false, status, pid: request.pid, signal: request.signal, unopened: 0, processes: [] });
+  const nothingSent = (status: KillTreeListStatus): KillTreeResult =>
+    ({ ok: false, listStatus: status, pid: request.pid, signal: request.signal, unopened: 0, processes: [] });
   // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it.
   if (hasExited(target)) {
     return nothingSent('no-such-process');

@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import {
   kill, killSync, killTree, killTreeSync, version, WindowsKillError,
-  type KillOptions, type KillResult, type KillSignal, type KillTreeOptions, type KillTreeResult, type KillTreeStatus,
+  type KillOptions, type KillResult, type KillSignal, type KillTreeOptions, type KillTreeResult, type KillTreeListStatus,
   type WindowsKillErrorCode,
 } from 'windows-kill';
 import type * as wk from 'windows-kill';
@@ -67,8 +67,10 @@ async function refused(): Promise<void> {
   await kill(1234, 'SIGINT', { wait: '5s' });
   // @ts-expect-error SIGKILL always terminates, as process.kill does: there is no allowTerminate
   await kill(1234, 'SIGKILL', { allowTerminate: false });
-  // @ts-expect-error a tree's status is of finding the tree, never a delivery's
-  const treeStatus: KillTreeStatus = 'method-unavailable';
+  // @ts-expect-error a tree's listStatus is of listing the tree, never a delivery's
+  const treeStatus: KillTreeListStatus = 'method-unavailable';
+  // A tree result has listStatus, not status: status would read as the outcome.
+  const treeResultStatus: 'status' extends keyof KillTreeResult ? true : false = false;
   // @ts-expect-error not a status
   const status: KillResult['status'] = 'failed';
   // @ts-expect-error not an error code of this package
@@ -79,7 +81,7 @@ async function refused(): Promise<void> {
   // @ts-expect-error includeRoot is a tree option
   options.includeRoot = true;
   const treeOptions: KillTreeOptions = { includeRoot: true };
-  use(status, code, treeOptions, noSend, treeStatus);
+  use(status, code, treeOptions, noSend, treeStatus, treeResultStatus);
 }
 
 export { accepted, refused };

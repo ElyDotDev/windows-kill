@@ -162,7 +162,7 @@ test('killTree: ESRCH for no process', options, async () => {
   const error = await rejection(wk.killTree(gone, 'SIGINT'));
   assert.equal(error.code, 'ESRCH');
   const result = /** @type {import('windows-kill').KillTreeResult} */ (error.result);
-  assert.equal(result.status, 'no-such-process');
+  assert.equal(result.listStatus, 'no-such-process');
   assert.equal(result.processes.length, 0);
 });
 
@@ -170,16 +170,16 @@ test('killTree with reject: false resolves a failed tree', options, async (t) =>
   const gone = noSuchPid;
   const missing = await wk.killTree(gone, 'SIGINT', { reject: false });
   assert.equal(missing.ok, false);
-  assert.equal(missing.status, 'no-such-process');
-  assert.equal(wk.killTreeSync(gone, 'SIGINT', { reject: false }).status, 'no-such-process');
-  assert.equal((await wk.killTree(gone, 'SIGHUP', { reject: false })).status, 'invalid-argument');
+  assert.equal(missing.listStatus, 'no-such-process');
+  assert.equal(wk.killTreeSync(gone, 'SIGINT', { reject: false }).listStatus, 'no-such-process');
+  assert.equal((await wk.killTree(gone, 'SIGHUP', { reject: false })).listStatus, 'invalid-argument');
   // A tree that is signaled but still running after the wait: ok false, every process listed.
   const { pids: [pid] } = await startReady(process.execPath,
     ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
   t.after(() => { cleanup([pid]); });
   const stays = await wk.killTree(pid, 'SIGINT', { wait: 200, reject: false });
   assert.equal(stays.ok, false);
-  assert.equal(stays.status, 'ok');
+  assert.equal(stays.listStatus, 'ok');
   assert.deepEqual(stays.processes.map((p) => [p.pid, p.ok, p.exited]), [[pid, true, false]]);
   await assert.rejects(wk.killTree(pid, 'SIGINT', { wait: 200 }), { code: 'ETIMEDOUT' });
 });

@@ -67,7 +67,7 @@ Off Windows, only `wait` and `reject` apply. The blocking functions don't take `
 
 Otherwise it rejects with a `WindowsKillError`. Its `code` is Node's where `process.kill` has one: `ESRCH` (no such process), `EPERM` (not allowed: an elevated process, say), `EINVAL`. It is `ETIMEDOUT` when the process was still running after `wait`, `ENOTSUP` for what this platform can't do, and otherwise the package's own: `ERR_WINDOWS_KILL_NOT_ATTACHED` (no console it can reach), `ERR_WINDOWS_KILL_NO_METHOD` (no method could deliver it; see `error.reason`) or `ERR_WINDOWS_KILL_SYSTEM` (see `error.win32Error`). The `WindowsKillErrorCode` type lists them all.
 
-TypeScript types are included, named after the functions: `KillOptions`, `KillResult`, `KillStatus`, `KillReason`, `KillSignal`, `KillTarget`, and for trees `KillTreeOptions`, `KillTreeResult`, `KillTreeStatus` and `KillTreeEntry`. `error.result` holds the result. With `reject: false`, `kill` resolves the result instead. Invalid arguments throw a `TypeError` or `RangeError` with Node's codes (`ERR_INVALID_ARG_TYPE`, ...).
+TypeScript types are included, named after the functions: `KillOptions`, `KillResult`, `KillStatus`, `KillReason`, `KillSignal`, `KillTarget`, and for trees `KillTreeOptions`, `KillTreeResult`, `KillTreeListStatus` and `KillTreeEntry`. `error.result` holds the result. With `reject: false`, `kill` resolves the result instead. Invalid arguments throw a `TypeError` or `RangeError` with Node's codes (`ERR_INVALID_ARG_TYPE`, ...).
 
 ### Process trees
 
@@ -75,7 +75,7 @@ TypeScript types are included, named after the functions: `KillOptions`, `KillRe
 
 A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it ends when its children do. Those entries have `skipped: true`.
 
-It resolves `{ ok, status, pid, signal, unopened, processes }`, one entry per process in the order sent; `ok` is the outcome. `status` is only about finding the tree: `'ok'` when the process and its descendants were found, even if some couldn't be signaled, or why nothing was sent. It rejects with a `WindowsKillError`, with that object as `error.result`, in four cases: a process couldn't be signaled; one couldn't be opened (`EPERM`, `unopened`); with `wait`, one was still running (`ETIMEDOUT`); or the process wasn't found. With `reject: false` it resolves that object instead. A process that exits before its turn counts as done. `allowConsoleWide` and `closeEndsProcess` don't apply. Windows only: elsewhere it rejects with `ENOTSUP`.
+It resolves `{ ok, listStatus, pid, signal, unopened, processes }`, one entry per process in the order sent; `ok` is the outcome. `listStatus` is only about listing the tree: `'ok'` when the process and its descendants were found, even if some couldn't be signaled, or why nothing was sent. It rejects with a `WindowsKillError`, with that object as `error.result`, in four cases: a process couldn't be signaled; one couldn't be opened (`EPERM`, `unopened`); with `wait`, one was still running (`ETIMEDOUT`); or the process wasn't found. With `reject: false` it resolves that object instead. A process that exits before its turn counts as done. `allowConsoleWide` and `closeEndsProcess` don't apply. Windows only: elsewhere it rejects with `ENOTSUP`.
 
 ## Electron
 
