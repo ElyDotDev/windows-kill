@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.0-beta.7
+
+Changes since 4.0.0-beta.6. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
+
 ## 4.0.0-beta.6
 
 Changes since 4.0.0-beta.5, about code signing only. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet: signing turns on once the SignPath Foundation has accepted the project.
