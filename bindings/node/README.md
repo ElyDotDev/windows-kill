@@ -183,9 +183,24 @@ The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [he
 
 ## Upgrading from 0.3
 
-0.3 replaced `process.kill` when it was loaded (`require('windows-kill')()`); 4.x changes nothing on import. Call `kill` from the package where you called `process.kill`.
+0.3's code keeps working through 4.x: `require('windows-kill')(options)` still loads the addon and, unless `replaceNodeKill` is `false`, replaces `process.kill`, which sends `'SIGINT'` and `'SIGBREAK'` through windows-kill and every other signal to Node's own. It prints a deprecation warning, and 5.0.0 removes it. To upgrade, call `kill` from the package where you called `process.kill`:
 
-One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`. A compatibility layer for the 0.3 interface, with deprecation warnings, is planned for a later beta.
+| 0.3 | 4.x |
+|-----|-----|
+| `require('windows-kill')()` then `process.kill(pid, 'SIGINT')` | `killSync(pid, 'SIGINT')`, or `await kill(pid, 'SIGINT')` |
+| `const kill = require('windows-kill')({ replaceNodeKill: false })` | `const { killSync } = require('windows-kill')` |
+| `warmUp: true` | nothing: it does nothing since 4.0.0 |
+| `Error('windows-kill ESRCH')`, `EPERM` or `ESYS` | `WindowsKillError` with `code` `ESRCH`, `EPERM`, ... (see [Errors](#errors)) |
+
+The warnings, each printed once:
+
+- `WK_DEP0001`: calling the 0.3 factory, `require('windows-kill')(options)`.
+- `WK_DEP0002`: it replaced `process.kill` (`replaceNodeKill`, on by default).
+- `WK_DEP0003`: the `warmUp` option.
+
+Node's `--no-deprecation` silences them, and `--throw-deprecation` makes them errors, to find every call. Kept from 0.3 but changed: the replaced `process.kill` returns `true`, as Node's does, and its errors carry `code` and the `WindowsKillError` as `cause`.
+
+One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`.
 
 ## Code signing policy
 

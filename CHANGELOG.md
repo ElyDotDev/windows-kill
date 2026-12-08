@@ -4,6 +4,11 @@
 
 Changes since 4.0.0-beta.6. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
 
+### npm package
+
+- Added: the 0.3 interface works again, deprecated, for 0.3's code to upgrade without changes: `require('windows-kill')(options)` loads the addon and, unless `replaceNodeKill` is `false`, replaces `process.kill`, sending `'SIGINT'` and `'SIGBREAK'` through windows-kill and every other signal to Node's own. As in 0.3, off Windows it returns `process.kill` and changes nothing, and only the first call's options count. Its errors are 0.3's (`windows-kill ESRCH`, `EPERM`, `ESYS`), now with `code` and the `WindowsKillError` as `cause`; the replaced `process.kill` returns `true`, as Node's does; `warmUp` does nothing. `require()` returns the factory carrying the v4 exports (`kill`, `killSync`, ...), and so does the new default export; the named exports are unchanged. TypeScript: `import wk = require('windows-kill')` is typed, `wk.KillOptions` and the other types included, and calling the factory is marked `@deprecated`. Upgrading: see the README's "Upgrading from 0.3".
+- Deprecated: the 0.3 interface, removed in 5.0.0, with runtime warnings printed once each: `WK_DEP0001` (calling the factory), `WK_DEP0002` (replacing `process.kill`), `WK_DEP0003` (`warmUp`). `--no-deprecation` silences them.
+
 ### Build and CI
 
 - The single-file CLI test (`cli_single`) no longer fails now and then: it waits until its 32-bit `cmd.exe` target has started (a Ctrl+C sent while it still started could end it, on a loaded CI machine), and checks the CLI behind a symbolic link on a target of its own.

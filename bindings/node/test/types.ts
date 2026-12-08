@@ -7,6 +7,7 @@ import {
   type WindowsKillErrorCode,
 } from 'windows-kill';
 import type * as wk from 'windows-kill';
+import windowsKill from 'windows-kill';
 
 // Marks values as used, for noUnusedLocals.
 function use(..._values: unknown[]): void { /* nothing to do */ }
@@ -25,6 +26,13 @@ async function accepted(): Promise<void> {
   const fromNode: KillSignal = child.signalCode ?? 'SIGINT'; // NodeJS.Signals values are accepted
   const s: string = version;
   use(a, b, c, d, e, f, g, t, u, fromNode, s);
+
+  // The 0.3 interface, through the default export (removed in 5.0.0). Lint reports an unneeded disable
+  // comment, so this one proves the call is marked deprecated, and the line after it that it isn't.
+  // oxlint-disable-next-line typescript/no-deprecated -- the 0.3 interface
+  const legacyKill: (pid: number, signal?: string | number) => boolean = windowsKill();
+  const viaDefault: KillResult = windowsKill.killSync(1234, 'SIGINT');
+  use(legacyKill, viaDefault);
 
   // Results narrow on their string unions.
   if (a.status === 'method-unavailable' && a.reason === 'others-on-console') { /* checked names */ }
