@@ -1,0 +1,59 @@
+# Code signing (SignPath)
+
+Release builds are code-signed through [SignPath](https://signpath.io), which signs open source projects
+for free through the [SignPath Foundation](https://signpath.org). The release workflow
+(`.github/workflows/release.yml`) does it once it is set up; until then it skips the signing steps and
+the release files are unsigned.
+
+## What gets signed
+
+Every Windows executable the release ships, for x86, x64 and ARM64: `windows-kill.exe`,
+`windows_kill.dll`, the `wk-helper-*.exe` helpers and the Node.js addon `windows_kill.node`. They are
+signed after the tests and before anything is packaged, so the zips, the npm package and the Python wheels
+all carry the signed files.
+
+1. `scripts/signing.ps1 -Collect` copies them to `to-sign/<arch>/`. The addon goes as
+   `windows_kill.node.dll`, since SignPath signs PE files by their extension and doesn't list `.node`.
+2. The folder is uploaded as the GitHub artifact `unsigned`, and
+   `signpath/github-action-submit-signing-request` submits it. With the `release-signing` policy, the
+   request waits for approval on signpath.io (up to an hour).
+3. `scripts/signing.ps1 -Apply` checks that every signed file has a valid Authenticode signature, copies
+   them back over the build, and refreshes the copies made from them (the helpers next to the addon, and
+   the x64 zip's `wk-helper-x86.exe`).
+
+`artifact-configuration.xml` here describes that artifact to SignPath: every file must be present, and
+each is signed with Authenticode.
+
+## Setting it up
+
+On signpath.org and signpath.io:
+
+1. Apply to the SignPath Foundation's open source program with this repository.
+2. In the SignPath organization, add the predefined trusted build system **GitHub.com**.
+3. Install the [SignPath GitHub App](https://github.com/apps/signpath) on this repository.
+4. Create the project `windows-kill`: repository URL `https://github.com/ElyDotDev/windows-kill`, linked to
+   the GitHub.com trusted build system.
+5. Add the artifact configuration from `artifact-configuration.xml`, as the project's default.
+6. Signing policies: `release-signing` (the Foundation's certificate, with approval, origin verification
+   and branch names `refs/tags/v*`), and `test-signing` if wanted.
+7. Create an API token for a CI user with the submitter role on `release-signing`.
+
+On GitHub, in the repository's settings (Secrets and variables, Actions):
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `SIGNPATH_API_TOKEN` | secret | The CI user's API token. |
+| `SIGNPATH_ORGANIZATION_ID` | variable | The organization's ID. Setting it turns signing on. |
+| `SIGNPATH_PROJECT_SLUG` | variable | Optional: the project's slug, if not `windows-kill`. |
+| `SIGNPATH_SIGNING_POLICY_SLUG` | variable | Optional: the policy's slug, if not `release-signing`. |
+
+SignPath requires every job before the signing request to run on GitHub-hosted runners, which the
+release workflow does.
+
+## Checking a signature
+
+On Windows, in PowerShell:
+
+```powershell
+Get-AuthenticodeSignature .\windows-kill.exe | Format-List Status, SignerCertificate
+```
