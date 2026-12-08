@@ -13,7 +13,7 @@ Changes since 4.0.0-beta.4. Still a beta: the interface may change before 4.0.0,
 
 ### Build and CI
 
-- Code signing through SignPath is prepared in the release workflow: the executables, DLLs and the Node.js addon of every architecture are signed before the zips, the npm package and the wheels are made. It stays off until SignPath is set up (`.signpath/README.md`).
+- Code signing through SignPath is prepared in the release workflow: the executables, DLLs and the Node.js addon of every architecture are signed before the zips, the npm package and the wheels are made. It stays off until SignPath is set up (`.signpath/README.md`), planned for 4.0.0-beta.6; this release is not signed.
 
 ## 4.0.0-beta.4
 
