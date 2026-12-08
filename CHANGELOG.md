@@ -18,6 +18,11 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 - **On Linux,** a call with `wait` or `force_after` signals, waits for and forces the process through a pidfd, so a PID reused meanwhile is never hit.
 - `KillResult` has a new field, `forced`. Code that builds a `KillResult` itself, positionally, needs to add it.
 
+### npm package
+
+- Fixed: aborting `cancelSignal` just as `forceAfter`'s time ran out could still end the process. Nothing is forced once cancelled now.
+- The README says a skipped `cmd.exe` in a tree is never forced.
+
 ### Repository
 
 - Bug reports now use a short form that asks for the version, your Windows and a trace, so problems are easier to pin down.
