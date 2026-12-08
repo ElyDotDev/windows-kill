@@ -11,6 +11,7 @@ import contextlib
 import errno as _errno
 import math
 import os
+import select
 import signal as _signal
 import subprocess
 import sys
@@ -640,6 +641,32 @@ def _is_running(pid: int) -> bool:
         return True
 
 
+def _wait_kqueue(pid: int, ms: int) -> bool | None:
+    """macOS: whether the process exited within ms, from kqueue's exit event, which comes when
+    it exits, before its parent reaps it. None elsewhere."""
+    if sys.platform != "darwin":
+        return None
+    queue = select.kqueue()
+    try:
+        change = select.kevent(
+            pid,
+            filter=select.KQ_FILTER_PROC,
+            flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+            fflags=select.KQ_NOTE_EXIT,
+        )
+        try:
+            events = queue.control([change], 1, ms / 1000)
+        except ProcessLookupError:
+            return True  # gone, or a zombie: exited
+        if events and events[0].flags & select.KQ_EV_ERROR:
+            if events[0].data == _errno.ESRCH:
+                return True
+            raise OSError(events[0].data, os.strerror(events[0].data))
+        return bool(events)
+    finally:
+        queue.close()
+
+
 def _wait_off_windows(target: object, pid: int, ms: int) -> bool:
     """Whether the process exited within ms. A subprocess.Popen is waited for with its own wait()."""
     wait = getattr(target, "wait", None)
@@ -649,6 +676,11 @@ def _wait_off_windows(target: object, pid: int, ms: int) -> bool:
         except subprocess.TimeoutExpired:
             return False
         return True
+    # A zombie (exited, not yet reaped by its parent) still answers kill(pid, 0): macOS has no /proc to tell
+    # it apart, but kqueue's exit event comes on exit.
+    exited = _wait_kqueue(pid, ms)
+    if exited is not None:
+        return exited
     deadline = time.monotonic() + ms / 1000
     while True:
         if not _is_running(pid):
