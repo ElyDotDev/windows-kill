@@ -14,10 +14,10 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 ### npm package
 
 - **0.3 code works again.** `require('windows-kill')(options)` is back, so code written for 0.3 runs unchanged: it replaces `process.kill` as before (unless `replaceNodeKill` is `false`), sending `'SIGINT'` and `'SIGBREAK'` through windows-kill and every other signal to Node's own. Errors look like 0.3's (`windows-kill ESRCH`, `EPERM`, `ESYS`), now with a `code` and the `WindowsKillError` as `cause`. The replaced `process.kill` returns `true`, like Node's, and `warmUp` does nothing. In TypeScript, `import wk = require('windows-kill')` is typed. This interface is deprecated and goes away in 5.0.0; each use prints a warning once (`WK_DEP0001` calling the factory, `WK_DEP0002` replacing `process.kill`, `WK_DEP0003` `warmUp`), which `--no-deprecation` silences. The README's "Upgrading from 0.3" shows the new calls.
-- **`forceAfter`:** give a program a few seconds to shut down, then end it if it hasn't. `result.forced` tells you whether that happened. Nothing is forced if the signal itself never got through, and the forced end can never hit another process that got the same PID.
+- **`forceAfter`:** give a program a few seconds to shut down, then end it if it hasn't. `result.forced` tells you whether that happened. Nothing is forced if the signal itself never got through. On Windows, the forced end can never hit another process that got the same PID; on Linux and macOS it's a plain `SIGKILL` by PID.
 - **`cancelSignal`:** pass an `AbortSignal` to stop waiting. Aborted before the call, nothing is sent.
 - **`NODE_DEBUG=windows-kill`** logs every call and each delivery attempt, handy when something doesn't arrive.
-- **Bun and Electron** are supported, including Electron apps packaged with an `.asar`.
+- **Bun and Electron** are supported, including Electron apps packaged with an `.asar` (unpack the helper programs, as the README shows).
 - **TypeScript:** `if (result.ok)` now narrows the result, so `status` and `reason` get precise types. `KillTreeEntry` is now a type rather than an interface: if you extended `KillResult` with `interface X extends KillResult`, write `type X = KillResult & { ... }` instead. `killSync` and `killTreeSync` take `KillSyncOptions` and `KillTreeSyncOptions`, which have no `cancelSignal`.
 
 ### Releases
