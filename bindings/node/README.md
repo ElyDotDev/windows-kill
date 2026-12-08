@@ -187,6 +187,10 @@ The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [he
 
 One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`. A compatibility layer for the 0.3 interface, with deprecation warnings, is planned for a later beta.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.5 are not signed yet. The Windows binaries in this package are built from source by the repository's release workflow; the project's [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+
 ## Security
 
 Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/develop/SECURITY.md).

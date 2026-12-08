@@ -160,6 +160,10 @@ The wheel carries the [windows-kill](https://github.com/ElyDotDev/windows-kill) 
 
 The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/develop/include/windows_kill.h) describe the methods and their limits. There is an [npm package](https://www.npmjs.com/package/windows-kill) with the same API for Node.js.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.5 are not signed yet. The Windows binaries in this package are built from source by the repository's release workflow; the project's [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+
 ## Security
 
 Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/develop/SECURITY.md).
