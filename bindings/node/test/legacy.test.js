@@ -130,7 +130,7 @@ test('off Windows: the factory returns process.kill', { skip: process.platform =
   assert.equal(process.kill.name, 'kill', 'not replaced (the replacement is legacyKill)');
 });
 
-test('each deprecation is printed once, and --no-deprecation silences it', () => {
+test('WK_DEP0001 is printed once, and --no-deprecation silences it', () => {
   const cwd = fileURLToPath(new URL('..', import.meta.url));
   const script = "import wk from 'windows-kill'; wk({ replaceNodeKill: false }); wk({ replaceNodeKill: false });";
   const run = (/** @type {string[]} */ ...flags) =>
