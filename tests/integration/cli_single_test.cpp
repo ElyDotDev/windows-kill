@@ -44,6 +44,29 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
 }
 
 #if defined(_M_X64) || defined(__x86_64__)
+/*
+ * Starts cmd.exe /k (32-bit) on a console of its own and returns once it has run a command, by then with
+ * its own Ctrl+C handler in place. Ctrl+C sent sooner, while it still starts, meets Windows' default
+ * handler, which ends it: a fixed wait was not always long enough on a loaded CI machine.
+ */
+bool start_cmd32(const std::wstring& cmd32, const std::wstring& ready, Child& target) {
+    DeleteFileW(ready.c_str());
+    if (!launch(cmd32, L"/d /k echo ready>\"" + ready + L"\"", CREATE_NEW_CONSOLE, target)) {
+        return false;
+    }
+    const ULONGLONG deadline = GetTickCount64() + kReadyTimeoutMs;
+    while (GetFileAttributesW(ready.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (GetTickCount64() > deadline || WaitForSingleObject(target.info.hProcess, 0) == WAIT_OBJECT_0) {
+            TerminateProcess(target.info.hProcess, 1);
+            release(target);
+            return false;
+        }
+        Sleep(50);
+    }
+    Sleep(kSettleMs); /* and back at its prompt */
+    return true;
+}
+
 void end_process(DWORD pid) {
     if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid)) {
         TerminateProcess(p, 1);
@@ -142,24 +165,28 @@ int wmain(int argc, wchar_t* argv[]) {
     if (GetFileAttributesW(cmd32.c_str()) == INVALID_FILE_ATTRIBUTES) {
         std::printf("no SysWOW64\\cmd.exe: 32-bit target checks skipped\n");
     } else {
+        const std::wstring ready32 = dir + L"\\cmd32-ready.txt";
         Child target;
-        if (!launch(cmd32, L"/k", CREATE_NEW_CONSOLE, target)) {
+        if (!start_cmd32(cmd32, ready32, target)) {
             std::fprintf(stderr, "could not start the 32-bit cmd.exe\n");
             return 1;
         }
-        Sleep(kSettleMs);
         const std::wstring pid = std::to_wstring(target.info.dwProcessId);
         const long kernel32_exit = run_cli(cli, L"-SIGINT " + pid + L" --method=kernel32");
         const bool alive = alive_after(target.info.hProcess, 0);
         /* cmd.exe /k at its prompt keeps running after Ctrl+C, so the default send leaves it running too. */
         const long default_exit = run_cli(cli, L"-SIGINT " + pid);
-        std::printf("32-bit target: --method=kernel32 exit=%ld (alive=%s), default methods exit=%ld\n",
-                    kernel32_exit, alive ? "yes" : "no", default_exit);
+        const bool alive_after_default = alive_after(target.info.hProcess, 500);
+        std::printf("32-bit target: --method=kernel32 exit=%ld (alive=%s), default methods exit=%ld (alive=%s)\n",
+                    kernel32_exit, alive ? "yes" : "no", default_exit, alive_after_default ? "yes" : "no");
         CHECK(kernel32_exit == 6);
         CHECK(alive);
         CHECK(default_exit == 0);
+        end_process(target.info.dwProcessId);
+        release(target);
 
-        /* A link to the built CLI, whose folder has wk-helper-x86.exe: the helper is found next to the real file. */
+        /* A link to the built CLI, whose folder has wk-helper-x86.exe: the helper is found next to the real file.
+           On a target of its own, so the check doesn't rest on the one above surviving its Ctrl+C. */
         const std::wstring built_dir = built_cli.substr(0, built_cli.find_last_of(L"\\/") + 1);
         const std::wstring link_dir = dir + L"-link";
         const std::wstring link = link_dir + L"\\windows-kill.exe";
@@ -173,13 +200,20 @@ int wmain(int argc, wchar_t* argv[]) {
                    !(GetLastError() == ERROR_INVALID_PARAMETER && CreateSymbolicLinkW(link.c_str(), built_cli.c_str(), 0))) {
             std::printf("can't create a symbolic link (error %lu): link check skipped\n", GetLastError());
         } else {
-            const long link_exit = run_cli(link, L"-SIGINT " + pid + L" --method=kernel32");
+            Child link_target;
+            if (!start_cmd32(cmd32, ready32, link_target)) {
+                std::fprintf(stderr, "could not start the 32-bit cmd.exe for the link check\n");
+                DeleteFileW(link.c_str());
+                return 1;
+            }
+            const long link_exit =
+                run_cli(link, L"-SIGINT " + std::to_wstring(link_target.info.dwProcessId) + L" --method=kernel32");
             std::printf("32-bit target through a link: --method=kernel32 exit=%ld\n", link_exit);
             CHECK(link_exit == 0);
             DeleteFileW(link.c_str());
+            end_process(link_target.info.dwProcessId);
+            release(link_target);
         }
-        end_process(target.info.dwProcessId);
-        release(target);
     }
 #endif
 
