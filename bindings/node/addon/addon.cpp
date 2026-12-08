@@ -13,7 +13,7 @@
  *   tree(pid, signal, methods, flags, includeRoot, waitMs, forceAfterMs, async)
  *       -> { status, win32Error, unopened, cancelled, entries: [{ pid, skipped, status, method, win32Error,
  *            reason, notes, exited, forced, cancelled }] }
- *   version() -> "4.0.0-beta.7"
+ *   version() -> "4.0.0-beta.8"
  *
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
  * forceAfterMs is -1, or how long after the signal a process still running is sent SIGKILL (forced);
