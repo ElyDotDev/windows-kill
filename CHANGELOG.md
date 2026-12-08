@@ -4,6 +4,10 @@
 
 Changes since 4.0.0-beta.6. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
 
+### Build and CI
+
+- The single-file CLI test (`cli_single`) no longer fails now and then: it waits until its 32-bit `cmd.exe` target has started (a Ctrl+C sent while it still started could end it, on a loaded CI machine), and checks the CLI behind a symbolic link on a target of its own.
+
 ## 4.0.0-beta.6
 
 Changes since 4.0.0-beta.5, about code signing only. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet: signing turns on once the SignPath Foundation has accepted the project.
