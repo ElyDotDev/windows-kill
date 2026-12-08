@@ -27,7 +27,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 ## Get it
 - **Command line:** download the zip for your machine from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). `windows-kill.exe` runs on its own, so you can copy just that file wherever you like. (On x64, keep `wk-helper-x86.exe` next to it if you want to signal 32-bit programs.)
 - **Node.js and Electron:** `npm install windows-kill@next`. See [bindings/node](bindings/node#readme).
-- **Python:** `pip install --pre windows-kill`. See [bindings/python](bindings/python#readme).
+- **Python:** `pip install --pre windows-kill`. This also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
 4.0.0 is in beta (4.0.0-beta.8), so details may still change before the final release.
@@ -37,7 +37,7 @@ Every download is built from this repository, and you can check that yourself: `
 Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
 ## Using the command line
-It works like POSIX `kill`: a signal and a PID. It tells you whether the signal got there, and `windows-kill -h` lists every option.
+It works like POSIX `kill`: a signal and a PID. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, and so on.
 
 ```bash
 windows-kill -SIGINT 1234       # Ctrl+C          (or -2)
@@ -47,6 +47,7 @@ windows-kill -SIGTERM 1234 --wait=5000          # ask it to close, wait up to 5 
 windows-kill --allow-terminate -SIGKILL 1234     # end it now, no cleanup
 windows-kill -l                 # list the signals
 windows-kill --version
+windows-kill -SIGINT --json 1234   # the result as one line of JSON, for scripts
 ```
 
 ### Ctrl+C that seems to do nothing

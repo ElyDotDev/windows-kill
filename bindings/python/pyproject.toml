@@ -25,6 +25,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+windows-kill = "windows_kill.__main__:main"
+
 [project.urls]
 Homepage = "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/python#readme"
 Source = "https://github.com/ElyDotDev/windows-kill"

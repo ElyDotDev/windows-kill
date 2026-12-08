@@ -18,6 +18,7 @@
  *   --tree             the process and all its descendants, deepest first, each on its own
  *   --children         its descendants only
  *   --trace            print each delivery attempt to stderr
+ *   --json             print the result as one JSON object on stdout, and nothing else
  *
  * Exit codes: 0 success; 1 usage; 2 invalid argument; 3 no such process; 4 permission denied;
  * 5 target not attached to a console; 6 no delivery method succeeded; 7 system error;
@@ -41,9 +42,7 @@
 
 #include "windows_kill.h"
 
-#if defined(_WIN32)
 #include <vector>
-#endif
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
 #include "common/helper_codes.hpp"
@@ -58,6 +57,9 @@ namespace {
 constexpr unsigned long kMaxWaitMs = 3600000UL;
 /* --close-ends-process without a value: the time Windows gives a close handler on a real console close. */
 constexpr uint32_t kDefaultCloseEndMs = 5000;
+
+/* --json: the result goes to stdout as JSON, and no other output is printed (usage errors still are). */
+bool g_json = false;
 
 enum ExitCode : int {
     kOk = 0,
@@ -206,6 +208,8 @@ void print_help() {
         "                     --allow-console-wide or --close-ends-process\n"
         "  --children         signal its descendants only; exit 3 if it has none\n"
         "  --trace            print each delivery attempt to stderr\n"
+        "  --json             print the result as one JSON object, for scripts; the exit\n"
+        "                     code is the same\n"
         "A process started in a new process group (and anything it starts) ignores\n"
         "Ctrl+C: it is delivered and reported sent, but nothing happens. -SIGBREAK reaches\n"
         "such a process.\n");
@@ -226,10 +230,14 @@ void print_list() {
  */
 int wait_for_exit_or_report(HANDLE process, unsigned long pid, unsigned long ms) {
     if (WaitForSingleObject(process, static_cast<DWORD>(ms)) == WAIT_OBJECT_0) {
-        std::printf("Process %lu has exited.\n", pid);
+        if (!g_json) {
+            std::printf("Process %lu has exited.\n", pid);
+        }
         return kOk;
     }
-    std::printf("Process %lu is still running after %lu ms.\n", pid, ms);
+    if (!g_json) {
+        std::printf("Process %lu is still running after %lu ms.\n", pid, ms);
+    }
     return kStillRunning;
 }
 #endif
@@ -303,10 +311,86 @@ void print_result(const wk_result& result, wk_signal sig, unsigned long pid) {
     }
 }
 
+/* --json names: the same as the npm and Python packages' results. */
+const char* status_key(int32_t status) {
+    static const char* const kKeys[] = {"ok",     "invalid-argument", "no-such-process", "permission", "not-attached",
+                                        "method-unavailable", "system", "requested", "system"};
+    return status >= 0 && status < 9 ? kKeys[status] : "system";
+}
+
+const char* reason_key(int32_t reason) {
+    static const char* const kKeys[] = {nullptr,         "not-supported",   "flag-required",
+                                        "helper-missing", "shared-console", "no-window",
+                                        "helper-mismatch", "others-on-console", "routine-mismatch"};
+    return reason > 0 && reason < 9 ? kKeys[reason] : nullptr;
+}
+
+void print_json_text(const char* text) {
+    if (text == nullptr) {
+        std::printf("null");
+    } else {
+        std::printf("\"%s\"", text); /* only fixed ASCII names, nothing to escape */
+    }
+}
+
+const char* json_bool(bool value) {
+    return value ? "true" : "false";
+}
+
+/* One process's result, as JSON fields without the braces. exited: -1 not waited for, 0 still running, 1 exited. */
+void print_json_fields(const wk_result& result, unsigned long pid, wk_signal sig, int exited) {
+    const char* method = method_name(result.method_used);
+    std::printf("\"ok\":%s,\"requested\":%s,\"pid\":%lu,\"signal\":\"%s\",\"method\":",
+                json_bool(result.status == WK_OK || result.status == WK_REQUESTED),
+                json_bool(result.status == WK_REQUESTED), pid, signal_name(sig));
+    print_json_text(std::strcmp(method, "none") == 0 ? nullptr : method);
+    std::printf(",\"status\":\"%s\",\"reason\":", status_key(result.status));
+    print_json_text(reason_key(result.reason));
+    std::printf(",\"win32_error\":%lu,\"others_may_have_received\":%s,\"process_not_ended\":%s,\"exited\":%s",
+                static_cast<unsigned long>(result.win32_error),
+                json_bool((result.notes & WK_NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0),
+                json_bool((result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0),
+                exited < 0 ? "null" : json_bool(exited == 1));
+}
+
 #if defined(_WIN32)
 /* The exit code for a failed OpenProcess. */
 int exit_for_open_error(DWORD error) {
     return error == ERROR_INVALID_PARAMETER ? kNoSuchProcess : error == ERROR_ACCESS_DENIED ? kPermission : kSystem;
+}
+
+wk_status status_for_open_error(DWORD error) {
+    return error == ERROR_INVALID_PARAMETER ? WK_ERR_NO_SUCH_PROCESS
+           : error == ERROR_ACCESS_DENIED   ? WK_ERR_PERMISSION
+                                            : WK_ERR_SYSTEM;
+}
+
+struct TreeEntry {
+    unsigned long pid = 0;
+    wk_result result{};
+    bool skipped = false;
+    int exited = -1;
+};
+
+/* --json for --tree and --children; returns code. list_status is about listing the tree, as in the packages. */
+int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened,
+                const std::vector<TreeEntry>& entries) {
+    if (!g_json) {
+        return code;
+    }
+    const wk_status listed = list_status == WK_OK || list_status == WK_ERR_NO_SUCH_PROCESS ||
+                                     list_status == WK_ERR_PERMISSION || list_status == WK_ERR_INVALID_ARGUMENT
+                                 ? list_status
+                                 : WK_ERR_SYSTEM;
+    std::printf("{\"ok\":%s,\"list_status\":\"%s\",\"pid\":%lu,\"signal\":\"%s\",\"unopened\":%lu,\"processes\":[",
+                json_bool(code == kOk), status_key(listed), pid, signal_name(sig), static_cast<unsigned long>(unopened));
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        std::printf(i == 0 ? "{" : ",{");
+        print_json_fields(entries[i].result, entries[i].pid, sig, entries[i].exited);
+        std::printf(",\"skipped\":%s}", json_bool(entries[i].skipped));
+    }
+    std::printf("]}\n");
+    return code;
 }
 
 /* Closes the handles it holds, however the run ends. */
@@ -355,11 +439,14 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
              unsigned long wait_ms) {
     HeldHandles held;
     const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    std::vector<TreeEntry> entries;
     if (target == nullptr) {
         const DWORD error = GetLastError();
-        std::fprintf(stderr, "Error: can't open process %lu (win32 error %lu); nothing sent.\n",
-                     static_cast<unsigned long>(pid), static_cast<unsigned long>(error));
-        return exit_for_open_error(error);
+        if (!g_json) {
+            std::fprintf(stderr, "Error: can't open process %lu (win32 error %lu); nothing sent.\n",
+                         static_cast<unsigned long>(pid), static_cast<unsigned long>(error));
+        }
+        return finish_tree(exit_for_open_error(error), status_for_open_error(error), pid, sig, 0, entries);
     }
 
     /* Room for most trees at once; if the tree is larger (or grows), ask again with the count needed. */
@@ -374,11 +461,13 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         capacity = static_cast<std::size_t>(count) + 16;
     }
     if (status != WK_OK) {
-        std::fprintf(stderr, "Error: can't list the child processes of %lu: %s; nothing sent.\n",
-                     static_cast<unsigned long>(pid), wk_status_string(status));
+        if (!g_json) {
+            std::fprintf(stderr, "Error: can't list the child processes of %lu: %s; nothing sent.\n",
+                         static_cast<unsigned long>(pid), wk_status_string(status));
+        }
         held.handles.clear();
         CloseHandle(target);
-        return exit_for(status);
+        return finish_tree(exit_for(status), status, pid, sig, unopened, entries);
     }
     held.handles.resize(count);
     if (include_target) {
@@ -389,16 +478,21 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
 
     int code = kOk;
     if (unopened != 0) {
-        std::fprintf(stderr, "Error: %lu child process(es) can't be opened by this process and won't be signaled.\n",
-                     static_cast<unsigned long>(unopened));
+        if (!g_json) {
+            std::fprintf(stderr,
+                         "Error: %lu child process(es) can't be opened by this process and won't be signaled.\n",
+                         static_cast<unsigned long>(unopened));
+        }
         code = kPermission;
     }
     if (held.handles.empty()) {
         if (code == kOk) {
-            std::fprintf(stderr, "Error: process %lu has no child processes.\n", static_cast<unsigned long>(pid));
+            if (!g_json) {
+                std::fprintf(stderr, "Error: process %lu has no child processes.\n", static_cast<unsigned long>(pid));
+            }
             code = kNoSuchProcess;
         }
-        return code;
+        return finish_tree(code, WK_OK, pid, sig, unopened, entries);
     }
 
     /* Decided before anything is sent: once its children have exited, a cmd.exe has none left to tell by. */
@@ -409,31 +503,40 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         }
     }
 
-    std::vector<void*> signaled;
+    std::vector<std::size_t> signaled; /* indexes into held.handles and entries */
+    entries.resize(held.handles.size());
     for (std::size_t i = 0; i < held.handles.size(); ++i) {
         void* process = held.handles[i];
         const unsigned long process_pid = GetProcessId(static_cast<HANDLE>(process));
+        entries[i].pid = process_pid;
         if (skip[i]) {
-            std::printf("Skipped process %lu (cmd.exe with child processes): it ends when they do; given %s it "
-                        "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
-                        process_pid, signal_name(sig));
-            signaled.push_back(process); /* --wait waits for it too */
+            if (!g_json) {
+                std::printf("Skipped process %lu (cmd.exe with child processes): it ends when they do; given %s it "
+                            "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
+                            process_pid, signal_name(sig));
+            }
+            entries[i].skipped = true;
+            signaled.push_back(i); /* --wait waits for it too */
             continue;
         }
-        wk_result result{};
+        wk_result& result = entries[i].result;
         result.struct_size = sizeof(wk_result);
         wk_send_handle(process, sig, &opts, &result);
         if (result.status == WK_ERR_NO_SUCH_PROCESS) {
-            std::printf("Process %lu has already exited.\n", process_pid);
+            if (!g_json) {
+                std::printf("Process %lu has already exited.\n", process_pid);
+            }
             continue;
         }
-        print_result(result, sig, process_pid);
+        if (!g_json) {
+            print_result(result, sig, process_pid);
+        }
         int this_code = exit_for(result.status);
         if (close_end_failed(result)) {
             this_code = kStillRunning;
         }
         if (result.status == WK_OK || result.status == WK_REQUESTED) {
-            signaled.push_back(process);
+            signaled.push_back(i);
         }
         if (code == kOk && this_code != kOk) {
             code = this_code;
@@ -444,18 +547,18 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         /* One deadline for all of them. */
         const ULONGLONG deadline = GetTickCount64() + wait_ms;
         bool all_exited = true;
-        for (void* process : signaled) {
+        for (const std::size_t i : signaled) {
             const ULONGLONG now = GetTickCount64();
             const unsigned long left = now < deadline ? static_cast<unsigned long>(deadline - now) : 0;
-            const int waited = wait_for_exit_or_report(static_cast<HANDLE>(process),
-                                                       GetProcessId(static_cast<HANDLE>(process)), left);
+            const int waited = wait_for_exit_or_report(static_cast<HANDLE>(held.handles[i]), entries[i].pid, left);
+            entries[i].exited = waited == kOk ? 1 : 0;
             all_exited = all_exited && waited == kOk;
         }
         if (code == kOk && !all_exited) {
             code = kStillRunning;
         }
     }
-    return code;
+    return finish_tree(code, WK_OK, pid, sig, unopened, entries);
 }
 #endif
 
@@ -568,6 +671,10 @@ int main(int argc, char* argv[]) {
             flags |= WK_FLAG_DEBUG_TRACE;
             continue;
         }
+        if (std::strcmp(arg, "--json") == 0) {
+            g_json = true;
+            continue;
+        }
         if (arg[0] == '-') {
             const SignalName* found = find_signal(arg);
             if (found == nullptr) {
@@ -650,11 +757,17 @@ int main(int argc, char* argv[]) {
         if (held == nullptr) {
             /* Refuse before sending: a signal sent to a process we can't wait for would be reported as failed. */
             const DWORD error = GetLastError();
-            std::fprintf(stderr, "Error: can't wait for process %lu (win32 error %lu); nothing sent.\n",
-                         static_cast<unsigned long>(pid), static_cast<unsigned long>(error));
-            return error == ERROR_INVALID_PARAMETER ? kNoSuchProcess
-                   : error == ERROR_ACCESS_DENIED   ? kPermission
-                                                    : kSystem;
+            if (g_json) {
+                result.status = status_for_open_error(error);
+                result.win32_error = error;
+                std::printf("{");
+                print_json_fields(result, static_cast<unsigned long>(pid), signal->sig, -1);
+                std::printf("}\n");
+            } else {
+                std::fprintf(stderr, "Error: can't wait for process %lu (win32 error %lu); nothing sent.\n",
+                             static_cast<unsigned long>(pid), static_cast<unsigned long>(error));
+            }
+            return exit_for_open_error(error);
         }
     }
     if (held != nullptr) {
@@ -665,22 +778,31 @@ int main(int argc, char* argv[]) {
 #else
     wk_send(pid, signal->sig, &opts, &result);
 #endif
-    print_result(result, signal->sig, static_cast<unsigned long>(pid));
+    if (!g_json) {
+        print_result(result, signal->sig, static_cast<unsigned long>(pid));
+    }
     int code = exit_for(result.status);
+    int exited = -1;
     if (close_end_failed(result)) {
         code = kStillRunning;
     } else if (wait_requested) {
         if (result.status == WK_REQUESTED || result.status == WK_OK) {
 #if defined(_WIN32)
             code = wait_for_exit_or_report(held, static_cast<unsigned long>(pid), wait_ms);
+            exited = code == kOk ? 1 : 0;
 #else
             std::fprintf(stderr, "--wait is supported on Windows only.\n");
             code = kUsage;
 #endif
-        } else {
+        } else if (!g_json) {
             std::fprintf(stderr, "--wait not applied: the signal was not sent (status %s).\n",
                          wk_status_string(result.status));
         }
+    }
+    if (g_json) {
+        std::printf("{");
+        print_json_fields(result, static_cast<unsigned long>(pid), signal->sig, exited);
+        std::printf("}\n");
     }
 #if defined(_WIN32)
     if (held != nullptr) {

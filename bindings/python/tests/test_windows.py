@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
+import subprocess
+import sys
 import sysconfig
 import time
 from pathlib import Path
@@ -268,3 +271,86 @@ def test_sigclose_reaches_a_console_process(pids: list[int]) -> None:
     result = wk.kill(pid, "SIGCLOSE", wait=15)
     assert result.ok
     assert result.exited is True
+
+
+# A parent and a child that both ignore Ctrl+C: "ready <child>", then "ready <parent>".
+STUBBORN_TREE = (
+    "import os, signal, subprocess, sys, time\n"
+    "signal.signal(signal.SIGINT, lambda *_: None)\n"
+    "code = 'import os, signal, time\\n"
+    "signal.signal(signal.SIGINT, lambda *_: None)\\n"
+    'print("ready", os.getpid(), flush=True)\\n'
+    "while True: time.sleep(1)\\n'\n"
+    "child = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, text=True)\n"
+    "print(child.stdout.readline().strip(), flush=True)\n"
+    "print('ready', os.getpid(), flush=True)\n"
+    "while True: time.sleep(1)\n"
+)
+
+
+def test_force_after_ends_a_process_that_stays(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    began = time.monotonic()
+    result = wk.kill(pid, "SIGINT", force_after=0.5)
+    assert (result.ok, result.method, result.forced, result.exited) == (True, "kernel32", True, True)
+    assert time.monotonic() - began < 3
+
+    _, pid = start_stays()
+    pids.append(pid)
+    result = wk.kill(pid, "SIGINT", force_after=0.3, wait=0.3)  # the grace waits for the exit past wait
+    assert (result.forced, result.exited) == (True, True)
+
+    _, started, log = start_child()
+    pids.extend(started)
+    result = wk.kill(started[0], "SIGINT", force_after=5)
+    assert (result.forced, result.exited) == (False, True)
+    assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def test_kill_tree_force_after_forces_every_process(pids: list[int]) -> None:
+    _, started = start_ready([PYTHON, "-c", STUBBORN_TREE], 2)
+    pids.extend(started)
+    began = time.monotonic()
+    result = wk.kill_tree(started[1], "SIGINT", force_after=0.5)
+    assert result.ok
+    assert [p.pid for p in result.processes] == started
+    assert all(p.forced and p.exited for p in result.processes)
+    assert time.monotonic() - began < 4
+
+
+def test_cancelling_ends_the_wait_and_nothing_is_forced(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+
+    async def run() -> None:
+        task = asyncio.ensure_future(wk.kill_tree_async(pid, "SIGINT", wait=30, force_after=1))
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    began = time.monotonic()
+    asyncio.run(run())
+    assert time.monotonic() - began < 2
+    time.sleep(1.5)
+    assert is_running(pid), "not forced after the cancel"
+
+
+def test_the_command_on_a_tree(pids: list[int]) -> None:
+    _, started, log = start_child(depth=1)
+    pids.extend(started)
+    done = subprocess.run(
+        [sys.executable, "-m", "windows_kill", "-SIGINT", "--tree", "--wait=15000", "--json", str(started[1])],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    assert (result["ok"], result["list_status"]) == (True, "ok")
+    assert [(p["pid"], p["method"], p["exited"]) for p in result["processes"]] == [
+        (started[0], "kernel32", True),
+        (started[1], "kernel32", True),
+    ]
+    assert sorted(logged(log)) == sorted(f"{p} SIGINT" for p in started)

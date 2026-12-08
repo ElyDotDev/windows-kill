@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import json
+import logging
 import pickle
 import signal
 import subprocess
 import sys
+import threading
+import time
 from typing import Any
 
 import pytest
-from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, start_child
+from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, start_child, start_stays
 
 import windows_kill as wk
+from windows_kill.__main__ import main
 from windows_kill._version import LIBRARY_VERSION
 
 
@@ -57,6 +62,12 @@ BAD_ARGUMENTS: list[tuple[type[Exception], tuple[Any, ...], dict[str, Any]]] = [
     (ValueError, (NO_SUCH_PID, "SIGCLOSE"), {"close_ends_process": 0}),
     (ValueError, (NO_SUCH_PID, "SIGCLOSE"), {"close_ends_process": 3601}),
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"reject": False, "wait": -1}),
+    (ValueError, (NO_SUCH_PID, "SIGINT"), {"force_after": -1}),
+    (TypeError, (NO_SUCH_PID, "SIGINT"), {"force_after": "1"}),
+    (ValueError, (NO_SUCH_PID, "SIGINT"), {"force_after": 2, "wait": 1}),
+    (ValueError, (NO_SUCH_PID, "SIGKILL"), {"force_after": 1}),
+    (ValueError, (NO_SUCH_PID, signal.SIGTERM), {"force_after": 1, "wait": 0.5}),
+    (ValueError, (NO_SUCH_PID, 0), {"force_after": 1}),
 ]
 
 
@@ -98,7 +109,7 @@ def test_windows_kill_error() -> None:
 
 
 def test_results_are_frozen() -> None:
-    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, None)
+    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, None, False)
     with pytest.raises(AttributeError):
         result.ok = False  # type: ignore[misc]
     assert pickle.loads(pickle.dumps(result)) == result
@@ -176,3 +187,132 @@ def test_an_exited_process_is_not_signaled() -> None:
     assert wk.kill_tree(process, "SIGINT", reject=False).list_status == "no-such-process"
     with pytest.raises(ProcessLookupError):
         asyncio.run(wk.kill_async(process, "SIGINT"))
+
+
+def test_each_call_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger="windows_kill"):
+        wk.kill(NO_SUCH_PID, "SIGINT", reject=False)
+    assert caplog.messages == [
+        f"kill pid {NO_SUCH_PID} signal SIGINT: no-such-process, method None, win32 error 0, exited None, forced False"
+    ]
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="off Windows only")
+def test_off_windows_force_after(pids: list[int]) -> None:
+    process, pid = start_stays()
+    pids.append(pid)
+    began = time.monotonic()
+    result = wk.kill(process, "SIGINT", force_after=0.3)
+    assert (result.ok, result.forced, result.exited) == (True, True, True)
+    assert time.monotonic() - began < 3
+
+    _, pid = start_stays()
+    pids.append(pid)
+    result = wk.kill(pid, "SIGINT", force_after=0.3, wait=0.3)  # a bare PID; the grace still waits for the exit
+    assert (result.forced, result.exited) == (True, True)
+
+    _, started, log = start_child()
+    pids.extend(started)
+    result = wk.kill(started[0], "SIGINT", force_after=5)
+    assert (result.forced, result.exited) == (False, True), "it exited on its own: nothing forced"
+    assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def test_cancelling_the_task_ends_the_wait(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+
+    async def run() -> None:
+        task = asyncio.ensure_future(wk.kill_async(pid, "SIGINT", wait=30, force_after=1))
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    began = time.monotonic()
+    asyncio.run(run())
+    deadline = time.monotonic() + 2
+    while any(t.name == "windows-kill" for t in threading.enumerate()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not any(t.name == "windows-kill" for t in threading.enumerate()), "the call's thread ended"
+    assert time.monotonic() - began < 2
+    time.sleep(1)  # past force_after: nothing was forced after the cancel
+    assert wk.kill(pid, 0, reject=False).ok
+
+
+def run_command(*args: str) -> tuple[int, str, str]:
+    done = subprocess.run([sys.executable, "-m", "windows_kill", *args], capture_output=True, text=True, check=False)
+    return done.returncode, done.stdout, done.stderr
+
+
+def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--version"]) == 0
+    assert capsys.readouterr().out.startswith(f"Windows Kill {LIBRARY_VERSION}\n")
+    assert main(["-h"]) == 0
+    assert "--json" in capsys.readouterr().out
+    assert main(["-l"]) == 0
+    for args in (
+        [],
+        ["-SIGINT"],
+        ["1234"],
+        ["-SIGHUP", "1234"],
+        ["-SIGINT", "-SIGBREAK", "1234"],
+        ["-SIGINT", "12", "34"],
+        ["-SIGINT", "0"],
+        ["-SIGINT", "x"],
+        ["-SIGINT", "4294967296"],
+        ["-SIGINT", "--wait=-1", "1234"],
+        ["-SIGINT", "--wait=3600001", "1234"],
+        ["-SIGINT", "--method=bogus", "1234"],
+        ["-SIGINT", "--close-ends-process", "1234"],
+        ["-SIGINT", "--tree", "--children", "1234"],
+        ["-SIGCLOSE", "--tree", "--close-ends-process", "1234"],
+        ["-SIGINT", "--tree", "--allow-console-wide", "1234"],
+    ):
+        assert main(args) == 1, args
+    assert run_command("--version")[0] == 0
+
+
+def test_the_command_json(pids: list[int]) -> None:
+    code, out, _ = run_command("-SIGINT", "--json", str(NO_SUCH_PID))
+    assert code == 3
+    assert json.loads(out) == {
+        "ok": False,
+        "requested": False,
+        "pid": NO_SUCH_PID,
+        "signal": "SIGINT",
+        "method": None,
+        "status": "no-such-process",
+        "reason": None,
+        "win32_error": 0,
+        "others_may_have_received": False,
+        "process_not_ended": False,
+        "exited": None,
+    }
+    code, out, err = run_command("-SIGKILL", "--json", str(NO_SUCH_PID))
+    assert (code, json.loads(out)["reason"]) == (6, "flag-required")
+    code, out, err = run_command("-SIGKILL", str(NO_SUCH_PID))
+    assert (code, err) == (6, "Error: -SIGKILL needs --allow-terminate.\n")
+
+    _, started, log = start_child()
+    pids.extend(started)
+    code, out, _ = run_command("-SIGINT", "--wait=10000", "--json", str(started[0]))
+    assert code == 0
+    result = json.loads(out)
+    assert (result["ok"], result["exited"]) == (True, True)
+    assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="off Windows only")
+def test_the_command_off_windows(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    code, out, _ = run_command("-SIGINT", "--wait=200", str(pid))
+    assert code == 8
+    assert out.splitlines() == [
+        f"Signal sent successfully. type: SIGINT | pid: {pid} | method: os.kill",
+        f"Process {pid} is still running after 200 ms.",
+    ]
+    code, _, err = run_command("-SIGINT", "--tree", str(pid))
+    assert code == 1
+    assert "Windows only" in err

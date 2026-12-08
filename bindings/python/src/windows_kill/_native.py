@@ -27,16 +27,26 @@ WK_ERR_BUFFER_TOO_SMALL = 8
 
 WK_SIGINT = 2
 WK_SIGBREAK = 1
+WK_SIGKILL = 9
+_WK_METHOD_TERMINATE = 0x20
+_WK_FLAG_DEBUG_TRACE = 0x01
+_WK_FLAG_ALLOW_TERMINATE = 0x08
+
+_PROCESS_TERMINATE = 0x0001
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _SYNCHRONIZE = 0x00100000
 _WAIT_OBJECT_0 = 0
+_WAIT_OBJECT_1 = 1
 _WAIT_TIMEOUT = 0x102
 _INFINITE = 0xFFFFFFFF
 _ERROR_ACCESS_DENIED = 5
 _ERROR_INVALID_PARAMETER = 87
 _ERROR_NOT_ENOUGH_MEMORY = 8
 _MAX_PATH = 260
+
+# TerminateProcess returns before the process has ended: after a force, wait at least this long for it.
+FORCE_GRACE_MS = 1000
 
 # OpenProcess ignores a PID's two low bits, so 1233 would open process 1232. The library refuses such a
 # PID; this module opens processes by PID itself and hands the handles on, so it refuses them too.
@@ -75,6 +85,7 @@ class Outcome:
     notes: int = 0
     skipped: bool = False
     exited: int = -1  # -1: not waited for; 0: still running after the wait; 1: exited
+    forced: bool = False  # still running at force_after_ms, and SIGKILL succeeded
 
 
 @dataclass
@@ -131,6 +142,15 @@ class _Library:
         self.QueryFullProcessImageNameW = kernel32.QueryFullProcessImageNameW
         self.QueryFullProcessImageNameW.argtypes = [handle, u32, ctypes.c_wchar_p, ctypes.POINTER(u32)]
         self.QueryFullProcessImageNameW.restype = ctypes.c_int
+        self.WaitForMultipleObjects = kernel32.WaitForMultipleObjects
+        self.WaitForMultipleObjects.argtypes = [u32, ctypes.POINTER(handle), ctypes.c_int, u32]
+        self.WaitForMultipleObjects.restype = u32
+        self.CreateEventW = kernel32.CreateEventW
+        self.CreateEventW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p]
+        self.CreateEventW.restype = handle
+        self.SetEvent = kernel32.SetEvent
+        self.SetEvent.argtypes = [handle]
+        self.SetEvent.restype = ctypes.c_int
 
 
 _lock = threading.Lock()
@@ -182,6 +202,50 @@ def _wait_ms(ms: int) -> int:
     return _INFINITE - 1 if ms >= _INFINITE else ms
 
 
+class Cancel:
+    """Ends a call's wait at once, from another thread: an async call's task was cancelled. `flag` is for
+    waits off Windows; on Windows a manual-reset event is waited on beside the process."""
+
+    def __init__(self) -> None:
+        self.flag = threading.Event()
+        self._lock = threading.Lock()
+        self.event: int | None = library().CreateEventW(None, 1, 0, None) if sys.platform == "win32" else None
+
+    def set(self) -> None:
+        with self._lock:
+            self.flag.set()
+            if self.event:
+                library().SetEvent(self.event)
+
+    def close(self) -> None:
+        with self._lock:
+            if self.event:
+                library().CloseHandle(self.event)
+                self.event = None
+
+
+def _wait_for(lib: _Library, process: int, cancel: Cancel | None, ms: int) -> str:
+    """Waits up to ms for the process to exit: 'exited', 'timeout' or 'cancelled'."""
+    if cancel is None or not cancel.event:
+        exited = lib.WaitForSingleObject(process, _wait_ms(ms)) == _WAIT_OBJECT_0
+        return "exited" if exited else "timeout"
+    handles = (ctypes.c_void_p * 2)(process, cancel.event)
+    r = lib.WaitForMultipleObjects(2, handles, 0, _wait_ms(ms))
+    return "exited" if r == _WAIT_OBJECT_0 else "cancelled" if r == _WAIT_OBJECT_1 else "timeout"
+
+
+def _force(lib: _Library, process: int, flags: int) -> bool:
+    """SIGKILL (TerminateProcess) through the held handle, with the request's trace flag."""
+    opts = _options(_WK_METHOD_TERMINATE, (flags & _WK_FLAG_DEBUG_TRACE) | _WK_FLAG_ALLOW_TERMINATE, 0)
+    result = _Result(ctypes.sizeof(_Result))
+    return lib.send_handle(process, WK_SIGKILL, ctypes.byref(opts), ctypes.byref(result)) in (WK_OK, WK_REQUESTED)
+
+
+def _left_until(lib: _Library, deadline: int) -> int:
+    now: int = lib.GetTickCount64()
+    return max(0, deadline - now)
+
+
 def _status_for_open_error(error: int) -> int:
     if error == _ERROR_INVALID_PARAMETER:
         return WK_ERR_NO_SUCH_PROCESS
@@ -208,16 +272,36 @@ def _last_error() -> int:
     return 0
 
 
-def _open(lib: _Library, pid: int) -> tuple[int | None, int]:
-    """OpenProcess for waiting: (handle, 0), or (None, the Windows error)."""
-    handle: int | None = lib.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE, 0, pid)
+def _open(lib: _Library, pid: int, to_force: bool = False) -> tuple[int | None, int]:
+    """OpenProcess for waiting: (handle, 0), or (None, the Windows error). To force it, with PROCESS_TERMINATE
+    too, so the SIGKILL goes to this same process; one that refuses that right is held without it."""
+    access = _PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE
+    if to_force:
+        handle: int | None = lib.OpenProcess(access | _PROCESS_TERMINATE, 0, pid)
+        if handle:
+            return handle, 0
+        error = _last_error()
+        if error != _ERROR_ACCESS_DENIED:
+            return None, error
+    handle = lib.OpenProcess(access, 0, pid)
     if not handle:
         return None, _last_error()
     return handle, 0
 
 
-def send(pid: int, sig: int, methods: int, flags: int, close_end_ms: int, wait_ms: int) -> Outcome:
-    """One send; with wait_ms >= 0, waits on a handle held from before the send."""
+def send(
+    pid: int,
+    sig: int,
+    methods: int,
+    flags: int,
+    close_end_ms: int,
+    wait_ms: int,
+    force_after_ms: int = -1,
+    cancel: Cancel | None = None,
+) -> Outcome:
+    """One send; with wait_ms >= 0, waits on a handle held from before the send. With force_after_ms >= 0, a
+    process still running by then is sent SIGKILL through that handle, then waited for (at least
+    FORCE_GRACE_MS, past wait_ms if need be)."""
     lib = library()
     out = Outcome(pid=pid)
     result = _Result(ctypes.sizeof(_Result))
@@ -229,7 +313,7 @@ def send(pid: int, sig: int, methods: int, flags: int, close_end_ms: int, wait_m
     if pid & PID_IGNORED_BITS:
         out.status = WK_ERR_INVALID_ARGUMENT
         return out
-    held, error = _open(lib, pid)
+    held, error = _open(lib, pid, force_after_ms >= 0)
     if held is None:
         out.status = _status_for_open_error(error)
         out.win32_error = error
@@ -238,7 +322,16 @@ def send(pid: int, sig: int, methods: int, flags: int, close_end_ms: int, wait_m
         lib.send_handle(held, sig, ctypes.byref(opts), ctypes.byref(result))
         _fill(out, result)
         if out.status in (WK_OK, WK_REQUESTED):
-            out.exited = 1 if lib.WaitForSingleObject(held, _wait_ms(wait_ms)) == _WAIT_OBJECT_0 else 0
+            deadline = lib.GetTickCount64() + wait_ms
+            if force_after_ms >= 0:
+                first = _wait_for(lib, held, cancel, force_after_ms)
+                if first != "timeout":
+                    out.exited = 1 if first == "exited" else 0
+                    return out
+                out.forced = _force(lib, held, flags)
+            left = _left_until(lib, deadline)
+            waited = _wait_for(lib, held, cancel, max(left, FORCE_GRACE_MS) if out.forced else left)
+            out.exited = 1 if waited == "exited" else 0
     finally:
         lib.CloseHandle(held)
     return out
@@ -277,7 +370,16 @@ def _is_cmd_with_children(lib: _Library, process: int) -> bool:
     return status == WK_OK and (children.value != 0 or unopened.value != 0)
 
 
-def tree(pid: int, sig: int, methods: int, flags: int, include_root: bool, wait_ms: int) -> TreeOutcome:
+def tree(
+    pid: int,
+    sig: int,
+    methods: int,
+    flags: int,
+    include_root: bool,
+    wait_ms: int,
+    force_after_ms: int = -1,
+    cancel: Cancel | None = None,
+) -> TreeOutcome:
     """The process's descendants, deepest first, then (include_root) the process, each signaled on its own
     through a handle held from before the sends. Mirrors the CLI's --tree and --children."""
     lib = library()
@@ -285,7 +387,7 @@ def tree(pid: int, sig: int, methods: int, flags: int, include_root: bool, wait_
     if pid & PID_IGNORED_BITS:
         out.status = WK_ERR_INVALID_ARGUMENT
         return out
-    target, error = _open(lib, pid)
+    target, error = _open(lib, pid, force_after_ms >= 0)
     if target is None:
         out.status = _status_for_open_error(error)
         out.win32_error = error
@@ -332,11 +434,30 @@ def tree(pid: int, sig: int, methods: int, flags: int, include_root: bool, wait_
                 waited.append(i)
 
         if wait_ms >= 0:
-            deadline = lib.GetTickCount64() + wait_ms  # one deadline for all of them
+            # Two passes, so a process that outlives its wait (a skipped cmd.exe still running its batch file,
+            # or one that couldn't be forced) can't hold up the others: first force every process still running
+            # at the one force deadline, then wait for them all by the one overall deadline.
+            started = lib.GetTickCount64()
+            deadline = started + wait_ms
+            if force_after_ms >= 0:
+                forced_any = False
+                for i in waited:
+                    entry = out.entries[i]
+                    if entry.skipped:
+                        continue  # never forced: it ends when its children do
+                    first = _wait_for(lib, handles[i], cancel, _left_until(lib, started + force_after_ms))
+                    if first == "cancelled":
+                        return out
+                    if first == "timeout":
+                        entry.forced = _force(lib, handles[i], flags)
+                        forced_any = forced_any or entry.forced
+                if forced_any:  # one grace for all of them, from when the last one was forced
+                    deadline = max(deadline, lib.GetTickCount64() + FORCE_GRACE_MS)
             for i in waited:
-                left = max(0, deadline - lib.GetTickCount64())
-                signaled = lib.WaitForSingleObject(handles[i], _wait_ms(left)) == _WAIT_OBJECT_0
-                out.entries[i].exited = 1 if signaled else 0
+                waited_for = _wait_for(lib, handles[i], cancel, _left_until(lib, deadline))
+                out.entries[i].exited = 1 if waited_for == "exited" else 0
+                if waited_for == "cancelled":
+                    break
         return out
     finally:
         if handles:

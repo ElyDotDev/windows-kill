@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno as _errno
+import logging
 import math
 import os
 import select
@@ -121,6 +122,8 @@ class KillResult:
     """SIGCLOSE with close_ends_process: the process was still running afterwards and could not be ended."""
     exited: bool | None
     """With wait: whether the process exited in time; None without wait."""
+    forced: bool
+    """With force_after: it was still running then, and SIGKILL was sent."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,6 +353,7 @@ class _Request:
     flags: int
     close_end_ms: int
     wait_ms: int  # -1: no wait
+    force_after_ms: int  # -1: never forced
     include_root: bool
     exists_check: bool  # signal 0 on Windows
     unsupported: bool  # Windows: a signal it doesn't send, or a PID it never gives out
@@ -360,6 +364,7 @@ def _prepare(
     sig: object,
     *,
     wait: object,
+    force_after: object = None,
     methods: object,
     trace: object,
     allow_console_wide: object = False,
@@ -370,6 +375,14 @@ def _prepare(
     pid = _pid_of(target)
     given = _check_signal(sig)
     wait_ms = -1 if wait is None else _check_ms("wait", wait, _MAX_WAIT_MS)
+    force_ms = -1 if force_after is None else _check_ms("force_after", force_after, _MAX_WAIT_MS)
+    if force_ms >= 0:
+        if given in ("SIGKILL", 9, 0):
+            raise ValueError("force_after does not apply to SIGKILL or signal 0")
+        if wait is None:
+            wait_ms = min(force_ms + 5000, _MAX_WAIT_MS)
+        elif wait_ms < force_ms:
+            raise ValueError("The wait option must not be less than force_after")
     request = _Request(
         pid=pid,
         signal=given,
@@ -378,6 +391,7 @@ def _prepare(
         flags=0,
         close_end_ms=0,
         wait_ms=wait_ms,
+        force_after_ms=force_ms,
         include_root=_check_bool("include_root", include_root),
         exists_check=False,
         unsupported=False,
@@ -451,6 +465,7 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
         others_may_have_received=o.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
         exited=None if o.exited < 0 else o.exited == 1,
+        forced=o.forced,
     )
 
 
@@ -474,6 +489,7 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
         r.others_may_have_received,
         r.process_not_ended,
         r.exited,
+        r.forced,
         o.skipped,
     )
 
@@ -502,6 +518,7 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
         others_may_have_received=False,
         process_not_ended=False,
         exited=None,
+        forced=False,
     )
 
 
@@ -641,7 +658,7 @@ def _is_running(pid: int) -> bool:
         return True
 
 
-def _wait_kqueue(pid: int, ms: int) -> bool | None:
+def _wait_kqueue(pid: int, ms: float) -> bool | None:
     """macOS: whether the process exited within ms, from kqueue's exit event, which comes when
     it exits, before its parent reaps it. None elsewhere."""
     if sys.platform != "darwin":
@@ -667,7 +684,7 @@ def _wait_kqueue(pid: int, ms: int) -> bool | None:
         queue.close()
 
 
-def _wait_off_windows(target: object, pid: int, ms: int) -> bool:
+def _exited_within(target: object, pid: int, ms: float) -> bool:
     """Whether the process exited within ms. A subprocess.Popen is waited for with its own wait()."""
     wait = getattr(target, "wait", None)
     if callable(wait) and hasattr(target, "poll"):
@@ -691,6 +708,53 @@ def _wait_off_windows(target: object, pid: int, ms: int) -> bool:
         time.sleep(min(0.025, left))
 
 
+def _wait_off_windows(target: object, pid: int, ms: int, cancel: _native.Cancel | None) -> str:
+    """Waits up to ms for the process to exit: 'exited', 'timeout' or 'cancelled'. With a cancel, in steps of
+    50 ms, checking it between them."""
+    deadline = time.monotonic() + ms / 1000
+    while True:
+        if cancel is not None and cancel.flag.is_set():
+            return "cancelled"
+        left = max(0.0, deadline - time.monotonic())
+        step = left if cancel is None else min(left, 0.05)
+        if _exited_within(target, pid, step * 1000):
+            return "exited"
+        if step >= left:
+            return "timeout"
+
+
+def _force_off_windows(target: object, pid: int) -> bool:
+    """SIGKILL. A subprocess.Popen's own send_signal does nothing once it is reaped, when its PID may be
+    another process's; a bare PID can't be guarded that way."""
+    if sys.platform == "win32":
+        return False
+    try:
+        if isinstance(target, subprocess.Popen):
+            target.send_signal(_signal.SIGKILL)
+        else:
+            os.kill(pid, _signal.SIGKILL)
+    except OSError:
+        return False
+    return True
+
+
+def _finish_off_windows(
+    target: object, request: _Request, result: KillResult, cancel: _native.Cancel | None
+) -> KillResult:
+    """The wait after os.kill(), and with force_after, SIGKILL to a process still running then."""
+    forced = False
+    if request.force_after_ms >= 0:
+        first = _wait_off_windows(target, request.pid, request.force_after_ms, cancel)
+        if first != "timeout":
+            return replace(result, exited=first == "exited")
+        forced = _force_off_windows(target, request.pid)
+        left = request.wait_ms - request.force_after_ms
+        waited = _wait_off_windows(target, request.pid, max(left, _native.FORCE_GRACE_MS) if forced else left, cancel)
+    else:
+        waited = _wait_off_windows(target, request.pid, request.wait_ms, cancel)
+    return replace(result, exited=waited == "exited", forced=forced)
+
+
 def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
     return _error("ENOTSUP", f"kill ENOTSUP: {what} on {sys.platform}", pid)
 
@@ -698,7 +762,7 @@ def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
 # ---- The API ------------------------------------------------------------------------------------------
 
 
-def _send(target: object, request: _Request) -> KillResult:
+def _send(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillResult:
     if _has_exited(target):
         return _plain_result(request, "no-such-process", None)
     if request.unsupported:
@@ -708,18 +772,43 @@ def _send(target: object, request: _Request) -> KillResult:
     if request.wk_signal is None:
         result = _via_os_kill(request)
         if result.ok and request.wait_ms >= 0:
-            exited = _wait_off_windows(target, request.pid, request.wait_ms)
-            result = replace(result, exited=exited)
+            result = _finish_off_windows(target, request, result, cancel)
         return result
     return _from_native(
         request,
         _native.send(
-            request.pid, request.wk_signal, request.methods, request.flags, request.close_end_ms, request.wait_ms
+            request.pid,
+            request.wk_signal,
+            request.methods,
+            request.flags,
+            request.close_end_ms,
+            request.wait_ms,
+            request.force_after_ms,
+            cancel,
         ),
     )
 
 
+_log = logging.getLogger("windows_kill")
+
+
+def _log_result(name: str, result: KillResult) -> None:
+    _log.debug(
+        "%s pid %d signal %s: %s, method %s, win32 error %d, exited %s, forced %s",
+        name,
+        result.pid,
+        result.signal,
+        result.status,
+        result.method,
+        result.win32_error,
+        result.exited,
+        result.forced,
+    )
+
+
 def _finish(result: KillResult, reject: bool) -> KillResult:
+    if _log.isEnabledFor(logging.DEBUG):
+        _log_result("kill", result)
     error = _error_for(result) if reject else None
     if error is not None:
         raise error
@@ -731,6 +820,7 @@ def kill(
     signal: KillSignal = "SIGTERM",
     *,
     wait: float | None = None,
+    force_after: float | None = None,
     reject: bool = True,
     allow_console_wide: bool = False,
     close_ends_process: float | bool | None = None,
@@ -739,12 +829,18 @@ def kill(
 ) -> KillResult:
     """Sends a signal, like os.kill(). Returns the result when it was delivered (or, for SIGTERM, requested),
     and with `wait` (seconds), once the process exited. Raises a WindowsKillError otherwise, unless reject is
-    False: then it returns the result either way (check result.ok). Blocks until done: see kill_async."""
+    False: then it returns the result either way (check result.ok). Blocks until done: see kill_async.
+
+    With `force_after` (seconds), a process still running that long after the signal is sent SIGKILL, then
+    waited for (at least 1 s more); result.forced tells. Only once the signal was delivered. On Windows the
+    SIGKILL goes through the handle held from before the signal, so never to another process given the PID.
+    `wait` then defaults to force_after + 5 and can't be less than it."""
     reject = _check_bool("reject", reject)
     request = _prepare(
         target,
         signal,
         wait=wait,
+        force_after=force_after,
         methods=methods,
         trace=trace,
         allow_console_wide=allow_console_wide,
@@ -770,17 +866,38 @@ def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
 
 
 def _finish_tree(result: KillTreeResult, reject: bool) -> KillTreeResult:
+    if _log.isEnabledFor(logging.DEBUG):
+        _log.debug(
+            "kill_tree pid %d signal %s: list %s, ok %s, %d processes, %d unopened",
+            result.pid,
+            result.signal,
+            result.list_status,
+            result.ok,
+            len(result.processes),
+            result.unopened,
+        )
+        for entry in result.processes:
+            _log_result("kill_tree entry (skipped)" if entry.skipped else "kill_tree entry", entry)
     error = _tree_error_for(result) if reject else None
     if error is not None:
         raise error
     return result
 
 
-def _tree(target: object, request: _Request) -> KillTreeResult:
+def _tree(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillTreeResult:
     checked = _check_tree(target, request)
     if isinstance(checked, KillTreeResult):
         return checked
-    outcome = _native.tree(request.pid, checked, request.methods, request.flags, request.include_root, request.wait_ms)
+    outcome = _native.tree(
+        request.pid,
+        checked,
+        request.methods,
+        request.flags,
+        request.include_root,
+        request.wait_ms,
+        request.force_after_ms,
+        cancel,
+    )
     return _from_native_tree(request, outcome)
 
 
@@ -790,6 +907,7 @@ def kill_tree(
     *,
     include_root: bool = True,
     wait: float | None = None,
+    force_after: float | None = None,
     reject: bool = True,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
@@ -801,17 +919,28 @@ def kill_tree(
     it returns the KillTreeResult either way (check ok, and list_status for why nothing was sent).
     Windows only: raises ENOTSUP elsewhere."""
     reject = _check_bool("reject", reject)
-    request = _prepare(target, signal, wait=wait, methods=methods, trace=trace, include_root=include_root, tree=True)
+    request = _prepare(
+        target,
+        signal,
+        wait=wait,
+        force_after=force_after,
+        methods=methods,
+        trace=trace,
+        include_root=include_root,
+        tree=True,
+    )
     return _finish_tree(_tree(target, request), reject)
 
 
 _T = TypeVar("_T")
 
 
-async def _on_own_thread(run: Callable[[], _T]) -> _T:
-    """run() on a thread of its own, awaited: a long wait never holds up the event loop or its executor.
-    The thread is not a daemon, so a wait keeps Python running until it ends, as a send can't be undone."""
+async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
+    """run(cancel) on a thread of its own, awaited: a long wait never holds up the event loop or its executor.
+    Cancelling the awaiting task sets cancel, which ends the thread's wait at once (nothing is forced after
+    it); the signal, once sent, can't be taken back. The thread is not a daemon."""
     loop = asyncio.get_running_loop()
+    cancel = _native.Cancel()
     future: asyncio.Future[_T] = loop.create_future()
 
     def settle(value: _T | None, error: BaseException | None) -> None:
@@ -826,14 +955,20 @@ async def _on_own_thread(run: Callable[[], _T]) -> _T:
         value: _T | None = None
         error: BaseException | None = None
         try:
-            value = run()
+            value = run(cancel)
         except BaseException as caught:  # noqa: BLE001 - handed to the awaiting coroutine
             error = caught
+        finally:
+            cancel.close()
         with contextlib.suppress(RuntimeError):  # the event loop has closed: nobody is waiting any more
             loop.call_soon_threadsafe(settle, value, error)
 
     threading.Thread(target=worker, name="windows-kill", daemon=False).start()
-    return await future
+    try:
+        return await future
+    except asyncio.CancelledError:
+        cancel.set()
+        raise
 
 
 async def kill_async(
@@ -841,25 +976,28 @@ async def kill_async(
     signal: KillSignal = "SIGTERM",
     *,
     wait: float | None = None,
+    force_after: float | None = None,
     reject: bool = True,
     allow_console_wide: bool = False,
     close_ends_process: float | bool | None = None,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
 ) -> KillResult:
-    """kill(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
+    """kill(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts.
+    Cancelling the task ends a wait at once, and nothing is forced after it; the signal was sent already."""
     reject = _check_bool("reject", reject)
     request = _prepare(
         target,
         signal,
         wait=wait,
+        force_after=force_after,
         methods=methods,
         trace=trace,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
     )
-    result = await _on_own_thread(lambda: _send(target, request))
+    result = await _on_own_thread(lambda cancel: _send(target, request, cancel))
     return _finish(result, reject)
 
 
@@ -869,15 +1007,25 @@ async def kill_tree_async(
     *,
     include_root: bool = True,
     wait: float | None = None,
+    force_after: float | None = None,
     reject: bool = True,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
 ) -> KillTreeResult:
     """kill_tree(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
     reject = _check_bool("reject", reject)
-    request = _prepare(target, signal, wait=wait, methods=methods, trace=trace, include_root=include_root, tree=True)
+    request = _prepare(
+        target,
+        signal,
+        wait=wait,
+        force_after=force_after,
+        methods=methods,
+        trace=trace,
+        include_root=include_root,
+        tree=True,
+    )
     checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts
     if isinstance(checked, KillTreeResult):
         return _finish_tree(checked, reject)
-    result = await _on_own_thread(lambda: _tree(target, request))
+    result = await _on_own_thread(lambda cancel: _tree(target, request, cancel))
     return _finish_tree(result, reject)
