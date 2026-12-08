@@ -3,6 +3,8 @@
 
 ### Send signal to process by PID in Windows, like POSIX kill
 
+[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/windows-kill/next)](https://www.npmjs.com/package/windows-kill) [![PyPI](https://img.shields.io/pypi/v/windows-kill)](https://pypi.org/project/windows-kill/) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ElyDotDev/windows-kill/badge)](https://scorecard.dev/viewer/?uri=github.com/ElyDotDev/windows-kill)
+
 Windows has no process signaling mechanism like what POSIX provide using the kill command. But **windows-kill** could send signal to process by PID. :)
 
 ## Why windows-kill?

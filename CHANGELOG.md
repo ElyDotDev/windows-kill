@@ -4,6 +4,12 @@
 
 Changes since 4.0.0-beta.7. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
 
+### Repository
+
+- Dependabot keeps the pinned GitHub Actions and the npm and Python tools current: weekly, one grouped pull request per ecosystem, and only versions out for at least a week.
+- OpenSSF Scorecard checks the repository's security practices weekly and on each push to develop; the README shows its badge, with CI, npm and PyPI.
+- An issue form for bug reports asks for the part, the version, Windows and the architecture, and a trace.
+
 ## 4.0.0-beta.7
 
 Changes since 4.0.0-beta.6. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.

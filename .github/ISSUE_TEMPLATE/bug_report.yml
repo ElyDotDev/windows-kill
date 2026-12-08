@@ -1,0 +1,47 @@
+name: Bug report
+description: A signal that wasn't delivered, a crash, or anything else that doesn't work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, don't open an issue: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/develop/SECURITY.md).
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - Command line (windows-kill.exe)
+        - npm package
+        - Python package
+        - C/C++ library
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: windows-kill version
+      description: "`windows-kill -v`, the npm or PyPI version, or `wk_version_string()`."
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and architecture
+      description: For example Windows 11 24H2, x64. Say if the target or the caller is 32-bit, or runs emulated on ARM64.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you ran, what you expected, and what happened
+      description: The command or code, and the target program (a console program, a GUI one, a cmd.exe running a batch file, ...).
+    validations:
+      required: true
+  - type: textarea
+    id: trace
+    attributes:
+      label: Trace
+      description: |
+        The output with tracing on: `windows-kill --trace ...`, `trace: true` (or `NODE_DEBUG=windows-kill`) in Node.js, `trace=True` in Python.
+      render: text
