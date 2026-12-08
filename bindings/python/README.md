@@ -162,7 +162,7 @@ The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [he
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.5 are not signed yet. The Windows binaries in this package are built from source by the repository's release workflow; the project's [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.6 are not signed yet. The Windows binaries in this package are built from source by the repository's release workflow; the project's [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
 
 ## Security
 

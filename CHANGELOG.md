@@ -2,9 +2,9 @@
 
 ## 4.0.0-beta.6
 
-Changes since 4.0.0-beta.5. Still a beta: the interface may change before 4.0.0.
+Changes since 4.0.0-beta.5, about code signing only. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet: signing turns on once the SignPath Foundation has accepted the project.
 
-### Build and CI
+### Code signing
 
 - Code signing through SignPath, prepared to the SignPath Foundation's conditions: the artifact configuration requires every signed file to carry the product name `windows-kill` and the release's version, which the release workflow passes from the tag. The release notes link the code signing policy, and the npm and PyPI READMEs carry it too.
 

@@ -184,7 +184,7 @@ for (void* child : wk::open_descendants(pid)) {    // deepest first; closed when
 - [Enhanced version of SendSignal](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal)
 
 ## Code signing policy
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.5 are not signed yet.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.6 are not signed yet.
 
 Only binaries built by this repository's [release workflow](.github/workflows/release.yml) from a tagged commit are signed, and each signing request is approved by hand.
 
