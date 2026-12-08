@@ -198,12 +198,11 @@ jobs:
               python scripts/stage_bin.py $pair[1] "../../build-msvc/$($pair[0])/Release"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
-            $env:WK_WHEEL_PLATFORM = $pair[1]
+            $env:WK_WHEEL_PLATFORM = $pair[1] # '' (the pure wheel) unsets it
             python -m build --wheel --outdir wheels
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          Remove-Item Env:WK_WHEEL_PLATFORM
-          python -m pip install (Get-Item wheels/*-win_amd64.whl).FullName
+          python -m pip install --force-reinstall (Get-Item wheels/*-win_amd64.whl).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
