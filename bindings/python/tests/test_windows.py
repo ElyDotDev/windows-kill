@@ -1,0 +1,270 @@
+"""Windows: real signals to real processes, through the wheel's windows_kill.dll."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import sysconfig
+import time
+from pathlib import Path
+
+import pytest
+from helpers import (
+    CHILD,
+    IS_WINDOWS,
+    NO_SUCH_PID,
+    PYTHON,
+    logged,
+    scratch,
+    start_child,
+    start_in_own_console,
+    start_ready,
+    start_stays,
+)
+
+import windows_kill as wk
+
+pytestmark = pytest.mark.skipif(not IS_WINDOWS, reason="Windows only")
+
+
+def is_running(pid: int) -> bool:
+    return wk.kill(pid, 0, reject=False).ok
+
+
+def test_the_library_and_its_helpers_are_in_place() -> None:
+    helpers = {
+        "win-amd64": ["wk-helper-x64.exe", "wk-helper-x86.exe"],
+        "win32": ["wk-helper-x86.exe"],
+        "win-arm64": ["wk-helper-arm64.exe"],
+    }[sysconfig.get_platform()]
+    directory = Path(wk.__file__).parent / "_bin"
+    assert sorted(p.name for p in directory.iterdir()) == sorted(["windows_kill.dll", *helpers])
+
+
+def test_sigint_reaches_the_target_once(pids: list[int]) -> None:
+    process, started, log = start_child()
+    pids.extend(started)
+    result = wk.kill(process, "SIGINT", wait=15)
+    assert result.ok
+    assert result.status == "ok"
+    assert result.pid == started[0]
+    assert result.signal == "SIGINT"
+    assert result.method == "kernel32"
+    assert result.exited is True
+    assert process.wait(15) == 0
+    assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def test_sigbreak_by_number_and_by_signal_module(pids: list[int]) -> None:
+    process, started, log = start_child("SIGBREAK")
+    pids.extend(started)
+    assert wk.kill(started[0], 21, wait=15).exited is True
+    assert process.wait(15) == 0
+    assert logged(log) == [f"{started[0]} SIGBREAK"]
+
+    _, started, log = start_child("SIGINT")
+    pids.extend(started)
+    result = wk.kill(started[0], signal.CTRL_C_EVENT, wait=15)  # type: ignore[attr-defined,unused-ignore]
+    assert result.signal == "SIGINT"
+    assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def test_the_helper_method_on_a_process_with_its_own_console(pids: list[int]) -> None:
+    log = scratch() / "log.txt"
+    pid = start_in_own_console("SIGBREAK", log)
+    pids.append(pid)
+    result = wk.kill(pid, "SIGBREAK", methods=["helper"], wait=15)
+    assert result.method == "helper"
+    assert result.exited is True
+    assert logged(log) == [f"{pid} SIGBREAK"]
+
+
+def test_the_helper_method_refuses_a_process_on_this_console(pids: list[int]) -> None:
+    _, started, log = start_child()
+    pids.extend(started)
+    result = wk.kill(started[0], "SIGINT", methods=["helper"], reject=False)
+    assert not result.ok
+    assert result.status == "method-unavailable"
+    assert result.reason == "shared-console"
+    with pytest.raises(wk.WindowsKillError) as caught:
+        wk.kill(started[0], "SIGINT", methods=["helper"])
+    assert caught.value.code == "ERR_WINDOWS_KILL_NO_METHOD"
+    assert caught.value.reason == "shared-console"
+    assert logged(log) == []
+
+
+def test_sigkill_terminates(pids: list[int]) -> None:
+    process, started, _ = start_child()
+    pids.extend(started)
+    result = wk.kill(process, "SIGKILL", wait=15)
+    assert result.method == "terminate"
+    assert result.exited is True
+    process.wait(15)
+    process, started, _ = start_child()
+    pids.extend(started)
+    assert wk.kill(started[0], 9, wait=15).exited is True, "Node's (and POSIX's) number for SIGKILL"
+    process.wait(15)
+
+
+def test_wait_times_out_when_the_process_stays(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    with pytest.raises(TimeoutError) as caught:
+        wk.kill(pid, "SIGINT", wait=0.5)
+    assert isinstance(caught.value, wk.WindowsKillError)
+    assert caught.value.code == "ETIMEDOUT"
+    assert isinstance(caught.value.result, wk.KillResult)
+    assert caught.value.result.ok
+    assert caught.value.result.exited is False
+    sent = wk.kill(pid, "SIGINT", wait=0.2, reject=False)
+    assert sent.ok
+    assert sent.exited is False
+
+
+def test_esrch_and_signal_0() -> None:
+    gone = NO_SUCH_PID
+    with pytest.raises(ProcessLookupError):
+        wk.kill(gone, "SIGINT")
+    with pytest.raises(ProcessLookupError):
+        wk.kill(gone, "SIGINT", wait=0.1)
+    assert wk.kill(gone, "SIGBREAK", reject=False).status == "no-such-process"
+    with pytest.raises(ProcessLookupError):
+        wk.kill(gone, 0)
+    assert wk.kill(os.getpid(), 0).ok
+    with pytest.raises(wk.WindowsKillError, match="not supported on Windows") as caught:
+        wk.kill(gone, "SIGHUP")
+    assert caught.value.code == "EINVAL"
+    assert wk.kill(gone, "SIGHUP", reject=False).status == "invalid-argument"
+    with pytest.raises(wk.WindowsKillError) as caught:
+        wk.kill_tree(gone, "SIGHUP")
+    assert caught.value.code == "EINVAL"
+    with pytest.raises(ValueError, match="signal 0"):
+        wk.kill(gone, 0, wait=1)
+
+
+def test_kill_tree_deepest_first_each_process_once(pids: list[int]) -> None:
+    process, started, log = start_child(depth=2)
+    pids.extend(started)
+    result = wk.kill_tree(process, "SIGINT", wait=15)
+    assert result.ok
+    assert result.unopened == 0
+    assert [p.pid for p in result.processes] == started
+    assert all(p.ok and not p.skipped and p.exited is True for p in result.processes)
+    # Sent deepest first, but each process runs its handler in its own time: compare as a set.
+    assert sorted(logged(log)) == sorted(f"{pid} SIGINT" for pid in started)
+
+
+def test_kill_tree_without_the_root(pids: list[int]) -> None:
+    _, started, log = start_child(depth=1)
+    pids.extend(started)
+    result = wk.kill_tree(started[1], "SIGINT", include_root=False, wait=15)
+    assert [p.pid for p in result.processes] == [started[0]]
+    assert logged(log) == [f"{started[0]} SIGINT"]
+    assert is_running(started[1]), "the root still runs"
+
+
+def test_kill_tree_skips_a_batch_files_cmd(pids: list[int]) -> None:
+    directory = scratch()
+    log = directory / "log.txt"
+    batch = directory / "run.cmd"
+    batch.write_text(f'@"{PYTHON}" "{CHILD}" SIGINT 0 "{log}"\r\n@echo after\r\n', encoding="utf-8")
+    process, started = start_ready(["cmd.exe", "/d", "/c", str(batch)], 1)
+    pids.extend([*started, process.pid])
+    result = wk.kill_tree(process, "SIGINT", wait=15)
+    assert result.ok
+    child, cmd = result.processes
+    assert child.pid == started[0]
+    assert not child.skipped
+    assert cmd.pid == process.pid
+    assert cmd.skipped
+    assert cmd.exited is True, 'cmd.exe went on and ended, with no "Terminate batch job" question'
+    assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def test_kill_tree_esrch_for_no_process() -> None:
+    with pytest.raises(ProcessLookupError) as caught:
+        wk.kill_tree(NO_SUCH_PID, "SIGINT")
+    assert isinstance(caught.value, wk.WindowsKillError)
+    assert isinstance(caught.value.result, wk.KillTreeResult)
+    assert caught.value.result.list_status == "no-such-process"
+    assert caught.value.result.processes == ()
+
+
+def test_kill_tree_without_reject_returns_a_failed_tree(pids: list[int]) -> None:
+    missing = wk.kill_tree(NO_SUCH_PID, "SIGINT", reject=False)
+    assert not missing.ok
+    assert missing.list_status == "no-such-process"
+    assert wk.kill_tree(NO_SUCH_PID, "SIGHUP", reject=False).list_status == "invalid-argument"
+    # A tree that is signaled but still running after the wait: ok False, every process listed.
+    _, pid = start_stays()
+    pids.append(pid)
+    stays = wk.kill_tree(pid, "SIGINT", wait=0.2, reject=False)
+    assert not stays.ok
+    assert stays.list_status == "ok"
+    assert [(p.pid, p.ok, p.exited) for p in stays.processes] == [(pid, True, False)]
+    with pytest.raises(TimeoutError):
+        wk.kill_tree(pid, "SIGINT", wait=0.2)
+
+
+# A 64-bit caller reaches a 32-bit target through wk-helper-x86.exe. Needs a 32-bit python.exe, named by
+# WK_TEST_PYTHON_X86.
+@pytest.mark.skipif(
+    sysconfig.get_platform() != "win-amd64" or not os.environ.get("WK_TEST_PYTHON_X86"),
+    reason="x64 with WK_TEST_PYTHON_X86 only",
+)
+def test_a_32_bit_target_from_x64(pids: list[int]) -> None:
+    log = scratch() / "log.txt"
+    process, started = start_ready([os.environ["WK_TEST_PYTHON_X86"], CHILD, "SIGINT", "0", str(log)], 1)
+    pids.extend(started)
+    result = wk.kill(process, "SIGINT", wait=15)
+    assert result.method == "kernel32"
+    assert result.exited is True
+    assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def test_async_forms_run_on_threads_of_their_own(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    _, started, log = start_child(depth=1)
+    pids.extend(started)
+
+    async def main() -> None:
+        began = time.monotonic()
+        waits = [wk.kill_async(pid, "SIGINT", wait=2, reject=False) for _ in range(8)]
+        tree = wk.kill_tree_async(started[1], "SIGINT", wait=15)
+        results = await asyncio.gather(*waits)
+        # Eight waits of 2 s side by side, not one after another, and not limited by an executor's size.
+        assert time.monotonic() - began < 7
+        assert all(r.ok and r.exited is False for r in results)
+        assert (await tree).ok
+        with pytest.raises(ProcessLookupError):
+            await wk.kill_async(NO_SUCH_PID, "SIGINT")
+
+    asyncio.run(main())
+    assert sorted(logged(log)) == sorted(f"{p} SIGINT" for p in started)
+
+
+# OpenProcess ignores a PID's two low bits: 1233 would open 1232. Every path refuses such a PID, the ones
+# that open the process themselves (wait, kill_tree) too, and the process with the PID's low bits cleared
+# gets nothing.
+def test_a_pid_with_its_low_bits_set_is_refused(pids: list[int]) -> None:
+    _, started, log = start_child()
+    pids.extend(started)
+    for alias in (started[0] + 1, started[0] + 2, started[0] + 3):
+        for call, wait in ((wk.kill, None), (wk.kill, 1.0), (wk.kill_tree, None), (wk.kill_tree, 1.0)):
+            with pytest.raises(wk.WindowsKillError, match="not a PID Windows gives out") as caught:
+                call(alias, "SIGINT", wait=wait)
+            assert caught.value.code == "EINVAL"
+        with pytest.raises(wk.WindowsKillError, match="not a PID Windows gives out"):
+            wk.kill(alias, 0)
+    assert logged(log) == []
+
+
+def test_sigclose_reaches_a_console_process(pids: list[int]) -> None:
+    log = scratch() / "log.txt"
+    pid = start_in_own_console("SIGBREAK", log)
+    pids.append(pid)
+    result = wk.kill(pid, "SIGCLOSE", wait=15)
+    assert result.ok
+    assert result.exited is True

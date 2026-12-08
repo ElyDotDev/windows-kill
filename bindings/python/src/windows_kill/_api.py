@@ -1,0 +1,851 @@
+"""The public API: kill, kill_tree, their async forms, the results and WindowsKillError.
+
+Mirrors the npm package (bindings/node/src/index.ts) in Python naming: the same signals, options,
+statuses, reasons and error codes, with `wait` in seconds.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import errno as _errno
+import math
+import os
+import signal as _signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from typing import Literal, Protocol, TypeVar, Union, runtime_checkable
+
+from . import _native
+
+__all__ = [
+    "KillMethod",
+    "KillReason",
+    "KillResult",
+    "KillSignal",
+    "KillStatus",
+    "KillTarget",
+    "KillTreeEntry",
+    "KillTreeListStatus",
+    "KillTreeResult",
+    "WindowsKillError",
+    "WindowsKillErrorCode",
+    "WindowsSignal",
+    "kill",
+    "kill_async",
+    "kill_tree",
+    "kill_tree_async",
+]
+
+WindowsSignal = Literal["SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE"]
+"""The signals windows-kill sends on Windows."""
+
+KillSignal = Union[str, int]
+"""A signal name ('SIGINT', ...), a signal.Signals member, or a number (2, 21, 15, 9; 0 checks the process
+exists). Off Windows, any signal os.kill takes."""
+
+KillMethod = Literal["kernel32", "helper", "window", "terminate"]
+"""A delivery method on Windows."""
+
+KillStatus = Literal[
+    "ok",
+    "requested",
+    "invalid-argument",
+    "no-such-process",
+    "permission",
+    "not-attached",
+    "method-unavailable",
+    "system",
+]
+KillTreeListStatus = Literal["ok", "no-such-process", "permission", "invalid-argument", "system"]
+"""Of listing a process and its descendants: 'ok' (found; KillTreeResult.ok is the outcome), or why
+nothing was sent."""
+
+KillReason = Literal[
+    "not-supported",
+    "flag-required",
+    "helper-missing",
+    "shared-console",
+    "no-window",
+    "helper-mismatch",
+    "others-on-console",
+    "routine-mismatch",
+]
+
+WindowsKillErrorCode = Literal[
+    "ESRCH",  # no such process
+    "EPERM",  # not allowed to signal it (an elevated process, say)
+    "EINVAL",  # a PID Windows never gives out, or a signal this platform doesn't take
+    "ETIMEDOUT",  # still running after `wait` (or after close_ends_process)
+    "ENOTSUP",  # not on this platform (kill_tree off Windows, ...)
+    "ERR_WINDOWS_KILL_NOT_ATTACHED",  # the target has no console this can reach
+    "ERR_WINDOWS_KILL_NO_METHOD",  # no delivery method could send it; see error.reason
+    "ERR_WINDOWS_KILL_SYSTEM",  # an unexpected Windows error; see error.win32_error
+]
+
+
+@runtime_checkable
+class _HasPid(Protocol):
+    @property
+    def pid(self) -> int | None: ...
+
+
+KillTarget = Union[int, _HasPid]
+"""A process ID, or anything with a `pid`: subprocess.Popen, asyncio.subprocess.Process."""
+
+
+@dataclass(frozen=True, slots=True)
+class KillResult:
+    ok: bool
+    """The signal was delivered, or (requested) the request was posted."""
+    requested: bool
+    """SIGTERM: the close request was posted, and the program may still refuse it."""
+    pid: int
+    signal: str | int
+    """As given."""
+    method: KillMethod | Literal["os.kill"] | None
+    """How it was delivered: a Windows method, 'os.kill' (off Windows), or None."""
+    status: KillStatus
+    reason: KillReason | None
+    """Why no method could deliver it (status 'method-unavailable')."""
+    win32_error: int
+    """The Windows error of the failing step, 0 if none."""
+    others_may_have_received: bool
+    """Helper method: a process joined the target's console during the send and may have received it too."""
+    process_not_ended: bool
+    """SIGCLOSE with close_ends_process: the process was still running afterwards and could not be ended."""
+    exited: bool | None
+    """With wait: whether the process exited in time; None without wait."""
+
+
+@dataclass(frozen=True, slots=True)
+class KillTreeEntry(KillResult):
+    skipped: bool
+    """Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it would
+    ask "Terminate batch job (Y/N)?" and wait; left alone, it ends when its children do."""
+
+
+@dataclass(frozen=True, slots=True)
+class KillTreeResult:
+    ok: bool
+    """The outcome: every process was signaled (or skipped, or had exited), and with wait, every one exited."""
+    list_status: KillTreeListStatus
+    """Of listing the process and its descendants, not the outcome: 'ok' when they were found, even if some
+    couldn't be signaled (check ok). Otherwise why nothing was sent; processes is then empty."""
+    pid: int
+    signal: str | int
+    unopened: int
+    """Descendants this process can't open (an elevated process, say): not signaled."""
+    processes: tuple[KillTreeEntry, ...]
+    """Deepest first; the process itself last (unless include_root is False)."""
+
+
+_ERRNOS: dict[str, int] = {
+    "ESRCH": _errno.ESRCH,
+    "EPERM": _errno.EPERM,
+    "EINVAL": _errno.EINVAL,
+    "ETIMEDOUT": _errno.ETIMEDOUT,
+    "ENOTSUP": getattr(_errno, "ENOTSUP", _errno.ENOSYS),
+}
+
+
+class WindowsKillError(OSError):
+    """A failed kill. `code` is a WindowsKillErrorCode; `errno` is set for the POSIX ones.
+
+    Raised as a subclass that is also ProcessLookupError (ESRCH), PermissionError (EPERM) or TimeoutError
+    (ETIMEDOUT), so code written for os.kill's errors keeps working.
+    """
+
+    code: WindowsKillErrorCode
+    pid: int | None
+    result: KillResult | KillTreeResult | None
+    reason: KillReason | None
+    win32_error: int
+
+    def __init__(
+        self,
+        code: WindowsKillErrorCode,
+        message: str,
+        pid: int | None = None,
+        result: KillResult | KillTreeResult | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.errno = _ERRNOS.get(code)
+        self.strerror = message
+        self.code = code
+        self.pid = pid
+        self.result = result
+        self.reason = result.reason if isinstance(result, KillResult) else None
+        self.win32_error = result.win32_error if isinstance(result, KillResult) else 0
+
+    def __str__(self) -> str:
+        return self.strerror or ""
+
+    def __reduce__(self) -> tuple[object, ...]:
+        return (_rebuild_error, (self.code, self.strerror, self.pid, self.result))
+
+
+class _NoSuchProcessError(WindowsKillError, ProcessLookupError):
+    pass
+
+
+class _PermissionError(WindowsKillError, PermissionError):
+    pass
+
+
+class _TimeoutError(WindowsKillError, TimeoutError):
+    pass
+
+
+_ERROR_CLASSES: dict[str, type[WindowsKillError]] = {
+    "ESRCH": _NoSuchProcessError,
+    "EPERM": _PermissionError,
+    "ETIMEDOUT": _TimeoutError,
+}
+
+
+def _error(
+    code: WindowsKillErrorCode,
+    message: str,
+    pid: int | None = None,
+    result: KillResult | KillTreeResult | None = None,
+) -> WindowsKillError:
+    return _ERROR_CLASSES.get(code, WindowsKillError)(code, message, pid, result)
+
+
+def _rebuild_error(
+    code: WindowsKillErrorCode,
+    message: str,
+    pid: int | None,
+    result: KillResult | KillTreeResult | None,
+) -> WindowsKillError:
+    return _error(code, message, pid, result)
+
+
+# ---- Arguments ----------------------------------------------------------------------------------------
+
+_IS_WINDOWS = sys.platform == "win32"
+
+_SIGNAL_NUMBERS: dict[str, int] = {"SIGBREAK": 1, "SIGINT": 2, "SIGCLOSE": 3, "SIGKILL": 9, "SIGTERM": 15}
+# Node's numbers for these on Windows; Python's signal module uses the same for SIGINT, SIGBREAK, SIGTERM.
+_NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "SIGBREAK"}
+# signal.CTRL_C_EVENT and CTRL_BREAK_EVENT, as os.kill takes them on Windows.
+_CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT": "SIGBREAK"}
+
+_METHOD_BITS: dict[str, int] = {"helper": 0x01, "kernel32": 0x02, "window": 0x10, "terminate": 0x20}
+_BIT_METHODS: dict[int, KillMethod] = {0x01: "helper", 0x02: "kernel32", 0x10: "window", 0x20: "terminate"}
+_METHOD_DEFAULT = 0x80000000
+_FLAG_TRACE = 0x01
+_FLAG_ALLOW_TERMINATE = 0x08
+_FLAG_ALLOW_CONSOLE_WIDE = 0x10
+_NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
+_NOTE_PROCESS_NOT_ENDED = 0x02
+_MAX_WAIT_MS = 0xFFFFFFFE
+_MAX_CLOSE_END_MS = 3_600_000
+
+_STATUS_NAMES: tuple[KillStatus, ...] = (
+    "ok",
+    "invalid-argument",
+    "no-such-process",
+    "permission",
+    "not-attached",
+    "method-unavailable",
+    "system",
+    "requested",
+    "system",  # 8, buffer too small: only from listing, which retries it
+)
+_REASON_NAMES: tuple[KillReason | None, ...] = (
+    None,
+    "not-supported",
+    "flag-required",
+    "helper-missing",
+    "shared-console",
+    "no-window",
+    "helper-mismatch",
+    "others-on-console",
+    "routine-mismatch",
+)
+_ERROR_CODES: dict[KillStatus, WindowsKillErrorCode | None] = {
+    "ok": None,
+    "requested": None,
+    "invalid-argument": "EINVAL",
+    "no-such-process": "ESRCH",
+    "permission": "EPERM",
+    "not-attached": "ERR_WINDOWS_KILL_NOT_ATTACHED",
+    "method-unavailable": "ERR_WINDOWS_KILL_NO_METHOD",
+    "system": "ERR_WINDOWS_KILL_SYSTEM",
+}
+
+
+def _has_exited(target: object) -> bool:
+    """A Popen (or asyncio Process) whose returncode is set has exited: its PID may be another process's
+    by now. Nothing is signaled then. The caller's object is only read: poll() is never called."""
+    if isinstance(target, int):
+        return False
+    return getattr(target, "returncode", None) is not None
+
+
+def _pid_of(target: object) -> int:
+    if isinstance(target, bool):
+        raise TypeError("The target must be a PID or an object with a pid, not a bool")
+    pid = target if isinstance(target, int) else getattr(target, "pid", None)
+    if isinstance(pid, bool) or not isinstance(pid, int):
+        if isinstance(target, int) or not hasattr(target, "pid"):
+            raise TypeError("The target must be a PID (int) or an object with a pid")
+        raise TypeError("The target has no pid (a process that failed to start?)")
+    # Windows PIDs are 32-bit unsigned; os.kill() elsewhere takes a 32-bit signed one.
+    if pid <= 0 or pid > (0xFFFFFFFF if _IS_WINDOWS else 0x7FFFFFFF):
+        raise ValueError(f"The pid must be a positive integer. Received {pid}")
+    return pid
+
+
+def _check_signal(sig: object) -> str | int:
+    """The signal as given: a name or a number. A signal.Signals member counts as its name."""
+    if isinstance(sig, _signal.Signals):
+        return _CTRL_EVENT_NAMES.get(sig.name, sig.name)
+    if isinstance(sig, bool):
+        raise TypeError("The signal must be a name or a number, not a bool")
+    if isinstance(sig, int):
+        if sig < 0:
+            raise ValueError(f"The signal must be a non-negative integer. Received {sig}")
+        return sig
+    if not isinstance(sig, str):
+        raise TypeError("The signal must be a name (str) or a number (int)")
+    return sig
+
+
+def _check_ms(name: str, seconds: object, max_ms: int, *, min_ms: int = 0) -> int:
+    """Seconds as whole milliseconds, rounded up."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        raise TypeError(f"The {name} option must be a number of seconds")
+    if seconds == math.inf and max_ms == _MAX_WAIT_MS:
+        return _MAX_WAIT_MS
+    if math.isnan(seconds) or seconds < 0:
+        raise ValueError(f"The {name} option must be a number of seconds from 0. Received {seconds}")
+    ms = math.ceil(seconds * 1000)
+    if ms < min_ms or ms > max_ms:
+        raise ValueError(
+            f"The {name} option must be from {min_ms / 1000} to {max_ms / 1000} seconds. Received {seconds}"
+        )
+    return ms
+
+
+def _check_bool(name: str, value: object) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError(f"The {name} option must be a bool")
+    return value
+
+
+@dataclass
+class _Request:
+    pid: int
+    signal: str | int  # as given, for the result
+    wk_signal: int | None  # the library's number; None when os.kill (or the existence check) handles it
+    methods: int
+    flags: int
+    close_end_ms: int
+    wait_ms: int  # -1: no wait
+    include_root: bool
+    exists_check: bool  # signal 0 on Windows
+    unsupported: bool  # Windows: a signal it doesn't send, or a PID it never gives out
+
+
+def _prepare(
+    target: object,
+    sig: object,
+    *,
+    wait: object,
+    methods: object,
+    trace: object,
+    allow_console_wide: object = False,
+    close_ends_process: object = None,
+    include_root: object = True,
+    tree: bool,
+) -> _Request:
+    pid = _pid_of(target)
+    given = _check_signal(sig)
+    wait_ms = -1 if wait is None else _check_ms("wait", wait, _MAX_WAIT_MS)
+    request = _Request(
+        pid=pid,
+        signal=given,
+        wk_signal=None,
+        methods=_METHOD_DEFAULT,
+        flags=0,
+        close_end_ms=0,
+        wait_ms=wait_ms,
+        include_root=_check_bool("include_root", include_root),
+        exists_check=False,
+        unsupported=False,
+    )
+    if _check_bool("trace", trace):
+        request.flags |= _FLAG_TRACE
+    if _check_bool("allow_console_wide", allow_console_wide):
+        if tree:
+            raise ValueError(
+                "kill_tree signals each process alone: allow_console_wide would signal a console's processes twice"
+            )
+        request.flags |= _FLAG_ALLOW_CONSOLE_WIDE
+    if methods is not None:
+        if isinstance(methods, str) or not isinstance(methods, Sequence) or len(methods) == 0:
+            raise ValueError("The methods option must be a non-empty sequence of method names")
+        request.methods = 0
+        for method in methods:
+            bit = _METHOD_BITS.get(method) if isinstance(method, str) else None
+            if bit is None:
+                raise ValueError(f"Unknown method {method!r}; the methods are {', '.join(_METHOD_BITS)}")
+            request.methods |= bit
+
+    name = (_NUMBER_NAMES.get(given) if _IS_WINDOWS else None) if isinstance(given, int) else given
+    wk_signal = _SIGNAL_NUMBERS.get(name) if name is not None else None
+    request.wk_signal = wk_signal if _IS_WINDOWS else None
+    # SIGKILL terminates, as os.kill does; naming it is the opt-in the library's flag stands for.
+    if wk_signal == _SIGNAL_NUMBERS["SIGKILL"]:
+        request.flags |= _FLAG_ALLOW_TERMINATE
+    if close_ends_process is not None and close_ends_process is not False:
+        if tree:
+            raise ValueError("kill_tree does not take close_ends_process")
+        if wk_signal != _SIGNAL_NUMBERS["SIGCLOSE"]:
+            raise ValueError("close_ends_process applies to SIGCLOSE only")
+        request.close_end_ms = (
+            5000
+            if close_ends_process is True
+            else _check_ms("close_ends_process", close_ends_process, _MAX_CLOSE_END_MS, min_ms=1)
+        )
+    if _IS_WINDOWS:
+        if given == 0:
+            if wait_ms >= 0:
+                raise ValueError("wait does not apply to signal 0")
+            if tree:
+                raise ValueError("kill_tree does not take signal 0")
+            request.exists_check = True
+            # OpenProcess ignores a PID's two low bits: it would answer for pid & ~3.
+            request.unsupported = pid & _native.PID_IGNORED_BITS != 0
+        elif request.wk_signal is None:
+            request.unsupported = True
+    return request
+
+
+# ---- Results ------------------------------------------------------------------------------------------
+
+
+def _status_name(status: int) -> KillStatus:
+    return _STATUS_NAMES[status] if 0 <= status < len(_STATUS_NAMES) else "system"
+
+
+def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
+    status = _status_name(o.status)
+    return KillResult(
+        ok=status in ("ok", "requested"),
+        requested=status == "requested",
+        pid=o.pid or request.pid,
+        signal=request.signal,
+        method=_BIT_METHODS.get(o.method),
+        status=status,
+        reason=_REASON_NAMES[o.reason] if 0 <= o.reason < len(_REASON_NAMES) else None,
+        win32_error=o.win32_error,
+        others_may_have_received=o.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
+        process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
+        exited=None if o.exited < 0 else o.exited == 1,
+    )
+
+
+def _tree_status(status: KillStatus) -> KillTreeListStatus:
+    if status in ("ok", "no-such-process", "permission", "invalid-argument"):
+        return status
+    return "system"
+
+
+def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
+    r = _from_native(request, o)
+    return KillTreeEntry(
+        r.ok,
+        r.requested,
+        r.pid,
+        r.signal,
+        r.method,
+        r.status,
+        r.reason,
+        r.win32_error,
+        r.others_may_have_received,
+        r.process_not_ended,
+        r.exited,
+        o.skipped,
+    )
+
+
+def _from_native_tree(request: _Request, t: _native.TreeOutcome) -> KillTreeResult:
+    listed = _tree_status(_status_name(t.status))
+    processes = tuple(_entry(request, e) for e in t.entries)
+    ok = (
+        listed == "ok"
+        and t.unopened == 0
+        and all((p.ok or p.skipped or p.status == "no-such-process") and p.exited is not False for p in processes)
+    )
+    return KillTreeResult(ok, listed, request.pid, request.signal, t.unopened, processes)
+
+
+def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kill"] | None) -> KillResult:
+    return KillResult(
+        ok=status == "ok",
+        requested=False,
+        pid=request.pid,
+        signal=request.signal,
+        method=method if status == "ok" else None,
+        status=status,
+        reason=None,
+        win32_error=0,
+        others_may_have_received=False,
+        process_not_ended=False,
+        exited=None,
+    )
+
+
+def _via_os_kill(request: _Request) -> KillResult:
+    """os.kill(), as a KillResult (off Windows). An unknown signal name is 'invalid-argument'."""
+    number: int
+    if isinstance(request.signal, int):
+        number = request.signal
+    else:
+        found = getattr(_signal, request.signal, None) if request.signal.startswith("SIG") else None
+        if not isinstance(found, _signal.Signals):
+            return _plain_result(request, "invalid-argument", None)
+        number = int(found)
+    try:
+        os.kill(request.pid, number)
+    except ProcessLookupError:
+        return _plain_result(request, "no-such-process", None)
+    except PermissionError:
+        return _plain_result(request, "permission", None)
+    except (OSError, ValueError, OverflowError):
+        return _plain_result(request, "invalid-argument", None)
+    return _plain_result(request, "ok", "os.kill")
+
+
+_REASON_TEXT: dict[KillReason, str] = {
+    "not-supported": "no enabled method handles this signal or target",
+    "flag-required": "the library's opt-in flag for this method is not set",
+    "helper-missing": "a helper executable is missing next to the library, or can't start",
+    "shared-console": "this process shares the target's console",
+    "no-window": "the target has no window to close",
+    "helper-mismatch": "a helper next to the library is from another version",
+    "others-on-console": "the target can't be signaled alone, and other processes share its console "
+    "(allow_console_wide signals all of them)",
+    "routine-mismatch": "the Ctrl handler routine is at another address in the target",
+}
+
+
+def _not_windows_signal(sig: str | int) -> bool:
+    return _IS_WINDOWS and isinstance(sig, str) and sig not in _SIGNAL_NUMBERS
+
+
+def _describe(result: KillResult) -> str:
+    if result.status == "no-such-process":
+        return f"no process {result.pid}"
+    if result.status == "permission":
+        return f"not allowed to signal process {result.pid}"
+    if result.status == "invalid-argument":
+        if _IS_WINDOWS and result.pid & _native.PID_IGNORED_BITS:
+            return f"{result.pid} is not a PID Windows gives out"
+        if _not_windows_signal(result.signal):
+            return (
+                f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
+                "SIGKILL or SIGCLOSE"
+            )
+        return f"invalid argument (signal {result.signal}, pid {result.pid})"
+    if result.status == "not-attached":
+        return f"process {result.pid} has no console this can reach"
+    if result.status == "method-unavailable":
+        why = "unknown reason" if result.reason is None else _REASON_TEXT[result.reason]
+        return f"no delivery method succeeded for process {result.pid}: {why}"
+    return f"process {result.pid}: {result.status} (win32 error {result.win32_error})"
+
+
+def _error_for(result: KillResult) -> WindowsKillError | None:
+    """The error kill() raises for this result, or None when it succeeded."""
+    if not result.ok:
+        code = _ERROR_CODES[result.status] or "ERR_WINDOWS_KILL_SYSTEM"
+        return _error(code, f"kill {code}: {_describe(result)}", result.pid, result)
+    if result.process_not_ended:
+        return _error(
+            "ETIMEDOUT",
+            f"kill ETIMEDOUT: process {result.pid} was still running after "
+            f"close_ends_process and could not be ended (win32 error {result.win32_error})",
+            result.pid,
+            result,
+        )
+    if result.exited is False:
+        return _error(
+            "ETIMEDOUT", f"kill ETIMEDOUT: process {result.pid} is still running after the wait", result.pid, result
+        )
+    return None
+
+
+def _tree_error_for(result: KillTreeResult) -> WindowsKillError | None:
+    if result.ok:
+        return None
+    listed = result.list_status
+    if listed != "ok":
+        code = _ERROR_CODES[listed] or "ERR_WINDOWS_KILL_SYSTEM"
+        if listed == "no-such-process":
+            text = f"no process {result.pid}"
+        elif listed == "invalid-argument":
+            text = (
+                f"{result.pid} is not a PID Windows gives out"
+                if result.pid & _native.PID_IGNORED_BITS
+                else f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
+                "SIGKILL or SIGCLOSE"
+            )
+        else:
+            text = f"can't list the child processes of {result.pid}"
+        return _error(code, f"kill {code}: {text}; nothing sent", result.pid, result)
+    failed = next((p for p in result.processes if not p.ok and not p.skipped and p.status != "no-such-process"), None)
+    if failed is not None:
+        code = _ERROR_CODES[failed.status] or "ERR_WINDOWS_KILL_SYSTEM"
+        return _error(code, f"kill {code}: {_describe(failed)}", result.pid, result)
+    if result.unopened:
+        return _error(
+            "EPERM",
+            f"kill EPERM: {result.unopened} child process(es) of {result.pid} can't be "
+            "opened by this process and were not signaled",
+            result.pid,
+            result,
+        )
+    return _error(
+        "ETIMEDOUT",
+        f"kill ETIMEDOUT: processes of the tree of {result.pid} are still running after the wait",
+        result.pid,
+        result,
+    )
+
+
+# ---- Waiting off Windows ------------------------------------------------------------------------------
+
+
+def _is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    # A zombie (exited, not yet reaped by its parent) still answers kill(pid, 0). Linux shows it in /proc.
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as stat:
+            return stat.read().rpartition(")")[2].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _wait_off_windows(target: object, pid: int, ms: int) -> bool:
+    """Whether the process exited within ms. A subprocess.Popen is waited for with its own wait()."""
+    wait = getattr(target, "wait", None)
+    if callable(wait) and hasattr(target, "poll"):
+        try:
+            wait(timeout=ms / 1000)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    deadline = time.monotonic() + ms / 1000
+    while True:
+        if not _is_running(pid):
+            return True
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        time.sleep(min(0.025, left))
+
+
+def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
+    return _error("ENOTSUP", f"kill ENOTSUP: {what} on {sys.platform}", pid)
+
+
+# ---- The API ------------------------------------------------------------------------------------------
+
+
+def _send(target: object, request: _Request) -> KillResult:
+    if _has_exited(target):
+        return _plain_result(request, "no-such-process", None)
+    if request.unsupported:
+        return _plain_result(request, "invalid-argument", None)
+    if request.exists_check:
+        return _from_native(request, _native.exists(request.pid))
+    if request.wk_signal is None:
+        result = _via_os_kill(request)
+        if result.ok and request.wait_ms >= 0:
+            exited = _wait_off_windows(target, request.pid, request.wait_ms)
+            result = replace(result, exited=exited)
+        return result
+    return _from_native(
+        request,
+        _native.send(
+            request.pid, request.wk_signal, request.methods, request.flags, request.close_end_ms, request.wait_ms
+        ),
+    )
+
+
+def _finish(result: KillResult, reject: bool) -> KillResult:
+    error = _error_for(result) if reject else None
+    if error is not None:
+        raise error
+    return result
+
+
+def kill(
+    target: KillTarget,
+    signal: KillSignal = "SIGTERM",
+    *,
+    wait: float | None = None,
+    reject: bool = True,
+    allow_console_wide: bool = False,
+    close_ends_process: float | bool | None = None,
+    methods: Sequence[KillMethod] | None = None,
+    trace: bool = False,
+) -> KillResult:
+    """Sends a signal, like os.kill(). Returns the result when it was delivered (or, for SIGTERM, requested),
+    and with `wait` (seconds), once the process exited. Raises a WindowsKillError otherwise, unless reject is
+    False: then it returns the result either way (check result.ok). Blocks until done: see kill_async."""
+    reject = _check_bool("reject", reject)
+    request = _prepare(
+        target,
+        signal,
+        wait=wait,
+        methods=methods,
+        trace=trace,
+        allow_console_wide=allow_console_wide,
+        close_ends_process=close_ends_process,
+        tree=False,
+    )
+    return _finish(_send(target, request), reject)
+
+
+def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
+    """The library's signal number to go on, or the result when nothing can be sent. Off Windows it raises
+    ENOTSUP, reject or not: there is no tree to report on."""
+
+    def nothing_sent(status: KillTreeListStatus) -> KillTreeResult:
+        return KillTreeResult(False, status, request.pid, request.signal, 0, ())
+
+    # An exited process: its PID may be another process's now, and so would the tree found from it.
+    if _has_exited(target):
+        return nothing_sent("no-such-process")
+    if not _IS_WINDOWS:
+        raise _not_on_this_platform("kill_tree is supported on Windows only", request.pid)
+    return request.wk_signal if request.wk_signal is not None else nothing_sent("invalid-argument")
+
+
+def _finish_tree(result: KillTreeResult, reject: bool) -> KillTreeResult:
+    error = _tree_error_for(result) if reject else None
+    if error is not None:
+        raise error
+    return result
+
+
+def _tree(target: object, request: _Request) -> KillTreeResult:
+    checked = _check_tree(target, request)
+    if isinstance(checked, KillTreeResult):
+        return checked
+    outcome = _native.tree(request.pid, checked, request.methods, request.flags, request.include_root, request.wait_ms)
+    return _from_native_tree(request, outcome)
+
+
+def kill_tree(
+    target: KillTarget,
+    signal: KillSignal = "SIGTERM",
+    *,
+    include_root: bool = True,
+    wait: float | None = None,
+    reject: bool = True,
+    methods: Sequence[KillMethod] | None = None,
+    trace: bool = False,
+) -> KillTreeResult:
+    """Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
+    each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK. A process that exits
+    before its turn counts as done. Raises a WindowsKillError, with the KillTreeResult as `result`, if any
+    process could not be signaled, could not be opened, or (with wait) was still running; with reject False
+    it returns the KillTreeResult either way (check ok, and list_status for why nothing was sent).
+    Windows only: raises ENOTSUP elsewhere."""
+    reject = _check_bool("reject", reject)
+    request = _prepare(target, signal, wait=wait, methods=methods, trace=trace, include_root=include_root, tree=True)
+    return _finish_tree(_tree(target, request), reject)
+
+
+_T = TypeVar("_T")
+
+
+async def _on_own_thread(run: Callable[[], _T]) -> _T:
+    """run() on a thread of its own, awaited: a long wait never holds up the event loop or its executor.
+    The thread is not a daemon, so a wait keeps Python running until it ends, as a send can't be undone."""
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[_T] = loop.create_future()
+
+    def settle(value: _T | None, error: BaseException | None) -> None:
+        if future.cancelled():
+            return
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(value)  # type: ignore[arg-type]
+
+    def worker() -> None:
+        value: _T | None = None
+        error: BaseException | None = None
+        try:
+            value = run()
+        except BaseException as caught:  # noqa: BLE001 - handed to the awaiting coroutine
+            error = caught
+        with contextlib.suppress(RuntimeError):  # the event loop has closed: nobody is waiting any more
+            loop.call_soon_threadsafe(settle, value, error)
+
+    threading.Thread(target=worker, name="windows-kill", daemon=False).start()
+    return await future
+
+
+async def kill_async(
+    target: KillTarget,
+    signal: KillSignal = "SIGTERM",
+    *,
+    wait: float | None = None,
+    reject: bool = True,
+    allow_console_wide: bool = False,
+    close_ends_process: float | bool | None = None,
+    methods: Sequence[KillMethod] | None = None,
+    trace: bool = False,
+) -> KillResult:
+    """kill(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
+    reject = _check_bool("reject", reject)
+    request = _prepare(
+        target,
+        signal,
+        wait=wait,
+        methods=methods,
+        trace=trace,
+        allow_console_wide=allow_console_wide,
+        close_ends_process=close_ends_process,
+        tree=False,
+    )
+    result = await _on_own_thread(lambda: _send(target, request))
+    return _finish(result, reject)
+
+
+async def kill_tree_async(
+    target: KillTarget,
+    signal: KillSignal = "SIGTERM",
+    *,
+    include_root: bool = True,
+    wait: float | None = None,
+    reject: bool = True,
+    methods: Sequence[KillMethod] | None = None,
+    trace: bool = False,
+) -> KillTreeResult:
+    """kill_tree(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
+    reject = _check_bool("reject", reject)
+    request = _prepare(target, signal, wait=wait, methods=methods, trace=trace, include_root=include_root, tree=True)
+    checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts
+    if isinstance(checked, KillTreeResult):
+        return _finish_tree(checked, reject)
+    result = await _on_own_thread(lambda: _tree(target, request))
+    return _finish_tree(result, reject)
