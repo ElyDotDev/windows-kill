@@ -19,7 +19,8 @@ permissions:
 
 jobs:
   # The release zips' ARM64 build is cross-compiled on x64 below; this builds the same commit on an
-  # ARM64 machine and runs every test there, and the release waits for it.
+  # ARM64 machine and runs the library's tests there, and the release waits for it. The npm package and
+  # the wheel are tested on ARM64 in verify-arm64, as shipped.
   test-arm64:
     name: Test ARM64 on ARM64
     runs-on: windows-11-arm
@@ -42,37 +43,6 @@ jobs:
       - name: Test
         shell: pwsh
         run: ctest --test-dir build-msvc/arm64 -C Release --output-on-failure
-      - name: npm package tests
-        working-directory: bindings/node
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force prebuilds/win32-arm64 | Out-Null
-          Copy-Item ../../build-msvc/arm64/node-prebuild/* prebuilds/win32-arm64
-          npm run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm test
-      # The Python wheel with the library built here, on ARM64 Python.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.x'
-          architecture: arm64
-      - name: Python package tests
-        working-directory: bindings/python
-        shell: pwsh
-        env:
-          WK_WHEEL_PLATFORM: win_arm64
-        run: |
-          python -m pip install pip==26.3
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/stage_bin.py win_arm64 ../../build-msvc/arm64/Release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m build --wheel
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item dist/*.whl).FullName
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest
 
   release:
     name: Build and draft the release
@@ -182,6 +152,11 @@ jobs:
           Add-Content ../../dist/SHA256SUMS.txt ('{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $tgz).Hash.ToLower(), $tgz.Name)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: arm64-zip
+          path: dist/*-arm64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
           name: npm-package
           path: dist/*.tgz
           if-no-files-found: error
@@ -268,13 +243,86 @@ jobs:
           if ($env:TAG.Contains('-')) { $options += '--prerelease' }
           gh release create $env:TAG @files @options
 
+  # The ARM64 files this release ships, as built and signed in `release` (the zip, the npm package and the
+  # wheel), tested on an ARM64 machine before anything is published.
+  verify-arm64:
+    name: Test the shipped ARM64 files on ARM64
+    needs: release
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm64-zip
+          path: shipped
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: shipped
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-wheels
+          path: shipped
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          architecture: arm64
+      # The zip's CLI sends Ctrl+Break to a Node.js process, which logs it. (Not Ctrl+C: a process started
+      # from pwsh may have Ctrl+C ignored, which it inherits.)
+      - name: Zip
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-Item shipped/*-arm64.zip).FullName "$env:RUNNER_TEMP/zip"
+          $exe = (Get-ChildItem "$env:RUNNER_TEMP/zip" -Recurse -Filter windows-kill.exe | Select-Object -First 1).FullName
+          $log = "$env:RUNNER_TEMP/cli-log.txt"
+          $ready = "$env:RUNNER_TEMP/cli-ready.txt"
+          $child = Start-Process node -ArgumentList 'bindings/node/test/fixtures/node-child.js', 'SIGBREAK', '0', $log `
+            -RedirectStandardOutput $ready -NoNewWindow -PassThru
+          $deadline = (Get-Date).AddSeconds(30)
+          while (-not ((Test-Path $ready) -and (Get-Content $ready -Raw) -match 'ready')) {
+            if ((Get-Date) -gt $deadline -or $child.HasExited) { throw 'the Node.js process did not get ready' }
+            Start-Sleep -Milliseconds 100
+          }
+          & $exe -SIGBREAK $child.Id
+          if ($LASTEXITCODE -ne 0) { throw "windows-kill exited with $LASTEXITCODE" }
+          if (-not $child.WaitForExit(15000)) { $child.Kill(); throw 'the Node.js process did not exit after SIGBREAK' }
+          $got = (Get-Content $log -Raw).Trim()
+          if ($got -ne "$($child.Id) SIGBREAK") { throw "logged '$got'" }
+      # The package's own tests, run on the shipped dist/ and prebuilds/ instead of a build.
+      - name: npm package
+        working-directory: bindings/node
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tar -xzf (Get-Item ../../shipped/*.tgz).FullName -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Recurse -Force dist, prebuilds -ErrorAction SilentlyContinue
+          Copy-Item -Recurse "$env:RUNNER_TEMP/package/dist", "$env:RUNNER_TEMP/package/prebuilds" .
+          npm test
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+          architecture: arm64
+      - name: Python wheel
+        working-directory: bindings/python
+        shell: pwsh
+        run: |
+          python -m pip install pip==26.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install (Get-Item ../../shipped/*-win_arm64.whl).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest
+
   # Stages the npm package on npmjs.com through trusted publishing (GitHub's OIDC token: no npm token is
   # stored anywhere; npm adds provenance). Nothing is public yet: the version goes out only when it is
   # approved on npmjs.com, or with `npm stage approve <id>`, with 2FA. Betas go under the `next` tag.
   # Needs, once, on npmjs.com: this repository and release.yml as the package's trusted publisher.
   npm:
     name: Stage the npm package
-    needs: release
+    needs: verify-arm64
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -308,7 +356,7 @@ jobs:
   # with a v* tag rule and the reviewer.
   pypi:
     name: Publish to PyPI
-    needs: release
+    needs: verify-arm64
     runs-on: ubuntu-latest
     environment:
       name: pypi
