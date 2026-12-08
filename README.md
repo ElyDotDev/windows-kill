@@ -44,6 +44,7 @@ windows-kill -SIGINT 1234       # Ctrl+C          (or -2)
 windows-kill -SIGBREAK 1234     # Ctrl+Break      (or -1)
 windows-kill -SIGCLOSE 1234     # console close
 windows-kill -SIGTERM 1234 --wait=5000          # ask it to close, wait up to 5 s for it to exit
+windows-kill -SIGINT --force-after=5000 1234     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 1234     # end it now, no cleanup
 windows-kill -l                 # list the signals
 windows-kill --version
@@ -58,6 +59,9 @@ Some processes ignore Ctrl+C on purpose: anything started in a new process group
 
 ### Asking a window app to close
 `SIGTERM` closes the app's windows, as clicking X would; a console program without a window gets its close event instead. The app may ask "Save changes?" or simply refuse. Add `--wait=MS` to wait for it to exit; the tool returns 8 if it's still running after that.
+
+### Asking nicely, then insisting
+`--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, ends it. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, every process still running by then is ended, except a skipped `cmd.exe` (see below), which ends when its children do.
 
 ### Process trees
 Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--children` does only what's under it.

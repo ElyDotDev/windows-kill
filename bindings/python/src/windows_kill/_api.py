@@ -522,8 +522,9 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
     )
 
 
-def _via_os_kill(request: _Request) -> KillResult:
-    """os.kill(), as a KillResult (off Windows). An unknown signal name is 'invalid-argument'."""
+def _via_os_kill(request: _Request, pidfd: int | None = None) -> KillResult:
+    """os.kill(), as a KillResult (off Windows), or through a pidfd when there is one. An unknown signal name
+    is 'invalid-argument'."""
     number: int
     if isinstance(request.signal, int):
         number = request.signal
@@ -533,7 +534,7 @@ def _via_os_kill(request: _Request) -> KillResult:
             return _plain_result(request, "invalid-argument", None)
         number = int(found)
     try:
-        os.kill(request.pid, number)
+        _signal_off_windows(request.pid, number, pidfd)
     except ProcessLookupError:
         return _plain_result(request, "no-such-process", None)
     except PermissionError:
@@ -684,8 +685,34 @@ def _wait_kqueue(pid: int, ms: float) -> bool | None:
         queue.close()
 
 
-def _exited_within(target: object, pid: int, ms: float) -> bool:
-    """Whether the process exited within ms. A subprocess.Popen is waited for with its own wait()."""
+def _open_pidfd(target: object, pid: int) -> int | None:
+    """Linux: a pidfd for the process, opened before the signal, so the signal, the wait and a forced SIGKILL
+    all reach this process, never one given its PID later. None elsewhere, for a Popen (which guards its own
+    PID), and on a kernel without pidfds. Raises ProcessLookupError when there is no such process."""
+    if sys.platform != "linux" or isinstance(target, subprocess.Popen):
+        return None
+    try:
+        return os.pidfd_open(pid)
+    except ProcessLookupError:
+        raise
+    except OSError:  # no pidfds here (Linux before 5.3), or not allowed: by PID, as before
+        return None
+
+
+def _signal_off_windows(pid: int, number: int, pidfd: int | None) -> None:
+    if pidfd is not None and sys.platform == "linux":
+        _signal.pidfd_send_signal(pidfd, number)
+    else:
+        os.kill(pid, number)
+
+
+def _exited_within(target: object, pid: int, ms: float, pidfd: int | None = None) -> bool:
+    """Whether the process exited within ms. A subprocess.Popen is waited for with its own wait(), a pidfd by
+    polling it: it becomes readable when the process exits."""
+    if pidfd is not None and sys.platform == "linux":
+        poller = select.poll()
+        poller.register(pidfd, select.POLLIN)
+        return bool(poller.poll(math.ceil(ms)))
     wait = getattr(target, "wait", None)
     if callable(wait) and hasattr(target, "poll"):
         try:
@@ -708,7 +735,9 @@ def _exited_within(target: object, pid: int, ms: float) -> bool:
         time.sleep(min(0.025, left))
 
 
-def _wait_off_windows(target: object, pid: int, ms: int, cancel: _native.Cancel | None) -> str:
+def _wait_off_windows(
+    target: object, pid: int, ms: int, cancel: _native.Cancel | None, pidfd: int | None = None
+) -> str:
     """Waits up to ms for the process to exit: 'exited', 'timeout' or 'cancelled'. With a cancel, in steps of
     50 ms, checking it between them."""
     deadline = time.monotonic() + ms / 1000
@@ -717,41 +746,47 @@ def _wait_off_windows(target: object, pid: int, ms: int, cancel: _native.Cancel 
             return "cancelled"
         left = max(0.0, deadline - time.monotonic())
         step = left if cancel is None else min(left, 0.05)
-        if _exited_within(target, pid, step * 1000):
+        if _exited_within(target, pid, step * 1000, pidfd):
             return "exited"
         if step >= left:
             return "timeout"
 
 
-def _force_off_windows(target: object, pid: int) -> bool:
-    """SIGKILL. A subprocess.Popen's own send_signal does nothing once it is reaped, when its PID may be
-    another process's; a bare PID can't be guarded that way."""
-    if sys.platform == "win32":
-        return False
-    try:
-        if isinstance(target, subprocess.Popen):
-            target.send_signal(_signal.SIGKILL)
-        else:
-            os.kill(pid, _signal.SIGKILL)
-    except OSError:
-        return False
-    return True
+def _force_off_windows(target: object, pid: int, pidfd: int | None, cancel: _native.Cancel | None) -> bool:
+    """SIGKILL, never once cancelled. A subprocess.Popen's own send_signal does nothing once it is reaped,
+    when its PID may be another process's, and a pidfd reaches only its process. A bare PID on macOS can't be
+    guarded."""
+
+    def run() -> bool:
+        if sys.platform == "win32":
+            return False
+        try:
+            if isinstance(target, subprocess.Popen):
+                target.send_signal(_signal.SIGKILL)
+            else:
+                _signal_off_windows(pid, _signal.SIGKILL, pidfd)
+        except OSError:
+            return False
+        return True
+
+    return cancel.unless_set(run) if cancel is not None else run()
 
 
 def _finish_off_windows(
-    target: object, request: _Request, result: KillResult, cancel: _native.Cancel | None
+    target: object, request: _Request, result: KillResult, cancel: _native.Cancel | None, pidfd: int | None
 ) -> KillResult:
     """The wait after os.kill(), and with force_after, SIGKILL to a process still running then."""
     forced = False
     if request.force_after_ms >= 0:
-        first = _wait_off_windows(target, request.pid, request.force_after_ms, cancel)
+        first = _wait_off_windows(target, request.pid, request.force_after_ms, cancel, pidfd)
         if first != "timeout":
             return replace(result, exited=first == "exited")
-        forced = _force_off_windows(target, request.pid)
+        forced = _force_off_windows(target, request.pid, pidfd, cancel)
         left = request.wait_ms - request.force_after_ms
-        waited = _wait_off_windows(target, request.pid, max(left, _native.FORCE_GRACE_MS) if forced else left, cancel)
+        left = max(left, _native.FORCE_GRACE_MS) if forced else left
+        waited = _wait_off_windows(target, request.pid, left, cancel, pidfd)
     else:
-        waited = _wait_off_windows(target, request.pid, request.wait_ms, cancel)
+        waited = _wait_off_windows(target, request.pid, request.wait_ms, cancel, pidfd)
     return replace(result, exited=waited == "exited", forced=forced)
 
 
@@ -770,9 +805,17 @@ def _send(target: object, request: _Request, cancel: _native.Cancel | None = Non
     if request.exists_check:
         return _from_native(request, _native.exists(request.pid))
     if request.wk_signal is None:
-        result = _via_os_kill(request)
-        if result.ok and request.wait_ms >= 0:
-            result = _finish_off_windows(target, request, result, cancel)
+        try:
+            pidfd = _open_pidfd(target, request.pid) if request.wait_ms >= 0 else None
+        except ProcessLookupError:
+            return _plain_result(request, "no-such-process", None)
+        try:
+            result = _via_os_kill(request, pidfd)
+            if result.ok and request.wait_ms >= 0:
+                result = _finish_off_windows(target, request, result, cancel, pidfd)
+        finally:
+            if pidfd is not None:
+                os.close(pidfd)
         return result
     return _from_native(
         request,
@@ -955,7 +998,8 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
         value: _T | None = None
         error: BaseException | None = None
         try:
-            value = run(cancel)
+            if not cancel.flag.is_set():  # cancelled before it began: nothing is sent
+                value = run(cancel)
         except BaseException as caught:  # noqa: BLE001 - handed to the awaiting coroutine
             error = caught
         finally:

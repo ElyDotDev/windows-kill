@@ -12,6 +12,7 @@
  *   3. A child the CLI can't open to wait for: refused before sending (exit 4), the child untouched.
  *   4. --wait=0 checks at once: a refusing child is still running (exit 8).
  *   5. --json: a normal child's result as one JSON object on stdout.
+ *   6. --force-after: the refusing child is ended once the time is up (exit 0).
  */
 #include <windows.h>
 
@@ -73,6 +74,13 @@ int wmain(int argc, wchar_t* argv[]) {
             std::printf("refusing child, --wait=0: cli exit=%ld\n", poll_code);
             std::printf("refusing child: cli exit=%ld, child still running=%s\n", cli_code,
                         alive_after(child.info.hProcess, 0) ? "yes" : "no");
+            /* 6. --force-after: still running after 500 ms, so it's ended, and the wait sees it exit. */
+            const ULONGLONG began = GetTickCount64();
+            const long force_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --force-after=500");
+            CHECK(force_code == 0);
+            CHECK(WaitForSingleObject(child.info.hProcess, 0) == WAIT_OBJECT_0);
+            CHECK(GetTickCount64() - began < 4000);
+            std::printf("refusing child, --force-after=500: cli exit=%ld\n", force_code);
             TerminateProcess(child.info.hProcess, 1);
             release(child);
         } else {
@@ -127,7 +135,7 @@ int wmain(int argc, wchar_t* argv[]) {
             const std::string expected = "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
                                          ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
                                          "\"reason\":null,\"win32_error\":0,\"others_may_have_received\":false,"
-                                         "\"process_not_ended\":false,\"exited\":true}";
+                                         "\"process_not_ended\":false,\"exited\":true,\"forced\":false}";
             CHECK(cli_code == 0);
             CHECK(json == expected);
             std::printf("json: cli exit=%ld, output %s\n", cli_code, json.c_str());

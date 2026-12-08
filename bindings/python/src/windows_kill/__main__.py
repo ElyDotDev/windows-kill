@@ -70,6 +70,9 @@ Options:
                      and Ctrl+Break (it exits when they do). Not with
                      --allow-console-wide or --close-ends-process
   --children         signal its descendants only; exit 3 if it has none
+  --force-after=MS   if the process is still running MS after the signal, end it
+                     (TerminateProcess), then wait for it to exit. --wait defaults
+                     to MS + 5000. With --tree, every process still running then
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
@@ -109,8 +112,6 @@ def _usage(message: str) -> int:
 def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
     data = dataclasses.asdict(value)
     data["ok"] = ok
-    for entry in [data, *data.get("processes", ())]:
-        entry.pop("forced", None)  # the command has no --force-after
     return json.dumps(data, separators=(",", ":"))
 
 
@@ -139,7 +140,9 @@ def _report(result: KillResult) -> None:
         print(f"Error: {_describe(result)}.", file=sys.stderr)
 
 
-def _report_wait(result: KillResult, wait_ms: int) -> None:
+def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -> None:
+    if result.forced:
+        print(f"Process {result.pid} was still running after {force_after_ms} ms: ended it.")
     if result.exited:
         print(f"Process {result.pid} has exited.")
     else:
@@ -164,11 +167,13 @@ def _not_allowed(pid: int) -> KillResult:
     )
 
 
-def _run_one(pid: int, sig: str, wait_ms: int | None, options: dict[str, object], as_json: bool) -> int:
-    if sig == "SIGKILL" and not options.pop("allow_terminate"):
+def _run_one(
+    pid: int, sig: str, wait_ms: int | None, force_after_ms: int | None, options: dict[str, object], as_json: bool
+) -> int:
+    allowed = options.pop("allow_terminate")
+    if sig == "SIGKILL" and not allowed:
         result = _not_allowed(pid)
     else:
-        options.pop("allow_terminate")
         wait = None if wait_ms is None else wait_ms / 1000
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]
     code = _EXIT_CODES[result.status]
@@ -179,12 +184,18 @@ def _run_one(pid: int, sig: str, wait_ms: int | None, options: dict[str, object]
         return code
     _report(result)
     if wait_ms is not None and result.ok and not result.process_not_ended:
-        _report_wait(result, wait_ms)
+        _report_wait(result, wait_ms, force_after_ms)
     return code
 
 
 def _run_tree(
-    pid: int, sig: str, include_root: bool, wait_ms: int | None, options: dict[str, object], as_json: bool
+    pid: int,
+    sig: str,
+    include_root: bool,
+    wait_ms: int | None,
+    force_after_ms: int | None,
+    options: dict[str, object],
+    as_json: bool,
 ) -> int:
     allowed = options.pop("allow_terminate")
     options.pop("allow_console_wide", None)
@@ -247,7 +258,7 @@ def _run_tree(
     if wait_ms is not None:
         for entry in result.processes:
             if entry.exited is not None:
-                _report_wait(entry, wait_ms)
+                _report_wait(entry, wait_ms, force_after_ms)
     return code
 
 
@@ -260,6 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sig: str | None = None
     pid_text: str | None = None
     wait_ms: int | None = None
+    force_after_ms: int | None = None
     close_end_ms = 0
     tree = children = as_json = False
     options: dict[str, object] = {"allow_terminate": False}
@@ -286,6 +298,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif arg.startswith("--wait="):
             wait_ms = _ms(arg[len("--wait=") :], 0, _MAX_WAIT_MS)
             if wait_ms is None:
+                return _usage(f"Invalid {arg} (use 0 to {_MAX_WAIT_MS} milliseconds).")
+        elif arg.startswith("--force-after="):
+            force_after_ms = _ms(arg[len("--force-after=") :], 0, _MAX_WAIT_MS)
+            if force_after_ms is None:
                 return _usage(f"Invalid {arg} (use 0 to {_MAX_WAIT_MS} milliseconds).")
         elif arg == "--close-ends-process":
             close_end_ms = 5000
@@ -331,11 +347,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _usage("--close-ends-process can't be used with --tree or --children.")
     if (tree or children) and options.get("allow_console_wide"):
         return _usage("--tree and --children signal each process alone: not with --allow-console-wide.")
+    if force_after_ms is not None:
+        if sig == "SIGKILL":
+            return _usage("--force-after doesn't apply to -SIGKILL.")
+        if wait_ms is None:
+            wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
+        elif wait_ms < force_after_ms:
+            return _usage("--wait can't be less than --force-after.")
+        options["force_after"] = force_after_ms / 1000
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000
     if tree or children:
-        return _run_tree(pid, sig, tree, wait_ms, options, as_json)
-    return _run_one(pid, sig, wait_ms, options, as_json)
+        return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
+    return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
 
 
 if __name__ == "__main__":

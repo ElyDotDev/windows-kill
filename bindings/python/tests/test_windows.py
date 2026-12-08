@@ -354,3 +354,17 @@ def test_the_command_on_a_tree(pids: list[int]) -> None:
         (started[1], "kernel32", True),
     ]
     assert sorted(logged(log)) == sorted(f"{p} SIGINT" for p in started)
+
+
+def test_the_command_forces_a_process_that_stays(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    done = subprocess.run(
+        [sys.executable, "-m", "windows_kill", "-SIGINT", "--force-after=300", "--json", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    result = json.loads(done.stdout)
+    assert (result["ok"], result["forced"], result["exited"]) == (True, True, True)

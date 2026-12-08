@@ -6,6 +6,7 @@ import asyncio
 import errno
 import json
 import logging
+import os
 import pickle
 import signal
 import subprocess
@@ -268,6 +269,9 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT", "--tree", "--children", "1234"],
         ["-SIGCLOSE", "--tree", "--close-ends-process", "1234"],
         ["-SIGINT", "--tree", "--allow-console-wide", "1234"],
+        ["-SIGINT", "--force-after=x", "1234"],
+        ["-SIGKILL", "--allow-terminate", "--force-after=100", "1234"],
+        ["-SIGINT", "--force-after=200", "--wait=100", "1234"],
     ):
         assert main(args) == 1, args
     assert run_command("--version")[0] == 0
@@ -288,11 +292,14 @@ def test_the_command_json(pids: list[int]) -> None:
         "others_may_have_received": False,
         "process_not_ended": False,
         "exited": None,
+        "forced": False,
     }
     code, out, err = run_command("-SIGKILL", "--json", str(NO_SUCH_PID))
     assert (code, json.loads(out)["reason"]) == (6, "flag-required")
     code, out, err = run_command("-SIGKILL", str(NO_SUCH_PID))
     assert (code, err) == (6, "Error: -SIGKILL needs --allow-terminate.\n")
+    code, out, _ = run_command("-SIGKILL", "--allow-terminate", "--json", str(NO_SUCH_PID))
+    assert (code, json.loads(out)["status"]) == (3, "no-such-process")
 
     _, started, log = start_child()
     pids.extend(started)
@@ -316,3 +323,20 @@ def test_the_command_off_windows(pids: list[int]) -> None:
     code, _, err = run_command("-SIGINT", "--tree", str(pid))
     assert code == 1
     assert "Windows only" in err
+    code, out, _ = run_command("-SIGINT", "--force-after=300", str(pid))
+    assert code == 0
+    assert out.splitlines()[1:] == [
+        f"Process {pid} was still running after 300 ms: ended it.",
+        f"Process {pid} has exited.",
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
+def test_linux_signals_waits_and_forces_through_a_pidfd(pids: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    by_pid: list[tuple[int, int]] = []
+    monkeypatch.setattr(os, "kill", lambda *args: by_pid.append(args))  # the module uses os.kill
+    result = wk.kill(pid, "SIGINT", force_after=0.3)
+    assert (result.forced, result.exited) == (True, True), "a zombie child counts as exited: its pidfd says so"
+    assert by_pid == [], "nothing went by PID"

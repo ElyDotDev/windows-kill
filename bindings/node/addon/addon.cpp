@@ -54,6 +54,8 @@ struct SendOutcome {
 /* A Promise job's cancel event, set by the promise's cancel(); null in the blocking form. */
 struct Cancel {
     HANDLE event = nullptr;
+    std::mutex lock;        /* held by cancel() and by a force: never a force after a cancel */
+    bool cancelled = false;
     Cancel() : event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
     ~Cancel() {
         if (event != nullptr) {
@@ -110,8 +112,15 @@ Waited wait_for(HANDLE process, const std::shared_ptr<Cancel>& cancel, int64_t m
     return r == WAIT_OBJECT_0 ? Waited::exited : r == WAIT_OBJECT_0 + 1 ? Waited::cancelled : Waited::timeout;
 }
 
-/* SIGKILL (TerminateProcess) through the held handle, with the request's trace flag. */
-bool force(HANDLE process, const wk_options& given) {
+/* SIGKILL (TerminateProcess) through the held handle, with the request's trace flag; never once cancelled. */
+bool force(HANDLE process, const wk_options& given, const std::shared_ptr<Cancel>& cancel) {
+    std::unique_lock<std::mutex> held;
+    if (cancel) {
+        held = std::unique_lock<std::mutex>(cancel->lock);
+        if (cancel->cancelled) {
+            return false;
+        }
+    }
     wk_options opts = given;
     opts.methods = WK_METHOD_TERMINATE;
     opts.flags = (given.flags & WK_FLAG_DEBUG_TRACE) | WK_FLAG_ALLOW_TERMINATE;
@@ -144,7 +153,7 @@ void wait_after_send(HANDLE process, ULONGLONG started, int64_t wait_ms, int64_t
             out.cancelled = first == Waited::cancelled;
             return;
         }
-        out.forced = force(process, opts);
+        out.forced = force(process, opts, cancel);
     }
     const int64_t left = left_until(deadline);
     /* (std::max): windows.h defines a max macro. */
@@ -344,7 +353,7 @@ TreeOutcome run_tree(const TreeRequest& request) {
                     return out;
                 }
                 if (waited_for == Waited::timeout) {
-                    entry.forced = force(process, request.opts);
+                    entry.forced = force(process, request.opts, request.cancel);
                     forced_any = forced_any || entry.forced;
                 }
             }
@@ -525,11 +534,17 @@ void reject_with(napi_env env, napi_deferred deferred, const char* text) {
     napi_reject_deferred(env, deferred, error);
 }
 
-/* promise.cancel(): sets the job's cancel event. It holds the event, so a call after the job is harmless. */
+/*
+ * promise.cancel(): sets the job's cancel event. It holds the event, so a call after the job is harmless. Under
+ * the force lock: a force under way finishes first, and none starts after.
+ */
 napi_value js_cancel(napi_env env, napi_callback_info info) {
     void* data = nullptr;
     WK_NAPI(napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data));
-    SetEvent((*static_cast<std::shared_ptr<Cancel>*>(data))->event);
+    Cancel& cancel = **static_cast<std::shared_ptr<Cancel>*>(data);
+    const std::lock_guard<std::mutex> held(cancel.lock);
+    cancel.cancelled = true;
+    SetEvent(cancel.event);
     return nullptr;
 }
 
