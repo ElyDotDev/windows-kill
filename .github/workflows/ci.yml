@@ -314,6 +314,79 @@ jobs:
       - run: node -p "process.version + ' ' + process.arch"
       - run: npm test
 
+  # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
+  # Electron's main process, and in an Electron app packaged by electron-builder with the README's
+  # asarUnpack, so the helper programs run from app.asar.unpacked.
+  node-runtimes:
+    name: npm package in Bun and Electron
+    needs: msvc
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          architecture: x64
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: node-prebuilds
+          path: bindings/node/prebuilds
+      - name: Pack
+        working-directory: bindings/node
+        shell: pwsh
+        run: |
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = "$env:RUNNER_TEMP/app"
+          New-Item -ItemType Directory -Force $app | Out-Null
+          npm pack --pack-destination $app
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item test/runtime-smoke.js $app
+      - name: The app
+        working-directory: ${{ runner.temp }}/app
+        shell: pwsh
+        run: |
+          @'
+          {
+            "name": "wk-smoke", "version": "1.0.0", "private": true, "type": "module", "main": "runtime-smoke.js",
+            "build": {
+              "appId": "dev.elydotdev.wk-smoke",
+              "asarUnpack": ["**/node_modules/windows-kill/prebuilds/**"],
+              "win": { "target": "dir" },
+              "directories": { "output": "out" }
+            }
+          }
+          '@ | Set-Content package.json
+          npm install --no-audit --no-fund (Get-Item windows-kill-*.tgz).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --no-audit --no-fund --save-dev electron@45.6.1 electron-builder@26.18.0
+      - name: Bun
+        working-directory: ${{ runner.temp }}/app
+        run: bun runtime-smoke.js
+      - name: Electron
+        working-directory: ${{ runner.temp }}/app
+        run: npx electron runtime-smoke.js
+      - name: Electron, packaged
+        working-directory: ${{ runner.temp }}/app
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npx electron-builder --win --dir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $unpacked = 'out/win-unpacked/resources/app.asar.unpacked/node_modules/windows-kill/prebuilds/win32-x64'
+          if (-not (Test-Path "$unpacked/wk-helper-x64.exe")) { throw "the helpers are not in $unpacked" }
+          # A GUI program: pwsh would not wait for it, or show its output, without Start-Process.
+          $app = Start-Process out/win-unpacked/wk-smoke.exe -Wait -PassThru `
+            -RedirectStandardOutput "$env:RUNNER_TEMP/packaged.txt" -RedirectStandardError "$env:RUNNER_TEMP/packaged-err.txt"
+          Get-Content "$env:RUNNER_TEMP/packaged.txt", "$env:RUNNER_TEMP/packaged-err.txt"
+          if ($app.ExitCode -ne 0) { throw "the packaged app exited with $($app.ExitCode)" }
+
   # ARM64 built and tested on an ARM64 machine.
   msvc-arm64:
     name: MSVC ARM64 on ARM64
