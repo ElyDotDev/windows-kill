@@ -8,15 +8,18 @@
  * No C++ exception leaves this file, as none leaves the C library: one that can only come from running
  * out of memory (a vector growing) becomes WK_ERR_SYSTEM with ERROR_NOT_ENOUGH_MEMORY (run_safely).
  *
- *   send(pid, signal, methods, flags, closeEndMs, waitMs, async)
- *       -> { status, method, win32Error, reason, notes, exited }
- *   tree(pid, signal, methods, flags, includeRoot, waitMs, async)
- *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
- *            notes, exited }] }
+ *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async)
+ *       -> { status, method, win32Error, reason, notes, exited, forced, cancelled }
+ *   tree(pid, signal, methods, flags, includeRoot, waitMs, forceAfterMs, async)
+ *       -> { status, win32Error, unopened, cancelled, entries: [{ pid, skipped, status, method, win32Error,
+ *            reason, notes, exited, forced, cancelled }] }
  *   version() -> "4.0.0-beta.7"
  *
- * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited). The
- * JavaScript layer checks the arguments; this file only refuses what it can't convert.
+ * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
+ * forceAfterMs is -1, or how long after the signal a process still running is sent SIGKILL (forced);
+ * it needs a wait at least that long. The Promise form's promise has a cancel() method: it ends the wait
+ * at once (cancelled), and nothing is forced after it. The JavaScript layer checks the arguments; this
+ * file only refuses what it can't convert.
  */
 #ifndef NAPI_VERSION
 #  define NAPI_VERSION 8
@@ -43,6 +46,21 @@ struct SendOutcome {
     bool skipped = false;
     wk_result result{};
     int32_t exited = -1;
+    bool forced = false;    /* sent SIGKILL after force_after_ms, and that succeeded */
+    bool cancelled = false; /* the wait was cancelled */
+};
+
+/* A Promise job's cancel event, set by the promise's cancel(); null in the blocking form. */
+struct Cancel {
+    HANDLE event = nullptr;
+    Cancel() : event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+    ~Cancel() {
+        if (event != nullptr) {
+            CloseHandle(event);
+        }
+    }
+    Cancel(const Cancel&) = delete;
+    Cancel& operator=(const Cancel&) = delete;
 };
 
 struct SendRequest {
@@ -50,6 +68,8 @@ struct SendRequest {
     wk_signal sig = 0;
     wk_options opts{};
     int64_t wait_ms = -1;
+    int64_t force_after_ms = -1;
+    std::shared_ptr<Cancel> cancel;
 };
 
 struct TreeRequest {
@@ -58,12 +78,15 @@ struct TreeRequest {
     wk_options opts{};
     bool include_root = true;
     int64_t wait_ms = -1;
+    int64_t force_after_ms = -1;
+    std::shared_ptr<Cancel> cancel;
 };
 
 struct TreeOutcome {
     wk_status status = WK_OK; /* of opening the target and listing its descendants */
     uint32_t win32_error = 0;
     uint32_t unopened = 0;
+    bool cancelled = false;
     std::vector<SendOutcome> entries;
 };
 
@@ -77,12 +100,73 @@ DWORD wait_ms_dword(int64_t ms) {
     return ms >= static_cast<int64_t>(INFINITE) ? INFINITE - 1 : static_cast<DWORD>(ms);
 }
 
+enum class Waited { exited, timeout, cancelled };
+
+/* Waits up to ms for the process to exit, or for the cancel event (when there is one). */
+Waited wait_for(HANDLE process, const std::shared_ptr<Cancel>& cancel, int64_t ms) {
+    const HANDLE handles[2] = {process, cancel ? cancel->event : nullptr};
+    const DWORD r = WaitForMultipleObjects(cancel ? 2 : 1, handles, FALSE, wait_ms_dword(ms));
+    return r == WAIT_OBJECT_0 ? Waited::exited : r == WAIT_OBJECT_0 + 1 ? Waited::cancelled : Waited::timeout;
+}
+
+/* SIGKILL (TerminateProcess) through the held handle, with the request's trace flag. */
+bool force(HANDLE process, const wk_options& given) {
+    wk_options opts = given;
+    opts.methods = WK_METHOD_TERMINATE;
+    opts.flags = (given.flags & WK_FLAG_DEBUG_TRACE) | WK_FLAG_ALLOW_TERMINATE;
+    wk_result result{};
+    result.struct_size = sizeof(wk_result);
+    return wk_succeeded(wk_send_handle(process, WK_SIGKILL, &opts, &result));
+}
+
+/* Ticks left until deadline, 0 once it has passed. */
+int64_t left_until(ULONGLONG deadline) {
+    const ULONGLONG now = GetTickCount64();
+    return now < deadline ? static_cast<int64_t>(deadline - now) : 0;
+}
+
+/*
+ * The wait after a successful send: until the process exits, up to wait_ms; with force_after_ms, a process
+ * still running by then is sent SIGKILL first. One deadline: started is when the wait began.
+ */
+void wait_after_send(HANDLE process, ULONGLONG started, int64_t wait_ms, int64_t force_after_ms,
+                     const std::shared_ptr<Cancel>& cancel, const wk_options& opts, SendOutcome& out) {
+    const ULONGLONG deadline = started + static_cast<ULONGLONG>(wait_ms);
+    if (force_after_ms >= 0) {
+        const Waited first = wait_for(process, cancel, left_until(started + static_cast<ULONGLONG>(force_after_ms)));
+        if (first != Waited::timeout) {
+            out.exited = first == Waited::exited ? 1 : 0;
+            out.cancelled = first == Waited::cancelled;
+            return;
+        }
+        out.forced = force(process, opts);
+    }
+    const Waited waited = wait_for(process, cancel, left_until(deadline));
+    out.exited = waited == Waited::exited ? 1 : 0;
+    out.cancelled = waited == Waited::cancelled;
+}
+
 /*
  * As in the library: OpenProcess ignores a PID's two low bits, so 1233 would open process 1232. The
  * library refuses such a PID in wk_send and wk_open_descendants; this file opens processes by PID
  * itself and hands the handles on, so it refuses them too.
  */
 constexpr uint32_t kPidIgnoredBits = 3;
+
+/*
+ * The handle held across a send and its wait. To force it, with PROCESS_TERMINATE too, so the SIGKILL goes
+ * to this same process; a process that refuses that right is held without it (forcing it then fails).
+ */
+HANDLE open_held(uint32_t pid, bool to_force) {
+    const DWORD access = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
+    if (to_force) {
+        const HANDLE process = OpenProcess(access | PROCESS_TERMINATE, FALSE, pid);
+        if (process != nullptr || GetLastError() != ERROR_ACCESS_DENIED) {
+            return process;
+        }
+    }
+    return OpenProcess(access, FALSE, pid);
+}
 
 SendOutcome run_send(const SendRequest& request) {
     SendOutcome out;
@@ -100,7 +184,7 @@ SendOutcome run_send(const SendRequest& request) {
      * With a wait, hold the process from before the send and wait on that same handle: opening it
      * again afterwards could find a new process given the PID after the target exited.
      */
-    const HANDLE held = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, request.pid);
+    const HANDLE held = open_held(request.pid, request.force_after_ms >= 0);
     if (held == nullptr) {
         const DWORD error = GetLastError();
         out.result.status = status_for_open_error(error);
@@ -109,7 +193,8 @@ SendOutcome run_send(const SendRequest& request) {
     }
     wk_send_handle(held, request.sig, &request.opts, &out.result);
     if (wk_succeeded(out.result.status)) {
-        out.exited = WaitForSingleObject(held, wait_ms_dword(request.wait_ms)) == WAIT_OBJECT_0 ? 1 : 0;
+        wait_after_send(held, GetTickCount64(), request.wait_ms, request.force_after_ms, request.cancel, request.opts,
+                        out);
     }
     CloseHandle(held);
     return out;
@@ -161,7 +246,7 @@ TreeOutcome run_tree(const TreeRequest& request) {
         return out;
     }
     HeldHandles held;
-    const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, request.pid);
+    const HANDLE target = open_held(request.pid, request.force_after_ms >= 0);
     if (target == nullptr) {
         const DWORD error = GetLastError();
         out.status = status_for_open_error(error);
@@ -230,13 +315,17 @@ TreeOutcome run_tree(const TreeRequest& request) {
     }
 
     if (request.wait_ms >= 0) {
-        /* One deadline for all of them. */
-        const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(request.wait_ms);
+        /* One deadline for all of them, and one to force by. */
+        const ULONGLONG started = GetTickCount64();
         for (const std::size_t i : waited) {
-            const ULONGLONG now = GetTickCount64();
-            const int64_t left = now < deadline ? static_cast<int64_t>(deadline - now) : 0;
-            out.entries[i].exited =
-                WaitForSingleObject(held.handles[i], wait_ms_dword(left)) == WAIT_OBJECT_0 ? 1 : 0;
+            SendOutcome& entry = out.entries[i];
+            /* A skipped cmd.exe is waited for, never forced: it ends when its children do. */
+            wait_after_send(static_cast<HANDLE>(held.handles[i]), started, request.wait_ms,
+                            entry.skipped ? -1 : request.force_after_ms, request.cancel, request.opts, entry);
+            if (entry.cancelled) {
+                out.cancelled = true;
+                break;
+            }
         }
     }
     return out;
@@ -302,7 +391,8 @@ napi_value outcome_to_js(napi_env env, const SendOutcome& o) {
         !set_number(env, object, "method", o.result.method_used) ||
         !set_number(env, object, "win32Error", o.result.win32_error) ||
         !set_number(env, object, "reason", o.result.reason) || !set_number(env, object, "notes", o.result.notes) ||
-        !set_number(env, object, "exited", o.exited)) {
+        !set_number(env, object, "exited", o.exited) || !set_bool(env, object, "forced", o.forced) ||
+        !set_bool(env, object, "cancelled", o.cancelled)) {
         return nullptr;
     }
     return object;
@@ -321,7 +411,7 @@ napi_value tree_to_js(napi_env env, const TreeOutcome& t) {
         WK_NAPI(napi_set_element(env, entries, static_cast<uint32_t>(i), entry));
     }
     if (!set_number(env, object, "status", t.status) || !set_number(env, object, "win32Error", t.win32_error) ||
-        !set_number(env, object, "unopened", t.unopened)) {
+        !set_number(env, object, "unopened", t.unopened) || !set_bool(env, object, "cancelled", t.cancelled)) {
         return nullptr;
     }
     WK_NAPI(napi_set_named_property(env, object, "entries", entries));
@@ -398,6 +488,18 @@ void reject_with(napi_env env, napi_deferred deferred, const char* text) {
     napi_reject_deferred(env, deferred, error);
 }
 
+/* promise.cancel(): sets the job's cancel event. It holds the event, so a call after the job is harmless. */
+napi_value js_cancel(napi_env env, napi_callback_info info) {
+    void* data = nullptr;
+    WK_NAPI(napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data));
+    SetEvent((*static_cast<std::shared_ptr<Cancel>*>(data))->event);
+    return nullptr;
+}
+
+void finalize_cancel(napi_env, void* data, void*) {
+    delete static_cast<std::shared_ptr<Cancel>*>(data);
+}
+
 template <typename Request, typename Outcome, Outcome (*Run)(const Request&),
           napi_value (*ToJs)(napi_env, const Outcome&)>
 napi_value start_job(napi_env env, const Request& request, const char* name) {
@@ -417,6 +519,18 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
     napi_value resource_name;
     WK_NAPI(napi_create_promise(env, &job->deferred, &promise));
     WK_NAPI(napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &resource_name));
+    {
+        std::unique_ptr<std::shared_ptr<Cancel>> cancel_ref(new (std::nothrow) std::shared_ptr<Cancel>(request.cancel));
+        napi_value cancel;
+        if (cancel_ref == nullptr) {
+            napi_throw_error(env, nullptr, "windows-kill: out of memory");
+            return nullptr;
+        }
+        WK_NAPI(napi_create_function(env, "cancel", NAPI_AUTO_LENGTH, js_cancel, cancel_ref.get(), &cancel));
+        WK_NAPI(napi_add_finalizer(env, cancel, cancel_ref.get(), finalize_cancel, nullptr, nullptr));
+        cancel_ref.release(); /* finalize_cancel frees it */
+        WK_NAPI(napi_set_named_property(env, promise, "cancel", cancel));
+    }
 
     /* On the JavaScript thread, with the job the thread finished. env is null when the environment is
        going away (a Worker ending) with the job still queued: link_closing has run, so only the job is
@@ -484,43 +598,63 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
 
 /* ---- Exported functions -------------------------------------------------------------------- */
 
+/* The Promise form's cancel event; false (an exception pending) if it can't be made. */
+template <typename Request>
+bool make_cancel(napi_env env, Request& request) {
+    try {
+        request.cancel = std::make_shared<Cancel>();
+    } catch (...) {
+    }
+    if (!request.cancel || request.cancel->event == nullptr) {
+        napi_throw_error(env, nullptr, "windows-kill: could not create an event");
+        return false;
+    }
+    return true;
+}
+
 napi_value js_send(napi_env env, napi_callback_info info) {
-    size_t argc = 7;
-    napi_value argv[7];
+    size_t argc = 8;
+    napi_value argv[8];
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     SendRequest request;
     uint32_t sig = 0;
     bool async = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc != 7 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+    if (argc != 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
         !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
         !get_uint32(env, argv[4], &request.opts.close_end_ms) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_bool(env, argv[6], &async)) {
+        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native send");
     }
     request.sig = static_cast<wk_signal>(sig);
     if (async) {
+        if (!make_cancel(env, request)) {
+            return nullptr;
+        }
         return start_job<SendRequest, SendOutcome, run_send, outcome_to_js>(env, request, "windows-kill:send");
     }
     return outcome_to_js(env, run_safely(run_send, request));
 }
 
 napi_value js_tree(napi_env env, napi_callback_info info) {
-    size_t argc = 7;
-    napi_value argv[7];
+    size_t argc = 8;
+    napi_value argv[8];
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     TreeRequest request;
     uint32_t sig = 0;
     bool async = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc != 7 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+    if (argc != 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
         !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
         !get_bool(env, argv[4], &request.include_root) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_bool(env, argv[6], &async)) {
+        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native tree");
     }
     request.sig = static_cast<wk_signal>(sig);
     if (async) {
+        if (!make_cancel(env, request)) {
+            return nullptr;
+        }
         return start_job<TreeRequest, TreeOutcome, run_tree, tree_to_js>(env, request, "windows-kill:tree");
     }
     return tree_to_js(env, run_safely(run_tree, request));

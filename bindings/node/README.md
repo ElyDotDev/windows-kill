@@ -88,15 +88,17 @@ Off Windows, every signal `process.kill` accepts.
 
 | Option | Type | |
 | --- | --- | --- |
-| `wait` | `number` (ms) | Wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; with `reject: false`, check `result.exited`. A wait can't be cancelled, and it keeps Node running until it ends. |
+| `wait` | `number` (ms) | Wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; with `reject: false`, check `result.exited`. It keeps Node running until it ends (see `cancelSignal`). |
+| `forceAfter` | `number` (ms) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit; `result.forced` tells. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. Implies `wait`, which then defaults to `forceAfter` + 5000 and can't be less than `forceAfter`. Trees: each process still running then. Not with `SIGKILL` or `0`. |
+| `cancelSignal` | `AbortSignal` | Promise forms only. Aborting it rejects with an `AbortError` (`code` `'ABORT_ERR'`, the signal's reason as `cause`), even with `reject: false`. Aborted before the call, nothing is sent; during the wait, the signal was sent already, the wait ends at once, and nothing is forced after it. |
 | `reject` | `boolean` | `false`: resolve (or return) the result even when the signal wasn't sent, instead of rejecting (throwing); check `result.ok`. Invalid arguments still reject (throw). Default `true`. |
 | `allowConsoleWide` | `boolean` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
 | `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees. |
 | `methods` | `KillMethod[]` | Delivery methods to allow: `'kernel32'`, `'helper'`, `'window'`, `'terminate'`. The default is right for nearly everyone. |
-| `trace` | `boolean` | Write each delivery attempt to stderr. |
+| `trace` | `boolean` | Write each delivery attempt to stderr. `NODE_DEBUG=windows-kill` turns it on for every call, and logs each call's outcome. |
 | `includeRoot` | `boolean` | Trees only: `false` signals the descendants alone. Default `true`. |
 
-Off Windows, only `wait` and `reject` apply. There the blocking functions don't take `wait`, because a child of this process can't be seen to exit while the event loop is blocked: they throw `ENOTSUP`.
+Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There the blocking functions don't take `wait` or `forceAfter`, because a child of this process can't be seen to exit while the event loop is blocked: they throw `ENOTSUP`.
 
 ### Results
 
@@ -114,6 +116,9 @@ Off Windows, only `wait` and `reject` apply. There the blocking functions don't 
 | `othersMayHaveReceived` | Helper method: a process joined the target's console during the send and may have received it too. |
 | `processNotEnded` | `SIGCLOSE` with `closeEndsProcess`: the process was still running afterwards and couldn't be ended. |
 | `exited` | With `wait`: whether the process exited in time; `undefined` without `wait`. |
+| `forced` | With `forceAfter`: it was still running then, and `SIGKILL` was sent. |
+
+In TypeScript, `if (result.ok)` narrows `status` to `'ok' | 'requested'` and `reason` to `null`; `KillResult` is `KillDelivered | KillNotDelivered`. A tree result's `ok` narrows its `listStatus` to `'ok'` and `unopened` to `0`.
 
 ### Errors
 
@@ -151,7 +156,7 @@ It rejects with a `WindowsKillError`, with this object as `error.result`, when a
 
 ### TypeScript
 
-Types are included, named after the functions: `KillOptions`, `KillResult`, `KillStatus`, `KillReason`, `KillSignal`, `KillMethod`, `KillTarget`, `WindowsKillErrorCode`, and for trees `KillTreeOptions`, `KillTreeResult`, `KillTreeListStatus` and `KillTreeEntry`.
+Types are included, named after the functions: `KillOptions` (`KillSyncOptions` for `killSync`, without `cancelSignal`), `KillResult` (`KillDelivered | KillNotDelivered`), `KillStatus`, `KillReason`, `KillSignal`, `KillMethod`, `KillTarget`, `WindowsKillErrorCode`, and for trees `KillTreeOptions`, `KillTreeSyncOptions`, `KillTreeResult`, `KillTreeListStatus` and `KillTreeEntry`.
 
 ## Compatibility
 

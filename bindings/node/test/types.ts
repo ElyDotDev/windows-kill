@@ -34,6 +34,29 @@ async function accepted(): Promise<void> {
   const viaDefault: KillResult = windowsKill.killSync(1234, 'SIGINT');
   use(legacyKill, viaDefault);
 
+  // ok narrows the result.
+  const r = killSync(1234, 'SIGINT', { reject: false, forceAfter: 1000 });
+  if (r.ok) {
+    const delivered: 'ok' | 'requested' = r.status;
+    const noReason: null = r.reason;
+    use(delivered, noReason);
+  } else {
+    const why: 'no-such-process' | 'permission' | 'invalid-argument' | 'not-attached' | 'method-unavailable' |
+      'system' = r.status;
+    const requested: false = r.requested;
+    use(why, requested);
+  }
+  const forced: boolean = r.forced;
+  const tr = killTreeSync(1234, 'SIGINT', { reject: false, forceAfter: 1000 });
+  if (tr.ok) {
+    const listed: 'ok' = tr.listStatus;
+    const none: 0 = tr.unopened;
+    use(listed, none);
+  }
+  const cancelled: KillResult = await kill(1234, 'SIGINT', { wait: 5000, cancelSignal: AbortSignal.timeout(1000) });
+  const treeCancelled: KillTreeResult = await killTree(1234, 'SIGINT', { cancelSignal: new AbortController().signal });
+  use(forced, cancelled, treeCancelled);
+
   // Results narrow on their string unions.
   if (a.status === 'method-unavailable' && a.reason === 'others-on-console') { /* checked names */ }
   for (const p of t.processes) {
@@ -71,6 +94,16 @@ async function refused(): Promise<void> {
   await killTree(1234, 'SIGCLOSE', { closeEndsProcess: 1000 });
   // @ts-expect-error unknown method
   await kill(1234, 'SIGINT', { methods: ['stackwalk'] });
+  // @ts-expect-error the Sync forms take no cancelSignal
+  killSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
+  // @ts-expect-error the Sync forms take no cancelSignal
+  killTreeSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
+  const failed = killSync(1234, 'SIGINT', { reject: false });
+  if (!failed.ok) {
+    // @ts-expect-error a failure's status is never 'ok'
+    const notOk: 'ok' = failed.status;
+    use(notOk);
+  }
   // @ts-expect-error wait is a number of milliseconds
   await kill(1234, 'SIGINT', { wait: '5s' });
   // @ts-expect-error SIGKILL always terminates, as process.kill does: there is no allowTerminate
