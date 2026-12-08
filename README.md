@@ -34,6 +34,8 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 Every download is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
 
+Wondering how it differs from `taskkill`, `os.kill`, `process.kill` or `tree-kill`? See [docs/comparison.md](docs/comparison.md).
+
 Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
 ## Using the command line
