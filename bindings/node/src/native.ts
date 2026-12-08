@@ -15,25 +15,33 @@ export interface NativeOutcome {
   notes: number;
   /** -1: not waited for; 0: still running after the wait; 1: exited. */
   exited: number;
+  /** Sent SIGKILL after forceAfterMs, successfully. */
+  forced: boolean;
+  /** The wait was cancelled. */
+  cancelled: boolean;
 }
+
+/** A Promise form's promise: cancel() ends its wait at once, and nothing is forced after it. */
+export type Cancelable<T> = Promise<T> & { cancel(): void };
 
 export interface NativeTree {
   /** Of opening the process and listing its descendants. */
   status: number;
   win32Error: number;
   unopened: number;
+  cancelled: boolean;
   entries: NativeOutcome[];
 }
 
 export interface Native {
   send(pid: number, signal: number, methods: number, flags: number, closeEndMs: number, waitMs: number,
-       async: false): NativeOutcome;
+       forceAfterMs: number, async: false): NativeOutcome;
   send(pid: number, signal: number, methods: number, flags: number, closeEndMs: number, waitMs: number,
-       async: true): Promise<NativeOutcome>;
+       forceAfterMs: number, async: true): Cancelable<NativeOutcome>;
   tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
-       async: false): NativeTree;
+       forceAfterMs: number, async: false): NativeTree;
   tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
-       async: true): Promise<NativeTree>;
+       forceAfterMs: number, async: true): Cancelable<NativeTree>;
   version(): string;
 }
 

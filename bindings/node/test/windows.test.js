@@ -104,6 +104,57 @@ test('wait: ETIMEDOUT when the process stays', options, async (t) => {
   assert.equal(sent.exited, false);
 });
 
+/**
+ * A process that handles Ctrl+C by doing nothing.
+ * @param {import('node:test').TestContext} t
+ */
+async function startStubborn(t) {
+  const { child, pids: [pid] } = await startReady(process.execPath,
+    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"], 1);
+  t.after(() => { cleanup([pid]); });
+  return { child, pid: /** @type {number} */ (pid) };
+}
+
+test('forceAfter: SIGKILL when the process stays', options, async (t) => {
+  const { pid } = await startStubborn(t);
+  const result = await wk.kill(pid, 'SIGINT', { forceAfter: 300 });
+  assert.equal(result.ok, true);
+  assert.equal(result.forced, true);
+  assert.equal(result.exited, true);
+
+  const { pid: second } = await startStubborn(t);
+  const blocking = wk.killSync(second, 'SIGINT', { forceAfter: 300, wait: 10000 });
+  assert.equal(blocking.forced, true);
+  assert.equal(blocking.exited, true);
+
+  // One that exits on the signal is not forced.
+  const { child, pid: third } = await startChild(t);
+  const exiting = await wk.kill(child, 'SIGINT', { forceAfter: 10000 });
+  assert.equal(exiting.forced, false);
+  assert.equal(exiting.exited, true);
+  assert.equal(third, exiting.pid);
+
+  const { pid: root } = await startStubborn(t);
+  const tree = await wk.killTree(root, 'SIGINT', { forceAfter: 300 });
+  assert.equal(tree.ok, true);
+  assert.deepEqual(tree.processes.map((p) => [p.pid, p.forced, p.exited]), [[root, true, true]]);
+});
+
+test('cancelSignal ends a wait at once', options, async (t) => {
+  const { pid } = await startStubborn(t);
+  const started = Date.now();
+  await assert.rejects(wk.kill(pid, 'SIGINT', { wait: 60000, forceAfter: 30000, cancelSignal: AbortSignal.timeout(300) }),
+                       { name: 'AbortError', code: 'ABORT_ERR' });
+  assert.ok(Date.now() - started < 10000, `took ${Date.now() - started} ms`);
+  // Nothing was forced after the abort: the process is still running.
+  assert.equal((await wk.kill(pid, 0)).ok, true);
+
+  const treeStarted = Date.now();
+  await assert.rejects(wk.killTree(pid, 'SIGINT', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }),
+                       { name: 'AbortError' });
+  assert.ok(Date.now() - treeStarted < 10000, `took ${Date.now() - treeStarted} ms`);
+});
+
 test('ESRCH and signal 0', options, async () => {
   const gone = noSuchPid;
   await assert.rejects(wk.kill(gone, 'SIGINT'), { name: 'WindowsKillError', code: 'ESRCH' });

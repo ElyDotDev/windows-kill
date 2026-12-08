@@ -34,7 +34,11 @@ declare namespace cjs {
   export type KillReason = types.KillReason;
   export type KillOptions = types.KillOptions;
   export type KillTreeOptions = types.KillTreeOptions;
+  export type KillSyncOptions = types.KillSyncOptions;
+  export type KillTreeSyncOptions = types.KillTreeSyncOptions;
   export type KillResult = types.KillResult;
+  export type KillDelivered = types.KillDelivered;
+  export type KillNotDelivered = types.KillNotDelivered;
   export type KillTreeEntry = types.KillTreeEntry;
   export type KillTreeResult = types.KillTreeResult;
   export type WindowsKillErrorCode = types.WindowsKillErrorCode;

@@ -1,9 +1,11 @@
 // Runs on every platform: the package's shape, argument checks, and off Windows the process.kill path.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import * as wk from 'windows-kill';
 import { childScript, cleanup, noSuchPid, logged, scratch, startReady } from './helpers.js';
 
@@ -50,6 +52,36 @@ test('argument checks', async () => {
   assert.throws(() => wk.killSync(4, 'SIGINT', { methods: 'helper' }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { reject: 'no' }), { code: 'ERR_INVALID_ARG_TYPE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { reject: false, wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { forceAfter: -1 }), { code: 'ERR_OUT_OF_RANGE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { forceAfter: 1000, wait: 500 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGKILL', { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 9, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 0, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { cancelSignal: {} }), { code: 'ERR_INVALID_ARG_TYPE' });
+  assert.throws(() => wk.killSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }),
+                { code: 'ERR_INVALID_ARG_VALUE' });
+  assert.throws(() => wk.killTreeSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }),
+                { code: 'ERR_INVALID_ARG_VALUE' });
+});
+
+test('cancelSignal aborted before the call: nothing is sent', async () => {
+  const reason = new Error('stop');
+  // A PID with no process: had anything been sent, this would be ESRCH.
+  await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { cancelSignal: AbortSignal.abort(reason) }),
+                       (error) => error instanceof Error && error.name === 'AbortError' &&
+                                  /** @type {{ code?: unknown }} */ (error).code === 'ABORT_ERR' && error.cause === reason);
+  await assert.rejects(wk.killTree(noSuchPid, 'SIGINT', { cancelSignal: AbortSignal.abort() }), { name: 'AbortError' });
+  // reject: false doesn't turn an abort into a result.
+  await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { reject: false, cancelSignal: AbortSignal.abort() }),
+                       { name: 'AbortError' });
+});
+
+test('NODE_DEBUG=windows-kill logs each call', () => {
+  const run = spawnSync(process.execPath,
+    ['--input-type=module', '-e', `import { killSync } from 'windows-kill'; killSync(${noSuchPid}, 'SIGINT', { reject: false });`],
+    { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', env: { ...process.env, NODE_DEBUG: 'windows-kill' } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, new RegExp(`WINDOWS-KILL \\d+: killSync pid ${noSuchPid} signal SIGINT: no-such-process`));
 });
 
 test('WindowsKillError', () => {
@@ -59,6 +91,25 @@ test('WindowsKillError', () => {
   assert.equal(error.code, 'ESRCH');
   assert.equal(error.syscall, 'kill');
   assert.equal(error.pid, 4);
+});
+
+test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) => {
+  const stubborn = ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"];
+  const pids = [];
+  t.after(() => { cleanup(pids); });
+  const { child, pids: [pid] } = await startReady(process.execPath, stubborn, 1);
+  pids.push(pid);
+  const result = await wk.kill(child, 'SIGTERM', { forceAfter: 300 });
+  assert.equal(result.forced, true);
+  assert.equal(result.exited, true);
+
+  const { child: second, pids: [secondPid] } = await startReady(process.execPath, stubborn, 1);
+  pids.push(secondPid);
+  const started = Date.now();
+  await assert.rejects(wk.kill(second, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }),
+                       { name: 'AbortError' });
+  assert.ok(Date.now() - started < 10000);
+  assert.equal(second.exitCode, null, 'still running: nothing forced');
 });
 
 test('off Windows: process.kill', { skip: isWindows }, async (t) => {
