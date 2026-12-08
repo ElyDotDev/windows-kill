@@ -21,21 +21,36 @@ all carry the signed files.
    them back over the build, and refreshes the copies made from them (the helpers next to the addon, and
    the x64 zip's `wk-helper-x86.exe`).
 
-`artifact-configuration.xml` here describes that artifact to SignPath: every file must be present, and
-each is signed with Authenticode.
+`artifact-configuration.xml` here describes that artifact to SignPath: every file must be present, each
+must carry the product name `windows-kill` and the release's version (the `version` parameter, which the
+workflow passes from the tag, such as `4.0.0-beta.6`) in its version resource, and each is signed with
+Authenticode. The SignPath Foundation asks for these metadata restrictions.
 
 ## Setting it up
 
+The SignPath Foundation's conditions (signpath.org/terms) that concern this project, and where they are met:
+
+- An OSI-approved license for all of it, no proprietary code: MIT, with no proprietary components.
+- Released and documented: the GitHub releases, npm and PyPI, and the READMEs.
+- A "Code signing policy" on the home page and the download pages, with the SignPath wording, the team's
+  roles and a privacy statement: the README's section, the release notes' link, and the npm and PyPI
+  READMEs.
+- Built from source in a verifiable way, on GitHub-hosted runners, with manual approval of every release
+  signing: the release workflow, and the `release-signing` policy's approval.
+- MFA for every team member, on GitHub and on SignPath.
+
 On signpath.org and signpath.io:
 
-1. Apply to the SignPath Foundation's open source program with this repository.
+1. Turn on two-factor authentication on GitHub if it isn't already, then apply at signpath.org/apply with
+   this repository.
 2. In the SignPath organization, add the predefined trusted build system **GitHub.com**.
 3. Install the [SignPath GitHub App](https://github.com/apps/signpath) on this repository.
 4. Create the project `windows-kill`: repository URL `https://github.com/ElyDotDev/windows-kill`, linked to
    the GitHub.com trusted build system.
-5. Add the artifact configuration from `artifact-configuration.xml`, as the project's default.
-6. Signing policies: `release-signing` (the Foundation's certificate, with approval, origin verification
-   and branch names `refs/tags/v*`), and `test-signing` if wanted.
+5. Add the artifact configuration from `artifact-configuration.xml`, as the project's default. It declares
+   the `version` parameter.
+6. Signing policies: `release-signing` (the Foundation's certificate, with approval, trusted build system
+   verification and origin verification, allowing the release tags `v*`), and `test-signing` if wanted.
 7. Create an API token for a CI user with the submitter role on `release-signing`.
 
 On GitHub, in the repository's settings (Secrets and variables, Actions):

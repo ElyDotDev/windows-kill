@@ -117,6 +117,12 @@ jobs:
       # the executables go up as a GitHub artifact, SignPath signs them with Authenticode, and the signed
       # files replace the build's. Off until the repository variable SIGNPATH_ORGANIZATION_ID is set; the
       # setup is in .signpath/README.md.
+      - name: Version
+        id: version
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: Add-Content $env:GITHUB_OUTPUT "version=$($env:TAG.Substring(1))"
       - name: Collect the files to sign
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         shell: pwsh
@@ -141,6 +147,9 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600 # a release-signing request waits for manual approval
           output-artifact-directory: signed
+          # Every file's version resource must carry this version (artifact-configuration.xml).
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
       - name: Put the signed files in place
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         shell: pwsh
@@ -245,6 +254,8 @@ jobs:
           if (-not $inside -and $notes.Count -eq 0) { throw "CHANGELOG.md has no '## $version' section" }
           $notes += ''
           $notes += 'Checksums: `SHA256SUMS.txt` (check with `sha256sum -c SHA256SUMS.txt`). Build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill`.'
+          $notes += ''
+          $notes += 'Code signing policy: https://github.com/ElyDotDev/windows-kill#code-signing-policy'
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8
       - name: Draft the release
         shell: pwsh
