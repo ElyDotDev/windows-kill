@@ -28,6 +28,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cwchar>
 #include <memory>
@@ -125,9 +126,13 @@ int64_t left_until(ULONGLONG deadline) {
     return now < deadline ? static_cast<int64_t>(deadline - now) : 0;
 }
 
+/* TerminateProcess returns before the process has ended: after a force, wait at least this long for it. */
+constexpr int64_t kForceGraceMs = 1000;
+
 /*
  * The wait after a successful send: until the process exits, up to wait_ms; with force_after_ms, a process
- * still running by then is sent SIGKILL first. One deadline: started is when the wait began.
+ * still running by then is sent SIGKILL first (and then waited for at least kForceGraceMs). One deadline:
+ * started is when the wait began.
  */
 void wait_after_send(HANDLE process, ULONGLONG started, int64_t wait_ms, int64_t force_after_ms,
                      const std::shared_ptr<Cancel>& cancel, const wk_options& opts, SendOutcome& out) {
@@ -141,7 +146,9 @@ void wait_after_send(HANDLE process, ULONGLONG started, int64_t wait_ms, int64_t
         }
         out.forced = force(process, opts);
     }
-    const Waited waited = wait_for(process, cancel, left_until(deadline));
+    const int64_t left = left_until(deadline);
+    /* (std::max): windows.h defines a max macro. */
+    const Waited waited = wait_for(process, cancel, out.forced ? (std::max)(left, kForceGraceMs) : left);
     out.exited = waited == Waited::exited ? 1 : 0;
     out.cancelled = waited == Waited::cancelled;
 }

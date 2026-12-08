@@ -134,8 +134,14 @@ test('forceAfter: SIGKILL when the process stays', options, async (t) => {
   assert.equal(exiting.exited, true);
   assert.equal(third, exiting.pid);
 
+  // wait no longer than forceAfter: the forced process is still waited for.
+  const { pid: tight } = await startStubborn(t);
+  const exact = await wk.kill(tight, 'SIGINT', { forceAfter: 300, wait: 300 });
+  assert.equal(exact.forced, true);
+  assert.equal(exact.exited, true);
+
   const { pid: root } = await startStubborn(t);
-  const tree = await wk.killTree(root, 'SIGINT', { forceAfter: 300 });
+  const tree = await wk.killTree(root, 'SIGINT', { forceAfter: 300, wait: 300 });
   assert.equal(tree.ok, true);
   assert.deepEqual(tree.processes.map((p) => [p.pid, p.forced, p.exited]), [[root, true, true]]);
 });
