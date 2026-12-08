@@ -6,6 +6,7 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 
 ### Command line
 
+- `--force-after=MS`: send the signal, and if the process is still running that many milliseconds later, end it. The process is held from before the signal, so the forced end can never hit a new process that got its PID. With `--tree`, every process still running by then is ended.
 - `--json` prints the result as one JSON object, with the same field names as the Python package's results, so scripts no longer need to parse the messages. With `--tree` and `--children`, one object for the whole tree, with an entry per process.
 
 ### Python package
@@ -13,7 +14,8 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 - **`force_after`:** give a program a few seconds to shut down, then end it if it hasn't. `result.forced` tells you whether that happened. Nothing is forced if the signal itself never got through. On Windows, the forced end can never hit another process that got the same PID.
 - **Cancelling** a `kill_async` or `kill_tree_async` task now ends its wait at once, and nothing is forced after it.
 - **Logging:** each call's outcome is logged at `DEBUG` to the `windows_kill` logger.
-- **A `windows-kill` command**, also `python -m windows_kill`, with the same arguments, output and exit codes as `windows-kill.exe`, `--json` included. It works on Linux and macOS too.
+- **A `windows-kill` command**, also `python -m windows_kill`, with the same arguments, output and exit codes as `windows-kill.exe`, `--json` and `--force-after` included. It works on Linux and macOS too.
+- **On Linux,** a call with `wait` or `force_after` signals, waits for and forces the process through a pidfd, so a PID reused meanwhile is never hit.
 - `KillResult` has a new field, `forced`. Code that builds a `KillResult` itself, positionally, needs to add it.
 
 ### Repository

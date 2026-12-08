@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -217,6 +218,12 @@ class Cancel:
             if self.event:
                 library().SetEvent(self.event)
 
+    def unless_set(self, run: Callable[[], bool]) -> bool:
+        """run(), unless set() came first: False then. Held under the lock set() takes, so a force never
+        starts after a cancel, and a cancel waits for a force under way."""
+        with self._lock:
+            return False if self.flag.is_set() else run()
+
     def close(self) -> None:
         with self._lock:
             if self.event:
@@ -234,11 +241,16 @@ def _wait_for(lib: _Library, process: int, cancel: Cancel | None, ms: int) -> st
     return "exited" if r == _WAIT_OBJECT_0 else "cancelled" if r == _WAIT_OBJECT_1 else "timeout"
 
 
-def _force(lib: _Library, process: int, flags: int) -> bool:
-    """SIGKILL (TerminateProcess) through the held handle, with the request's trace flag."""
-    opts = _options(_WK_METHOD_TERMINATE, (flags & _WK_FLAG_DEBUG_TRACE) | _WK_FLAG_ALLOW_TERMINATE, 0)
-    result = _Result(ctypes.sizeof(_Result))
-    return lib.send_handle(process, WK_SIGKILL, ctypes.byref(opts), ctypes.byref(result)) in (WK_OK, WK_REQUESTED)
+def _force(lib: _Library, process: int, flags: int, cancel: Cancel | None) -> bool:
+    """SIGKILL (TerminateProcess) through the held handle, with the request's trace flag; never once cancelled."""
+
+    def run() -> bool:
+        opts = _options(_WK_METHOD_TERMINATE, (flags & _WK_FLAG_DEBUG_TRACE) | _WK_FLAG_ALLOW_TERMINATE, 0)
+        result = _Result(ctypes.sizeof(_Result))
+        status = lib.send_handle(process, WK_SIGKILL, ctypes.byref(opts), ctypes.byref(result))
+        return status in (WK_OK, WK_REQUESTED)
+
+    return cancel.unless_set(run) if cancel is not None else run()
 
 
 def _left_until(lib: _Library, deadline: int) -> int:
@@ -328,7 +340,7 @@ def send(
                 if first != "timeout":
                     out.exited = 1 if first == "exited" else 0
                     return out
-                out.forced = _force(lib, held, flags)
+                out.forced = _force(lib, held, flags, cancel)
             left = _left_until(lib, deadline)
             waited = _wait_for(lib, held, cancel, max(left, FORCE_GRACE_MS) if out.forced else left)
             out.exited = 1 if waited == "exited" else 0
@@ -449,7 +461,7 @@ def tree(
                     if first == "cancelled":
                         return out
                     if first == "timeout":
-                        entry.forced = _force(lib, handles[i], flags)
+                        entry.forced = _force(lib, handles[i], flags, cancel)
                         forced_any = forced_any or entry.forced
                 if forced_any:  # one grace for all of them, from when the last one was forced
                     deadline = max(deadline, lib.GetTickCount64() + FORCE_GRACE_MS)

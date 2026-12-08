@@ -15,6 +15,7 @@
  *   --allow-terminate  allow the terminate method (SIGKILL)
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit
+ *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
  *   --tree             the process and all its descendants, deepest first, each on its own
  *   --children         its descendants only
  *   --trace            print each delivery attempt to stderr
@@ -55,6 +56,8 @@ namespace {
 
 /* Longest --wait the CLI accepts: one hour. */
 constexpr unsigned long kMaxWaitMs = 3600000UL;
+/* TerminateProcess returns before the process has ended: after a force, wait at least this long for it. */
+constexpr unsigned long kForceGraceMs = 1000;
 /* --close-ends-process without a value: the time Windows gives a close handler on a real console close. */
 constexpr uint32_t kDefaultCloseEndMs = 5000;
 
@@ -201,6 +204,9 @@ void print_help() {
         "                     when the target can't be signaled alone\n"
         "  --wait=MS          after a successful send or request, wait up to MS (at most 3600000)\n"
         "                     for the process to exit; exit 8 if it is still running\n"
+        "  --force-after=MS   if the process is still running MS after the signal, end it\n"
+        "                     (TerminateProcess), then wait for it to exit. --wait defaults\n"
+        "                     to MS + 5000. With --tree, every process still running then\n"
         "  --tree             signal the process and all its descendants (children, their\n"
         "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
         "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
@@ -239,6 +245,47 @@ int wait_for_exit_or_report(HANDLE process, unsigned long pid, unsigned long ms)
         std::printf("Process %lu is still running after %lu ms.\n", pid, ms);
     }
     return kStillRunning;
+}
+
+/* Ticks left until deadline, 0 once it has passed. */
+unsigned long left_until(ULONGLONG deadline) {
+    const ULONGLONG now = GetTickCount64();
+    return now < deadline ? static_cast<unsigned long>(deadline - now) : 0;
+}
+
+/* --force-after: SIGKILL (TerminateProcess) through the handle held from before the signal, so never to
+   another process given the PID. Reports it unless --json. */
+bool force(HANDLE process, uint32_t flags, unsigned long force_after_ms) {
+    const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE,
+                          (flags & WK_FLAG_DEBUG_TRACE) | WK_FLAG_ALLOW_TERMINATE, 0};
+    wk_result result{};
+    result.struct_size = sizeof(wk_result);
+    const bool forced = wk_succeeded(wk_send_handle(process, WK_SIGKILL, &opts, &result));
+    if (!g_json) {
+        const unsigned long pid = GetProcessId(process);
+        if (forced) {
+            std::printf("Process %lu was still running after %lu ms: ended it.\n", pid, force_after_ms);
+        } else {
+            std::fprintf(stderr, "Error: process %lu was still running after %lu ms and could not be ended: %s.\n",
+                         pid, force_after_ms, wk_status_string(result.status));
+        }
+    }
+    return forced;
+}
+
+/*
+ * The opening access for a process to wait for. To force it, with PROCESS_TERMINATE too; a process that
+ * refuses that right is held without it (forcing it then fails).
+ */
+HANDLE open_held(uint32_t pid, bool to_force) {
+    const DWORD access = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
+    if (to_force) {
+        const HANDLE process = OpenProcess(access | PROCESS_TERMINATE, FALSE, pid);
+        if (process != nullptr || GetLastError() != ERROR_ACCESS_DENIED) {
+            return process;
+        }
+    }
+    return OpenProcess(access, FALSE, pid);
 }
 #endif
 
@@ -338,7 +385,7 @@ const char* json_bool(bool value) {
 }
 
 /* One process's result, as JSON fields without the braces. exited: -1 not waited for, 0 still running, 1 exited. */
-void print_json_fields(const wk_result& result, unsigned long pid, wk_signal sig, int exited) {
+void print_json_fields(const wk_result& result, unsigned long pid, wk_signal sig, int exited, bool forced) {
     const char* method = method_name(result.method_used);
     std::printf("\"ok\":%s,\"requested\":%s,\"pid\":%lu,\"signal\":\"%s\",\"method\":",
                 json_bool(result.status == WK_OK || result.status == WK_REQUESTED),
@@ -346,11 +393,12 @@ void print_json_fields(const wk_result& result, unsigned long pid, wk_signal sig
     print_json_text(std::strcmp(method, "none") == 0 ? nullptr : method);
     std::printf(",\"status\":\"%s\",\"reason\":", status_key(result.status));
     print_json_text(reason_key(result.reason));
-    std::printf(",\"win32_error\":%lu,\"others_may_have_received\":%s,\"process_not_ended\":%s,\"exited\":%s",
+    std::printf(",\"win32_error\":%lu,\"others_may_have_received\":%s,\"process_not_ended\":%s,\"exited\":%s,"
+                "\"forced\":%s",
                 static_cast<unsigned long>(result.win32_error),
                 json_bool((result.notes & WK_NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0),
                 json_bool((result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0),
-                exited < 0 ? "null" : json_bool(exited == 1));
+                exited < 0 ? "null" : json_bool(exited == 1), json_bool(forced));
 }
 
 #if defined(_WIN32)
@@ -370,6 +418,7 @@ struct TreeEntry {
     wk_result result{};
     bool skipped = false;
     int exited = -1;
+    bool forced = false;
 };
 
 /* --json for --tree and --children; returns code. list_status is about listing the tree, as in the packages. */
@@ -386,7 +435,7 @@ int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal si
                 json_bool(code == kOk), status_key(listed), pid, signal_name(sig), static_cast<unsigned long>(unopened));
     for (std::size_t i = 0; i < entries.size(); ++i) {
         std::printf(i == 0 ? "{" : ",{");
-        print_json_fields(entries[i].result, entries[i].pid, sig, entries[i].exited);
+        print_json_fields(entries[i].result, entries[i].pid, sig, entries[i].exited, entries[i].forced);
         std::printf(",\"skipped\":%s}", json_bool(entries[i].skipped));
     }
     std::printf("]}\n");
@@ -436,9 +485,9 @@ bool is_cmd_with_children(void* process) {
  * mixed up with one given its PID. A process that has exited by its turn counts as done.
  */
 int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_target, bool wait_requested,
-             unsigned long wait_ms) {
+             unsigned long wait_ms, long force_after_ms) {
     HeldHandles held;
-    const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    const HANDLE target = open_held(pid, force_after_ms >= 0);
     std::vector<TreeEntry> entries;
     if (target == nullptr) {
         const DWORD error = GetLastError();
@@ -544,12 +593,34 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     }
 
     if (wait_requested) {
-        /* One deadline for all of them. */
-        const ULONGLONG deadline = GetTickCount64() + wait_ms;
+        /*
+         * Two passes, so a process that outlives its wait (a skipped cmd.exe still running its batch file, or
+         * one that couldn't be forced) can't hold up the others: first force every process still running at
+         * the one force deadline, then wait for them all by the one overall deadline.
+         */
+        const ULONGLONG started = GetTickCount64();
+        ULONGLONG deadline = started + wait_ms;
+        if (force_after_ms >= 0) {
+            bool forced_any = false;
+            for (const std::size_t i : signaled) {
+                if (entries[i].skipped) {
+                    continue; /* never forced: it ends when its children do */
+                }
+                const HANDLE process = static_cast<HANDLE>(held.handles[i]);
+                if (WaitForSingleObject(process, left_until(started + static_cast<ULONGLONG>(force_after_ms))) ==
+                    WAIT_TIMEOUT) {
+                    entries[i].forced = force(process, opts.flags, static_cast<unsigned long>(force_after_ms));
+                    forced_any = forced_any || entries[i].forced;
+                }
+            }
+            if (forced_any) { /* one grace for all of them, from when the last one was forced */
+                const ULONGLONG graced = GetTickCount64() + kForceGraceMs;
+                deadline = deadline > graced ? deadline : graced;
+            }
+        }
         bool all_exited = true;
         for (const std::size_t i : signaled) {
-            const ULONGLONG now = GetTickCount64();
-            const unsigned long left = now < deadline ? static_cast<unsigned long>(deadline - now) : 0;
+            const unsigned long left = left_until(deadline);
             const int waited = wait_for_exit_or_report(static_cast<HANDLE>(held.handles[i]), entries[i].pid, left);
             entries[i].exited = waited == kOk ? 1 : 0;
             all_exited = all_exited && waited == kOk;
@@ -602,6 +673,7 @@ int main(int argc, char* argv[]) {
     uint32_t flags = 0;
     unsigned long wait_ms = 0;
     bool wait_requested = false; /* --wait=0 is a request too: check at once whether it has exited */
+    long force_after_ms = -1;    /* --force-after; -1: never */
     uint32_t close_end_ms = 0;
     bool tree = false;     /* --tree */
     bool children = false; /* --children */
@@ -643,6 +715,15 @@ int main(int argc, char* argv[]) {
                 return kUsage;
             }
             wait_requested = true;
+            continue;
+        }
+        if (std::strncmp(arg, "--force-after=", 14) == 0) {
+            unsigned long value = 0;
+            if (!parse_ms(arg + 14, 0, kMaxWaitMs, value)) {
+                std::fprintf(stderr, "Invalid %s (use 0 to %lu milliseconds). Use -h for help.\n", arg, kMaxWaitMs);
+                return kUsage;
+            }
+            force_after_ms = static_cast<long>(value);
             continue;
         }
         if (std::strcmp(arg, "--close-ends-process") == 0) {
@@ -734,11 +815,27 @@ int main(int argc, char* argv[]) {
         return kUsage;
     }
 
+    if (force_after_ms >= 0) {
+        if (signal->sig == WK_SIGKILL) {
+            std::fprintf(stderr, "--force-after doesn't apply to -SIGKILL. Use -h for help.\n");
+            return kUsage;
+        }
+        if (!wait_requested) {
+            wait_ms = static_cast<unsigned long>(force_after_ms) + 5000 > kMaxWaitMs
+                          ? kMaxWaitMs
+                          : static_cast<unsigned long>(force_after_ms) + 5000;
+            wait_requested = true;
+        } else if (wait_ms < static_cast<unsigned long>(force_after_ms)) {
+            std::fprintf(stderr, "--wait can't be less than --force-after. Use -h for help.\n");
+            return kUsage;
+        }
+    }
+
     const uint32_t pid = static_cast<uint32_t>(parsed);
     wk_options opts{sizeof(wk_options), methods, flags, close_end_ms};
     if (tree || children) {
 #if defined(_WIN32)
-        return run_tree(pid, signal->sig, opts, tree, wait_requested, wait_ms);
+        return run_tree(pid, signal->sig, opts, tree, wait_requested, wait_ms, force_after_ms);
 #else
         std::fprintf(stderr, "--tree and --children are supported on Windows only.\n");
         return kUsage;
@@ -753,7 +850,7 @@ int main(int argc, char* argv[]) {
      */
     HANDLE held = nullptr;
     if (wait_requested) {
-        held = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+        held = open_held(pid, force_after_ms >= 0);
         if (held == nullptr) {
             /* Refuse before sending: a signal sent to a process we can't wait for would be reported as failed. */
             const DWORD error = GetLastError();
@@ -761,7 +858,7 @@ int main(int argc, char* argv[]) {
                 result.status = status_for_open_error(error);
                 result.win32_error = error;
                 std::printf("{");
-                print_json_fields(result, static_cast<unsigned long>(pid), signal->sig, -1);
+                print_json_fields(result, static_cast<unsigned long>(pid), signal->sig, -1, false);
                 std::printf("}\n");
             } else {
                 std::fprintf(stderr, "Error: can't wait for process %lu (win32 error %lu); nothing sent.\n",
@@ -783,12 +880,23 @@ int main(int argc, char* argv[]) {
     }
     int code = exit_for(result.status);
     int exited = -1;
+    bool forced = false;
     if (close_end_failed(result)) {
         code = kStillRunning;
     } else if (wait_requested) {
         if (result.status == WK_REQUESTED || result.status == WK_OK) {
 #if defined(_WIN32)
-            code = wait_for_exit_or_report(held, static_cast<unsigned long>(pid), wait_ms);
+            const ULONGLONG deadline = GetTickCount64() + wait_ms;
+            unsigned long left = wait_ms;
+            if (force_after_ms >= 0 &&
+                WaitForSingleObject(held, static_cast<DWORD>(force_after_ms)) == WAIT_TIMEOUT) {
+                forced = force(held, flags, static_cast<unsigned long>(force_after_ms));
+                left = left_until(deadline);
+                left = forced && left < kForceGraceMs ? kForceGraceMs : left;
+            } else if (force_after_ms >= 0) {
+                left = 0; /* exited before force_after: it has, so no wait is left to do */
+            }
+            code = wait_for_exit_or_report(held, static_cast<unsigned long>(pid), left);
             exited = code == kOk ? 1 : 0;
 #else
             std::fprintf(stderr, "--wait is supported on Windows only.\n");
@@ -801,7 +909,7 @@ int main(int argc, char* argv[]) {
     }
     if (g_json) {
         std::printf("{");
-        print_json_fields(result, static_cast<unsigned long>(pid), signal->sig, exited);
+        print_json_fields(result, static_cast<unsigned long>(pid), signal->sig, exited, forced);
         std::printf("}\n");
     }
 #if defined(_WIN32)
