@@ -39,6 +39,32 @@ cd bindings\node; npm test
 
 The Windows tests start real processes and send them Ctrl+C, so run them from an interactive console. `include/windows_kill.h` holds the version: `package.json` and `src/version.ts` must match it (`npm run version-check`).
 
+## Working on the Python package
+The package is in [bindings/python](bindings/python): pure Python, calling `windows_kill.dll` through ctypes. Its lint, types and the tests that don't need Windows work anywhere with Python 3.10 or newer and pip 25.1 or newer.
+
+```bash
+cd bindings/python
+python -m venv .venv && . .venv/bin/activate
+python -m pip install --group dev  # build, pytest, mypy, ruff, twine (pinned)
+python scripts/check_version.py    # _version.py matches include/windows_kill.h
+ruff check . && ruff format --check .
+mypy && mypy --platform win32      # strict, as on Linux and as on Windows
+python -m build --wheel            # the pure wheel, for Linux and macOS
+python -m pip install dist/*.whl && python -m pytest
+```
+
+On Windows, build the library, put one architecture's DLL and helpers in the package (`scripts/stage_bin.py` checks each is built for that machine), and build and test that architecture's wheel:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 -Arch x86,x64
+cd bindings\python
+python scripts\stage_bin.py win_amd64 ..\..\build-msvc\x64\Release
+$env:WK_WHEEL_PLATFORM = 'win_amd64'; python -m build --wheel
+python -m pip install (Get-Item dist\*win_amd64.whl).FullName; python -m pytest
+```
+
+The tests run against the installed wheel, not the source tree. Set `WK_TEST_PYTHON_X86` to a 32-bit `python.exe` to also test a 32-bit target from 64-bit Python. `include/windows_kill.h` holds the version: `_version.py` has it as written (`LIBRARY_VERSION`) and in PEP 440's spelling (`__version__`).
+
 ## Code of Conduct
 
 ### Our Pledge

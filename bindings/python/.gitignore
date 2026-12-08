@@ -1,0 +1,10 @@
+/src/windows_kill/_bin/
+/dist/
+/build/
+__pycache__/
+*.egg-info/
+/.venv/
+/.mypy_cache/
+/.ruff_cache/
+/.pytest_cache/
+/wheels/

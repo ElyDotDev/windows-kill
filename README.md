@@ -17,6 +17,7 @@ Well, I'm a node.js developer. Node has a functionality that could send signals 
 - A C API library that can be used directly (#include), as a static library or a DLL, and a header-only C++17 wrapper
 - Prebuilt binaries (x86, x64, ARM64) on the [releases page](https://github.com/ElyDotDev/windows-kill/releases)
 - An npm package for Node.js and Electron: ```npm install windows-kill@next``` ([bindings/node](bindings/node#readme))
+- A Python package: ```pip install --pre windows-kill``` ([bindings/python](bindings/python#readme))
 
 Upgrading from v1? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
@@ -38,6 +39,9 @@ Download the zip for your architecture (x86, x64 or ARM64) from the [releases pa
 
 ### npm (Node.js)
 ```npm install windows-kill@next``` gives Node.js 22.12+ and Electron a ```kill(pid, 'SIGINT')``` that works on Windows, and a ```killTree```, with the library prebuilt in the package. See [bindings/node](bindings/node#readme).
+
+### PyPI (Python)
+```pip install --pre windows-kill``` gives Python 3.10+ a ```kill(pid, "SIGINT")``` that works on Windows, a ```kill_tree```, and their asyncio forms, with the library in the wheel (x64, x86, ARM64). It mirrors the npm package's API. See [bindings/python](bindings/python#readme).
 
 ### Build from source (CMake)
 You need CMake 3.21 or newer and a C++20 compiler. Windows 10 and Windows Server 2016 or newer are the supported systems.
