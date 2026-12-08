@@ -328,7 +328,9 @@ TreeOutcome run_tree(const TreeRequest& request) {
          * at the one force deadline, then wait for them all by the one overall deadline.
          */
         const ULONGLONG started = GetTickCount64();
+        ULONGLONG deadline = started + static_cast<ULONGLONG>(request.wait_ms);
         if (request.force_after_ms >= 0) {
+            bool forced_any = false;
             const ULONGLONG force_at = started + static_cast<ULONGLONG>(request.force_after_ms);
             for (const std::size_t i : waited) {
                 SendOutcome& entry = out.entries[i];
@@ -343,15 +345,19 @@ TreeOutcome run_tree(const TreeRequest& request) {
                 }
                 if (waited_for == Waited::timeout) {
                     entry.forced = force(process, request.opts);
+                    forced_any = forced_any || entry.forced;
                 }
             }
+            /* One grace for all the forced processes, from when the last one was forced. (std::max):
+               windows.h defines a max macro. */
+            if (forced_any) {
+                deadline = (std::max)(deadline, GetTickCount64() + static_cast<ULONGLONG>(kForceGraceMs));
+            }
         }
-        const ULONGLONG deadline = started + static_cast<ULONGLONG>(request.wait_ms);
         for (const std::size_t i : waited) {
             SendOutcome& entry = out.entries[i];
-            const int64_t left = left_until(deadline);
             const Waited waited_for = wait_for(static_cast<HANDLE>(held.handles[i]), request.cancel,
-                                               entry.forced ? (std::max)(left, kForceGraceMs) : left);
+                                               left_until(deadline));
             entry.exited = waited_for == Waited::exited ? 1 : 0;
             if (waited_for == Waited::cancelled) {
                 entry.cancelled = out.cancelled = true;
