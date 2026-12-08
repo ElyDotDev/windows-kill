@@ -11,6 +11,7 @@
  *   2. A normal child: the CLI reports "exited" (exit 0) and the child exits.
  *   3. A child the CLI can't open to wait for: refused before sending (exit 4), the child untouched.
  *   4. --wait=0 checks at once: a refusing child is still running (exit 8).
+ *   5. --json: a normal child's result as one JSON object on stdout.
  */
 #include <windows.h>
 
@@ -95,6 +96,45 @@ int wmain(int argc, wchar_t* argv[]) {
             DeleteFileW(marker.c_str());
         } else {
             std::fprintf(stderr, "could not start normal GUI child\n");
+            ++failures;
+        }
+    }
+
+    /* 5. --json: the result alone, as JSON, on stdout. cmd redirects it to a file. */
+    {
+        Child child;
+        DWORD pid = 0;
+        const std::wstring out = dir + L"\\wait-json.txt";
+        DeleteFileW(out.c_str());
+        if (start_gui(gui_exe, dir + L"\\wait-json-marker.txt", dir + L"\\wait-json-ready.txt", false, child, pid)) {
+            wchar_t cmd[MAX_PATH] = {0};
+            GetEnvironmentVariableW(L"ComSpec", cmd, MAX_PATH);
+            const long cli_code = run_cli(cmd, L"/d /c \"\"" + cli_exe + L"\" -SIGTERM " + std::to_wstring(pid) +
+                                                   L" --wait=5000 --json > \"" + out + L"\"\"");
+            std::string json;
+            const HANDLE file = CreateFileW(out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                char buffer[1024];
+                DWORD read = 0;
+                if (ReadFile(file, buffer, sizeof(buffer), &read, nullptr)) {
+                    json.assign(buffer, read);
+                }
+                CloseHandle(file);
+            }
+            while (!json.empty() && (json.back() == '\n' || json.back() == '\r')) {
+                json.pop_back(); /* one line; stdout in text mode ends it with \r\n */
+            }
+            const std::string expected = "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
+                                         ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
+                                         "\"reason\":null,\"win32_error\":0,\"others_may_have_received\":false,"
+                                         "\"process_not_ended\":false,\"exited\":true}";
+            CHECK(cli_code == 0);
+            CHECK(json == expected);
+            std::printf("json: cli exit=%ld, output %s\n", cli_code, json.c_str());
+            WaitForSingleObject(child.info.hProcess, 1000);
+            release(child);
+        } else {
+            std::fprintf(stderr, "could not start JSON GUI child\n");
             ++failures;
         }
     }
