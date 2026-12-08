@@ -1,0 +1,50 @@
+# windows-kill and the alternatives
+
+You want a program on Windows to shut down the way Ctrl+C would: run its cleanup, save its state, close its connections. Here's what each common tool actually does.
+
+| | Ctrl+C to one process | Its handlers run | Console programs | Whole process trees | Safe from PID reuse |
+| --- | --- | --- | --- | --- | --- |
+| **windows-kill** | yes | yes | yes | yes (`--tree`) | yes |
+| `taskkill` | no | only `WM_CLOSE`, for windowed apps | only with `/F`, which kills | yes (`/T`) | no |
+| `taskkill /F`, `Stop-Process` | no | no: ends it at once | yes, by killing | `/T` | no |
+| `GenerateConsoleCtrlEvent` | no: the whole console | yes | only on your own console | no | no |
+| Python `os.kill` | no: the whole console | yes for `CTRL_C_EVENT`; other values kill | your own console only | no | no |
+| Node.js `process.kill` | no | no: ends it at once | yes, by killing | no | no |
+| `tree-kill` (npm) | no | no: `taskkill /T /F` | yes, by killing | yes | no |
+
+## taskkill and Stop-Process
+
+`taskkill /PID 1234` sends `WM_CLOSE` to the program's windows, the same as clicking X. That's fine for a window app, but a console program has no window, so taskkill tells you it "can only be terminated forcefully". `taskkill /F` and PowerShell's `Stop-Process` call TerminateProcess: the program ends on the spot, with no cleanup.
+
+windows-kill's `SIGTERM` does what taskkill does for window apps, and gives console programs their close event instead of refusing. Its `SIGINT` is the real Ctrl+C, which taskkill can't send at all.
+
+## GenerateConsoleCtrlEvent
+
+This is the Windows function behind Ctrl+C. It has two catches:
+
+- It only reaches processes on **your own** console. To signal a program in another console window, you'd have to detach from yours and attach to its, which most programs can't do safely.
+- Ctrl+C can't be aimed at one process. It goes to **every** process on the console, your own program included. Aiming it at a process group only works for Ctrl+Break.
+
+So a test runner or supervisor that calls it ends up interrupting itself, or its siblings, along with the target. windows-kill sends Ctrl+C to the one process you name, whatever console it's on, and never to the caller.
+
+## Python's os.kill
+
+On Windows, `os.kill(pid, signal.CTRL_C_EVENT)` calls GenerateConsoleCtrlEvent, so it has the same catches: the PID is passed on as a process group, which Windows doesn't honor for Ctrl+C, so it hits everything on your console, your own Python included. Any other signal value, `signal.SIGTERM` included, calls TerminateProcess with that value as the exit code.
+
+`windows_kill.kill(pid, "SIGINT")` sends a real Ctrl+C to that process alone, and on Linux and macOS it's just `os.kill`.
+
+## Node.js process.kill
+
+On Windows, Node's `process.kill(pid, 'SIGINT')` doesn't send Ctrl+C. Whatever the signal, the process is terminated at once, so its `SIGINT` handler never runs. Only signal `0`, the existence check, behaves as on Linux.
+
+The windows-kill npm package's `kill(pid, 'SIGINT')` sends the real Ctrl+C, and on Linux and macOS it's `process.kill`.
+
+## tree-kill
+
+`tree-kill` is popular for ending a process with its children. On Windows it runs `taskkill /PID <pid> /T /F`, so whatever signal you pass, the whole tree is killed outright.
+
+windows-kill's `killTree` / `kill_tree` / `--tree` sends the signal you choose to each process, deepest first, so every one gets its chance to clean up. Add `forceAfter` (or `--force-after`) to end any that are still running a few seconds later.
+
+## PID reuse
+
+Windows hands out PIDs again soon after a process exits. A tool that looks up a PID, waits, and then kills by PID can end an unrelated program that happened to get the same number. windows-kill opens each process before signaling it and keeps that handle for the wait and any forced end, so it only ever touches the process you meant.

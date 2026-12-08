@@ -23,6 +23,10 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 - Fixed: aborting `cancelSignal` just as `forceAfter`'s time ran out could still end the process. Nothing is forced once cancelled now.
 - The README says a skipped `cmd.exe` in a tree is never forced.
 
+### Documentation
+
+- [docs/comparison.md](docs/comparison.md): how windows-kill differs from `taskkill`, `GenerateConsoleCtrlEvent`, Python's `os.kill`, Node's `process.kill` and `tree-kill`.
+
 ### Repository
 
 - Bug reports now use a short form that asks for the version, your Windows and a trace, so problems are easier to pin down.
