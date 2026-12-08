@@ -76,7 +76,9 @@ export interface KillOptions {
   /**
    * Send SIGKILL to the process if it is still running this many milliseconds after the signal (on Windows
    * through the handle held since before the signal, so never to another process given its PID), then
-   * wait for it to exit; result.forced tells. Implies a wait (see wait). Not with SIGKILL or signal 0.
+   * wait for it to exit, at least 1000 ms more; result.forced tells. Implies a wait (see wait). Only after
+   * the signal was delivered: if it wasn't, the call fails as without forceAfter and nothing is forced.
+   * Not with SIGKILL or signal 0.
    */
   forceAfter?: number | undefined;
   /**
@@ -670,6 +672,8 @@ async function cancelable<T>(call: Cancelable<T>, cancelSignal: AbortSignal | un
   }
 }
 
+const forceGraceMs = 1000;
+
 /** Off Windows, after process.kill() delivered: the wait, and with forceAfter, SIGKILL if still running. */
 async function finishOffWindows(target: KillTarget, request: Request, result: KillResult): Promise<void> {
   let waited = 0;
@@ -685,7 +689,9 @@ async function finishOffWindows(target: KillTarget, request: Request, result: Ki
     } catch { /* exited meanwhile, or not allowed: the wait below tells */ }
     waited = Date.now() - started;
   }
-  result.exited = await waitOffWindows(target, request.pid, Math.max(0, request.waitMs - waited), request.cancelSignal);
+  // A SIGKILL'd process still takes a moment to end: after a force, wait at least forceGraceMs for it.
+  result.exited = await waitOffWindows(target, request.pid, Math.max(result.forced ? forceGraceMs : 0, request.waitMs - waited),
+                                       request.cancelSignal);
 }
 
 async function sendAsync(target: KillTarget, signal: KillSignal, options: KillOptions | undefined): Promise<KillResult> {

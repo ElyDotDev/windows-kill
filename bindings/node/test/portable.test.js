@@ -103,6 +103,13 @@ test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) 
   assert.equal(result.forced, true);
   assert.equal(result.exited, true);
 
+  // wait no longer than forceAfter: the forced process is still waited for.
+  const { child: tight, pids: [tightPid] } = await startReady(process.execPath, stubborn, 1);
+  pids.push(tightPid);
+  const exact = await wk.kill(tight, 'SIGTERM', { forceAfter: 300, wait: 300 });
+  assert.equal(exact.forced, true);
+  assert.equal(exact.exited, true);
+
   const { child: second, pids: [secondPid] } = await startReady(process.execPath, stubborn, 1);
   pids.push(secondPid);
   const started = Date.now();
