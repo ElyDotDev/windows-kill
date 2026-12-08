@@ -322,15 +322,39 @@ TreeOutcome run_tree(const TreeRequest& request) {
     }
 
     if (request.wait_ms >= 0) {
-        /* One deadline for all of them, and one to force by. */
+        /*
+         * Two passes, so a process that outlives its wait (a skipped cmd.exe still running its batch file,
+         * or one that couldn't be forced) can't hold up the others: first force every process still running
+         * at the one force deadline, then wait for them all by the one overall deadline.
+         */
         const ULONGLONG started = GetTickCount64();
+        if (request.force_after_ms >= 0) {
+            const ULONGLONG force_at = started + static_cast<ULONGLONG>(request.force_after_ms);
+            for (const std::size_t i : waited) {
+                SendOutcome& entry = out.entries[i];
+                if (entry.skipped) {
+                    continue; /* never forced: it ends when its children do */
+                }
+                const HANDLE process = static_cast<HANDLE>(held.handles[i]);
+                const Waited waited_for = wait_for(process, request.cancel, left_until(force_at));
+                if (waited_for == Waited::cancelled) {
+                    entry.cancelled = out.cancelled = true;
+                    return out;
+                }
+                if (waited_for == Waited::timeout) {
+                    entry.forced = force(process, request.opts);
+                }
+            }
+        }
+        const ULONGLONG deadline = started + static_cast<ULONGLONG>(request.wait_ms);
         for (const std::size_t i : waited) {
             SendOutcome& entry = out.entries[i];
-            /* A skipped cmd.exe is waited for, never forced: it ends when its children do. */
-            wait_after_send(static_cast<HANDLE>(held.handles[i]), started, request.wait_ms,
-                            entry.skipped ? -1 : request.force_after_ms, request.cancel, request.opts, entry);
-            if (entry.cancelled) {
-                out.cancelled = true;
+            const int64_t left = left_until(deadline);
+            const Waited waited_for = wait_for(static_cast<HANDLE>(held.handles[i]), request.cancel,
+                                               entry.forced ? (std::max)(left, kForceGraceMs) : left);
+            entry.exited = waited_for == Waited::exited ? 1 : 0;
+            if (waited_for == Waited::cancelled) {
+                entry.cancelled = out.cancelled = true;
                 break;
             }
         }
@@ -567,6 +591,7 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
                                             call_js, &job->link->tsfn));
     if (napi_add_env_cleanup_hook(env, link_closing, job->hook_arg) != napi_ok) {
         napi_release_threadsafe_function(job->link->tsfn, napi_tsfn_abort);
+        napi_throw_error(env, nullptr, "windows-kill: could not register a cleanup hook");
         return nullptr;
     }
     hook_arg.release(); /* link_closing or call_js frees it now */

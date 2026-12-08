@@ -25,7 +25,7 @@ npm install windows-kill@next
 ```
 
 - **Node.js 22.12** or newer, Electron, and Bun. CI tests Electron (in its main process, and packaged with an `.asar`) and Bun on Windows x64.
-- **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`.
+- **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) can't use the helper method on native ARM64 processes; use an ARM64 build to reach them all.
 - The addon comes prebuilt in the package. Nothing compiles and no install script runs. It uses Node-API, so one build works on every Node.js version and in Electron.
 
 4.x is in beta under the `next` tag; `latest` stays on 0.3.3 until 4.0.0. See the [CHANGELOG](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md) and [Upgrading from 0.3](#upgrading-from-03).

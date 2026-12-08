@@ -146,6 +146,38 @@ test('forceAfter: SIGKILL when the process stays', options, async (t) => {
   assert.deepEqual(tree.processes.map((p) => [p.pid, p.forced, p.exited]), [[root, true, true]]);
 });
 
+// A process that outlives its wait (here a skipped cmd.exe that goes on to run ping) must not hold up
+// forcing the others: the root is forced at forceAfter, not at the end of the wait.
+test('killTree with forceAfter forces every process on time', options, async (t) => {
+  const dir = scratch();
+  const stubborn = join(dir, 'stubborn.js');
+  writeFileSync(stubborn, "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid);\n");
+  const line = `/d /c ""${process.execPath}" "${stubborn}" & ping -n 30 127.0.0.1 >nul"`;
+  const root = join(dir, 'root.js');
+  writeFileSync(root, `const { spawn } = require('node:child_process');
+process.on('SIGINT', () => {});
+setInterval(() => {}, 1000);
+spawn('cmd.exe', [${JSON.stringify(line)}], { windowsVerbatimArguments: true, stdio: ['ignore', 'inherit', 'inherit'] });
+console.log('ready ' + process.pid);
+`);
+  const { child, pids } = await startReady(process.execPath, [root], 2);
+  /** @type {number[]} */
+  const all = [...pids];
+  t.after(() => { cleanup(all); });
+  const rootExit = new Promise((resolve) => { child.once('exit', () => { resolve(Date.now()); }); });
+  const started = Date.now();
+  const result = await wk.killTree(child, 'SIGINT', { forceAfter: 300, wait: 4000, reject: false });
+  all.push(...result.processes.map((p) => p.pid));
+  const cmd = result.processes.find((p) => p.skipped);
+  assert.ok(cmd !== undefined, 'the cmd.exe was skipped');
+  assert.equal(cmd.forced, false);
+  const rootEntry = result.processes.at(-1);
+  assert.equal(rootEntry?.pid, child.pid);
+  assert.equal(rootEntry?.forced, true);
+  const exitedAfter = /** @type {number} */ (await rootExit) - started;
+  assert.ok(exitedAfter < 2500, `the root ended ${exitedAfter} ms after the call`);
+});
+
 test('cancelSignal ends a wait at once', options, async (t) => {
   const { pid } = await startStubborn(t);
   const started = Date.now();

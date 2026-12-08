@@ -16,6 +16,7 @@ Changes since 4.0.0-beta.6. Still a beta: the interface may change before 4.0.0,
 
 ### Build and CI
 
+- The npm package's prebuilds check also refuses any file in `prebuilds/` it doesn't expect (a `.pdb`, say), since everything there ships.
 - The release tests the ARM64 files it ships, as built and signed, on an ARM64 machine before anything is published: the zip's CLI signals a process, and the npm package's and the Python package's tests run on the shipped `.tgz` and wheel. Before, the ARM64 machine tested a build of its own.
 - The single-file CLI test (`cli_single`) no longer fails now and then: it waits until its 32-bit `cmd.exe` target has started (a Ctrl+C sent while it still started could end it, on a loaded CI machine), and checks the CLI behind a symbolic link on a target of its own.
 
