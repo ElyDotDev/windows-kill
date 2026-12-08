@@ -444,3 +444,56 @@ jobs:
           python -m pip install (Get-Item dist/*.whl).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
+
+  # x64 Node.js and x64 Python running emulated on an ARM64 machine, with the x64 addon and library from
+  # the msvc job: what an x64 app on ARM64 Windows gets. The npm README's ARM64 note says what it can't do.
+  x64-on-arm64:
+    name: x64 npm and Python packages emulated on ARM64
+    needs: msvc
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          architecture: x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: node-prebuilds
+          path: bindings/node/prebuilds
+      - name: npm package on x64 Node.js
+        working-directory: bindings/node
+        shell: pwsh
+        run: |
+          node -p "process.arch + ' Node.js ' + process.version + ' on ' + require('os').machine()"
+          npm ci --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+          architecture: x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - name: Python package on x64 Python
+        working-directory: bindings/python
+        shell: pwsh
+        env:
+          WK_WHEEL_PLATFORM: win_amd64
+        run: |
+          python -c "import platform, sys, sysconfig; print(sys.version, sysconfig.get_platform(), 'on', platform.machine())"
+          python -m pip install pip==26.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
+          Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
+          python -m build --wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install (Get-Item dist/*.whl).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest
