@@ -2,41 +2,31 @@
 
 ## 4.0.0-beta.8
 
-Changes since 4.0.0-beta.7. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
+Still a beta: details may change before 4.0.0, and the files aren't code-signed yet.
 
-### Repository
-
-- Dependabot keeps the pinned GitHub Actions and the npm and Python tools current: weekly, one grouped pull request per ecosystem, and only versions out for at least a week.
-- OpenSSF Scorecard checks the repository's security practices weekly and on each push to develop; the README shows its badge, with CI, npm and PyPI.
-- An issue form for bug reports asks for the part, the version, Windows and the architecture, and a trace.
+- Bug reports now use a short form that asks for the version, your Windows and a trace, so problems are easier to pin down.
+- The repository's dependencies and security practices are kept up to date automatically, and the README shows their status.
 
 ## 4.0.0-beta.7
 
-Changes since 4.0.0-beta.6. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
+Still a beta: details may change before 4.0.0, and the files aren't code-signed yet.
 
 ### npm package
 
-- Added: the 0.3 interface works again, deprecated, for 0.3's code to upgrade without changes: `require('windows-kill')(options)` loads the addon and, unless `replaceNodeKill` is `false`, replaces `process.kill`, sending `'SIGINT'` and `'SIGBREAK'` through windows-kill and every other signal to Node's own. As in 0.3, off Windows it returns `process.kill` and changes nothing, and only the first call's options count. Its errors are 0.3's (`windows-kill ESRCH`, `EPERM`, `ESYS`), now with `code` and the `WindowsKillError` as `cause`; the replaced `process.kill` returns `true`, as Node's does; `warmUp` does nothing. `require()` returns the factory carrying the v4 exports (`kill`, `killSync`, ...), and so does the new default export; the named exports are unchanged. TypeScript: `import wk = require('windows-kill')` is typed, `wk.KillOptions` and the other types included, and calling the factory is marked `@deprecated`. Upgrading: see the README's "Upgrading from 0.3".
-- Bun and Electron are tested in CI on Windows x64: the packed package in Bun 1.4, in Electron's main process, and in an Electron app packaged by electron-builder with the README's `asarUnpack`, where the helper programs run from `app.asar.unpacked`. Both load it through `import` and `require()`.
-- `forceAfter` (all four functions): if the process is still running that many milliseconds after the signal, it is sent `SIGKILL`, then waited for (at least 1 s more); `result.forced` tells. Only after the signal was delivered: if it wasn't, the call fails as without `forceAfter`, and nothing is forced. On Windows the `SIGKILL` goes through the handle the addon held since before the signal, so it never reaches another process given the PID. With `forceAfter`, `wait` defaults to `forceAfter` + 5000.
-- `cancelSignal` (an `AbortSignal`, Promise forms): aborting rejects with an `AbortError` (`code` `ABORT_ERR`), even with `reject: false`. Aborted before the call, nothing is sent; during a `wait`, the addon's wait ends at once (its thread and process handle are freed) and nothing is forced after it.
-- `NODE_DEBUG=windows-kill` logs each call's outcome and turns on the library's trace of each delivery attempt.
-- TypeScript: `KillResult` is `KillDelivered | KillNotDelivered`, so `if (result.ok)` narrows `status` and `reason`; a `KillTreeResult`'s `ok` narrows `listStatus` and `unopened`. `KillTreeEntry` is now a type, not an interface: code that extends `KillResult` with `interface X extends KillResult` uses `type X = KillResult & { ... }` instead. `killSync` and `killTreeSync` take `KillSyncOptions` and `KillTreeSyncOptions` (without `cancelSignal`).
-- Deprecated: the 0.3 interface, removed in 5.0.0, with runtime warnings printed once each: `WK_DEP0001` (calling the factory), `WK_DEP0002` (replacing `process.kill`), `WK_DEP0003` (`warmUp`). `--no-deprecation` silences them.
+- **0.3 code works again.** `require('windows-kill')(options)` is back, so code written for 0.3 runs unchanged: it replaces `process.kill` as before (unless `replaceNodeKill` is `false`), sending `'SIGINT'` and `'SIGBREAK'` through windows-kill and every other signal to Node's own. Errors look like 0.3's (`windows-kill ESRCH`, `EPERM`, `ESYS`), now with a `code` and the `WindowsKillError` as `cause`. The replaced `process.kill` returns `true`, like Node's, and `warmUp` does nothing. In TypeScript, `import wk = require('windows-kill')` is typed. This interface is deprecated and goes away in 5.0.0; each use prints a warning once (`WK_DEP0001` calling the factory, `WK_DEP0002` replacing `process.kill`, `WK_DEP0003` `warmUp`), which `--no-deprecation` silences. The README's "Upgrading from 0.3" shows the new calls.
+- **`forceAfter`:** give a program a few seconds to shut down, then end it if it hasn't. `result.forced` tells you whether that happened. Nothing is forced if the signal itself never got through, and the forced end can never hit another process that got the same PID.
+- **`cancelSignal`:** pass an `AbortSignal` to stop waiting. Aborted before the call, nothing is sent.
+- **`NODE_DEBUG=windows-kill`** logs every call and each delivery attempt, handy when something doesn't arrive.
+- **Bun and Electron** are supported, including Electron apps packaged with an `.asar`.
+- **TypeScript:** `if (result.ok)` now narrows the result, so `status` and `reason` get precise types. `KillTreeEntry` is now a type rather than an interface: if you extended `KillResult` with `interface X extends KillResult`, write `type X = KillResult & { ... }` instead. `killSync` and `killTreeSync` take `KillSyncOptions` and `KillTreeSyncOptions`, which have no `cancelSignal`.
 
-### Build and CI
+### Releases
 
-- The npm package's prebuilds check also refuses any file in `prebuilds/` it doesn't expect (a `.pdb`, say), since everything there ships.
-- The release tests the ARM64 files it ships, as built and signed, on an ARM64 machine before anything is published: the zip's CLI signals a process, and the npm package's and the Python package's tests run on the shipped `.tgz` and wheel. Before, the ARM64 machine tested a build of its own.
-- The single-file CLI test (`cli_single`) no longer fails now and then: it waits until its 32-bit `cmd.exe` target has started (a Ctrl+C sent while it still started could end it, on a loaded CI machine), and checks the CLI behind a symbolic link on a target of its own.
+- The ARM64 zip, npm package and Python wheel are now tested as shipped, on a real ARM64 machine, before they're published.
 
 ## 4.0.0-beta.6
 
-Changes since 4.0.0-beta.5, about code signing only. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet: signing turns on once the SignPath Foundation has accepted the project.
-
-### Code signing
-
-- Code signing through SignPath, prepared to the SignPath Foundation's conditions: the artifact configuration requires every signed file to carry the product name `windows-kill` and the release's version, which the release workflow passes from the tag. The release notes link the code signing policy, and the npm and PyPI READMEs carry it too.
+Code signing only: everything is ready for signing through the SignPath Foundation, and it turns on once they've accepted the project. This release isn't signed yet. The npm and PyPI pages and the release notes now link the code signing policy.
 
 ## 4.0.0-beta.5
 
@@ -47,11 +37,7 @@ Changes since 4.0.0-beta.4. Still a beta: the interface may change before 4.0.0,
 - A Python package, `windows-kill` on PyPI (`pip install --pre windows-kill`), in this repository (`bindings/python`), with the same version (`4.0.0b5` in PEP 440's spelling). It mirrors the npm package's API in Python naming: `kill(target, signal)` sends real Ctrl+C, Ctrl+Break, close and terminate on Windows and is `os.kill` elsewhere; `kill_tree` signals a process and its descendants; `kill_async` and `kill_tree_async` run each call on a thread of its own for asyncio. `wait` is in seconds. Results are frozen dataclasses (`KillResult`, `KillTreeResult`), and errors are `WindowsKillError`, an `OSError` that is also a `ProcessLookupError`, `PermissionError` or `TimeoutError` where `os.kill`'s would be. Typed (`py.typed`), checked with mypy --strict and ruff.
 - It calls `windows_kill.dll` through ctypes: no compiled extension, so one wheel per Windows architecture (x64, x86, ARM64) serves Python 3.10 and newer, with the library and its helpers in it. A pure wheel installs on Linux and macOS. Importing it loads nothing.
 - As the npm package, it never signals a process it wasn't given: a PID with its two low bits set is refused, and a `subprocess.Popen` whose `returncode` is set is not signaled (`ESRCH`).
-- CI tests it on Linux and macOS, on Windows x64 (Python 3.10 and the newest, signaling a 32-bit process too) and x86, and on an ARM64 machine. The release workflow builds the wheels with build provenance next to the zips, and publishes them to PyPI through trusted publishing once approved in the `pypi` environment.
-
-### Build and CI
-
-- Code signing through SignPath is prepared in the release workflow: the executables, DLLs and the Node.js addon of every architecture are signed before the zips, the npm package and the wheels are made. It stays off until SignPath is set up (`.signpath/README.md`), planned for 4.0.0-beta.6; this release is not signed.
+- Tested on Windows x64, x86 and ARM64, and on Linux and macOS. The wheels come with build provenance, so you can check they were built from this repository.
 
 ## 4.0.0-beta.4
 
@@ -61,10 +47,9 @@ Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0,
 
 - The npm package `windows-kill` is rebuilt on the 4.0 library, in this repository (`bindings/node`), with the same version: `npm install windows-kill@next`. `kill(pid, signal)` sends real Ctrl+C, Ctrl+Break, close and terminate on Windows and is `process.kill` elsewhere. `killTree` signals a process and its descendants, as `--tree` does. Promise and blocking (`*Sync`) forms, `wait` for exit, and detailed results and errors (`WindowsKillError`, with Node's codes where `process.kill` has one and `ERR_WINDOWS_KILL_*` for the package's own) are included; `reject: false` resolves the result instead of rejecting. ESM, with TypeScript types (`KillOptions`, `KillResult`, `KillTreeResult`, ...); `require()` works on Node.js 22.12+. Importing it no longer replaces `process.kill`.
 - `kill(pid, 'SIGKILL')` terminates on Windows, as `process.kill` does: naming SIGKILL is the opt-in the library's and the CLI's flag stands for.
-- CI tests it on the oldest Node.js it supports (22.12.0) and on macOS too, checks its public types (`test/types.ts`), and lints it with Oxlint (`npm run lint`): the rules of typescript-eslint's strict and stylistic type-checked presets, which catch an un-awaited Promise among much else.
-- A prebuilt Node-API addon for x64, ia32 and ARM64 is in the package, with its helpers. It works on every Node.js 22.12+ and in Electron, with nothing compiled and no install script. CI tests it on Node.js 22, 24 and 26 (x64), 22 (ia32, the last Node.js with 32-bit Windows builds) and 24 on an ARM64 machine.
+- A prebuilt Node-API addon for x64, ia32 and ARM64 is in the package, with its helpers. It works on every Node.js 22.12+ and in Electron, with nothing compiled and no install script.
 - It never signals a process it wasn't given: a PID with its two low bits set is refused on every path (Windows would open the process with those bits cleared), and a `ChildProcess` that has exited is not signaled (its PID may be another process's by now): `ESRCH`.
-- The release workflow packs it with build provenance next to the zips, and stages it on npmjs.com through trusted publishing; it goes public only when approved there with 2FA.
+- It's published with npm provenance, so you can see it was built from this repository.
 
 ### Documentation
 
@@ -76,11 +61,9 @@ Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0,
 
 - `windows-kill.exe` and the helpers (`wk-helper-*.exe`) have the app icon, as Explorer and Task Manager show them. It was in the repository but never built in.
 
-### Build and CI
+### Build
 
-- The 64-bit MinGW tests on Windows run in MSYS2's UCRT64 environment instead of the deprecated MINGW64. The 32-bit ones stay in MINGW32, which MSYS2 is phasing out with no replacement; its warning is acknowledged.
-- The unused, damaged `resources/icon.ico` is removed; `resources/app-icon.ico` is the icon.
-- `WK_BUILD_NODE=ON` (MSVC) builds the Node.js addon, and `scripts/build-msvc.ps1 -Node` passes it.
+- `WK_BUILD_NODE=ON` (Visual Studio) builds the Node.js addon too; `scripts/build-msvc.ps1 -Node` turns it on.
 
 ## 4.0.0-beta.3
 
@@ -105,10 +88,8 @@ Changes since 4.0.0-beta.2. Still a beta: the interface may change before 4.0.0,
 
 ### Releases
 
-- The release workflow runs the same tests as CI before it packages: the x64 and x86 integration tests too, and every test on an ARM64 machine.
-- The zips and `SHA256SUMS.txt` come with build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill` checks they were built by the release workflow from the tagged commit.
-- The workflows' actions are pinned to exact commits.
-- CI builds and runs every test with MinGW-w64 on Windows (64-bit and 32-bit), not only cross-builds it.
+- Every release is fully tested on x86, x64 and ARM64 before it's packaged.
+- The zips and `SHA256SUMS.txt` come with build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill` checks they were built from the tagged commit of this repository.
 
 ## 4.0.0-beta.2
 
