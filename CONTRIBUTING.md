@@ -20,7 +20,7 @@ See [Build from source](README.md#build-from-source-cmake) for the basics. The C
 - `WK_BUILD_TESTS=OFF` skips the tests.
 - `WK_BUILD_NODE=ON` (Visual Studio only) also builds the Node.js addon; `build-msvc.ps1 -Node` turns it on. Either way, run `npm ci` in `bindings/node` first.
 
-`ctest` in a build folder runs the tests. Some of them send real Ctrl+C to real processes, so run them from a normal desktop session, not over SSH or as a service. To test a folder of binaries on a machine without CMake:
+`ctest` in a build folder runs the tests (`ctest -C Release` for a Visual Studio build). Some of them send real Ctrl+C to real processes, so run them from a normal desktop session, not over SSH or as a service. To test a folder of binaries on a machine without CMake:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\run-vm-tests.ps1 -Dir C:\path\to\binaries

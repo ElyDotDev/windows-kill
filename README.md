@@ -8,7 +8,7 @@
 On Linux and macOS, `kill -INT 1234` politely asks a program to stop, and the program gets a chance to clean up. Windows has nothing like it. Its own tools either end the process on the spot or send Ctrl+C to a whole console at once. **windows-kill** sends Ctrl+C, Ctrl+Break and friends to just the process you name, so its handlers run as if you had pressed the keys in its window.
 
 ```
-> windows-kill -SIGINT 1234
+windows-kill -SIGINT 1234
 ```
 
 ## Why I wrote it
@@ -40,13 +40,13 @@ Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and 
 It works like POSIX `kill`: a signal and a PID. It tells you whether the signal got there, and `windows-kill -h` lists every option.
 
 ```bash
-> windows-kill -SIGINT 1234       # Ctrl+C          (or -2)
-> windows-kill -SIGBREAK 1234     # Ctrl+Break      (or -1)
-> windows-kill -SIGCLOSE 1234     # console close
-> windows-kill -SIGTERM 1234 --wait=5000          # ask it to close, wait up to 5 s for it to exit
-> windows-kill --allow-terminate -SIGKILL 1234     # end it now, no cleanup
-> windows-kill -l                 # list the signals
-> windows-kill --version
+windows-kill -SIGINT 1234       # Ctrl+C          (or -2)
+windows-kill -SIGBREAK 1234     # Ctrl+Break      (or -1)
+windows-kill -SIGCLOSE 1234     # console close
+windows-kill -SIGTERM 1234 --wait=5000          # ask it to close, wait up to 5 s for it to exit
+windows-kill --allow-terminate -SIGKILL 1234     # end it now, no cleanup
+windows-kill -l                 # list the signals
+windows-kill --version
 ```
 
 ### Ctrl+C that seems to do nothing
@@ -62,12 +62,12 @@ Some processes ignore Ctrl+C on purpose: anything started in a new process group
 Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--children` does only what's under it.
 
 ```bash
-> windows-kill -SIGINT --tree 1234
-> windows-kill -SIGINT --children 1234
-> windows-kill --allow-terminate -SIGKILL --tree 1234     # end the whole tree
+windows-kill -SIGINT --tree 1234
+windows-kill -SIGINT --children 1234
+windows-kill --allow-terminate -SIGKILL --tree 1234     # end the whole tree
 ```
 
-You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers) is skipped for Ctrl+C: it would otherwise stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it finishes when its children do.
+You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers) is skipped for Ctrl+C and Ctrl+Break: it would otherwise stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled.
 
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program, say), `--allow-console-wide` sends it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell get it too. windows-kill itself is never on that console.

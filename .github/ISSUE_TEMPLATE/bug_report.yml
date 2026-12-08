@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: windows-kill version
-      description: "`windows-kill -v`, the npm or PyPI version, or `wk_version_string()`."
+      description: "`windows-kill --version`, the npm or PyPI version, or `wk_version_string()`."
     validations:
       required: true
   - type: input
