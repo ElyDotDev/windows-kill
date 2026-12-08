@@ -275,3 +275,23 @@ test('a PID with its low bits set is refused, with wait and in killTree', option
   }
   assert.deepEqual(logged(log), []);
 });
+
+// The 0.3 interface (removed in 5.0.0, with this test). It replaces process.kill, so the test puts it back.
+test('0.3 interface: the replaced process.kill', options, async (t) => {
+  const saved = /** @type {PropertyDescriptor} */ (Object.getOwnPropertyDescriptor(process, 'kill'));
+  t.after(() => { Object.defineProperty(process, 'kill', saved); });
+  const { default: windowsKill } = await import('windows-kill');
+  // oxlint-disable-next-line typescript/no-deprecated -- the 0.3 interface under test
+  const legacyKill = windowsKill();
+  assert.equal(legacyKill.name, 'legacyKill');
+  assert.equal(process.kill.name, 'legacyKill');
+
+  const { child, pid, log } = await startChild(t);
+  assert.equal(process.kill(pid, 'SIGINT'), true);
+  await exited(child);
+  assert.deepEqual(logged(log), [`${pid} SIGINT`]);
+
+  assert.throws(() => process.kill(noSuchPid, 'SIGINT'), { message: 'windows-kill ESRCH', code: 'ESRCH' });
+  // Signal 0 is Node's own, as every signal but SIGINT and SIGBREAK.
+  assert.throws(() => process.kill(noSuchPid, 0), { message: 'kill ESRCH', code: 'ESRCH', syscall: 'kill' });
+});

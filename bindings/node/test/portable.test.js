@@ -27,7 +27,6 @@ test('require() loads the same module', () => {
 
 test('importing has no side effects', () => {
   assert.equal(process.kill.name, 'kill');
-  assert.ok(!Object.keys(wk).includes('default'));
 });
 
 test('argument checks', async () => {

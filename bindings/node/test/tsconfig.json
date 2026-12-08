@@ -7,5 +7,5 @@
     "allowJs": true,
     "checkJs": false
   },
-  "include": ["types.ts", "**/*.js"]
+  "include": ["types.ts", "types.cts", "**/*.js"]
 }
