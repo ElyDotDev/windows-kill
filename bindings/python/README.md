@@ -9,7 +9,7 @@
 
 `os.kill` that works on Windows.
 
-On Windows, Python's `os.kill(pid, signal.CTRL_C_EVENT)` reaches every process on the caller's console (the caller too), and any other signal ends the target at once, without running its handlers. With this package, `kill(pid, "SIGINT")` sends a real Ctrl+C to that process alone: its handlers run, and no other process on its console is touched. Off Windows it is `os.kill`.
+On Windows, Python's `os.kill(pid, signal.CTRL_C_EVENT)` sends Ctrl+C to every process on your console, your own program included, and any other signal ends the target on the spot without running its handlers. With this package, `kill(pid, "SIGINT")` sends a real Ctrl+C to that one process, so it can shut down cleanly. On Linux and macOS it simply calls `os.kill`.
 
 ```python
 from windows_kill import kill
@@ -23,11 +23,11 @@ kill(pid, "SIGINT")
 pip install --pre windows-kill
 ```
 
-- **Python 3.10** or newer. The package calls the library through ctypes: there is no compiled extension, so one wheel per architecture serves every Python version.
-- **Windows 10 / Server 2016** or newer: x64, x86 (32-bit Python) and ARM64. The wheel for each carries the windows-kill library (`windows_kill.dll`) and its helper programs. On Linux and macOS a pure wheel installs, and `kill` uses `os.kill`.
+- **Python 3.10** or newer. There's nothing to compile: one wheel per architecture works with every Python version.
+- **Windows 10 / Server 2016** or newer: x64, x86 (32-bit Python) and ARM64. Everything it needs comes in the wheel. On Linux and macOS a small pure-Python wheel installs, and `kill` uses `os.kill`.
 - No dependencies.
 
-4.x is in beta, so pip needs `--pre`. See the [CHANGELOG](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md).
+4.x is in beta, so pip needs `--pre` for now. What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md).
 
 ## Usage
 
@@ -162,7 +162,7 @@ The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [he
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.6 are not signed yet. The Windows binaries in this package are built from source by the repository's release workflow; the project's [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so current releases are not signed yet. The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
 
 ## Security
 

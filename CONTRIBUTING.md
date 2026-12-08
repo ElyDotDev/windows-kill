@@ -1,32 +1,47 @@
 # Contributing
-Want to contribute to **windows-kill**? Awesome!
-There are many ways you can contribute, see below.
+Thanks for wanting to help with windows-kill! Bug reports, ideas, docs fixes and code are all welcome.
 
-Please note we have a code of conduct, please follow it in all your interactions with the project.
+Please be kind: the project follows the [Code of Conduct](#code-of-conduct) below.
 
-## Opening issues
-Open an issue to report bugs or to propose new features.
+## Issues
+Found a bug or have an idea? [Open an issue](https://github.com/ElyDotDev/windows-kill/issues/new/choose). For a bug, the trace output helps a lot: `windows-kill --trace ...` on the command line, `trace: true` (or `NODE_DEBUG=windows-kill`) in Node.js, `trace=True` in Python.
 
-## Proposing pull requests
-Pull requests are very welcome. Note that if you are going to propose drastic changes, be sure to open an issue for discussion first, to make sure that your PR will be accepted before you spend effort coding it.
+Found a security problem? Please don't open a public issue; see [SECURITY.md](SECURITY.md).
 
-## Reporting security problems
-Please don't open a public issue for a vulnerability: see [SECURITY.md](SECURITY.md).
+## Pull requests
+Pull requests are very welcome. For anything big, open an issue first so we can agree on the approach before you spend time on it.
+
+## Building and testing the library
+See [Build from source](README.md#build-from-source-cmake) for the basics. The CMake options:
+
+- `BUILD_SHARED_LIBS=ON` builds a DLL (the default is a static library).
+- `WK_HELPER_X86=<path>` copies a 32-bit `wk-helper-x86.exe` next to a 64-bit build, so it can reach 32-bit programs. `scripts/build-msvc.ps1` does this for you.
+- `WK_WERROR=ON` treats warnings as errors.
+- `WK_BUILD_TESTS=OFF` skips the tests.
+- `WK_BUILD_NODE=ON` (Visual Studio only) also builds the Node.js addon; run `npm ci` in `bindings/node` first. `build-msvc.ps1 -Node` does both.
+
+`ctest` in a build folder runs the tests. Some of them send real Ctrl+C to real processes, so run them from a normal desktop session, not over SSH or as a service. To test a folder of binaries on a machine without CMake:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\run-vm-tests.ps1 -Dir C:\path\to\binaries
+```
+
+The version lives in `include/windows_kill.h`; the npm and Python packages must carry the same one.
 
 ## Working on the npm package
-The package is in [bindings/node](bindings/node). Its addon is built with Visual Studio (MSVC) on Windows; its TypeScript and the tests that don't need Windows work anywhere with Node.js 22.12 or newer.
+It's in [bindings/node](bindings/node). The TypeScript and most tests work anywhere with Node.js 22.12 or newer; the addon needs Visual Studio on Windows.
 
 ```bash
 cd bindings/node
-npm ci --ignore-scripts      # dev tools and node-api-headers
-npm run build                # TypeScript to dist/
-npm test                     # off Windows: the portable tests
-npm run typecheck            # the public types (test/types.ts)
-npm run lint                 # Oxlint: typescript-eslint's strict and stylistic type-checked rules
-npm run check                # the package's shape (publint, Are The Types Wrong)
+npm ci --ignore-scripts
+npm run build       # TypeScript to dist/
+npm test            # off Windows, the tests that don't need it
+npm run typecheck   # the public types
+npm run lint
+npm run check       # the package's shape
 ```
 
-On Windows, build the addon too and put it where the package loads it from, then run the tests:
+On Windows, build the addon, put it where the package looks for it, and run the full tests:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 -Arch x86,x64 -Node
@@ -37,23 +52,23 @@ foreach ($pair in @(@('x64', 'x64'), @('x86', 'ia32'))) {
 cd bindings\node; npm test
 ```
 
-The Windows tests start real processes and send them Ctrl+C, so run them from an interactive console. `include/windows_kill.h` holds the version: `package.json` and `src/version.ts` must match it (`npm run version-check`).
+These tests send Ctrl+C to real processes, so run them from an interactive console.
 
 ## Working on the Python package
-The package is in [bindings/python](bindings/python): pure Python, calling `windows_kill.dll` through ctypes. Its lint, types and the tests that don't need Windows work anywhere with Python 3.10 or newer and pip 25.1 or newer.
+It's in [bindings/python](bindings/python): plain Python calling `windows_kill.dll` through ctypes. Linting, type checks and most tests work anywhere with Python 3.10+ and pip 25.1+.
 
 ```bash
 cd bindings/python
 python -m venv .venv && . .venv/bin/activate
-python -m pip install --group dev  # build, pytest, mypy, ruff, twine (pinned)
-python scripts/check_version.py    # _version.py matches include/windows_kill.h
+python -m pip install --group dev
+python scripts/check_version.py
 ruff check . && ruff format --check .
-mypy && mypy --platform win32      # strict, as on Linux and as on Windows
-python -m build --wheel            # the pure wheel, for Linux and macOS
+mypy && mypy --platform win32
+python -m build --wheel
 python -m pip install dist/*.whl && python -m pytest
 ```
 
-On Windows, build the library, put one architecture's DLL and helpers in the package (`scripts/stage_bin.py` checks each is built for that machine), and build and test that architecture's wheel:
+On Windows, build the library, copy one architecture's DLL and helpers into the package, then build and test that wheel:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 -Arch x86,x64
@@ -63,7 +78,7 @@ $env:WK_WHEEL_PLATFORM = 'win_amd64'; python -m build --wheel
 python -m pip install (Get-Item dist\*win_amd64.whl).FullName; python -m pytest
 ```
 
-The tests run against the installed wheel, not the source tree. Set `WK_TEST_PYTHON_X86` to a 32-bit `python.exe` to also test a 32-bit target from 64-bit Python. `include/windows_kill.h` holds the version: `_version.py` has it as written (`LIBRARY_VERSION`) and in PEP 440's spelling (`__version__`).
+The tests use the installed wheel, not the source folder. To also test signaling a 32-bit program from 64-bit Python, set `WK_TEST_PYTHON_X86` to a 32-bit `python.exe`.
 
 ## Code of Conduct
 

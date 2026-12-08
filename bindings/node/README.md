@@ -10,7 +10,7 @@
 
 `process.kill` that works on Windows.
 
-On Windows, Node's `process.kill(pid, 'SIGINT')` ends the target at once, without running its handlers. With this package the same call sends a real Ctrl+C: the target's handlers run, and no other process on its console is touched. Off Windows it is `process.kill`.
+On Windows, Node's `process.kill(pid, 'SIGINT')` doesn't send Ctrl+C at all: it ends the process on the spot, and its `SIGINT` handler never runs. This package sends a real Ctrl+C instead, to that one process, so it can shut down cleanly. On Linux and macOS it simply calls `process.kill`.
 
 ```js
 import { kill } from 'windows-kill';
@@ -24,11 +24,11 @@ await kill(pid, 'SIGINT');
 npm install windows-kill@next
 ```
 
-- **Node.js 22.12** or newer, Electron, and Bun. CI tests Electron (in its main process, and packaged with an `.asar`) and Bun on Windows x64.
+- **Node.js 22.12** or newer, Electron (packaged apps too, see [Compatibility](#compatibility)), and Bun.
 - **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) can't use the helper method on native ARM64 processes; use an ARM64 build to reach them all.
-- The addon comes prebuilt in the package. Nothing compiles and no install script runs. It uses Node-API, so one build works on every Node.js version and in Electron.
+- Everything comes prebuilt in the package: nothing compiles, nothing downloads, no install script runs. One build works on every Node.js version and in Electron.
 
-4.x is in beta under the `next` tag; `latest` stays on 0.3.3 until 4.0.0. See the [CHANGELOG](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md) and [Upgrading from 0.3](#upgrading-from-03).
+4.x is in beta under the `next` tag, and `latest` stays on 0.3.3 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md).
 
 ## Usage
 
@@ -53,7 +53,7 @@ const result = await kill(pid, 'SIGINT', { reject: false });  // resolves even w
 if (!result.ok) console.log(result.status, result.reason);
 ```
 
-Importing the package changes nothing: `process.kill` stays Node's own.
+Importing the package changes nothing on its own: `process.kill` stays Node's.
 
 ## API
 
@@ -67,7 +67,7 @@ Importing the package changes nothing: `process.kill` stays Node's own.
 
 `target` is a PID or anything with a `pid`, such as a `ChildProcess`. A `ChildProcess` that has exited is never signaled, since Windows may already have given its PID to another process: `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then.
 
-The Promise forms run each call on a thread of their own, so a slow send or a long `wait` never holds up Node's thread pool (`fs`, `dns`, `crypto`).
+The Promise forms run each call on a thread of its own, so a slow send or a long `wait` never holds up file, DNS or crypto work elsewhere in your app.
 
 ### Signals
 
@@ -82,7 +82,7 @@ The Promise forms run each call on a thread of their own, so a slow send or a lo
 
 Off Windows, every signal `process.kill` accepts.
 
-> A process started in a new process group ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes Node's `spawn` with `detached: true` and anything such a process starts. Send `SIGBREAK` to those.
+> **Ctrl+C that does nothing?** A process started in a new process group ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. Send `SIGBREAK` to those.
 
 ### Options
 
@@ -209,7 +209,7 @@ One difference: on Windows, Node's `process.kill(pid)` ends the process at once.
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up: releases up to 4.0.0-beta.6 are not signed yet. The Windows binaries in this package are built from source by the repository's release workflow; the project's [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so current releases are not signed yet. The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
 
 ## Security
 

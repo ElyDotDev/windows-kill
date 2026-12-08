@@ -4,7 +4,7 @@
 
 Please report security problems privately, not in a public issue: use **Report a vulnerability** on the repository's [Security tab](https://github.com/ElyDotDev/windows-kill/security/advisories/new) (GitHub's private vulnerability reporting). Only the maintainer sees the report.
 
-Include what is affected (the library, `windows-kill.exe`, the helpers or the npm package, and the version), how to reproduce it, and what an attacker could do with it. A fix is released as soon as it is ready, and the advisory credits you unless you'd rather it didn't.
+Include what is affected (the library, `windows-kill.exe`, the helpers, or the npm or Python package, and the version), how to reproduce it, and what an attacker could do with it. A fix is released as soon as it is ready, and the advisory credits you unless you'd rather it didn't.
 
 ## Supported versions
 
