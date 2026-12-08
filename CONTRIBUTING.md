@@ -18,7 +18,7 @@ See [Build from source](README.md#build-from-source-cmake) for the basics. The C
 - `WK_HELPER_X86=<path>` copies a 32-bit `wk-helper-x86.exe` next to a 64-bit build, so it can reach 32-bit programs. `scripts/build-msvc.ps1` does this for you.
 - `WK_WERROR=ON` treats warnings as errors.
 - `WK_BUILD_TESTS=OFF` skips the tests.
-- `WK_BUILD_NODE=ON` (Visual Studio only) also builds the Node.js addon; run `npm ci` in `bindings/node` first. `build-msvc.ps1 -Node` does both.
+- `WK_BUILD_NODE=ON` (Visual Studio only) also builds the Node.js addon; `build-msvc.ps1 -Node` turns it on. Either way, run `npm ci` in `bindings/node` first.
 
 `ctest` in a build folder runs the tests. Some of them send real Ctrl+C to real processes, so run them from a normal desktop session, not over SSH or as a service. To test a folder of binaries on a machine without CMake:
 
