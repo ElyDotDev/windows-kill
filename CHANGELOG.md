@@ -4,6 +4,17 @@
 
 Changes since 4.0.0-beta.4. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.
 
+### Python package
+
+- A Python package, `windows-kill` on PyPI (`pip install --pre windows-kill`), in this repository (`bindings/python`), with the same version (`4.0.0b5` in PEP 440's spelling). It mirrors the npm package's API in Python naming: `kill(target, signal)` sends real Ctrl+C, Ctrl+Break, close and terminate on Windows and is `os.kill` elsewhere; `kill_tree` signals a process and its descendants; `kill_async` and `kill_tree_async` run each call on a thread of its own for asyncio. `wait` is in seconds. Results are frozen dataclasses (`KillResult`, `KillTreeResult`), and errors are `WindowsKillError`, an `OSError` that is also a `ProcessLookupError`, `PermissionError` or `TimeoutError` where `os.kill`'s would be. Typed (`py.typed`), checked with mypy --strict and ruff.
+- It calls `windows_kill.dll` through ctypes: no compiled extension, so one wheel per Windows architecture (x64, x86, ARM64) serves Python 3.10 and newer, with the library and its helpers in it. A pure wheel installs on Linux and macOS. Importing it loads nothing.
+- As the npm package, it never signals a process it wasn't given: a PID with its two low bits set is refused, and a `subprocess.Popen` whose `returncode` is set is not signaled (`ESRCH`).
+- CI tests it on Linux and macOS, on Windows x64 (Python 3.10 and the newest, signaling a 32-bit process too) and x86, and on an ARM64 machine. The release workflow builds the wheels with build provenance next to the zips, and publishes them to PyPI through trusted publishing once approved in the `pypi` environment.
+
+### Build and CI
+
+- Code signing through SignPath is prepared in the release workflow: the executables, DLLs and the Node.js addon of every architecture are signed before the zips, the npm package and the wheels are made. It stays off until SignPath is set up (`.signpath/README.md`).
+
 ## 4.0.0-beta.4
 
 Changes since 4.0.0-beta.3. Still a beta: the interface may change before 4.0.0, and the binaries are not code-signed yet.

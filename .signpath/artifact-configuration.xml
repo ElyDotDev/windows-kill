@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The artifact configuration for SignPath: paste it into the windows-kill project on signpath.io (Artifact
+  configurations), as the default. It describes the zip scripts/signing.ps1 -Collect makes, which the
+  release workflow uploads as a GitHub artifact: one folder per architecture. Every file must be there
+  (each path matches exactly one file), and each is signed with Authenticode. The Node.js addon is
+  windows_kill.node.dll here; signing.ps1 -Apply names it back.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <directory path="x86">
+      <pe-file path="windows-kill.exe">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="windows_kill.dll">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="wk-helper-x86.exe">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="windows_kill.node.dll">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+    </directory>
+    <directory path="x64">
+      <pe-file path="windows-kill.exe">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="windows_kill.dll">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="wk-helper-x64.exe">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="windows_kill.node.dll">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+    </directory>
+    <directory path="arm64">
+      <pe-file path="windows-kill.exe">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="windows_kill.dll">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="wk-helper-arm64.exe">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+      <pe-file path="windows_kill.node.dll">
+        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+      </pe-file>
+    </directory>
+  </zip-file>
+</artifact-configuration>

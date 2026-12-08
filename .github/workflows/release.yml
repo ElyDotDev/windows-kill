@@ -1,8 +1,10 @@
 # On a version tag (v4.0.0-beta.1, v4.0.0, ...): builds with MSVC, runs the same tests as CI (the
-# integration tests too, and ARM64 on an ARM64 runner), packages one zip per architecture and the npm
-# package (.tgz) with SHA-256 checksums and build provenance, and creates a draft GitHub release to
-# review and publish. Then it stages the npm package on npmjs.com, where it goes public only when
-# approved there with 2FA (npm stage approve).
+# integration tests too, and ARM64 on an ARM64 runner), code-signs the executables through SignPath once
+# that is set up (see .signpath/README.md), packages one zip per architecture, the npm package (.tgz)
+# and the Python wheels with SHA-256 checksums and build provenance, and creates a draft GitHub release
+# to review and publish. Then it stages the npm package on npmjs.com, where it goes public only when
+# approved there with 2FA (npm stage approve), and publishes the wheels to PyPI once approved in the
+# pypi environment.
 #
 # Actions are pinned to commits (this workflow can write to the repository); the comment names the
 # release each commit is.
@@ -49,6 +51,28 @@ jobs:
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
+      # The Python wheel with the library built here, on ARM64 Python.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+          architecture: arm64
+      - name: Python package tests
+        working-directory: bindings/python
+        shell: pwsh
+        env:
+          WK_WHEEL_PLATFORM: win_arm64
+        run: |
+          python -m pip install pip==26.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/stage_bin.py win_arm64 ../../build-msvc/arm64/Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m build --wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install (Get-Item dist/*.whl).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest
 
   release:
     name: Build and draft the release
@@ -58,6 +82,7 @@ jobs:
       contents: write     # create the release
       id-token: write     # sign the provenance attestation
       attestations: write # store it
+      actions: read       # SignPath reads this run's details and downloads the unsigned artifact
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -88,6 +113,38 @@ jobs:
             ctest --test-dir "build-msvc/$arch" -C Release -L integration --output-on-failure
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      # Code signing through SignPath (signpath.org, free for open source), before anything is packaged:
+      # the executables go up as a GitHub artifact, SignPath signs them with Authenticode, and the signed
+      # files replace the build's. Off until the repository variable SIGNPATH_ORGANIZATION_ID is set; the
+      # setup is in .signpath/README.md.
+      - name: Collect the files to sign
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: ./scripts/signing.ps1 -Collect -Build build-msvc -Out to-sign
+      - name: Upload the files to sign
+        id: unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: to-sign/
+          if-no-files-found: error
+      - name: Sign
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'windows-kill' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600 # a release-signing request waits for manual approval
+          output-artifact-directory: signed
+      - name: Put the signed files in place
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: ./scripts/signing.ps1 -Apply -Build build-msvc -From signed
       # Refuses a tag that isn't "v" + the version in include/windows_kill.h.
       - name: Package
         shell: pwsh
@@ -119,6 +176,47 @@ jobs:
           name: npm-package
           path: dist/*.tgz
           if-no-files-found: error
+      # The Python wheels: one per Windows architecture with its library and helpers (each checked to be
+      # built for its machine), and the pure wheel for Linux and macOS. The x64 wheel is tested here.
+      # Into dist/ next to the zips, and SHA256SUMS.txt.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+      - name: Python wheels
+        working-directory: bindings/python
+        shell: pwsh
+        run: |
+          python -m pip install pip==26.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check_version.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($pair in @(@('x64', 'win_amd64'), @('x86', 'win32'), @('arm64', 'win_arm64'), @('', ''))) {
+            Remove-Item -Recurse -Force src/windows_kill/_bin -ErrorAction SilentlyContinue
+            if ($pair[0]) {
+              python scripts/stage_bin.py $pair[1] "../../build-msvc/$($pair[0])/Release"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            $env:WK_WHEEL_PLATFORM = $pair[1]
+            python -m build --wheel --outdir wheels
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Remove-Item Env:WK_WHEEL_PLATFORM
+          python -m pip install (Get-Item wheels/*-win_amd64.whl).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($wheel in Get-ChildItem wheels/*.whl) {
+            Copy-Item $wheel.FullName ../../dist
+            Add-Content ../../dist/SHA256SUMS.txt ('{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $wheel).Hash.ToLower(), $wheel.Name)
+          }
+          Get-ChildItem ../../dist/*.whl | ForEach-Object Name
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-wheels
+          path: dist/*.whl
+          if-no-files-found: error
       # A signed statement that these files were built by this workflow from this commit:
       # gh attestation verify <file> --repo ElyDotDev/windows-kill
       - name: Build provenance
@@ -127,6 +225,7 @@ jobs:
           subject-path: |
             dist/*.zip
             dist/*.tgz
+            dist/*.whl
             dist/SHA256SUMS.txt
       - name: Release notes from CHANGELOG.md
         shell: pwsh
@@ -154,7 +253,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          $files = @(Get-ChildItem dist/*.zip, dist/*.tgz | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
+          $files = @(Get-ChildItem dist/*.zip, dist/*.tgz, dist/*.whl | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
           $options = @('--draft', '--verify-tag', '--title', "windows-kill $($env:TAG.Substring(1))", '--notes-file', 'release-notes.md')
           if ($env:TAG.Contains('-')) { $options += '--prerelease' }
           gh release create $env:TAG @files @options
@@ -191,3 +290,25 @@ jobs:
           tgz=$(ls windows-kill-*.tgz)
           case "$TAG" in *-*) dist_tag=next ;; *) dist_tag=latest ;; esac
           npm stage publish "./$tgz" --tag "$dist_tag" --access public
+
+  # Publishes the wheels to PyPI through trusted publishing (GitHub's OIDC token: no PyPI token is stored
+  # anywhere; the action adds PEP 740 attestations). PyPI has no staged publish, so the gate is the pypi
+  # environment: the job waits there until a required reviewer approves it. Needs, once: on pypi.org a
+  # trusted publisher (this repository, release.yml, environment pypi), and here the pypi environment
+  # with a v* tag rule and the reviewer.
+  pypi:
+    name: Publish to PyPI
+    needs: release
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/windows-kill/
+    permissions:
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-wheels
+          path: dist
+      - run: ls -l dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

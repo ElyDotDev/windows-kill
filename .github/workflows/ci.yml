@@ -1,5 +1,5 @@
 # Builds and tests every push to develop or master, and every pull request: the library, the command
-# line tool and the npm package (bindings/node).
+# line tool, the npm package (bindings/node) and the Python package (bindings/python).
 name: CI
 
 on:
@@ -60,6 +60,39 @@ jobs:
         run: npm run lint
       - name: Package checks
         run: npm run check
+
+  # The Python package (bindings/python) off Windows: lint, format, types (checked as on Windows too),
+  # the version matching include/windows_kill.h, the pure wheel, and the tests that run everywhere (kill
+  # is os.kill here). 3.10 is the oldest Python it supports.
+  python:
+    name: Python package on ${{ matrix.os == 'macos-latest' && 'macOS' || 'Linux' }} (Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ['3.10', '3.x']
+        include:
+          - { os: macos-latest, python: '3.x' }
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      # pip 25.1 or newer installs dependency groups.
+      - run: python -m pip install pip==26.3 && python -m pip install --group dev
+      - run: python scripts/check_version.py
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+      - run: mypy --platform win32
+      - run: python -m build --wheel
+      - run: twine check --strict dist/*
+      - run: python -m pip install dist/*.whl
+      - run: python -m pytest
 
   mingw:
     name: MinGW-w64 cross-build (x64, x86)
@@ -162,6 +195,77 @@ jobs:
           name: node-prebuilds
           path: bindings/node/prebuilds/
           if-no-files-found: error
+      # The library and helpers per architecture, as the Python wheels carry them (each checked to be
+      # built for its machine).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+      - name: Collect the Python wheels' binaries
+        shell: pwsh
+        run: |
+          foreach ($pair in @(@('x64', 'win_amd64'), @('x86', 'win32'), @('arm64', 'win_arm64'))) {
+            python bindings/python/scripts/stage_bin.py $pair[1] "build-msvc/$($pair[0])/Release" "python-bins/$($pair[1])"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-bins
+          path: python-bins/
+          if-no-files-found: error
+
+  # The Python package's wheel with the binaries above, built and tested on Windows: x64 on the oldest
+  # and the newest Python, and 32-bit Python. The x64 runs also signal a 32-bit process (through
+  # wk-helper-x86.exe).
+  python-windows:
+    name: Python package on Windows (Python ${{ matrix.python }} ${{ matrix.arch }})
+    needs: msvc
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: '3.10', arch: x64, platform: win_amd64 }
+          - { python: '3.x', arch: x64, platform: win_amd64 }
+          - { python: '3.x', arch: x86, platform: win32 }
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.arch == 'x64'
+        with:
+          python-version: '3.x'
+          architecture: x86
+      - name: A 32-bit python.exe for the 32-bit target test
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_TEST_PYTHON_X86=$(python -c 'import sys; print(sys.executable)')"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - name: Build, install and test the wheel
+        shell: pwsh
+        env:
+          WK_WHEEL_PLATFORM: ${{ matrix.platform }}
+        run: |
+          python -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform())"
+          python -m pip install pip==26.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
+          Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
+          python -m build --wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install (Get-Item dist/*.whl).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest
 
   # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
   # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
@@ -244,3 +348,26 @@ jobs:
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
+      # The Python package's wheel with the library built here, on ARM64 Python.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+          architecture: arm64
+      - name: Python package tests
+        working-directory: bindings/python
+        shell: pwsh
+        env:
+          WK_WHEEL_PLATFORM: win_arm64
+        run: |
+          python -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform())"
+          python -m pip install pip==26.3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --group test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/stage_bin.py win_arm64 ../../build-msvc/arm64/Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m build --wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install (Get-Item dist/*.whl).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest
