@@ -1,0 +1,33 @@
+# Keeps the pinned GitHub Actions and the npm and Python tools current: weekly, one grouped pull request
+# per ecosystem, and only versions out for at least a week (cooldown), so a hijacked release has time to
+# be caught before it is proposed here. Actions stay pinned to commits; Dependabot updates the commit
+# and its version comment together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /bindings/node
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /bindings/python
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        patterns: ["*"]
