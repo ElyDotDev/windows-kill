@@ -600,7 +600,11 @@ jobs:
           Copy-Item ../../python-bins/${{ matrix.platform }}/* bin/${{ matrix.goarch }}/
           go vet ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test -count=1 -v ./...
+          # The DLL next to the test program too: a runner may be elevated, and then the cache isn't used.
+          go test -c -o wktest/windowskill.test.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item ../../python-bins/${{ matrix.platform }}/* wktest/
+          ./wktest/windowskill.test.exe '-test.v' '-test.count=1'
 
   # The NuGet package (bindings/dotnet) with the msvc job's binaries in runtimes/win-*/native, packed, and
   # tested as installed from that .nupkg: real processes, waits, ForceAfter, cancel, trees, the helper.

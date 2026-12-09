@@ -232,8 +232,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
           Push-Location bindings/go
-          go test -count=1 ./...
+          go test -c -o wktest/windowskill.test.exe . # the DLL next to it: an elevated run doesn't use the cache
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item ../../native/win_amd64/* wktest/
+          ./wktest/windowskill.test.exe '-test.count=1'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Recurse wktest
           Pop-Location
           Push-Location bindings/dotnet
           dotnet pack WindowsKill -c Release -o artifacts

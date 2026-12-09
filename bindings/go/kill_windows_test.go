@@ -1,9 +1,12 @@
 package windowskill
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -144,5 +147,23 @@ func TestErrors(t *testing.T) {
 	_, err = Kill(context.Background(), 0x7FFFFFF0, SigKill, &Options{ForceAfter: time.Second})
 	if !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("SigKill with ForceAfter: %v", err)
+	}
+}
+
+// The cache itself, elevated or not (an elevated process doesn't use it).
+func TestUnpackWritesTheEmbeddedFiles(t *testing.T) {
+	dir, err := unpack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"windows_kill.dll"} {
+		want, _ := embedded.ReadFile(embeddedDir + "/" + name)
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if again, err := unpack(); err != nil || again != dir {
+		t.Fatalf("a second unpack: %q %v", again, err)
 	}
 }
