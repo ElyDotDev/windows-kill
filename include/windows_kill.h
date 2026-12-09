@@ -15,6 +15,7 @@
 #ifndef WINDOWS_KILL_H
 #define WINDOWS_KILL_H
 
+#include <stddef.h> /* wchar_t */
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -344,6 +345,16 @@ WK_API uint32_t WK_CALL wk_version(void);
  * 4.0.0-beta.3.
  */
 WK_API const char* WK_CALL wk_version_string(void);
+
+/*
+ * Where the helper executables are, instead of the folder of the module that contains the library code
+ * (added in 4.0.0-beta.8). For a program whose helpers live elsewhere, such as a language binding that
+ * unpacks them to a cache folder. `directory` is an absolute path in UTF-16 (C:\... or \\server\...),
+ * with or without a trailing backslash; NULL or "" goes back to the library's own folder. It applies to the
+ * whole process, and to sends that start after it returns. Returns WK_OK, or WK_ERR_INVALID_ARGUMENT for a
+ * relative path or one of 32767 characters or more (nothing changes then). Off Windows, WK_ERR_INVALID_ARGUMENT.
+ */
+WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
 
 /*
  * A process's descendants (its children, their children, and so on), for signaling a process tree one

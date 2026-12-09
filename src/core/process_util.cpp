@@ -133,6 +133,39 @@ const wchar_t* native_helper_name() {
 
 } // namespace
 
+namespace {
+
+/* wk_set_helper_dir's folder, empty for the module's own. */
+SRWLOCK g_helper_directory_lock = SRWLOCK_INIT;
+std::wstring g_helper_directory;
+
+/* The folder the helpers are in: wk_set_helper_dir's, or the module's. */
+std::uint32_t helper_directory(std::wstring& out) {
+    AcquireSRWLockShared(&g_helper_directory_lock);
+    out = g_helper_directory;
+    ReleaseSRWLockShared(&g_helper_directory_lock);
+    return out.empty() ? module_directory(out) : 0;
+}
+
+} // namespace
+
+bool set_helper_directory(const wchar_t* directory) {
+    std::wstring value = directory != nullptr ? directory : L"";
+    const bool drive = value.size() >= 3 && ((value[0] | 0x20) >= L'a' && (value[0] | 0x20) <= L'z') &&
+                       value[1] == L':' && (value[2] == L'\\' || value[2] == L'/');
+    const bool unc = value.size() >= 3 && (value[0] == L'\\' || value[0] == L'/') && (value[1] == L'\\' || value[1] == L'/');
+    if (!value.empty() && (!(drive || unc) || value.size() >= 32767)) {
+        return false;
+    }
+    if (!value.empty() && value.back() != L'\\' && value.back() != L'/') {
+        value += L'\\';
+    }
+    AcquireSRWLockExclusive(&g_helper_directory_lock);
+    g_helper_directory.swap(value);
+    ReleaseSRWLockExclusive(&g_helper_directory_lock);
+    return true;
+}
+
 std::uint32_t module_directory(std::wstring& out) {
     /*
      * Looked up once: the module does not move while the process runs. The error is kept with it,
@@ -408,7 +441,7 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
 #endif
     if (path.empty()) {
         std::wstring directory;
-        if (const std::uint32_t error = module_directory(directory); error != 0) {
+        if (const std::uint32_t error = helper_directory(directory); error != 0) {
             return {false, error, 0};
         }
         path = directory + (program == HelperProgram::X86 ? L"wk-helper-x86.exe" : native_helper_name());
@@ -454,6 +487,7 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
 namespace wk::core {
 
 std::uint32_t module_directory(std::wstring&) { return 50; /* ERROR_NOT_SUPPORTED */ }
+bool set_helper_directory(const wchar_t*) { return false; }
 bool process_is_wow64(void*) { return false; }
 bool self_is_wow64() { return false; }
 unsigned short native_machine() { return 0; }

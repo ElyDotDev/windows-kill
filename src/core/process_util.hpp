@@ -21,6 +21,12 @@ struct HelperResult {
 std::uint32_t module_directory(std::wstring& out);
 
 /*
+ * wk_set_helper_dir: the folder the helpers are looked up in instead of module_directory, with a trailing
+ * backslash; empty for module_directory. Returns false for a relative or too long path.
+ */
+bool set_helper_directory(const wchar_t* directory);
+
+/*
  * Which helper a method runs.
  *   Native: one for this build's machine. That is wk-helper-x64.exe, wk-helper-x86.exe or
  *           wk-helper-arm64.exe from the module directory; in a build with WK_SELF_HELPER (the
