@@ -339,6 +339,8 @@ def test_the_command_off_windows(pids: list[int]) -> None:
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
 def test_linux_signals_waits_and_forces_through_a_pidfd(pids: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform != "linux":  # as the mark says; mypy checks this file for every platform
+        pytest.skip("Linux only")
     _, pid = start_stays()
     pids.append(pid)
     try:
