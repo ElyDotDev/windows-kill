@@ -131,8 +131,10 @@ TreeOutcome run_tree(const TreeRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms,
                                               request.include_root ? 0u : WK_TREE_DESCENDANTS_ONLY);
     std::vector<wk_process_result> entries(64);
+    TreeOutcome out;
     wk_tree_result tree{};
     for (int attempt = 0; attempt < 5; ++attempt) {
+        out.entries.reserve(entries.size()); /* before anything is sent: the results can't be lost to an allocation */
         tree = wk_tree_result{};
         wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
                      entries.data(), static_cast<uint32_t>(entries.size()), &tree);
@@ -141,7 +143,6 @@ TreeOutcome run_tree(const TreeRequest& request) {
         }
         entries.resize(static_cast<std::size_t>(tree.count) + 16);
     }
-    TreeOutcome out;
     out.status = tree.status;
     out.win32_error = tree.win32_error;
     out.unopened = tree.unopened;

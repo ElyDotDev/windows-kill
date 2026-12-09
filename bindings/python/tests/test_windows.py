@@ -356,6 +356,25 @@ def test_the_command_on_a_tree(pids: list[int]) -> None:
     assert sorted(logged(log)) == sorted(f"{p} SIGINT" for p in started)
 
 
+def test_the_command_refuses_sigkill_on_each_process_of_a_tree(pids: list[int]) -> None:
+    _, started, log = start_child(depth=1)
+    pids.extend(started)
+    done = subprocess.run(
+        [sys.executable, "-m", "windows_kill", "-SIGKILL", "--tree", "--json", str(started[1])],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 6, done.stderr  # as the executable: listed, each one refused
+    result = json.loads(done.stdout)
+    assert (result["ok"], result["list_status"]) == (False, "ok")
+    assert [(p["pid"], p["reason"]) for p in result["processes"]] == [
+        (started[0], "flag-required"),
+        (started[1], "flag-required"),
+    ]
+    assert logged(log) == []
+
+
 def test_the_command_forces_a_process_that_stays(pids: list[int]) -> None:
     _, pid = start_stays()
     pids.append(pid)
