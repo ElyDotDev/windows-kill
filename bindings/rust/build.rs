@@ -25,7 +25,11 @@ const SOURCES: &[&str] = &[
 fn main() {
     let crate_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let packaged = crate_dir.join("native");
-    let root = if packaged.join("include").is_dir() { packaged } else { crate_dir.join("../..") };
+    let root = if packaged.join("include").is_dir() {
+        packaged
+    } else {
+        crate_dir.join("../..")
+    };
     let include = root.join("include");
     let core = root.join("src").join("core");
     if !core.join("api.cpp").is_file() {
@@ -74,7 +78,10 @@ fn embed_helpers(crate_dir: &Path, target_os: &str) {
         if source.is_file() {
             let copy = out.join(name);
             fs::copy(&source, &copy).expect("copy a helper into OUT_DIR");
-            code.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", copy.display().to_string()));
+            code.push_str(&format!(
+                "    ({name:?}, include_bytes!({:?})),\n",
+                copy.display().to_string()
+            ));
         } else {
             missing.push(*name);
         }
