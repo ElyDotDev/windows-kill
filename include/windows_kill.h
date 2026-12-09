@@ -404,7 +404,8 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * here. Added in 4.0.0-beta.8.
  *
  * A cancel object ends a wait from another thread: wk_cancel_set wakes the wait at once, and nothing is
- * forced after it (a force under way finishes first). A signal already sent can't be taken back.
+ * forced after it (a force under way finishes first). A signal already sent can't be taken back: that
+ * includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part of the signal.
  * wk_cancel_create returns NULL if it can't be made (GetLastError says why). Free it once no call uses it.
  */
 typedef struct wk_cancel wk_cancel;
