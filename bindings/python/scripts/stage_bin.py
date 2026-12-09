@@ -3,7 +3,7 @@
     python scripts/stage_bin.py <platform> <release-dir> [<to>]
 
 <platform> is win_amd64, win32 or win_arm64; <release-dir> the build's Release folder
-(build-msvc/<arch>/Release); <to> defaults to src/windows_kill/_bin, which is emptied first. Fails unless
+(out/msvc/<arch>/Release); <to> defaults to src/windows_kill/_bin, which is emptied first. Fails unless
 every file is there and built for its machine (the PE header's Machine field).
 """
 

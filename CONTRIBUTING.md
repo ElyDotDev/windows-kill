@@ -47,7 +47,7 @@ On Windows, build the addon, put it where the package looks for it, and run the 
 powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 -Arch x86,x64 -Node
 foreach ($pair in @(@('x64', 'x64'), @('x86', 'ia32'))) {
     New-Item -ItemType Directory -Force "bindings\node\prebuilds\win32-$($pair[1])" | Out-Null
-    Copy-Item "build-msvc\$($pair[0])\node-prebuild\*" "bindings\node\prebuilds\win32-$($pair[1])"
+    Copy-Item "out\msvc\$($pair[0])\node-prebuild\*" "bindings\node\prebuilds\win32-$($pair[1])"
 }
 cd bindings\node; npm test
 ```
@@ -73,7 +73,7 @@ On Windows, build the library, copy one architecture's DLL and helpers into the 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 -Arch x86,x64
 cd bindings\python
-python scripts\stage_bin.py win_amd64 ..\..\build-msvc\x64\Release
+python scripts\stage_bin.py win_amd64 ..\..\out\msvc\x64\Release
 $env:WK_WHEEL_PLATFORM = 'win_amd64'; python -m build --wheel
 python -m pip install (Get-Item dist\*win_amd64.whl).FullName; python -m pytest
 ```

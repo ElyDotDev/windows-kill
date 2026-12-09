@@ -2,7 +2,7 @@
 # Copies a Windows build to test VMs and runs the test suite on each one, in its desktop session.
 #
 # Usage: scripts/run-vm-tests.sh <build-dir> [x86-build-dir]
-#   <build-dir>      a Windows (MinGW) build tree from this repo, e.g. build-mingw
+#   <build-dir>      a Windows (MinGW) build tree from this repo, e.g. out/mingw
 #   [x86-build-dir]  optional 32-bit build tree; its wk-helper-x86.exe is copied too
 #
 # Needs WSL with Windows' OpenSSH client (ssh.exe, scp.exe) and a key the VMs accept. Set:

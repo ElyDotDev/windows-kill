@@ -258,7 +258,8 @@ paket-files/
 .idea/
 *.sln.iml
 
-# build directories
+# build directories: every local build goes in out/ (build/ and build-*/ are CI's)
+/out/
 build/
 build-*/
 scripts/vm-hosts.txt
