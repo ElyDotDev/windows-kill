@@ -65,7 +65,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 
 `target` is a PID or anything with a `pid`, such as a `subprocess.Popen` or an `asyncio.subprocess.Process`. One whose `returncode` is set is never signaled, since Windows may already have given its PID to another process: `kill` raises `ESRCH` instead. Its `poll()` is not called for you.
 
-`kill` and `kill_tree` block until done, `wait` included. The async forms run each call on a thread of its own, so a long `wait` never holds up the event loop or its default executor. Cancelling the task (`task.cancel()`, `asyncio.timeout`) ends its wait at once, and nothing is forced after it. A signal already on its way still arrives.
+`kill` and `kill_tree` block until done, `wait` included. The async forms run each call on a thread of its own, so a long `wait` never holds up the event loop or its default executor. Cancelling the task (`task.cancel()`, `asyncio.timeout`) ends its wait at once, and nothing is forced after it. A signal already on its way still arrives, and so does `close_ends_process`'s end after the close handler, which is part of the signal.
 
 ### Signals
 
@@ -95,7 +95,7 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `trace` | `bool` | Write each delivery attempt to stderr. |
 | `include_root` | `bool` | Trees only: `False` signals the descendants alone. Default `True`. |
 
-Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited for with its own `wait()`, and forced with its own `send_signal()`. On Linux, a call with `wait` or `force_after` signals, waits for and forces any other process through a pidfd opened before the signal, so a PID reused meanwhile is never hit; a call without them signals by PID, as `os.kill` does. Where no pidfd can be opened (a kernel before 5.3, or a sandbox that blocks it), and on macOS, it goes by PID: polling and `os.kill`.
+Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited for with its own `wait()`, and forced with its own `send_signal()`. On Linux, a call with `wait` or `force_after` signals, waits for and forces any other process through a pidfd opened before the signal, so a PID reused after that is never hit (an `asyncio` subprocess already reaped by its child watcher, but not yet marked as exited, is the gap before it); a call without them signals by PID, as `os.kill` does. Where no pidfd can be opened (a kernel before 5.3, or a sandbox that blocks it), and on macOS, it goes by PID: polling and `os.kill`.
 
 ### Results
 

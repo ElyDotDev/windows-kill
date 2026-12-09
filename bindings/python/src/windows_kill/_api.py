@@ -1020,9 +1020,15 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
         else:
             future.set_result(value)  # type: ignore[arg-type]
 
+    started = threading.Event()
+    aborted = False
+
     def worker() -> None:
         value: _T | None = None
         error: BaseException | None = None
+        started.wait()  # start() returned: the cancel stays alive while native code uses it
+        if aborted:
+            return
         try:
             if not cancel.flag.is_set():  # cancelled before it began: nothing is sent
                 value = run(cancel)
@@ -1035,9 +1041,12 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
 
     try:
         threading.Thread(target=worker, name="windows-kill", daemon=False).start()
-    except BaseException:
-        cancel.close()  # the worker never ran, so it can't close it
+    except BaseException:  # maybe interrupted after the thread began: it then returns without native code
+        aborted = True
+        started.set()
+        cancel.close()
         raise
+    started.set()
     try:
         return await future
     except asyncio.CancelledError:

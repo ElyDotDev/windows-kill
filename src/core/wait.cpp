@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -152,14 +153,20 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
         AcquireSRWLockExclusive(&cancel->lock); /* wk_cancel_set takes it too: a force and a cancel never cross */
     }
     bool forced = false;
+    bool tried = false;
+    wk_result r{};
     if (cancel == nullptr || !cancel->set) {
-        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE,
-                              (flags & WK_FLAG_DEBUG_TRACE) | WK_FLAG_ALLOW_TERMINATE, 0};
-        wk_result r{};
+        /* No trace under the lock: a write to a full stderr pipe would hold up wk_cancel_set. */
+        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
         forced = wk_succeeded(wk_send_handle(process, WK_SIGKILL, &opts, &r)); /* not if it has exited */
+        tried = true;
     }
     if (cancel != nullptr) {
         ReleaseSRWLockExclusive(&cancel->lock);
+    }
+    if (tried && (flags & WK_FLAG_DEBUG_TRACE) != 0) {
+        std::fprintf(stderr, "[windows-kill] method=terminate (force_after) status=%d win32_error=%lu\n",
+                     static_cast<int>(r.status), static_cast<unsigned long>(r.win32_error));
     }
     return forced;
 }
@@ -235,8 +242,9 @@ bool is_cmd_with_children(HANDLE process) {
     }
     uint32_t children = 0;
     uint32_t unopened = 0;
-    return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) == WK_OK &&
-           (children != 0 || unopened != 0);
+    /* A failed lookup counts as having children: skipping a shell is safe, signaling one at its prompt is not. */
+    return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) != WK_OK || children != 0 ||
+           unopened != 0;
 }
 
 /* Handles closed however the call ends. */
