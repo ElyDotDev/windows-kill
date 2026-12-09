@@ -37,6 +37,10 @@ fn main() {
     }
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if env::var_os("DOCS_RS").is_some() {
+        embed_helpers(&crate_dir, &target_os); // docs.rs has no C++ compiler; the docs need no library
+        return;
+    }
     let mut build = cc::Build::new();
     build.cpp(true).std("c++20").include(&include).warnings(false);
     for source in SOURCES {
@@ -71,6 +75,7 @@ fn embed_helpers(crate_dir: &Path, target_os: &str) {
     };
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let mut code = String::from("pub(crate) const HELPERS: &[(&str, &[u8])] = &[\n");
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a of the names and bytes: other helpers, another folder
     let mut missing = Vec::new();
     for name in names {
         let source = folder.join(name);
@@ -78,6 +83,9 @@ fn embed_helpers(crate_dir: &Path, target_os: &str) {
         if source.is_file() {
             let copy = out.join(name);
             fs::copy(&source, &copy).expect("copy a helper into OUT_DIR");
+            for byte in name.bytes().chain(fs::read(&copy).expect("read a helper")) {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
             code.push_str(&format!(
                 "    ({name:?}, include_bytes!({:?})),\n",
                 copy.display().to_string()
@@ -87,6 +95,7 @@ fn embed_helpers(crate_dir: &Path, target_os: &str) {
         }
     }
     code.push_str("];\n");
+    code.push_str(&format!("pub(crate) const HELPERS_HASH: &str = \"{:012x}\";\n", hash >> 16));
     fs::write(out.join("helpers.rs"), code).expect("write helpers.rs");
     if missing.is_empty() && !names.is_empty() {
         // The tests then send through them, from this folder: an elevated test run doesn't unpack them.

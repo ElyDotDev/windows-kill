@@ -330,7 +330,7 @@ def _check_ms(name: str, seconds: object, max_ms: int, *, min_ms: int = 0) -> in
         return _MAX_WAIT_MS
     if math.isnan(seconds) or seconds < 0:
         raise ValueError(f"The {name} option must be a number of seconds from 0. Received {seconds}")
-    ms = math.ceil(seconds * 1000)
+    ms = math.ceil(round(seconds * 1000, 6))  # 2.007 s is 2007 ms, not 2008: float error is not rounded up
     if ms < min_ms or ms > max_ms:
         raise ValueError(
             f"The {name} option must be from {min_ms / 1000} to {max_ms / 1000} seconds. Received {seconds}"

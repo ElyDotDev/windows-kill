@@ -314,13 +314,13 @@ public static class ProcessKiller
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillOutcome> KillAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), CancellationToken.None,
+        Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary><see cref="KillTree"/> on a thread of its own.</summary>
     public static Task<TreeOutcome> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), CancellationToken.None,
+        Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     private static void WithCancel(CancellationToken token, Action<IntPtr> send)
