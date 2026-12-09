@@ -168,6 +168,45 @@ void test_tree() {
     release(root);
 }
 
+/* A cancel set before the wait: every process still says whether it exited, none is left "not waited for". */
+void test_tree_cancelled() {
+    const std::wstring names[3] = {L"swx", L"swxc", L"swxcc"};
+    for (const std::wstring& name : names) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\" + name + L".signals").c_str());
+    }
+    Child root;
+    if (!launch(g_node, L"\"" + g_dir + L"\" swx 2", CREATE_NEW_CONSOLE, root)) {
+        std::fprintf(stderr, "could not start the tree\n");
+        ++failures;
+        return;
+    }
+    DWORD pid = 0;
+    CHECK(read_pid(g_dir + L"\\swx.ready", kReadyTimeoutMs, pid));
+    for (int i = 1; i < 3; ++i) {
+        DWORD other = 0;
+        CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, other));
+    }
+    Sleep(500);
+
+    wk_cancel* cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    wk_cancel_set(cancel);
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
+    CHECK(t.count == 3 && entries != nullptr);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        CHECK(entries[i].status == WK_OK && (entries[i].exited == 0 || entries[i].exited == 1));
+        std::printf("cancelled tree: pid=%u exited=%d\n", entries[i].pid, entries[i].exited);
+    }
+    wk_free_results(entries);
+    wk_cancel_free(cancel);
+    CHECK(wait_for_exit(root, 5000) == 0);
+    release(root);
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
@@ -184,6 +223,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_handle();
     test_cancel();
     test_tree();
+    test_tree_cancelled();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

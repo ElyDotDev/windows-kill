@@ -5,6 +5,7 @@
 #include "windows_kill.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -23,7 +24,7 @@ struct wk_cancel {
     SRWLOCK lock = SRWLOCK_INIT;
     HANDLE event = nullptr; /* manual reset, waited on beside the process */
 #endif
-    bool set = false;
+    std::atomic<bool> set{false}; /* atomic: off Windows it is set with no lock, maybe from two threads */
 };
 
 namespace {
@@ -351,6 +352,12 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
             const Waited w = wait_for(held.handles[waited[k]], cancel, left_until(deadline));
             results[waited[k]].exited = w == Waited::Exited ? 1 : 0;
             cancelled = w == Waited::Cancelled;
+        }
+        /* A cancel ends the wait, not the answer: the ones it didn't reach say whether they have exited. */
+        for (const std::size_t i : waited) {
+            if (results[i].exited < 0) {
+                results[i].exited = WaitForSingleObject(held.handles[i], 0) == WAIT_OBJECT_0 ? 1 : 0;
+            }
         }
     }
 
