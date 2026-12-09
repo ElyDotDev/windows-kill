@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "windows_kill.h"
@@ -803,6 +804,22 @@ void test_options_unknown_tail() {
 
 } // namespace
 
+/* wk_set_helper_dir: absolute paths only; NULL and "" go back to the library's own folder. */
+void test_set_helper_dir() {
+#if defined(_WIN32)
+    CHECK(wk_set_helper_dir(L"relative\\helpers") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_dir(L"\\no-drive") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_dir(L"C:") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_dir(std::wstring(32767, L'a').insert(0, L"C:\\").c_str()) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_dir(L"C:\\helpers") == WK_OK);
+    CHECK(wk_set_helper_dir(L"\\\\server\\share\\helpers\\") == WK_OK);
+    CHECK(wk_set_helper_dir(L"") == WK_OK);
+    CHECK(wk_set_helper_dir(nullptr) == WK_OK);
+#else
+    CHECK(wk_set_helper_dir(nullptr) == WK_ERR_INVALID_ARGUMENT);
+#endif
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -834,6 +851,7 @@ int main(int argc, char** argv) {
     test_result_out_parameter();
     test_routine_check();
     test_every_reason_is_handled();
+    test_set_helper_dir();
     test_routine_mismatch_is_reported();
     test_sigkill_without_flag();
     test_send_handle_uses_its_access();

@@ -4,6 +4,10 @@
 
 Still a beta: details may change before 4.0.0, and the files aren't code-signed yet.
 
+### Library
+
+- `wk_set_helper_dir(directory)` tells the library where its helper programs are, for programs that keep them somewhere other than next to the library, such as the language bindings that unpack them to a cache folder.
+
 ### Command line
 
 - `--force-after=MS`: send the signal, and if the process is still running that many milliseconds later, end it. The process is held from before the signal, so the forced end can never hit a new process that got its PID. With `--tree`, every process still running by then is ended.

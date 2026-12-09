@@ -363,4 +363,12 @@ const char* WK_CALL wk_version_string(void) {
     return kVersionText.text;
 }
 
+wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory) {
+    try {
+        return wk::core::set_helper_directory(directory) ? WK_OK : WK_ERR_INVALID_ARGUMENT;
+    } catch (...) { /* std::bad_alloc: nothing changed */
+        return WK_ERR_SYSTEM;
+    }
+}
+
 } // extern "C"

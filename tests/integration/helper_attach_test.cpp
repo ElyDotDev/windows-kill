@@ -321,6 +321,55 @@ void test_helper_protocol() {
     CHECK(run_native_helper(current + L" console 0 0 " + self) == wk::common::helper_error_code(87));
 }
 
+/*
+ * wk_set_helper_dir: with an empty folder set, the helper method finds no helper (and the child is left
+ * alone); with a folder holding a copy of the helper, it works; NULL goes back to the library's folder.
+ */
+void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
+#if defined(_M_ARM64) || defined(__aarch64__)
+    const wchar_t* const helper = L"wk-helper-arm64.exe";
+#elif defined(_WIN64)
+    const wchar_t* const helper = L"wk-helper-x64.exe";
+#else
+    const wchar_t* const helper = L"wk-helper-x86.exe";
+#endif
+    wchar_t self[MAX_PATH] = {0};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring own = self;
+    own.resize(own.find_last_of(L"\\") + 1);
+    const std::wstring empty = dir + L"\\helper-dir-empty";
+    const std::wstring copied = dir + L"\\helper-dir-copy";
+    CreateDirectoryW(empty.c_str(), nullptr);
+    CreateDirectoryW(copied.c_str(), nullptr);
+    CHECK(CopyFileW((own + helper).c_str(), (copied + L"\\" + helper).c_str(), FALSE));
+
+    const std::wstring marker = dir + L"\\marker-helper-dir.txt";
+    DeleteFileW(marker.c_str());
+    Child child;
+    if (!start_child(child_exe, marker, child)) {
+        std::fprintf(stderr, "could not start child for the helper folder test\n");
+        ++failures;
+        return;
+    }
+    const uint32_t pid = static_cast<uint32_t>(child.info.dwProcessId);
+    const wk_options opts{sizeof(wk_options), WK_METHOD_HELPER_ATTACH, 0, 0};
+
+    CHECK(wk_set_helper_dir(empty.c_str()) == WK_OK);
+    const wk_result missing = send_pid(pid, WK_SIGINT, &opts);
+    CHECK(missing.status == WK_ERR_METHOD_UNAVAILABLE && missing.reason == WK_REASON_HELPER_MISSING);
+    CHECK(WaitForSingleObject(child.info.hProcess, 500) == WAIT_TIMEOUT);
+
+    CHECK(wk_set_helper_dir(copied.c_str()) == WK_OK);
+    const wk_result sent = send_pid(pid, WK_SIGINT, &opts);
+    CHECK(sent.status == WK_OK && sent.method_used == WK_METHOD_HELPER_ATTACH);
+    CHECK(wait_for_exit(child, 10000) == 0);
+    std::printf("helper folder: empty status=%d reason=%d, copy status=%d\n", missing.status, missing.reason,
+                sent.status);
+    release(child);
+    DeleteFileW(marker.c_str());
+    CHECK(wk_set_helper_dir(nullptr) == WK_OK);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 3) {
         std::fprintf(stderr, "usage: helper_attach_test <ctrl_child.exe> <scratch dir>\n");
@@ -340,6 +389,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_nonexistent_pid();
     test_helper_protocol();
     test_send_handle(child_exe, dir);
+    test_helper_dir(child_exe, dir);
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
