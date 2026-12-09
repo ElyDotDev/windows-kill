@@ -1,0 +1,148 @@
+package windowskill
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Real processes: ping in a console of its own. It exits on Ctrl+C; on Ctrl+Break it prints its statistics
+// and goes on, which makes it a process that ignores the signal.
+
+const createNewConsole = 0x10
+
+func ping(t *testing.T) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command("ping", "-n", "30", "127.0.0.1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	time.Sleep(500 * time.Millisecond) // its console and Ctrl handler are set up
+	return cmd
+}
+
+func running(t *testing.T, pid int) bool {
+	t.Helper()
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer syscall.CloseHandle(h)
+	r, _ := syscall.WaitForSingleObject(h, 0)
+	return r == syscall.WAIT_TIMEOUT
+}
+
+func TestTheLibraryIsThisVersion(t *testing.T) {
+	v, err := LibraryVersion()
+	if err != nil || v != Version {
+		t.Fatalf("%q %v", v, err)
+	}
+}
+
+func TestCtrlCAndTheWait(t *testing.T) {
+	cmd := ping(t)
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Wait: 10 * time.Second})
+	if err != nil || !out.Waited || !out.Exited || out.Forced {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestForceAfterEndsOneThatIgnoresIt(t *testing.T) {
+	cmd := ping(t)
+	began := time.Now()
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigBreak, &Options{ForceAfter: 300 * time.Millisecond})
+	if err != nil || !out.Forced || !out.Exited || time.Since(began) > 5*time.Second {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestThroughAHandle(t *testing.T) {
+	cmd := ping(t)
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE|syscall.PROCESS_TERMINATE|0x1000, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.CloseHandle(h)
+	out, err := KillHandle(context.Background(), h, SigBreak, &Options{Wait: 5 * time.Second, ForceAfter: 300 * time.Millisecond})
+	if err != nil || out.PID != uint32(cmd.Process.Pid) || !out.Forced || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
+	cmd := ping(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	out, err := Kill(ctx, uint32(cmd.Process.Pid), SigBreak, &Options{Wait: 10 * time.Second, ForceAfter: time.Second})
+	if err != nil || out.Forced || out.Exited || time.Since(began) > 900*time.Millisecond {
+		t.Fatalf("%+v %v after %v", out, err, time.Since(began))
+	}
+	time.Sleep(1500 * time.Millisecond) // past ForceAfter
+	if !running(t, cmd.Process.Pid) {
+		t.Fatal("forced after the cancel")
+	}
+	if _, err := Kill(ctx, uint32(cmd.Process.Pid), SigInt, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a done context sent anyway: %v", err)
+	}
+}
+
+func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
+	cmd := exec.Command("cmd", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	}()
+	time.Sleep(time.Second)
+	tree, err := KillTree(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Wait: 10 * time.Second})
+	if err != nil || len(tree.Processes) != 2 || !tree.OK() {
+		t.Fatalf("%+v %v", tree, err)
+	}
+	if p := tree.Processes[1]; p.PID != uint32(cmd.Process.Pid) || !p.Skipped || tree.Processes[0].Skipped {
+		t.Fatalf("%+v", tree)
+	}
+}
+
+func TestSigkillEndsIt(t *testing.T) {
+	cmd := ping(t)
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigKill, &Options{Wait: 5 * time.Second})
+	if err != nil || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestTheCarriedHelperRuns(t *testing.T) {
+	cmd := ping(t)
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Methods: []Method{MethodHelper}, Wait: 10 * time.Second})
+	if err != nil || out.Method != MethodHelper || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	var e *Error
+	if _, err := KillTree(context.Background(), 0x7FFFFFF0, SigInt, nil); !errors.As(err, &e) || e.Status != NoSuchProcess {
+		t.Fatalf("%v", err)
+	}
+	_, err := Kill(context.Background(), 0x7FFFFFF0, SigInt, &Options{Wait: 100 * time.Millisecond})
+	if !errors.As(err, &e) || e.Status != NoSuchProcess || !strings.Contains(err.Error(), "pid 2147483632") {
+		t.Fatalf("%v", err)
+	}
+	_, err = Kill(context.Background(), 0x7FFFFFF0, SigKill, &Options{ForceAfter: time.Second})
+	if !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("SigKill with ForceAfter: %v", err)
+	}
+}

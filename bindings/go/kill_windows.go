@@ -1,0 +1,281 @@
+//go:build windows
+
+package windowskill
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"syscall"
+	"unsafe"
+)
+
+// Kill sends sig to process pid, then (with Options.Wait or Options.ForceAfter) waits for it. The error is
+// an *Error when the signal wasn't sent; a process still running after the wait is Exited false, with no
+// error. Cancelling ctx ends the wait at once, and nothing is forced after it; a ctx already done sends
+// nothing and returns its error.
+func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, error) {
+	o, w, ok := opts.raw(sig)
+	if !ok {
+		return Outcome{}, &Error{Status: InvalidArgument, PID: pid}
+	}
+	if err := load(); err != nil {
+		return Outcome{}, err
+	}
+	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
+	err := withCancel(ctx, func(cancel uintptr) {
+		procSendWait.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+			uintptr(unsafe.Pointer(r)))
+	})
+	if err != nil {
+		return Outcome{}, err
+	}
+	r.pid = pid
+	return r.result()
+}
+
+// KillHandle is Kill for a process you hold a handle to: while the handle is open, its PID can't go to
+// another process. The handle needs SYNCHRONIZE to wait and PROCESS_TERMINATE to force. It is not closed.
+func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (Outcome, error) {
+	o, w, ok := opts.raw(sig)
+	if !ok {
+		return Outcome{}, &Error{Status: InvalidArgument}
+	}
+	if err := load(); err != nil {
+		return Outcome{}, err
+	}
+	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
+	err := withCancel(ctx, func(cancel uintptr) {
+		procSendWaitHandle.Call(uintptr(process), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)),
+			cancel, uintptr(unsafe.Pointer(r)))
+	})
+	if err != nil {
+		return Outcome{}, err
+	}
+	return r.result()
+}
+
+// KillTree sends sig to process pid and all its descendants, the way the command line's --tree does: deepest
+// first, each one alone, through handles held from before the first send. For SigInt and SigBreak a cmd.exe
+// with children is skipped (see TreeProcess.Skipped). The error is an *Error only when the tree couldn't be
+// listed, with nothing sent; each process's own result is in Tree.Processes.
+func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree, error) {
+	o, w, ok := opts.raw(sig)
+	if !ok {
+		return Tree{}, &Error{Status: InvalidArgument, PID: pid}
+	}
+	if err := load(); err != nil {
+		return Tree{}, err
+	}
+	var entries *processResult
+	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
+	err := withCancel(ctx, func(cancel uintptr) {
+		procSendTree.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+			uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
+	})
+	if err != nil {
+		return Tree{}, err
+	}
+	var list []processResult
+	if entries != nil {
+		list = append(list, unsafe.Slice(entries, t.count)...)
+		procFreeResults.Call(uintptr(unsafe.Pointer(entries)))
+	}
+	if t.status != statusOK {
+		return Tree{}, &Error{Status: Status(t.status), PID: pid, Win32Error: t.win32Error}
+	}
+	tree := Tree{Unopened: t.unopened}
+	for i := range list {
+		tree.Processes = append(tree.Processes, list[i].treeProcess())
+	}
+	return tree, nil
+}
+
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.8".
+func LibraryVersion() (string, error) {
+	if err := load(); err != nil {
+		return "", err
+	}
+	r, _, _ := procVersionString.Call()
+	return cString(r), nil
+}
+
+// withCancel runs send with a wk_cancel that is set when ctx is done.
+func withCancel(ctx context.Context, send func(cancel uintptr)) error {
+	if ctx == nil || ctx.Done() == nil {
+		send(0)
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cancel, _, e := procCancelCreate.Call()
+	if cancel == 0 {
+		return fmt.Errorf("windows-kill: wk_cancel_create: %w", e)
+	}
+	set := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		procCancelSet.Call(cancel)
+		close(set)
+	})
+	send(cancel)
+	if !stop() {
+		<-set // being set right now: it is freed after
+	}
+	procCancelFree.Call(cancel)
+	return nil
+}
+
+var (
+	loadOnce sync.Once
+	loadErr  error
+
+	procSendWait       *syscall.Proc
+	procSendWaitHandle *syscall.Proc
+	procSendTree       *syscall.Proc
+	procFreeResults    *syscall.Proc
+	procCancelCreate   *syscall.Proc
+	procCancelSet      *syscall.Proc
+	procCancelFree     *syscall.Proc
+	procVersionString  *syscall.Proc
+	procStatusString   *syscall.Proc
+	procReasonString   *syscall.Proc
+)
+
+func load() error {
+	loadOnce.Do(func() { loadErr = loadLibrary() })
+	return loadErr
+}
+
+// loadLibrary loads the windows_kill.dll next to the program, or else the one built into the package,
+// written to a cache folder with its helpers.
+func loadLibrary() error {
+	if exe, err := os.Executable(); err == nil {
+		next := filepath.Join(filepath.Dir(exe), "windows_kill.dll")
+		if _, err := os.Stat(next); err == nil {
+			return open(next)
+		}
+	}
+	dir, err := unpack()
+	if err != nil {
+		return err
+	}
+	return open(filepath.Join(dir, "windows_kill.dll"))
+}
+
+func open(path string) error {
+	dll, err := syscall.LoadDLL(path)
+	if err != nil {
+		return fmt.Errorf("windows-kill: load %s: %w", path, err)
+	}
+	procs := map[string]**syscall.Proc{
+		"wk_send_wait":        &procSendWait,
+		"wk_send_wait_handle": &procSendWaitHandle,
+		"wk_send_tree":        &procSendTree,
+		"wk_free_results":     &procFreeResults,
+		"wk_cancel_create":    &procCancelCreate,
+		"wk_cancel_set":       &procCancelSet,
+		"wk_cancel_free":      &procCancelFree,
+		"wk_version_string":   &procVersionString,
+		"wk_status_string":    &procStatusString,
+		"wk_reason_string":    &procReasonString,
+	}
+	for name, proc := range procs {
+		if *proc, err = dll.FindProc(name); err != nil {
+			return fmt.Errorf("windows-kill: %s has no %s: it is not version %s", path, name, Version)
+		}
+	}
+	r, _, _ := procVersionString.Call()
+	if v := cString(r); v != Version {
+		return fmt.Errorf("windows-kill: %s is version %s; this package needs %s", path, v, Version)
+	}
+	return nil
+}
+
+// unpack writes the embedded library and helpers to %LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>,
+// each checked byte for byte and replaced if it differs. The hash keeps builds with other files apart, so a
+// DLL in use by another program is never replaced.
+func unpack() (string, error) {
+	entries, err := embedded.ReadDir(embeddedDir)
+	if err != nil {
+		return "", err
+	}
+	files := map[string][]byte{}
+	sum := sha256.New()
+	for _, e := range entries {
+		if e.Name() == ".keep" {
+			continue
+		}
+		data, err := embedded.ReadFile(embeddedDir + "/" + e.Name())
+		if err != nil {
+			return "", err
+		}
+		files[e.Name()] = data
+		sum.Write([]byte(e.Name()))
+		sum.Write(data)
+	}
+	if files["windows_kill.dll"] == nil {
+		return "", errors.New("windows-kill: this build carries no windows_kill.dll, and none is next to the program " +
+			"(see the package's README)")
+	}
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		base = os.TempDir()
+	}
+	name := fmt.Sprintf("go-%s-%s-%s", Version, runtime.GOARCH, hex.EncodeToString(sum.Sum(nil))[:12])
+	dir := filepath.Join(base, "windows-kill", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("windows-kill: %w", err)
+	}
+	for name, data := range files {
+		path := filepath.Join(dir, name)
+		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+			continue
+		}
+		// Written beside it, then moved over it: a reader never sees half a file.
+		partial := fmt.Sprintf("%s.%d.partial", path, os.Getpid())
+		if err := os.WriteFile(partial, data, 0o755); err != nil {
+			return "", fmt.Errorf("windows-kill: %w", err)
+		}
+		if err := os.Rename(partial, path); err != nil {
+			os.Remove(partial)
+			return "", fmt.Errorf("windows-kill: %w", err)
+		}
+	}
+	return dir, nil
+}
+
+func cString(p uintptr) string {
+	ptr := *(*unsafe.Pointer)(unsafe.Pointer(&p)) // a C string the library owns, never freed
+	if ptr == nil {
+		return ""
+	}
+	n := 0
+	for *(*byte)(unsafe.Add(ptr, n)) != 0 {
+		n++
+	}
+	return string(unsafe.Slice((*byte)(ptr), n))
+}
+
+func statusText(s Status) string {
+	if load() != nil {
+		return fmt.Sprintf("status %d", s)
+	}
+	r, _, _ := procStatusString.Call(uintptr(s))
+	return cString(r)
+}
+
+func reasonText(r Reason) string {
+	if load() != nil {
+		return fmt.Sprintf("reason %d", r)
+	}
+	p, _, _ := procReasonString.Call(uintptr(r))
+	return cString(p)
+}

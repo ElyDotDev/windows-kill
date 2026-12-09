@@ -1,0 +1,326 @@
+// Package windowskill sends Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or
+// to a whole process tree, then waits for it to exit, and ends it if it hasn't.
+//
+//	// Ctrl+C; if it's still running 5 s later, end it.
+//	outcome, err := windowskill.Kill(ctx, pid, windowskill.SigInt, &windowskill.Options{ForceAfter: 5 * time.Second})
+//
+// The work is done by the windows-kill library, windows_kill.dll, which the package loads without cgo: from
+// next to the program if one is there, or else the copy built into the package, written to
+// %LOCALAPPDATA%\windows-kill on first use together with the helper programs it starts. Off Windows every
+// call returns an error.
+package windowskill
+
+import (
+	"fmt"
+	"time"
+)
+
+// Version is the library version this package loads: a windows_kill.dll of another version is refused.
+const Version = "4.0.0-beta.8"
+
+// Signal is what to send.
+type Signal int32
+
+const (
+	// SigBreak is Ctrl+Break (CTRL_BREAK_EVENT).
+	SigBreak Signal = 1
+	// SigInt is Ctrl+C (CTRL_C_EVENT).
+	SigInt Signal = 2
+	// SigClose is the console close event, as when the target's console window is closed; to the target only.
+	SigClose Signal = 3
+	// SigKill ends the process at once (TerminateProcess), with no cleanup. Its children keep running.
+	SigKill Signal = 9
+	// SigTerm asks the program to close: WM_CLOSE to its windows, or the close event for a console program
+	// without one. It may refuse: the outcome is then Requested.
+	SigTerm Signal = 15
+)
+
+// Method is a way of delivering a signal. The default list is right for nearly everyone.
+type Method uint32
+
+const (
+	// MethodHelper: a helper process attaches to the target's console and sends the event there.
+	MethodHelper Method = 0x01
+	// MethodKernel32: the target's own Ctrl handler routine, started in it as a thread.
+	MethodKernel32 Method = 0x02
+	// MethodWindow: WM_CLOSE to the target's windows (SigTerm).
+	MethodWindow Method = 0x10
+	// MethodTerminate: TerminateProcess (SigKill).
+	MethodTerminate Method = 0x20
+)
+
+// Options says how to send, and what to do after. A nil *Options sends with the default methods and
+// doesn't wait.
+type Options struct {
+	// Wait is how long to wait for the process to exit; Outcome.Exited tells whether it did. Waits are on a
+	// handle held from before the signal, so a process given the same PID meanwhile is never mistaken for it.
+	Wait time.Duration
+
+	// ForceAfter: if the process is still running this long after the signal, end it (TerminateProcess)
+	// through the handle held since before the signal, then wait at least 1 s more for it to exit. Only once
+	// the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when
+	// the last process was signaled; a skipped cmd.exe is never forced. Not with SigKill.
+	ForceAfter time.Duration
+
+	// AllowConsoleWide: when the target can only be reached through its console, signal every process on
+	// that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees.
+	AllowConsoleWide bool
+
+	// CloseEndsProcess (SigClose only): wait up to this long (at most an hour) for the close handler to
+	// return, then end the process if it's still running, as Windows does on a real console close. Not for
+	// trees.
+	CloseEndsProcess time.Duration
+
+	// Methods are the delivery methods to try, in the library's order; nil for the default.
+	Methods []Method
+
+	// Trace writes each delivery attempt to stderr.
+	Trace bool
+
+	// DescendantsOnly (trees only): signal the descendants, not the process itself.
+	DescendantsOnly bool
+}
+
+// Outcome is what happened to a process the signal reached.
+type Outcome struct {
+	PID uint32
+
+	// Method is how it was delivered; 0 for a skipped process of a tree.
+	Method Method
+
+	// Requested: the request was posted (SigTerm), but the program may still refuse it.
+	Requested bool
+
+	// Waited: there was a wait, and Exited tells whether the process exited within it.
+	Waited bool
+	Exited bool
+
+	// Forced: with ForceAfter, it was still running then, and was ended.
+	Forced bool
+
+	// OthersMayHaveReceived: another process joined the target's console during the send and may have
+	// received the signal too.
+	OthersMayHaveReceived bool
+
+	// ProcessNotEnded: SigClose with CloseEndsProcess, and it was still running after its handler and
+	// couldn't be ended.
+	ProcessNotEnded bool
+}
+
+// Status is why a signal wasn't sent.
+type Status int32
+
+const (
+	InvalidArgument   Status = 1 // a bad PID, signal or option: nothing was sent
+	NoSuchProcess     Status = 2
+	Permission        Status = 3
+	NotAttached       Status = 4 // the target has no console the console methods can reach
+	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
+	System            Status = 6 // an unexpected Windows error (Error.Win32Error)
+)
+
+// Reason is why no method could deliver the signal.
+type Reason int32
+
+const (
+	ReasonNone            Reason = 0
+	ReasonNotSupported    Reason = 1
+	ReasonFlagRequired    Reason = 2 // an opt-in is missing (Options.AllowConsoleWide)
+	ReasonHelperMissing   Reason = 3 // a helper program is missing or can't start
+	ReasonSharedConsole   Reason = 4
+	ReasonNoWindow        Reason = 5
+	ReasonHelperMismatch  Reason = 6
+	ReasonOthersOnConsole Reason = 7 // other processes share the target's console (see AllowConsoleWide)
+	ReasonRoutineMismatch Reason = 8
+)
+
+// Error is a signal that wasn't sent, or a tree that couldn't be listed.
+type Error struct {
+	Status Status
+	PID    uint32
+	Reason Reason
+
+	// Win32Error is the Windows error behind it, 0 if none.
+	Win32Error uint32
+}
+
+func (e *Error) Error() string {
+	s := "windows-kill: " + statusText(e.Status)
+	if e.PID != 0 {
+		s += fmt.Sprintf(" (pid %d)", e.PID)
+	}
+	if e.Reason != ReasonNone {
+		s += ": " + reasonText(e.Reason)
+	}
+	if e.Win32Error != 0 {
+		s += fmt.Sprintf(" (Windows error %d)", e.Win32Error)
+	}
+	return s
+}
+
+// TreeProcess is one process of a tree.
+type TreeProcess struct {
+	PID uint32
+
+	// Skipped: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at
+	// "Terminate batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced;
+	// only Outcome.Waited and Outcome.Exited are meaningful.
+	Skipped bool
+
+	Outcome Outcome
+
+	// Err is why the signal wasn't sent to it (then Outcome is zero).
+	Err error
+}
+
+// Tree is a tree's outcome, deepest process first, the process itself last.
+type Tree struct {
+	Processes []TreeProcess
+
+	// Unopened is how many descendants were found but not openable by this process (an elevated one, say):
+	// not signaled.
+	Unopened uint32
+}
+
+// OK tells whether every process got the signal (or was skipped), none was left unopened, and with a wait,
+// all exited.
+func (t *Tree) OK() bool {
+	if t.Unopened != 0 {
+		return false
+	}
+	for _, p := range t.Processes {
+		if e, ok := p.Err.(*Error); ok && e.Status == NoSuchProcess {
+			continue // exited before its turn
+		}
+		if p.Err != nil || (p.Outcome.Waited && !p.Outcome.Exited) {
+			return false
+		}
+	}
+	return true
+}
+
+// The C API's structs (include/windows_kill.h).
+
+type options struct {
+	structSize uint32
+	methods    uint32
+	flags      uint32
+	closeEndMs uint32
+}
+
+type waitOptions struct {
+	structSize   uint32
+	waitMs       uint32
+	forceAfterMs uint32
+	treeFlags    uint32
+}
+
+type processResult struct {
+	structSize uint32
+	pid        uint32
+	status     int32
+	methodUsed uint32
+	win32Error uint32
+	reason     int32
+	notes      uint32
+	exited     int32
+	forced     uint32
+	skipped    uint32
+}
+
+type treeResult struct {
+	structSize uint32
+	status     int32
+	win32Error uint32
+	count      uint32
+	unopened   uint32
+	entrySize  uint32
+}
+
+const (
+	statusOK        = 0
+	statusRequested = 7
+
+	methodDefault        = 0x80000000
+	flagDebugTrace       = 0x01
+	flagAllowTerminate   = 0x08
+	flagAllowConsoleWide = 0x10
+	noteOthersMayHave    = 0x01
+	noteProcessNotEnded  = 0x02
+	noWait               = 0xFFFFFFFF
+	maxWait              = 0xFFFFFFFE
+	treeDescendantsOnly  = 0x01
+	closeEndMsMax        = 3600000
+)
+
+func ms(d time.Duration, limit uint32) (uint32, bool) {
+	v := d.Milliseconds()
+	if d < 0 || v > int64(limit) {
+		return 0, false
+	}
+	return uint32(v), true
+}
+
+func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
+	if o == nil {
+		o = &Options{}
+	}
+	opts := &options{structSize: 16, methods: methodDefault}
+	if o.Methods != nil {
+		opts.methods = 0
+		for _, m := range o.Methods {
+			opts.methods |= uint32(m)
+		}
+	}
+	if o.Trace {
+		opts.flags |= flagDebugTrace
+	}
+	if o.AllowConsoleWide {
+		opts.flags |= flagAllowConsoleWide
+	}
+	if sig == SigKill {
+		opts.flags |= flagAllowTerminate // naming SigKill is the opt-in the flag stands for
+	}
+	wait := &waitOptions{structSize: 16, waitMs: noWait, forceAfterMs: noWait}
+	ok := true
+	if o.CloseEndsProcess != 0 {
+		opts.closeEndMs, ok = ms(o.CloseEndsProcess, closeEndMsMax)
+		opts.closeEndMs = max(opts.closeEndMs, 1)
+	}
+	if ok && o.Wait != 0 {
+		wait.waitMs, ok = ms(o.Wait, maxWait)
+	}
+	if ok && o.ForceAfter != 0 {
+		wait.forceAfterMs, ok = ms(o.ForceAfter, maxWait)
+	}
+	if o.DescendantsOnly {
+		wait.treeFlags = treeDescendantsOnly
+	}
+	return opts, wait, ok
+}
+
+func (r *processResult) result() (Outcome, error) {
+	if r.status != statusOK && r.status != statusRequested {
+		return Outcome{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
+	}
+	return Outcome{
+		PID:                   r.pid,
+		Method:                Method(r.methodUsed),
+		Requested:             r.status == statusRequested,
+		Waited:                r.exited >= 0,
+		Exited:                r.exited == 1,
+		Forced:                r.forced != 0,
+		OthersMayHaveReceived: r.notes&noteOthersMayHave != 0,
+		ProcessNotEnded:       r.notes&noteProcessNotEnded != 0,
+	}, nil
+}
+
+func (r *processResult) treeProcess() TreeProcess {
+	p := TreeProcess{PID: r.pid, Skipped: r.skipped != 0}
+	if p.Skipped {
+		p.Outcome = Outcome{PID: r.pid, Waited: r.exited >= 0, Exited: r.exited == 1}
+	} else {
+		p.Outcome, p.Err = r.result()
+	}
+	return p
+}

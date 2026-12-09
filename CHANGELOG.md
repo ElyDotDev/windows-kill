@@ -27,6 +27,10 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 
 - `windows-kill` for Rust: `kill`, `kill_handle` (a `Child`'s handle) and `kill_tree`, with `wait`, `force_after` and `Cancel`. The library is compiled into the crate, which carries the signed helper programs and writes them to `%LOCALAPPDATA%\windows-kill` on first use. See [bindings/rust](bindings/rust#readme). Not on crates.io yet.
 
+### Go module (new)
+
+- `github.com/ElyDotDev/windows-kill/bindings/go/v4`: `Kill`, `KillHandle` and `KillTree`, with `Wait`, `ForceAfter`, and a `context` that cancels the wait. It loads `windows_kill.dll` without cgo: from next to the program, or else the copy it carries, written to `%LOCALAPPDATA%\windows-kill` on first use with the helpers. See [bindings/go](bindings/go#readme).
+
 ### npm package
 
 - Fixed: aborting `cancelSignal` just as `forceAfter`'s time ran out could still end the process. Nothing is forced once cancelled now.

@@ -543,3 +543,52 @@ jobs:
           cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --target ${{ matrix.target }} -- --test-threads=1
+
+  # The Go module (bindings/go) off Windows: format, vet, and the tests that run everywhere. Go is on
+  # the runner images.
+  go:
+    name: Go module on Linux
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: go version
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - run: go vet ./...
+      - run: GOOS=windows go vet ./...
+      - run: go test ./...
+
+  # The Go module on Windows with the msvc job's library and helpers embedded, as a release carries
+  # them: real processes, waits, ForceAfter, a cancelled context, trees, and a send through the helper.
+  go-windows:
+    name: Go module on Windows (${{ matrix.goarch }})
+    needs: msvc
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goarch: amd64, platform: win_amd64 }
+          - { goarch: '386', platform: win32 }
+    defaults:
+      run:
+        working-directory: bindings/go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - name: Vet and test
+        shell: pwsh
+        env:
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go version
+          Copy-Item ../../python-bins/${{ matrix.platform }}/* bin/${{ matrix.goarch }}/
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -count=1 -v ./...
