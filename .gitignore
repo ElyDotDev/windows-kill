@@ -259,6 +259,7 @@ paket-files/
 *.sln.iml
 
 # build directories
+build/
 build-*/
 scripts/vm-hosts.txt
 
