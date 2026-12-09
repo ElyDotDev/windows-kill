@@ -131,7 +131,7 @@ void test_cancel() {
     end(child);
 }
 
-/* A tree: counted before anything is sent; then every node signaled and seen to exit. */
+/* A tree: every node signaled, deepest first, and seen to exit. */
 void test_tree() {
     const std::wstring names[3] = {L"swt", L"swtc", L"swtcc"};
     for (const std::wstring& name : names) {
@@ -151,21 +151,19 @@ void test_tree() {
     Sleep(500);
 
     const wk_wait_options w = waiting(10000);
-    wk_process_result entries[8] = {};
+    wk_process_result* entries = nullptr;
     wk_tree_result t{};
-    CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, entries, 1, &t) == WK_ERR_BUFFER_TOO_SMALL);
-    CHECK(t.count == 3);
-    CHECK(GetFileAttributesW((g_dir + L"\\swtcc.signals").c_str()) == INVALID_FILE_ATTRIBUTES); /* nothing sent */
-
-    t = wk_tree_result{};
-    CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, entries, 8, &t) == WK_OK);
-    CHECK(t.count == 3 && t.unopened == 0);
-    CHECK(entries[0].pid == pids[2] && entries[1].pid == pids[1] && entries[2].pid == pids[0]); /* deepest first */
-    for (uint32_t i = 0; i < t.count && i < 8; ++i) {
-        CHECK(entries[i].status == WK_OK && entries[i].exited == 1 && entries[i].forced == 0 &&
-              entries[i].skipped == 0);
-        std::printf("tree: pid=%u status=%d exited=%d\n", entries[i].pid, entries[i].status, entries[i].exited);
+    CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    CHECK(t.count == 3 && t.unopened == 0 && entries != nullptr);
+    if (entries != nullptr && t.count == 3) {
+        CHECK(entries[0].pid == pids[2] && entries[1].pid == pids[1] && entries[2].pid == pids[0]); /* deepest first */
+        for (uint32_t i = 0; i < t.count; ++i) {
+            CHECK(entries[i].status == WK_OK && entries[i].exited == 1 && entries[i].forced == 0 &&
+                  entries[i].skipped == 0);
+            std::printf("tree: pid=%u status=%d exited=%d\n", entries[i].pid, entries[i].status, entries[i].exited);
+        }
     }
+    wk_free_results(entries);
     CHECK(wait_for_exit(root, 5000) == 0);
     release(root);
 }

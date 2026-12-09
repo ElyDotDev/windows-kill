@@ -464,26 +464,30 @@ typedef struct wk_tree_result {
     uint32_t  struct_size;   /* sizeof(wk_tree_result), or 0; set to the bytes filled */
     wk_status status;        /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
     uint32_t  win32_error;
-    uint32_t  count;         /* entries filled; with WK_ERR_BUFFER_TOO_SMALL, how many are needed */
+    uint32_t  count;         /* entries in the array the call returns */
     uint32_t  unopened;      /* descendants found but not openable by this process: not signaled */
-    uint32_t  entry_size;    /* in: sizeof(wk_process_result), the stride of `entries` (0: this header's) */
+    uint32_t  entry_size;    /* in: sizeof(wk_process_result), the stride of the returned array (0: this header's) */
 } wk_tree_result;
 
 /*
  * A process tree, the way the CLI's --tree does it: the descendants deepest first, then the process
  * (unless WK_TREE_DESCENDANTS_ONLY), each sent the signal through a handle held from before any send. For
  * WK_SIGINT and WK_SIGBREAK, a cmd.exe with children is skipped. With a wait, first every process still
- * running at force_after_ms is ended (one deadline for all; skipped ones never), then all are waited for
- * by the one overall deadline, so one slow process can't hold up the others.
+ * running at force_after_ms is ended (one deadline for all, counted from the last send; skipped ones never),
+ * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
  *
- * Returns the listing's status (result->status). The processes are counted before anything is sent: if
- * there are more than `capacity`, it returns WK_ERR_BUFFER_TOO_SMALL with result->count set, and nothing
- * is sent; ask again with more room. opts' close_end_ms and WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees
- * (WK_ERR_INVALID_ARGUMENT). result is required. WK_ERR_SYSTEM off Windows.
+ * Returns the listing's status (result->status). *entries is set to an array of result->count results the
+ * library allocates, entry_size bytes apart (NULL when there are none); free it with wk_free_results. It is
+ * allocated before anything is sent: if that fails, WK_ERR_SYSTEM and nothing is sent. opts' close_end_ms and
+ * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required.
+ * WK_ERR_SYSTEM off Windows.
  */
 WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts,
-                                      const wk_wait_options* wait, wk_cancel* cancel, wk_process_result* entries,
-                                      uint32_t capacity, wk_tree_result* result);
+                                      const wk_wait_options* wait, wk_cancel* cancel, wk_process_result** entries,
+                                      wk_tree_result* result);
+
+/* Frees an array wk_send_tree returned. NULL is ignored. */
+WK_API void WK_CALL wk_free_results(wk_process_result* entries);
 
 #ifdef __cplusplus
 }

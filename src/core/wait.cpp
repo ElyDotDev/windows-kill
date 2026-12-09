@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -247,7 +249,7 @@ struct Held {
 };
 
 wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, std::uint32_t flags, const Wait& wait,
-                    wk_cancel* cancel, unsigned char* entries, std::uint32_t capacity, std::uint32_t stride,
+                    wk_cancel* cancel, unsigned char*& entries, std::uint32_t stride,
                     wk_tree_result& t) {
     DWORD error = 0;
     Held root;
@@ -283,8 +285,14 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     }
     const std::size_t n = held.handles.size();
     t.count = static_cast<uint32_t>(n);
-    if (n > capacity) {
-        return t.status = WK_ERR_BUFFER_TOO_SMALL; /* nothing sent: ask again with more room */
+    /* The caller's array, allocated before anything is sent; handed over only at the end. */
+    std::unique_ptr<unsigned char, decltype(&std::free)> array(nullptr, &std::free);
+    if (n != 0) {
+        array.reset(static_cast<unsigned char*>(std::calloc(n, stride)));
+        if (!array) {
+            t.win32_error = ERROR_NOT_ENOUGH_MEMORY;
+            return t.status = WK_ERR_SYSTEM; /* nothing sent */
+        }
     }
 
     /* Decided before anything is sent: once its children have exited, a cmd.exe has none left to tell by. */
@@ -347,8 +355,9 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     }
 
     for (std::size_t i = 0; i < n; ++i) {
-        copy_out(results[i], entries + i * stride, stride);
+        copy_out(results[i], array.get() + i * stride, stride);
     }
+    entries = array.release();
     return t.status = WK_OK;
 }
 
@@ -459,9 +468,11 @@ wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_opt
 }
 
 wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
-                               wk_cancel* cancel, wk_process_result* entries, uint32_t capacity,
-                               wk_tree_result* result) {
-    if (result == nullptr || !size_ok(result->struct_size, sizeof(*result))) {
+                               wk_cancel* cancel, wk_process_result** entries, wk_tree_result* result) {
+    if (entries != nullptr) {
+        *entries = nullptr;
+    }
+    if (entries == nullptr || result == nullptr || !size_ok(result->struct_size, sizeof(*result))) {
         return WK_ERR_INVALID_ARGUMENT;
     }
     const std::uint32_t asked = result->struct_size;
@@ -471,11 +482,13 @@ wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* op
         Wait w;
         std::uint32_t flags = 0;
         if (!resolve_wait(wait, sig, w) || !check_options(opts, true, flags) || pid == 0 ||
-            (pid & kPidIgnoredBits) != 0 || !wk::core::valid_signal(sig) || !size_ok(stride, sizeof(*entries)) || (capacity != 0 && entries == nullptr)) {
+            (pid & kPidIgnoredBits) != 0 || !wk::core::valid_signal(sig) || !size_ok(stride, sizeof(wk_process_result)) || stride > 4096) {
             t.status = WK_ERR_INVALID_ARGUMENT;
         } else {
 #if defined(_WIN32)
-            send_tree(pid, sig, opts, flags, w, cancel, reinterpret_cast<unsigned char*>(entries), capacity, stride, t);
+            unsigned char* array = nullptr;
+            send_tree(pid, sig, opts, flags, w, cancel, array, stride, t);
+            *entries = reinterpret_cast<wk_process_result*>(array);
 #else
             (void)cancel;
             t.status = WK_ERR_SYSTEM;
@@ -490,6 +503,10 @@ wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* op
     t.entry_size = stride;
     std::memcpy(result, &t, t.struct_size);
     return t.status;
+}
+
+void WK_CALL wk_free_results(wk_process_result* entries) {
+    std::free(entries);
 }
 
 } // extern "C"

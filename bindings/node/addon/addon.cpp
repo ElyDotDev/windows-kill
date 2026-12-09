@@ -126,27 +126,23 @@ SendOutcome run_send(const SendRequest& request) {
     return from_library(r, request.cancel);
 }
 
-/* wk_send_tree, with room for most trees at once; asked again (nothing was sent) if the tree is larger. */
+/* wk_send_tree, which returns an array it allocated (allocated before anything is sent). */
 TreeOutcome run_tree(const TreeRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms,
                                               request.include_root ? 0u : WK_TREE_DESCENDANTS_ONLY);
-    std::vector<wk_process_result> entries(64);
     TreeOutcome out;
+    out.entries.reserve(64); /* most trees; a larger one may still lose its results to a failed allocation */
+    wk_process_result* entries = nullptr;
     wk_tree_result tree{};
-    for (int attempt = 0; attempt < 5; ++attempt) {
-        out.entries.reserve(entries.size()); /* before anything is sent: the results can't be lost to an allocation */
-        tree = wk_tree_result{};
-        wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
-                     entries.data(), static_cast<uint32_t>(entries.size()), &tree);
-        if (tree.status != WK_ERR_BUFFER_TOO_SMALL) {
-            break;
-        }
-        entries.resize(static_cast<std::size_t>(tree.count) + 16);
-    }
+    wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
+                 &entries, &tree);
+    const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(entries, [](wk_process_result* p) {
+        wk_free_results(p);
+    });
     out.status = tree.status;
     out.win32_error = tree.win32_error;
     out.unopened = tree.unopened;
-    if (tree.status == WK_OK) {
+    if (tree.status == WK_OK && entries != nullptr) {
         for (uint32_t i = 0; i < tree.count; ++i) {
             out.entries.push_back(from_library(entries[i], request.cancel));
             out.cancelled = out.cancelled || out.entries.back().cancelled;
