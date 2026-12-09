@@ -1,0 +1,23 @@
+[package]
+name = "windows-kill"
+version = "4.0.0-beta.8"
+edition = "2021"
+rust-version = "1.74"
+description = "Send Ctrl+C, Ctrl+Break, close and other signals to Windows processes, one process or a whole tree, then wait for them to exit or end them."
+license = "MIT"
+repository = "https://github.com/ElyDotDev/windows-kill"
+homepage = "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/rust#readme"
+readme = "README.md"
+keywords = ["windows", "signal", "ctrl-c", "kill", "process"]
+categories = ["os::windows-apis", "api-bindings"]
+links = "windows_kill"
+# native/ (the library's C++ sources) and helpers/ (the signed helper programs) are copied in by the
+# release workflow before publishing; in the repository, build.rs finds the sources two folders up.
+include = ["src/**", "build.rs", "native/**", "helpers/**", "README.md", "LICENSE"]
+
+[build-dependencies]
+cc = "1.2"
+
+[package.metadata.docs.rs]
+default-target = "x86_64-pc-windows-msvc"
+targets = ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc", "aarch64-pc-windows-msvc"]

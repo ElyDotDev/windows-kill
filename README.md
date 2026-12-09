@@ -28,6 +28,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **Command line:** download the zip for your machine from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). `windows-kill.exe` runs on its own, so you can copy just that file wherever you like. (On x64, keep `wk-helper-x86.exe` next to it if you want to signal 32-bit programs.)
 - **Node.js and Electron:** `npm install windows-kill@next`. See [bindings/node](bindings/node#readme).
 - **Python:** `pip install --pre windows-kill`. This also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
+- **Rust:** the `windows-kill` crate, not on crates.io yet. See [bindings/rust](bindings/rust#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
 4.0.0 is in beta (4.0.0-beta.8), so details may still change before the final release.

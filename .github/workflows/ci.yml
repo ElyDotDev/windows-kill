@@ -497,3 +497,49 @@ jobs:
           python -m pip install (Get-Item dist/*.whl).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
+
+  # The Rust crate (bindings/rust) off Windows: format, lint, and the tests that run everywhere (the
+  # library compiles, and refuses bad options before anything is sent).
+  rust:
+    name: Rust crate on Linux
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  # The Rust crate on Windows, built with the msvc job's helpers embedded, as a published crate carries
+  # them: real processes, waits, force_after, cancel, trees, and a send through the helper.
+  rust-windows:
+    name: Rust crate on Windows (${{ matrix.target }})
+    needs: msvc
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, platform: win_amd64 }
+          - { target: i686-pc-windows-msvc, platform: win32 }
+    defaults:
+      run:
+        working-directory: bindings/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - run: rustup toolchain install stable --profile minimal --component clippy --target ${{ matrix.target }} && rustup default stable
+      - name: Lint and test
+        shell: pwsh
+        env:
+          WINDOWS_KILL_HELPERS: ${{ github.workspace }}/python-bins/${{ matrix.platform }}
+        run: |
+          cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --target ${{ matrix.target }} -- --test-threads=1

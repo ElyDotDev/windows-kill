@@ -1,0 +1,82 @@
+# windows-kill for Rust
+
+Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
+
+Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console, and the [windows-kill C library](https://github.com/ElyDotDev/windows-kill) does the work, compiled into this crate.
+
+```toml
+[dependencies]
+windows-kill = "4.0.0-beta.8"
+```
+
+Building needs a C++20 compiler: Visual Studio 2022 or later (the one Rust already needs on Windows), or MinGW-w64 for the GNU targets.
+
+## Use
+
+```rust
+use std::time::Duration;
+use windows_kill::{kill, kill_tree, Options, Signal};
+
+// Ctrl+C, and wait up to 10 s for it to exit.
+let outcome = kill(1234, Signal::Int, &Options::new().wait(Duration::from_secs(10)))?;
+if outcome.exited == Some(false) {
+    println!("still running");
+}
+
+// Ctrl+C; if it's still running 5 s later, end it.
+let outcome = kill(1234, Signal::Int, &Options::new().force_after(Duration::from_secs(5)))?;
+println!("forced: {}", outcome.forced);
+
+// The process and everything under it, deepest first.
+let tree = kill_tree(1234, Signal::Int, &Options::new().wait(Duration::from_secs(10)))?;
+for p in &tree.processes {
+    println!("{}: {:?}", p.pid, p.result);
+}
+# Ok::<(), windows_kill::Error>(())
+```
+
+A process you started: pass its handle, so its PID can never belong to another process by the time the signal goes out.
+
+```rust,no_run
+use std::os::windows::io::AsHandle;
+let child = std::process::Command::new("my-server").spawn()?;
+windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows_kill::Options::new())?;
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+| Signal | On Windows |
+| --- | --- |
+| `Signal::Int` | Ctrl+C. |
+| `Signal::Break` | Ctrl+Break. |
+| `Signal::Term` | Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program without one. It may refuse: `outcome.requested` is true, and a wait tells you whether it exited. |
+| `Signal::Close` | The console close event, as when its console window is closed. |
+| `Signal::Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
+
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) ignores Ctrl+C unless it turns it back on, and the send still succeeds. Send `Signal::Break` to those, or add `force_after`.
+
+### Options
+
+| Option | |
+| --- | --- |
+| `wait(d)` | Wait for the process to exit; `outcome.exited` tells whether it did. A process still running is `Ok` with `exited: Some(false)`. |
+| `force_after(d)` | If it is still running this long after the signal, end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when the last process was signaled; a skipped `cmd.exe` is never forced. Not with `Signal::Kill`. |
+| `cancel(&c)` | `c.cancel()` from another thread ends the wait at once, and nothing is forced after it. |
+| `allow_console_wide(true)` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
+| `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. Not for trees. |
+| `methods(&[...])` | Delivery methods to allow: `Method::Kernel32`, `Helper`, `Window`, `Terminate`. The default is right for nearly everyone. |
+| `trace(true)` | Write each delivery attempt to stderr. |
+| `descendants_only(true)` | Trees: signal only what's under the process. |
+
+### Trees
+
+`kill_tree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. `Err` means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.processes`, and `tree.ok()` tells whether all of them got it (and, with a wait, exited).
+
+## The helper programs
+
+Some delivery methods run a small helper program (`wk-helper-x64.exe`, and `wk-helper-x86.exe` for 32-bit targets). The published crate carries them, signed. On first use it writes them to `%LOCALAPPDATA%\windows-kill\<version>-<arch>\` (each checked byte for byte, and replaced if it differs) and points the library there. To keep them somewhere else, call `windows_kill::set_helper_dir(path)` before the first signal; the crate then writes nothing.
+
+Building from the repository, set `WINDOWS_KILL_HELPERS` to a folder holding the helpers (from a release zip, or your own build). Without them the crate still builds, with a warning: the helper method then reports `Reason::HelperMissing`, and the other methods work.
+
+## License
+
+MIT
