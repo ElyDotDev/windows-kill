@@ -104,11 +104,11 @@ constexpr bool whole_fields(std::uint32_t struct_size) {
     return struct_size % 4 == 0;
 }
 
-bool valid_signal(wk_signal sig) {
+} // namespace
+
+bool wk::core::valid_signal(wk_signal sig) {
     return sig == WK_SIGBREAK || sig == WK_SIGINT || sig == WK_SIGCLOSE || sig == WK_SIGTERM || sig == WK_SIGKILL;
 }
-
-} // namespace
 
 /* Returns false if the options struct is malformed; the outputs are filled otherwise. */
 bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags,
@@ -145,6 +145,7 @@ bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, s
 
 namespace {
 using wk::core::resolve_options;
+using wk::core::valid_signal;
 
 static_assert(sizeof(wk_result) == WK_RESULT_SIZE_4_0, "wk_result grew: add a WK_RESULT_SIZE_ for the new layout");
 
