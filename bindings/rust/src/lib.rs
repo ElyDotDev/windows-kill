@@ -192,8 +192,14 @@ impl Options {
         let wait = sys::wk_wait_options {
             struct_size: std::mem::size_of::<sys::wk_wait_options>() as u32,
             wait_ms: self.wait.map_or(Ok(sys::WK_NO_WAIT), |d| ms(d, sys::WK_MAX_WAIT))?,
-            force_after_ms: self.force_after.map_or(Ok(sys::WK_NO_FORCE), |d| ms(d, sys::WK_MAX_WAIT))?,
-            tree_flags: if self.descendants_only { sys::WK_TREE_DESCENDANTS_ONLY } else { 0 },
+            force_after_ms: self
+                .force_after
+                .map_or(Ok(sys::WK_NO_FORCE), |d| ms(d, sys::WK_MAX_WAIT))?,
+            tree_flags: if self.descendants_only {
+                sys::WK_TREE_DESCENDANTS_ONLY
+            } else {
+                0
+            },
         };
         Ok((opts, wait))
     }
@@ -337,7 +343,13 @@ impl Error {
             8 => Some(Reason::RoutineMismatch),
             other => Some(Reason::Other(other)),
         };
-        Error { kind, pid, reason, win32_error, status }
+        Error {
+            kind,
+            pid,
+            reason,
+            win32_error,
+            status,
+        }
     }
 }
 
@@ -350,7 +362,11 @@ fn text(s: *const std::os::raw::c_char) -> String {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "windows-kill: {}", text(unsafe { sys::wk_status_string(self.status) }))?;
+        write!(
+            f,
+            "windows-kill: {}",
+            text(unsafe { sys::wk_status_string(self.status) })
+        )?;
         if self.pid != 0 {
             write!(f, " (pid {})", self.pid)?;
         }
@@ -430,7 +446,14 @@ pub fn kill_handle(
         ..Default::default()
     };
     unsafe {
-        sys::wk_send_wait_handle(process.as_raw_handle().cast(), signal.raw(), &opts, &wait, options.raw_cancel(), &mut r)
+        sys::wk_send_wait_handle(
+            process.as_raw_handle().cast(),
+            signal.raw(),
+            &opts,
+            &wait,
+            options.raw_cancel(),
+            &mut r,
+        )
     };
     outcome(&r)
 }
@@ -480,7 +503,17 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
         entry_size: std::mem::size_of::<sys::wk_process_result>() as u32,
         ..Default::default()
     };
-    unsafe { sys::wk_send_tree(pid, signal.raw(), &opts, &wait, options.raw_cancel(), &mut entries, &mut t) };
+    unsafe {
+        sys::wk_send_tree(
+            pid,
+            signal.raw(),
+            &opts,
+            &wait,
+            options.raw_cancel(),
+            &mut entries,
+            &mut t,
+        )
+    };
     let list: Vec<sys::wk_process_result> = if entries.is_null() {
         Vec::new()
     } else {
@@ -508,10 +541,17 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
             } else {
                 outcome(r)
             };
-            TreeProcess { pid: r.pid, skipped, result }
+            TreeProcess {
+                pid: r.pid,
+                skipped,
+                result,
+            }
         })
         .collect();
-    Ok(Tree { processes, unopened: t.unopened })
+    Ok(Tree {
+        processes,
+        unopened: t.unopened,
+    })
 }
 
 /// The library's version, as written in its header: "4.0.0-beta.8".
@@ -558,8 +598,12 @@ fn ensure_helpers() {
 }
 
 fn write_helpers() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let dir = base.join("windows-kill").join(format!("{}-{}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH));
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base
+        .join("windows-kill")
+        .join(format!("{}-{}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH));
     std::fs::create_dir_all(&dir).ok()?;
     for (name, bytes) in HELPERS {
         let path = dir.join(name);
@@ -590,17 +634,34 @@ mod tests {
     fn bad_options_send_nothing() {
         let pid = 0x7FFF_FFF0; // no such process, and a valid PID
         let forced_kill = Options::new().force_after(Duration::from_millis(100));
-        assert_eq!(kill(pid, Signal::Kill, &forced_kill).unwrap_err().kind, ErrorKind::InvalidArgument);
-        let short = Options::new().wait(Duration::from_millis(100)).force_after(Duration::from_millis(200));
-        assert_eq!(kill(pid, Signal::Int, &short).unwrap_err().kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            kill(pid, Signal::Kill, &forced_kill).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+        let short = Options::new()
+            .wait(Duration::from_millis(100))
+            .force_after(Duration::from_millis(200));
+        assert_eq!(
+            kill(pid, Signal::Int, &short).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
         let close = Options::new().close_ends_process(Duration::from_secs(1));
-        assert_eq!(kill_tree(pid, Signal::Close, &close).unwrap_err().kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            kill_tree(pid, Signal::Close, &close).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
         let too_long = Options::new().close_ends_process(Duration::from_secs(3601));
         let err = kill(pid, Signal::Close, &too_long).unwrap_err();
         assert_eq!((err.kind, err.pid), (ErrorKind::InvalidArgument, pid));
-        assert_eq!(kill(0, Signal::Int, &Options::new()).unwrap_err().kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            kill(0, Signal::Int, &Options::new()).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
         let descendants = Options::new().descendants_only(true);
-        assert_eq!(kill(pid, Signal::Int, &descendants).unwrap_err().kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            kill(pid, Signal::Int, &descendants).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
     }
 
     #[test]
@@ -614,7 +675,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_missing_process_is_reported() {
-        let err = kill(0x7FFF_FFF0, Signal::Int, &Options::new().wait(Duration::from_millis(100))).unwrap_err();
+        let err = kill(
+            0x7FFF_FFF0,
+            Signal::Int,
+            &Options::new().wait(Duration::from_millis(100)),
+        )
+        .unwrap_err();
         assert_eq!(err.kind, ErrorKind::NoSuchProcess);
         assert!(err.to_string().contains("pid 2147483632"), "{err}");
     }
