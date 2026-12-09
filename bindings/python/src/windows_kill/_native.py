@@ -24,7 +24,6 @@ WK_ERR_NO_SUCH_PROCESS = 2
 WK_ERR_PERMISSION = 3
 WK_ERR_SYSTEM = 6
 WK_REQUESTED = 7
-WK_ERR_BUFFER_TOO_SMALL = 8
 
 WK_SIGINT = 2
 WK_SIGBREAK = 1
@@ -137,11 +136,13 @@ class _Library:
             ctypes.POINTER(_Options),
             ctypes.POINTER(_WaitOptions),
             handle,
-            ctypes.POINTER(_ProcessResult),
-            u32,
+            ctypes.POINTER(ctypes.POINTER(_ProcessResult)),
             ctypes.POINTER(_TreeResult),
         ]
         self.send_tree.restype = i32
+        self.free_results = dll.wk_free_results
+        self.free_results.argtypes = [ctypes.POINTER(_ProcessResult)]
+        self.free_results.restype = None
         self.cancel_create = dll.wk_cancel_create
         self.cancel_create.argtypes = []
         self.cancel_create.restype = handle
@@ -331,19 +332,15 @@ def tree(
     opts = _options(methods, flags, 0)
     wait = _wait_options(wait_ms, force_after_ms, 0 if include_root else _TREE_DESCENDANTS_ONLY)
     native = cancel.native if cancel is not None else None
-    capacity = 64
-    entries = (_ProcessResult * capacity)()
-    result = _TreeResult()
-    for _ in range(5):  # counted before anything is sent: too small, nothing sent, so ask again
-        entries = (_ProcessResult * capacity)()
-        result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
-        lib.send_tree(pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, entries, capacity, ctypes.byref(result))
-        if result.status != WK_ERR_BUFFER_TOO_SMALL:
-            break
-        capacity = result.count + 16
-    out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
-    if result.status == WK_OK:
-        out.entries = [_outcome(entries[i]) for i in range(result.count)]
+    entries = ctypes.POINTER(_ProcessResult)()
+    result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
+    lib.send_tree(pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result))
+    try:
+        out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
+        if result.status == WK_OK and entries:
+            out.entries = [_outcome(entries[i]) for i in range(result.count)]
+    finally:
+        lib.free_results(entries)
     return out
 
 

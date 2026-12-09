@@ -835,14 +835,17 @@ void test_wait_arguments() {
     CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &odd_size, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
     const wk_wait_options unknown_flag{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, 2};
     wk_tree_result t{};
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &unknown_flag, nullptr, nullptr, 0, &t) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, 0, nullptr) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, 1, &t) == WK_ERR_INVALID_ARGUMENT);
+    wk_process_result* entries = nullptr;
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &unknown_flag, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT); /* entries required */
     const wk_options close_end{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 1000};
-    CHECK(wk_send_tree(pid, WK_SIGCLOSE, &close_end, nullptr, nullptr, nullptr, 0, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_tree(pid, WK_SIGCLOSE, &close_end, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     const wk_options console_wide{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_CONSOLE_WIDE, 0};
-    CHECK(wk_send_tree(pid, WK_SIGINT, &console_wide, nullptr, nullptr, nullptr, 0, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_tree(pid, WK_SIGINT, &console_wide, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(t.struct_size == sizeof(wk_tree_result) && t.entry_size == sizeof(wk_process_result));
+    CHECK(entries == nullptr);
+    wk_free_results(nullptr);
 
     /* Without a wait, the send is wk_send's. */
     wk_result plain{};
@@ -851,9 +854,9 @@ void test_wait_arguments() {
 #if defined(_WIN32)
     const wk_wait_options waiting{sizeof(wk_wait_options), 100, WK_NO_FORCE, 0};
     CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &waiting, nullptr, &r) == WK_ERR_NO_SUCH_PROCESS);
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, 0, &t) == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_NO_SUCH_PROCESS);
 #else
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, 0, &t) == WK_ERR_SYSTEM);
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_SYSTEM);
 #endif
 
     wk_cancel* cancel = wk_cancel_create();

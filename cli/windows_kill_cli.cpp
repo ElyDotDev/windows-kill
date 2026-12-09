@@ -402,17 +402,11 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
                                force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE,
                                include_target ? 0u : WK_TREE_DESCENDANTS_ONLY};
-    /* Room for most trees at once; if the tree is larger (or grows), ask again with the count needed. */
-    std::vector<wk_process_result> entries(64);
+    wk_process_result* array = nullptr;
     wk_tree_result tree{};
-    for (int attempt = 0; attempt < 5; ++attempt) {
-        tree = wk_tree_result{};
-        wk_send_tree(pid, sig, &opts, &wait, nullptr, entries.data(), static_cast<uint32_t>(entries.size()), &tree);
-        if (tree.status != WK_ERR_BUFFER_TOO_SMALL) {
-            break;
-        }
-        entries.resize(static_cast<std::size_t>(tree.count) + 16);
-    }
+    wk_send_tree(pid, sig, &opts, &wait, nullptr, &array, &tree);
+    std::vector<wk_process_result> entries(array, array + (array != nullptr ? tree.count : 0));
+    wk_free_results(array);
     if (tree.status != WK_OK) {
         if (!g_json) {
             std::fprintf(stderr, "Error: can't signal the tree of %lu: %s (win32 error %lu); nothing sent.\n",
@@ -421,7 +415,6 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         }
         return finish_tree(exit_for(tree.status), tree.status, pid, sig, tree.unopened, {});
     }
-    entries.resize(tree.count);
 
     int code = kOk;
     if (tree.unopened != 0) {
