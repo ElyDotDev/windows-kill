@@ -29,7 +29,7 @@ for _, p := range tree.Processes {
 }
 ```
 
-Cancelling `ctx` ends the wait at once, and nothing is forced after it. A `ctx` that is already done sends nothing and returns its error. `err` is an `*windowskill.Error` (with `Status`, `Reason` and `Win32Error`) when the signal wasn't sent. A process still running after the wait is no error: `out.Exited` is false.
+Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go hands the cancel over from another goroutine, so a cancel at the very moment `ForceAfter` runs out may come too late to stop the force. A `ctx` that is already done sends nothing and returns its error. `err` is an `*windowskill.Error` (with `Status`, `Reason` and `Win32Error`) when the signal wasn't sent. A process still running after the wait is no error: `out.Exited` is false.
 
 For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while the handle is open, its PID can't go to another process.
 
@@ -61,7 +61,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 
 ## Where the DLL comes from
 
-The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), signed, for amd64, 386 and arm64. On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them.
+The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), signed, for amd64, 386 and arm64. On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them. Without `LOCALAPPDATA` (a service with a stripped environment, say) it writes nothing and returns an error: it never uses the temp folder, where other users may be able to swap the files.
 
 A `windows_kill.dll` next to your program is used instead, with its helpers beside it, as a release zip lays them out: for programs that ship their own files and write nothing at run time. It must be the version this package is for, `windowskill.Version`; another is refused.
 

@@ -19,8 +19,9 @@ import (
 
 // Kill sends sig to process pid, then (with Options.Wait or Options.ForceAfter) waits for it. The error is
 // an *Error when the signal wasn't sent; a process still running after the wait is Exited false, with no
-// error. Cancelling ctx ends the wait at once, and nothing is forced after it; a ctx already done sends
-// nothing and returns its error.
+// error. Cancelling ctx ends the wait at once, and nothing is forced after that; a ctx already done sends
+// nothing and returns its error. The cancel reaches the library from another goroutine (context.AfterFunc),
+// so one made at the very moment ForceAfter runs out may come too late to stop the force.
 func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
@@ -225,9 +226,11 @@ func unpack() (string, error) {
 		return "", errors.New("windows-kill: this build carries no windows_kill.dll, and none is next to the program " +
 			"(see the package's README)")
 	}
+	// Never the temp folder: other users may write there, and swap the DLL before it is loaded.
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
-		base = os.TempDir()
+		return "", errors.New("windows-kill: LOCALAPPDATA is not set, so there is no private folder to write " +
+			"windows_kill.dll to; put it next to the program instead")
 	}
 	name := fmt.Sprintf("go-%s-%s-%s", Version, runtime.GOARCH, hex.EncodeToString(sum.Sum(nil))[:12])
 	dir := filepath.Join(base, "windows-kill", name)

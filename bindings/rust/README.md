@@ -73,7 +73,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 
 ## The helper programs
 
-Some delivery methods run a small helper program (`wk-helper-x64.exe`, and `wk-helper-x86.exe` for 32-bit targets). The published crate carries them, signed. On first use it writes them to `%LOCALAPPDATA%\windows-kill\<version>-<arch>\` (each checked byte for byte, and replaced if it differs) and points the library there. To keep them somewhere else, call `windows_kill::set_helper_dir(path)` before the first signal; the crate then writes nothing.
+Some delivery methods run a small helper program (`wk-helper-x64.exe`, and `wk-helper-x86.exe` for 32-bit targets). The published crate carries them, signed. On first use it writes them to `%LOCALAPPDATA%\windows-kill\<version>-<arch>\` (each checked byte for byte, and replaced if it differs) and points the library there. Without `LOCALAPPDATA` it writes nothing (never to the temp folder, where other users may be able to swap the files), and the helper method reports them missing. To keep them somewhere else, call `windows_kill::set_helper_dir(path)` before the first signal; the crate then writes nothing.
 
 Building from the repository, set `WINDOWS_KILL_HELPERS` to a folder holding the helpers (from a release zip, or your own build). Without them the crate still builds, with a warning: the helper method then reports `Reason::HelperMissing`, and the other methods work.
 

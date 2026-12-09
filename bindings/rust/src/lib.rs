@@ -598,9 +598,8 @@ fn ensure_helpers() {
 }
 
 fn write_helpers() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    // Never the temp folder: other users may write there, and swap a helper before it runs.
+    let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     let dir = base
         .join("windows-kill")
         .join(format!("{}-{}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH));
