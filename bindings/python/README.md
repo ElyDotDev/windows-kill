@@ -87,7 +87,7 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | Option | Type | |
 | --- | --- | --- |
 | `wait` | `float` (seconds) | Wait for the process to exit. `kill` raises `ETIMEDOUT` (a `TimeoutError`) if it is still running; with `reject=False`, check `result.exited`. `math.inf` waits without limit. |
-| `force_after` | `float` (seconds) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more, past `wait` if need be); `result.forced` tells. Only once the signal was delivered: if it wasn't, the call fails as without `force_after`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. Implies `wait`, which then defaults to `force_after` + 5 and can't be less than it. Trees: each process still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
+| `force_after` | `float` (seconds) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more, past `wait` if need be); `result.forced` tells. Only once the signal was delivered: if it wasn't, the call fails as without `force_after`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. Implies `wait`, which then defaults to `force_after` + 5 and can't be less than it. Trees: each process the signal reached that is still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
 | `reject` | `bool` | `False`: return the result even when the signal wasn't sent, instead of raising; check `result.ok`. Invalid arguments still raise. Default `True`. |
 | `allow_console_wide` | `bool` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
@@ -95,7 +95,7 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `trace` | `bool` | Write each delivery attempt to stderr. |
 | `include_root` | `bool` | Trees only: `False` signals the descendants alone. Default `True`. |
 
-Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited for with its own `wait()`, and forced with its own `send_signal()`. On Linux, any other process is signaled, waited for and forced through a pidfd opened before the signal, so a PID reused meanwhile is never hit; on macOS, by polling and `os.kill`.
+Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited for with its own `wait()`, and forced with its own `send_signal()`. On Linux, any other process is signaled, waited for and forced through a pidfd opened before the signal, so a PID reused meanwhile is never hit. Where no pidfd can be opened (a kernel before 5.3, or a sandbox that blocks it), and on macOS, it goes by PID: polling and `os.kill`.
 
 ### Results
 
@@ -172,7 +172,7 @@ The package installs a `windows-kill` command (also `python -m windows_kill`) th
 
 ```sh
 windows-kill -SIGINT 1234
-windows-kill -SIGINT --tree --wait=5000 1234
+windows-kill -SIGINT --tree --wait=5000 1234   # Windows only
 windows-kill -SIGINT --force-after=5000 1234   # end it if it's still running 5 s later
 windows-kill -SIGINT --json 1234    # the result as JSON, for scripts
 ```

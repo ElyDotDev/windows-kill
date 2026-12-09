@@ -43,8 +43,8 @@ The windows-kill npm package's `kill(pid, 'SIGINT')` sends the real Ctrl+C, and 
 
 `tree-kill` is popular for ending a process with its children. On Windows it runs `taskkill /PID <pid> /T /F`, so whatever signal you pass, the whole tree is killed outright.
 
-windows-kill's `killTree` / `kill_tree` / `--tree` sends the signal you choose to each process, deepest first, so every one gets its chance to clean up. Add `forceAfter` (or `--force-after`) to end any that are still running a few seconds later.
+windows-kill's `killTree` / `kill_tree` / `--tree` sends the signal you choose to each process, deepest first, so every one gets its chance to clean up. Add `forceAfter` (or `--force-after`) to end any the signal reached that are still running a few seconds later. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped, since it can go on to run the rest of its batch file once its children exit; it's never forced.
 
 ## PID reuse
 
-Windows hands out PIDs again soon after a process exits. A tool that looks up a PID, waits, and then kills by PID can end an unrelated program that happened to get the same number. windows-kill opens each process before signaling it and keeps that handle for the wait and any forced end, so it only ever touches the process you meant.
+Windows hands out PIDs again soon after a process exits. A tool that looks up a PID, waits, and then kills by PID can end an unrelated program that happened to get the same number. windows-kill opens each process before signaling it and keeps that handle for the wait and any forced end, so from that moment on it only ever touches that process. The PID you pass has to be current when you call: a PID reused before windows-kill opens it reaches the new process (passing a process handle, where the API takes one, avoids even that).

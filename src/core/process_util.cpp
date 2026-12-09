@@ -142,7 +142,12 @@ std::wstring g_helper_directory;
 /* The folder the helpers are in: wk_set_helper_dir's, or the module's. */
 std::uint32_t helper_directory(std::wstring& out) {
     AcquireSRWLockShared(&g_helper_directory_lock);
-    out = g_helper_directory;
+    try {
+        out = g_helper_directory;
+    } catch (...) { /* std::bad_alloc: release the lock, or a later wk_set_helper_dir waits forever */
+        ReleaseSRWLockShared(&g_helper_directory_lock);
+        throw;
+    }
     ReleaseSRWLockShared(&g_helper_directory_lock);
     return out.empty() ? module_directory(out) : 0;
 }
