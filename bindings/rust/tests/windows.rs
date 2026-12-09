@@ -133,9 +133,10 @@ fn an_unknown_tree_is_an_error() {
 
 #[test]
 fn the_carried_helper_runs() {
-    if option_env!("WINDOWS_KILL_CARRIES_HELPERS").is_none() {
+    let Some(helpers) = option_env!("WINDOWS_KILL_CARRIES_HELPERS") else {
         return; // built without helpers: nothing to check
-    }
+    };
+    windows_kill::set_helper_dir(std::path::Path::new(helpers)).unwrap();
     let child = ping();
     let options = Options::new()
         .methods(&[windows_kill::Method::Helper])

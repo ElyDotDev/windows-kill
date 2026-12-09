@@ -164,11 +164,32 @@ func loadLibrary() error {
 			return open(next)
 		}
 	}
+	// The cache is in the user's own profile, where their unelevated programs could swap the DLL for one that
+	// would then run elevated.
+	if elevated() {
+		return errors.New("windows-kill: this process runs elevated, so it won't load windows_kill.dll from the " +
+			"user's cache folder; put the DLL and its helpers next to the program")
+	}
 	dir, err := unpack()
 	if err != nil {
 		return err
 	}
 	return open(filepath.Join(dir, "windows_kill.dll"))
+}
+
+// elevated tells whether this process runs elevated (or that can't be told: then as if it did, the safe side).
+func elevated() bool {
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return true
+	}
+	defer token.Close()
+	var elevation, size uint32
+	const tokenElevation = 20
+	if err := syscall.GetTokenInformation(token, tokenElevation, (*byte)(unsafe.Pointer(&elevation)), 4, &size); err != nil {
+		return true
+	}
+	return elevation != 0
 }
 
 func open(path string) error {

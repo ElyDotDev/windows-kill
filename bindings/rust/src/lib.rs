@@ -585,16 +585,49 @@ fn set_library_helper_dir(_dir: &Path) -> Result<(), Error> {
 
 /// Once per process: the carried helpers, written to a cache folder (each checked byte for byte, and
 /// replaced if it differs), and the library pointed there. If that fails, the methods that need a helper
-/// report it missing; the others still work.
+/// report it missing; the others still work. Not in an elevated process: the cache is in the user's own
+/// profile, where their unelevated programs could swap a helper for one that would then run elevated.
 fn ensure_helpers() {
     HELPERS_READY.get_or_init(|| {
-        if HELPERS.is_empty() {
+        if HELPERS.is_empty() || elevated() {
             return;
         }
         if let Some(dir) = write_helpers() {
             let _ = set_library_helper_dir(&dir);
         }
     });
+}
+
+/// Whether this process runs elevated (or that can't be told: then as if it did, the safe side).
+#[cfg(windows)]
+fn elevated() -> bool {
+    use std::os::raw::c_void;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
+    }
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ELEVATION: u32 = 20;
+    let mut token = ptr::null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return true;
+    }
+    let mut elevation = 0u32;
+    let mut size = 0u32;
+    let info = (&mut elevation as *mut u32).cast();
+    let ok = unsafe { GetTokenInformation(token, TOKEN_ELEVATION, info, 4, &mut size) };
+    unsafe { CloseHandle(token) };
+    ok == 0 || elevation != 0
+}
+
+#[cfg(not(windows))]
+fn elevated() -> bool {
+    false
 }
 
 fn write_helpers() -> Option<std::path::PathBuf> {
@@ -672,6 +705,20 @@ mod tests {
         let other = cancel.clone();
         std::thread::spawn(move || other.cancel()).join().unwrap();
         cancel.cancel();
+    }
+
+    /// The cache itself, elevated or not (an elevated process doesn't use it).
+    #[cfg(windows)]
+    #[test]
+    fn the_helpers_are_written_to_the_cache() {
+        if HELPERS.is_empty() {
+            return;
+        }
+        let dir = write_helpers().expect("written");
+        for (name, bytes) in HELPERS {
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), *bytes, "{name}");
+        }
+        assert_eq!(write_helpers(), Some(dir), "a second write finds them in place");
     }
 
     #[cfg(windows)]
