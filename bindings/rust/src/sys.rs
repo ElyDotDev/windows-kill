@@ -1,0 +1,127 @@
+//! The C API (include/windows_kill.h), as the library compiled by build.rs exports it.
+
+#![allow(non_camel_case_types, dead_code)]
+
+use std::os::raw::{c_char, c_void};
+
+pub type wk_status = i32;
+pub type wk_signal = i32;
+pub type wk_reason = i32;
+
+pub const WK_OK: wk_status = 0;
+pub const WK_ERR_INVALID_ARGUMENT: wk_status = 1;
+pub const WK_ERR_NO_SUCH_PROCESS: wk_status = 2;
+pub const WK_ERR_PERMISSION: wk_status = 3;
+pub const WK_ERR_NOT_ATTACHED: wk_status = 4;
+pub const WK_ERR_METHOD_UNAVAILABLE: wk_status = 5;
+pub const WK_ERR_SYSTEM: wk_status = 6;
+pub const WK_REQUESTED: wk_status = 7;
+
+pub const WK_SIGBREAK: wk_signal = 1;
+pub const WK_SIGINT: wk_signal = 2;
+pub const WK_SIGCLOSE: wk_signal = 3;
+pub const WK_SIGKILL: wk_signal = 9;
+pub const WK_SIGTERM: wk_signal = 15;
+
+pub const WK_METHOD_HELPER_ATTACH: u32 = 0x01;
+pub const WK_METHOD_KERNEL32_LOOKUP: u32 = 0x02;
+pub const WK_METHOD_WINDOW_CLOSE: u32 = 0x10;
+pub const WK_METHOD_TERMINATE: u32 = 0x20;
+pub const WK_METHOD_DEFAULT: u32 = 0x8000_0000;
+
+pub const WK_FLAG_DEBUG_TRACE: u32 = 0x01;
+pub const WK_FLAG_ALLOW_TERMINATE: u32 = 0x08;
+pub const WK_FLAG_ALLOW_CONSOLE_WIDE: u32 = 0x10;
+
+pub const WK_NOTE_OTHERS_MAY_HAVE_RECEIVED: u32 = 0x01;
+pub const WK_NOTE_PROCESS_NOT_ENDED: u32 = 0x02;
+
+pub const WK_NO_WAIT: u32 = 0xFFFF_FFFF;
+pub const WK_NO_FORCE: u32 = 0xFFFF_FFFF;
+pub const WK_MAX_WAIT: u32 = 0xFFFF_FFFE;
+pub const WK_TREE_DESCENDANTS_ONLY: u32 = 0x01;
+pub const WK_CLOSE_END_MS_MAX: u32 = 3_600_000;
+
+#[repr(C)]
+pub struct wk_options {
+    pub struct_size: u32,
+    pub methods: u32,
+    pub flags: u32,
+    pub close_end_ms: u32,
+}
+
+#[repr(C)]
+pub struct wk_wait_options {
+    pub struct_size: u32,
+    pub wait_ms: u32,
+    pub force_after_ms: u32,
+    pub tree_flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct wk_process_result {
+    pub struct_size: u32,
+    pub pid: u32,
+    pub status: wk_status,
+    pub method_used: u32,
+    pub win32_error: u32,
+    pub reason: wk_reason,
+    pub notes: u32,
+    pub exited: i32,
+    pub forced: u32,
+    pub skipped: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct wk_tree_result {
+    pub struct_size: u32,
+    pub status: wk_status,
+    pub win32_error: u32,
+    pub count: u32,
+    pub unopened: u32,
+    pub entry_size: u32,
+}
+
+#[repr(C)]
+pub struct wk_cancel {
+    _private: [u8; 0],
+}
+
+// __cdecl on 32-bit Windows (WK_CALL), which is what "C" means there.
+extern "C" {
+    pub fn wk_send_wait(
+        pid: u32,
+        sig: wk_signal,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        cancel: *mut wk_cancel,
+        result: *mut wk_process_result,
+    ) -> wk_status;
+    pub fn wk_send_wait_handle(
+        process: *mut c_void,
+        sig: wk_signal,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        cancel: *mut wk_cancel,
+        result: *mut wk_process_result,
+    ) -> wk_status;
+    pub fn wk_send_tree(
+        pid: u32,
+        sig: wk_signal,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        cancel: *mut wk_cancel,
+        entries: *mut *mut wk_process_result,
+        result: *mut wk_tree_result,
+    ) -> wk_status;
+    pub fn wk_free_results(entries: *mut wk_process_result);
+    pub fn wk_cancel_create() -> *mut wk_cancel;
+    pub fn wk_cancel_set(cancel: *mut wk_cancel);
+    pub fn wk_cancel_free(cancel: *mut wk_cancel);
+    pub fn wk_set_helper_dir(directory: *const u16) -> wk_status;
+    pub fn wk_version_string() -> *const c_char;
+    pub fn wk_status_string(status: wk_status) -> *const c_char;
+    pub fn wk_reason_string(reason: wk_reason) -> *const c_char;
+}

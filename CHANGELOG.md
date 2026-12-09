@@ -23,6 +23,10 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 - **On Linux,** a call with `wait` or `force_after` signals, waits for and forces the process through a pidfd, so a PID reused meanwhile is never hit. On a kernel without pidfds (before 5.3), or where opening one is not allowed, it goes by PID as before.
 - `KillResult` has a new field, `forced`. Code that builds a `KillResult` itself, positionally, needs to add it.
 
+### Rust crate (new)
+
+- `windows-kill` for Rust: `kill`, `kill_handle` (a `Child`'s handle) and `kill_tree`, with `wait`, `force_after` and `Cancel`. The library is compiled into the crate, which carries the signed helper programs and writes them to `%LOCALAPPDATA%\windows-kill` on first use. See [bindings/rust](bindings/rust#readme). Not on crates.io yet.
+
 ### npm package
 
 - Fixed: aborting `cancelSignal` just as `forceAfter`'s time ran out could still end the process. Nothing is forced once cancelled now.
