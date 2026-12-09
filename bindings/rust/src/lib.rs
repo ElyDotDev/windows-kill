@@ -614,7 +614,10 @@ fn write_helpers() -> Option<std::path::PathBuf> {
         std::fs::write(&partial, bytes).ok()?;
         if std::fs::rename(&partial, &path).is_err() {
             let _ = std::fs::remove_file(&partial);
-            return None;
+            // Another process may have written it first and started it: Windows won't replace a running exe.
+            if std::fs::read(&path).ok().as_deref() != Some(*bytes) {
+                return None;
+            }
         }
     }
     Some(dir)

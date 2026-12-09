@@ -249,7 +249,10 @@ func unpack() (string, error) {
 		}
 		if err := os.Rename(partial, path); err != nil {
 			os.Remove(partial)
-			return "", fmt.Errorf("windows-kill: %w", err)
+			// Another process may have written it first and loaded it: Windows won't replace a DLL in use.
+			if now, rerr := os.ReadFile(path); rerr != nil || !bytes.Equal(now, data) {
+				return "", fmt.Errorf("windows-kill: %w", err)
+			}
 		}
 	}
 	return dir, nil
