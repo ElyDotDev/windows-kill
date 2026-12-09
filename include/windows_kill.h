@@ -399,6 +399,92 @@ WK_API wk_status WK_CALL wk_open_descendants_handle(void* process, void** handle
 /* Closes `count` handles from wk_open_descendants and sets each to NULL. NULL entries are skipped. */
 WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
 
+/*
+ * Send, then wait: the "Ctrl+C, wait for it to exit, end it if it hasn't" every caller writes, done once
+ * here. Added in 4.0.0-beta.8.
+ *
+ * A cancel object ends a wait from another thread: wk_cancel_set wakes the wait at once, and nothing is
+ * forced after it (a force under way finishes first). A signal already sent can't be taken back.
+ * wk_cancel_create returns NULL if it can't be made (GetLastError says why). Free it once no call uses it.
+ */
+typedef struct wk_cancel wk_cancel;
+WK_API wk_cancel* WK_CALL wk_cancel_create(void);
+WK_API void WK_CALL wk_cancel_set(wk_cancel* cancel);
+WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
+
+#define WK_NO_WAIT   0xFFFFFFFFu /* wk_wait_options.wait_ms: don't wait */
+#define WK_NO_FORCE  0xFFFFFFFFu /* wk_wait_options.force_after_ms: never force */
+#define WK_MAX_WAIT  0xFFFFFFFEu /* the longest wait, about 49 days */
+#define WK_TREE_DESCENDANTS_ONLY 0x00000001u /* wk_send_tree: leave the process itself alone */
+
+typedef struct wk_wait_options {
+    uint32_t struct_size;    /* sizeof(wk_wait_options), or 0 */
+    /*
+     * How long to wait for the process to exit after the signal (WK_NO_WAIT: not at all). With
+     * force_after_ms and WK_NO_WAIT, it waits force_after_ms + 5000.
+     */
+    uint32_t wait_ms;
+    /*
+     * If it is still running this long after the signal, end it (TerminateProcess) through the handle held
+     * since before the signal, so never another process given its PID; then wait at least 1000 ms more for
+     * it to exit, past wait_ms if need be. Only when the signal was sent or posted. WK_NO_FORCE: never.
+     * Not with WK_SIGKILL, and wait_ms can't be less.
+     */
+    uint32_t force_after_ms;
+    uint32_t tree_flags;     /* wk_send_tree: WK_TREE_DESCENDANTS_ONLY; 0 for wk_send_wait */
+} wk_wait_options;
+
+typedef struct wk_process_result {
+    uint32_t  struct_size;   /* sizeof(wk_process_result), or 0; set to the bytes filled */
+    uint32_t  pid;
+    wk_status status;        /* as in wk_result */
+    uint32_t  method_used;
+    uint32_t  win32_error;
+    wk_reason reason;
+    uint32_t  notes;
+    int32_t   exited;        /* 1: exited within the wait; 0: still running; -1: not waited for */
+    uint32_t  forced;        /* 1: still running at force_after_ms, and ended */
+    uint32_t  skipped;       /* wk_send_tree: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break (see
+                                wk_open_descendants); waited for, never forced */
+} wk_process_result;
+
+/*
+ * wk_send, then the wait. Returns the send's status; result (may be NULL) has it and the wait's outcome.
+ * WK_ERR_INVALID_ARGUMENT, with nothing sent, for bad wait options. wait NULL: no wait. cancel may be NULL.
+ * wk_send_wait_handle takes a handle the caller holds (not closed), which needs SYNCHRONIZE to wait and
+ * PROCESS_TERMINATE to force. Off Windows, as wk_send, and nothing is waited for.
+ */
+WK_API wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts,
+                                      const wk_wait_options* wait, wk_cancel* cancel, wk_process_result* result);
+WK_API wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_options* opts,
+                                             const wk_wait_options* wait, wk_cancel* cancel,
+                                             wk_process_result* result);
+
+typedef struct wk_tree_result {
+    uint32_t  struct_size;   /* sizeof(wk_tree_result), or 0; set to the bytes filled */
+    wk_status status;        /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
+    uint32_t  win32_error;
+    uint32_t  count;         /* entries filled; with WK_ERR_BUFFER_TOO_SMALL, how many are needed */
+    uint32_t  unopened;      /* descendants found but not openable by this process: not signaled */
+    uint32_t  entry_size;    /* in: sizeof(wk_process_result), the stride of `entries` (0: this header's) */
+} wk_tree_result;
+
+/*
+ * A process tree, the way the CLI's --tree does it: the descendants deepest first, then the process
+ * (unless WK_TREE_DESCENDANTS_ONLY), each sent the signal through a handle held from before any send. For
+ * WK_SIGINT and WK_SIGBREAK, a cmd.exe with children is skipped. With a wait, first every process still
+ * running at force_after_ms is ended (one deadline for all; skipped ones never), then all are waited for
+ * by the one overall deadline, so one slow process can't hold up the others.
+ *
+ * Returns the listing's status (result->status). The processes are counted before anything is sent: if
+ * there are more than `capacity`, it returns WK_ERR_BUFFER_TOO_SMALL with result->count set, and nothing
+ * is sent; ask again with more room. opts' close_end_ms and WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees
+ * (WK_ERR_INVALID_ARGUMENT). result is required. WK_ERR_SYSTEM off Windows.
+ */
+WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts,
+                                      const wk_wait_options* wait, wk_cancel* cancel, wk_process_result* entries,
+                                      uint32_t capacity, wk_tree_result* result);
+
 #ifdef __cplusplus
 }
 #endif

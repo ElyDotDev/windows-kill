@@ -91,7 +91,8 @@ set(WK_CORE_SOURCES
     src/core/helper_outcome.cpp
     src/core/kernel32_lookup.cpp
     src/core/window_close.cpp
-    src/core/terminate.cpp)
+    src/core/terminate.cpp
+    src/core/wait.cpp)
 add_library(windows_kill ${WK_CORE_SOURCES})
 add_library(windows_kill::windows_kill ALIAS windows_kill)
 
@@ -347,6 +348,14 @@ if(WK_BUILD_TESTS)
             target_link_options(wk_tree_node PRIVATE -municode)
         endif()
 
+        add_executable(wk_send_wait_test tests/integration/send_wait_test.cpp)
+        target_compile_definitions(wk_send_wait_test PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_send_wait_test PRIVATE windows_kill)
+        if(MINGW)
+            target_link_options(wk_send_wait_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_send_wait_test wk_gui_child wk_tree_node)
+
         add_executable(wk_cli_tree_test tests/integration/cli_tree_test.cpp)
         target_compile_definitions(wk_cli_tree_test PRIVATE UNICODE _UNICODE)
         target_link_libraries(wk_cli_tree_test PRIVATE windows_kill)
@@ -379,13 +388,14 @@ if(WK_BUILD_TESTS)
             set(WK_TREE_NODE_X86_ARG "${WK_TEST_TREE_NODE_X86}")
         endif()
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
+        add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait
                              PROPERTIES LABELS integration)
     endif()
 endif()

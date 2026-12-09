@@ -6,6 +6,7 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 
 ### Library
 
+- `wk_send_wait` / `wk_send_wait_handle` send a signal, wait for the process to exit, and with `force_after_ms` end it if it's still running then, through a handle held from before the signal. `wk_send_tree` does the same for a process tree, the way `--tree` does. A `wk_cancel` ends a wait from another thread, with nothing forced after it. The command line and the npm and Python packages each had their own copy of this; now it's in one place.
 - `wk_set_helper_dir(directory)` tells the library where its helper programs are, for programs that keep them somewhere other than next to the library, such as the language bindings that unpack them to a cache folder.
 
 ### Command line

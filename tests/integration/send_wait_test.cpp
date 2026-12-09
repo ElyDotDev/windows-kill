@@ -1,0 +1,196 @@
+/*
+ * Integration test for wk_send_wait, wk_send_wait_handle, wk_send_tree and wk_cancel. Windows only.
+ *
+ * Usage: send_wait_test.exe <wk_gui_child.exe> <wk_tree_node.exe> <scratch directory>
+ */
+#include <windows.h>
+
+#include <cstdio>
+#include <string>
+
+#include "windows_kill.h"
+#include "test_support.hpp"
+
+using namespace wk_test;
+
+namespace {
+
+std::wstring g_gui;
+std::wstring g_node;
+std::wstring g_dir;
+
+bool start_gui(const std::wstring& name, bool refuse, Child& child, DWORD& pid) {
+    const std::wstring marker = g_dir + L"\\" + name + L".marker";
+    const std::wstring ready = g_dir + L"\\" + name + L".ready";
+    DeleteFileW(marker.c_str());
+    DeleteFileW(ready.c_str());
+    if (!launch(g_gui, L"\"" + marker + L"\" \"" + ready + L"\"" + (refuse ? L" refuse" : L""), 0, child)) {
+        return false;
+    }
+    return read_pid(ready, kReadyTimeoutMs, pid);
+}
+
+void end(Child& child) {
+    TerminateProcess(child.info.hProcess, 1);
+    WaitForSingleObject(child.info.hProcess, 5000);
+    release(child);
+}
+
+wk_wait_options waiting(uint32_t wait_ms, uint32_t force_ms = WK_NO_FORCE, uint32_t tree_flags = 0) {
+    return wk_wait_options{sizeof(wk_wait_options), wait_ms, force_ms, tree_flags};
+}
+
+/* A window app that closes when asked: the wait sees it exit, nothing forced. */
+void test_exits() {
+    Child child;
+    DWORD pid = 0;
+    if (!start_gui(L"sw-normal", false, child, pid)) {
+        std::fprintf(stderr, "could not start the GUI child\n");
+        ++failures;
+        return;
+    }
+    const wk_wait_options w = waiting(5000);
+    wk_process_result r{};
+    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &w, nullptr, &r) == WK_REQUESTED);
+    CHECK(r.exited == 1 && r.forced == 0 && r.pid == pid && r.method_used == WK_METHOD_WINDOW_CLOSE);
+    std::printf("exits: status=%d exited=%d forced=%u\n", r.status, r.exited, r.forced);
+    end(child);
+}
+
+/* One that refuses: still running after the wait; with force_after, ended then. */
+void test_refuses_then_forced() {
+    Child child;
+    DWORD pid = 0;
+    if (!start_gui(L"sw-refuse", true, child, pid)) {
+        std::fprintf(stderr, "could not start the refusing GUI child\n");
+        ++failures;
+        return;
+    }
+    const wk_wait_options short_wait = waiting(500);
+    wk_process_result r{};
+    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &short_wait, nullptr, &r) == WK_REQUESTED);
+    CHECK(r.exited == 0 && r.forced == 0);
+
+    const ULONGLONG began = GetTickCount64();
+    const wk_wait_options forcing = waiting(WK_NO_WAIT, 300);
+    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &forcing, nullptr, &r) == WK_REQUESTED);
+    const ULONGLONG took = GetTickCount64() - began;
+    CHECK(r.exited == 1 && r.forced == 1);
+    CHECK(took < 3000);
+    std::printf("forced: exited=%d forced=%u took=%llums\n", r.exited, r.forced, took);
+    end(child);
+}
+
+/* The caller's own handle: forced through it. */
+void test_handle() {
+    Child child;
+    DWORD pid = 0;
+    if (!start_gui(L"sw-handle", true, child, pid)) {
+        std::fprintf(stderr, "could not start the GUI child for the handle test\n");
+        ++failures;
+        return;
+    }
+    const wk_wait_options forcing = waiting(2000, 300);
+    wk_process_result r{};
+    CHECK(wk_send_wait_handle(child.info.hProcess, WK_SIGTERM, nullptr, &forcing, nullptr, &r) == WK_REQUESTED);
+    CHECK(r.exited == 1 && r.forced == 1 && r.pid == pid);
+    std::printf("handle: exited=%d forced=%u\n", r.exited, r.forced);
+    end(child);
+}
+
+DWORD WINAPI cancel_later(void* cancel) {
+    Sleep(300);
+    wk_cancel_set(static_cast<wk_cancel*>(cancel));
+    return 0;
+}
+
+/* Cancelling ends the wait at once, and nothing is forced after it. */
+void test_cancel() {
+    Child child;
+    DWORD pid = 0;
+    if (!start_gui(L"sw-cancel", true, child, pid)) {
+        std::fprintf(stderr, "could not start the GUI child for the cancel test\n");
+        ++failures;
+        return;
+    }
+    wk_cancel* cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_later, cancel, 0, nullptr);
+    const ULONGLONG began = GetTickCount64();
+    const wk_wait_options forcing = waiting(10000, 1000);
+    wk_process_result r{};
+    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_REQUESTED);
+    const ULONGLONG took = GetTickCount64() - began;
+    CHECK(r.exited == 0 && r.forced == 0);
+    CHECK(took < 900);
+    CHECK(alive_after(child.info.hProcess, 1500)); /* past force_after: not forced */
+    std::printf("cancel: exited=%d forced=%u took=%llums\n", r.exited, r.forced, took);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    wk_cancel_free(cancel);
+    end(child);
+}
+
+/* A tree: counted before anything is sent; then every node signaled and seen to exit. */
+void test_tree() {
+    const std::wstring names[3] = {L"swt", L"swtc", L"swtcc"};
+    for (const std::wstring& name : names) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\" + name + L".signals").c_str());
+    }
+    Child root;
+    if (!launch(g_node, L"\"" + g_dir + L"\" swt 2", CREATE_NEW_CONSOLE, root)) {
+        std::fprintf(stderr, "could not start the tree\n");
+        ++failures;
+        return;
+    }
+    DWORD pids[3] = {0, 0, 0};
+    for (int i = 0; i < 3; ++i) {
+        CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, pids[i]));
+    }
+    Sleep(500);
+
+    const wk_wait_options w = waiting(10000);
+    wk_process_result entries[8] = {};
+    wk_tree_result t{};
+    CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, entries, 1, &t) == WK_ERR_BUFFER_TOO_SMALL);
+    CHECK(t.count == 3);
+    CHECK(GetFileAttributesW((g_dir + L"\\swtcc.signals").c_str()) == INVALID_FILE_ATTRIBUTES); /* nothing sent */
+
+    t = wk_tree_result{};
+    CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, entries, 8, &t) == WK_OK);
+    CHECK(t.count == 3 && t.unopened == 0);
+    CHECK(entries[0].pid == pids[2] && entries[1].pid == pids[1] && entries[2].pid == pids[0]); /* deepest first */
+    for (uint32_t i = 0; i < t.count && i < 8; ++i) {
+        CHECK(entries[i].status == WK_OK && entries[i].exited == 1 && entries[i].forced == 0 &&
+              entries[i].skipped == 0);
+        std::printf("tree: pid=%u status=%d exited=%d\n", entries[i].pid, entries[i].status, entries[i].exited);
+    }
+    CHECK(wait_for_exit(root, 5000) == 0);
+    release(root);
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc != 4) {
+        std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
+        return 2;
+    }
+    g_gui = argv[1];
+    g_node = argv[2];
+    g_dir = argv[3];
+
+    test_exits();
+    test_refuses_then_forced();
+    test_handle();
+    test_cancel();
+    test_tree();
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("send-wait integration tests passed\n");
+    return 0;
+}
