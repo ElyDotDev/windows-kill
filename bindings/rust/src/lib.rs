@@ -13,8 +13,8 @@
 //!
 //! The work is done by the windows-kill C library, compiled into this crate. Some delivery methods run a
 //! small helper program; the crate carries the signed helpers, writes them to
-//! `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` on first use, and points the library there. [`set_helper_dir`]
-//! picks another folder. Off Windows the functions build and run, but nothing is sent: every call fails.
+//! `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` on first use, and points the library there.
+//! [`set_helper_dir`] picks another folder. Off Windows the functions build and run, but nothing is sent: every call fails.
 
 use std::ffi::CStr;
 use std::fmt;
@@ -606,7 +606,8 @@ fn elevated() -> bool {
     #[link(name = "advapi32")]
     extern "system" {
         fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
-        fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
+        fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32)
+            -> i32;
     }
     extern "system" {
         fn GetCurrentProcess() -> *mut c_void;
