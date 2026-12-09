@@ -3,8 +3,9 @@
 # that is set up (see .signpath/README.md), packages one zip per architecture, the npm package (.tgz)
 # and the Python wheels with SHA-256 checksums and build provenance, and creates a draft GitHub release
 # to review and publish. Then it stages the npm package on npmjs.com, where it goes public only when
-# approved there with 2FA (npm stage approve), and publishes the wheels to PyPI once approved in the
-# pypi environment.
+# approved there with 2FA (npm stage approve), and publishes the wheels to PyPI, the crate to crates.io,
+# the NuGet package to nuget.org and the Go module's tag (on the go-releases branch), each once approved
+# in its environment.
 #
 # Actions are pinned to commits (this workflow can write to the repository); the comment names the
 # release each commit is.
@@ -200,6 +201,66 @@ jobs:
           name: python-wheels
           path: dist/*.whl
           if-no-files-found: error
+      # The Rust crate, the Go module and the NuGet package, each with the signed library and helpers, and
+      # tested here on x64 as they ship (each test checks the library is the package's version). The
+      # crate's and the module's files go to their publish jobs as artifacts; the .nupkg into dist/ next to
+      # the zips, and SHA256SUMS.txt.
+      - name: Rust, Go and .NET packages
+        shell: pwsh
+        run: |
+          $arches = @(
+            @{ Build = 'x64'; Wheel = 'win_amd64'; Rust = 'x86_64'; Go = 'amd64'; NuGet = 'win-x64' },
+            @{ Build = 'x86'; Wheel = 'win32'; Rust = 'x86'; Go = '386'; NuGet = 'win-x86' },
+            @{ Build = 'arm64'; Wheel = 'win_arm64'; Rust = 'aarch64'; Go = 'arm64'; NuGet = 'win-arm64' })
+          foreach ($a in $arches) {
+            $native = "native/$($a.Wheel)"
+            python bindings/python/scripts/stage_bin.py $a.Wheel "build-msvc/$($a.Build)/Release" $native
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            New-Item -ItemType Directory -Force "bindings/rust/helpers/$($a.Rust)", "bindings/dotnet/WindowsKill/runtimes/$($a.NuGet)/native" | Out-Null
+            Copy-Item "$native/wk-helper-*.exe" "bindings/rust/helpers/$($a.Rust)/"
+            Copy-Item "$native/*" "bindings/go/bin/$($a.Go)/"
+            Copy-Item "$native/*" "bindings/dotnet/WindowsKill/runtimes/$($a.NuGet)/native/"
+          }
+          # The crate builds the library from its own copy of the sources (native/), as published.
+          New-Item -ItemType Directory -Force bindings/rust/native/src | Out-Null
+          Copy-Item -Recurse include bindings/rust/native/
+          Copy-Item -Recurse src/core, src/common bindings/rust/native/src/
+          Push-Location bindings/rust
+          cargo test -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo package --allow-dirty --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Push-Location bindings/go
+          go test -count=1 ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Push-Location bindings/dotnet
+          dotnet pack WindowsKill -c Release -o artifacts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test WindowsKill.Tests -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          $nupkg = Get-Item bindings/dotnet/artifacts/WindowsKill.*.nupkg
+          Copy-Item $nupkg.FullName dist
+          Add-Content dist/SHA256SUMS.txt ('{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $nupkg).Hash.ToLower(), $nupkg.Name)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-files
+          path: |
+            bindings/rust/native/
+            bindings/rust/helpers/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-bin
+          path: bindings/go/bin/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nuget-package
+          path: dist/*.nupkg
+          if-no-files-found: error
       # A signed statement that these files were built by this workflow from this commit:
       # gh attestation verify <file> --repo ElyDotDev/windows-kill
       - name: Build provenance
@@ -209,6 +270,7 @@ jobs:
             dist/*.zip
             dist/*.tgz
             dist/*.whl
+            dist/*.nupkg
             dist/SHA256SUMS.txt
       - name: Release notes from CHANGELOG.md
         shell: pwsh
@@ -238,7 +300,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          $files = @(Get-ChildItem dist/*.zip, dist/*.tgz, dist/*.whl | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
+          $files = @(Get-ChildItem dist/*.zip, dist/*.tgz, dist/*.whl, dist/*.nupkg | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
           $options = @('--draft', '--verify-tag', '--title', "windows-kill $($env:TAG.Substring(1))", '--notes-file', 'release-notes.md')
           if ($env:TAG.Contains('-')) { $options += '--prerelease' }
           gh release create $env:TAG @files @options
@@ -370,3 +432,90 @@ jobs:
           path: dist
       - run: ls -l dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Publishes the Rust crate to crates.io, with the library's sources (built on the user's machine) and the
+  # signed helpers inside, as tested in `release`. Gate: the crates-io environment, whose reviewer approves
+  # the job. Needs, once: that environment (v* tags only, the reviewer) with the secret CARGO_REGISTRY_TOKEN,
+  # a crates.io API token scoped to publish windows-kill.
+  crates-io:
+    name: Publish to crates.io
+    needs: verify-arm64
+    runs-on: ubuntu-latest
+    environment:
+      name: crates-io
+      url: https://crates.io/crates/windows-kill
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-files
+          path: bindings/rust
+      - name: cargo publish
+        working-directory: bindings/rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo publish --allow-dirty
+
+  # Publishes the NuGet package built and tested in `release`. Gate: the nuget environment's reviewer.
+  # Needs, once: that environment (v* tags only, the reviewer) with the secret NUGET_API_KEY, a nuget.org
+  # API key with the push scope for WindowsKill.
+  nuget:
+    name: Publish to NuGet
+    needs: verify-arm64
+    runs-on: ubuntu-latest
+    environment:
+      name: nuget
+      url: https://www.nuget.org/packages/WindowsKill
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-package
+      - name: dotnet nuget push
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: dotnet nuget push WindowsKill.*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+
+  # The Go module has no registry and no install step: `go get` takes it from a tag. So the signed DLL and
+  # helpers, as tested in `release`, go into bindings/go/bin on a commit of their own on the go-releases
+  # branch (never develop: its parents are that branch and this tag's commit), tagged
+  # bindings/go/v<version>. Go's checksum database records a tag the first time it is fetched, so the tag
+  # can never be moved: this runs after review. Gate: the go-releases environment's reviewer. Needs, once:
+  # that environment (v* tags only, the reviewer).
+  go-module:
+    name: Tag the Go module
+    needs: verify-arm64
+    runs-on: ubuntu-latest
+    environment: go-releases
+    permissions:
+      contents: write # the go-releases branch and the module's tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-bin
+          path: bindings/go/bin
+      - name: Commit the binaries and tag the module
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          grep -qx "const Version = \"$version\"" bindings/go/windows_kill.go || { echo "bindings/go/windows_kill.go's Version is not $version"; exit 1; }
+          for arch in amd64 386 arm64; do
+            test -f "bindings/go/bin/$arch/windows_kill.dll" || { echo "no windows_kill.dll for $arch"; exit 1; }
+          done
+          ls -lR bindings/go/bin
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f bindings/go/bin
+          tree=$(git write-tree)
+          parents=(-p HEAD)
+          if git rev-parse -q --verify refs/remotes/origin/go-releases >/dev/null; then
+            parents=(-p refs/remotes/origin/go-releases -p HEAD)
+          fi
+          commit=$(git commit-tree "$tree" "${parents[@]}" -m "Go module $version: the signed windows_kill.dll and helpers")
+          git tag "bindings/go/v$version" "$commit"
+          git push origin "$commit:refs/heads/go-releases" "refs/tags/bindings/go/v$version"
