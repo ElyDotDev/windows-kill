@@ -763,9 +763,9 @@ def _wait_off_windows(
 
 
 def _force_off_windows(target: object, pid: int, pidfd: int | None, cancel: _native.Cancel | None) -> bool:
-    """SIGKILL, never once cancelled. A subprocess.Popen's own send_signal does nothing once it is reaped,
-    when its PID may be another process's, and a pidfd reaches only its process. A bare PID on macOS can't be
-    guarded."""
+    """SIGKILL, never once cancelled. A subprocess.Popen gets what its own send_signal gives: nothing once it
+    has been reaped (when its PID may be another process's), barring another thread reaping it at the same
+    moment. A pidfd reaches only its process. A bare PID on macOS can't be guarded."""
 
     def run() -> bool:
         if sys.platform == "win32":
