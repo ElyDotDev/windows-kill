@@ -458,9 +458,11 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: cargo publish --allow-dirty
 
-  # Publishes the NuGet package built and tested in `release`. Gate: the nuget environment's reviewer.
-  # Needs, once: that environment (v* tags only, the reviewer) with the secret NUGET_API_KEY, a nuget.org
-  # API key with the push scope for WindowsKill.
+  # Publishes the NuGet package built and tested in `release`, through trusted publishing (GitHub's OIDC
+  # token, exchanged for a key that lasts an hour: no NuGet key is stored anywhere). Gate: the nuget
+  # environment's reviewer. Needs, once: on nuget.org a trusted publishing policy (this repository,
+  # release.yml, environment nuget, package WindowsKill), and here the nuget environment (v* tags only, the
+  # reviewer).
   nuget:
     name: Publish to NuGet
     needs: verify-arm64
@@ -468,13 +470,20 @@ jobs:
     environment:
       name: nuget
       url: https://www.nuget.org/packages/WindowsKill
+    permissions:
+      id-token: write # trusted publishing
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nuget-package
+      - name: NuGet login
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ElyDotDev
       - name: dotnet nuget push
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: dotnet nuget push WindowsKill.*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
 
   # The Go module has no registry and no install step: `go get` takes it from a tag. So the signed DLL and
