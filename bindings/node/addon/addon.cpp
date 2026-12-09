@@ -6,7 +6,7 @@
  * same work on a thread of its own (see start_job), since a send can take seconds.
  *
  * No C++ exception leaves this file, as none leaves the C library: one that can only come from running
- * out of memory (a vector growing) becomes WK_ERR_SYSTEM with ERROR_NOT_ENOUGH_MEMORY (run_safely).
+ * out of memory becomes WK_ERR_SYSTEM with ERROR_NOT_ENOUGH_MEMORY (run_safely).
  *
  *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async)
  *       -> { status, method, win32Error, reason, notes, exited, forced, cancelled }
@@ -34,7 +34,6 @@
 #include <mutex>
 #include <new>
 #include <type_traits>
-#include <vector>
 
 #include "windows_kill.h"
 
@@ -79,12 +78,19 @@ struct TreeRequest {
     std::shared_ptr<Cancel> cancel;
 };
 
+void free_results(wk_process_result* entries) {
+    wk_free_results(entries);
+}
+
 struct TreeOutcome {
     wk_status status = WK_OK; /* opening the target and listing its descendants */
     uint32_t win32_error = 0;
     uint32_t unopened = 0;
     bool cancelled = false;
-    std::vector<SendOutcome> entries;
+    /* The library's own array, kept as it is: nothing is allocated once the tree was signaled. */
+    std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> entries{nullptr, free_results};
+    uint32_t count = 0;
+    std::shared_ptr<Cancel> cancel;
 };
 
 /* -1 (none) or a time in ms, as the library takes it. */
@@ -131,21 +137,19 @@ TreeOutcome run_tree(const TreeRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms,
                                               request.include_root ? 0u : WK_TREE_DESCENDANTS_ONLY);
     TreeOutcome out;
-    out.entries.reserve(64); /* most trees; a larger one may still lose its results to a failed allocation */
+    out.cancel = request.cancel;
     wk_process_result* entries = nullptr;
     wk_tree_result tree{};
     wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
                  &entries, &tree);
-    const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(entries, [](wk_process_result* p) {
-        wk_free_results(p);
-    });
+    out.entries.reset(entries);
     out.status = tree.status;
     out.win32_error = tree.win32_error;
     out.unopened = tree.unopened;
     if (tree.status == WK_OK && entries != nullptr) {
+        out.count = tree.count;
         for (uint32_t i = 0; i < tree.count; ++i) {
-            out.entries.push_back(from_library(entries[i], request.cancel));
-            out.cancelled = out.cancelled || out.entries.back().cancelled;
+            out.cancelled = out.cancelled || cut_short(request.cancel, entries[i].exited);
         }
     }
     return out;
@@ -222,13 +226,13 @@ napi_value tree_to_js(napi_env env, const TreeOutcome& t) {
     napi_value object;
     napi_value entries;
     WK_NAPI(napi_create_object(env, &object));
-    WK_NAPI(napi_create_array_with_length(env, t.entries.size(), &entries));
-    for (std::size_t i = 0; i < t.entries.size(); ++i) {
-        napi_value entry = outcome_to_js(env, t.entries[i]);
+    WK_NAPI(napi_create_array_with_length(env, t.count, &entries));
+    for (uint32_t i = 0; i < t.count; ++i) {
+        napi_value entry = outcome_to_js(env, from_library(t.entries.get()[i], t.cancel));
         if (entry == nullptr) {
             return nullptr;
         }
-        WK_NAPI(napi_set_element(env, entries, static_cast<uint32_t>(i), entry));
+        WK_NAPI(napi_set_element(env, entries, i, entry));
     }
     if (!set_number(env, object, "status", t.status) || !set_number(env, object, "win32Error", t.win32_error) ||
         !set_number(env, object, "unopened", t.unopened) || !set_bool(env, object, "cancelled", t.cancelled)) {

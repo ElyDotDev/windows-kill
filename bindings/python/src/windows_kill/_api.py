@@ -1041,12 +1041,13 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
 
     try:
         threading.Thread(target=worker, name="windows-kill", daemon=False).start()
-    except BaseException:  # maybe interrupted after the thread began: it then returns without native code
-        aborted = True
         started.set()
-        cancel.close()
+    except BaseException:  # interrupted before the handoff: the worker, if it began, returns without native code
+        if not started.is_set():
+            aborted = True
+            started.set()
+            cancel.close()
         raise
-    started.set()
     try:
         return await future
     except asyncio.CancelledError:
