@@ -133,7 +133,7 @@ fn an_unknown_tree_is_an_error() {
 
 #[test]
 fn the_carried_helper_runs() {
-    if option_env!("WINDOWS_KILL_HELPERS").is_none() {
+    if option_env!("WINDOWS_KILL_CARRIES_HELPERS").is_none() {
         return; // built without helpers: nothing to check
     }
     let child = ping();
