@@ -592,3 +592,31 @@ jobs:
           go vet ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -count=1 -v ./...
+
+  # The NuGet package (bindings/dotnet) with the msvc job's binaries in runtimes/win-*/native, packed, and
+  # tested as installed from that .nupkg: real processes, waits, ForceAfter, cancel, trees, the helper.
+  dotnet:
+    name: NuGet package on Windows (x64)
+    needs: msvc
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: bindings/dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - name: Pack and test
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          foreach ($pair in @(@('win_amd64', 'win-x64'), @('win32', 'win-x86'), @('win_arm64', 'win-arm64'))) {
+            $dir = "WindowsKill/runtimes/$($pair[1])/native"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item "../../python-bins/$($pair[0])/*" $dir
+          }
+          dotnet pack WindowsKill -c Release -o artifacts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal"

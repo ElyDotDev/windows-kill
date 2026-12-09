@@ -1,0 +1,91 @@
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace WindowsKill;
+
+/// <summary>The C API (include/windows_kill.h). Every function is __cdecl (WK_CALL).</summary>
+internal static class Native
+{
+    private const string Library = "windows_kill";
+
+    internal const uint MethodDefault = 0x80000000;
+    internal const uint FlagDebugTrace = 0x01;
+    internal const uint FlagAllowTerminate = 0x08;
+    internal const uint FlagAllowConsoleWide = 0x10;
+    internal const uint NoteOthersMayHaveReceived = 0x01;
+    internal const uint NoteProcessNotEnded = 0x02;
+    internal const uint NoWait = 0xFFFFFFFF;
+    internal const uint MaxWait = 0xFFFFFFFE;
+    internal const uint TreeDescendantsOnly = 0x01;
+    internal const uint CloseEndMsMax = 3600000;
+    internal const int StatusOk = 0;
+    internal const int StatusRequested = 7;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Options
+    {
+        public uint StructSize, Methods, Flags, CloseEndMs;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WaitOptions
+    {
+        public uint StructSize, WaitMs, ForceAfterMs, TreeFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ProcessResult
+    {
+        public uint StructSize, Pid;
+        public int Status;
+        public uint MethodUsed, Win32Error;
+        public int Reason;
+        public uint Notes;
+        public int Exited;
+        public uint Forced, Skipped;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TreeResult
+    {
+        public uint StructSize;
+        public int Status;
+        public uint Win32Error, Count, Unopened, EntrySize;
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wk_send_wait(uint pid, int sig, ref Options opts, ref WaitOptions wait, IntPtr cancel,
+        ref ProcessResult result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wk_send_wait_handle(SafeProcessHandle process, int sig, ref Options opts, ref WaitOptions wait,
+        IntPtr cancel, ref ProcessResult result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wk_send_tree(uint pid, int sig, ref Options opts, ref WaitOptions wait, IntPtr cancel,
+        out IntPtr entries, ref TreeResult result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wk_free_results(IntPtr entries);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
+    internal static extern IntPtr wk_cancel_create();
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wk_cancel_set(IntPtr cancel);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void wk_cancel_free(IntPtr cancel);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr wk_version_string();
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr wk_status_string(int status);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern IntPtr wk_reason_string(int reason);
+
+    internal static string Text(IntPtr s) => Marshal.PtrToStringAnsi(s) ?? "";
+}
