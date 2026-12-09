@@ -88,6 +88,9 @@ fn embed_helpers(crate_dir: &Path, target_os: &str) {
     }
     code.push_str("];\n");
     fs::write(out.join("helpers.rs"), code).expect("write helpers.rs");
+    if missing.is_empty() && !names.is_empty() {
+        println!("cargo:rustc-env=WINDOWS_KILL_CARRIES_HELPERS=1"); // the tests then send through them
+    }
     if !missing.is_empty() {
         println!(
             "cargo:warning=windows-kill: no {} in {} (set WINDOWS_KILL_HELPERS): the methods that need a helper \
