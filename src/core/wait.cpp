@@ -18,6 +18,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <tlhelp32.h>
 #endif
 
 struct wk_cancel {
@@ -224,6 +225,25 @@ wk_process_result open_failed(DWORD error, std::uint32_t pid) {
     return r;
 }
 
+/* Whether this process's parent is `pid`: the descendant walk leaves this process out, but it is still a child. */
+bool is_parent_of_self(DWORD pid) {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return true; /* unknown: counted as a child, so the shell is skipped (the safe side) */
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool parent = false;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (entry.th32ProcessID == GetCurrentProcessId()) {
+            parent = entry.th32ParentProcessID == pid;
+            break;
+        }
+    }
+    CloseHandle(snapshot);
+    return parent;
+}
+
 /* A cmd.exe with children: sent Ctrl+C or Ctrl+Break, it asks "Terminate batch job (Y/N)?" (see the header). */
 bool is_cmd_with_children(HANDLE process) {
     std::vector<wchar_t> path(32768);
@@ -244,7 +264,7 @@ bool is_cmd_with_children(HANDLE process) {
     uint32_t unopened = 0;
     /* A failed lookup counts as having children: skipping a shell is safe, signaling one at its prompt is not. */
     return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) != WK_OK || children != 0 ||
-           unopened != 0;
+           unopened != 0 || is_parent_of_self(GetProcessId(process));
 }
 
 /* Handles closed however the call ends. */

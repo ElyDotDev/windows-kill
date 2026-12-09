@@ -813,6 +813,10 @@ void test_set_helper_dir() {
     CHECK(wk_set_helper_dir(std::wstring(32767, L'a').insert(0, L"C:\\").c_str()) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_set_helper_dir(L"C:\\helpers") == WK_OK);
     CHECK(wk_set_helper_dir(L"\\\\server\\share\\helpers\\") == WK_OK);
+    CHECK(wk_set_helper_dir(L"\\\\server\\share") == WK_OK);
+    CHECK(wk_set_helper_dir(L"\\\\server") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_dir(L"\\\\server\\") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_dir(L"\\\\\\share") == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_set_helper_dir(L"") == WK_OK);
     CHECK(wk_set_helper_dir(nullptr) == WK_OK);
 #else
