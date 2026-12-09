@@ -63,7 +63,7 @@ Some processes ignore Ctrl+C on purpose: anything started in a new process group
 `SIGTERM` closes the app's windows, as clicking X would; a console program without a window gets its close event instead. The app may ask "Save changes?" or simply refuse. Add `--wait=MS` to wait for it to exit; the tool returns 8 if it's still running after that.
 
 ### Asking nicely, then insisting
-`--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, ends it. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which ends when its children do. A process the signal couldn't be sent to is reported, and never forced.
+`--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, ends it. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, MS counts from when the last process was signaled, and every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which ends when its children do. A process the signal couldn't be sent to is reported, and never forced.
 
 ### Process trees
 Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--children` does only what's under it.
@@ -74,7 +74,7 @@ windows-kill -SIGINT --children 1234
 windows-kill --allow-terminate -SIGKILL --tree 1234     # end the whole tree
 ```
 
-You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers) is skipped for Ctrl+C and Ctrl+Break: it would otherwise stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled.
+You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` with child processes is skipped for Ctrl+C and Ctrl+Break. That's meant for one running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers), but an interactive `cmd.exe` with a child is skipped too, and isn't forced either. Given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled.
 
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program, say), `--allow-console-wide` sends it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell get it too. windows-kill itself is never on that console.

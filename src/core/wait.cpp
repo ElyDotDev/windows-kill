@@ -4,6 +4,7 @@
  */
 #include "windows_kill.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <new>
@@ -250,6 +251,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                     wk_tree_result& t) {
     DWORD error = 0;
     Held root;
+    root.handles.reserve(1); /* allocated before the open: a handle is never left without an owner */
     root.handles.push_back(open_held(pid, wait.force_ms != WK_NO_FORCE, error));
     if (root.handles[0] == nullptr) {
         root.handles.clear();
@@ -258,26 +260,23 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         return t.status = failed.status;
     }
 
+    /* The descendants land in held's own array (closed however the call ends), with a slot kept for the root. */
     Held held;
     uint32_t count = 0;
     wk_status listed = WK_ERR_BUFFER_TOO_SMALL;
-    std::vector<void*> found(64);
+    std::size_t room = 64;
     for (int attempt = 0; attempt < 5 && listed == WK_ERR_BUFFER_TOO_SMALL; ++attempt) {
-        found.assign(found.size(), nullptr);
-        listed = wk_open_descendants_handle(root.handles[0], found.data(), static_cast<uint32_t>(found.size()), &count,
+        held.handles.assign(room + 1, nullptr);
+        listed = wk_open_descendants_handle(root.handles[0], held.handles.data(), static_cast<uint32_t>(room), &count,
                                            &t.unopened);
-        if (listed == WK_ERR_BUFFER_TOO_SMALL) {
-            found.resize(count + 16);
-        }
+        room = static_cast<std::size_t>(count) + 16;
     }
     if (listed != WK_OK) {
+        held.handles.clear(); /* nothing left open on failure */
         return t.status = listed;
     }
-    for (uint32_t i = 0; i < count; ++i) {
-        if (found[i] != nullptr) {
-            held.handles.push_back(found[i]);
-        }
-    }
+    held.handles.resize(count); /* shrinking: no allocation; the capacity keeps the root's slot */
+    held.handles.erase(std::remove(held.handles.begin(), held.handles.end(), nullptr), held.handles.end());
     if ((wait.tree_flags & WK_TREE_DESCENDANTS_ONLY) == 0) {
         held.handles.push_back(root.handles[0]); /* closed with the rest */
         root.handles.clear();
@@ -291,6 +290,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     /* Decided before anything is sent: once its children have exited, a cmd.exe has none left to tell by. */
     std::vector<wk_process_result> results(n);
     std::vector<std::size_t> waited; /* signaled or skipped */
+    waited.reserve(n); /* no allocation once the first signal is sent */
     for (std::size_t i = 0; i < n; ++i) {
         const HANDLE h = held.handles[i];
         results[i] = with_status(WK_OK, GetProcessId(h));
@@ -416,6 +416,7 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
             }
             DWORD error = 0;
             Held held;
+            held.handles.reserve(1); /* allocated before the open: a handle is never left without an owner */
             held.handles.push_back(open_held(pid, w.force_ms != WK_NO_FORCE, error));
             if (held.handles[0] == nullptr) {
                 held.handles.clear();

@@ -10,7 +10,18 @@ import json
 import sys
 from collections.abc import Sequence
 
-from ._api import KillResult, KillTreeResult, WindowsKillError, _describe, _tree_status, kill, kill_tree
+from ._api import (
+    _FLAG_ALLOW_TERMINATE,
+    KillResult,
+    KillTreeResult,
+    WindowsKillError,
+    _describe,
+    _finish_tree,
+    _prepare,
+    _tree,
+    kill,
+    kill_tree,
+)
 from ._version import LIBRARY_VERSION
 
 _SIGNALS = {
@@ -72,7 +83,9 @@ Options:
   --children         signal its descendants only; exit 3 if it has none
   --force-after=MS   if the process is still running MS after the signal, end it
                      (TerminateProcess), then wait for it to exit. --wait defaults
-                     to MS + 5000. With --tree, every process still running then
+                     to MS + 5000. With --tree, MS counts from the last send, and
+                     it ends each process the signal reached, except a skipped
+                     cmd.exe
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
@@ -201,26 +214,32 @@ def _run_tree(
     allowed = options.pop("allow_terminate")
     options.pop("allow_console_wide", None)
     options.pop("close_ends_process", None)
-    if sig == "SIGKILL" and not allowed:
-        found = kill(pid, 0, reject=False)  # as the executable: a missing process is reported first
-        result = KillTreeResult(False, _tree_status(found.status), pid, sig, 0, ())
-        code = _EXIT_CODES["method-unavailable" if found.ok else result.list_status]
-        if as_json:
-            print(_json(result, False))
-        elif found.ok:
-            print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
-        else:
-            print(f"Error: can't signal the tree of {pid} ({result.list_status}); nothing sent.", file=sys.stderr)
-        return code
+    wait = None if wait_ms is None else wait_ms / 1000
     try:
-        result = kill_tree(
-            pid,
-            sig,
-            include_root=include_root,
-            wait=None if wait_ms is None else wait_ms / 1000,
-            reject=False,
-            **options,  # type: ignore[arg-type]
-        )
+        if sig == "SIGKILL" and not allowed and sys.platform == "win32":
+            # As the executable: the tree is listed and each process refused, without the terminate flag that
+            # naming SIGKILL sets in kill_tree.
+            request = _prepare(
+                pid,
+                sig,
+                wait=wait,
+                include_root=include_root,
+                tree=True,
+                methods=options.pop("methods", None),
+                trace=options.pop("trace", False),
+                **options,  # type: ignore[arg-type,unused-ignore]
+            )
+            request.flags &= ~_FLAG_ALLOW_TERMINATE
+            result = _finish_tree(_tree(pid, request), False)
+        else:
+            result = kill_tree(
+                pid,
+                sig,
+                include_root=include_root,
+                wait=wait,
+                reject=False,
+                **options,  # type: ignore[arg-type]
+            )
     except WindowsKillError as error:  # ENOTSUP: not on this platform
         print(f"Error: {error}", file=sys.stderr)
         return _USAGE

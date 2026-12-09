@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal, Protocol, TypeVar, Union, runtime_checkable
+from typing import Any, Literal, Protocol, TypeVar, Union, runtime_checkable
 
 from . import _native
 
@@ -691,12 +691,16 @@ def _open_pidfd(target: object, pid: int) -> int | None:
     PID), and on a kernel without pidfds. Raises ProcessLookupError when there is no such process."""
     if sys.platform != "linux" or isinstance(target, subprocess.Popen):
         return None
+    pidfd_open = getattr(os, "pidfd_open", None)  # missing from a Python built without it
+    if pidfd_open is None:
+        return None
     try:
-        return os.pidfd_open(pid)
+        fd: int = pidfd_open(pid)
     except ProcessLookupError:
         raise
     except OSError:  # no pidfds here (Linux before 5.3), or not allowed: by PID, as before
         return None
+    return fd
 
 
 def _signal_off_windows(pid: int, number: int, pidfd: int | None) -> None:
@@ -987,13 +991,26 @@ def kill_tree(
 _T = TypeVar("_T")
 
 
+class _CancellingFuture(asyncio.Future):  # type: ignore[type-arg]
+    """Sets the call's cancel the moment task.cancel() cancels this future, not when the awaiting coroutine
+    resumes later: in between, the worker could still reach force_after and force."""
+
+    def __init__(self, cancel: _native.Cancel, loop: asyncio.AbstractEventLoop) -> None:
+        super().__init__(loop=loop)
+        self._wk_cancel = cancel
+
+    def cancel(self, msg: Any | None = None) -> bool:
+        self._wk_cancel.set()
+        return super().cancel(msg=msg)
+
+
 async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
     """run(cancel) on a thread of its own, awaited: a long wait never holds up the event loop or its executor.
     Cancelling the awaiting task sets cancel, which ends the thread's wait at once (nothing is forced after
     it); the signal, once sent, can't be taken back. The thread is not a daemon."""
     loop = asyncio.get_running_loop()
     cancel = _native.Cancel()
-    future: asyncio.Future[_T] = loop.create_future()
+    future: asyncio.Future[_T] = _CancellingFuture(cancel, loop)
 
     def settle(value: _T | None, error: BaseException | None) -> None:
         if future.cancelled():

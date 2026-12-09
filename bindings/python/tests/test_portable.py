@@ -299,7 +299,11 @@ def test_the_command_json(pids: list[int]) -> None:
     code, out, err = run_command("-SIGKILL", "--json", str(NO_SUCH_PID))
     assert (code, json.loads(out)["status"]) == (3, "no-such-process"), "a missing process first, as the exe"
     code, out, err = run_command("-SIGKILL", "--json", "--tree", str(NO_SUCH_PID))
-    assert (code, json.loads(out)["list_status"]) == (3, "no-such-process")
+    if IS_WINDOWS:
+        assert (code, json.loads(out)["list_status"]) == (3, "no-such-process")
+    else:  # trees are Windows only, checked before anything else
+        assert (code, out) == (1, "")
+        assert "Windows only" in err
     code, out, err = run_command("-SIGKILL", "--json", str(os.getpid()))
     assert (code, json.loads(out)["reason"]) == (6, "flag-required")
     code, out, err = run_command("-SIGKILL", str(os.getpid()))
