@@ -9,10 +9,10 @@
  * out of memory becomes WK_ERR_SYSTEM with ERROR_NOT_ENOUGH_MEMORY (run_safely).
  *
  *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async)
- *       -> { status, method, win32Error, reason, notes, exited, forced, cancelled }
+ *       -> { status, method, win32Error, reason, notes, exited, forced }
  *   tree(pid, signal, methods, flags, includeRoot, waitMs, forceAfterMs, async)
- *       -> { status, win32Error, unopened, cancelled, entries: [{ pid, skipped, status, method, win32Error,
- *            reason, notes, exited, forced, cancelled }] }
+ *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
+ *            notes, exited, forced }] }
  *   version() -> "4.0.0-beta.8"
  *
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
@@ -28,7 +28,6 @@
 
 #include <windows.h>
 
-#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -45,14 +44,12 @@ struct SendOutcome {
     bool skipped = false;
     wk_result result{};
     int32_t exited = -1;
-    bool forced = false;    /* sent SIGKILL after force_after_ms, and that succeeded */
-    bool cancelled = false; /* the wait was cancelled */
+    bool forced = false; /* sent SIGKILL after force_after_ms, and that succeeded */
 };
 
 /* A Promise job's wk_cancel, set by the promise's cancel(); null in the blocking form. */
 struct Cancel {
     wk_cancel* native = wk_cancel_create();
-    std::atomic<bool> cancelled{false};
     Cancel() = default;
     ~Cancel() { wk_cancel_free(native); }
     Cancel(const Cancel&) = delete;
@@ -86,11 +83,9 @@ struct TreeOutcome {
     wk_status status = WK_OK; /* opening the target and listing its descendants */
     uint32_t win32_error = 0;
     uint32_t unopened = 0;
-    bool cancelled = false;
     /* The library's own array, kept as it is: nothing is allocated once the tree was signaled. */
     std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> entries{nullptr, free_results};
     uint32_t count = 0;
-    std::shared_ptr<Cancel> cancel;
 };
 
 /* -1 (none) or a time in ms, as the library takes it. */
@@ -103,11 +98,8 @@ wk_wait_options wait_options(int64_t wait_ms, int64_t force_after_ms, uint32_t t
 }
 
 /* cancel() was called, and the process wasn't seen to exit: the wait was cut short. */
-bool cut_short(const std::shared_ptr<Cancel>& cancel, int32_t exited) {
-    return cancel && cancel->cancelled && exited != 1;
-}
 
-SendOutcome from_library(const wk_process_result& r, const std::shared_ptr<Cancel>& cancel) {
+SendOutcome from_library(const wk_process_result& r) {
     SendOutcome out;
     out.pid = r.pid;
     out.skipped = r.skipped != 0;
@@ -119,7 +111,6 @@ SendOutcome from_library(const wk_process_result& r, const std::shared_ptr<Cance
     out.result.notes = r.notes;
     out.exited = r.exited;
     out.forced = r.forced != 0;
-    out.cancelled = cut_short(cancel, r.exited);
     return out;
 }
 
@@ -129,7 +120,7 @@ SendOutcome run_send(const SendRequest& request) {
     wk_process_result r{};
     wk_send_wait(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
                  &r);
-    return from_library(r, request.cancel);
+    return from_library(r);
 }
 
 /* wk_send_tree, which returns an array it allocated (allocated before anything is sent). */
@@ -137,7 +128,6 @@ TreeOutcome run_tree(const TreeRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms,
                                               request.include_root ? 0u : WK_TREE_DESCENDANTS_ONLY);
     TreeOutcome out;
-    out.cancel = request.cancel;
     wk_process_result* entries = nullptr;
     wk_tree_result tree{};
     wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
@@ -148,9 +138,6 @@ TreeOutcome run_tree(const TreeRequest& request) {
     out.unopened = tree.unopened;
     if (tree.status == WK_OK && entries != nullptr) {
         out.count = tree.count;
-        for (uint32_t i = 0; i < tree.count; ++i) {
-            out.cancelled = out.cancelled || cut_short(request.cancel, entries[i].exited);
-        }
     }
     return out;
 }
@@ -215,8 +202,7 @@ napi_value outcome_to_js(napi_env env, const SendOutcome& o) {
         !set_number(env, object, "method", o.result.method_used) ||
         !set_number(env, object, "win32Error", o.result.win32_error) ||
         !set_number(env, object, "reason", o.result.reason) || !set_number(env, object, "notes", o.result.notes) ||
-        !set_number(env, object, "exited", o.exited) || !set_bool(env, object, "forced", o.forced) ||
-        !set_bool(env, object, "cancelled", o.cancelled)) {
+        !set_number(env, object, "exited", o.exited) || !set_bool(env, object, "forced", o.forced)) {
         return nullptr;
     }
     return object;
@@ -228,14 +214,14 @@ napi_value tree_to_js(napi_env env, const TreeOutcome& t) {
     WK_NAPI(napi_create_object(env, &object));
     WK_NAPI(napi_create_array_with_length(env, t.count, &entries));
     for (uint32_t i = 0; i < t.count; ++i) {
-        napi_value entry = outcome_to_js(env, from_library(t.entries.get()[i], t.cancel));
+        napi_value entry = outcome_to_js(env, from_library(t.entries.get()[i]));
         if (entry == nullptr) {
             return nullptr;
         }
         WK_NAPI(napi_set_element(env, entries, i, entry));
     }
     if (!set_number(env, object, "status", t.status) || !set_number(env, object, "win32Error", t.win32_error) ||
-        !set_number(env, object, "unopened", t.unopened) || !set_bool(env, object, "cancelled", t.cancelled)) {
+        !set_number(env, object, "unopened", t.unopened) ) {
         return nullptr;
     }
     WK_NAPI(napi_set_named_property(env, object, "entries", entries));
@@ -320,7 +306,6 @@ napi_value js_cancel(napi_env env, napi_callback_info info) {
     void* data = nullptr;
     WK_NAPI(napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data));
     Cancel& cancel = **static_cast<std::shared_ptr<Cancel>*>(data);
-    cancel.cancelled = true;
     wk_cancel_set(cancel.native); /* the library's lock: a force under way finishes first, none starts after */
     return nullptr;
 }

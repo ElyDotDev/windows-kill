@@ -156,6 +156,11 @@ def _report(result: KillResult) -> None:
 def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -> None:
     if result.forced:
         print(f"Process {result.pid} was still running after {force_after_ms} ms: ended it.")
+    elif force_after_ms is not None and result.exited is False:
+        print(
+            f"Error: process {result.pid} was still running after {force_after_ms} ms and could not be ended.",
+            file=sys.stderr,
+        )
     if result.exited:
         print(f"Process {result.pid} has exited.")
     else:
@@ -280,8 +285,8 @@ def _run_tree(
             _report(entry)
     if wait_ms is not None:
         for entry in result.processes:
-            if entry.exited is not None:
-                _report_wait(entry, wait_ms, force_after_ms)
+            if entry.exited is not None:  # a skipped cmd.exe is never forced
+                _report_wait(entry, wait_ms, None if entry.skipped else force_after_ms)
     return code
 
 

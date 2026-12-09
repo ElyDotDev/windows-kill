@@ -13,7 +13,7 @@
 //!
 //! The work is done by the windows-kill C library, compiled into this crate. Some delivery methods run a
 //! small helper program; the crate carries the signed helpers, writes them to
-//! `%LOCALAPPDATA%\windows-kill\<version>\` on first use, and points the library there. [`set_helper_dir`]
+//! `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` on first use, and points the library there. [`set_helper_dir`]
 //! picks another folder. Off Windows the functions build and run, but nothing is sent: every call fails.
 
 use std::ffi::CStr;
@@ -564,8 +564,9 @@ static HELPERS_READY: OnceLock<()> = OnceLock::new();
 /// Use the helper programs in `dir` (an absolute path) instead of the ones this crate carries. Call it
 /// before the first signal; the crate then writes nothing to disk.
 pub fn set_helper_dir(dir: &Path) -> Result<(), Error> {
+    set_library_helper_dir(dir)?; // a refused path leaves the carried helpers in use
     HELPERS_READY.get_or_init(|| ());
-    set_library_helper_dir(dir)
+    set_library_helper_dir(dir) // again: a first signal on another thread may have just set the cache
 }
 
 #[cfg(windows)]
@@ -635,7 +636,7 @@ fn write_helpers() -> Option<std::path::PathBuf> {
     let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     let dir = base
         .join("windows-kill")
-        .join(format!("{}-{}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH));
+        .join(format!("{}-{}-{HELPERS_HASH}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH));
     std::fs::create_dir_all(&dir).ok()?;
     for (name, bytes) in HELPERS {
         let path = dir.join(name);

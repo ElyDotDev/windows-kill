@@ -225,8 +225,21 @@ wk_process_result open_failed(DWORD error, std::uint32_t pid) {
     return r;
 }
 
-/* Whether this process's parent is `pid`: the descendant walk leaves this process out, but it is still a child. */
-bool is_parent_of_self(DWORD pid) {
+ULONGLONG created(HANDLE process) {
+    FILETIME creation{}, exit{}, kernel{}, user{};
+    if (!GetProcessTimes(process, &creation, &exit, &kernel, &user)) {
+        return 0;
+    }
+    return (static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
+}
+
+/* Whether `process` is this process's parent: the descendant walk leaves this process out, but it is still a
+   child. Started after this process, it is a later process given the parent's PID, not the parent. */
+bool is_parent_of_self(HANDLE process) {
+    const DWORD pid = GetProcessId(process);
+    if (created(process) > created(GetCurrentProcess())) {
+        return false;
+    }
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) {
         return true; /* unknown: counted as a child, so the shell is skipped (the safe side) */
@@ -264,7 +277,7 @@ bool is_cmd_with_children(HANDLE process) {
     uint32_t unopened = 0;
     /* A failed lookup counts as having children: skipping a shell is safe, signaling one at its prompt is not. */
     return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) != WK_OK || children != 0 ||
-           unopened != 0 || is_parent_of_self(GetProcessId(process));
+           unopened != 0 || is_parent_of_self(process);
 }
 
 /* Handles closed however the call ends. */

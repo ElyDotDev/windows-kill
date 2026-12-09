@@ -17,8 +17,6 @@ export interface NativeOutcome {
   exited: number;
   /** Sent SIGKILL after forceAfterMs, successfully. */
   forced: boolean;
-  /** The wait was cancelled. */
-  cancelled: boolean;
 }
 
 /** A Promise form's promise: cancel() ends its wait at once, and nothing is forced after it. */
@@ -29,7 +27,6 @@ export interface NativeTree {
   status: number;
   win32Error: number;
   unopened: number;
-  cancelled: boolean;
   entries: NativeOutcome[];
 }
 
