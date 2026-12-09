@@ -1,7 +1,7 @@
 """Hatchling build hook: one wheel per Windows architecture, or the pure wheel.
 
 WK_WHEEL_PLATFORM=win_amd64, win32 or win_arm64 builds that architecture's wheel, with windows_kill.dll and
-its helpers from src/windows_kill/_bin/ (put there from the CMake build: build-msvc/<arch>/). Unset, it
+its helpers from src/windows_kill/_bin/ (put there from the CMake build: out/msvc/<arch>/, or build-msvc/<arch>/ in CI). Unset, it
 builds the pure py3-none-any wheel, without binaries, for Linux and macOS.
 """
 

@@ -2,7 +2,7 @@
 #
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 [-Source <repo>] [-Out <dir>] [-Arch x86,x64,arm64] [-Node]
 #   -Source  the repository folder (default: this script's parent folder)
-#   -Out     where the build trees go, one per architecture (default: <Source>\build-msvc)
+#   -Out     where the build trees go, one per architecture (default: <Source>\out\msvc)
 #   -Arch    which architectures to build (default: all three)
 #   -Node    also build the Node.js addon (<Out>\<arch>\node-prebuild), against
 #            bindings\node\node_modules\node-api-headers (npm ci in bindings\node first)
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $Arch = @($Arch | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $unknown = @($Arch | Where-Object { @('x86', 'x64', 'arm64') -notcontains $_ })
 if ($unknown.Count -gt 0 -or $Arch.Count -eq 0) { throw "-Arch takes x86, x64 and arm64; got '$($Arch -join ',')'" }
-if (-not $Out) { $Out = Join-Path $Source 'build-msvc' }
+if (-not $Out) { $Out = Join-Path $Source 'out\msvc' }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $log = Join-Path $Out 'build-msvc.log'
 Remove-Item $log -ErrorAction SilentlyContinue

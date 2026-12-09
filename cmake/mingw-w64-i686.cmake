@@ -1,7 +1,7 @@
 # Cross-compile for 32-bit Windows with MinGW-w64 (GCC) from Linux or WSL.
 #
-#   cmake -S . -B build-mingw32 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake
-#   cmake --build build-mingw
+#   cmake -S . -B out/mingw32 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake
+#   cmake --build out/mingw32
 
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR i686)

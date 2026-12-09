@@ -2,7 +2,7 @@
 #
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1 -Build <dir> [-Out <dir>] [-Tag <tag>]
 #   -Build  the -Out folder of build-msvc.ps1 (holds x86\Release, x64\Release, arm64\Release)
-#   -Out    where the zips and SHA256SUMS.txt go (default: <repo>\dist)
+#   -Out    where the zips and SHA256SUMS.txt go (default: <repo>\out\dist)
 #   -Tag    a release tag such as v4.0.0-beta.1; refused unless it is "v" + the version in the header
 #
 # The version comes from include\windows_kill.h. Every architecture must be built: a missing file
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $Out) { $Out = Join-Path $repo 'dist' }
+if (-not $Out) { $Out = Join-Path $repo 'out\dist' }
 
 # The version, as the CLI and the version resources show it: 4.0.0, or 4.0.0-beta.1.
 $header = Get-Content (Join-Path $repo 'include\windows_kill.h')

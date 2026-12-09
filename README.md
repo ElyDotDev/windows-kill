@@ -129,15 +129,15 @@ You need CMake 3.21+ and a C++20 compiler: MinGW-w64 (on Windows or cross-compil
 
 ```bash
 # Cross-compiling from Linux or WSL
-cmake -S . -B build-mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
-cmake --build build-mingw
+cmake -S . -B out/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
+cmake --build out/mingw
 
 # On Windows, from an MSYS2 UCRT64 shell
-cmake -S . -B build-mingw -G Ninja
-cmake --build build-mingw
+cmake -S . -B out/mingw -G Ninja
+cmake --build out/mingw
 ```
 
-With Visual Studio, `powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1` builds all three architectures. `-DBUILD_SHARED_LIBS=ON` gives you a DLL instead of a static library. The [contributing guide](CONTRIBUTING.md) has the other options and how to run the tests.
+With Visual Studio, `powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1` builds all three architectures, into `out\msvc`. Every build goes under `out/`, which git ignores. `-DBUILD_SHARED_LIBS=ON` gives you a DLL instead of a static library. The [contributing guide](CONTRIBUTING.md) has the other options and how to run the tests.
 
 ## Thanks
 windows-kill stands on the shoulders of [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) and its [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal).
