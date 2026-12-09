@@ -31,6 +31,10 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 
 - `github.com/ElyDotDev/windows-kill/bindings/go/v4`: `Kill`, `KillHandle` and `KillTree`, with `Wait`, `ForceAfter`, and a `context` that cancels the wait. It loads `windows_kill.dll` without cgo: from next to the program, or else the copy it carries, written to `%LOCALAPPDATA%\windows-kill` on first use with the helpers. See [bindings/go](bindings/go#readme).
 
+### NuGet package (new)
+
+- `WindowsKill` for .NET 8 and later: `ProcessKiller.Kill` (a PID or a `Process`), `KillTree` and their `Async` forms, with `Wait`, `ForceAfter` and a `CancellationToken`. It carries `windows_kill.dll` and the helpers for x64, x86 and ARM64. See [bindings/dotnet](bindings/dotnet#readme). Not on NuGet yet.
+
 ### npm package
 
 - Fixed: aborting `cancelSignal` just as `forceAfter`'s time ran out could still end the process. Nothing is forced once cancelled now.

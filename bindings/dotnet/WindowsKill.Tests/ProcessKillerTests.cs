@@ -1,0 +1,112 @@
+using System;
+using System.Diagnostics;
+using System.Reflection;
+using System.Threading;
+using Xunit;
+
+namespace WindowsKill.Tests;
+
+// Real processes: ping in a console of its own. It exits on Ctrl+C; on Ctrl+Break it prints its statistics
+// and goes on, which makes it a process that ignores the signal.
+public sealed class ProcessKillerTests
+{
+    private static Process Start(string file, string arguments)
+    {
+        var p = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized })!;
+        Thread.Sleep(1000); // its console and Ctrl handler are set up
+        return p;
+    }
+
+    private static Process Ping() => Start("ping", "-n 30 127.0.0.1");
+
+    private static void End(Process p)
+    {
+        try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        p.WaitForExit();
+    }
+
+    [Fact]
+    public void TheLibraryIsThePackagesVersion()
+    {
+        var version = typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        Assert.Equal(version.Split('+')[0], ProcessKiller.LibraryVersion);
+    }
+
+    [Fact]
+    public void CtrlCAndTheWait()
+    {
+        var p = Ping();
+        var outcome = ProcessKiller.Kill(p.Id, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        Assert.True(outcome.Exited == true);
+        Assert.False(outcome.Forced);
+        End(p);
+    }
+
+    [Fact]
+    public void ForceAfterEndsOneThatIgnoresIt()
+    {
+        var p = Ping();
+        var outcome = ProcessKiller.Kill(p.Id, Signal.Break, new KillOptions { ForceAfter = TimeSpan.FromMilliseconds(300) });
+        Assert.True(outcome.Forced);
+        Assert.True(outcome.Exited == true);
+        End(p);
+    }
+
+    [Fact]
+    public void ThroughTheProcessHandle()
+    {
+        var p = Ping();
+        var outcome = ProcessKiller.Kill(p, Signal.Break, new KillOptions { Wait = TimeSpan.FromSeconds(5), ForceAfter = TimeSpan.FromMilliseconds(300) });
+        Assert.Equal((p.Id, true, (bool?)true), (outcome.ProcessId, outcome.Forced, outcome.Exited));
+        End(p);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task CancellingEndsTheWaitAndNothingIsForced()
+    {
+        var p = Ping();
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        var began = Stopwatch.StartNew();
+        var outcome = await ProcessKiller.KillAsync(p.Id, Signal.Break,
+            new KillOptions { Wait = TimeSpan.FromSeconds(10), ForceAfter = TimeSpan.FromSeconds(1) }, cts.Token);
+        Assert.True(began.ElapsedMilliseconds < 900, $"{began.ElapsedMilliseconds} ms");
+        Assert.Equal((false, (bool?)false), (outcome.Forced, outcome.Exited));
+        Thread.Sleep(1500); // past ForceAfter
+        Assert.False(p.HasExited, "forced after the cancel");
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(p.Id, Signal.Int, null, cts.Token));
+        End(p);
+    }
+
+    [Fact]
+    public void ATreeSkipsItsCmdAndEndsWithItsChild()
+    {
+        var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
+        var tree = ProcessKiller.KillTree(p.Id, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        Assert.Equal(2, tree.Processes.Count);
+        Assert.True(tree.Ok);
+        Assert.Equal((p.Id, true), (tree.Processes[1].ProcessId, tree.Processes[1].Skipped));
+        Assert.False(tree.Processes[0].Skipped);
+        End(p);
+    }
+
+    [Fact]
+    public void TheCarriedHelperRuns()
+    {
+        var p = Ping();
+        var outcome = ProcessKiller.Kill(p.Id, Signal.Int, new KillOptions { Methods = Methods.Helper, Wait = TimeSpan.FromSeconds(10) });
+        Assert.Equal((Methods.Helper, (bool?)true), (outcome.Method, outcome.Exited));
+        End(p);
+    }
+
+    [Fact]
+    public void Errors()
+    {
+        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(0x7FFFFFF0, Signal.Int, new KillOptions { Wait = TimeSpan.FromMilliseconds(100) }));
+        Assert.Equal(KillStatus.NoSuchProcess, e.Status);
+        Assert.Contains("pid 2147483632", e.Message);
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.Throws<WindowsKillException>(() => ProcessKiller.KillTree(0x7FFFFFF0, Signal.Int)).Status);
+        var forced = Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(0x7FFFFFF0, Signal.Kill, new KillOptions { ForceAfter = TimeSpan.FromSeconds(1) }));
+        Assert.Equal(KillStatus.InvalidArgument, forced.Status);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(1234, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(-1) }));
+    }
+}

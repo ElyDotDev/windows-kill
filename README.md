@@ -30,6 +30,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **Python:** `pip install --pre windows-kill`. This also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
 - **Rust:** the `windows-kill` crate, not on crates.io yet. See [bindings/rust](bindings/rust#readme).
 - **Go:** `github.com/ElyDotDev/windows-kill/bindings/go/v4`, without cgo. See [bindings/go](bindings/go#readme).
+- **.NET:** the `WindowsKill` NuGet package, not on NuGet yet. See [bindings/dotnet](bindings/dotnet#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
 4.0.0 is in beta (4.0.0-beta.8), so details may still change before the final release.

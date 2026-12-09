@@ -1,0 +1,66 @@
+# windows-kill for .NET
+
+Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
+
+Windows has no `kill -INT`, and .NET's `Process.Kill` can only end a process outright. windows-kill reaches one process on any console and asks it to stop, the way Ctrl+C typed in its window would. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work; the package carries it, signed, for x64, x86 and ARM64. .NET 8 or later.
+
+```sh
+dotnet add package WindowsKill --prerelease
+```
+
+## Use
+
+```csharp
+using WindowsKill;
+
+// Ctrl+C, and wait up to 10 s for it to exit.
+var outcome = ProcessKiller.Kill(pid, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+if (outcome.Exited == false)
+    Console.WriteLine("still running");
+
+// Ctrl+C; if it's still running 5 s later, end it.
+outcome = await ProcessKiller.KillAsync(pid, Signal.Int, new KillOptions { ForceAfter = TimeSpan.FromSeconds(5) });
+
+// The process and everything under it, deepest first.
+var tree = ProcessKiller.KillTree(pid, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+foreach (var p in tree.Processes)
+    Console.WriteLine($"{p.ProcessId}: {p.Outcome?.Exited} {p.Error?.Message}");
+```
+
+`ProcessKiller.Kill(process, …)` takes a `Process` and signals it through its handle: while that is open, its PID can't go to another process.
+
+A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason` and `Win32Error`). A process still running after the wait is no error: `outcome.Exited` is false. Cancelling the `CancellationToken` ends the wait at once and returns the outcome, and nothing is forced after it; a token already cancelled throws `OperationCanceledException` before anything is sent.
+
+| Signal | On Windows |
+| --- | --- |
+| `Signal.Int` | Ctrl+C. |
+| `Signal.Break` | Ctrl+Break. |
+| `Signal.Term` | Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program without one. It may refuse: `outcome.Requested` is true, and a wait tells you whether it exited. |
+| `Signal.Close` | The console close event, as when its console window is closed. |
+| `Signal.Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
+
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) may ignore Ctrl+C, and the send still succeeds. Send `Signal.Break` to those, or set `ForceAfter`.
+
+### Options
+
+| `KillOptions` | |
+| --- | --- |
+| `Wait` | Wait for the process to exit; `outcome.Exited` tells whether it did. |
+| `ForceAfter` | If it is still running this long after the signal, end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when the last process was signaled; a skipped `cmd.exe` is never forced. Not with `Signal.Kill`. |
+| `AllowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
+| `CloseEndsProcess` | `Signal.Close` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
+| `Methods` | Delivery methods to allow: `Methods.Kernel32 \| Methods.Helper`, and so on. The default is right for nearly everyone. |
+| `Trace` | Write each delivery attempt to stderr. |
+| `DescendantsOnly` | Trees: signal only what's under the process. |
+
+### Trees
+
+`KillTree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. `WindowsKillException` means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.Processes`, and `tree.Ok` tells whether all of them got it (and, with a wait, exited).
+
+## The files
+
+The package puts `windows_kill.dll` and its helper programs (`wk-helper-*.exe`) in `runtimes/win-<arch>/native/`. A build for one runtime (`-r win-x64`) copies them next to your program; a portable build keeps them under `runtimes/`. Either way the helpers sit beside the DLL, where the library looks for them.
+
+## License
+
+MIT

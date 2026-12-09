@@ -1,0 +1,394 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace WindowsKill;
+
+/// <summary>What to send.</summary>
+public enum Signal
+{
+    /// <summary>Ctrl+Break (CTRL_BREAK_EVENT).</summary>
+    Break = 1,
+    /// <summary>Ctrl+C (CTRL_C_EVENT).</summary>
+    Int = 2,
+    /// <summary>The console close event, as when the target's console window is closed; to the target only.</summary>
+    Close = 3,
+    /// <summary>Ends the process at once (TerminateProcess), with no cleanup. Its children keep running.</summary>
+    Kill = 9,
+    /// <summary>Asks the program to close: WM_CLOSE to its windows, or the close event for a console program
+    /// without one. It may refuse: the outcome is then <see cref="KillOutcome.Requested"/>.</summary>
+    Term = 15,
+}
+
+/// <summary>Ways of delivering a signal. The default list is right for nearly everyone.</summary>
+[Flags]
+public enum Methods : uint
+{
+    /// <summary>Nothing was delivered (a skipped process of a tree).</summary>
+    None = 0,
+    /// <summary>A helper process attaches to the target's console and sends the event there.</summary>
+    Helper = 0x01,
+    /// <summary>The target's own Ctrl handler routine, started in it as a thread.</summary>
+    Kernel32 = 0x02,
+    /// <summary>WM_CLOSE to the target's windows (<see cref="Signal.Term"/>).</summary>
+    Window = 0x10,
+    /// <summary>TerminateProcess (<see cref="Signal.Kill"/>).</summary>
+    Terminate = 0x20,
+}
+
+/// <summary>Why a signal wasn't sent.</summary>
+public enum KillStatus
+{
+    /// <summary>A bad PID, signal or option: nothing was sent.</summary>
+    InvalidArgument = 1,
+    /// <summary>No such process.</summary>
+    NoSuchProcess = 2,
+    /// <summary>Access denied.</summary>
+    Permission = 3,
+    /// <summary>The target has no console the console methods can reach.</summary>
+    NotAttached = 4,
+    /// <summary>Every enabled method failed before delivering; <see cref="WindowsKillException.Reason"/> says why.</summary>
+    MethodUnavailable = 5,
+    /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>).</summary>
+    System = 6,
+}
+
+/// <summary>Why no method could deliver the signal.</summary>
+public enum KillReason
+{
+    /// <summary>No reason given.</summary>
+    None = 0,
+    /// <summary>The signal or target isn't handled by any enabled method.</summary>
+    NotSupported = 1,
+    /// <summary>An opt-in is missing (<see cref="KillOptions.AllowConsoleWide"/>).</summary>
+    FlagRequired = 2,
+    /// <summary>A helper program is missing next to the library, or can't start.</summary>
+    HelperMissing = 3,
+    /// <summary>This process shares the target's console.</summary>
+    SharedConsole = 4,
+    /// <summary>The target has no top-level window to close.</summary>
+    NoWindow = 5,
+    /// <summary>A helper next to the library is from another version.</summary>
+    HelperMismatch = 6,
+    /// <summary>Other processes share the target's console (<see cref="KillOptions.AllowConsoleWide"/>).</summary>
+    OthersOnConsole = 7,
+    /// <summary>The Ctrl handler routine is not at the same address in the target.</summary>
+    RoutineMismatch = 8,
+}
+
+/// <summary>How to send, and what to do after. The defaults send with the default methods and don't wait.</summary>
+public sealed record KillOptions
+{
+    /// <summary>Wait up to this long for the process to exit; <see cref="KillOutcome.Exited"/> tells whether it
+    /// did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile is
+    /// never mistaken for it.</summary>
+    public TimeSpan? Wait { get; init; }
+
+    /// <summary>If the process is still running this long after the signal, end it (TerminateProcess) through
+    /// the handle held since before the signal, then wait at least 1 s more for it to exit. Only once the signal
+    /// was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when the last
+    /// process was signaled; a skipped cmd.exe is never forced. Not with <see cref="Signal.Kill"/>.</summary>
+    public TimeSpan? ForceAfter { get; init; }
+
+    /// <summary>When the target can only be reached through its console, signal every process on that console,
+    /// as Ctrl+C typed in it would. This process is never signaled. Not for trees.</summary>
+    public bool AllowConsoleWide { get; init; }
+
+    /// <summary><see cref="Signal.Close"/> only: wait up to this long (at most an hour) for the close handler to
+    /// return, then end the process if it's still running, as Windows does on a real console close. Not for
+    /// trees.</summary>
+    public TimeSpan? CloseEndsProcess { get; init; }
+
+    /// <summary>The delivery methods to try, in the library's order; null for the default.</summary>
+    public Methods? Methods { get; init; }
+
+    /// <summary>Write each delivery attempt to stderr.</summary>
+    public bool Trace { get; init; }
+
+    /// <summary>Trees only: signal the descendants, not the process itself.</summary>
+    public bool DescendantsOnly { get; init; }
+}
+
+/// <summary>What happened to a process the signal reached.</summary>
+public sealed record KillOutcome
+{
+    /// <summary>The process.</summary>
+    public int ProcessId { get; init; }
+
+    /// <summary>How it was delivered; <see cref="Methods.None"/> for a skipped process of a tree.</summary>
+    public Methods Method { get; init; }
+
+    /// <summary>The request was posted (<see cref="Signal.Term"/>), but the program may still refuse it.</summary>
+    public bool Requested { get; init; }
+
+    /// <summary>With a wait: whether it exited within it. Null without a wait.</summary>
+    public bool? Exited { get; init; }
+
+    /// <summary>With <see cref="KillOptions.ForceAfter"/>: it was still running then, and was ended.</summary>
+    public bool Forced { get; init; }
+
+    /// <summary>Another process joined the target's console during the send and may have received the signal too.</summary>
+    public bool OthersMayHaveReceived { get; init; }
+
+    /// <summary><see cref="Signal.Close"/> with <see cref="KillOptions.CloseEndsProcess"/>: it was still running
+    /// after its handler and couldn't be ended.</summary>
+    public bool ProcessNotEnded { get; init; }
+}
+
+/// <summary>A signal that wasn't sent, or a tree that couldn't be listed.</summary>
+public sealed class WindowsKillException : Exception
+{
+    internal WindowsKillException(KillStatus status, int processId, KillReason reason, int win32Error)
+        : base(Describe(status, processId, reason, win32Error))
+    {
+        Status = status;
+        ProcessId = processId;
+        Reason = reason;
+        Win32Error = win32Error;
+    }
+
+    /// <summary>Why it wasn't sent.</summary>
+    public KillStatus Status { get; }
+
+    /// <summary>The process, 0 if none.</summary>
+    public int ProcessId { get; }
+
+    /// <summary>Why no method could deliver it.</summary>
+    public KillReason Reason { get; }
+
+    /// <summary>The Windows error behind it, 0 if none.</summary>
+    public int Win32Error { get; }
+
+    private static string Describe(KillStatus status, int processId, KillReason reason, int win32Error)
+    {
+        var text = "windows-kill: " + Native.Text(Native.wk_status_string((int)status));
+        if (processId != 0)
+            text += $" (pid {processId})";
+        if (reason != KillReason.None)
+            text += ": " + Native.Text(Native.wk_reason_string((int)reason));
+        if (win32Error != 0)
+            text += $" (Windows error {win32Error})";
+        return text;
+    }
+}
+
+/// <summary>One process of a tree.</summary>
+public sealed record TreeProcess
+{
+    /// <summary>The process.</summary>
+    public int ProcessId { get; init; }
+
+    /// <summary>A cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate
+    /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced; only
+    /// <see cref="KillOutcome.Exited"/> is meaningful.</summary>
+    public bool Skipped { get; init; }
+
+    /// <summary>The signal's outcome; null when it wasn't sent (see <see cref="Error"/>).</summary>
+    public KillOutcome? Outcome { get; init; }
+
+    /// <summary>Why the signal wasn't sent to it.</summary>
+    public WindowsKillException? Error { get; init; }
+}
+
+/// <summary>A tree's outcome.</summary>
+public sealed record TreeOutcome
+{
+    /// <summary>Deepest process first, the process itself last.</summary>
+    public IReadOnlyList<TreeProcess> Processes { get; init; } = Array.Empty<TreeProcess>();
+
+    /// <summary>Descendants found but not openable by this process (an elevated one, say): not signaled.</summary>
+    public int Unopened { get; init; }
+
+    /// <summary>Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited.</summary>
+    public bool Ok
+    {
+        get
+        {
+            if (Unopened != 0)
+                return false;
+            foreach (var p in Processes)
+            {
+                if (p.Error is { Status: KillStatus.NoSuchProcess })
+                    continue; // exited before its turn
+                if (p.Error != null || p.Outcome?.Exited == false)
+                    return false;
+            }
+            return true;
+        }
+    }
+}
+
+/// <summary>Sends signals to Windows processes through windows_kill.dll.</summary>
+[SupportedOSPlatform("windows")]
+public static class ProcessKiller
+{
+    /// <summary>The library's version, as written in its header: "4.0.0-beta.8".</summary>
+    public static string LibraryVersion => Native.Text(Native.wk_version_string());
+
+    /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/>, then (with
+    /// <see cref="KillOptions.Wait"/> or <see cref="KillOptions.ForceAfter"/>) waits for it. A process still
+    /// running after the wait is no error: <see cref="KillOutcome.Exited"/> is false. Cancelling ends the wait at
+    /// once, and nothing is forced after it; a token already cancelled sends nothing.</summary>
+    /// <exception cref="WindowsKillException">The signal wasn't sent.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A time is negative or too long.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled before anything was sent.</exception>
+    public static KillOutcome Kill(int processId, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (opts, wait) = Raw(signal, options);
+        var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
+        WithCancel(cancellationToken, cancel => Native.wk_send_wait((uint)processId, (int)signal, ref opts, ref wait, cancel, ref r));
+        r.Pid = (uint)processId;
+        return Result(r);
+    }
+
+    /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the process's handle:
+    /// while it is open, its PID can't go to another process.</summary>
+    public static KillOutcome Kill(Process process, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        var (opts, wait) = Raw(signal, options);
+        var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
+        var handle = process.SafeHandle;
+        WithCancel(cancellationToken, cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r));
+        return Result(r);
+    }
+
+    /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/> and all its descendants,
+    /// the way the command line's --tree does: deepest first, each one alone, through handles held from before
+    /// the first send. For <see cref="Signal.Int"/> and <see cref="Signal.Break"/> a cmd.exe with children is
+    /// skipped (see <see cref="TreeProcess.Skipped"/>).</summary>
+    /// <exception cref="WindowsKillException">The tree couldn't be listed; nothing was sent.</exception>
+    public static TreeOutcome KillTree(int processId, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (opts, wait) = Raw(signal, options);
+        var t = new Native.TreeResult
+        {
+            StructSize = (uint)Marshal.SizeOf<Native.TreeResult>(),
+            EntrySize = (uint)Marshal.SizeOf<Native.ProcessResult>(),
+        };
+        var entries = IntPtr.Zero;
+        WithCancel(cancellationToken, cancel => Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t));
+        var list = new List<Native.ProcessResult>();
+        if (entries != IntPtr.Zero)
+        {
+            try
+            {
+                for (var i = 0; i < t.Count; i++)
+                    list.Add(Marshal.PtrToStructure<Native.ProcessResult>(entries + i * (int)t.EntrySize));
+            }
+            finally
+            {
+                Native.wk_free_results(entries);
+            }
+        }
+        if (t.Status != Native.StatusOk)
+            throw new WindowsKillException((KillStatus)t.Status, processId, KillReason.None, (int)t.Win32Error);
+        var processes = new List<TreeProcess>();
+        foreach (var r in list)
+        {
+            if (r.Skipped != 0)
+            {
+                processes.Add(new TreeProcess { ProcessId = (int)r.Pid, Skipped = true, Outcome = new KillOutcome { ProcessId = (int)r.Pid, Exited = Exited(r) } });
+                continue;
+            }
+            try
+            {
+                processes.Add(new TreeProcess { ProcessId = (int)r.Pid, Outcome = Result(r) });
+            }
+            catch (WindowsKillException e)
+            {
+                processes.Add(new TreeProcess { ProcessId = (int)r.Pid, Error = e });
+            }
+        }
+        return new TreeOutcome { Processes = processes, Unopened = (int)t.Unopened };
+    }
+
+    /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
+    public static Task<KillOutcome> KillAsync(int processId, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary><see cref="KillTree"/> on a thread of its own.</summary>
+    public static Task<TreeOutcome> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    private static void WithCancel(CancellationToken token, Action<IntPtr> send)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!token.CanBeCanceled)
+        {
+            send(IntPtr.Zero);
+            return;
+        }
+        var cancel = Native.wk_cancel_create();
+        if (cancel == IntPtr.Zero)
+            throw new Win32Exception();
+        try
+        {
+            // Disposing the registration waits for a wk_cancel_set under way, so it is freed after.
+            using (token.Register(() => Native.wk_cancel_set(cancel)))
+                send(cancel);
+        }
+        finally
+        {
+            Native.wk_cancel_free(cancel);
+        }
+    }
+
+    private static uint Ms(TimeSpan t, uint max, string name)
+    {
+        if (t < TimeSpan.Zero || t.TotalMilliseconds > max)
+            throw new ArgumentOutOfRangeException(name, t, $"must be 0 to {max} ms");
+        return (uint)t.TotalMilliseconds;
+    }
+
+    private static (Native.Options, Native.WaitOptions) Raw(Signal signal, KillOptions? o)
+    {
+        o ??= new KillOptions();
+        var opts = new Native.Options
+        {
+            StructSize = (uint)Marshal.SizeOf<Native.Options>(),
+            Methods = o.Methods is { } m ? (uint)m : Native.MethodDefault,
+            Flags = (o.Trace ? Native.FlagDebugTrace : 0) | (o.AllowConsoleWide ? Native.FlagAllowConsoleWide : 0) |
+                    (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in
+            CloseEndMs = o.CloseEndsProcess is { } c ? Math.Max(Ms(c, Native.CloseEndMsMax, nameof(o.CloseEndsProcess)), 1) : 0,
+        };
+        var wait = new Native.WaitOptions
+        {
+            StructSize = (uint)Marshal.SizeOf<Native.WaitOptions>(),
+            WaitMs = o.Wait is { } w ? Ms(w, Native.MaxWait, nameof(o.Wait)) : Native.NoWait,
+            ForceAfterMs = o.ForceAfter is { } f ? Ms(f, Native.MaxWait, nameof(o.ForceAfter)) : Native.NoWait,
+            TreeFlags = o.DescendantsOnly ? Native.TreeDescendantsOnly : 0,
+        };
+        return (opts, wait);
+    }
+
+    private static bool? Exited(Native.ProcessResult r) => r.Exited < 0 ? null : r.Exited == 1;
+
+    private static KillOutcome Result(Native.ProcessResult r)
+    {
+        if (r.Status != Native.StatusOk && r.Status != Native.StatusRequested)
+            throw new WindowsKillException((KillStatus)r.Status, (int)r.Pid, (KillReason)r.Reason, (int)r.Win32Error);
+        return new KillOutcome
+        {
+            ProcessId = (int)r.Pid,
+            Method = (Methods)r.MethodUsed,
+            Requested = r.Status == Native.StatusRequested,
+            Exited = Exited(r),
+            Forced = r.Forced != 0,
+            OthersMayHaveReceived = (r.Notes & Native.NoteOthersMayHaveReceived) != 0,
+            ProcessNotEnded = (r.Notes & Native.NoteProcessNotEnded) != 0,
+        };
+    }
+}

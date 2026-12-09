@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>WindowsKill</PackageId>
+    <Version>4.0.0-beta.8</Version>
+    <Authors>ElyDotDev</Authors>
+    <Description>Send Ctrl+C, Ctrl+Break, close and other signals to Windows processes, one process or a whole tree, then wait for them to exit or end them.</Description>
+    <PackageTags>windows;signal;ctrl-c;kill;process</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/dotnet#readme</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/ElyDotDev/windows-kill</RepositoryUrl>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../README.md" Pack="true" PackagePath="/" />
+    <!-- windows_kill.dll and the helpers per architecture, put here by the release workflow: NuGet copies
+         them next to the program (or keeps them under runtimes/), the helpers always beside the DLL. -->
+    <None Include="runtimes/**" Pack="true" PackagePath="runtimes" />
+  </ItemGroup>
+
+</Project>
