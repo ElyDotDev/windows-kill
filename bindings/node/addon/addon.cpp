@@ -28,9 +28,8 @@
 
 #include <windows.h>
 
-#include <algorithm>
+#include <atomic>
 #include <cstdint>
-#include <cwchar>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -51,17 +50,12 @@ struct SendOutcome {
     bool cancelled = false; /* the wait was cancelled */
 };
 
-/* A Promise job's cancel event, set by the promise's cancel(); null in the blocking form. */
+/* A Promise job's wk_cancel, set by the promise's cancel(); null in the blocking form. */
 struct Cancel {
-    HANDLE event = nullptr;
-    std::mutex lock;        /* held by cancel() and by a force: never a force after a cancel */
-    bool cancelled = false;
-    Cancel() : event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
-    ~Cancel() {
-        if (event != nullptr) {
-            CloseHandle(event);
-        }
-    }
+    wk_cancel* native = wk_cancel_create();
+    std::atomic<bool> cancelled{false};
+    Cancel() = default;
+    ~Cancel() { wk_cancel_free(native); }
     Cancel(const Cancel&) = delete;
     Cancel& operator=(const Cancel&) = delete;
 };
@@ -86,292 +80,75 @@ struct TreeRequest {
 };
 
 struct TreeOutcome {
-    wk_status status = WK_OK; /* of opening the target and listing its descendants */
+    wk_status status = WK_OK; /* opening the target and listing its descendants */
     uint32_t win32_error = 0;
     uint32_t unopened = 0;
     bool cancelled = false;
     std::vector<SendOutcome> entries;
 };
 
-wk_status status_for_open_error(DWORD error) {
-    return error == ERROR_INVALID_PARAMETER ? WK_ERR_NO_SUCH_PROCESS
-           : error == ERROR_ACCESS_DENIED   ? WK_ERR_PERMISSION
-                                            : WK_ERR_SYSTEM;
+/* -1 (none) or a time in ms, as the library takes it. */
+uint32_t library_ms(int64_t ms) {
+    return ms < 0 ? WK_NO_WAIT : ms > static_cast<int64_t>(WK_MAX_WAIT) ? WK_MAX_WAIT : static_cast<uint32_t>(ms);
 }
 
-DWORD wait_ms_dword(int64_t ms) {
-    return ms >= static_cast<int64_t>(INFINITE) ? INFINITE - 1 : static_cast<DWORD>(ms);
+wk_wait_options wait_options(int64_t wait_ms, int64_t force_after_ms, uint32_t tree_flags) {
+    return wk_wait_options{sizeof(wk_wait_options), library_ms(wait_ms), library_ms(force_after_ms), tree_flags};
 }
 
-enum class Waited { exited, timeout, cancelled };
-
-/* Waits up to ms for the process to exit, or for the cancel event (when there is one). */
-Waited wait_for(HANDLE process, const std::shared_ptr<Cancel>& cancel, int64_t ms) {
-    const HANDLE handles[2] = {process, cancel ? cancel->event : nullptr};
-    const DWORD r = WaitForMultipleObjects(cancel ? 2 : 1, handles, FALSE, wait_ms_dword(ms));
-    return r == WAIT_OBJECT_0 ? Waited::exited : r == WAIT_OBJECT_0 + 1 ? Waited::cancelled : Waited::timeout;
+/* cancel() was called, and the process wasn't seen to exit: the wait was cut short. */
+bool cut_short(const std::shared_ptr<Cancel>& cancel, int32_t exited) {
+    return cancel && cancel->cancelled && exited != 1;
 }
 
-/* SIGKILL (TerminateProcess) through the held handle, with the request's trace flag; never once cancelled. */
-bool force(HANDLE process, const wk_options& given, const std::shared_ptr<Cancel>& cancel) {
-    std::unique_lock<std::mutex> held;
-    if (cancel) {
-        held = std::unique_lock<std::mutex>(cancel->lock);
-        if (cancel->cancelled) {
-            return false;
-        }
-    }
-    wk_options opts = given;
-    opts.methods = WK_METHOD_TERMINATE;
-    opts.flags = (given.flags & WK_FLAG_DEBUG_TRACE) | WK_FLAG_ALLOW_TERMINATE;
-    wk_result result{};
-    result.struct_size = sizeof(wk_result);
-    return wk_succeeded(wk_send_handle(process, WK_SIGKILL, &opts, &result));
-}
-
-/* Ticks left until deadline, 0 once it has passed. */
-int64_t left_until(ULONGLONG deadline) {
-    const ULONGLONG now = GetTickCount64();
-    return now < deadline ? static_cast<int64_t>(deadline - now) : 0;
-}
-
-/* TerminateProcess returns before the process has ended: after a force, wait at least this long for it. */
-constexpr int64_t kForceGraceMs = 1000;
-
-/*
- * The wait after a successful send: until the process exits, up to wait_ms; with force_after_ms, a process
- * still running by then is sent SIGKILL first (and then waited for at least kForceGraceMs). One deadline:
- * started is when the wait began.
- */
-void wait_after_send(HANDLE process, ULONGLONG started, int64_t wait_ms, int64_t force_after_ms,
-                     const std::shared_ptr<Cancel>& cancel, const wk_options& opts, SendOutcome& out) {
-    const ULONGLONG deadline = started + static_cast<ULONGLONG>(wait_ms);
-    if (force_after_ms >= 0) {
-        const Waited first = wait_for(process, cancel, left_until(started + static_cast<ULONGLONG>(force_after_ms)));
-        if (first != Waited::timeout) {
-            out.exited = first == Waited::exited ? 1 : 0;
-            out.cancelled = first == Waited::cancelled;
-            return;
-        }
-        out.forced = force(process, opts, cancel);
-    }
-    const int64_t left = left_until(deadline);
-    /* (std::max): windows.h defines a max macro. */
-    const Waited waited = wait_for(process, cancel, out.forced ? (std::max)(left, kForceGraceMs) : left);
-    out.exited = waited == Waited::exited ? 1 : 0;
-    out.cancelled = waited == Waited::cancelled;
-}
-
-/*
- * As in the library: OpenProcess ignores a PID's two low bits, so 1233 would open process 1232. The
- * library refuses such a PID in wk_send and wk_open_descendants; this file opens processes by PID
- * itself and hands the handles on, so it refuses them too.
- */
-constexpr uint32_t kPidIgnoredBits = 3;
-
-/*
- * The handle held across a send and its wait. To force it, with PROCESS_TERMINATE too, so the SIGKILL goes
- * to this same process; a process that refuses that right is held without it (forcing it then fails).
- */
-HANDLE open_held(uint32_t pid, bool to_force) {
-    const DWORD access = PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
-    if (to_force) {
-        const HANDLE process = OpenProcess(access | PROCESS_TERMINATE, FALSE, pid);
-        if (process != nullptr || GetLastError() != ERROR_ACCESS_DENIED) {
-            return process;
-        }
-    }
-    return OpenProcess(access, FALSE, pid);
-}
-
-SendOutcome run_send(const SendRequest& request) {
+SendOutcome from_library(const wk_process_result& r, const std::shared_ptr<Cancel>& cancel) {
     SendOutcome out;
-    out.pid = request.pid;
+    out.pid = r.pid;
+    out.skipped = r.skipped != 0;
     out.result.struct_size = sizeof(wk_result);
-    if (request.wait_ms < 0) {
-        wk_send(request.pid, request.sig, &request.opts, &out.result);
-        return out;
-    }
-    if ((request.pid & kPidIgnoredBits) != 0) {
-        out.result.status = WK_ERR_INVALID_ARGUMENT;
-        return out;
-    }
-    /*
-     * With a wait, hold the process from before the send and wait on that same handle: opening it
-     * again afterwards could find a new process given the PID after the target exited.
-     */
-    const HANDLE held = open_held(request.pid, request.force_after_ms >= 0);
-    if (held == nullptr) {
-        const DWORD error = GetLastError();
-        out.result.status = status_for_open_error(error);
-        out.result.win32_error = error;
-        return out;
-    }
-    wk_send_handle(held, request.sig, &request.opts, &out.result);
-    if (wk_succeeded(out.result.status)) {
-        wait_after_send(held, GetTickCount64(), request.wait_ms, request.force_after_ms, request.cancel, request.opts,
-                        out);
-    }
-    CloseHandle(held);
+    out.result.status = r.status;
+    out.result.method_used = r.method_used;
+    out.result.win32_error = r.win32_error;
+    out.result.reason = r.reason;
+    out.result.notes = r.notes;
+    out.exited = r.exited;
+    out.forced = r.forced != 0;
+    out.cancelled = cut_short(cancel, r.exited);
     return out;
 }
 
-/* Closes the handles it holds, however the run ends. */
-struct HeldHandles {
-    std::vector<void*> handles;
-    HeldHandles() = default;
-    ~HeldHandles() { wk_close_handles(handles.data(), static_cast<uint32_t>(handles.size())); }
-    HeldHandles(const HeldHandles&) = delete;
-    HeldHandles& operator=(const HeldHandles&) = delete;
-};
-
-/*
- * True for a cmd.exe that has child processes. Sent Ctrl+C or Ctrl+Break while it runs a batch file,
- * cmd.exe asks "Terminate batch job (Y/N)?" once the child exits, and waits for an answer nobody
- * gives. Left alone, it goes on when its children exit. The same rule as the CLI's --tree.
- */
-bool is_cmd_with_children(void* process) {
-    wchar_t path[MAX_PATH] = {0};
-    DWORD size = MAX_PATH;
-    if (!QueryFullProcessImageNameW(static_cast<HANDLE>(process), 0, path, &size)) {
-        return false;
-    }
-    const wchar_t* name = path;
-    for (const wchar_t* c = path; *c != L'\0'; ++c) {
-        if (*c == L'\\' || *c == L'/') {
-            name = c + 1;
-        }
-    }
-    if (_wcsicmp(name, L"cmd.exe") != 0) {
-        return false;
-    }
-    uint32_t children = 0;
-    uint32_t unopened = 0;
-    return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) == WK_OK &&
-           (children != 0 || unopened != 0);
+/* wk_send_wait: the library holds the process from before the send, waits, and forces if asked. */
+SendOutcome run_send(const SendRequest& request) {
+    const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, 0);
+    wk_process_result r{};
+    wk_send_wait(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
+                 &r);
+    return from_library(r, request.cancel);
 }
 
-/*
- * The process's descendants, deepest first, then (include_root) the process, each signaled on its own
- * through a handle held from before the sends. Mirrors the CLI's --tree and --children.
- */
+/* wk_send_tree, with room for most trees at once; asked again (nothing was sent) if the tree is larger. */
 TreeOutcome run_tree(const TreeRequest& request) {
+    const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms,
+                                              request.include_root ? 0u : WK_TREE_DESCENDANTS_ONLY);
+    std::vector<wk_process_result> entries(64);
+    wk_tree_result tree{};
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        tree = wk_tree_result{};
+        wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
+                     entries.data(), static_cast<uint32_t>(entries.size()), &tree);
+        if (tree.status != WK_ERR_BUFFER_TOO_SMALL) {
+            break;
+        }
+        entries.resize(static_cast<std::size_t>(tree.count) + 16);
+    }
     TreeOutcome out;
-    if ((request.pid & kPidIgnoredBits) != 0) {
-        out.status = WK_ERR_INVALID_ARGUMENT;
-        return out;
-    }
-    HeldHandles held;
-    const HANDLE target = open_held(request.pid, request.force_after_ms >= 0);
-    if (target == nullptr) {
-        const DWORD error = GetLastError();
-        out.status = status_for_open_error(error);
-        out.win32_error = error;
-        return out;
-    }
-
-    uint32_t count = 0;
-    wk_status status = WK_ERR_BUFFER_TOO_SMALL;
-    std::size_t capacity = 64;
-    for (int attempt = 0; attempt < 5 && status == WK_ERR_BUFFER_TOO_SMALL; ++attempt) {
-        try {
-            held.handles.assign(capacity, nullptr);
-        } catch (...) {
-            CloseHandle(target);
-            throw;
-        }
-        status = wk_open_descendants_handle(target, held.handles.data(), static_cast<uint32_t>(held.handles.size()),
-                                            &count, &out.unopened);
-        capacity = static_cast<std::size_t>(count) + 16;
-    }
-    if (status != WK_OK) {
-        held.handles.clear();
-        CloseHandle(target);
-        out.status = status;
-        return out;
-    }
-    held.handles.resize(count);
-    if (request.include_root) {
-        try {
-            held.handles.push_back(target); /* closed with the rest */
-        } catch (...) {
-            CloseHandle(target);
-            throw;
-        }
-    } else {
-        CloseHandle(target);
-    }
-
-    /* Decided before anything is sent: once its children have exited, a cmd.exe has none left to tell by. */
-    std::vector<bool> skip(held.handles.size(), false);
-    if (request.sig == WK_SIGINT || request.sig == WK_SIGBREAK) {
-        for (std::size_t i = 0; i < held.handles.size(); ++i) {
-            skip[i] = is_cmd_with_children(held.handles[i]);
-        }
-    }
-
-    std::vector<std::size_t> waited; /* entries to wait for: signaled or skipped */
-    /* Every allocation before the first send: from there on nothing can throw, so a result never
-       loses the record of what was sent. */
-    waited.reserve(held.handles.size());
-    out.entries.resize(held.handles.size());
-    for (std::size_t i = 0; i < held.handles.size(); ++i) {
-        SendOutcome& entry = out.entries[i];
-        entry.pid = GetProcessId(static_cast<HANDLE>(held.handles[i]));
-        entry.result.struct_size = sizeof(wk_result);
-        if (skip[i]) {
-            entry.skipped = true;
-            waited.push_back(i);
-            continue;
-        }
-        wk_send_handle(held.handles[i], request.sig, &request.opts, &entry.result);
-        if (wk_succeeded(entry.result.status)) {
-            waited.push_back(i);
-        }
-    }
-
-    if (request.wait_ms >= 0) {
-        /*
-         * Two passes, so a process that outlives its wait (a skipped cmd.exe still running its batch file,
-         * or one that couldn't be forced) can't hold up the others: first force every process still running
-         * at the one force deadline, then wait for them all by the one overall deadline.
-         */
-        const ULONGLONG started = GetTickCount64();
-        ULONGLONG deadline = started + static_cast<ULONGLONG>(request.wait_ms);
-        if (request.force_after_ms >= 0) {
-            bool forced_any = false;
-            const ULONGLONG force_at = started + static_cast<ULONGLONG>(request.force_after_ms);
-            for (const std::size_t i : waited) {
-                SendOutcome& entry = out.entries[i];
-                if (entry.skipped) {
-                    continue; /* never forced: it ends when its children do */
-                }
-                const HANDLE process = static_cast<HANDLE>(held.handles[i]);
-                const Waited waited_for = wait_for(process, request.cancel, left_until(force_at));
-                if (waited_for == Waited::cancelled) {
-                    entry.cancelled = out.cancelled = true;
-                    return out;
-                }
-                if (waited_for == Waited::timeout) {
-                    entry.forced = force(process, request.opts, request.cancel);
-                    forced_any = forced_any || entry.forced;
-                }
-            }
-            /* One grace for all the forced processes, from when the last one was forced. (std::max):
-               windows.h defines a max macro. */
-            if (forced_any) {
-                deadline = (std::max)(deadline, GetTickCount64() + static_cast<ULONGLONG>(kForceGraceMs));
-            }
-        }
-        for (const std::size_t i : waited) {
-            SendOutcome& entry = out.entries[i];
-            const Waited waited_for = wait_for(static_cast<HANDLE>(held.handles[i]), request.cancel,
-                                               left_until(deadline));
-            entry.exited = waited_for == Waited::exited ? 1 : 0;
-            if (waited_for == Waited::cancelled) {
-                entry.cancelled = out.cancelled = true;
-                break;
-            }
+    out.status = tree.status;
+    out.win32_error = tree.win32_error;
+    out.unopened = tree.unopened;
+    if (tree.status == WK_OK) {
+        for (uint32_t i = 0; i < tree.count; ++i) {
+            out.entries.push_back(from_library(entries[i], request.cancel));
+            out.cancelled = out.cancelled || out.entries.back().cancelled;
         }
     }
     return out;
@@ -542,9 +319,8 @@ napi_value js_cancel(napi_env env, napi_callback_info info) {
     void* data = nullptr;
     WK_NAPI(napi_get_cb_info(env, info, nullptr, nullptr, nullptr, &data));
     Cancel& cancel = **static_cast<std::shared_ptr<Cancel>*>(data);
-    const std::lock_guard<std::mutex> held(cancel.lock);
     cancel.cancelled = true;
-    SetEvent(cancel.event);
+    wk_cancel_set(cancel.native); /* the library's lock: a force under way finishes first, none starts after */
     return nullptr;
 }
 
@@ -658,7 +434,7 @@ bool make_cancel(napi_env env, Request& request) {
         request.cancel = std::make_shared<Cancel>();
     } catch (...) {
     }
-    if (!request.cancel || request.cancel->event == nullptr) {
+    if (!request.cancel || request.cancel->native == nullptr) {
         napi_throw_error(env, nullptr, "windows-kill: could not create an event");
         return false;
     }
