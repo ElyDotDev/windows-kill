@@ -1,0 +1,72 @@
+# windows-kill for Go
+
+Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
+
+Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work, and this package loads it without cgo, so no C compiler is needed.
+
+```sh
+go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.8
+```
+
+## Use
+
+```go
+import windowskill "github.com/ElyDotDev/windows-kill/bindings/go/v4"
+
+// Ctrl+C, and wait up to 10 s for it to exit.
+out, err := windowskill.Kill(ctx, pid, windowskill.SigInt, &windowskill.Options{Wait: 10 * time.Second})
+if err == nil && !out.Exited {
+	fmt.Println("still running")
+}
+
+// Ctrl+C; if it's still running 5 s later, end it.
+out, err = windowskill.Kill(ctx, pid, windowskill.SigInt, &windowskill.Options{ForceAfter: 5 * time.Second})
+
+// The process and everything under it, deepest first.
+tree, err := windowskill.KillTree(ctx, pid, windowskill.SigInt, &windowskill.Options{Wait: 10 * time.Second})
+for _, p := range tree.Processes {
+	fmt.Println(p.PID, p.Skipped, p.Outcome, p.Err)
+}
+```
+
+Cancelling `ctx` ends the wait at once, and nothing is forced after it. A `ctx` that is already done sends nothing and returns its error. `err` is an `*windowskill.Error` (with `Status`, `Reason` and `Win32Error`) when the signal wasn't sent. A process still running after the wait is no error: `out.Exited` is false.
+
+For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while the handle is open, its PID can't go to another process.
+
+| Signal | On Windows |
+| --- | --- |
+| `SigInt` | Ctrl+C. |
+| `SigBreak` | Ctrl+Break. |
+| `SigTerm` | Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program without one. It may refuse: `out.Requested` is true, and a wait tells you whether it exited. |
+| `SigClose` | The console close event, as when its console window is closed. |
+| `SigKill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
+
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) may ignore Ctrl+C, and the send still succeeds. Send `SigBreak` to those, or set `ForceAfter`.
+
+### Options
+
+| Field | |
+| --- | --- |
+| `Wait` | Wait for the process to exit; `out.Exited` tells whether it did. |
+| `ForceAfter` | If it is still running this long after the signal, end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when the last process was signaled; a skipped `cmd.exe` is never forced. Not with `SigKill`. |
+| `AllowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
+| `CloseEndsProcess` | `SigClose` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
+| `Methods` | Delivery methods to allow: `MethodKernel32`, `MethodHelper`, `MethodWindow`, `MethodTerminate`. The default is right for nearly everyone. |
+| `Trace` | Write each delivery attempt to stderr. |
+| `DescendantsOnly` | Trees: signal only what's under the process. |
+
+### Trees
+
+`KillTree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. An error means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.Processes`, and `tree.OK()` tells whether all of them got it (and, with a wait, exited).
+
+## Where the DLL comes from
+
+The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), signed, for amd64, 386 and arm64. On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them.
+
+A `windows_kill.dll` next to your program is used instead, with its helpers beside it, as a release zip lays them out: for programs that ship their own files and write nothing at run time. It must be the version this package is for, `windowskill.Version`; another is refused.
+
+Building from a clone of the repository, put the DLL and helpers in `bin/<GOARCH>/` (from a release zip or your own build): the folders are empty in git.
+
+## License
+
+MIT

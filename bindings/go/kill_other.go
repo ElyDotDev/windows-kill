@@ -1,0 +1,30 @@
+//go:build !windows
+
+package windowskill
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+var errNotWindows = errors.New("windows-kill: only on Windows")
+
+// Kill sends sig to process pid; off Windows it returns an error.
+func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, error) {
+	return Outcome{}, errNotWindows
+}
+
+// KillTree sends sig to process pid and all its descendants; off Windows it returns an error.
+func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree, error) {
+	return Tree{}, errNotWindows
+}
+
+// LibraryVersion returns the library's version; off Windows it returns an error.
+func LibraryVersion() (string, error) {
+	return "", errNotWindows
+}
+
+func statusText(s Status) string { return fmt.Sprintf("status %d", s) }
+
+func reasonText(r Reason) string { return fmt.Sprintf("reason %d", r) }
