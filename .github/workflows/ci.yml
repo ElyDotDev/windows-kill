@@ -512,6 +512,15 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # As the release publishes it: the library's sources copied into native/, packed, and the packed
+      # crate built (without helpers here).
+      - name: cargo package
+        run: |
+          mkdir -p native/src
+          cp -r ../../include native/
+          cp -r ../../src/core ../../src/common native/src/
+          cargo package --allow-dirty
+          tar -tzf target/package/windows-kill-*.crate | grep -E 'native/(include/windows_kill.h|src/core/wait.cpp|src/common/)' | head -3
 
   # The Rust crate on Windows, built with the msvc job's helpers embedded, as a published crate carries
   # them: real processes, waits, force_after, cancel, trees, and a send through the helper.
