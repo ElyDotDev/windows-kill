@@ -712,7 +712,13 @@ def _exited_within(target: object, pid: int, ms: float, pidfd: int | None = None
     if pidfd is not None and sys.platform == "linux":
         poller = select.poll()
         poller.register(pidfd, select.POLLIN)
-        return bool(poller.poll(math.ceil(ms)))
+        deadline = time.monotonic() + ms / 1000
+        while True:  # poll() takes at most INT_MAX ms; wait=math.inf is longer
+            left_ms = max(0, math.ceil((deadline - time.monotonic()) * 1000))
+            if poller.poll(min(left_ms, 0x7FFFFFFF)):
+                return True
+            if left_ms <= 0x7FFFFFFF:
+                return False
     wait = getattr(target, "wait", None)
     if callable(wait) and hasattr(target, "poll"):
         try:
@@ -762,7 +768,10 @@ def _force_off_windows(target: object, pid: int, pidfd: int | None, cancel: _nat
             return False
         try:
             if isinstance(target, subprocess.Popen):
-                target.send_signal(_signal.SIGKILL)
+                # As send_signal() does, but telling an exited child (nothing sent) from a forced one.
+                if target.poll() is not None:
+                    return False
+                os.kill(target.pid, _signal.SIGKILL)
             else:
                 _signal_off_windows(pid, _signal.SIGKILL, pidfd)
         except OSError:
@@ -1007,7 +1016,11 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
         with contextlib.suppress(RuntimeError):  # the event loop has closed: nobody is waiting any more
             loop.call_soon_threadsafe(settle, value, error)
 
-    threading.Thread(target=worker, name="windows-kill", daemon=False).start()
+    try:
+        threading.Thread(target=worker, name="windows-kill", daemon=False).start()
+    except BaseException:
+        cancel.close()  # the worker never ran, so it can't close it
+        raise
     try:
         return await future
     except asyncio.CancelledError:

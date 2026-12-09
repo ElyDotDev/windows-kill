@@ -6,6 +6,7 @@ import asyncio
 import errno
 import json
 import logging
+import math
 import os
 import pickle
 import signal
@@ -220,7 +221,7 @@ def test_off_windows_force_after(pids: list[int]) -> None:
 
 
 def test_cancelling_the_task_ends_the_wait(pids: list[int]) -> None:
-    _, pid = start_stays()
+    process, pid = start_stays()
     pids.append(pid)
 
     async def run() -> None:
@@ -238,7 +239,7 @@ def test_cancelling_the_task_ends_the_wait(pids: list[int]) -> None:
     assert not any(t.name == "windows-kill" for t in threading.enumerate()), "the call's thread ended"
     assert time.monotonic() - began < 2
     time.sleep(1)  # past force_after: nothing was forced after the cancel
-    assert wk.kill(pid, 0, reject=False).ok
+    assert process.poll() is None, "still running (a killed, unreaped child would still answer signal 0)"
 
 
 def run_command(*args: str) -> tuple[int, str, str]:
@@ -262,6 +263,7 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT", "0"],
         ["-SIGINT", "x"],
         ["-SIGINT", "4294967296"],
+        ["-SIGINT", "9" * 5000],
         ["-SIGINT", "--wait=-1", "1234"],
         ["-SIGINT", "--wait=3600001", "1234"],
         ["-SIGINT", "--method=bogus", "1234"],
@@ -295,8 +297,12 @@ def test_the_command_json(pids: list[int]) -> None:
         "forced": False,
     }
     code, out, err = run_command("-SIGKILL", "--json", str(NO_SUCH_PID))
+    assert (code, json.loads(out)["status"]) == (3, "no-such-process"), "a missing process first, as the exe"
+    code, out, err = run_command("-SIGKILL", "--json", "--tree", str(NO_SUCH_PID))
+    assert (code, json.loads(out)["list_status"]) == (3, "no-such-process")
+    code, out, err = run_command("-SIGKILL", "--json", str(os.getpid()))
     assert (code, json.loads(out)["reason"]) == (6, "flag-required")
-    code, out, err = run_command("-SIGKILL", str(NO_SUCH_PID))
+    code, out, err = run_command("-SIGKILL", str(os.getpid()))
     assert (code, err) == (6, "Error: -SIGKILL needs --allow-terminate.\n")
     code, out, _ = run_command("-SIGKILL", "--allow-terminate", "--json", str(NO_SUCH_PID))
     assert (code, json.loads(out)["status"]) == (3, "no-such-process")
@@ -335,6 +341,13 @@ def test_the_command_off_windows(pids: list[int]) -> None:
 def test_linux_signals_waits_and_forces_through_a_pidfd(pids: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
     _, pid = start_stays()
     pids.append(pid)
+    try:
+        os.close(os.pidfd_open(pid))
+    except OSError:
+        pytest.skip("no pidfds here: signals go by PID")
+    _, started, _ = start_child()
+    pids.extend(started)
+    assert wk.kill(started[0], "SIGINT", wait=math.inf).exited, "a wait longer than poll() takes"
     by_pid: list[tuple[int, int]] = []
     monkeypatch.setattr(os, "kill", lambda *args: by_pid.append(args))  # the module uses os.kill
     result = wk.kill(pid, "SIGINT", force_after=0.3)

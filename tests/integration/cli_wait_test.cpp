@@ -139,7 +139,9 @@ int wmain(int argc, wchar_t* argv[]) {
             CHECK(cli_code == 0);
             CHECK(json == expected);
             std::printf("json: cli exit=%ld, output %s\n", cli_code, json.c_str());
-            WaitForSingleObject(child.info.hProcess, 1000);
+            if (WaitForSingleObject(child.info.hProcess, 1000) == WAIT_TIMEOUT) {
+                TerminateProcess(child.info.hProcess, 1); /* the CLI failed before closing it: don't leave it */
+            }
             release(child);
         } else {
             std::fprintf(stderr, "could not start JSON GUI child\n");

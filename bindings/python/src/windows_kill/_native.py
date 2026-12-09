@@ -211,6 +211,8 @@ class Cancel:
         self.flag = threading.Event()
         self._lock = threading.Lock()
         self.event: int | None = library().CreateEventW(None, 1, 0, None) if sys.platform == "win32" else None
+        if sys.platform == "win32" and not self.event:  # a wait nothing could end: fail before anything is sent
+            raise ctypes.WinError(ctypes.get_last_error())
 
     def set(self) -> None:
         with self._lock:

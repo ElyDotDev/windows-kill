@@ -10,7 +10,7 @@ import json
 import sys
 from collections.abc import Sequence
 
-from ._api import KillResult, KillTreeResult, WindowsKillError, _describe, kill, kill_tree
+from ._api import KillResult, KillTreeResult, WindowsKillError, _describe, _tree_status, kill, kill_tree
 from ._version import LIBRARY_VERSION
 
 _SIGNALS = {
@@ -172,7 +172,8 @@ def _run_one(
 ) -> int:
     allowed = options.pop("allow_terminate")
     if sig == "SIGKILL" and not allowed:
-        result = _not_allowed(pid)
+        found = kill(pid, 0, reject=False)  # as the executable: a missing process is reported first
+        result = _not_allowed(pid) if found.ok else dataclasses.replace(found, signal=sig)
     else:
         wait = None if wait_ms is None else wait_ms / 1000
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]
@@ -201,12 +202,15 @@ def _run_tree(
     options.pop("allow_console_wide", None)
     options.pop("close_ends_process", None)
     if sig == "SIGKILL" and not allowed:
-        result = KillTreeResult(False, "ok", pid, sig, 0, ())
-        code = _EXIT_CODES["method-unavailable"]
+        found = kill(pid, 0, reject=False)  # as the executable: a missing process is reported first
+        result = KillTreeResult(False, _tree_status(found.status), pid, sig, 0, ())
+        code = _EXIT_CODES["method-unavailable" if found.ok else result.list_status]
         if as_json:
             print(_json(result, False))
-        else:
+        elif found.ok:
             print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
+        else:
+            print(f"Error: can't signal the tree of {pid} ({result.list_status}); nothing sent.", file=sys.stderr)
         return code
     try:
         result = kill_tree(
@@ -332,7 +336,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sig is None or pid_text is None:
         print("Not enough argument. Use -h for help.", file=sys.stderr)
         return _USAGE
-    pid = int(pid_text) if pid_text.isascii() and pid_text.isdigit() else 0
+    digits = pid_text.lstrip("0") if pid_text.isascii() and pid_text.isdigit() else ""
+    pid = int(digits) if 0 < len(digits) <= 10 else 0  # longer can't be a PID (and int() may refuse it)
     if not 0 < pid <= (0xFFFFFFFF if sys.platform == "win32" else 0x7FFFFFFF):  # as os.kill takes them
         print(f"Invalid pid: {pid_text}", file=sys.stderr)
         return _USAGE
