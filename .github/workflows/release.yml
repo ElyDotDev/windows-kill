@@ -9,7 +9,8 @@
 #
 # A dry run (Actions > Release > Run workflow, on any branch, with the tag it would release): everything
 # above is built, signed (once signing is on) and tested the same way, and each publish job runs its
-# registry's dry run instead, outside its environment. No release, attestation, tag or upload.
+# registry's dry run instead, outside its environment. No release, attestation, tag or upload. With `smoke`
+# (an already-published tag), the smoke-test job then installs that version from the registries.
 #
 # Actions are pinned to commits (this workflow can write to the repository); the comment names the
 # release each commit is.
@@ -23,6 +24,9 @@ on:
       tag:
         description: 'The tag a release would have, e.g. v4.0.0-beta.9 (a dry run: nothing is published)'
         required: true
+      smoke:
+        description: 'Also install this already-published tag from the registries, e.g. v4.0.0-beta.8 (optional)'
+        required: false
 
 env:
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
@@ -554,3 +558,105 @@ jobs:
             git tag "bindings/go/v$version" "$commit" # fails if it exists: a module tag is never moved
             git push origin "$commit:refs/heads/go-releases" "refs/tags/bindings/go/v$version"
           fi
+
+  # After a release: each published package installed from its registry on a clean Windows machine, as a
+  # user would, its library loaded and its version checked. Registries take a while to serve a new
+  # version, so each install is retried for up to 20 minutes. npm isn't here: it goes public only once
+  # the staged version is approved on npmjs.com.
+  smoke-test:
+    name: Install the published packages
+    needs: [pypi, crates-io, nuget, go-module]
+    # After a real release once all four published; in a dry run, for the given published tag.
+    if: >-
+      always() && ((github.event_name == 'push' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))
+      || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.smoke }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Versions
+        id: v
+        run: |
+          $v = $env:TAG.Substring(1)
+          Add-Content $env:GITHUB_OUTPUT "version=$v"
+          Add-Content $env:GITHUB_OUTPUT "pep440=$($v -replace '-alpha\.', 'a' -replace '-beta\.', 'b' -replace '-rc\.', 'rc')"
+          New-Item -ItemType Directory smoke | Out-Null
+          Set-Content smoke/retry.ps1 @'
+          param([string]$What, [scriptblock]$Do)
+          for ($i = 1; $i -le 40; $i++) {
+              & $Do
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+              "$What not there yet (try $i); waiting 30 s"
+              Start-Sleep 30
+          }
+          throw "$What never installed"
+          '@
+      - name: PyPI
+        working-directory: smoke
+        env:
+          PEP440: ${{ steps.v.outputs.pep440 }}
+        run: |
+          ./retry.ps1 'windows-kill on PyPI' { python -m pip install --no-cache-dir "windows-kill==$env:PEP440" }
+          # A PID that can't exist: the library loads and answers.
+          python -c "import windows_kill as w; r = w.kill(0xFFFFFFFC, 'SIGINT', reject=False); print(w.__version__, r.status); assert r.status == 'no-such-process', r"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: crates.io
+        working-directory: smoke
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          cargo new -q rust
+          Set-Location rust
+          Set-Content src/main.rs 'fn main() { let v = windows_kill::library_version(); println!("{v}"); assert_eq!(v, std::env::args().nth(1).unwrap()); }'
+          ../retry.ps1 'windows-kill on crates.io' { cargo add "windows-kill@=$env:VERSION" }
+          cargo run -q -- $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: NuGet
+        working-directory: smoke
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          dotnet new console -o dotnet -v q
+          Set-Location dotnet
+          Set-Content Program.cs 'var v = WindowsKill.ProcessKiller.LibraryVersion; System.Console.WriteLine(v); return v == args[0] ? 0 : 1;'
+          ../retry.ps1 'WindowsKill on NuGet' { dotnet add package WindowsKill --version $env:VERSION }
+          dotnet run -- $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Go
+        working-directory: smoke
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          New-Item -ItemType Directory go | Out-Null
+          Set-Location go
+          go mod init example.com/smoke
+          Set-Content main.go @'
+          package main
+
+          import (
+          	"fmt"
+          	"os"
+
+          	windowskill "github.com/ElyDotDev/windows-kill/bindings/go/v4"
+          )
+
+          func main() {
+          	v, err := windowskill.LibraryVersion()
+          	fmt.Println(v, err)
+          	if err != nil || v != os.Args[1] {
+          		os.Exit(1)
+          	}
+          }
+          '@
+          ../retry.ps1 'the Go module' { go get "github.com/ElyDotDev/windows-kill/bindings/go/v4@v$env:VERSION" }
+          # The runner is elevated, and an elevated process never uses the per-user cache: the DLL goes next
+          # to the program, from the module as downloaded, as an elevated app would ship it.
+          go build -o smoke.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $module = go list -m -f '{{.Dir}}' github.com/ElyDotDev/windows-kill/bindings/go/v4
+          Copy-Item "$module/bin/amd64/*" .
+          ./smoke.exe $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
