@@ -1,5 +1,11 @@
 # windows-kill for .NET
 
+[![NuGet](https://badgen.net/nuget/v/WindowsKill/pre?label=NuGet&icon=nuget)](https://www.nuget.org/packages/WindowsKill#versions-body-tab)
+[![CI](https://badgen.net/github/checks/ElyDotDev/windows-kill/develop?label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![.NET](https://badgen.net/badge/.NET/%E2%89%A58/512BD4)](#use)
+[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20x86%20%7C%20arm64/0078D4)](#the-files)
+[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 
 Windows has no `kill -INT`, and .NET's `Process.Kill` can only end a process outright. windows-kill reaches one process on any console and asks it to stop, the way Ctrl+C typed in its window would. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work; the package carries it, signed, for x64, x86 and ARM64. .NET 8 or later.

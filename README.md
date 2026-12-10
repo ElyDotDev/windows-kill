@@ -3,7 +3,7 @@
 
 ### Send signal to process by PID in Windows, like POSIX kill
 
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/windows-kill/next)](https://www.npmjs.com/package/windows-kill) [![PyPI](https://img.shields.io/pypi/v/windows-kill)](https://pypi.org/project/windows-kill/) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ElyDotDev/windows-kill/badge)](https://scorecard.dev/viewer/?uri=github.com/ElyDotDev/windows-kill)
+[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/windows-kill/next)](https://www.npmjs.com/package/windows-kill) [![PyPI](https://img.shields.io/pypi/v/windows-kill)](https://pypi.org/project/windows-kill/) [![crates.io](https://img.shields.io/crates/v/windows-kill)](https://crates.io/crates/windows-kill) [![NuGet](https://img.shields.io/nuget/vpre/WindowsKill)](https://www.nuget.org/packages/WindowsKill) [![Go Reference](https://pkg.go.dev/badge/github.com/ElyDotDev/windows-kill/bindings/go/v4.svg)](https://pkg.go.dev/github.com/ElyDotDev/windows-kill/bindings/go/v4) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ElyDotDev/windows-kill/badge)](https://scorecard.dev/viewer/?uri=github.com/ElyDotDev/windows-kill) [![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](LICENSE)
 
 On Linux and macOS, `kill -INT 1234` politely asks a program to stop, and the program gets a chance to clean up. Windows has nothing like it. Its own tools either end the process on the spot or send Ctrl+C to a whole console at once. **windows-kill** sends Ctrl+C, Ctrl+Break and friends to just the process you name, so its handlers run as if you had pressed the keys in its window.
 
@@ -143,7 +143,7 @@ With Visual Studio, `powershell -ExecutionPolicy Bypass -File scripts\build-msvc
 windows-kill stands on the shoulders of [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) and its [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal).
 
 ## Code signing policy
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so current releases are not signed yet.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Releases from 4.0.0-beta.9 on are signed; earlier ones are not.
 
 Only binaries built from a tagged commit of this repository are signed, and every signing is approved by hand.
 
