@@ -27,7 +27,7 @@
       <include path="arm64/wk-helper-arm64.exe" />
       <include path="arm64/windows_kill.node.dll" />
       <for-each>
-        <authenticode-sign description="windows-kill" description-url="https://github.com/ElyDotDev/windows-kill" />
+        <authenticode-sign />
       </for-each>
     </pe-file-set>
   </zip-file>
