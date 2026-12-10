@@ -8,7 +8,7 @@ You want a program on Windows to shut down the way Ctrl+C would: run its cleanup
 | `taskkill` | no | only `WM_CLOSE`, for windowed apps | only with `/F`, which kills | yes (`/T`) | no |
 | `taskkill /F`, `Stop-Process` | no | no: ends it at once | yes, by killing | `/T` | no |
 | `GenerateConsoleCtrlEvent` | no: the whole console | yes | only on your own console | no | no |
-| Python `os.kill` | no: the whole console | yes for `CTRL_C_EVENT` and `CTRL_BREAK_EVENT`; other values kill | your own console only | no | no |
+| Python `os.kill` | no: the whole console | yes for `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` when the event can be sent; other values kill | your own console only | no | no |
 | Node.js `process.kill` | no | no: ends it at once | yes, by killing | no | no |
 | `tree-kill` (npm) | no | no: `taskkill /T /F` | yes, by killing | yes | no |
 
@@ -29,7 +29,7 @@ So a test runner or supervisor that calls it ends up interrupting itself, or its
 
 ## Python's os.kill
 
-On Windows, `os.kill(pid, signal.CTRL_C_EVENT)` and `os.kill(pid, signal.CTRL_BREAK_EVENT)` call GenerateConsoleCtrlEvent, so they have the same catches: the PID is passed on as a process group, which Windows doesn't honor for Ctrl+C, so Ctrl+C hits everything on your console, your own Python included. Any other signal value, `signal.SIGTERM` included, calls TerminateProcess with that value as the exit code.
+On Windows, `os.kill(pid, signal.CTRL_C_EVENT)` and `os.kill(pid, signal.CTRL_BREAK_EVENT)` call GenerateConsoleCtrlEvent, so they have the same catches: the PID is passed on as a process group, which Windows doesn't honor for Ctrl+C: the call reports success, and Ctrl+C either hits everything on your console, your own Python included, or doesn't reach the group at all. When the event can't be sent (say, from a Python without a console), some Python versions go on to TerminateProcess, so the target is ended instead of running its handler. Any other signal value, `signal.SIGTERM` included, calls TerminateProcess with that value as the exit code.
 
 `windows_kill.kill(pid, "SIGINT")` sends a real Ctrl+C to that process alone, and on Linux and macOS it's just `os.kill`.
 

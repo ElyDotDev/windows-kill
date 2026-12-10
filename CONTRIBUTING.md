@@ -23,7 +23,7 @@ What it needs. All but the `c` packages install for your user only; those are sy
 | `python` | [uv](https://docs.astral.sh/uv/) |
 | `rust` | [rustup](https://rustup.rs) with `--profile minimal --component rustfmt,clippy`, then `rustup target add x86_64-pc-windows-gnu`; and g++ and MinGW-w64 (as for `c`), which build the library into the crate |
 | `go` | Go from [go.dev/dl](https://go.dev/dl/), unpacked to `~/.local/go` |
-| `dotnet` | The .NET 8 SDK: `dotnet-install.sh --channel 8.0 --install-dir ~/.dotnet` ([dot.net/v1/dotnet-install.sh](https://dot.net/v1/dotnet-install.sh)); the script runs it without libicu |
+| `dotnet` | The .NET 8 SDK: download [dot.net/v1/dotnet-install.sh](https://dot.net/v1/dotnet-install.sh), then `bash ./dotnet-install.sh --channel 8.0 --install-dir ~/.dotnet`; the script runs it without libicu |
 
 ## Building and testing the library
 See [Build from source](README.md#build-from-source-cmake) for the basics. The CMake options:
