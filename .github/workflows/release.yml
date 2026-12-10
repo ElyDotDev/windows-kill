@@ -7,6 +7,10 @@
 # the NuGet package to nuget.org and the Go module's tag (on the go-releases branch), each once approved
 # in its environment.
 #
+# A dry run (Actions > Release > Run workflow, on any branch, with the tag it would release): everything
+# above is built, signed (once signing is on) and tested the same way, and each publish job runs its
+# registry's dry run instead, outside its environment. No release, attestation, tag or upload.
+#
 # Actions are pinned to commits (this workflow can write to the repository); the comment names the
 # release each commit is.
 name: Release
@@ -14,6 +18,15 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag a release would have, e.g. v4.0.0-beta.8 (a dry run: nothing is published)'
+        required: true
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  PUBLISH: ${{ github.event_name == 'push' }} # false: a dry run
 
 permissions:
   contents: read
@@ -91,8 +104,6 @@ jobs:
       - name: Version
         id: version
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_name }}
         run: Add-Content $env:GITHUB_OUTPUT "version=$($env:TAG.Substring(1))"
       - name: Collect the files to sign
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
@@ -128,8 +139,6 @@ jobs:
       # Refuses a tag that isn't "v" + the version in include/windows_kill.h.
       - name: Package
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_name }}
         run: ./scripts/package-release.ps1 -Build build-msvc -Out dist -Tag $env:TAG
       # The npm package: the addon and helpers of each architecture (each checked to be there and built
       # for its machine), tested here on x64, packed into dist/ next to the zips and added to
@@ -268,6 +277,7 @@ jobs:
       # A signed statement that these files were built by this workflow from this commit:
       # gh attestation verify <file> --repo ElyDotDev/windows-kill
       - name: Build provenance
+        if: env.PUBLISH == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -278,8 +288,6 @@ jobs:
             dist/SHA256SUMS.txt
       - name: Release notes from CHANGELOG.md
         shell: pwsh
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           $version = $env:TAG.Substring(1)
           $notes = @()
@@ -299,10 +307,10 @@ jobs:
           $notes += 'Code signing policy: https://github.com/ElyDotDev/windows-kill#code-signing-policy'
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8
       - name: Draft the release
+        if: env.PUBLISH == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           $files = @(Get-ChildItem dist/*.zip, dist/*.tgz, dist/*.whl, dist/*.nupkg | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
           $options = @('--draft', '--verify-tag', '--title', "windows-kill $($env:TAG.Substring(1))", '--notes-file', 'release-notes.md')
@@ -390,7 +398,7 @@ jobs:
     name: Stage the npm package
     needs: verify-arm64
     runs-on: ubuntu-latest
-    environment: npm
+    environment: ${{ github.event_name == 'push' && 'npm' || '' }}
     permissions:
       contents: read
       id-token: write # trusted publishing
@@ -408,12 +416,14 @@ jobs:
           npm --version
           node -e "const [a,b]=process.argv[1].split('.').map(Number); if (a < 11 || (a === 11 && b < 15)) { console.error('npm ' + process.argv[1] + ' is too old for npm stage (needs 11.15.0+)'); process.exit(1); }" "$(npm --version)"
       - name: npm stage publish
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           tgz=$(ls windows-kill-*.tgz)
           case "$TAG" in *-*) dist_tag=next ;; *) dist_tag=latest ;; esac
-          npm stage publish "./$tgz" --tag "$dist_tag" --access public
+          if [ "$PUBLISH" = true ]; then
+            npm stage publish "./$tgz" --tag "$dist_tag" --access public
+          else
+            npm publish --dry-run "./$tgz" --tag "$dist_tag" --access public
+          fi
 
   # Publishes the wheels to PyPI through trusted publishing (GitHub's OIDC token: no PyPI token is stored
   # anywhere; the action adds PEP 740 attestations). PyPI has no staged publish, so the gate is the pypi
@@ -425,7 +435,7 @@ jobs:
     needs: verify-arm64
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: ${{ github.event_name == 'push' && 'pypi' || '' }}
       url: https://pypi.org/project/windows-kill/
     permissions:
       id-token: write # trusted publishing
@@ -435,7 +445,11 @@ jobs:
           name: python-wheels
           path: dist
       - run: ls -l dist
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+      - name: twine check (dry run)
+        if: env.PUBLISH != 'true'
+        run: pipx run --spec twine==7.0.0 twine check --strict dist/*
+      - if: env.PUBLISH == 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   # Publishes the Rust crate to crates.io, with the library's sources (built on the user's machine) and the
   # signed helpers inside, as tested in `release`. Gate: the crates-io environment, whose reviewer approves
@@ -446,7 +460,7 @@ jobs:
     needs: verify-arm64
     runs-on: ubuntu-latest
     environment:
-      name: crates-io
+      name: ${{ github.event_name == 'push' && 'crates-io' || '' }}
       url: https://crates.io/crates/windows-kill
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -460,7 +474,7 @@ jobs:
         working-directory: bindings/rust
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish --allow-dirty
+        run: cargo publish --allow-dirty $([ "$PUBLISH" = true ] || echo --dry-run)
 
   # Publishes the NuGet package built and tested in `release`, through trusted publishing (GitHub's OIDC
   # token, exchanged for a key that lasts an hour: no NuGet key is stored anywhere). Gate: the nuget
@@ -472,7 +486,7 @@ jobs:
     needs: verify-arm64
     runs-on: ubuntu-latest
     environment:
-      name: nuget
+      name: ${{ github.event_name == 'push' && 'nuget' || '' }}
       url: https://www.nuget.org/packages/WindowsKill
     permissions:
       id-token: write # trusted publishing
@@ -480,12 +494,17 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nuget-package
+      - name: The package (dry run)
+        if: env.PUBLISH != 'true'
+        run: unzip -l "WindowsKill.${TAG#v}.nupkg"
       - name: NuGet login
+        if: env.PUBLISH == 'true'
         id: login
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ElyDotDev
       - name: dotnet nuget push
+        if: env.PUBLISH == 'true'
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: dotnet nuget push WindowsKill.*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
@@ -500,7 +519,7 @@ jobs:
     name: Tag the Go module
     needs: verify-arm64
     runs-on: ubuntu-latest
-    environment: go-releases
+    environment: ${{ github.event_name == 'push' && 'go-releases' || '' }}
     permissions:
       contents: write # the go-releases branch and the module's tag
     steps:
@@ -512,8 +531,6 @@ jobs:
           name: go-bin
           path: bindings/go/bin
       - name: Commit the binaries and tag the module
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
           grep -qx "const Version = \"$version\"" bindings/go/windows_kill.go || { echo "bindings/go/windows_kill.go's Version is not $version"; exit 1; }
@@ -531,4 +548,7 @@ jobs:
           fi
           commit=$(git commit-tree "$tree" "${parents[@]}" -m "Go module $version: the signed windows_kill.dll and helpers")
           git tag "bindings/go/v$version" "$commit"
-          git push origin "$commit:refs/heads/go-releases" "refs/tags/bindings/go/v$version"
+          git show --stat --format='%H %s' "$commit"
+          if [ "$PUBLISH" = true ]; then
+            git push origin "$commit:refs/heads/go-releases" "refs/tags/bindings/go/v$version"
+          fi
