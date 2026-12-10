@@ -39,7 +39,7 @@ Changelog = "https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md
 
 [dependency-groups]
 # To build and test a wheel (the Windows CI jobs install only these).
-test = ["build==1.6.1", "pytest==9.2.0"]
+test = ["build==1.6.1", "coverage==7.18.0; python_version >= '3.11'", "pytest==9.2.0"]
 dev = [{ include-group = "test" }, "mypy==2.4.1", "ruff==0.17.6", "twine==7.0.0"]
 
 [tool.hatch.version]

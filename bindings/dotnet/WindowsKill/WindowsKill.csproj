@@ -6,6 +6,8 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Debug symbols inside the DLL: line numbers in stack traces, and CI's coverage can read the packed DLL. -->
+    <DebugType>embedded</DebugType>
     <PackageId>WindowsKill</PackageId>
     <Version>4.0.0-beta.9</Version>
     <Authors>ElyDotDev</Authors>
