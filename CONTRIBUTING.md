@@ -21,7 +21,7 @@ What it needs, each installed for your user only:
 | `c` | CMake 3.21+, g++, and MinGW-w64 (`apt install cmake g++ mingw-w64`) |
 | `node` | Node.js 22.12+ through [nvm](https://github.com/nvm-sh/nvm) |
 | `python` | [uv](https://docs.astral.sh/uv/) |
-| `rust` | [rustup](https://rustup.rs) with `--profile minimal --component rustfmt,clippy`, then `rustup target add x86_64-pc-windows-gnu` |
+| `rust` | [rustup](https://rustup.rs) with `--profile minimal --component rustfmt,clippy`, then `rustup target add x86_64-pc-windows-gnu`; and g++ and MinGW-w64 (as for `c`), which build the library into the crate |
 | `go` | Go from [go.dev/dl](https://go.dev/dl/), unpacked to `~/.local/go` |
 | `dotnet` | The .NET 8 SDK: `dotnet-install.sh --channel 8.0 --install-dir ~/.dotnet` ([dot.net/v1/dotnet-install.sh](https://dot.net/v1/dotnet-install.sh)); the script runs it without libicu |
 

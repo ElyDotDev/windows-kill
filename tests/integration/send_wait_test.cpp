@@ -27,7 +27,13 @@ bool start_gui(const std::wstring& name, bool refuse, Child& child, DWORD& pid) 
     if (!launch(g_gui, L"\"" + marker + L"\" \"" + ready + L"\"" + (refuse ? L" refuse" : L""), 0, child)) {
         return false;
     }
-    return read_pid(ready, kReadyTimeoutMs, pid);
+    if (!read_pid(ready, kReadyTimeoutMs, pid)) { /* started, never ready: don't leave it running */
+        TerminateProcess(child.info.hProcess, 1);
+        WaitForSingleObject(child.info.hProcess, 5000);
+        release(child);
+        return false;
+    }
+    return true;
 }
 
 void end(Child& child) {
@@ -197,10 +203,13 @@ void test_tree_cancelled() {
     wk_tree_result t{};
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
     CHECK(t.count == 3 && entries != nullptr);
+    bool any_running = false; /* the fixture exits ~1.5 s after Ctrl+C: a wait the cancel didn't end sees it exit */
     for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
         CHECK(entries[i].status == WK_OK && (entries[i].exited == 0 || entries[i].exited == 1));
+        any_running = any_running || entries[i].exited == 0;
         std::printf("cancelled tree: pid=%u exited=%d\n", entries[i].pid, entries[i].exited);
     }
+    CHECK(any_running);
     wk_free_results(entries);
     wk_cancel_free(cancel);
     CHECK(wait_for_exit(root, 5000) == 0);

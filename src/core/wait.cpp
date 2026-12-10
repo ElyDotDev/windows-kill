@@ -125,7 +125,7 @@ void copy_out(const wk_process_result& r, void* out, std::uint32_t asked) {
 }
 
 wk_status deliver(const wk_process_result& r, wk_process_result* out) {
-    if (out != nullptr) {
+    if (out != nullptr && size_ok(out->struct_size, sizeof(*out))) { /* a layout it refused is left alone */
         copy_out(r, out, out->struct_size);
     }
     return r.status;
@@ -218,7 +218,9 @@ HANDLE open_held(std::uint32_t pid, bool to_force, DWORD& error) {
 /* As wk_send reports a target it can't open. */
 wk_process_result open_failed(DWORD error, std::uint32_t pid) {
     if (error == ERROR_INVALID_PARAMETER) {
-        return with_status(WK_ERR_NO_SUCH_PROCESS, pid);
+        wk_process_result r = with_status(WK_ERR_NO_SUCH_PROCESS, pid);
+        r.win32_error = error;
+        return r;
     }
     wk_process_result r = with_status(error == ERROR_ACCESS_DENIED ? WK_ERR_PERMISSION : WK_ERR_SYSTEM, pid);
     r.win32_error = error;
@@ -326,7 +328,6 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         root.handles.clear();
     }
     const std::size_t n = held.handles.size();
-    t.count = static_cast<uint32_t>(n);
     /* The caller's array, allocated before anything is sent; handed over only at the end. */
     std::unique_ptr<unsigned char, decltype(&std::free)> array(nullptr, &std::free);
     if (n != 0) {
@@ -405,6 +406,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     for (std::size_t i = 0; i < n; ++i) {
         copy_out(results[i], array.get() + i * stride, stride);
     }
+    t.count = static_cast<uint32_t>(n);
     entries = array.release();
     return t.status = WK_OK;
 }

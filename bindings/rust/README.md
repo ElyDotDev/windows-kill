@@ -18,17 +18,17 @@ use std::time::Duration;
 use windows_kill::{kill, kill_tree, Options, Signal};
 
 // Ctrl+C, and wait up to 10 s for it to exit.
-let outcome = kill(1234, Signal::Int, &Options::new().wait(Duration::from_secs(10)))?;
+let outcome = kill(4320, Signal::Int, &Options::new().wait(Duration::from_secs(10)))?;
 if outcome.exited == Some(false) {
     println!("still running");
 }
 
 // Ctrl+C; if it's still running 5 s later, end it.
-let outcome = kill(1234, Signal::Int, &Options::new().force_after(Duration::from_secs(5)))?;
+let outcome = kill(4320, Signal::Int, &Options::new().force_after(Duration::from_secs(5)))?;
 println!("forced: {}", outcome.forced);
 
 // The process and everything under it, deepest first.
-let tree = kill_tree(1234, Signal::Int, &Options::new().wait(Duration::from_secs(10)))?;
+let tree = kill_tree(4320, Signal::Int, &Options::new().wait(Duration::from_secs(10)))?;
 for p in &tree.processes {
     println!("{}: {:?}", p.pid, p.result);
 }
@@ -59,7 +59,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 | Option | |
 | --- | --- |
 | `wait(d)` | Wait for the process to exit; `outcome.exited` tells whether it did. A process still running is `Ok` with `exited: Some(false)`. |
-| `force_after(d)` | If it is still running this long after the signal, end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when the last process was signaled; a skipped `cmd.exe` is never forced. Not with `Signal::Kill`. |
+| `force_after(d)` | If it is still running this long after the signal, end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `Signal::Kill`. |
 | `cancel(&c)` | `c.cancel()` from another thread ends the wait at once, and nothing is forced after it. |
 | `allow_console_wide(true)` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. Not for trees. |

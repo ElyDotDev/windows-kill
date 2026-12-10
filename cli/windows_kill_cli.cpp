@@ -43,6 +43,8 @@
 
 #include "windows_kill.h"
 
+#include <memory>
+#include <span>
 #include <vector>
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
@@ -373,7 +375,7 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
 #if defined(_WIN32)
 /* --json for --tree and --children; returns code. list_status is about listing the tree, as in the packages. */
 int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened,
-                const std::vector<wk_process_result>& entries) {
+                std::span<const wk_process_result> entries) {
     if (!g_json) {
         return code;
     }
@@ -405,8 +407,9 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     wk_process_result* array = nullptr;
     wk_tree_result tree{};
     wk_send_tree(pid, sig, &opts, &wait, nullptr, &array, &tree);
-    std::vector<wk_process_result> entries(array, array + (array != nullptr ? tree.count : 0));
-    wk_free_results(array);
+    /* The library's array as it is: a copy could fail to allocate after the tree was signaled. */
+    const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(array, wk_free_results);
+    const std::span<const wk_process_result> entries(array, array != nullptr ? tree.count : 0);
     if (tree.status != WK_OK) {
         if (!g_json) {
             std::fprintf(stderr, "Error: can't signal the tree of %lu: %s (win32 error %lu); nothing sent.\n",
@@ -435,7 +438,8 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         return finish_tree(code, WK_OK, pid, sig, tree.unopened, entries);
     }
 
-    std::vector<const wk_process_result*> signaled; /* and skipped: --wait waits for those too */
+    /* Signaled, or skipped: --wait waits for those too. */
+    const auto waited_for = [](const wk_process_result& e) { return e.skipped != 0 || wk_succeeded(e.status); };
     for (const wk_process_result& entry : entries) {
         const unsigned long entry_pid = entry.pid;
         if (entry.skipped != 0) {
@@ -444,7 +448,6 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
                             "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
                             entry_pid, signal_name(sig));
             }
-            signaled.push_back(&entry);
             continue;
         }
         if (entry.status == WK_ERR_NO_SUCH_PROCESS) {
@@ -456,9 +459,6 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         if (!g_json) {
             print_result(entry, sig, entry_pid);
         }
-        if (wk_succeeded(entry.status)) {
-            signaled.push_back(&entry);
-        }
         if (code == kOk && exit_for(entry.status) != kOk) {
             code = exit_for(entry.status);
         }
@@ -466,14 +466,18 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
 
     if (wait_requested) {
         if (force_after_ms >= 0) {
-            for (const wk_process_result* entry : signaled) {
-                report_force(*entry, static_cast<unsigned long>(force_after_ms));
+            for (const wk_process_result& entry : entries) {
+                if (waited_for(entry)) {
+                    report_force(entry, static_cast<unsigned long>(force_after_ms));
+                }
             }
         }
         bool all_exited = true;
-        for (const wk_process_result* entry : signaled) {
-            report_exit(*entry, wait_ms);
-            all_exited = all_exited && entry->exited == 1;
+        for (const wk_process_result& entry : entries) {
+            if (waited_for(entry)) {
+                report_exit(entry, wait_ms);
+                all_exited = all_exited && entry.exited == 1;
+            }
         }
         if (code == kOk && !all_exited) {
             code = kStillRunning;
@@ -700,7 +704,7 @@ int main(int argc, char* argv[]) {
         print_result(result, signal->sig, static_cast<unsigned long>(pid));
     }
     int code = exit_for(result.status);
-    if (close_end_failed(result)) {
+    if (close_end_failed(result) && result.exited != 1) { /* it may still have exited within the wait */
         code = kStillRunning;
     } else if (wait_requested) {
         if (wk_succeeded(result.status)) {

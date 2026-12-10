@@ -34,7 +34,13 @@ bool start_gui(const std::wstring& gui_exe, const std::wstring& marker, const st
     if (!launch(gui_exe, args, 0, child, process_attributes)) {
         return false;
     }
-    return read_pid(ready, kReadyTimeoutMs, pid);
+    if (!read_pid(ready, kReadyTimeoutMs, pid)) { /* started, never ready: don't leave it running */
+        TerminateProcess(child.info.hProcess, 1);
+        WaitForSingleObject(child.info.hProcess, 5000);
+        release(child);
+        return false;
+    }
+    return true;
 }
 
 /* Runs the CLI with `args` in its own console and returns its exit code, or -1 on failure. */

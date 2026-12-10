@@ -452,8 +452,8 @@ typedef struct wk_process_result {
 /*
  * wk_send, then the wait. Returns the send's status; result (may be NULL) has it and the wait's outcome.
  * WK_ERR_INVALID_ARGUMENT, with nothing sent, for bad wait options. wait NULL: no wait. cancel may be NULL.
- * wk_send_wait_handle takes a handle the caller holds (not closed), which needs SYNCHRONIZE to wait and
- * PROCESS_TERMINATE to force. Off Windows, as wk_send, and nothing is waited for.
+ * wk_send_wait_handle takes a handle the caller holds (not closed), with the rights wk_send_handle needs
+ * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force. Off Windows, as wk_send, and nothing is waited for.
  */
 WK_API wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts,
                                       const wk_wait_options* wait, wk_cancel* cancel, wk_process_result* result);

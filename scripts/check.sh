@@ -5,7 +5,8 @@
 # Usage: scripts/check.sh [c] [node] [python] [rust] [go] [dotnet]   (no argument: all of them)
 #
 # Needs, found on PATH or in their usual user installs: cmake, g++ and MinGW-w64 (c); Node.js through nvm
-# (node); uv (python); rustup's cargo with rustfmt, clippy and the x86_64-pc-windows-gnu target (rust); Go in
+# (node); uv (python); rustup's cargo with rustfmt, clippy and the x86_64-pc-windows-gnu target, plus g++ and
+# MinGW-w64, which build.rs compiles the library with (rust); Go in
 # ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet). See CONTRIBUTING.md.
 set -uo pipefail
 
@@ -57,6 +58,8 @@ check_python() {
     step "python: mypy" uv run -q --group dev mypy
     step "python: mypy (win32)" uv run -q --group dev mypy --platform win32
     step "python: pytest" uv run -q --group dev pytest -q
+    step "python: wheel" bash -c 'rm -rf dist && uv run -q --group dev python -m build --wheel >/dev/null &&
+        uv run -q --group dev twine check --strict dist/*'
     [ $had_lock -eq 1 ] || rm -f uv.lock
 }
 
@@ -80,6 +83,7 @@ check_go() {
 check_dotnet() {
     cd "$repo/bindings/dotnet" || return
     step "dotnet: format" dotnet format WindowsKill/WindowsKill.csproj --verify-no-changes
+    rm -rf artifacts # with the test project's package folder: a repack of the same version is installed again
     step "dotnet: build and pack" dotnet pack WindowsKill -c Release -o artifacts -v q -nologo
     step "dotnet: tests build" dotnet build WindowsKill.Tests -c Release -v q -nologo -p:EnableWindowsTargeting=true
 }
