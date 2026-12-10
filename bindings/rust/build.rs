@@ -37,6 +37,7 @@ fn main() {
     }
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    println!("cargo:rerun-if-env-changed=DOCS_RS"); // else a docs build's output is reused, unlinked
     if env::var_os("DOCS_RS").is_some() {
         embed_helpers(&crate_dir, &target_os); // docs.rs has no C++ compiler; the docs need no library
         return;

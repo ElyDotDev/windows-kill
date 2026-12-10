@@ -96,7 +96,7 @@ type Outcome struct {
 	Waited bool
 	Exited bool
 
-	// Forced: with ForceAfter, it was still running then, and was ended.
+	// Forced: with ForceAfter, it was still running then, and ending it was accepted; Exited tells whether it did.
 	Forced bool
 
 	// OthersMayHaveReceived: another process joined the target's console during the send and may have

@@ -268,7 +268,7 @@ pub struct Outcome {
     pub requested: bool,
     /// With a wait: whether it exited within it. `None` without a wait.
     pub exited: Option<bool>,
-    /// With `force_after`: it was still running then, and was ended.
+    /// With `force_after`: it was still running then, and ending it was accepted; `exited` tells whether it did.
     pub forced: bool,
     /// Another process joined the target's console during the send and may have received the signal too.
     pub others_may_have_received: bool,
