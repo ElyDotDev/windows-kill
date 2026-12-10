@@ -95,7 +95,10 @@ fn embed_helpers(crate_dir: &Path, target_os: &str) {
         }
     }
     code.push_str("];\n");
-    code.push_str(&format!("pub(crate) const HELPERS_HASH: &str = \"{:012x}\";\n", hash >> 16));
+    code.push_str(&format!(
+        "pub(crate) const HELPERS_HASH: &str = \"{:012x}\";\n",
+        hash >> 16
+    ));
     fs::write(out.join("helpers.rs"), code).expect("write helpers.rs");
     if missing.is_empty() && !names.is_empty() {
         // The tests then send through them, from this folder: an elevated test run doesn't unpack them.
