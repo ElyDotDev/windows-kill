@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# The checks CI runs off Windows, locally, before a push: build and lint every language, and run the tests
+# that work off Windows. The Windows-only tests (real processes) still run in CI.
+#
+# Usage: scripts/check.sh [c] [node] [python] [rust] [go] [dotnet]   (no argument: all of them)
+#
+# Needs, found on PATH or in their usual user installs: cmake, g++ and MinGW-w64 (c); Node.js through nvm
+# (node); uv (python); rustup's cargo with rustfmt, clippy and the x86_64-pc-windows-gnu target (rust); Go in
+# ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet). See CONTRIBUTING.md.
+set -uo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+parts=("$@")
+[ ${#parts[@]} -eq 0 ] && parts=(c node python rust go dotnet)
+
+export PATH="$HOME/.cargo/bin:$HOME/.local/go/bin:$HOME/.dotnet:$HOME/.local/bin:$PATH"
+if [ -d "$HOME/.nvm/versions/node" ]; then
+    PATH="$(ls -d "$HOME"/.nvm/versions/node/*/bin | sort -V | tail -1):$PATH"
+fi
+export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 # no libicu needed in WSL
+
+failed=()
+step() { # step <name> <command...>: runs it, and records a failure without stopping
+    local name=$1
+    shift
+    printf '\n== %s\n' "$name"
+    if ! "$@"; then
+        failed+=("$name")
+    fi
+}
+
+check_c() {
+    step "c: Linux build" bash -c "cmake -S '$repo' -B '$repo/out/check-linux' -DWK_WERROR=ON >/dev/null &&
+        cmake --build '$repo/out/check-linux' --parallel >/dev/null"
+    step "c: Linux tests" ctest --test-dir "$repo/out/check-linux" --output-on-failure -Q
+    step "c: MinGW x64 build" bash -c "cmake -S '$repo' -B '$repo/out/check-mingw' \
+        -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
+        cmake --build '$repo/out/check-mingw' --parallel >/dev/null"
+}
+
+check_node() {
+    cd "$repo/bindings/node" || return
+    [ -d node_modules ] || step "node: npm ci" npm ci --ignore-scripts
+    for script in version-check build test typecheck lint check; do
+        step "node: $script" npm run -s "$script"
+    done
+}
+
+check_python() {
+    cd "$repo/bindings/python" || return
+    local had_lock=0
+    [ -e uv.lock ] && had_lock=1
+    step "python: version" uv run -q --group dev python scripts/check_version.py
+    step "python: ruff" uv run -q --group dev ruff check .
+    step "python: ruff format" uv run -q --group dev ruff format --check .
+    step "python: mypy" uv run -q --group dev mypy
+    step "python: mypy (win32)" uv run -q --group dev mypy --platform win32
+    step "python: pytest" uv run -q --group dev pytest -q
+    [ $had_lock -eq 1 ] || rm -f uv.lock
+}
+
+check_rust() {
+    cd "$repo/bindings/rust" || return
+    step "rust: fmt" cargo fmt --check
+    step "rust: clippy" cargo clippy --all-targets -q -- -D warnings
+    step "rust: clippy (Windows)" cargo clippy --all-targets -q --target x86_64-pc-windows-gnu -- -D warnings
+    step "rust: test" cargo test -q
+}
+
+check_go() {
+    cd "$repo/bindings/go" || return
+    step "go: gofmt" bash -c 'out=$(gofmt -l .); [ -z "$out" ] || { gofmt -d .; false; }'
+    step "go: vet" go vet ./...
+    step "go: vet (Windows amd64)" env GOOS=windows go vet ./...
+    step "go: vet (Windows 386)" env GOOS=windows GOARCH=386 go vet ./...
+    step "go: test" go test ./...
+}
+
+check_dotnet() {
+    cd "$repo/bindings/dotnet" || return
+    step "dotnet: format" dotnet format WindowsKill/WindowsKill.csproj --verify-no-changes
+    step "dotnet: build and pack" dotnet pack WindowsKill -c Release -o artifacts -v q -nologo
+    step "dotnet: tests build" dotnet build WindowsKill.Tests -c Release -v q -nologo -p:EnableWindowsTargeting=true
+}
+
+for part in "${parts[@]}"; do
+    case $part in
+        c | node | python | rust | go | dotnet) "check_$part" ;;
+        *) echo "unknown part: $part (c, node, python, rust, go, dotnet)" >&2; exit 2 ;;
+    esac
+done
+
+if [ ${#failed[@]} -gt 0 ]; then
+    printf '\nFailed:\n' >&2
+    printf '  %s\n' "${failed[@]}" >&2
+    exit 1
+fi
+printf '\nAll checks passed.\n'
