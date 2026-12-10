@@ -117,8 +117,9 @@ impl Options {
         self
     }
 
-    /// If the process is still running this long after the signal, end it (`TerminateProcess`) through the
-    /// handle held since before the signal, then wait at least 1 s more for it to exit. Only once the
+    /// If the process is still running this long after the signal, try to end it (`TerminateProcess`)
+    /// through the handle held since before the signal, then wait at least 1 s more for it to exit; `forced`
+    /// tells whether it was ended. Only once the
     /// signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end
     /// of the last send attempt; a skipped `cmd.exe` is never forced. Not with [`Signal::Kill`].
     pub fn force_after(mut self, after: Duration) -> Self {
