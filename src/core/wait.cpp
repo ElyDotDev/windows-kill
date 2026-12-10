@@ -373,7 +373,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
             bool forced_any = false;
             for (const std::size_t i : waited) {
                 if (results[i].skipped != 0) {
-                    continue; /* never forced: it ends when its children do */
+                    continue; /* never forced: it goes on when its children exit */
                 }
                 const Waited first = wait_for(held.handles[i], cancel, left_until(started + wait.force_ms));
                 if (first == Waited::Cancelled) {

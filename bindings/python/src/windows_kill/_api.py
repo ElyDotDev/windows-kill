@@ -130,7 +130,7 @@ class KillResult:
 class KillTreeEntry(KillResult):
     skipped: bool
     """Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it would
-    ask "Terminate batch job (Y/N)?" and wait; left alone, it ends when its children do."""
+    ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +331,8 @@ def _check_ms(name: str, seconds: object, max_ms: int, *, min_ms: int = 0) -> in
     if math.isnan(seconds) or seconds < 0:
         raise ValueError(f"The {name} option must be a number of seconds from 0. Received {seconds}")
     ms = math.ceil(round(seconds * 1000, 6))  # 2.007 s is 2007 ms, not 2008: float error is not rounded up
+    if seconds > 0:
+        ms = max(ms, 1)  # rounding never turns a positive time into 0
     if ms < min_ms or ms > max_ms:
         raise ValueError(
             f"The {name} option must be from {min_ms / 1000} to {max_ms / 1000} seconds. Received {seconds}"

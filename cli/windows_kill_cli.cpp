@@ -444,7 +444,7 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         const unsigned long entry_pid = entry.pid;
         if (entry.skipped != 0) {
             if (!g_json) {
-                std::printf("Skipped process %lu (cmd.exe with child processes): it ends when they do; given %s it "
+                std::printf("Skipped process %lu (cmd.exe with child processes): it goes on when they exit; given %s it "
                             "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
                             entry_pid, signal_name(sig));
             }

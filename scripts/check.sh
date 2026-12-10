@@ -38,6 +38,9 @@ check_c() {
     step "c: MinGW x64 build" bash -c "cmake -S '$repo' -B '$repo/out/check-mingw' \
         -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
         cmake --build '$repo/out/check-mingw' --parallel >/dev/null"
+    step "c: MinGW x86 build" bash -c "cmake -S '$repo' -B '$repo/out/check-mingw32' \
+        -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
+        cmake --build '$repo/out/check-mingw32' --parallel >/dev/null"
 }
 
 check_node() {

@@ -141,7 +141,7 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 
 `killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. Windows only: elsewhere it rejects with `ENOTSUP`.
 
-A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it ends when its children do. Its entry has `skipped: true`.
+A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`.
 
 It resolves `{ ok, listStatus, pid, signal, unopened, processes }`:
 

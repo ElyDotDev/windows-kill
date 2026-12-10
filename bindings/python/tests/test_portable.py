@@ -20,6 +20,7 @@ import pytest
 from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, start_child, start_stays
 
 import windows_kill as wk
+from windows_kill import _api
 from windows_kill.__main__ import main
 from windows_kill._version import LIBRARY_VERSION
 
@@ -359,3 +360,11 @@ def test_linux_signals_waits_and_forces_through_a_pidfd(pids: list[int], monkeyp
     result = wk.kill(pid, "SIGINT", force_after=0.3)
     assert (result.forced, result.exited) == (True, True), "a zombie child counts as exited: its pidfd says so"
     assert by_pid == [], "nothing went by PID"
+
+
+def test_seconds_become_whole_milliseconds() -> None:
+    assert _api._check_ms("wait", 2.007, 10_000) == 2007  # float error is not rounded up
+    assert _api._check_ms("wait", 0.0011, 10_000) == 2  # a real fraction is
+    assert _api._check_ms("force_after", 1e-10, 10_000) == 1  # a positive time never becomes 0
+    assert _api._check_ms("close_ends_process", 1e-10, 10_000, min_ms=1) == 1
+    assert _api._check_ms("wait", 0, 10_000) == 0

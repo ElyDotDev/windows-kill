@@ -136,7 +136,7 @@ So `except ProcessLookupError` and `except PermissionError` work as they do arou
 
 `kill_tree` is for a program started through `cmd /c`, a launcher or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. Windows only: elsewhere it raises `ENOTSUP`.
 
-A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it ends when its children do. Its entry has `skipped=True`.
+A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`.
 
 It returns a `KillTreeResult(ok, list_status, pid, signal, unopened, processes)`:
 
