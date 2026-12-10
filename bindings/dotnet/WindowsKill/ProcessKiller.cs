@@ -130,7 +130,8 @@ public sealed record KillOutcome
     /// <summary>With a wait: whether it exited within it. Null without a wait.</summary>
     public bool? Exited { get; init; }
 
-    /// <summary>With <see cref="KillOptions.ForceAfter"/>: it was still running then, and was ended.</summary>
+    /// <summary>With <see cref="KillOptions.ForceAfter"/>: it was still running then, and ending it was accepted;
+    /// <see cref="KillOutcome.Exited"/> tells whether it did.</summary>
     public bool Forced { get; init; }
 
     /// <summary>Another process joined the target's console during the send and may have received the signal too.</summary>

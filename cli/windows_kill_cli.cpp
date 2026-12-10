@@ -231,13 +231,13 @@ void print_list() {
 }
 
 #if defined(_WIN32)
-/* After the wait: whether --force-after ended it, then whether it exited. Unless --json. */
+/* After the wait: whether --force-after tried to end it, then whether it exited. Unless --json. */
 void report_force(const wk_process_result& r, unsigned long force_after_ms) {
     if (g_json || r.skipped != 0) {
         return;
     }
     if (r.forced != 0) {
-        std::printf("Process %lu was still running after %lu ms: ended it.\n", static_cast<unsigned long>(r.pid),
+        std::printf("Process %lu was still running after %lu ms: ending it.\n", static_cast<unsigned long>(r.pid),
                     force_after_ms);
     } else if (r.exited == 0) {
         std::fprintf(stderr, "Error: process %lu was still running after %lu ms and could not be ended.\n",

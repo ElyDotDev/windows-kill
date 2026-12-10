@@ -337,7 +337,7 @@ def test_the_command_off_windows(pids: list[int]) -> None:
     code, out, _ = run_command("-SIGINT", "--force-after=300", str(pid))
     assert code == 0
     assert out.splitlines()[1:] == [
-        f"Process {pid} was still running after 300 ms: ended it.",
+        f"Process {pid} was still running after 300 ms: ending it.",
         f"Process {pid} has exited.",
     ]
 

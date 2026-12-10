@@ -444,7 +444,7 @@ typedef struct wk_process_result {
     wk_reason reason;
     uint32_t  notes;
     int32_t   exited;        /* 1: exited within the wait; 0: still running; -1: not waited for */
-    uint32_t  forced;        /* 1: still running at force_after_ms, and ended */
+    uint32_t  forced;        /* 1: still running at force_after_ms, and ending it was accepted (exited: whether it did) */
     uint32_t  skipped;       /* wk_send_tree: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break (see
                                 wk_open_descendants); waited for, never forced */
 } wk_process_result;

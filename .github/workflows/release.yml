@@ -547,8 +547,8 @@ jobs:
             parents=(-p refs/remotes/origin/go-releases -p HEAD)
           fi
           commit=$(git commit-tree "$tree" "${parents[@]}" -m "Go module $version: windows_kill.dll and the helpers")
-          git tag "bindings/go/v$version" "$commit"
           git show --stat --format='%H %s' "$commit"
           if [ "$PUBLISH" = true ]; then
+            git tag "bindings/go/v$version" "$commit" # fails if it exists: a module tag is never moved
             git push origin "$commit:refs/heads/go-releases" "refs/tags/bindings/go/v$version"
           fi

@@ -155,7 +155,7 @@ def _report(result: KillResult) -> None:
 
 def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -> None:
     if result.forced:
-        print(f"Process {result.pid} was still running after {force_after_ms} ms: ended it.")
+        print(f"Process {result.pid} was still running after {force_after_ms} ms: ending it.")
     elif force_after_ms is not None and result.exited is False:
         print(
             f"Error: process {result.pid} was still running after {force_after_ms} ms and could not be ended.",

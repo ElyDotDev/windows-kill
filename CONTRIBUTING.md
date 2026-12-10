@@ -14,11 +14,11 @@ Pull requests are very welcome. For anything big, open an issue first so we can 
 ## Checking before you push
 `scripts/check.sh` runs what CI runs off Windows, for every language: builds, linters, formatters and the tests that work off Windows (Linux or WSL). `scripts/check.sh rust go` runs only those. It keeps going after a failure and lists every failed step at the end. Only CI runs the tests that need real Windows processes, and the oldest Node.js and Python versions supported; the script uses the ones you have. It runs `npm ci` only when `bindings/node/node_modules` is missing, so delete that folder after the dependencies change.
 
-What it needs, each installed for your user only:
+What it needs. All but the `c` packages install for your user only; those are system-wide, with `sudo`:
 
 | Part | Tools |
 | --- | --- |
-| `c` | CMake 3.21+, g++, and MinGW-w64 (`apt install cmake g++ mingw-w64`) |
+| `c` | CMake 3.21+, g++, and MinGW-w64 (`sudo apt install cmake g++ mingw-w64`) |
 | `node` | Node.js 22.12+ through [nvm](https://github.com/nvm-sh/nvm) |
 | `python` | [uv](https://docs.astral.sh/uv/) |
 | `rust` | [rustup](https://rustup.rs) with `--profile minimal --component rustfmt,clippy`, then `rustup target add x86_64-pc-windows-gnu`; and g++ and MinGW-w64 (as for `c`), which build the library into the crate |
