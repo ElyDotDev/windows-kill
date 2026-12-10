@@ -1,4 +1,4 @@
-# Keeps the pinned GitHub Actions and the npm and Python tools current: weekly, one grouped pull request
+# Keeps the pinned GitHub Actions and every package's tools and dependencies current: weekly, one grouped pull request
 # per ecosystem, and only versions out for at least a week (cooldown), so a hijacked release has time to
 # be caught before it is proposed here. Actions stay pinned to commits; Dependabot updates the commit
 # and its version comment together.
@@ -22,6 +22,11 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    # @types/node follows the oldest Node.js the package supports (engines in package.json): newer types
+    # would let code use APIs that Node doesn't have. Raised by hand with the minimum.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: pip
     directory: /bindings/python
     schedule:
@@ -31,3 +36,25 @@ updates:
     groups:
       python:
         patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /bindings/rust
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo:
+        patterns: ["*"]
+  # The Go module has no dependencies, so it has no entry.
+  - package-ecosystem: nuget
+    directories: [/bindings/dotnet/WindowsKill, /bindings/dotnet/WindowsKill.Tests]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      nuget:
+        patterns: ["*"]
+    # The tests install the WindowsKill package just packed, at this version: never one from nuget.org.
+    ignore:
+      - dependency-name: WindowsKill
