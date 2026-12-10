@@ -20,12 +20,12 @@ Still a beta: details may change before 4.0.0, and the files aren't code-signed 
 - **Cancelling** a `kill_async` or `kill_tree_async` task now ends its wait at once, and nothing is forced after it.
 - **Logging:** each call's outcome is logged at `DEBUG` to the `windows_kill` logger.
 - **A `windows-kill` command**, also `python -m windows_kill`, with the same arguments, output and exit codes as `windows-kill.exe`, `--json` and `--force-after` included. It works on Linux and macOS too.
-- **On Linux,** a call with `wait` or `force_after` signals, waits for and forces the process through a pidfd, so a PID reused meanwhile is never hit. A `subprocess.Popen` goes through its own `wait()` and `send_signal()` instead, as before. On a kernel without pidfds (before 5.3), or where opening one is not allowed, it goes by PID as before.
+- **On Linux,** a call with `wait` or `force_after` signals, waits for and forces the process through a pidfd, so a PID reused meanwhile is never hit. A `subprocess.Popen` is signaled by PID with `os.kill` (once its `returncode` is checked, without a `poll()`), and waited for and forced through its own `wait()` and `send_signal()`, as before. On a kernel without pidfds (before 5.3), or where opening one is not allowed, it goes by PID as before.
 - `KillResult` and `KillTreeEntry` have a new field, `forced`, with no default. Code that builds either itself, by position or by keyword, needs to add it.
 
 ### Rust crate (new)
 
-- `windows-kill` for Rust: `kill`, `kill_handle` (a `Child`'s handle) and `kill_tree`, with `wait`, `force_after` and `Cancel`. The library is compiled into the crate, which carries the helper programs (signed once code signing is on) and writes them to `%LOCALAPPDATA%\windows-kill` on first use. See [bindings/rust](bindings/rust#readme). Not on crates.io yet.
+- `windows-kill` for Rust: `kill`, `kill_handle` (a `Child`'s handle) and `kill_tree`, with `wait`, `force_after` and `Cancel`. The library is compiled into the crate, which carries the helper programs (signed once code signing is on) and writes them to `%LOCALAPPDATA%\windows-kill` on first use. An elevated process doesn't: give it helpers in a folder only administrators can write with `set_helper_dir`, or the helper method reports them missing. See [bindings/rust](bindings/rust#readme). Not on crates.io yet.
 
 ### Go module (new)
 

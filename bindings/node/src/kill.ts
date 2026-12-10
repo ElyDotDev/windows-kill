@@ -148,7 +148,7 @@ export type KillResult = KillDelivered | KillNotDelivered;
 export type KillTreeEntry = KillResult & {
   /**
    * Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it
-   * would ask "Terminate batch job (Y/N)?" and wait; left alone, it ends when its children do.
+   * would ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit.
    */
   skipped: boolean;
 };

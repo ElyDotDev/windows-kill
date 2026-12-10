@@ -276,7 +276,7 @@ def _run_tree(
     for entry in result.processes:
         if entry.skipped:
             print(
-                f"Skipped process {entry.pid} (cmd.exe with child processes): it ends when they do; given {sig} "
+                f"Skipped process {entry.pid} (cmd.exe with child processes): it goes on when they exit; given {sig} "
                 'it would ask "Terminate batch job (Y/N)?" and wait.'
             )
         elif entry.status == "no-such-process":
