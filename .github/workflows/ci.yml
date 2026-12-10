@@ -142,6 +142,8 @@ jobs:
       fail-fast: false
       matrix:
         msystem: [UCRT64, MINGW32]
+        include:
+          - { msystem: UCRT64, coverage: true }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
@@ -149,11 +151,14 @@ jobs:
           msystem: ${{ matrix.msystem }}
           update: false
           suppress-deprecation-warnings: ${{ matrix.msystem == 'MINGW32' && 'msystem-mingw32' || '' }}
-          pacboy: gcc:p cmake:p ninja:p
+          pacboy: gcc:p cmake:p ninja:p ${{ matrix.coverage && 'gcovr:p' || '' }}
       - name: Build
         shell: msys2 {0}
+        env:
+          COVERAGE: ${{ matrix.coverage && '--coverage' || '' }}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
+            "-DCMAKE_CXX_FLAGS=$COVERAGE" "-DCMAKE_EXE_LINKER_FLAGS=$COVERAGE" "-DCMAKE_SHARED_LINKER_FLAGS=$COVERAGE"
           cmake --build build --parallel
       # Run from the MSYS2 shell, which starts Windows programs with Ctrl+C turned off: the tests turn it
       # back on for the processes they start (test_support.hpp), so they must pass here too.
@@ -164,6 +169,13 @@ jobs:
       - name: Integration tests
         shell: msys2 {0}
         run: ctest --test-dir build -L integration --output-on-failure
+      # Line coverage of the library, the CLI and the helper from every test above, on the run's summary page.
+      - name: Coverage
+        if: matrix.coverage
+        shell: msys2 {0}
+        run: |
+          gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --txt build/coverage.txt build
+          { echo '### C library, CLI and helper: coverage (MinGW-w64 on Windows)'; echo '```'; cat build/coverage.txt; echo '```'; } >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
 
   msvc:
     name: MSVC (x86, x64, ARM64)
@@ -246,7 +258,7 @@ jobs:
       matrix:
         include:
           - { python: '3.10', arch: x64, platform: win_amd64 }
-          - { python: '3.x', arch: x64, platform: win_amd64 }
+          - { python: '3.x', arch: x64, platform: win_amd64, coverage: true }
           - { python: '3.x', arch: x86, platform: win32 }
     defaults:
       run:
@@ -290,7 +302,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install (Get-Item dist/*.whl).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest
+          if ('${{ matrix.coverage }}' -ne 'true') { python -m pytest; exit $LASTEXITCODE }
+          # Coverage of the installed package, on the run's summary page.
+          python -m coverage run --source=windows_kill -m pytest
+          $code = $LASTEXITCODE
+          '### Python package: coverage (Windows x64)' >> $env:GITHUB_STEP_SUMMARY
+          python -m coverage report --format=markdown >> $env:GITHUB_STEP_SUMMARY
+          exit $code
 
   # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
   # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
@@ -304,7 +322,7 @@ jobs:
       matrix:
         include:
           - { node: 22, arch: x64 }
-          - { node: 24, arch: x64 }
+          - { node: 24, arch: x64, coverage: true }
           - { node: 26, arch: x64 }
           - { node: 22, arch: x86 }
     defaults:
@@ -338,6 +356,15 @@ jobs:
           path: bindings/node/prebuilds
       - run: node -p "process.version + ' ' + process.arch"
       - run: npm test
+        if: ${{ !matrix.coverage }}
+      # The same tests with Node's own coverage of the compiled package (dist/), on the run's summary page.
+      - name: npm test with coverage
+        if: matrix.coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='dist/**' test/*.test.js | tee "$RUNNER_TEMP/node-test.txt"
+          { echo '### npm package: coverage (Windows x64)'; echo '```'; sed -n '/start of coverage report/,/end of coverage report/p' "$RUNNER_TEMP/node-test.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
   # Electron's main process, and in an Electron app packaged by electron-builder with the README's
@@ -591,7 +618,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-pc-windows-msvc, platform: win_amd64, os: windows-latest }
+          - { target: x86_64-pc-windows-msvc, platform: win_amd64, os: windows-latest, coverage: true }
           - { target: i686-pc-windows-msvc, platform: win32, os: windows-latest }
           - { target: aarch64-pc-windows-msvc, platform: win_arm64, os: windows-11-arm }
     defaults:
@@ -604,6 +631,13 @@ jobs:
           name: python-bins
           path: python-bins
       - run: rustup toolchain install stable --profile minimal --component clippy --target ${{ matrix.target }} && rustup default stable
+      - name: Coverage tools
+        if: matrix.coverage
+        run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        if: matrix.coverage
+        with:
+          tool: cargo-llvm-cov@0.9.4
       - name: Lint and test
         shell: pwsh
         env:
@@ -611,7 +645,14 @@ jobs:
         run: |
           cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --target ${{ matrix.target }} -- --test-threads=1
+          if ('${{ matrix.coverage }}' -ne 'true') { cargo test --target ${{ matrix.target }} -- --test-threads=1; exit $LASTEXITCODE }
+          # The crate's Rust code (the C library inside it is measured by the MinGW job), on the run's summary page.
+          cargo llvm-cov --no-report --target ${{ matrix.target }} -- --test-threads=1
+          $code = $LASTEXITCODE
+          '### Rust crate: coverage (Windows x64)', '```' >> $env:GITHUB_STEP_SUMMARY
+          cargo llvm-cov report --target ${{ matrix.target }} --summary-only >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+          exit $code
 
   # The Go module (bindings/go) off Windows: format, vet, and the tests that run everywhere. Go is on
   # the runner images.
@@ -643,7 +684,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { goarch: amd64, platform: win_amd64, os: windows-latest }
+          - { goarch: amd64, platform: win_amd64, os: windows-latest, coverage: true }
           - { goarch: '386', platform: win32, os: windows-latest }
           - { goarch: arm64, platform: win_arm64, os: windows-11-arm }
     defaults:
@@ -665,10 +706,17 @@ jobs:
           go vet ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The DLL next to the test program too: a runner may be elevated, and then the cache isn't used.
-          go test -c -o wktest/windowskill.test.exe .
+          go test -c -cover -o wktest/windowskill.test.exe .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item ../../python-bins/${{ matrix.platform }}/* wktest/
-          ./wktest/windowskill.test.exe '-test.v' '-test.count=1'
+          ./wktest/windowskill.test.exe '-test.v' '-test.count=1' "-test.coverprofile=$env:RUNNER_TEMP/go-cover.out"
+          $code = $LASTEXITCODE
+          if ('${{ matrix.coverage }}' -eq 'true') {
+            '### Go module: coverage (Windows amd64)', '```' >> $env:GITHUB_STEP_SUMMARY
+            go tool cover "-func=$env:RUNNER_TEMP/go-cover.out" >> $env:GITHUB_STEP_SUMMARY
+            '```' >> $env:GITHUB_STEP_SUMMARY
+          }
+          exit $code
 
   # The NuGet package (bindings/dotnet) with the msvc job's binaries in runtimes/win-*/native, packed, and
   # tested as installed from that .nupkg: real processes, waits, ForceAfter, cancel, trees, the helper.
@@ -680,7 +728,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, os: windows-latest }
+          - { arch: x64, os: windows-latest, coverage: true }
           - { arch: arm64, os: windows-11-arm }
     defaults:
       run:
@@ -703,4 +751,13 @@ jobs:
           }
           dotnet pack WindowsKill -c Release -o artifacts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal"
+          if ('${{ matrix.coverage }}' -ne 'true') { dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal"; exit $LASTEXITCODE }
+          # Coverage of the packed WindowsKill.dll (Microsoft.CodeCoverage, part of the test SDK), on the run's summary page.
+          dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal" --collect "Code Coverage;Format=cobertura" --results-directory "$env:RUNNER_TEMP/dotnet-cover"
+          $code = $LASTEXITCODE
+          $report = Get-ChildItem "$env:RUNNER_TEMP/dotnet-cover" -Recurse -Filter *.cobertura.xml | Select-Object -First 1
+          '### NuGet package: coverage (Windows x64)', '', '| Assembly | Lines | Branches |', '| --- | --- | --- |' >> $env:GITHUB_STEP_SUMMARY
+          ([xml](Get-Content $report.FullName)).coverage.packages.package | Where-Object name -eq 'WindowsKill' | ForEach-Object {
+            "| $($_.name) | $([math]::Round([double]$_.'line-rate' * 100, 1))% | $([math]::Round([double]$_.'branch-rate' * 100, 1))% |"
+          } >> $env:GITHUB_STEP_SUMMARY
+          exit $code

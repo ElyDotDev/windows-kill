@@ -11,11 +11,13 @@ Still a beta: details may change before 4.0.0.
 ### Testing
 - CI runs the Rust crate, the Go module and the NuGet package on ARM64 Windows, as they ship ARM64 binaries, and the library's tests on Windows Server 2022 as well as the newest Windows.
 - After a release, each published package (PyPI, crates.io, NuGet, the Go module) is installed from its registry on a clean Windows machine and its library loaded. A dry run can do the same for a version already out.
+- Coverage: CI measures test coverage on Windows for the C library (with the CLI and the helper), and for the npm, Python, Rust, Go and .NET packages, and shows each table on the run's summary page.
 - Fuzzing: CI runs libFuzzer, with the address and undefined-behavior sanitizers, on the command line's argument parsing and on the check `wk_set_helper_dir` makes on a folder. Build the targets with `-DWK_FUZZ=ON` and clang.
 
 ### Documentation
 - The Rust, Go and .NET READMEs show badges (version, docs, CI, supported versions and architectures) like the npm and Python ones; the main README links every registry. The npm, PyPI and NuGet packages are tagged with more of the terms people search for (Ctrl+Break, graceful shutdown, `GenerateConsoleCtrlEvent`).
 - The READMEs say that releases are signed from this one on.
+- The NuGet package's `WindowsKill.dll` carries its debug symbols, so stack traces show line numbers.
 
 ### Contributing
 - The npm package's `@types/node` is pinned to Node 22's types, the oldest Node it supports, and Dependabot leaves its major version alone. Dependabot now also watches the Rust crate's and the NuGet package's dependencies.
