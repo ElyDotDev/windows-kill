@@ -118,8 +118,8 @@ impl Options {
     }
 
     /// If the process is still running this long after the signal, try to end it (`TerminateProcess`)
-    /// through the handle held since before the signal, then wait at least 1 s more for it to exit; `forced`
-    /// tells whether it was ended. Only once the
+    /// through the handle held since before the signal, then wait at least 1 s more for it to exit. `forced`
+    /// tells whether ending it was accepted; `exited` whether it then exited. Only once the
     /// signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end
     /// of the last send attempt; a skipped `cmd.exe` is never forced. Not with [`Signal::Kill`].
     pub fn force_after(mut self, after: Duration) -> Self {
@@ -651,8 +651,11 @@ fn write_helpers() -> Option<std::path::PathBuf> {
         if std::fs::read(&path).ok().as_deref() == Some(*bytes) {
             continue;
         }
-        // Written beside it, then moved over it: a reader never sees half a file.
-        let partial = dir.join(format!("{name}.{}.partial", std::process::id()));
+        // Written beside it, then moved over it: a reader never sees half a file. Named per call, since two
+        // threads of one process may write at once.
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = dir.join(format!("{name}.{}.{call}.partial", std::process::id()));
         std::fs::write(&partial, bytes).ok()?;
         if std::fs::rename(&partial, &path).is_err() {
             let _ = std::fs::remove_file(&partial);

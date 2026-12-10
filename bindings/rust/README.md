@@ -59,7 +59,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 | Option | |
 | --- | --- |
 | `wait(d)` | Wait for the process to exit; `outcome.exited` tells whether it did. A process still running is `Ok` with `exited: Some(false)`. |
-| `force_after(d)` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. `forced` tells whether it was ended; if it couldn't be, it keeps running. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `Signal::Kill`. |
+| `force_after(d)` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. `forced` tells whether ending it was accepted, and `exited` whether it had exited by the end of the wait. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `Signal::Kill`. |
 | `cancel(&c)` | `c.cancel()` from another thread ends the wait at once, and nothing is forced after it. |
 | `allow_console_wide(true)` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. Not for trees. |
