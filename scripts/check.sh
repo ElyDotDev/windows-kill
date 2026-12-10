@@ -78,7 +78,8 @@ check_rust() {
     step "rust: test" cargo test -q
     # As the release publishes it: the library's sources in native/ (ignored by git), packed and built.
     # Removed after, pass or fail: build.rs prefers native/, so a copy left behind would be built next time.
-    step "rust: package" bash -c 'trap "rm -rf native" EXIT; mkdir -p native/src && cp -r ../../include native/ &&
+    step "rust: package" bash -c '[ ! -e native ] || { echo "native/ is there already: move it away first"; exit 1; }
+        trap "rm -rf native" EXIT; mkdir -p native/src && cp -r ../../include native/ &&
         cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty'
 }
 
