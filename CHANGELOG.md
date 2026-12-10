@@ -12,6 +12,7 @@ Still a beta: details may change before 4.0.0.
 - After a release, each published package (PyPI, crates.io, NuGet, the Go module) is installed from its registry on a clean Windows machine and its library loaded. A dry run can do the same for a version already out.
 
 ### Contributing
+- The npm package's `@types/node` is pinned to Node 22's types, the oldest Node it supports, and Dependabot leaves its major version alone. Dependabot now also watches the Rust crate's and the NuGet package's dependencies.
 - `scripts/check.sh` checks that the packed Rust crate holds the library's sources, as CI does. CONTRIBUTING says which checks only run locally, and that the Rust prerequisites need `sudo` too.
 
 ## 4.0.0-beta.8
