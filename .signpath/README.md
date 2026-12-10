@@ -50,8 +50,9 @@ On signpath.org and signpath.io:
 5. Add the artifact configuration from `artifact-configuration.xml`, as the project's default. It declares
    the `version` parameter.
 6. Signing policies: `release-signing` (the Foundation's certificate, with approval, trusted build system
-   verification and origin verification, allowing the release tags `v*`), and `test-signing` if wanted.
-7. Create an API token for a CI user with the submitter role on `release-signing`.
+   verification and origin verification, allowing the release tags `v*`), and `test-signing` (a test
+   certificate, no approval, any branch), which release dry runs use.
+7. Create an API token for a CI user with the submitter role on both policies.
 
 On GitHub, in the repository's settings (Secrets and variables, Actions):
 
@@ -61,6 +62,11 @@ On GitHub, in the repository's settings (Secrets and variables, Actions):
 | `SIGNPATH_ORGANIZATION_ID` | variable | The organization's ID. Setting it turns signing on. |
 | `SIGNPATH_PROJECT_SLUG` | variable | Optional: the project's slug, if not `windows-kill`. |
 | `SIGNPATH_SIGNING_POLICY_SLUG` | variable | Optional: the policy's slug, if not `release-signing`. |
+
+A dry run (Actions > Release > Run workflow) signs with `test-signing`. Windows doesn't trust the test
+certificate, so `signing.ps1 -Apply -Test` accepts a signature that is there and intact but not Valid; a
+file without one still fails. Real releases (a `v*` tag) sign with `release-signing` and accept Valid only.
+Setting `SIGNPATH_ORGANIZATION_ID` turns signing on for both.
 
 SignPath requires every job before the signing request to run on GitHub-hosted runners, which the
 release workflow does.
