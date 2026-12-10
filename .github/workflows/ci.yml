@@ -28,6 +28,22 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  # libFuzzer with the address and undefined-behavior sanitizers, a minute per target: the command
+  # line's arguments (on Linux the library sends nothing, so only parsing runs) and the helper-folder check.
+  fuzz:
+    name: Fuzzing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        run: |
+          cmake -S . -B build -DWK_FUZZ=ON -DWK_BUILD_TESTS=OFF -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
+          cmake --build build --parallel --target cli_args_fuzz helper_dir_fuzz
+      - name: Fuzz
+        run: |
+          build/cli_args_fuzz -max_total_time=60 -close_fd_mask=3 -print_final_stats=1
+          build/helper_dir_fuzz -max_total_time=60 -print_final_stats=1
+
   # The npm package (bindings/node) off Windows: its shape (publint, Are The Types Wrong), its types,
   # the version matching include/windows_kill.h, and the tests that run everywhere (kill is
   # process.kill here). 22.12.0 is the oldest Node it supports (engines): the first where require()
@@ -82,8 +98,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      # pip 25.1 or newer installs dependency groups.
-      - run: python -m pip install pip==26.3 && python -m pip install --group dev
+      # The dev tools from uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: |
+          uv export --locked --only-group dev --no-emit-project --no-header --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
       - run: python scripts/check_version.py
       - run: ruff check .
       - run: ruff format --check .
@@ -249,15 +270,19 @@ jobs:
         with:
           name: python-bins
           path: python-bins
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Build, install and test the wheel
         shell: pwsh
         env:
           WK_WHEEL_PLATFORM: ${{ matrix.platform }}
         run: |
           python -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform())"
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
@@ -448,6 +473,10 @@ jobs:
         with:
           python-version: '3.x'
           architecture: arm64
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Python package tests
         working-directory: bindings/python
         shell: pwsh
@@ -455,9 +484,9 @@ jobs:
           WK_WHEEL_PLATFORM: win_arm64
         run: |
           python -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform())"
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/stage_bin.py win_arm64 ../../build-msvc/arm64/Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -501,6 +530,10 @@ jobs:
         with:
           name: python-bins
           path: python-bins
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Python package on x64 Python
         working-directory: bindings/python
         shell: pwsh
@@ -508,9 +541,9 @@ jobs:
           WK_WHEEL_PLATFORM: win_amd64
         run: |
           python -c "import platform, sys, sysconfig; print(sys.version, sysconfig.get_platform(), 'on', platform.machine())"
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin

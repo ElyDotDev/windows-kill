@@ -27,6 +27,12 @@ std::uint32_t module_directory(std::wstring& out);
 bool set_helper_directory(const wchar_t* directory);
 
 /*
+ * The check set_helper_directory makes: a drive path ("C:\...") or a UNC path with a server and a share
+ * ("\\server\share..."), under 32767 characters. Portable, so it can be tested and fuzzed anywhere.
+ */
+bool is_helper_directory_path(const std::wstring& value);
+
+/*
  * Which helper a method runs.
  *   Native: one for this build's machine. That is wk-helper-x64.exe, wk-helper-x86.exe or
  *           wk-helper-arm64.exe from the module directory; in a build with WK_SELF_HELPER (the

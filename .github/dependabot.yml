@@ -27,7 +27,8 @@ updates:
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-  - package-ecosystem: pip
+  # uv: the Python tools are pinned in pyproject.toml and locked with hashes in uv.lock; uv updates both.
+  - package-ecosystem: uv
     directory: /bindings/python
     schedule:
       interval: weekly

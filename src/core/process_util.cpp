@@ -4,6 +4,26 @@
 #include "../common/function_cast.hpp"
 #include "../common/unique_handle.hpp"
 
+namespace wk::core {
+
+bool is_helper_directory_path(const std::wstring& value) {
+    const bool drive = value.size() >= 3 && ((value[0] | 0x20) >= L'a' && (value[0] | 0x20) <= L'z') &&
+                       value[1] == L':' && (value[2] == L'\\' || value[2] == L'/');
+    const auto separator = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+    /* \\server\share at least: a server alone would make the helper's name the share. */
+    bool unc = value.size() >= 5 && separator(value[0]) && separator(value[1]) && !separator(value[2]);
+    if (unc) {
+        std::size_t i = 2;
+        while (i < value.size() && !separator(value[i])) {
+            ++i;
+        }
+        unc = i + 1 < value.size() && !separator(value[i + 1]);
+    }
+    return (drive || unc) && value.size() < 32767;
+}
+
+} // namespace wk::core
+
 #if defined(_WIN32)
 
 #include <windows.h>
@@ -156,19 +176,7 @@ std::uint32_t helper_directory(std::wstring& out) {
 
 bool set_helper_directory(const wchar_t* directory) {
     std::wstring value = directory != nullptr ? directory : L"";
-    const bool drive = value.size() >= 3 && ((value[0] | 0x20) >= L'a' && (value[0] | 0x20) <= L'z') &&
-                       value[1] == L':' && (value[2] == L'\\' || value[2] == L'/');
-    const auto separator = [](wchar_t c) { return c == L'\\' || c == L'/'; };
-    /* \\server\share at least: a server alone would make the helper's name the share. */
-    bool unc = value.size() >= 5 && separator(value[0]) && separator(value[1]) && !separator(value[2]);
-    if (unc) {
-        std::size_t i = 2;
-        while (i < value.size() && !separator(value[i])) {
-            ++i;
-        }
-        unc = i + 1 < value.size() && !separator(value[i + 1]);
-    }
-    if (!value.empty() && (!(drive || unc) || value.size() >= 32767)) {
+    if (!value.empty() && !is_helper_directory_path(value)) {
         return false;
     }
     if (!value.empty() && value.back() != L'\\' && value.back() != L'/') {
