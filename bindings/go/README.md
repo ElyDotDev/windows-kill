@@ -48,7 +48,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | Field | |
 | --- | --- |
 | `Wait` | Wait for the process to exit; `out.Exited` tells whether it did. |
-| `ForceAfter` | If it is still running this long after the signal, end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `SigKill`. |
+| `ForceAfter` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. Then wait at least 1 s more for it to exit. `Forced` tells whether it was ended; if it couldn't be, it keeps running. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `SigKill`. |
 | `AllowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `CloseEndsProcess` | `SigClose` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
 | `Methods` | Delivery methods to allow: `MethodKernel32`, `MethodHelper`, `MethodWindow`, `MethodTerminate`. The default is right for nearly everyone. |

@@ -569,7 +569,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: go version
       - name: gofmt
-        run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+        run: out=$(gofmt -l .) && test -z "$out" || { gofmt -d .; exit 1; }
       - run: go vet ./...
         if: success() || failure()
       - run: GOOS=windows go vet ./...

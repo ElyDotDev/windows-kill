@@ -77,13 +77,14 @@ check_rust() {
     step "rust: clippy (Windows)" cargo clippy --all-targets -q --target x86_64-pc-windows-gnu -- -D warnings
     step "rust: test" cargo test -q
     # As the release publishes it: the library's sources in native/ (ignored by git), packed and built.
-    step "rust: package" bash -c 'rm -rf native && mkdir -p native/src && cp -r ../../include native/ &&
+    # Removed after, pass or fail: build.rs prefers native/, so a copy left behind would be built next time.
+    step "rust: package" bash -c 'trap "rm -rf native" EXIT; mkdir -p native/src && cp -r ../../include native/ &&
         cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty'
 }
 
 check_go() {
     cd "$repo/bindings/go" || return
-    step "go: gofmt" bash -c 'out=$(gofmt -l .); [ -z "$out" ] || { gofmt -d .; false; }'
+    step "go: gofmt" bash -c 'out=$(gofmt -l .) && [ -z "$out" ] || { gofmt -d .; false; }'
     step "go: vet" go vet ./...
     step "go: vet (Windows amd64)" env GOOS=windows go vet ./...
     step "go: vet (Windows 386)" env GOOS=windows GOARCH=386 go vet ./...
