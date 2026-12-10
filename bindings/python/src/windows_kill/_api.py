@@ -890,8 +890,9 @@ def kill(
     False: then it returns the result either way (check result.ok). Blocks until done: see kill_async.
 
     With `force_after` (seconds), a process still running that long after the signal is sent SIGKILL, then
-    waited for (at least 1 s more); result.forced tells. Only once the signal was delivered. On Windows the
-    SIGKILL goes through the handle held from before the signal, so never to another process given the PID.
+    waited for (at least 1 s more if it was ended); result.forced tells. Only once the signal was delivered.
+    On Windows the SIGKILL goes through the handle held from before the signal, so never to
+    another process given the PID.
     `wait` then defaults to force_after + 5 and can't be less than it."""
     reject = _check_bool("reject", reject)
     request = _prepare(

@@ -280,7 +280,7 @@ def send(
     cancel: Cancel | None = None,
 ) -> Outcome:
     """wk_send_wait: one send; with wait_ms >= 0, a wait on a handle held from before the send, and with
-    force_after_ms >= 0, SIGKILL to a process still running then (then at least 1 s more to see it exit)."""
+    force_after_ms >= 0, SIGKILL to a process still running then (then, if ended, at least 1 s more to see it exit)."""
     lib = library()
     opts = _options(methods, flags, close_end_ms)
     wait = _wait_options(wait_ms, force_after_ms)
