@@ -10,7 +10,7 @@
 # ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet). See CONTRIBUTING.md.
 set -uo pipefail
 
-repo=$(cd "$(dirname "$0")/.." && pwd)
+export repo; repo=$(cd "$(dirname "$0")/.." && pwd)
 parts=("$@")
 [ ${#parts[@]} -eq 0 ] && parts=(c node python rust go dotnet)
 
@@ -63,6 +63,10 @@ check_python() {
     step "python: pytest" uv run -q --group dev pytest -q
     step "python: wheel" bash -c 'rm -rf dist && uv run -q --group dev python -m build --wheel >/dev/null &&
         uv run -q --group dev twine check --strict dist/*'
+    # As CI does: the tests against the installed wheel, in a fresh environment.
+    step "python: installed wheel" bash -c 'rm -rf "$repo/out/check-wheel" && uv venv -q "$repo/out/check-wheel" &&
+        uv pip install -q -p "$repo/out/check-wheel" dist/*.whl --group test &&
+        "$repo/out/check-wheel/bin/python" -m pytest -q -p no:cacheprovider'
     [ $had_lock -eq 1 ] || rm -f uv.lock
 }
 
@@ -72,6 +76,9 @@ check_rust() {
     step "rust: clippy" cargo clippy --all-targets -q -- -D warnings
     step "rust: clippy (Windows)" cargo clippy --all-targets -q --target x86_64-pc-windows-gnu -- -D warnings
     step "rust: test" cargo test -q
+    # As the release publishes it: the library's sources in native/ (ignored by git), packed and built.
+    step "rust: package" bash -c 'rm -rf native && mkdir -p native/src && cp -r ../../include native/ &&
+        cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty'
 }
 
 check_go() {
