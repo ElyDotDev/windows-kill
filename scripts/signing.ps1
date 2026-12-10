@@ -9,6 +9,8 @@
 #   -Apply    copies the signed files from <From>\<arch>\ back over the build, checks every one has a
 #             valid Authenticode signature, and refreshes the copies made from them: the helpers in
 #             node-prebuild\, and x64's wk-helper-x86.exe (the x86 build's).
+#   -Test     with -Apply: a test certificate's signature passes too. Windows doesn't trust its root, so the
+#             signature is there and intact but not Valid. For a release dry run only.
 #
 # The release workflow runs it around the SignPath step, before anything is packaged, so the zips, the
 # npm package and the Python wheels all carry signed files.
@@ -17,7 +19,8 @@ param(
     [switch]$Apply,
     [Parameter(Mandatory = $true)][string]$Build,
     [string]$Out = '',
-    [string]$From = ''
+    [string]$From = '',
+    [switch]$Test
 )
 $ErrorActionPreference = 'Stop'
 if ($Collect -eq $Apply) { throw 'Pass -Collect or -Apply' }
@@ -44,12 +47,19 @@ if ($Collect) {
 }
 
 if (-not $From) { throw '-Apply needs -From' }
+# UnknownError and NotTrusted: signed and intact, by a certificate whose root Windows doesn't trust.
+$accepted = if ($Test) { @('Valid', 'UnknownError', 'NotTrusted') } else { @('Valid') }
+function Test-Signed([string]$path) {
+    $signature = Get-AuthenticodeSignature $path
+    if ($signature.Status -notin $accepted -or -not $signature.SignerCertificate) { return [string]$signature.Status }
+    return ''
+}
 $bad = @()
 foreach ($arch in 'x86', 'x64', 'arm64') {
     $signed = Join-Path $From $arch
     foreach ($f in $release[$arch] + $addonToSign) {
-        $status = (Get-AuthenticodeSignature (Join-Path $signed $f)).Status
-        if ($status -ne 'Valid') { $bad += "$arch\$f`: $status" }
+        $status = Test-Signed (Join-Path $signed $f)
+        if ($status) { $bad += "$arch\$f`: $status" }
     }
 }
 if ($bad.Count -gt 0) { throw "not validly signed:`n$($bad -join "`n")" }
@@ -71,8 +81,8 @@ foreach ($arch in 'x86', 'x64', 'arm64') {
     if ($arch -eq 'x64') { $files += Get-Item (Join-Path $Build 'x64\Release\wk-helper-x86.exe') }
     $files += Get-ChildItem -File (Join-Path $Build "$arch\node-prebuild")
     foreach ($file in $files) {
-        $status = (Get-AuthenticodeSignature $file.FullName).Status
-        if ($status -ne 'Valid') { throw "$($file.FullName) is $status after signing" }
+        $status = Test-Signed $file.FullName
+        if ($status) { throw "$($file.FullName) is $status after signing" }
         "signed: $arch\$($file.Directory.Name)\$($file.Name)"
     }
 }

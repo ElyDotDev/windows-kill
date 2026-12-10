@@ -124,7 +124,8 @@ jobs:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'windows-kill' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          # A dry run signs with the test certificate, so it never needs a release approval.
+          signing-policy-slug: ${{ env.PUBLISH == 'true' && (vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing') || 'test-signing' }}
           github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600 # a release-signing request waits for manual approval
@@ -135,7 +136,8 @@ jobs:
       - name: Put the signed files in place
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         shell: pwsh
-        run: ./scripts/signing.ps1 -Apply -Build build-msvc -From signed
+        run: |
+          ./scripts/signing.ps1 -Apply -Build build-msvc -From signed -Test:($env:PUBLISH -ne 'true')
       # Refuses a tag that isn't "v" + the version in include/windows_kill.h.
       - name: Package
         shell: pwsh
