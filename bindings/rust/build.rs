@@ -102,10 +102,10 @@ fn embed_helpers(crate_dir: &Path, target_os: &str) {
     fs::write(out.join("helpers.rs"), code).expect("write helpers.rs");
     if missing.is_empty() && !names.is_empty() {
         // The tests then send through them, from this folder: an elevated test run doesn't unpack them.
-        let absolute = fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone()); // set_helper_dir takes absolute paths only
-        let absolute = absolute.display().to_string();
-        let absolute = absolute.strip_prefix(r"\\?\").unwrap_or(&absolute); // canonicalize's verbatim prefix
-        println!("cargo:rustc-env=WINDOWS_KILL_CARRIES_HELPERS={absolute}");
+        // set_helper_dir takes absolute paths only. Not canonicalize: its \\?\ prefix (\\?\UNC\ on a share) is refused.
+        // A relative folder was read relative to this script's working directory, so it is joined to that.
+        let absolute = env::current_dir().map_or_else(|_| folder.clone(), |dir| dir.join(&folder));
+        println!("cargo:rustc-env=WINDOWS_KILL_CARRIES_HELPERS={}", absolute.display());
     }
     if !missing.is_empty() {
         println!(
