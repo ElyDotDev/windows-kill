@@ -509,12 +509,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      # The steps after the format check run even if it fails, so one run reports every problem.
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
+        if: success() || failure()
       - run: cargo test
+        if: success() || failure()
       # As the release publishes it: the library's sources copied into native/, packed, and the packed
       # crate built (without helpers here).
       - name: cargo package
+        if: success() || failure()
         run: |
           mkdir -p native/src
           cp -r ../../include native/
@@ -567,8 +571,11 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
       - run: go vet ./...
+        if: success() || failure()
       - run: GOOS=windows go vet ./...
+        if: success() || failure()
       - run: go test ./...
+        if: success() || failure()
 
   # The Go module on Windows with the msvc job's library and helpers embedded, as a release carries
   # them: real processes, waits, ForceAfter, a cancelled context, trees, and a send through the helper.
