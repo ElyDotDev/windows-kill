@@ -546,7 +546,7 @@ jobs:
           if git rev-parse -q --verify refs/remotes/origin/go-releases >/dev/null; then
             parents=(-p refs/remotes/origin/go-releases -p HEAD)
           fi
-          commit=$(git commit-tree "$tree" "${parents[@]}" -m "Go module $version: the signed windows_kill.dll and helpers")
+          commit=$(git commit-tree "$tree" "${parents[@]}" -m "Go module $version: windows_kill.dll and the helpers")
           git tag "bindings/go/v$version" "$commit"
           git show --stat --format='%H %s' "$commit"
           if [ "$PUBLISH" = true ]; then
