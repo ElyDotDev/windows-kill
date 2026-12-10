@@ -32,15 +32,16 @@ step() { # step <name> <command...>: runs it, and records a failure without stop
 }
 
 check_c() {
-    step "c: Linux build" bash -c "cmake -S '$repo' -B '$repo/out/check-linux' -DWK_WERROR=ON >/dev/null &&
-        cmake --build '$repo/out/check-linux' --parallel >/dev/null"
+    # Single-quoted: the child shell expands the exported $repo, so a quote in the path is harmless.
+    step "c: Linux build" bash -c 'cmake -S "$repo" -B "$repo/out/check-linux" -DWK_WERROR=ON >/dev/null &&
+        cmake --build "$repo/out/check-linux" --parallel >/dev/null'
     step "c: Linux tests" ctest --test-dir "$repo/out/check-linux" --output-on-failure -Q
-    step "c: MinGW x64 build" bash -c "cmake -S '$repo' -B '$repo/out/check-mingw' \
+    step "c: MinGW x64 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
-        cmake --build '$repo/out/check-mingw' --parallel >/dev/null"
-    step "c: MinGW x86 build" bash -c "cmake -S '$repo' -B '$repo/out/check-mingw32' \
+        cmake --build "$repo/out/check-mingw" --parallel >/dev/null'
+    step "c: MinGW x86 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw32" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
-        cmake --build '$repo/out/check-mingw32' --parallel >/dev/null"
+        cmake --build "$repo/out/check-mingw32" --parallel >/dev/null'
 }
 
 check_node() {
@@ -80,7 +81,10 @@ check_rust() {
     # Removed after, pass or fail: build.rs prefers native/, so a copy left behind would be built next time.
     step "rust: package" bash -c '[ ! -e native ] || { echo "native/ is there already: move it away first"; exit 1; }
         trap "rm -rf native" EXIT; mkdir -p native/src && cp -r ../../include native/ &&
-        cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty'
+        cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty &&
+        for f in native/include/windows_kill.h native/src/core/wait.cpp; do
+            cargo package -q --allow-dirty --list | grep -qx "$f" || { echo "the crate lacks $f"; exit 1; }
+        done'
 }
 
 check_go() {
