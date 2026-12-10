@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.0.0-beta.9
+
+Still a beta: details may change before 4.0.0.
+
+### Code signing
+- The release workflow signs every Windows executable through SignPath once it is set up: `windows-kill.exe`, `windows_kill.dll`, the helpers and the Node.js addon, for x86, x64 and ARM64, before anything is packaged. A release dry run signs with SignPath's test certificate, and its check accepts that untrusted signature while still refusing a file without one.
+
+### Contributing
+- `scripts/check.sh` checks that the packed Rust crate holds the library's sources, as CI does. CONTRIBUTING says which checks only run locally, and that the Rust prerequisites need `sudo` too.
+
 ## 4.0.0-beta.8
 
 Still a beta: details may change before 4.0.0, and the files aren't code-signed yet.

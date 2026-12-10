@@ -6,7 +6,7 @@ Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its o
 
 ```toml
 [dependencies]
-windows-kill = "4.0.0-beta.8"
+windows-kill = "4.0.0-beta.9"
 ```
 
 Building needs a C++20 compiler: Visual Studio 2022 or later (the one Rust already needs on Windows), or MinGW-w64 for the GNU targets.
