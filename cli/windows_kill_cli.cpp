@@ -212,7 +212,7 @@ void print_help() {
         "  --tree             signal the process and all its descendants (children, their\n"
         "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
         "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
-        "                     and Ctrl+Break (it exits when they do). Not with\n"
+        "                     and Ctrl+Break (it goes on when they exit). Not with\n"
         "                     --allow-console-wide or --close-ends-process\n"
         "  --children         signal its descendants only; exit 3 if it has none\n"
         "  --trace            print each delivery attempt to stderr\n"
