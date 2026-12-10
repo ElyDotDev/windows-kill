@@ -635,9 +635,11 @@ fn elevated() -> bool {
 fn write_helpers() -> Option<std::path::PathBuf> {
     // Never the temp folder: other users may write there, and swap a helper before it runs.
     let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    let dir = base
-        .join("windows-kill")
-        .join(format!("{}-{}-{HELPERS_HASH}", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH));
+    let dir = base.join("windows-kill").join(format!(
+        "{}-{}-{HELPERS_HASH}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::ARCH
+    ));
     std::fs::create_dir_all(&dir).ok()?;
     for (name, bytes) in HELPERS {
         let path = dir.join(name);
