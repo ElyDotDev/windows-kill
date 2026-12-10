@@ -54,21 +54,22 @@ check_node() {
 
 check_python() {
     cd "$repo/bindings/python" || return
-    local had_lock=0
-    [ -e uv.lock ] && had_lock=1
-    step "python: version" uv run -q --group dev python scripts/check_version.py
-    step "python: ruff" uv run -q --group dev ruff check .
-    step "python: ruff format" uv run -q --group dev ruff format --check .
-    step "python: mypy" uv run -q --group dev mypy
-    step "python: mypy (win32)" uv run -q --group dev mypy --platform win32
-    step "python: pytest" uv run -q --group dev pytest -q
-    step "python: wheel" bash -c 'rm -rf dist && uv run -q --group dev python -m build --wheel >/dev/null &&
-        uv run -q --group dev twine check --strict dist/*'
+    # The tools come from uv.lock, as CI's do; --locked fails if pyproject.toml and the lock disagree.
+    step "python: version" uv run -q --locked --group dev python scripts/check_version.py
+    step "python: ruff" uv run -q --locked --group dev ruff check .
+    step "python: ruff format" uv run -q --locked --group dev ruff format --check .
+    step "python: mypy" uv run -q --locked --group dev mypy
+    step "python: mypy (win32)" uv run -q --locked --group dev mypy --platform win32
+    step "python: pytest" uv run -q --locked --group dev pytest -q
+    step "python: wheel" bash -c 'rm -rf dist && uv run -q --locked --group dev python -m build --wheel >/dev/null &&
+        uv run -q --locked --group dev twine check --strict dist/*'
     # As CI does: the tests against the installed wheel, in a fresh environment.
     step "python: installed wheel" bash -c 'rm -rf "$repo/out/check-wheel" && uv venv -q "$repo/out/check-wheel" &&
-        uv pip install -q -p "$repo/out/check-wheel" dist/*.whl --group test &&
+        uv export -q --locked --only-group test --no-emit-project --no-header --format requirements-txt \
+            -o "$repo/out/check-wheel/requirements.txt" &&
+        uv pip install -q -p "$repo/out/check-wheel" --require-hashes -r "$repo/out/check-wheel/requirements.txt" &&
+        uv pip install -q -p "$repo/out/check-wheel" --no-deps dist/*.whl &&
         "$repo/out/check-wheel/bin/python" -m pytest -q -p no:cacheprovider'
-    [ $had_lock -eq 1 ] || rm -f uv.lock
 }
 
 check_rust() {

@@ -77,3 +77,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.uv]
+# Like Dependabot's cooldown: a release is used only once it has been out a week.
+exclude-newer = "7 days"

@@ -29,6 +29,9 @@ jobs:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
+          # A read-only fine-grained token (this repository; Administration: Read) lets the
+          # Branch-Protection check read the branch rules, which the workflow's own token can't.
+          repo_token: ${{ secrets.SCORECARD_TOKEN || github.token }}
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: results.sarif

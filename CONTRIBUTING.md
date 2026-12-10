@@ -32,6 +32,7 @@ See [Build from source](README.md#build-from-source-cmake) for the basics. The C
 - `WK_HELPER_X86=<path>` copies a 32-bit `wk-helper-x86.exe` next to a 64-bit build, so it can reach 32-bit programs. `scripts/build-msvc.ps1` does this for you.
 - `WK_WERROR=ON` treats warnings as errors.
 - `WK_BUILD_TESTS=OFF` skips the tests.
+- `WK_FUZZ=ON` (clang, off Windows) builds the libFuzzer targets in [fuzz](fuzz): `cli_args_fuzz` (run it with `-close_fd_mask=3` to hide the tool's messages) and `helper_dir_fuzz`.
 - `WK_BUILD_NODE=ON` (Visual Studio only) also builds the Node.js addon; `build-msvc.ps1 -Node` turns it on. Either way, run `npm ci` in `bindings/node` first.
 
 `ctest` in a build folder runs the tests (`ctest -C Release` for a Visual Studio build). Some of them send real Ctrl+C to real processes, so run them from a normal desktop session, not over SSH or as a service. To test a folder of binaries on a machine without CMake:
@@ -81,6 +82,8 @@ mypy && mypy --platform win32
 python -m build --wheel
 python -m pip install dist/*.whl && python -m pytest
 ```
+
+The tools' exact versions, with their hashes, are in `uv.lock`, which CI installs from. After changing a version in `pyproject.toml`, run `uv lock` and commit both files.
 
 On Windows, build the library, copy one architecture's DLL and helpers into the package, then build and test that wheel:
 

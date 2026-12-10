@@ -824,6 +824,25 @@ void test_set_helper_dir() {
 #endif
 }
 
+/* The path check behind wk_set_helper_dir, on every platform (the fuzzer runs it on Linux). */
+void test_helper_directory_path() {
+    using wk::core::is_helper_directory_path;
+    CHECK(is_helper_directory_path(L"C:\\helpers"));
+    CHECK(is_helper_directory_path(L"c:/helpers"));
+    CHECK(is_helper_directory_path(L"\\\\server\\share"));
+    CHECK(is_helper_directory_path(L"//server/share/helpers/"));
+    CHECK(!is_helper_directory_path(L""));
+    CHECK(!is_helper_directory_path(L"C:"));
+    CHECK(!is_helper_directory_path(L"1:\\helpers"));
+    CHECK(!is_helper_directory_path(L"relative\\helpers"));
+    CHECK(!is_helper_directory_path(L"\\no-drive"));
+    CHECK(!is_helper_directory_path(L"\\\\server"));
+    CHECK(!is_helper_directory_path(L"\\\\server\\"));
+    CHECK(!is_helper_directory_path(L"\\\\\\share"));
+    CHECK(!is_helper_directory_path(std::wstring(32767, L'a').insert(0, L"C:\\")));
+    CHECK(is_helper_directory_path(std::wstring(32763, L'a').insert(0, L"C:\\")));
+}
+
 /* wk_send_wait and wk_send_tree refuse bad wait options before anything is sent. */
 void test_wait_arguments() {
     const uint32_t pid = 0x7FFFFFF0u; /* no such process, and a valid PID */
@@ -904,6 +923,7 @@ int main(int argc, char** argv) {
     test_routine_check();
     test_every_reason_is_handled();
     test_set_helper_dir();
+    test_helper_directory_path();
     test_wait_arguments();
     test_routine_mismatch_is_reported();
     test_sigkill_without_flag();

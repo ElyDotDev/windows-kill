@@ -6,13 +6,16 @@ Still a beta: details may change before 4.0.0.
 
 ### Code signing
 - The release workflow signs every Windows executable through SignPath once it is set up: `windows-kill.exe`, `windows_kill.dll`, the helpers and the Node.js addon, for x86, x64 and ARM64, before anything is packaged. A release dry run signs with SignPath's test certificate, and its check accepts that untrusted signature while still refusing a file without one.
+- Each release also carries its build provenance as a file (`windows-kill-<version>.intoto.jsonl`), so it can be checked offline: `gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <that file>`.
 
 ### Testing
 - CI runs the Rust crate, the Go module and the NuGet package on ARM64 Windows, as they ship ARM64 binaries, and the library's tests on Windows Server 2022 as well as the newest Windows.
 - After a release, each published package (PyPI, crates.io, NuGet, the Go module) is installed from its registry on a clean Windows machine and its library loaded. A dry run can do the same for a version already out.
+- Fuzzing: CI runs libFuzzer, with the address and undefined-behavior sanitizers, on the command line's argument parsing and on the check `wk_set_helper_dir` makes on a folder. Build the targets with `-DWK_FUZZ=ON` and clang.
 
 ### Contributing
 - The npm package's `@types/node` is pinned to Node 22's types, the oldest Node it supports, and Dependabot leaves its major version alone. Dependabot now also watches the Rust crate's and the NuGet package's dependencies.
+- The Python package's build and test tools are locked with their hashes in `bindings/python/uv.lock`, and CI installs them from it (`--require-hashes`). A new release of a tool is picked up only after a week.
 - `scripts/check.sh` checks that the packed Rust crate holds the library's sources, as CI does. CONTRIBUTING says which checks only run locally, and that the Rust prerequisites need `sudo` too.
 
 ## 4.0.0-beta.8

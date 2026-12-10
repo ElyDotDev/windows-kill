@@ -182,13 +182,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Python wheels
         working-directory: bindings/python
         shell: pwsh
         run: |
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check_version.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -283,6 +287,7 @@ jobs:
       # A signed statement that these files were built by this workflow from this commit:
       # gh attestation verify <file> --repo ElyDotDev/windows-kill
       - name: Build provenance
+        id: provenance
         if: env.PUBLISH == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -308,17 +313,25 @@ jobs:
           }
           if (-not $inside -and $notes.Count -eq 0) { throw "CHANGELOG.md has no '## $version' section" }
           $notes += ''
-          $notes += 'Checksums: `SHA256SUMS.txt` (check with `sha256sum -c SHA256SUMS.txt`). Build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill`.'
+          $notes += 'Checksums: `SHA256SUMS.txt` (check with `sha256sum -c SHA256SUMS.txt`). Build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill`, or offline with the release''s `.intoto.jsonl` file: add `--bundle <that file>`.'
           $notes += ''
           $notes += 'Code signing policy: https://github.com/ElyDotDev/windows-kill#code-signing-policy'
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+      # The provenance as a release file too (a Sigstore bundle), for checking without GitHub's API:
+      # gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <this file>
+      - name: Provenance file
+        if: env.PUBLISH == 'true'
+        shell: pwsh
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: Copy-Item $env:BUNDLE "dist/windows-kill-$($env:TAG.Substring(1)).intoto.jsonl"
       - name: Draft the release
         if: env.PUBLISH == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = @(Get-ChildItem dist/*.zip, dist/*.tgz, dist/*.whl, dist/*.nupkg | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
+          $files = @(Get-ChildItem dist/*.zip, dist/*.tgz, dist/*.whl, dist/*.nupkg, dist/*.intoto.jsonl | ForEach-Object FullName) + 'dist/SHA256SUMS.txt'
           $options = @('--draft', '--verify-tag', '--title', "windows-kill $($env:TAG.Substring(1))", '--notes-file', 'release-notes.md')
           if ($env:TAG.Contains('-')) { $options += '--prerelease' }
           gh release create $env:TAG @files @options
@@ -384,13 +397,17 @@ jobs:
         with:
           python-version: '3.x'
           architecture: arm64
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Python wheel
         working-directory: bindings/python
         shell: pwsh
         run: |
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install (Get-Item ../../shipped/*-win_arm64.whl).FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
