@@ -388,6 +388,28 @@ jobs:
           if ($app.ExitCode -ne 0) { throw "the packaged app exited with $($app.ExitCode)" }
 
   # ARM64 built and tested on an ARM64 machine.
+  # The library's unit and integration tests on the previous Windows Server (windows-latest is the newest):
+  # console behavior changes between Windows versions.
+  msvc-2022:
+    name: MSVC x86 and x64 on Windows Server 2022
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build-msvc.ps1 -Out build-msvc -Arch x86,x64 # x64's tests reach 32-bit targets through x86's helper
+      - name: Build log
+        if: always()
+        shell: pwsh
+        run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
+      - name: Test x64 and x86
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'x86') {
+            ctest --test-dir "build-msvc/$arch" -C Release --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
@@ -531,13 +553,14 @@ jobs:
   rust-windows:
     name: Rust crate on Windows (${{ matrix.target }})
     needs: msvc
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-pc-windows-msvc, platform: win_amd64 }
-          - { target: i686-pc-windows-msvc, platform: win32 }
+          - { target: x86_64-pc-windows-msvc, platform: win_amd64, os: windows-latest }
+          - { target: i686-pc-windows-msvc, platform: win32, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, platform: win_arm64, os: windows-11-arm }
     defaults:
       run:
         working-directory: bindings/rust
@@ -582,13 +605,14 @@ jobs:
   go-windows:
     name: Go module on Windows (${{ matrix.goarch }})
     needs: msvc
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { goarch: amd64, platform: win_amd64 }
-          - { goarch: '386', platform: win32 }
+          - { goarch: amd64, platform: win_amd64, os: windows-latest }
+          - { goarch: '386', platform: win32, os: windows-latest }
+          - { goarch: arm64, platform: win_arm64, os: windows-11-arm }
     defaults:
       run:
         working-directory: bindings/go
@@ -616,9 +640,15 @@ jobs:
   # The NuGet package (bindings/dotnet) with the msvc job's binaries in runtimes/win-*/native, packed, and
   # tested as installed from that .nupkg: real processes, waits, ForceAfter, cancel, trees, the helper.
   dotnet:
-    name: NuGet package on Windows (x64)
+    name: NuGet package on Windows (${{ matrix.arch }})
     needs: msvc
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest }
+          - { arch: arm64, os: windows-11-arm }
     defaults:
       run:
         working-directory: bindings/dotnet
@@ -632,6 +662,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet --list-sdks
+          dotnet --info | Select-String 'RID:'
           foreach ($pair in @(@('win_amd64', 'win-x64'), @('win32', 'win-x86'), @('win_arm64', 'win-arm64'))) {
             $dir = "WindowsKill/runtimes/$($pair[1])/native"
             New-Item -ItemType Directory -Force $dir | Out-Null
