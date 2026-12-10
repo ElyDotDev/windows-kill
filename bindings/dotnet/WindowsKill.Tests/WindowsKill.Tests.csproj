@@ -8,6 +8,9 @@
     <IsPackable>false</IsPackable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RestoreAdditionalProjectSources>$(MSBuildThisFileDirectory)../artifacts</RestoreAdditionalProjectSources>
+    <!-- Its own package folder, inside artifacts/: NuGet installs a version once per folder, so a repack of the
+         same version would otherwise never be tested. Clearing artifacts/ clears it too. -->
+    <RestorePackagesPath>$(MSBuildThisFileDirectory)../artifacts/packages</RestorePackagesPath>
   </PropertyGroup>
 
   <ItemGroup>

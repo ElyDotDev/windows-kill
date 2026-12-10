@@ -108,6 +108,8 @@ $treeArgs = @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_tree_node
 if (Test-Path (Join-Path $Dir "wk_tree_node_x86.exe")) { $treeArgs += (Join-Path $Dir "wk_tree_node_x86.exe") }
 $results += Run-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null
 
+$results += Run-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
+
 $results | Set-Content -Path (Join-Path $Dir "test-results.txt")
 
 Add-Content -Path (Join-Path $Dir "test-results.txt") -Value "CTEST DONE"

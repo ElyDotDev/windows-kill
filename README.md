@@ -8,7 +8,7 @@
 On Linux and macOS, `kill -INT 1234` politely asks a program to stop, and the program gets a chance to clean up. Windows has nothing like it. Its own tools either end the process on the spot or send Ctrl+C to a whole console at once. **windows-kill** sends Ctrl+C, Ctrl+Break and friends to just the process you name, so its handlers run as if you had pressed the keys in its window.
 
 ```
-windows-kill -SIGINT 1234
+windows-kill -SIGINT 4320
 ```
 
 ## Why I wrote it
@@ -35,7 +35,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 4.0.0 is in beta (4.0.0-beta.8), so details may still change before the final release.
 
-Every download is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
+Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/releases) is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
 
 Wondering how it differs from `taskkill`, `os.kill`, `process.kill` or `tree-kill`? See [docs/comparison.md](docs/comparison.md).
 
@@ -45,15 +45,15 @@ Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and 
 It works like POSIX `kill`: a signal and a PID. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, and so on.
 
 ```bash
-windows-kill -SIGINT 1234       # Ctrl+C          (or -2)
-windows-kill -SIGBREAK 1234     # Ctrl+Break      (or -1)
-windows-kill -SIGCLOSE 1234     # console close
-windows-kill -SIGTERM 1234 --wait=5000          # ask it to close, wait up to 5 s for it to exit
-windows-kill -SIGINT --force-after=5000 1234     # Ctrl+C; if it's still running 5 s later, end it
-windows-kill --allow-terminate -SIGKILL 1234     # end it now, no cleanup
+windows-kill -SIGINT 4320       # Ctrl+C          (or -2)
+windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -1)
+windows-kill -SIGCLOSE 4320     # console close
+windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
+windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
+windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -l                 # list the signals
 windows-kill --version
-windows-kill -SIGINT --json 1234   # the result as one line of JSON, for scripts
+windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
 
 ### Ctrl+C that seems to do nothing
@@ -66,15 +66,15 @@ Some processes ignore Ctrl+C on purpose: anything started in a new process group
 `SIGTERM` closes the app's windows, as clicking X would; a console program without a window gets its close event instead. The app may ask "Save changes?" or simply refuse. Add `--wait=MS` to wait for it to exit; the tool returns 8 if it's still running after that.
 
 ### Asking nicely, then insisting
-`--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, ends it. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, MS counts from when the last process was signaled, and every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which ends when its children do. A process the signal couldn't be sent to is reported, and never forced.
+`--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, ends it. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, MS counts from the end of the last send attempt, and every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which ends when its children do. A process the signal couldn't be sent to is reported, and never forced.
 
 ### Process trees
 Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--children` does only what's under it.
 
 ```bash
-windows-kill -SIGINT --tree 1234
-windows-kill -SIGINT --children 1234
-windows-kill --allow-terminate -SIGKILL --tree 1234     # end the whole tree
+windows-kill -SIGINT --tree 4320
+windows-kill -SIGINT --children 4320
+windows-kill --allow-terminate -SIGKILL --tree 4320     # end the whole tree
 ```
 
 You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` with child processes is skipped for Ctrl+C and Ctrl+Break. That's meant for one running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers), but an interactive `cmd.exe` with a child is skipped too, and isn't forced either. Given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled.

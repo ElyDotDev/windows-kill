@@ -91,8 +91,8 @@ public sealed record KillOptions
 
     /// <summary>If the process is still running this long after the signal, end it (TerminateProcess) through
     /// the handle held since before the signal, then wait at least 1 s more for it to exit. Only once the signal
-    /// was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when the last
-    /// process was signaled; a skipped cmd.exe is never forced. Not with <see cref="Signal.Kill"/>.</summary>
+    /// was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the
+    /// last send attempt; a skipped cmd.exe is never forced. Not with <see cref="Signal.Kill"/>.</summary>
     public TimeSpan? ForceAfter { get; init; }
 
     /// <summary>When the target can only be reached through its console, signal every process on that console,

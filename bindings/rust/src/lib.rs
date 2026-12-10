@@ -6,7 +6,7 @@
 //! use windows_kill::{kill, Options, Signal};
 //!
 //! // Ctrl+C; if it's still running 5 s later, end it.
-//! let outcome = kill(1234, Signal::Int, &Options::new().force_after(Duration::from_secs(5)))?;
+//! let outcome = kill(4320, Signal::Int, &Options::new().force_after(Duration::from_secs(5)))?;
 //! println!("exited: {:?}, forced: {}", outcome.exited, outcome.forced);
 //! # Ok::<(), windows_kill::Error>(())
 //! ```
@@ -119,8 +119,8 @@ impl Options {
 
     /// If the process is still running this long after the signal, end it (`TerminateProcess`) through the
     /// handle held since before the signal, then wait at least 1 s more for it to exit. Only once the
-    /// signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from when the
-    /// last process was signaled; a skipped `cmd.exe` is never forced. Not with [`Signal::Kill`].
+    /// signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end
+    /// of the last send attempt; a skipped `cmd.exe` is never forced. Not with [`Signal::Kill`].
     pub fn force_after(mut self, after: Duration) -> Self {
         self.force_after = Some(after);
         self
@@ -409,8 +409,9 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
 }
 
 /// Sends `signal` to process `pid`, then (with [`Options::wait`] or [`Options::force_after`]) waits for it.
-/// `Err` when the signal wasn't sent; a process still running after the wait is `Ok` with `exited:
-/// Some(false)`.
+/// `Err` when no method reported the signal sent; with [`ErrorKind::System`] from the helper method, it may
+/// have arrived all the same (the helper ended before it could say). A process still running after the wait
+/// is `Ok` with `exited: Some(false)`.
 pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<Outcome, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
     if options.descendants_only {
@@ -573,6 +574,9 @@ pub fn set_helper_dir(dir: &Path) -> Result<(), Error> {
 fn set_library_helper_dir(dir: &Path) -> Result<(), Error> {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    if wide[..wide.len() - 1].contains(&0) {
+        return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)); // C would read only up to the NUL
+    }
     match unsafe { sys::wk_set_helper_dir(wide.as_ptr()) } {
         sys::WK_OK => Ok(()),
         status => Err(Error::new(status, 0, 0, 0)),
@@ -723,6 +727,13 @@ mod tests {
             assert_eq!(std::fs::read(dir.join(name)).unwrap(), *bytes, "{name}");
         }
         assert_eq!(write_helpers(), Some(dir), "a second write finds them in place");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_helper_folder_with_a_nul_is_refused() {
+        let err = set_helper_dir(Path::new("C:\\helpers\0\\other")).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidArgument);
     }
 
     #[cfg(windows)]
