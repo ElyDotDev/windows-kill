@@ -12,7 +12,7 @@
 //! ```
 //!
 //! The work is done by the windows-kill C library, compiled into this crate. Some delivery methods run a
-//! small helper program; the crate carries the helpers (signed once code signing is on), writes them to
+//! small helper program; the crate carries the helpers (signed), writes them to
 //! `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` on first use, and points the library there.
 //! [`set_helper_dir`] picks another folder. Off Windows the functions build and run, but nothing is sent: every call fails.
 

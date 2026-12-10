@@ -11,7 +11,10 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Alireza (Ely) Dabirinejad (ElyDotDev)" }]
-keywords = ["kill", "signal", "sigint", "sigbreak", "ctrl-c", "windows", "process", "process-tree"]
+keywords = [
+    "kill", "signal", "sigint", "sigbreak", "ctrl-c", "ctrl-break", "windows", "process", "process-tree",
+    "graceful-shutdown", "GenerateConsoleCtrlEvent",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

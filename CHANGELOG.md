@@ -13,6 +13,10 @@ Still a beta: details may change before 4.0.0.
 - After a release, each published package (PyPI, crates.io, NuGet, the Go module) is installed from its registry on a clean Windows machine and its library loaded. A dry run can do the same for a version already out.
 - Fuzzing: CI runs libFuzzer, with the address and undefined-behavior sanitizers, on the command line's argument parsing and on the check `wk_set_helper_dir` makes on a folder. Build the targets with `-DWK_FUZZ=ON` and clang.
 
+### Documentation
+- The Rust, Go and .NET READMEs show badges (version, docs, CI, supported versions and architectures) like the npm and Python ones; the main README links every registry. The npm, PyPI and NuGet packages are tagged with more of the terms people search for (Ctrl+Break, graceful shutdown, `GenerateConsoleCtrlEvent`).
+- The READMEs say that releases are signed from this one on.
+
 ### Contributing
 - The npm package's `@types/node` is pinned to Node 22's types, the oldest Node it supports, and Dependabot leaves its major version alone. Dependabot now also watches the Rust crate's and the NuGet package's dependencies.
 - The Python package's build and test tools are locked with their hashes in `bindings/python/uv.lock`, and CI installs them from it (`--require-hashes`). A new release of a tool is picked up only after a week.

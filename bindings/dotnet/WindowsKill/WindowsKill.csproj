@@ -10,7 +10,7 @@
     <Version>4.0.0-beta.9</Version>
     <Authors>ElyDotDev</Authors>
     <Description>Send Ctrl+C, Ctrl+Break, close and other signals to Windows processes, one process or a whole tree, then wait for them to exit or end them.</Description>
-    <PackageTags>windows;signal;ctrl-c;kill;process</PackageTags>
+    <PackageTags>windows;signal;ctrl-c;ctrl-break;sigint;kill;process;process-tree;graceful-shutdown;GenerateConsoleCtrlEvent</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/dotnet#readme</PackageProjectUrl>

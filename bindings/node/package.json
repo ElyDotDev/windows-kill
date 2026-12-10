@@ -8,9 +8,12 @@
     "sigint",
     "sigbreak",
     "ctrl-c",
+    "ctrl-break",
     "windows",
     "process",
-    "process-tree"
+    "process-tree",
+    "graceful-shutdown",
+    "GenerateConsoleCtrlEvent"
   ],
   "homepage": "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/node#readme",
   "bugs": {

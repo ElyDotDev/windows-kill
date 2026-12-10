@@ -1,5 +1,12 @@
 # windows-kill for Rust
 
+[![crates.io](https://badgen.net/crates/v/windows-kill?label=crates.io&icon=rust)](https://crates.io/crates/windows-kill/versions)
+[![docs.rs](https://docs.rs/windows-kill/badge.svg)](https://docs.rs/windows-kill)
+[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Rust](https://badgen.net/badge/Rust/%E2%89%A51.74/DEA584)](#use)
+[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20x86%20%7C%20arm64/0078D4)](#the-helper-programs)
+[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 
 Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console, and the [windows-kill C library](https://github.com/ElyDotDev/windows-kill) does the work, compiled into this crate.
@@ -73,7 +80,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 
 ## The helper programs
 
-Some delivery methods run a small helper program (`wk-helper-x64.exe`, and `wk-helper-x86.exe` for 32-bit targets). The published crate carries them (signed once code signing is on; not yet in this beta). On first use it writes them to `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` (each checked byte for byte, and replaced if it differs) and points the library there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap a helper for one that would then run elevated: call `set_helper_dir` with a folder only administrators can write, such as your program's own folder under Program Files, or the helper method reports them missing (the default method still works). Without `LOCALAPPDATA` it also writes nothing (never to the temp folder, where other users may be able to swap the files), and the helper method reports them missing. To keep them somewhere else, call `windows_kill::set_helper_dir(path)` before the first signal; the crate then writes nothing.
+Some delivery methods run a small helper program (`wk-helper-x64.exe`, and `wk-helper-x86.exe` for 32-bit targets). The published crate carries them (signed, from 4.0.0-beta.9 on). On first use it writes them to `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` (each checked byte for byte, and replaced if it differs) and points the library there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap a helper for one that would then run elevated: call `set_helper_dir` with a folder only administrators can write, such as your program's own folder under Program Files, or the helper method reports them missing (the default method still works). Without `LOCALAPPDATA` it also writes nothing (never to the temp folder, where other users may be able to swap the files), and the helper method reports them missing. To keep them somewhere else, call `windows_kill::set_helper_dir(path)` before the first signal; the crate then writes nothing.
 
 Building from the repository, set `WINDOWS_KILL_HELPERS` to a folder holding the helpers (from a release zip, or your own build). Without them the crate still builds, with a warning: the helper method then reports `Reason::HelperMissing`, and the other methods work.
 
