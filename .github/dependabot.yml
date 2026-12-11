@@ -6,6 +6,9 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    commit-message:
+      prefix: ci
+      include: scope
     schedule:
       interval: weekly
     cooldown:
@@ -15,6 +18,9 @@ updates:
         patterns: ["*"]
   - package-ecosystem: npm
     directory: /bindings/node
+    commit-message:
+      prefix: build
+      include: scope
     schedule:
       interval: weekly
     cooldown:
@@ -30,6 +36,9 @@ updates:
   # Conan, for CI's Conan job: packaging/conan/requirements.txt, pinned with hashes.
   - package-ecosystem: pip
     directory: /packaging/conan
+    commit-message:
+      prefix: build
+      include: scope
     schedule:
       interval: weekly
     cooldown:
@@ -40,6 +49,9 @@ updates:
   # uv: the Python tools are pinned in pyproject.toml and locked with hashes in uv.lock; uv updates both.
   - package-ecosystem: uv
     directory: /bindings/python
+    commit-message:
+      prefix: build
+      include: scope
     schedule:
       interval: weekly
     cooldown:
@@ -49,6 +61,9 @@ updates:
         patterns: ["*"]
   - package-ecosystem: cargo
     directory: /bindings/rust
+    commit-message:
+      prefix: build
+      include: scope
     schedule:
       interval: weekly
     cooldown:
@@ -59,6 +74,9 @@ updates:
   # The Go module has no dependencies, so it has no entry.
   - package-ecosystem: nuget
     directories: [/bindings/dotnet/WindowsKill, /bindings/dotnet/WindowsKill.Tests]
+    commit-message:
+      prefix: build
+      include: scope
     schedule:
       interval: weekly
     cooldown:

@@ -13,6 +13,11 @@ Pull requests are very welcome. For anything big, open an issue first so we can 
 
 A change that adds or fixes behavior comes with a test that covers it, and CI must pass. Security problems go through [SECURITY.md](SECURITY.md), not a public issue or pull request.
 
+## Commit messages
+Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, with the type one of `feat`, `fix`, `docs`, `test`, `ci`, `build`, `chore`, `refactor`, `perf`, `style` or `revert`, and an optional scope such as `cli`, `npm`, `python`, `rust`, `go`, `dotnet` or `packaging`. Add `!` after the type or scope for a breaking change. The title is at most 100 characters; the body, if any, says only what a reader of the history needs: the important changes and why.
+
+CI checks this on pull requests. To check each commit as you make it: `git config core.hooksPath .githooks`.
+
 ## Checking before you push
 `scripts/check.sh` runs CI's off-Windows checks for every language: builds, linters, formatters and the tests that work off Windows (Linux or WSL), plus `dotnet format`, which CI doesn't run. `scripts/check.sh rust go` runs only those. It keeps going after a failure and lists every failed step at the end. Only CI runs the tests that need real Windows processes, and the oldest Node.js and Python versions supported; the script uses the ones you have. It runs `npm ci` only when `bindings/node/node_modules` is missing, so delete that folder after the dependencies change.
 
