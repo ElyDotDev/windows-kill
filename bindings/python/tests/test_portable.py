@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import _thread
 import asyncio
+import ctypes
 import errno
 import json
 import logging
@@ -21,8 +22,10 @@ import pytest
 from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, start_child, start_stays
 
 import windows_kill as wk
-from windows_kill import _api
+from windows_kill import __main__ as cli
+from windows_kill import _api, _native
 from windows_kill.__main__ import main
+from windows_kill._native import NativeLoadError
 from windows_kill._version import LIBRARY_VERSION
 
 
@@ -413,3 +416,56 @@ def test_ctrl_c_in_thread_start_sends_nothing(monkeypatch: pytest.MonkeyPatch) -
     threads[0].join(5)
     assert not threads[0].is_alive()
     assert calls == []
+
+
+# ---- The library's load and cleanup paths, with stand-ins for the DLL ----------------------------------
+
+
+def test_the_command_reports_a_missing_library(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+
+    def no_library(*args: object, **kwargs: object) -> None:
+        raise NativeLoadError("ERR_WINDOWS_KILL_NO_LIBRARY", "windows-kill has no library for this platform")
+
+    monkeypatch.setattr(cli, "kill", no_library)
+    assert main(["-SIGINT", "4"]) == 7
+    assert "has no library" in capsys.readouterr().err
+
+
+def test_an_older_library_is_refused_before_its_exports_are_bound(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+
+    (tmp_path / "windows_kill.dll").write_bytes(b"")
+
+    class OldDll:  # a beta.7 DLL: wk_version_string, but not wk_send_wait
+        def __init__(self) -> None:
+            self.wk_version_string = lambda: b"4.0.0-beta.7"
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(_native, "bin_dir", lambda: tmp_path)
+    monkeypatch.setattr(_native, "_library", None)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: OldDll(), raising=False)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: object(), raising=False)
+    with pytest.raises(NativeLoadError) as error:
+        _native.library()
+    assert error.value.code == "ERR_WINDOWS_KILL_LIBRARY_VERSION"
+    assert "4.0.0-beta.7" in str(error.value)
+
+
+def test_an_interrupt_as_the_tree_call_returns_still_frees_its_array(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    freed: list[object] = []
+
+    class Lib:
+        def send_tree(self, *args: object) -> int:
+            raise KeyboardInterrupt  # as a signal handler would, once the DLL has filled in the array
+
+        def free_results(self, entries: object) -> None:
+            freed.append(entries)
+
+    monkeypatch.setattr(_native, "library", Lib)
+    with pytest.raises(KeyboardInterrupt):
+        _native.tree(4, 2, 0, 0, True, -1)
+    assert len(freed) == 1
