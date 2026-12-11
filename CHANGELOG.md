@@ -8,6 +8,11 @@ Still a beta: details may change before 4.0.0.
 - The release workflow signs every Windows executable through SignPath once it is set up: `windows-kill.exe`, `windows_kill.dll`, the helpers and the Node.js addon, for x86, x64 and ARM64, before anything is packaged. A release dry run signs with SignPath's test certificate, and its check accepts that untrusted signature while still refusing a file without one.
 - Each release also carries its build provenance as a file (`windows-kill-<version>.intoto.jsonl`), so it can be checked offline: `gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <that file>`.
 
+### Packaging
+- `cmake --install` installs the library, its headers, the helpers and the CLI, with a CMake package: `find_package(windows_kill CONFIG)`, the target `windows_kill::windows_kill`, and `windows_kill_copy_helpers(<target>)` to put the helpers next to a program.
+- A vcpkg port and a Conan recipe for the C library (`packaging/`), built and used by a test program in CI, as a static library and a DLL. They go to the vcpkg registry and ConanCenter with 4.0.0.
+- Off Windows, a shared build is named `libwindows_kill.so` as usual (it was `windows_kill.so`); on Windows it stays `windows_kill.dll`.
+
 ### Testing
 - CI runs the Rust crate, the Go module and the NuGet package on ARM64 Windows, as they ship ARM64 binaries, and the library's tests on Windows Server 2022 as well as the newest Windows.
 - After a release, each published package (PyPI, crates.io, NuGet, the Go module) is installed from its registry on a clean Windows machine and its library loaded. A dry run can do the same for a version already out.

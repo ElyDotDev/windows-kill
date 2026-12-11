@@ -3,7 +3,7 @@
 
 ### Send signal to process by PID in Windows, like POSIX kill
 
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/windows-kill/next)](https://www.npmjs.com/package/windows-kill) [![PyPI](https://img.shields.io/pypi/v/windows-kill)](https://pypi.org/project/windows-kill/) [![crates.io](https://img.shields.io/crates/v/windows-kill)](https://crates.io/crates/windows-kill) [![NuGet](https://img.shields.io/nuget/vpre/WindowsKill)](https://www.nuget.org/packages/WindowsKill) [![Go Reference](https://pkg.go.dev/badge/github.com/ElyDotDev/windows-kill/bindings/go/v4.svg)](https://pkg.go.dev/github.com/ElyDotDev/windows-kill/bindings/go/v4) [![codecov](https://codecov.io/gh/ElyDotDev/windows-kill/branch/develop/graph/badge.svg)](https://codecov.io/gh/ElyDotDev/windows-kill) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ElyDotDev/windows-kill/badge)](https://scorecard.dev/viewer/?uri=github.com/ElyDotDev/windows-kill) [![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](LICENSE)
+[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/windows-kill/next)](https://www.npmjs.com/package/windows-kill) [![PyPI](https://img.shields.io/pypi/v/windows-kill)](https://pypi.org/project/windows-kill/) [![crates.io](https://img.shields.io/crates/v/windows-kill)](https://crates.io/crates/windows-kill) [![NuGet](https://img.shields.io/nuget/vpre/WindowsKill)](https://www.nuget.org/packages/WindowsKill) [![Go Reference](https://pkg.go.dev/badge/github.com/ElyDotDev/windows-kill/bindings/go/v4.svg)](https://pkg.go.dev/github.com/ElyDotDev/windows-kill/bindings/go/v4) [![codecov](https://codecov.io/gh/ElyDotDev/windows-kill/branch/develop/graph/badge.svg)](https://codecov.io/gh/ElyDotDev/windows-kill) [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17992/badge)](https://www.bestpractices.dev/projects/17992) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ElyDotDev/windows-kill/badge)](https://scorecard.dev/viewer/?uri=github.com/ElyDotDev/windows-kill) [![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](LICENSE)
 
 On Linux and macOS, `kill -INT 1234` politely asks a program to stop, and the program gets a chance to clean up. Windows has nothing like it. Its own tools either end the process on the spot or send Ctrl+C to a whole console at once. **windows-kill** sends Ctrl+C, Ctrl+Break and friends to just the process you name, so its handlers run as if you had pressed the keys in its window.
 
@@ -138,6 +138,20 @@ cmake --build out/mingw
 ```
 
 With Visual Studio, `powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1` builds all three architectures, into `out\msvc`. Every build goes under `out/`, which git ignores. `-DBUILD_SHARED_LIBS=ON` gives you a DLL instead of a static library. The [contributing guide](CONTRIBUTING.md) has the other options and how to run the tests.
+
+### Using the library from CMake
+
+`cmake --install` installs the library, its headers, the helpers and a CMake package. Then, in your project:
+
+```cmake
+find_package(windows_kill CONFIG REQUIRED)
+target_link_libraries(app PRIVATE windows_kill::windows_kill)
+windows_kill_copy_helpers(app)   # wk-helper-*.exe (and windows_kill.dll in a shared build) next to app
+```
+
+The library runs its helpers from the folder of the module it is in: your program when it is linked statically, `windows_kill.dll` otherwise. `windows_kill_copy_helpers` puts them there after each build; or call `wk_set_helper_dir` with the folder they are in. A C program linking the static library needs the C++ runtime too: list `CXX` in its `project()` languages.
+
+A vcpkg port and a Conan recipe are in [packaging](packaging/README.md) and tested in CI; they go to the vcpkg registry and ConanCenter with 4.0.0.
 
 ## Thanks
 windows-kill stands on the shoulders of [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) and its [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal).

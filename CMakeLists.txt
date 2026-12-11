@@ -152,8 +152,11 @@ target_include_directories(windows_kill
 if(BUILD_SHARED_LIBS)
     target_compile_definitions(windows_kill PUBLIC WK_SHARED PRIVATE WK_BUILDING)
     # One DLL name on every compiler: windows_kill.dll. Other languages load it by name, so it can't
-    # change after release. (MinGW would otherwise name it libwindows_kill.dll.)
-    set_target_properties(windows_kill PROPERTIES PREFIX "")
+    # change after release. (MinGW would otherwise name it libwindows_kill.dll.) Elsewhere the usual
+    # libwindows_kill.so, which linkers and package managers look for.
+    if(WIN32)
+        set_target_properties(windows_kill PROPERTIES PREFIX "")
+    endif()
     wk_add_version_resource(windows_kill "windows-kill library" "windows_kill.dll" "VFT_DLL")
 endif()
 
@@ -492,3 +495,39 @@ foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_he
         wk_apply_warnings(${t})
     endif()
 endforeach()
+
+# Installing (cmake --install): the library and its headers, the helpers, the CLI, and a CMake package for
+# find_package(windows_kill CONFIG) with the target windows_kill::windows_kill and windows_kill_copy_helpers().
+# vcpkg and Conan package the library through these rules (packaging/vcpkg, packaging/conan).
+option(WK_INSTALL "Generate the install rules" ${PROJECT_IS_TOP_LEVEL})
+if(WK_INSTALL)
+    include(GNUInstallDirs)
+    include(CMakePackageConfigHelpers)
+    set(WK_INSTALL_HELPERDIR "${CMAKE_INSTALL_BINDIR}" CACHE STRING "Where the helpers go, relative to the prefix")
+    set(WK_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/windows_kill" CACHE STRING "Where the CMake package goes")
+    install(TARGETS windows_kill EXPORT windows_kill_targets
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(FILES include/windows_kill.h include/windows_kill.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(TARGETS wk-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(WIN32)
+        install(TARGETS wk-helper RUNTIME DESTINATION ${WK_INSTALL_HELPERDIR})
+        if(WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
+            install(PROGRAMS "${WK_HELPER_X86}" DESTINATION ${WK_INSTALL_HELPERDIR})
+        endif()
+    endif()
+    install(EXPORT windows_kill_targets NAMESPACE windows_kill:: FILE windows_killTargets.cmake
+        DESTINATION ${WK_INSTALL_CMAKEDIR})
+    configure_package_config_file(cmake/windows_killConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/windows_killConfig.cmake"
+        INSTALL_DESTINATION ${WK_INSTALL_CMAKEDIR}
+        PATH_VARS WK_INSTALL_HELPERDIR)
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/windows_killConfigVersion.cmake"
+        COMPATIBILITY SameMajorVersion)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/windows_killConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/windows_killConfigVersion.cmake"
+        cmake/windows_kill-helpers.cmake
+        DESTINATION ${WK_INSTALL_CMAKEDIR})
+endif()

@@ -909,3 +909,79 @@ jobs:
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
           powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
           exit $LASTEXITCODE
+
+  # The vcpkg port (packaging/vcpkg) built from this commit instead of a release's tarball, as a DLL
+  # (x64-windows) and statically (x64-windows-static); then packaging/consumer-test, built against each,
+  # sends Ctrl+C through the helper, which windows_kill_copy_helpers() put next to it.
+  vcpkg:
+    name: vcpkg port (${{ matrix.triplet }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        triplet: [x64-windows, x64-windows-static]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The port, from this commit
+        shell: pwsh
+        run: |
+          $header = Get-Content include/windows_kill.h -Raw
+          $version = ('MAJOR', 'MINOR', 'PATCH' | ForEach-Object { [regex]::Match($header, "#define WK_VERSION_$_ +([0-9]+)").Groups[1].Value }) -join '.'
+          $label = [regex]::Match($header, '#define WK_VERSION_PRERELEASE +"([0-9A-Za-z.]*)"').Groups[1].Value
+          if ($label) { $version += "-$label" }
+          $port = "$env:RUNNER_TEMP/ports/windows-kill"
+          New-Item -ItemType Directory -Force $port | Out-Null
+          Copy-Item packaging/vcpkg/windows-kill/* $port
+          (Get-Content "$port/vcpkg.json" -Raw).Replace('@VERSION@', $version) | Set-Content "$port/vcpkg.json"
+          $source = "vcpkg_from_git(`n    OUT_SOURCE_PATH SOURCE_PATH`n    URL `"$($env:GITHUB_WORKSPACE -replace '\\', '/')`"`n    REF $env:GITHUB_SHA`n)"
+          $portfile = [regex]::Replace((Get-Content "$port/portfile.cmake" -Raw), '(?s)vcpkg_from_github\(.*?\n\)', $source)
+          if ($portfile -notmatch 'vcpkg_from_git\(') { throw 'portfile: vcpkg_from_github not replaced' }
+          $portfile | Set-Content "$port/portfile.cmake"
+          Get-Content "$port/portfile.cmake" -TotalCount 6
+      - name: vcpkg install
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install windows-kill --overlay-ports="$env:RUNNER_TEMP/ports" --triplet ${{ matrix.triplet }}
+          if ($LASTEXITCODE -ne 0) {
+            Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/buildtrees/windows-kill" -Filter *.log | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+            exit 1
+          }
+      - name: A program using it
+        shell: pwsh
+        run: |
+          # The static triplet links the static C runtime (/MT); the program must too.
+          $crt = if ('${{ matrix.triplet }}' -like '*-static') { 'MultiThreaded$<$<CONFIG:Debug>:Debug>' } else { 'MultiThreaded$<$<CONFIG:Debug>:Debug>DLL' }
+          cmake -S packaging/consumer-test -B build-consumer -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} "-DCMAKE_MSVC_RUNTIME_LIBRARY=$crt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-consumer --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem build-consumer/Release -Name
+          ./build-consumer/Release/consumer.exe
+          exit $LASTEXITCODE
+
+  # The Conan recipe (packaging/conan), static and shared, with its test package: packaging/consumer-test,
+  # which sends Ctrl+C through the helper. Conan itself from a hash-pinned requirements file.
+  conan:
+    name: Conan package (${{ matrix.shared && 'shared' || 'static' }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shared: [false, true]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+      - name: Install Conan
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes -r packaging/conan/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          conan profile detect
+      - name: conan create
+        shell: pwsh
+        run: |
+          conan create packaging/conan --build=missing -o "&:shared=${{ matrix.shared && 'True' || 'False' }}"
+          exit $LASTEXITCODE
