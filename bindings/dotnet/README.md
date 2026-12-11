@@ -45,7 +45,7 @@ A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`
 | `Signal.Close` | The console close event, as when its console window is closed. |
 | `Signal.Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `Signal.Break` to those, or set `ForceAfter`.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `Signal.Break` to those, or set `ForceAfter`.
 
 ### Options
 

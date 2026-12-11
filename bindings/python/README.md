@@ -80,7 +80,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 
 A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are Node's and POSIX's, not Windows' own signal numbers. Off Windows, every signal `os.kill` accepts.
 
-> A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those.
+> A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those.
 
 ### Options
 
