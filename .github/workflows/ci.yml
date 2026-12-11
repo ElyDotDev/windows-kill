@@ -858,7 +858,8 @@ jobs:
           if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne '4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639') { throw 'Scoop installer hash mismatch' }
           & $installer -RunAsAdmin
           $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
-          scoop install dist/packages/scoop/windows-kill.json
+          # A full path: Scoop reads a relative one as <bucket>/<app>.
+          scoop install (Resolve-Path dist/packages/scoop/windows-kill.json).Path
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
