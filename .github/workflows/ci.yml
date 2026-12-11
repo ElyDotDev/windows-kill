@@ -174,7 +174,7 @@ jobs:
         if: matrix.coverage
         shell: msys2 {0}
         run: |
-          gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --txt build/coverage.txt build
+          gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --print-summary --txt build/coverage.txt build
           { echo '### C library, CLI and helper: coverage (MinGW-w64 on Windows)'; echo '```'; cat build/coverage.txt; echo '```'; } >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
 
   msvc:
@@ -761,3 +761,68 @@ jobs:
             "| $($_.name) | $([math]::Round([double]$_.'line-rate' * 100, 1))% | $([math]::Round([double]$_.'branch-rate' * 100, 1))% |"
           } >> $env:GITHUB_STEP_SUMMARY
           exit $code
+
+  # The Chocolatey, Scoop and winget packages (packaging/), filled in for the newest published release and
+  # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,
+  # and a Ctrl+C to a program on another console. They are published from 4.0.0 on (packaging/README.md).
+  packages:
+    name: Chocolatey, Scoop and winget packages
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fill in the templates
+        shell: pwsh
+        run: |
+          $tag = gh release list -R $env:GITHUB_REPOSITORY --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
+          if (-not $tag) { throw 'no published release' }
+          $version = $tag.Substring(1)
+          Add-Content $env:GITHUB_ENV "WK_PKG_VERSION=$version"
+          powershell -ExecutionPolicy Bypass -File scripts/make-packages.ps1 -Version $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Chocolatey
+        shell: pwsh
+        run: |
+          choco pack dist/packages/chocolatey/windows-kill.nuspec --out "$env:RUNNER_TEMP/choco" --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco install windows-kill --source "$env:RUNNER_TEMP/choco" --version $env:WK_PKG_VERSION --prerelease -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-ChildItem "$env:ChocolateyInstall/bin" -Filter 'wk-helper-*') { throw 'the helpers got shims' }
+          powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco uninstall windows-kill -y --no-progress
+          exit $LASTEXITCODE
+      # Scoop's installer at a fixed commit, checked against its hash.
+      - name: Scoop
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP/scoop-install.ps1"
+          Invoke-WebRequest https://raw.githubusercontent.com/ScoopInstaller/Install/e983215f03f87e63e341337fe106fb5fc9c35bd1/install.ps1 -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne '4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639') { throw 'Scoop installer hash mismatch' }
+          & $installer -RunAsAdmin
+          $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
+          scoop install dist/packages/scoop/windows-kill.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          scoop uninstall windows-kill
+          exit $LASTEXITCODE
+      # winget isn't on the Windows Server runners: Microsoft's WinGet.Client module installs it.
+      - name: winget
+        shell: pwsh
+        run: |
+          Install-Module Microsoft.WinGet.Client -RequiredVersion 1.29.380 -Repository PSGallery -Scope CurrentUser -Force
+          Repair-WinGetPackageManager -AllUsers -Force -Latest
+          $env:Path = "$env:LOCALAPPDATA\Microsoft\WindowsApps;$env:Path"
+          winget --version
+          $manifest = (Get-ChildItem dist/packages/winget/manifests/e/ElyDotDev/WindowsKill -Directory)[0].FullName
+          winget validate --manifest $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest $manifest --accept-source-agreements --accept-package-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # winget puts the package's folder on the user's PATH, which this session hasn't read yet.
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
+          exit $LASTEXITCODE
