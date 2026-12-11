@@ -97,6 +97,7 @@ struct HiddenScan {
     DWORD pid;
     std::vector<HWND> windows;
     bool out_of_memory = false;
+    bool visible = false; /* a visible one (an owned dialog, say): not an app with only hidden windows */
 };
 
 /* Every top-level window of the target, hidden or not, but its console and IME windows. */
@@ -111,6 +112,9 @@ BOOL CALLBACK collect_window(HWND window, LPARAM lparam) {
     GetClassNameW(window, class_name, 64);
     if (is_console_or_ime_class(class_name)) {
         return TRUE;
+    }
+    if (IsWindowVisible(window)) {
+        scan->visible = true;
     }
     try {
         scan->windows.push_back(window);
@@ -128,25 +132,42 @@ Outcome end_session(const Request& request) {
     if (scan.out_of_memory) {
         return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
     }
-    if (scan.windows.empty()) {
-        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW}; /* nothing to ask: a background program */
+    if (scan.windows.empty() || scan.visible) {
+        /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
+           end-session is for apps with only hidden windows. */
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
     }
     if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
     }
+    /* Still the target's, and on another thread: a handle can be reused once its window is destroyed, and a
+       window on the caller's own thread would run its handler right here, with no timeout. */
+    const DWORD pid = request.pid;
+    const auto still_its = [pid](HWND window) {
+        DWORD owner = 0;
+        return GetWindowThreadProcessId(window, &owner) != GetCurrentThreadId() && owner == pid;
+    };
     /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no. */
-    const auto send = [](HWND window, UINT message, WPARAM wparam, ULONGLONG deadline, DWORD_PTR& answer) {
+    const auto send = [&still_its](HWND window, UINT message, WPARAM wparam, ULONGLONG deadline,
+                                   DWORD_PTR& answer) {
         const ULONGLONG now = GetTickCount64();
         if (now >= deadline) {
             SetLastError(ERROR_TIMEOUT);
             return false;
         }
+        if (!still_its(window)) {
+            SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return false;
+        }
+        SetLastError(0); /* so a failure doesn't report an older error */
         return SendMessageTimeoutW(window, message, wparam, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
                                    static_cast<UINT>(deadline - now), &answer) != 0;
     };
     std::vector<HWND> asked;
+    std::vector<HWND> late; /* the query may have reached it, but no answer came in time */
     try {
         asked.reserve(scan.windows.size()); /* then push_back never allocates */
+        late.reserve(scan.windows.size());
     } catch (const std::bad_alloc&) {
         return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
     }
@@ -155,22 +176,35 @@ Outcome end_session(const Request& request) {
     ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     for (const HWND window : scan.windows) {
         DWORD_PTR answer = 0;
+        const bool sent_before_deadline = GetTickCount64() < deadline;
         if (send(window, WM_QUERYENDSESSION, 0, deadline, answer)) {
             asked.push_back(window);
             agreed = agreed && answer != 0;
         } else {
             error = GetLastError();
             agreed = false;
+            if (sent_before_deadline && error == ERROR_TIMEOUT) {
+                late.push_back(window);
+            }
         }
     }
-    if (asked.empty()) {
-        return {Attempt::Failed, error};
+    if (asked.empty() && late.empty()) {
+        return {Attempt::Failed, error != 0 ? error : ERROR_TIMEOUT};
     }
     /* All agreed: go ahead. Otherwise the ones asked are told it's off, as Restart Manager does. */
     deadline = GetTickCount64() + kEndSessionAnswerMs;
     for (const HWND window : asked) {
         DWORD_PTR answer = 0;
         send(window, WM_ENDSESSION, agreed ? TRUE : FALSE, deadline, answer);
+    }
+    /* A late one hears it's off once its handler returns, without holding us up. */
+    for (const HWND window : late) {
+        if (still_its(window)) {
+            SendNotifyMessageW(window, WM_ENDSESSION, FALSE, ENDSESSION_CLOSEAPP);
+        }
+    }
+    if (asked.empty()) {
+        return {Attempt::Failed, ERROR_TIMEOUT}; /* none answered: nothing was asked to close */
     }
     /* Asked, not told: a window may have refused, and a program may stay after WM_ENDSESSION. */
     return {Attempt::Requested, 0};

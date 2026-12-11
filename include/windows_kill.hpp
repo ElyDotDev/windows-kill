@@ -82,6 +82,7 @@ enum class flag : std::uint32_t {
     debug_trace = WK_FLAG_DEBUG_TRACE,
     allow_terminate = WK_FLAG_ALLOW_TERMINATE,
     allow_console_wide = WK_FLAG_ALLOW_CONSOLE_WIDE,
+    allow_end_session = WK_FLAG_ALLOW_END_SESSION,
 };
 
 constexpr method operator|(method a, method b) noexcept {
