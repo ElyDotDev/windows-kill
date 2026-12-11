@@ -198,7 +198,7 @@ final class WkNative {
      * byte for byte and replaced if it differs. The hash keeps builds with other files apart, so a DLL another
      * program has loaded is never replaced.
      */
-    private static Path unpack() {
+    static Path unpack() {
         String arch = architecture();
         Map<String, byte[]> files = new LinkedHashMap<>();
         MessageDigest sum;
