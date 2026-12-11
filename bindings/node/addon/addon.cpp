@@ -97,8 +97,6 @@ wk_wait_options wait_options(int64_t wait_ms, int64_t force_after_ms, uint32_t t
     return wk_wait_options{sizeof(wk_wait_options), library_ms(wait_ms), library_ms(force_after_ms), tree_flags};
 }
 
-/* cancel() was called, and the process wasn't seen to exit: the wait was cut short. */
-
 SendOutcome from_library(const wk_process_result& r) {
     SendOutcome out;
     out.pid = r.pid;

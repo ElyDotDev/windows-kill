@@ -32,7 +32,8 @@ public final class ProcessKiller {
      * KillOptions#forceAfter}) waits for it. A process still running after the wait is no error: {@link
      * KillOutcome#exited()} is false. With a Java 9+ {@code Process}, pass {@code process.pid()}.
      *
-     * @throws WindowsKillException the signal wasn't sent
+     * @throws WindowsKillException the signal wasn't sent; or, with status {@code SYSTEM}, a helper ran but its
+     *     outcome is unknown, and the signal may have been sent
      * @throws IllegalArgumentException a time is negative or too long
      * @throws UnsupportedOperationException not on Windows
      */
@@ -63,8 +64,9 @@ public final class ProcessKiller {
 
     /**
      * {@link #kill(long, Signal, KillOptions)} on a thread of its own. Cancelling the future ends the wait at once,
-     * and nothing is forced after it; cancelled before the send began, nothing is sent. A signal already sent can't
-     * be taken back: that includes {@link KillOptions#closeEndsProcess}'s end after the close handler.
+     * and nothing is forced after it; cancelled before the send began, nothing is sent. So a cancelled future doesn't
+     * say which: nothing was sent, or the signal was and its outcome is dropped. A signal already sent can't be taken
+     * back: that includes {@link KillOptions#closeEndsProcess}'s end after the close handler.
      */
     public static CompletableFuture<KillOutcome> killAsync(long pid, Signal signal, KillOptions options) {
         return Cancelable.run(cancel -> killWith(pid, signal, options, cancel));
@@ -173,7 +175,13 @@ public final class ProcessKiller {
                 }
             }, "windows-kill");
             worker.setDaemon(false);
-            worker.start();
+            try {
+                worker.start();
+            } catch (Throwable t) { // no thread (out of memory): nothing sent, and the cancel is freed here
+                WkNative.lib().wk_cancel_free(cancel);
+                future.cancel = null;
+                throw t;
+            }
             return future;
         }
 

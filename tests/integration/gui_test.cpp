@@ -31,6 +31,7 @@ bool start_gui(const std::wstring& gui_exe, const std::wstring& dir, bool refuse
         return false;
     }
     if (!read_pid(ready, kReadyTimeoutMs, pid)) {
+        TerminateProcess(child.info.hProcess, 1); /* started, but never ready: not left running */
         release(child);
         return false;
     }
@@ -123,10 +124,10 @@ int wmain(int argc, wchar_t* argv[]) {
                     CHECK(wait_for_exit(child, 10000) == 0);
                     CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
                 }
-                TerminateProcess(child.info.hProcess, 1);
             } else {
                 ++failures;
             }
+            TerminateProcess(child.info.hProcess, 1); /* ready or not: never left running */
             release(child);
             DeleteFileW(marker.c_str());
             DeleteFileW(ready.c_str());

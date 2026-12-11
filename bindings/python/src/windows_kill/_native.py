@@ -200,14 +200,20 @@ def library() -> _Library:
             )
         dll = ctypes.CDLL(str(path), use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        loaded = _Library(dll, kernel32)
-        raw = loaded.version_string()
+        # The version first: an older DLL lacks the newer exports, and binding them would fail unexplained.
+        version = getattr(dll, "wk_version_string", None)
+        raw = None
+        if version is not None:
+            version.restype = ctypes.c_char_p
+            version.argtypes = []
+            raw = version()
         found = raw.decode("ascii", "replace") if raw is not None else "unknown"
         if found != LIBRARY_VERSION:
             raise NativeLoadError(
                 "ERR_WINDOWS_KILL_LIBRARY_VERSION",
                 f"windows-kill: the library is version {found} but the package is {LIBRARY_VERSION}; reinstall it.",
             )
+        loaded = _Library(dll, kernel32)
         _library = loaded
         return loaded
 
@@ -334,8 +340,10 @@ def tree(
     native = cancel.native if cancel is not None else None
     entries = ctypes.POINTER(_ProcessResult)()
     result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
-    lib.send_tree(pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result))
-    try:
+    try:  # the call inside: an interrupt as it returns must not leak the array it filled in
+        lib.send_tree(
+            pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result)
+        )
         out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
         if result.status == WK_OK and entries:
             out.entries = [_outcome(entries[i]) for i in range(result.count)]

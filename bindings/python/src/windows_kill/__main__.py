@@ -22,6 +22,7 @@ from ._api import (
     kill,
     kill_tree,
 )
+from ._native import NativeLoadError
 from ._version import LIBRARY_VERSION
 
 _SIGNALS = {
@@ -386,9 +387,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         options["force_after"] = force_after_ms / 1000
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000
-    if tree or children:
-        return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
-    return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
+    try:
+        if tree or children:
+            return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
+        return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
+    except NativeLoadError as error:  # no library, or the wrong one: what to reinstall, not a traceback
+        print(f"Error: {error}", file=sys.stderr)
+        return _EXIT_CODES["system"]
 
 
 if __name__ == "__main__":
