@@ -1,0 +1,48 @@
+# windows-kill for Java
+
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.elydotdev/windows-kill)](https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill) [![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+
+On Windows, `Process.destroy()` and `ProcessHandle.destroy()` end a process on the spot: no chance to save, flush or clean up. windows-kill asks it to stop the way Ctrl+C in its window would, and only that process gets it, not the rest of its console. Java 8 and later, on x86, x64 and ARM64 Windows 10 / Server 2016 and newer.
+
+```xml
+<dependency>
+  <groupId>io.github.elydotdev</groupId>
+  <artifactId>windows-kill</artifactId>
+  <version>4.0.0-beta.10</version>
+</dependency>
+```
+
+```java
+import io.github.elydotdev.windowskill.*;
+import java.time.Duration;
+
+Process p = new ProcessBuilder("my-server.exe").start();
+// Ctrl+C, wait up to 10 s, and end it if it's still running after 5.
+KillOutcome o = ProcessKiller.kill(p.pid(), Signal.INT,
+        KillOptions.defaults().waitFor(Duration.ofSeconds(10)).forceAfter(Duration.ofSeconds(5)));
+System.out.println(o.exited() + " " + o.forced());
+```
+
+## API
+
+- `ProcessKiller.kill(pid, signal[, options])` sends one signal; `killTree` sends it to the process and all its descendants, deepest first (for a program started through `cmd /c` or a launcher). A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?".
+- `killAsync` and `killTreeAsync` return a `CompletableFuture`; cancelling it ends the wait at once, and nothing is forced after it.
+- `Signal`: `INT` (Ctrl+C), `BREAK` (Ctrl+Break), `CLOSE` (the console close), `TERM` (asks the app to close, as clicking X would; it may refuse: `requested()`), `KILL` (ends it at once).
+- `KillOptions`: `waitFor`, `forceAfter`, `allowConsoleWide`, `closeEndsProcess`, `descendantsOnly`, `methods`, `trace`. Immutable; each returns a changed copy.
+- A signal that wasn't sent throws `WindowsKillException` (unchecked), with `status()` (`NO_SUCH_PROCESS`, `PERMISSION`, ...), `reason()` and `win32Error()`. A process still running after the wait is no error: `exited()` is false.
+
+A process started in a new process group (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens. `Signal.BREAK` reaches it.
+
+## The library and its helpers
+
+The JAR carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`) for each architecture, signed, and loads them through [JNA](https://github.com/java-native-access/jna). On first use it writes the ones for your JVM's architecture to `%LOCALAPPDATA%\windows-kill\java-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: give it a folder only administrators can write, holding the DLL and helpers, with `-Dwindowskill.dir=<folder>`. That property also works for anyone who keeps the files elsewhere.
+
+On Java 24 and later, JNA's native access prints a warning unless the JVM runs with `--enable-native-access=ALL-UNNAMED`.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+
+## License
+
+MIT

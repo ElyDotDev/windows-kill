@@ -1,0 +1,124 @@
+package io.github.elydotdev.windowskill;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+
+/**
+ * How to send, and what to do after. Immutable: each method returns a changed copy.
+ * {@code KillOptions.defaults()} sends with the default methods and doesn't wait.
+ *
+ * <pre>{@code
+ * KillOptions.defaults().waitFor(Duration.ofSeconds(10)).forceAfter(Duration.ofSeconds(5))
+ * }</pre>
+ */
+public final class KillOptions {
+    private static final KillOptions DEFAULTS = new KillOptions(null, null, false, null, null, false, false);
+
+    private final Duration wait;
+    private final Duration forceAfter;
+    private final boolean allowConsoleWide;
+    private final Duration closeEndsProcess;
+    private final Set<Method> methods;
+    private final boolean trace;
+    private final boolean descendantsOnly;
+
+    private KillOptions(Duration wait, Duration forceAfter, boolean allowConsoleWide, Duration closeEndsProcess,
+            Set<Method> methods, boolean trace, boolean descendantsOnly) {
+        this.wait = wait;
+        this.forceAfter = forceAfter;
+        this.allowConsoleWide = allowConsoleWide;
+        this.closeEndsProcess = closeEndsProcess;
+        this.methods = methods;
+        this.trace = trace;
+        this.descendantsOnly = descendantsOnly;
+    }
+
+    /** No wait, the default methods. */
+    public static KillOptions defaults() {
+        return DEFAULTS;
+    }
+
+    /**
+     * Wait up to this long (at most an hour) for the process to exit; {@link KillOutcome#exited()} tells whether it
+     * did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile is never
+     * mistaken for it.
+     */
+    public KillOptions waitFor(Duration wait) {
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly);
+    }
+
+    /**
+     * If the process is still running this long after the signal, try to end it (TerminateProcess) through the
+     * handle held since before the signal, then wait at least a second more for it to exit. {@link
+     * KillOutcome#forced()} tells whether ending it was accepted. Only once the signal was delivered. The wait
+     * defaults to this plus 5 s and can't be less. Trees: counted from the last send; a skipped cmd.exe is never
+     * forced. Not with {@link Signal#KILL}.
+     */
+    public KillOptions forceAfter(Duration forceAfter) {
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly);
+    }
+
+    /**
+     * When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed
+     * in it would. This process is never signaled. Not for trees.
+     */
+    public KillOptions allowConsoleWide() {
+        return new KillOptions(wait, forceAfter, true, closeEndsProcess, methods, trace, descendantsOnly);
+    }
+
+    /**
+     * {@link Signal#CLOSE} only: wait up to this long (at most an hour) for the close handler to return, then end
+     * the process if it's still running, as Windows does on a real console close. Not for trees.
+     */
+    public KillOptions closeEndsProcess(Duration handlerTime) {
+        return new KillOptions(wait, forceAfter, allowConsoleWide, handlerTime, methods, trace, descendantsOnly);
+    }
+
+    /** The delivery methods to try, in the library's order, instead of the default list. */
+    public KillOptions methods(Set<Method> methods) {
+        Set<Method> copy = Collections.unmodifiableSet(methods.isEmpty() ? Method.none() : EnumSet.copyOf(methods));
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, copy, trace, descendantsOnly);
+    }
+
+    /** Write each delivery attempt to stderr. */
+    public KillOptions trace() {
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, true, descendantsOnly);
+    }
+
+    /**
+     * Trees only: signal the descendants, not the process itself. With none, the tree fails with {@link
+     * KillStatus#NO_SUCH_PROCESS}, as for a missing process.
+     */
+    public KillOptions descendantsOnly() {
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, true);
+    }
+
+    WkNative.Options raw(Signal signal) {
+        WkNative.Options o = new WkNative.Options();
+        o.methods = methods == null ? WkNative.METHOD_DEFAULT : Method.bits(methods);
+        o.flags = (trace ? WkNative.FLAG_DEBUG_TRACE : 0) | (allowConsoleWide ? WkNative.FLAG_ALLOW_CONSOLE_WIDE : 0)
+                | (signal == Signal.KILL ? WkNative.FLAG_ALLOW_TERMINATE : 0); // naming KILL is the opt-in
+        o.closeEndMs = closeEndsProcess == null ? 0
+                : (int) Math.max(ms(closeEndsProcess, WkNative.CLOSE_END_MS_MAX, "closeEndsProcess"), 1);
+        return o;
+    }
+
+    WkNative.WaitOptions rawWait() {
+        WkNative.WaitOptions w = new WkNative.WaitOptions();
+        w.waitMs = wait == null ? WkNative.NO_WAIT : (int) ms(wait, WkNative.MAX_WAIT_MS, "wait");
+        w.forceAfterMs = forceAfter == null ? WkNative.NO_WAIT : (int) ms(forceAfter, WkNative.MAX_WAIT_MS, "forceAfter");
+        w.treeFlags = descendantsOnly ? WkNative.TREE_DESCENDANTS_ONLY : 0;
+        return w;
+    }
+
+    /** Whole milliseconds, rounded up, so a positive time is never 0. */
+    private static long ms(Duration d, long max, String name) {
+        if (d.isNegative() || d.compareTo(Duration.ofMillis(max)) > 0) {
+            throw new IllegalArgumentException("windows-kill: " + name + " must be 0 to " + max + " ms: " + d);
+        }
+        long ms = d.toMillis();
+        return d.compareTo(Duration.ofMillis(ms)) > 0 ? ms + 1 : ms;
+    }
+}

@@ -1,0 +1,190 @@
+package io.github.elydotdev.windowskill;
+
+import com.sun.jna.Pointer;
+import com.sun.jna.ptr.PointerByReference;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+
+/**
+ * Sends signals to Windows processes through windows_kill.dll, which this package carries for x64, x86 and ARM64.
+ *
+ * <pre>{@code
+ * KillOutcome o = ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+ * }</pre>
+ */
+public final class ProcessKiller {
+    /** This package's version, which the library it loads must have: "4.0.0-beta.10". */
+    public static final String VERSION = "4.0.0-beta.10";
+
+    private ProcessKiller() {
+    }
+
+    /** The loaded library's version, as written in its header: "4.0.0-beta.10". */
+    public static String libraryVersion() {
+        return WkNative.lib().wk_version_string();
+    }
+
+    /**
+     * Sends {@code signal} to process {@code pid}, then (with {@link KillOptions#waitFor} or {@link
+     * KillOptions#forceAfter}) waits for it. A process still running after the wait is no error: {@link
+     * KillOutcome#exited()} is false. With a Java 9+ {@code Process}, pass {@code process.pid()}.
+     *
+     * @throws WindowsKillException the signal wasn't sent
+     * @throws IllegalArgumentException a time is negative or too long
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static KillOutcome kill(long pid, Signal signal, KillOptions options) {
+        return killWith(pid, signal, options, null);
+    }
+
+    /** {@link #kill(long, Signal, KillOptions)} with the default options: no wait. */
+    public static KillOutcome kill(long pid, Signal signal) {
+        return kill(pid, signal, KillOptions.defaults());
+    }
+
+    /**
+     * Sends {@code signal} to process {@code pid} and all its descendants, the way the command line's --tree does:
+     * deepest first, each one alone, through handles held from before the first send. For {@link Signal#INT} and
+     * {@link Signal#BREAK} a cmd.exe with children is skipped (see {@link TreeProcess#skipped()}).
+     *
+     * @throws WindowsKillException the tree couldn't be listed; nothing was sent
+     */
+    public static TreeOutcome killTree(long pid, Signal signal, KillOptions options) {
+        return killTreeWith(pid, signal, options, null);
+    }
+
+    /** {@link #killTree(long, Signal, KillOptions)} with the default options: no wait. */
+    public static TreeOutcome killTree(long pid, Signal signal) {
+        return killTree(pid, signal, KillOptions.defaults());
+    }
+
+    /**
+     * {@link #kill(long, Signal, KillOptions)} on a thread of its own. Cancelling the future ends the wait at once,
+     * and nothing is forced after it; cancelled before the send began, nothing is sent.
+     */
+    public static CompletableFuture<KillOutcome> killAsync(long pid, Signal signal, KillOptions options) {
+        return Cancelable.run(cancel -> killWith(pid, signal, options, cancel));
+    }
+
+    /** {@link #killTree(long, Signal, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
+    public static CompletableFuture<TreeOutcome> killTreeAsync(long pid, Signal signal, KillOptions options) {
+        return Cancelable.run(cancel -> killTreeWith(pid, signal, options, cancel));
+    }
+
+    private static int pid32(long pid) {
+        if (pid <= 0 || pid > 0xFFFFFFFFL) {
+            throw new IllegalArgumentException("windows-kill: not a process ID: " + pid);
+        }
+        return (int) pid;
+    }
+
+    static KillOutcome killWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+        int id = pid32(pid);
+        WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.Wk lib = WkNative.lib();
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        lib.wk_send_wait(id, signal.value, o, w, cancel, r);
+        r.pid = id;
+        return outcome(r);
+    }
+
+    static TreeOutcome killTreeWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+        int id = pid32(pid);
+        WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.Wk lib = WkNative.lib();
+        WkNative.TreeResult t = new WkNative.TreeResult();
+        PointerByReference entries = new PointerByReference();
+        lib.wk_send_tree(id, signal.value, o, w, cancel, entries, t);
+        List<WkNative.ProcessResult> list = new ArrayList<>();
+        Pointer array = entries.getValue();
+        if (array != null) {
+            try {
+                for (int i = 0; i < t.count; i++) {
+                    list.add(new WkNative.ProcessResult(array.share((long) i * t.entrySize)));
+                }
+            } finally {
+                lib.wk_free_results(array);
+            }
+        }
+        if (t.status != WkNative.STATUS_OK) {
+            throw new WindowsKillException(t.status, pid, 0, t.win32Error);
+        }
+        List<TreeProcess> processes = new ArrayList<>();
+        for (WkNative.ProcessResult r : list) {
+            long p = r.pid & 0xFFFFFFFFL;
+            if (r.skipped != 0) {
+                processes.add(new TreeProcess(p, true, new KillOutcome(r), null));
+                continue;
+            }
+            try {
+                processes.add(new TreeProcess(p, false, outcome(r), null));
+            } catch (WindowsKillException e) {
+                processes.add(new TreeProcess(p, false, null, e));
+            }
+        }
+        return new TreeOutcome(processes, t.unopened);
+    }
+
+    private static KillOutcome outcome(WkNative.ProcessResult r) {
+        if (r.status != WkNative.STATUS_OK && r.status != WkNative.STATUS_REQUESTED) {
+            throw new WindowsKillException(r.status, r.pid & 0xFFFFFFFFL, r.reason, r.win32Error);
+        }
+        return new KillOutcome(r);
+    }
+
+    /**
+     * A future whose cancel sets a wk_cancel that the worker thread passes to the library. The worker frees it after
+     * the call, under the lock cancel takes, so a cancel never reaches a freed one.
+     */
+    private static final class Cancelable<T> extends CompletableFuture<T> {
+        private final Object lock = new Object();
+        private Pointer cancel;
+        private boolean cancelled;
+
+        static <T> CompletableFuture<T> run(Function<Pointer, T> send) {
+            Cancelable<T> future = new Cancelable<>();
+            Pointer cancel = WkNative.lib().wk_cancel_create();
+            if (cancel == null) {
+                throw new IllegalStateException("windows-kill: can't create a cancel (out of memory?)");
+            }
+            future.cancel = cancel;
+            Thread worker = new Thread(() -> {
+                try {
+                    boolean go;
+                    synchronized (future.lock) {
+                        go = !future.cancelled;
+                    }
+                    if (go) { // cancelled before it began: nothing is sent
+                        future.complete(send.apply(cancel));
+                    }
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
+                } finally {
+                    synchronized (future.lock) {
+                        WkNative.lib().wk_cancel_free(cancel);
+                        future.cancel = null;
+                    }
+                }
+            }, "windows-kill");
+            worker.setDaemon(false);
+            worker.start();
+            return future;
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            synchronized (lock) {
+                cancelled = true;
+                if (cancel != null) {
+                    WkNative.lib().wk_cancel_set(cancel);
+                }
+            }
+            return super.cancel(mayInterruptIfRunning);
+        }
+    }
+}

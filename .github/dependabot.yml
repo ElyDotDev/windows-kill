@@ -72,6 +72,18 @@ updates:
       cargo:
         patterns: ["*"]
   # The Go module has no dependencies, so it has no entry.
+  - package-ecosystem: maven
+    directory: /bindings/java
+    commit-message:
+      prefix: build
+      include: scope
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      maven:
+        patterns: ["*"]
   - package-ecosystem: nuget
     directories: [/bindings/dotnet/WindowsKill, /bindings/dotnet/WindowsKill.Tests]
     commit-message:

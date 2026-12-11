@@ -1,0 +1,3 @@
+target/
+# Staged by CI and the release (stage.ps1): the library and helpers of each architecture.
+src/main/resources/io/github/elydotdev/windowskill/native/

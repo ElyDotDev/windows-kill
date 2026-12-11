@@ -1,0 +1,182 @@
+package io.github.elydotdev.windowskill;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.time.Duration;
+import java.util.EnumSet;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+
+class ProcessKillerTest {
+    private Process target;
+
+    /**
+     * ping, sharing this console: the default method starts the Ctrl handler in the target alone, so this process
+     * isn't signaled. It ends on Ctrl+C; on Ctrl+Break it prints its statistics and goes on, so it is a process that
+     * ignores the signal. Returned once it printed its first line, which comes after it set its Ctrl handler.
+     */
+    private long startTarget() throws IOException {
+        target = new ProcessBuilder("ping", "-n", "60", "127.0.0.1").redirectErrorStream(true).start();
+        BufferedReader out = new BufferedReader(new InputStreamReader(target.getInputStream(), StandardCharsets.UTF_8));
+        String line;
+        do {
+            line = out.readLine();
+        } while (line != null && line.isEmpty());
+        return pidOf(target);
+    }
+
+    /** Java 8 has no Process.pid(): through the handle field and kernel32's GetProcessId. */
+    private static long pidOf(Process p) {
+        try {
+            java.lang.reflect.Method pid = Process.class.getMethod("pid"); // Java 9+
+            return (Long) pid.invoke(p);
+        } catch (ReflectiveOperationException e) {
+            try {
+                java.lang.reflect.Field handle = p.getClass().getDeclaredField("handle");
+                handle.setAccessible(true);
+                com.sun.jna.Pointer h = new com.sun.jna.Pointer(handle.getLong(p));
+                Kernel32 k = com.sun.jna.Native.load("kernel32", Kernel32.class);
+                return k.GetProcessId(h) & 0xFFFFFFFFL;
+            } catch (ReflectiveOperationException e2) {
+                throw new IllegalStateException(e2);
+            }
+        }
+    }
+
+    public interface Kernel32 extends com.sun.jna.Library {
+        int GetProcessId(com.sun.jna.Pointer process);
+    }
+
+    @AfterEach
+    void stopTarget() {
+        if (target != null) {
+            target.destroyForcibly();
+        }
+    }
+
+    @Test
+    void theVersionIsTheHeaders() throws IOException {
+        String header = new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
+        StringBuilder version = new StringBuilder();
+        for (String part : new String[] {"MAJOR", "MINOR", "PATCH"}) {
+            Matcher m = Pattern.compile("#define WK_VERSION_" + part + " +(\\d+)").matcher(header);
+            assertTrue(m.find(), part);
+            version.append(version.length() == 0 ? "" : ".").append(m.group(1));
+        }
+        Matcher label = Pattern.compile("#define WK_VERSION_PRERELEASE +\"([^\"]*)\"").matcher(header);
+        assertTrue(label.find());
+        if (!label.group(1).isEmpty()) {
+            version.append('-').append(label.group(1));
+        }
+        assertEquals(version.toString(), ProcessKiller.VERSION);
+    }
+
+    @Test
+    void badTimesAndPidsAreRefusedBeforeAnythingLoads() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ProcessKiller.kill(1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofMillis(-1))));
+        assertThrows(IllegalArgumentException.class,
+                () -> ProcessKiller.kill(1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofHours(2))));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(0, Signal.INT));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(1L << 32, Signal.INT));
+    }
+
+    @Test
+    void timesBecomeWholeMillisecondsRoundedUp() {
+        KillOptions o = KillOptions.defaults().waitFor(Duration.ofNanos(1)).forceAfter(Duration.ofMillis(2));
+        assertEquals(1, o.rawWait().waitMs);
+        assertEquals(2, o.rawWait().forceAfterMs);
+        assertEquals(WkNative.NO_WAIT, KillOptions.defaults().rawWait().waitMs);
+        assertEquals(WkNative.FLAG_ALLOW_TERMINATE, KillOptions.defaults().raw(Signal.KILL).flags);
+        assertEquals(0x02, KillOptions.defaults().methods(EnumSet.of(Method.KERNEL32)).raw(Signal.INT).methods);
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void theLibraryIsThisVersion() {
+        assertEquals(ProcessKiller.VERSION, ProcessKiller.libraryVersion());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void ctrlCAndTheWait() throws IOException {
+        long pid = startTarget();
+        KillOutcome o = ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        assertEquals(pid, o.pid());
+        assertEquals(Boolean.TRUE, o.exited(), o.toString());
+        assertFalse(o.forced());
+        assertNotNull(o.method());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void forceAfterEndsOneThatIgnoresIt() throws IOException {
+        long pid = startTarget();
+        KillOutcome o = ProcessKiller.kill(pid, Signal.BREAK, KillOptions.defaults().forceAfter(Duration.ofMillis(300)));
+        assertTrue(o.forced(), o.toString());
+        assertEquals(Boolean.TRUE, o.exited());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void killEndsItWithNoFlag() throws IOException {
+        long pid = startTarget();
+        KillOutcome o = ProcessKiller.kill(pid, Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(5)));
+        assertEquals(Boolean.TRUE, o.exited());
+        assertEquals(Method.TERMINATE, o.method());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aMissingProcessThrows() {
+        WindowsKillException e = assertThrows(WindowsKillException.class, () -> ProcessKiller.kill(0x7FFFFFF0L, Signal.INT));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, e.status());
+        assertTrue(e.getMessage().startsWith("windows-kill: "), e.getMessage());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aTreeAndDescendantsOnly() throws IOException {
+        long pid = startTarget();
+        WindowsKillException none = assertThrows(WindowsKillException.class,
+                () -> ProcessKiller.killTree(pid, Signal.INT, KillOptions.defaults().descendantsOnly()));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, none.status());
+        TreeOutcome t = ProcessKiller.killTree(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        assertTrue(t.ok(), t.toString());
+        assertEquals(1, t.processes().size());
+        assertEquals(pid, t.processes().get(0).pid());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void cancellingTheFutureEndsTheWaitAndNothingIsForced() throws Exception {
+        long pid = startTarget();
+        CompletableFuture<KillOutcome> f = ProcessKiller.killAsync(pid, Signal.BREAK,
+                KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(20)));
+        Thread.sleep(300);
+        long began = System.nanoTime();
+        assertTrue(f.cancel(true));
+        assertThrows(CancellationException.class, f::join);
+        assertTrue(target.isAlive(), "not forced");
+        assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");
+        assertTrue(System.nanoTime() - began < TimeUnit.SECONDS.toNanos(5));
+    }
+}

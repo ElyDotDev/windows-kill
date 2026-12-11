@@ -300,6 +300,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pwsh -NoProfile -File bindings/powershell/test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The Java package with the signed library and helpers (native/ from the step above), tested here on x64
+      # (the tests check the library is the package's version). Published from its own job.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Java package
+        shell: pwsh
+        run: |
+          ./bindings/java/stage.ps1 -From native
+          Push-Location bindings/java
+          mvn -B -ntp verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-package
+          path: |
+            bindings/java/pom.xml
+            bindings/java/src/
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: powershell-module
@@ -588,6 +609,48 @@ jobs:
           PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
         run: Publish-PSResource -Path WindowsKill -Repository PSGallery -ApiKey $env:PSGALLERY_API_KEY
 
+  # Publishes the Java package to Maven Central (central.sonatype.com) under io.github.elydotdev, which has no
+  # trusted publishing: a Central Portal user token and a GPG key (Central needs signed files), as secrets of
+  # the maven-central environment, whose required reviewer approves the job. Needs, once: the namespace
+  # verified on central.sonatype.com, the token, the GPG key published to a keyserver, and these secrets:
+  # MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, MAVEN_GPG_PRIVATE_KEY, MAVEN_GPG_PASSPHRASE.
+  maven-central:
+    name: Publish to Maven Central
+    needs: verify-arm64
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event_name == 'push' && 'maven-central' || '' }}
+      url: https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: java-package
+          path: java
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          server-id: central
+          server-username: MAVEN_CENTRAL_USERNAME
+          server-password: MAVEN_CENTRAL_PASSWORD
+          gpg-private-key: ${{ github.event_name == 'push' && secrets.MAVEN_GPG_PRIVATE_KEY || '' }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      # The tests ran on Windows in the release job; here only the jars, javadoc and signatures.
+      - name: The package (dry run)
+        if: env.PUBLISH != 'true'
+        working-directory: java
+        run: |
+          mvn -B -ntp -P release -DskipTests -Dgpg.skip verify
+          unzip -l target/windows-kill-*[0-9].jar
+      - name: mvn deploy
+        if: env.PUBLISH == 'true'
+        working-directory: java
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: mvn -B -ntp -P release -DskipTests deploy
+
   go-module:
     name: Tag the Go module
     needs: verify-arm64
@@ -632,11 +695,12 @@ jobs:
   # the staged version is approved on npmjs.com.
   smoke-test:
     name: Install the published packages
-    needs: [pypi, crates-io, nuget, go-module, psgallery]
-    # After a real release once all five published; in a dry run, for the given published tag.
+    needs: [pypi, crates-io, nuget, go-module, psgallery, maven-central]
+    # After a real release once all six published; in a dry run, for the given published tag.
     if: >-
       always() && ((github.event_name == 'push' && needs.pypi.result == 'success' && needs.crates-io.result == 'success'
-      && needs.nuget.result == 'success' && needs.go-module.result == 'success' && needs.psgallery.result == 'success')
+      && needs.nuget.result == 'success' && needs.go-module.result == 'success' && needs.psgallery.result == 'success'
+      && needs['maven-central'].result == 'success')
       || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
     runs-on: windows-latest
     env:
@@ -681,6 +745,18 @@ jobs:
           Set-Content src/main.rs 'fn main() { let v = windows_kill::library_version(); println!("{v}"); assert_eq!(v, std::env::args().nth(1).unwrap()); }'
           ../retry.ps1 'windows-kill on crates.io' { cargo add "windows-kill@=$env:VERSION" }
           cargo run -q -- $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Maven Central
+        working-directory: smoke
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          ./retry.ps1 'windows-kill on Maven Central' { mvn -B -q -ntp dependency:get "-Dartifact=io.github.elydotdev:windows-kill:$env:VERSION" }
+          $m2 = "$HOME/.m2/repository"
+          $jna = Get-ChildItem "$m2/net/java/dev/jna/jna" -Recurse -Filter 'jna-*.jar' | Select-Object -First 1
+          $cp = "$m2/io/github/elydotdev/windows-kill/$env:VERSION/windows-kill-$env:VERSION.jar;$($jna.FullName)"
+          Set-Content check.jsh "String v = io.github.elydotdev.windowskill.ProcessKiller.libraryVersion(); System.out.println(v); System.exit(v.equals(`"$env:VERSION`") ? 0 : 1);"
+          jshell --class-path $cp check.jsh
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: PowerShell Gallery
         working-directory: smoke
