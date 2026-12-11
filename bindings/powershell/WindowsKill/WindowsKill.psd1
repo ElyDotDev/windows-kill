@@ -14,7 +14,7 @@
     AliasesToExport      = @()
     PrivateData          = @{
         PSData = @{
-            Prerelease   = 'beta10'
+            Prerelease   = 'beta11'
             Tags         = @('Windows', 'signal', 'Ctrl-C', 'CtrlC', 'Ctrl-Break', 'SIGINT', 'SIGTERM', 'kill', 'process', 'graceful-shutdown', 'GenerateConsoleCtrlEvent', 'PSEdition_Desktop', 'PSEdition_Core')
             LicenseUri   = 'https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE'
             ProjectUri   = 'https://github.com/ElyDotDev/windows-kill'
