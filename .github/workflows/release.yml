@@ -636,6 +636,12 @@ jobs:
           server-password: MAVEN_CENTRAL_PASSWORD
           gpg-private-key: ${{ github.event_name == 'push' && secrets.MAVEN_GPG_PRIVATE_KEY || '' }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      # The tests check the Java constant against the library, not the POM: a drifted POM would publish elsewhere.
+      - name: The POM is the tag's version
+        working-directory: java
+        run: |
+          v=$(mvn -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)
+          [ "$v" = "${TAG#v}" ] || { echo "pom.xml's version is $v, not ${TAG#v}"; exit 1; }
       # The tests ran on Windows in the release job; here only the jars, javadoc and signatures.
       - name: The package (dry run)
         if: env.PUBLISH != 'true'
@@ -697,11 +703,10 @@ jobs:
   smoke-test:
     name: Install the published packages
     needs: [pypi, crates-io, nuget, go-module, psgallery, maven-central]
-    # After a real release once all six published; in a dry run, for the given published tag.
+    # After a real release, each package that published (one waiting for approval or failed doesn't hold up the
+    # others); in a dry run, all of them for the given published tag.
     if: >-
-      always() && ((github.event_name == 'push' && needs.pypi.result == 'success' && needs.crates-io.result == 'success'
-      && needs.nuget.result == 'success' && needs.go-module.result == 'success' && needs.psgallery.result == 'success'
-      && needs['maven-central'].result == 'success')
+      always() && ((github.event_name == 'push' && contains(needs.*.result, 'success'))
       || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
     runs-on: windows-latest
     env:
@@ -728,6 +733,7 @@ jobs:
           throw "$What never installed"
           '@
       - name: PyPI
+        if: github.event_name == 'workflow_dispatch' || needs.pypi.result == 'success'
         working-directory: smoke
         env:
           PEP440: ${{ steps.v.outputs.pep440 }}
@@ -737,6 +743,7 @@ jobs:
           python -c "import windows_kill as w; r = w.kill(0xFFFFFFFC, 'SIGINT', reject=False); print(w.__version__, r.status); assert r.status == 'no-such-process', r"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: crates.io
+        if: github.event_name == 'workflow_dispatch' || needs.crates-io.result == 'success'
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -752,6 +759,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Maven Central
+        if: github.event_name == 'workflow_dispatch' || needs['maven-central'].result == 'success'
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -770,6 +778,7 @@ jobs:
           java "-Dwindowskill.dir=$files" -cp $cp Check.java
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: PowerShell Gallery
+        if: github.event_name == 'workflow_dispatch' || needs.psgallery.result == 'success'
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -783,6 +792,7 @@ jobs:
           $err[0].CategoryInfo.Category
           if ($err[0].CategoryInfo.Category -ne 'ObjectNotFound') { exit 1 }
       - name: NuGet
+        if: github.event_name == 'workflow_dispatch' || needs.nuget.result == 'success'
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -794,6 +804,7 @@ jobs:
           dotnet run -- $env:VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Go
+        if: github.event_name == 'workflow_dispatch' || needs.go-module.result == 'success'
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}

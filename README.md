@@ -124,7 +124,7 @@ for (void* child : wk::open_descendants(pid)) {         // deepest first
 }
 ```
 
-The helper programs (`wk-helper-x64.exe` and `wk-helper-x86.exe`, or `wk-helper-arm64.exe` on ARM64) must sit next to the library: next to `windows_kill.dll`, or next to your program if you link the library statically. If you keep them somewhere else, tell the library where with `wk_set_helper_dir(L"C:\\path\\to\\helpers")`.
+The helper programs (on x64 `wk-helper-x64.exe` and `wk-helper-x86.exe`, on x86 `wk-helper-x86.exe`, on ARM64 `wk-helper-arm64.exe`: the ones in your release zip) must sit next to the library: next to `windows_kill.dll`, or next to your program if you link the library statically. If you keep them somewhere else, tell the library where with `wk_set_helper_dir(L"C:\\path\\to\\helpers")`.
 
 ## Build from source (CMake)
 You need CMake 3.21+ and a C++20 compiler: MinGW-w64 (on Windows or cross-compiling from Linux) or Visual Studio 2022/2026.
