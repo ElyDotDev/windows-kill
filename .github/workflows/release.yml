@@ -632,10 +632,10 @@ jobs:
           distribution: temurin
           java-version: 21
           server-id: central
-          server-username: MAVEN_CENTRAL_USERNAME
-          server-password: MAVEN_CENTRAL_PASSWORD
+          server-username-env-var: MAVEN_CENTRAL_USERNAME
+          server-password-env-var: MAVEN_CENTRAL_PASSWORD
           gpg-private-key: ${{ github.event_name == 'push' && secrets.MAVEN_GPG_PRIVATE_KEY || '' }}
-          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+          gpg-passphrase-env-var: MAVEN_GPG_PASSPHRASE
       # The tests check the Java constant against the library, not the POM: a drifted POM would publish elsewhere.
       - name: The POM is the tag's version
         working-directory: java
