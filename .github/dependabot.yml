@@ -81,6 +81,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      # JUnit 6 needs Java 17; the package's tests run on Java 8.
+      - dependency-name: org.junit.jupiter:junit-jupiter
+        versions: [">= 6"]
     groups:
       maven:
         patterns: ["*"]
