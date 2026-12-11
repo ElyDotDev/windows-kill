@@ -31,6 +31,7 @@
 #include <windows.h>
 
 #include <cwchar>
+#include <new>
 #include <vector>
 
 namespace wk::core {
@@ -90,7 +91,7 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
 }
 
 /* How long each window gets to answer an end-session message; a hung one is skipped at once. */
-constexpr UINT kEndSessionAnswerMs = 5000;
+constexpr ULONGLONG kEndSessionAnswerMs = 5000; /* for all the windows together, per round: the target can't stall us */
 
 struct HiddenScan {
     DWORD pid;
@@ -133,26 +134,43 @@ Outcome end_session(const Request& request) {
     if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
     }
+    /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no. */
+    const auto send = [](HWND window, UINT message, WPARAM wparam, ULONGLONG deadline, DWORD_PTR& answer) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) {
+            SetLastError(ERROR_TIMEOUT);
+            return false;
+        }
+        return SendMessageTimeoutW(window, message, wparam, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
+                                   static_cast<UINT>(deadline - now), &answer) != 0;
+    };
+    std::vector<HWND> asked;
+    try {
+        asked.reserve(scan.windows.size()); /* then push_back never allocates */
+    } catch (const std::bad_alloc&) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
     bool agreed = true;
-    bool asked = false;
     DWORD error = 0;
+    ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     for (const HWND window : scan.windows) {
         DWORD_PTR answer = 0;
-        if (SendMessageTimeoutW(window, WM_QUERYENDSESSION, 0, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
-                                kEndSessionAnswerMs, &answer) != 0) {
-            asked = true;
+        if (send(window, WM_QUERYENDSESSION, 0, deadline, answer)) {
+            asked.push_back(window);
             agreed = agreed && answer != 0;
         } else {
             error = GetLastError();
+            agreed = false;
         }
     }
-    if (!asked) {
+    if (asked.empty()) {
         return {Attempt::Failed, error};
     }
-    for (const HWND window : scan.windows) {
+    /* All agreed: go ahead. Otherwise the ones asked are told it's off, as Restart Manager does. */
+    deadline = GetTickCount64() + kEndSessionAnswerMs;
+    for (const HWND window : asked) {
         DWORD_PTR answer = 0;
-        SendMessageTimeoutW(window, WM_ENDSESSION, agreed ? TRUE : FALSE, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
-                            kEndSessionAnswerMs, &answer);
+        send(window, WM_ENDSESSION, agreed ? TRUE : FALSE, deadline, answer);
     }
     /* Asked, not told: a window may have refused, and a program may stay after WM_ENDSESSION. */
     return {Attempt::Requested, 0};

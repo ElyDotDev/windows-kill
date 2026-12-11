@@ -210,6 +210,26 @@ int wmain(int argc, wchar_t* argv[]) {
             std::fprintf(stderr, "could not start the refusing hidden GUI child\n");
             ++failures;
         }
+        /* One window agrees, one answers too late: that's a no, so the agreeing one isn't told to close, and
+           the whole send keeps within its 5 s per round however the windows answer. */
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"hidden-slow")) {
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_END_SESSION, 0};
+            const ULONGLONG start = GetTickCount64();
+            const wk_result r = send_pid(pid, WK_SIGTERM, &opts);
+            const ULONGLONG took = GetTickCount64() - start;
+            std::printf("SIGTERM to a hidden app with a slow window: status=%d took=%llu ms\n", r.status, took);
+            /* Requested if the agreeing window was asked first; if the slow one was, it used up the round and the
+               send failed. Either way nothing closed. */
+            CHECK(r.status == WK_REQUESTED || !wk_succeeded(r.status));
+            CHECK(took < 11000);
+            CHECK(alive_after(child.info.hProcess, 1000));
+            CHECK(GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES);
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+        } else {
+            std::fprintf(stderr, "could not start the slow hidden GUI child\n");
+            ++failures;
+        }
     }
 
     /* 4. SIGKILL without the opt-in flag: refused, process keeps running. */

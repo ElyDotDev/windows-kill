@@ -6,6 +6,7 @@
  *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt.
  *   With "hidden" its window is never shown, like a tray app's: it agrees to WM_QUERYENDSESSION and on
  *   WM_ENDSESSION (TRUE) writes "endsession" and exits. "hidden-refuse" answers FALSE and stays.
+ *   "hidden-slow" has two hidden windows: one agrees, the other answers only after 6 s (too late).
  *   The ready file gets this process's PID once its window exists.
  */
 #include <windows.h>
@@ -19,6 +20,7 @@ const wchar_t kClassName[] = L"WkGuiChild";
 wchar_t g_marker[MAX_PATH];
 bool g_refuse = false;
 bool g_hidden = false;
+bool g_slow = false;
 
 void write_text(const wchar_t* path, const char* text) {
     HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
@@ -41,6 +43,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             DestroyWindow(window);
             return 0;
         case WM_QUERYENDSESSION:
+            if (g_slow && GetWindowLongPtrW(window, GWLP_USERDATA) == 1) {
+                Sleep(6000);
+            }
             return g_refuse ? FALSE : TRUE;
         case WM_ENDSESSION:
             if (wparam != FALSE && (lparam & ENDSESSION_CLOSEAPP) != 0) {
@@ -65,7 +70,8 @@ int wmain(int argc, wchar_t* argv[]) {
     lstrcpynW(g_marker, argv[1], MAX_PATH);
     const wchar_t* mode = argc >= 4 ? argv[3] : L"";
     g_refuse = lstrcmpW(mode, L"refuse") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
-    g_hidden = lstrcmpW(mode, L"hidden") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
+    g_slow = lstrcmpW(mode, L"hidden-slow") == 0;
+    g_hidden = g_slow || lstrcmpW(mode, L"hidden") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
 
     WNDCLASSW cls{};
     cls.lpfnWndProc = window_proc;
@@ -84,6 +90,14 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     if (!g_hidden) {
         ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+    if (g_slow) {
+        HWND slow = CreateWindowExW(0, kClassName, L"wk-gui-child-slow", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                    CW_USEDEFAULT, 200, 100, nullptr, nullptr, cls.hInstance, nullptr);
+        if (slow == nullptr) {
+            return 4;
+        }
+        SetWindowLongPtrW(slow, GWLP_USERDATA, 1);
     }
 
     char pid_text[32];
