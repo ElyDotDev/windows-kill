@@ -119,6 +119,15 @@ test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) 
   assert.equal(second.exitCode, null, 'still running: nothing forced');
 });
 
+test('off Windows: wait: Infinity really waits (past the longest timer Node holds)', { skip: isWindows }, async (t) => {
+  // Ends 300 ms after SIGTERM: a wait that fired at once would report it still running.
+  const slow = ['-e', "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300)); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"];
+  const { child, pids: [pid] } = await startReady(process.execPath, slow, 1);
+  t.after(() => { cleanup([pid]); });
+  const result = await wk.kill(child, 'SIGTERM', { wait: Infinity });
+  assert.equal(result.exited, true);
+});
+
 test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   const dir = scratch();
   const log = join(dir, 'log.txt');

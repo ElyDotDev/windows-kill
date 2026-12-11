@@ -873,6 +873,41 @@ def _finish(result: KillResult, reject: bool) -> KillResult:
     return result
 
 
+def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _T:
+    """run(cancel), where Ctrl+C can end its wait. On Windows the wait is one native call, during which Python
+    can't raise KeyboardInterrupt: so it runs on a worker thread while this one waits in short slices, and an
+    exception here (Ctrl+C) sets cancel, which ends the wait at once (nothing is forced after it), then goes on.
+    Without a wait, or off Windows (where the wait is Python's own), run(None) here."""
+    if not (_IS_WINDOWS and waits):
+        return run(None)
+    cancel = _native.Cancel()
+    outcome: list[Any] = []
+
+    def worker() -> None:
+        try:
+            outcome.append((run(cancel), None))
+        except BaseException as caught:  # noqa: BLE001 - re-raised in the calling thread
+            outcome.append((None, caught))
+
+    thread = threading.Thread(target=worker, name="windows-kill", daemon=False)
+    try:
+        thread.start()
+        try:
+            while thread.is_alive():
+                thread.join(0.1)
+        except BaseException:
+            cancel.set()
+            thread.join()
+            raise
+    finally:
+        if not thread.is_alive():
+            cancel.close()
+    value, error = outcome[0]
+    if error is not None:
+        raise error
+    return value  # type: ignore[no-any-return]
+
+
 def kill(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
@@ -906,7 +941,7 @@ def kill(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    return _finish(_send(target, request), reject)
+    return _finish(_interruptible(lambda cancel: _send(target, request, cancel), request.wait_ms >= 0), reject)
 
 
 def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
@@ -988,7 +1023,7 @@ def kill_tree(
         include_root=include_root,
         tree=True,
     )
-    return _finish_tree(_tree(target, request), reject)
+    return _finish_tree(_interruptible(lambda cancel: _tree(target, request, cancel), request.wait_ms >= 0), reject)
 
 
 _T = TypeVar("_T")
