@@ -120,6 +120,9 @@ class KillResult:
     """Helper method: a process joined the target's console during the send and may have received it too."""
     process_not_ended: bool
     """SIGCLOSE with close_ends_process: the process was still running afterwards and could not be ended."""
+    ctrl_c_ignored: bool
+    """SIGINT sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so
+    nothing happens: SIGBREAK reaches it. False when that couldn't be read (added in 4.0.0b11)."""
     exited: bool | None
     """With wait: whether the process exited in time; None without wait."""
     forced: bool
@@ -248,6 +251,7 @@ _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
 _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
 _NOTE_PROCESS_NOT_ENDED = 0x02
+_NOTE_CTRL_C_IGNORED = 0x04
 _MAX_WAIT_MS = 0xFFFFFFFE
 _MAX_CLOSE_END_MS = 3_600_000
 
@@ -466,6 +470,7 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
         win32_error=o.win32_error,
         others_may_have_received=o.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
+        ctrl_c_ignored=o.notes & _NOTE_CTRL_C_IGNORED != 0,
         exited=None if o.exited < 0 else o.exited == 1,
         forced=o.forced,
     )
@@ -490,6 +495,7 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
         r.win32_error,
         r.others_may_have_received,
         r.process_not_ended,
+        r.ctrl_c_ignored,
         r.exited,
         r.forced,
         o.skipped,
@@ -519,6 +525,7 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
         win32_error=0,
         others_may_have_received=False,
         process_not_ended=False,
+        ctrl_c_ignored=False,
         exited=None,
         forced=False,
     )

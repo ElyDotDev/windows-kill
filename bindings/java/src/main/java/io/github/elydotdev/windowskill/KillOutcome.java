@@ -9,6 +9,7 @@ public final class KillOutcome {
     private final boolean forced;
     private final boolean othersMayHaveReceived;
     private final boolean processNotEnded;
+    private final boolean ctrlCIgnored;
 
     KillOutcome(WkNative.ProcessResult r) {
         pid = r.pid & 0xFFFFFFFFL;
@@ -18,6 +19,7 @@ public final class KillOutcome {
         forced = r.forced != 0;
         othersMayHaveReceived = (r.notes & WkNative.NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0;
         processNotEnded = (r.notes & WkNative.NOTE_PROCESS_NOT_ENDED) != 0;
+        ctrlCIgnored = (r.notes & WkNative.NOTE_CTRL_C_IGNORED) != 0;
     }
 
     static Boolean exited(WkNative.ProcessResult r) {
@@ -59,10 +61,18 @@ public final class KillOutcome {
         return processNotEnded;
     }
 
+    /**
+     * {@link Signal#INT} sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C
+     * off), so nothing happens: {@link Signal#BREAK} reaches it. False when that couldn't be read.
+     */
+    public boolean ctrlCIgnored() {
+        return ctrlCIgnored;
+    }
+
     @Override
     public String toString() {
         return "KillOutcome{pid=" + pid + ", method=" + method + ", requested=" + requested + ", exited=" + exited
                 + ", forced=" + forced + ", othersMayHaveReceived=" + othersMayHaveReceived + ", processNotEnded="
-                + processNotEnded + "}";
+                + processNotEnded + ", ctrlCIgnored=" + ctrlCIgnored + "}";
     }
 }

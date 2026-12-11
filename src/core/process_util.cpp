@@ -347,6 +347,84 @@ bool is_console_program(void* process) {
     return info.subsystem_type == IMAGE_SUBSYSTEM_WINDOWS_CUI;
 }
 
+namespace {
+
+/* Reads a T at `address` in `process`; false unless all of it was read. */
+template <typename T>
+bool read_remote(HANDLE process, std::uintptr_t address, T& out) {
+    SIZE_T read = 0;
+    return address != 0 &&
+           ReadProcessMemory(process, reinterpret_cast<LPCVOID>(address), &out, sizeof(out), &read) &&
+           read == sizeof(out);
+}
+
+constexpr int kProcessBasicInformation = 0;
+constexpr int kProcessWow64Information = 26;
+
+struct ProcessBasicInformation {
+    LONG      exit_status;
+    void*     peb;
+    ULONG_PTR affinity;
+    LONG      base_priority;
+    ULONG_PTR pid;
+    ULONG_PTR parent_pid;
+};
+
+/*
+ * Where the ConsoleFlags of RTL_USER_PROCESS_PARAMETERS are, and its pointer in the PEB, for a 64-bit
+ * and a 32-bit process. Stable since Windows XP; bit 0 is "ignore Ctrl+C", which kernelbase's
+ * CtrlRoutine checks before it runs any handler for CTRL_C_EVENT.
+ */
+constexpr std::uintptr_t kPebParameters64 = 0x20;
+constexpr std::uintptr_t kConsoleFlags64 = 0x18;
+constexpr std::uintptr_t kPebParameters32 = 0x10;
+constexpr std::uintptr_t kConsoleFlags32 = 0x14;
+constexpr ULONG kIgnoreCtrlC = 0x1;
+
+} // namespace
+
+bool ignores_ctrl_c(void* process) {
+    const HANDLE handle = static_cast<HANDLE>(process);
+    const NtQueryInformationProcessFn query = query_process_fn();
+    if (query == nullptr) {
+        return false;
+    }
+    ULONG flags = 0;
+    switch (route_to_target(process)) {
+    case TargetRoute::SameMachine: {
+        /* Our own pointer size: a WOW64 caller gets a WOW64 target's 32-bit PEB here. */
+        ProcessBasicInformation info{};
+        if (query(handle, kProcessBasicInformation, &info, sizeof(info), nullptr) < 0) {
+            return false;
+        }
+        const std::uintptr_t peb = reinterpret_cast<std::uintptr_t>(info.peb);
+        constexpr bool wide = sizeof(void*) == 8;
+        std::uintptr_t parameters = 0;
+        if (!read_remote(handle, peb + (wide ? kPebParameters64 : kPebParameters32), parameters) ||
+            !read_remote(handle, parameters + (wide ? kConsoleFlags64 : kConsoleFlags32), flags)) {
+            return false;
+        }
+        break;
+    }
+    case TargetRoute::ViaX86Helper: {
+        /* A 32-bit target of this 64-bit process: its 32-bit PEB, which its 32-bit kernelbase reads. */
+        ULONG_PTR peb32 = 0;
+        if (query(handle, kProcessWow64Information, &peb32, sizeof(peb32), nullptr) < 0) {
+            return false;
+        }
+        std::uint32_t parameters = 0;
+        if (!read_remote(handle, peb32 + kPebParameters32, parameters) ||
+            !read_remote(handle, std::uintptr_t{parameters} + kConsoleFlags32, flags)) {
+            return false;
+        }
+        break;
+    }
+    case TargetRoute::Unsupported:
+        return false;
+    }
+    return (flags & kIgnoreCtrlC) != 0;
+}
+
 std::uint32_t target_pid(void* process) {
     return GetProcessId(static_cast<HANDLE>(process));
 }
@@ -533,6 +611,7 @@ bool target_exited(void*) { return false; }
 std::uint32_t target_pid(void*) { return 0; }
 bool process_start_time(void*, std::uint64_t&) { return false; }
 bool is_console_program(void*) { return false; }
+bool ignores_ctrl_c(void*) { return false; }
 HelperResult run_helper(HelperProgram, const std::wstring&, std::uint32_t) {
     return {false, 0, 0};
 }

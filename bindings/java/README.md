@@ -33,7 +33,7 @@ System.out.println(o.exited() + " " + o.forced());
 - `KillOptions`: `waitFor`, `forceAfter`, `allowConsoleWide`, `closeEndsProcess`, `descendantsOnly`, `methods`, `trace`. Immutable; each returns a changed copy.
 - A signal that wasn't sent throws `WindowsKillException` (unchecked), with `status()` (`NO_SUCH_PROCESS`, `PERMISSION`, ...), `reason()` and `win32Error()`. `SYSTEM` can also mean a helper ran but its outcome is unknown: the signal may have been sent. A process still running after the wait is no error: `exited()` is false. `killTree` throws when nothing was sent: the tree couldn't be listed, the options don't suit a tree, or with `descendantsOnly` there are no descendants. A process it couldn't signal has its exception in `TreeProcess.error()`, and `TreeOutcome.ok()` is false, except for `NO_SUCH_PROCESS`: one that exited before its turn counts as done.
 
-A process started in a new process group (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens. `Signal.BREAK` reaches it.
+A process started in a new process group (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens, and `ctrlCIgnored()` says so (when it can be read). `Signal.BREAK` reaches it.
 
 ## The library and its helpers
 

@@ -29,7 +29,7 @@ It supports `-WhatIf` and `-Confirm`.
 
 Each process gives a result object (`WindowsKill.Result`, or `WindowsKill.TreeResult` with `-Tree` and `-ChildrenOnly`, whose `Processes` lists each one): `Ok`, `Pid`, `Signal`, `Method`, `Exited`, `Forced` and more, the same fields as the npm and Python packages' results. A failure is a non-terminating error whose `TargetObject` is that result; add `-ErrorAction Stop` to stop on it. The error category says what went wrong: `ObjectNotFound` (no such process), `PermissionDenied`, `OperationTimeout` (still running after `-Wait`), `InvalidArgument`.
 
-A process started in a new process group (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens. `SIGBREAK` reaches it.
+A process started in a new process group (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens: the result's `CtrlCIgnored` is true and a warning says so (when it can be read). `SIGBREAK` reaches it.
 
 ## How it works
 

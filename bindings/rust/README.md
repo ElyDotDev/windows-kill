@@ -59,7 +59,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 | `Signal::Close` | The console close event, as when its console window is closed. |
 | `Signal::Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) ignores Ctrl+C unless it turns it back on, and the send still succeeds. Send `Signal::Break` to those, or add `force_after`.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, or add `force_after`.
 
 ### Options
 

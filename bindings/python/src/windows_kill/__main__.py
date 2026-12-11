@@ -148,6 +148,12 @@ def _report(result: KillResult) -> None:
                 "the signal too.",
                 file=sys.stderr,
             )
+        if result.ctrl_c_ignored:
+            print(
+                "Warning: the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), "
+                "so nothing happens. -SIGBREAK reaches it.",
+                file=sys.stderr,
+            )
     elif result.reason == "flag-required" and result.signal == "SIGKILL":
         print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
     else:
@@ -181,6 +187,7 @@ def _not_allowed(pid: int) -> KillResult:
         win32_error=0,
         others_may_have_received=False,
         process_not_ended=False,
+        ctrl_c_ignored=False,
         exited=None,
         forced=False,
     )

@@ -82,7 +82,7 @@ The Promise forms run each call on a thread of its own, so a slow send or a long
 
 Off Windows, every signal `process.kill` accepts.
 
-> **Ctrl+C that does nothing?** A process started in a new process group ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. Send `SIGBREAK` to those.
+> **Ctrl+C that does nothing?** A process started in a new process group ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. The result's `ctrlCIgnored` is then true (when it can be read). Send `SIGBREAK` to those.
 
 ### Options
 
@@ -115,6 +115,7 @@ Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There
 | `win32Error` | The Windows error of the failing step, `0` if none. |
 | `othersMayHaveReceived` | Helper method: a process joined the target's console during the send and may have received it too. |
 | `processNotEnded` | `SIGCLOSE` with `closeEndsProcess`: the process was still running afterwards and couldn't be ended. |
+| `ctrlCIgnored` | `SIGINT` was sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. `SIGBREAK` reaches it. |
 | `exited` | With `wait`: whether the process exited in time; `undefined` without `wait`. |
 | `forced` | With `forceAfter`: it was still running then, and `SIGKILL` was sent. |
 

@@ -276,6 +276,9 @@ pub struct Outcome {
     /// [`Signal::Close`] with `close_ends_process`: it was still running after its handler and couldn't be
     /// ended.
     pub process_not_ended: bool,
+    /// [`Signal::Int`] sent, but the process ignores Ctrl+C (started in a new process group, or it turned
+    /// Ctrl+C off), so nothing happens: [`Signal::Break`] reaches it. False when that couldn't be read.
+    pub ctrl_c_ignored: bool,
 }
 
 /// Why a signal wasn't sent.
@@ -407,6 +410,7 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
         forced: r.forced != 0,
         others_may_have_received: r.notes & sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended: r.notes & sys::WK_NOTE_PROCESS_NOT_ENDED != 0,
+        ctrl_c_ignored: r.notes & sys::WK_NOTE_CTRL_C_IGNORED != 0,
     })
 }
 
@@ -540,6 +544,7 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
                     forced: false,
                     others_may_have_received: false,
                     process_not_ended: false,
+                    ctrl_c_ignored: false,
                 })
             } else {
                 outcome(r)

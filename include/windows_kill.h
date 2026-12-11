@@ -279,6 +279,14 @@ enum {
  *       error of that attempt. The status stays WK_OK, since the event was delivered.
  */
 #define WK_NOTE_PROCESS_NOT_ENDED 0x00000002u
+/*
+ *   WK_NOTE_CTRL_C_IGNORED  WK_SIGINT was delivered, but the target ignores Ctrl+C, so nothing happens:
+ *       it was started with CREATE_NEW_PROCESS_GROUP (and so was each process it starts, which inherit
+ *       the setting), or it called SetConsoleCtrlHandler(NULL, TRUE). WK_SIGBREAK reaches it. Read from
+ *       the target's process parameters, which Windows doesn't document: when they can't be read the
+ *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.11.
+ */
+#define WK_NOTE_CTRL_C_IGNORED 0x00000004u
 
 /* sizeof(wk_result) in 4.0, the layout struct_size 0 asks for. */
 #define WK_RESULT_SIZE_4_0 24u

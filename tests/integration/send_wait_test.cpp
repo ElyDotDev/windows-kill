@@ -226,6 +226,61 @@ void test_tree_cancelled() {
 
 } // namespace
 
+/*
+ * Ctrl+C to ping in a process group of its own on this console: delivered, but ignored, and the result
+ * says so. The same ping without the group ends, with no note. (With a console of its own, a new group
+ * doesn't turn Ctrl+C off: Windows sets the flag only for a group that shares its parent's console.)
+ */
+void test_ctrl_c_ignored() {
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring ping = std::wstring(system) + L"\\PING.EXE";
+    for (const bool group : {true, false}) {
+        Child child;
+        if (!launch(ping, L"-n 30 127.0.0.1", group ? CREATE_NEW_PROCESS_GROUP : CREATE_NEW_CONSOLE, child)) {
+            std::fprintf(stderr, "could not start ping\n");
+            ++failures;
+            return;
+        }
+        Sleep(kSettleMs);
+        const wk_wait_options w = waiting(group ? 1500 : 5000);
+        wk_process_result r{};
+        CHECK(wk_send_wait(child.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &r) == WK_OK);
+        if (group) {
+            CHECK((r.notes & WK_NOTE_CTRL_C_IGNORED) != 0 && r.exited == 0);
+        } else {
+            CHECK((r.notes & WK_NOTE_CTRL_C_IGNORED) == 0 && r.exited == 1);
+        }
+        std::printf("ctrl+c %s group: notes=0x%x exited=%d\n", group ? "in its own" : "without a", r.notes, r.exited);
+        end(child);
+    }
+#if defined(_WIN64)
+    /* A 32-bit target of this 64-bit process: its 32-bit PEB. Reaching it needs wk-helper-x86.exe. */
+    wchar_t wow64[MAX_PATH] = {0};
+    if (GetSystemWow64DirectoryW(wow64, MAX_PATH) == 0) {
+        return; /* no WOW64 on this Windows */
+    }
+    Child child;
+    if (!launch(std::wstring(wow64) + L"\\PING.EXE", L"-n 30 127.0.0.1", CREATE_NEW_PROCESS_GROUP, child)) {
+        std::fprintf(stderr, "could not start the 32-bit ping\n");
+        ++failures;
+        return;
+    }
+    Sleep(kSettleMs);
+    const wk_wait_options w = waiting(1500);
+    wk_process_result r{};
+    const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &r);
+    if (status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_HELPER_MISSING) {
+        std::printf("no wk-helper-x86.exe: 32-bit ctrl+c ignored check skipped\n");
+    } else {
+        CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0 && r.exited == 0);
+        std::printf("ctrl+c to a 32-bit process in its own group: status=%d notes=0x%x exited=%d\n", status, r.notes,
+                    r.exited);
+    }
+    end(child);
+#endif
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
@@ -241,6 +296,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_cancel();
     test_tree();
     test_tree_cancelled();
+    test_ctrl_c_ignored();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

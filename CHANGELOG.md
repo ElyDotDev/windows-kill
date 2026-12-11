@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.0.0-beta.11 (unreleased)
+
+Still a beta: details may change before 4.0.0.
+
+### Ctrl+C that does nothing, reported
+- A Ctrl+C delivered to a process that ignores it (started in a new process group that shares its parent's console, anything such a process starts, or one that called `SetConsoleCtrlHandler(NULL, TRUE)`) now says so: the new note `WK_NOTE_CTRL_C_IGNORED`, `ctrl_c_ignored` / `ctrlCIgnored` / `CtrlCIgnored` in every package's result and in the command line's JSON, and a warning from the command line and the PowerShell module. Send Ctrl+Break to those. Read from the target's process parameters, which Windows doesn't document: when they can't be read, nothing is reported. Python's `KillResult` gains the field after `process_not_ended`, so code that builds one by position needs the extra value.
+
+### Faster trees
+- `wk_send_tree` (`--tree`, `killTree` and the like) walks the process tree once. It used to walk it again for each `cmd.exe` in the tree, and twice for trees of more than 64 processes, and looked through the whole process list for each parent.
+
 ## 4.0.0-beta.10
 
 Still a beta: details may change before 4.0.0.
