@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import _thread
 import asyncio
 import errno
 import json
@@ -368,3 +369,25 @@ def test_seconds_become_whole_milliseconds() -> None:
     assert _api._check_ms("force_after", 1e-10, 10_000) == 1  # a positive time never becomes 0
     assert _api._check_ms("close_ends_process", 1e-10, 10_000, min_ms=1) == 1
     assert _api._check_ms("wait", 0, 10_000) == 0
+
+
+def test_ctrl_c_ends_a_blocking_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl+C during a sync wait: on Windows the wait is one native call, run on a worker thread so the
+    KeyboardInterrupt still comes at once, after setting the cancel that ends the call's wait."""
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    seen: list[Any] = []
+
+    def blocking_call(cancel: Any) -> str:
+        seen.append(cancel)
+        assert cancel is not None
+        return "cancelled" if cancel.flag.wait(10) else "timed out"
+
+    threading.Timer(0.2, _thread.interrupt_main).start()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        _api._interruptible(blocking_call, waits=True)
+    assert time.monotonic() - started < 5
+    assert seen[0] is not None
+    assert seen[0].flag.is_set()
+    # Without a wait, no thread and no cancel.
+    assert _api._interruptible(lambda cancel: cancel, waits=False) is None

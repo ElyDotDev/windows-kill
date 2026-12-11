@@ -4,6 +4,10 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Fixed
+- npm, off Windows: `wait` (or `forceAfter`) longer than about 24.8 days, `Infinity` included, ended at once (a false `ETIMEDOUT`, or an immediate `SIGKILL`): Node's timers fire at once past 2^31-1 ms. Long waits now wait.
+- Python, on Windows: Ctrl+C (KeyboardInterrupt) now ends a `kill(..., wait=...)` or `kill_tree(..., wait=...)` at once, ending the wait and forcing nothing after it. It used to wait out the whole wait first.
+
 ### Code signing
 - The release workflow signs every Windows executable through SignPath once it is set up: `windows-kill.exe`, `windows_kill.dll`, the helpers and the Node.js addon, for x86, x64 and ARM64, before anything is packaged. A release dry run signs with SignPath's test certificate, and its check accepts that untrusted signature while still refusing a file without one.
 - Each release also carries its build provenance as a file (`windows-kill-<version>.intoto.jsonl`), so it can be checked offline: `gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <that file>`.

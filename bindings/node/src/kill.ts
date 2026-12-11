@@ -257,6 +257,7 @@ const flagAllowConsoleWide = 0x10;
 const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
 const maxWait = 0xfffffffe;
+const maxTimerMs = 0x7fffffff;
 const maxCloseEnd = 3600000;
 
 const statusNames: readonly KillStatus[] = [
@@ -627,7 +628,19 @@ async function waitOffWindows(target: unknown, pid: number, ms: number, cancelSi
     }
     return new Promise((resolve, reject) => {
       const done = (): void => { clearTimeout(timer); child.off('exit', onExit); cancelSignal?.removeEventListener('abort', onAbort); };
-      const timer = setTimeout(() => { done(); resolve(false); }, ms);
+      // Node's timers hold at most 2^31-1 ms and fire at once past it: a longer wait re-arms in parts.
+      let timer: ReturnType<typeof setTimeout>;
+      const arm = (left: number): void => {
+        timer = setTimeout(() => {
+          if (left > maxTimerMs) {
+            arm(left - maxTimerMs);
+          } else {
+            done();
+            resolve(false);
+          }
+        }, Math.min(left, maxTimerMs));
+      };
+      arm(ms);
       const onExit = (): void => { done(); resolve(true); };
       const onAbort = (): void => { done(); if (cancelSignal !== undefined) reject(abortError(cancelSignal)); };
       child.once('exit', onExit);
