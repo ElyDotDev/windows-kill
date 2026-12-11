@@ -1,6 +1,7 @@
 package windowskill
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -22,6 +23,10 @@ func ping(t *testing.T) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command("ping", "-n", "30", "127.0.0.1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +34,11 @@ func ping(t *testing.T) *exec.Cmd {
 		cmd.Process.Kill()
 		cmd.Wait()
 	})
-	time.Sleep(500 * time.Millisecond) // its console and Ctrl handler are set up
+	// Its first line comes after it set its Ctrl handler; a fixed sleep was sometimes too short on CI, and
+	// Ctrl+Break then ended it through the default handler.
+	if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
 	return cmd
 }
 
