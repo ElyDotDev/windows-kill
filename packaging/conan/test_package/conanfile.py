@@ -24,4 +24,6 @@ class TestPackageConan(ConanFile):
 
     def test(self):
         if can_run(self):
-            self.run(os.path.join(self.cpp.build.bindir, "consumer"), env="conanrun")
+            # Not in the conanrun environment (which has the package's bin on PATH): the DLL and helpers
+            # must have been copied beside the program by windows_kill_copy_helpers().
+            self.run(os.path.join(self.cpp.build.bindir, "consumer"))

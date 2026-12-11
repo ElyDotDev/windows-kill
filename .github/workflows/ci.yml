@@ -839,7 +839,7 @@ jobs:
       - name: Fill in the templates
         shell: pwsh
         run: |
-          $tag = gh release list -R $env:GITHUB_REPOSITORY --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
+          $tag = gh release list -R ElyDotDev/windows-kill --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
           if (-not $tag) { throw 'no published release' }
           $version = $tag.Substring(1)
           Add-Content $env:GITHUB_ENV "WK_PKG_VERSION=$version"
@@ -886,7 +886,7 @@ jobs:
       - name: Fill in the templates
         shell: pwsh
         run: |
-          $tag = gh release list -R $env:GITHUB_REPOSITORY --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
+          $tag = gh release list -R ElyDotDev/windows-kill --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
           if (-not $tag) { throw 'no published release' }
           $version = $tag.Substring(1)
           Add-Content $env:GITHUB_ENV "WK_PKG_VERSION=$version"

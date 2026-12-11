@@ -14,10 +14,12 @@ $checksums = @{
 # ARM64 can't signal ARM64 processes, so ARM64 is read from the system's own setting, which holds
 # the native architecture even in an emulated PowerShell.
 $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
-if ($env:ChocolateyForceX86 -eq 'true' -or (Get-OSArchitectureWidth 32)) {
+if ($env:ChocolateyForceX86 -eq 'true') {
     $arch = 'x86'
-} elseif ($native -eq 'ARM64') {
+} elseif ($native -eq 'ARM64') { # before the width check: some Chocolatey versions call ARM64 32-bit
     $arch = 'arm64'
+} elseif (Get-OSArchitectureWidth 32) {
+    $arch = 'x86'
 } else {
     $arch = 'x64'
 }
