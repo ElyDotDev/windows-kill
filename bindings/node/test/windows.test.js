@@ -1,6 +1,6 @@
 // Windows: real signals to real processes, through the prebuilt addon for this Node's architecture.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -383,4 +383,14 @@ test('0.3 interface: the replaced process.kill', options, async (t) => {
   assert.throws(() => process.kill(noSuchPid, 'SIGINT'), { message: 'windows-kill ESRCH', code: 'ESRCH' });
   // Signal 0 is Node's own, as every signal but SIGINT and SIGBREAK.
   assert.throws(() => process.kill(noSuchPid, 0), { message: 'kill ESRCH', code: 'ESRCH', syscall: 'kill' });
+});
+
+test('a detached child ignores Ctrl+C, and the result says so', options, async (t) => {
+  // detached: a new process group with no console of its own, which Windows starts with Ctrl+C off.
+  const child = spawn('ping', ['-n', '30', '127.0.0.1'], { detached: true, stdio: 'ignore' });
+  t.after(() => { child.kill(); });
+  await new Promise((resolve) => { setTimeout(resolve, 1500); });
+  const result = wk.killSync(/** @type {number} */ (child.pid), 'SIGINT', { reject: false });
+  assert.equal(result.status, 'ok', JSON.stringify(result));
+  assert.equal(result.ctrlCIgnored, true, JSON.stringify(result));
 });

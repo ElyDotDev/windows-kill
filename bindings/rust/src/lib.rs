@@ -690,6 +690,41 @@ fn write_helpers() -> Option<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    /// The crate's bits for the Ctrl+C note and the end-session flag are the header's, and reach the
+    /// options and the outcome.
+    #[test]
+    fn ctrl_c_note_and_end_session_flag_match_the_header() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let header = [
+            dir.join("native/include/windows_kill.h"),
+            dir.join("../../include/windows_kill.h"),
+        ]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .expect("windows_kill.h");
+        let value = |name: &str| {
+            let line = header
+                .lines()
+                .find(|l| l.starts_with(&format!("#define {name} 0x")))
+                .unwrap_or_else(|| panic!("{name} not in the header"));
+            let hex = line.split_whitespace().nth(2).unwrap();
+            u32::from_str_radix(hex.trim_start_matches("0x").trim_end_matches('u'), 16).unwrap()
+        };
+        assert_eq!(sys::WK_NOTE_CTRL_C_IGNORED, value("WK_NOTE_CTRL_C_IGNORED"));
+        assert_eq!(sys::WK_FLAG_ALLOW_END_SESSION, value("WK_FLAG_ALLOW_END_SESSION"));
+        let (opts, _) = Options::new().allow_end_session(true).raw(Signal::Term).unwrap();
+        assert_ne!(opts.flags & sys::WK_FLAG_ALLOW_END_SESSION, 0);
+        let (plain, _) = Options::new().raw(Signal::Term).unwrap();
+        assert_eq!(plain.flags & sys::WK_FLAG_ALLOW_END_SESSION, 0);
+        let r = sys::wk_process_result {
+            status: sys::WK_OK,
+            notes: sys::WK_NOTE_CTRL_C_IGNORED,
+            ..Default::default()
+        };
+        let out = outcome(&r).unwrap();
+        assert!(out.ctrl_c_ignored && !out.process_not_ended && !out.others_may_have_received);
+    }
+
     #[test]
     fn library_matches_the_crate() {
         assert_eq!(library_version(), env!("CARGO_PKG_VERSION"));

@@ -171,3 +171,16 @@ test('an exited ChildProcess is not signaled', async () => {
   assert.equal((await wk.killTree(child, 'SIGINT', { reject: false })).listStatus, 'no-such-process');
   assert.throws(() => wk.killTreeSync(child, 'SIGINT'), { code: 'ESRCH' });
 });
+
+test('the package\'s bits for the Ctrl+C note and the end-session flag are the header\'s', () => {
+  const header = readFileSync(new URL('../../../include/windows_kill.h', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/kill.ts', import.meta.url), 'utf8');
+  /** @param {string} text @param {RegExp} pattern */
+  const value = (text, pattern) => {
+    const match = pattern.exec(text);
+    assert.ok(match, String(pattern));
+    return Number(match[1]);
+  };
+  assert.equal(value(source, /const noteCtrlCIgnored = (0x[0-9a-f]+);/i), value(header, /#define WK_NOTE_CTRL_C_IGNORED (0x[0-9a-f]+)u/i));
+  assert.equal(value(source, /const flagAllowEndSession = (0x[0-9a-f]+);/i), value(header, /#define WK_FLAG_ALLOW_END_SESSION (0x[0-9a-f]+)u/i));
+});

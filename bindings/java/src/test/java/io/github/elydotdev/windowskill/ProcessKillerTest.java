@@ -43,6 +43,28 @@ class ProcessKillerTest {
         return ProcessKiller.pidOf(target);
     }
 
+    /** The package's bits for the Ctrl+C note and the end-session flag are the header's, and reach the structs. */
+    @Test
+    void ctrlCNoteAndEndSessionFlagMatchTheHeader() throws IOException {
+        String header = new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
+        assertEquals(headerValue(header, "WK_NOTE_CTRL_C_IGNORED"), WkNative.NOTE_CTRL_C_IGNORED);
+        assertEquals(headerValue(header, "WK_FLAG_ALLOW_END_SESSION"), WkNative.FLAG_ALLOW_END_SESSION);
+        assertTrue((KillOptions.defaults().allowEndSession().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION) != 0);
+        assertEquals(0, KillOptions.defaults().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION);
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        r.notes = WkNative.NOTE_CTRL_C_IGNORED;
+        KillOutcome o = new KillOutcome(r);
+        assertTrue(o.ctrlCIgnored());
+        assertFalse(o.processNotEnded());
+        assertFalse(o.othersMayHaveReceived());
+    }
+
+    private static int headerValue(String header, String name) {
+        Matcher m = Pattern.compile("#define " + name + " 0x([0-9A-Fa-f]+)u").matcher(header);
+        assertTrue(m.find(), name);
+        return Integer.parseInt(m.group(1), 16);
+    }
+
     @AfterEach
     void stopTarget() {
         if (target != null) {

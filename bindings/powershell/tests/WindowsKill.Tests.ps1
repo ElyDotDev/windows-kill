@@ -96,6 +96,20 @@ Describe 'Send-ProcessSignal' {
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
     }
 
+    It 'passes -AllowEndSession to the command line, which takes it' {
+        # A missing process, not a usage error (exit 1): the option reached the CLI and was accepted.
+        $err = $null
+        Send-ProcessSignal 0x7FFFFFF0 SIGTERM -AllowEndSession -ErrorVariable err -ErrorAction SilentlyContinue
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
+    It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {
+        $json = '{"pid":4,"ok":true,"ctrl_c_ignored":true}' | ConvertFrom-Json
+        InModuleScope WindowsKill -Parameters @{ json = $json } {
+            (ConvertTo-Result $json 'WindowsKill.Result').CtrlCIgnored | Should -BeTrue
+        }
+    }
+
     It 'signals a tree, and -ChildrenOnly with no children is no such process' {
         $target = Start-Target
         $tree = Send-ProcessSignal $target.Id SIGINT -Tree -Wait 10
