@@ -8,9 +8,10 @@ $ErrorActionPreference = 'Stop'
 $command = Get-Command windows-kill -ErrorAction SilentlyContinue
 if (-not $command) { throw 'windows-kill is not on PATH' }
 "found $($command.Source)"
-$shown = (& windows-kill --version | Out-String).Trim()
+# The first line is exactly "Windows Kill <version>": 4.0.0 must not pass for 4.0.0-beta.9 found earlier on PATH.
+$shown = @(& windows-kill --version)[0]
 "windows-kill --version: $shown"
-if ($shown -notmatch [regex]::Escape($Version)) { throw "expected version $Version" }
+if ($shown -ne "Windows Kill $Version") { throw "expected Windows Kill $Version" }
 
 # ping -t runs until Ctrl+C; Start-Process gives it a console of its own.
 $target = Start-Process ping -ArgumentList '-t', '127.0.0.1' -PassThru

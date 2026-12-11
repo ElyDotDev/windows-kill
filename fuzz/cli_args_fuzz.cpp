@@ -28,6 +28,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         argv.push_back(a.data());
     }
     argv.push_back(nullptr);
+    g_json = false; /* the CLI's one setting kept between calls: each input starts as a fresh run */
     wk_cli_main(static_cast<int>(args.size()), argv.data());
     return 0;
 }

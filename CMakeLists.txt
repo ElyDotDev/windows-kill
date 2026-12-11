@@ -144,10 +144,11 @@ if(WIN32)
     target_compile_definitions(wk-helper PRIVATE _WIN32_WINNT=0x0A00)
 endif()
 
+include(GNUInstallDirs) # CMAKE_INSTALL_INCLUDEDIR, where an installed package's header is
 target_include_directories(windows_kill
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>)
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
 if(BUILD_SHARED_LIBS)
     target_compile_definitions(windows_kill PUBLIC WK_SHARED PRIVATE WK_BUILDING)
@@ -501,7 +502,6 @@ endforeach()
 # vcpkg and Conan package the library through these rules (packaging/vcpkg, packaging/conan).
 option(WK_INSTALL "Generate the install rules" ${PROJECT_IS_TOP_LEVEL})
 if(WK_INSTALL)
-    include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
     set(WK_INSTALL_HELPERDIR "${CMAKE_INSTALL_BINDIR}" CACHE STRING "Where the helpers go, relative to the prefix")
     set(WK_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/windows_kill" CACHE STRING "Where the CMake package goes")

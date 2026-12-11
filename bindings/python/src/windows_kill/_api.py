@@ -886,26 +886,31 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
         return run(None)
     cancel = _native.Cancel()
     outcome: list[Any] = []
+    done = threading.Event()
 
     def worker() -> None:
         try:
             outcome.append((run(cancel), None))
         except BaseException as caught:  # noqa: BLE001 - re-raised in the calling thread
             outcome.append((None, caught))
-
-    thread = threading.Thread(target=worker, name="windows-kill", daemon=False)
-    try:
-        thread.start()
-        try:
-            while thread.is_alive():
-                thread.join(0.1)
-        except BaseException:
-            cancel.set()
-            thread.join()
-            raise
-    finally:
-        if not thread.is_alive():
+        finally:
+            # The worker frees the cancel, after the native call: an interrupted join() can make a running
+            # thread look finished (CPython before 3.13), so this thread never decides that.
             cancel.close()
+            done.set()
+
+    try:
+        threading.Thread(target=worker, name="windows-kill", daemon=False).start()
+    except BaseException:
+        cancel.close()
+        raise
+    try:
+        while not done.wait(0.1):
+            pass
+    except BaseException:
+        cancel.set()
+        done.wait()
+        raise
     value, error = outcome[0]
     if error is not None:
         raise error

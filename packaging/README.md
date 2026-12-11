@@ -26,13 +26,14 @@ The version comes from `include\windows_kill.h`, and the checksums from the rele
 
 ## Testing
 
-CI's `vcpkg` and `conan` jobs build the port (from the commit, not a release) and the recipe, static and as a DLL, and run `consumer-test`. Its `packages` and `winget` jobs fill in the templates for the newest published release (`make-packages.ps1 -Version <v>`), install it with each of the three package managers on Windows, and runs `test-installed.ps1`: the version, and a Ctrl+C to a program on another console.
+CI's `vcpkg` and `conan` jobs build the port (from the commit, not a release) and the recipe, static and as a DLL, and run `consumer-test`. Its `packages` and `winget` jobs fill in the templates for the newest published release (`make-packages.ps1 -Version <v>`), install it with each of the three package managers on Windows, and run `test-installed.ps1`: the version, and a Ctrl+C to a program on another console.
 
 ## Notes
 
 - **Pre-releases.** Package managers install a beta for everyone who asks for `windows-kill`, so packages are published for final versions only.
-- **The helpers.** `windows-kill.exe` loads `windows_kill.dll` and runs the `wk-helper-*.exe` files from its own folder.
+- **The helpers.** `windows-kill.exe` has the library built in and runs itself as the native helper, so it needs no DLL. A 64-bit build also runs `wk-helper-x86.exe` from its own folder, for 32-bit targets (it resolves a symbolic link to itself to find that folder).
   - Chocolatey and Scoop put a shim on PATH that runs the exe from its folder. Chocolatey's helpers get `.ignore` files so they don't get shims too.
-  - winget would otherwise link to the exe from another folder, where Windows doesn't find the DLL, so its manifest sets `ArchiveBinariesDependOnPath` and winget adds the package folder to PATH instead.
+  - winget's manifest sets `ArchiveBinariesDependOnPath`, so winget puts the package folder itself on PATH rather than a link to the exe. The link would work too; the setting keeps the exe next to its helper with nothing to resolve, and the CI test passes with it.
+- **vcpkg and Conan** build the native helper only: an x64 package has no `wk-helper-x86.exe`, so from a 64-bit program, signals to a 32-bit process that go through it don't work (a 32-bit build of the package has its own helper). Building the 32-bit helper into x64 packages is left for later.
 - **ARM64.** Scoop and winget pick the ARM64 zip themselves. Chocolatey only tells 32-bit from 64-bit, so its install script reads the system's architecture.
 - **Scoop updates.** `checkver` and `autoupdate` let a bucket pick up later releases, with the checksums from `SHA256SUMS.txt`.
