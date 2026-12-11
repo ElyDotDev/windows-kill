@@ -11,6 +11,7 @@
 #   scoop\        windows-kill.json, for a bucket
 #   winget\       manifests\e\ElyDotDev\WindowsKill\<version>\, for winget-pkgs
 #   vcpkg\        ports\windows-kill\, for microsoft/vcpkg (or an overlay: --overlay-ports=<that folder>)
+#   msys2\        mingw-w64-windows-kill\PKGBUILD, for msys2/MINGW-packages
 param(
     [string]$Version = '',
     [string]$Sums = '',
@@ -57,6 +58,9 @@ $tarball = Join-Path ([System.IO.Path]::GetTempPath()) "windows-kill-v$version.t
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Invoke-WebRequest -UseBasicParsing "https://github.com/ElyDotDev/windows-kill/archive/v$version.tar.gz" -OutFile $tarball
 $tokens['@SOURCE_SHA512@'] = (Get-FileHash $tarball -Algorithm SHA512).Hash.ToLowerInvariant()
+$tokens['@SOURCE_SHA256@'] = (Get-FileHash $tarball -Algorithm SHA256).Hash.ToLowerInvariant() # MSYS2
+# pacman's version has no '-': 4.0.0-beta.10 is 4.0.0beta10, which pacman orders before 4.0.0.
+$tokens['@PKGVER@'] = $version -replace '-([A-Za-z]+)\.?', '$1'
 Remove-Item $tarball
 foreach ($arch in 'x86', 'x64', 'arm64') {
     $name = "windows-kill-$version-$arch.zip"
@@ -88,5 +92,9 @@ foreach ($file in Get-ChildItem "$templates\winget\*.yaml") {
 foreach ($file in Get-ChildItem "$templates\vcpkg\windows-kill" -File) {
     Write-Filled $file.FullName "$Out\vcpkg\ports\windows-kill\$($file.Name)"
 }
+# LF: makepkg reads it as a bash script.
+$pkgbuild = "$Out\msys2\mingw-w64-windows-kill\PKGBUILD"
+Write-Filled "$templates\msys2\PKGBUILD" $pkgbuild
+[System.IO.File]::WriteAllText($pkgbuild, ([System.IO.File]::ReadAllText($pkgbuild) -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding $false))
 "version $version"
 Get-ChildItem -Recurse -File $Out | ForEach-Object { 'wrote ' + $_.FullName.Substring((Get-Item $Out).FullName.Length + 1) }

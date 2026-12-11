@@ -24,6 +24,10 @@ The version comes from `include\windows_kill.h`, and the checksums from the rele
 - `conan/`: a recipe that builds this checkout: `conan create packaging/conan --build=missing` (add `-o "&:shared=True"` for the DLL). For [ConanCenter](https://github.com/conan-io/conan-center-index), the same recipe with a `source()` that downloads the release.
 - `consumer-test/`: a program using the installed package (`find_package`, `windows_kill_copy_helpers`) that sends Ctrl+C through the helper; both packages' tests build and run it.
 
+## MSYS2
+
+`msys2/PKGBUILD` is the recipe for [msys2/MINGW-packages](https://github.com/msys2/MINGW-packages), as `mingw-w64-windows-kill/PKGBUILD`. `make-packages.ps1` fills in the version (pacman's spelling has no `-`: `4.0.0beta10`) and the SHA-256 of the tag's source archive. It builds the library as a DLL, with the headers, the CMake package (`find_package(windows_kill)`), the helper and `windows-kill.exe`. As with any MinGW build, an x64 package has no `wk-helper-x86.exe`.
+
 ## Testing
 
 CI's `vcpkg` and `conan` jobs build the port (from the commit, not a release) and the recipe, static and as a DLL, and run `consumer-test`. Its `packages` and `winget` jobs fill in the templates for the newest published release (`make-packages.ps1 -Version <v>`), install it with each of the three package managers on Windows, and run `test-installed.ps1`: the version, and a Ctrl+C to a program on another console.

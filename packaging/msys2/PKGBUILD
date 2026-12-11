@@ -1,0 +1,36 @@
+# MSYS2 recipe for windows-kill, filled in by scripts/make-packages.ps1, for msys2/MINGW-packages
+# (mingw-w64-windows-kill/PKGBUILD). It builds the tagged release from source: the library as a DLL with its
+# import library, headers and CMake package, the helper, and windows-kill.exe.
+
+_realname=windows-kill
+pkgbase=mingw-w64-${_realname}
+pkgname=("${MINGW_PACKAGE_PREFIX}-${_realname}")
+pkgver=@PKGVER@
+_tag=@VERSION@
+pkgrel=1
+pkgdesc="Send Ctrl+C, Ctrl+Break or a console close to a Windows process, like POSIX kill (mingw-w64)"
+arch=('any')
+mingw_arch=('ucrt64' 'clang64' 'clangarm64')
+url='https://github.com/ElyDotDev/windows-kill'
+license=('spdx:MIT')
+makedepends=("${MINGW_PACKAGE_PREFIX}-cc"
+             "${MINGW_PACKAGE_PREFIX}-cmake"
+             "${MINGW_PACKAGE_PREFIX}-ninja")
+source=("${_realname}-${_tag}.tar.gz::https://github.com/ElyDotDev/windows-kill/archive/refs/tags/v${_tag}.tar.gz")
+sha256sums=('@SOURCE_SHA256@')
+
+build() {
+  MSYS2_ARG_CONV_EXCL="-DCMAKE_INSTALL_PREFIX=" \
+    cmake -S "${_realname}-${_tag}" -B "build-${MSYSTEM}" -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX="${MINGW_PREFIX}" \
+      -DBUILD_SHARED_LIBS=ON \
+      -DWK_BUILD_TESTS=OFF \
+      -DWK_INSTALL=ON
+  cmake --build "build-${MSYSTEM}"
+}
+
+package() {
+  DESTDIR="${pkgdir}" cmake --install "build-${MSYSTEM}"
+  install -Dm644 "${_realname}-${_tag}/LICENSE" "${pkgdir}${MINGW_PREFIX}/share/licenses/${_realname}/LICENSE"
+}
