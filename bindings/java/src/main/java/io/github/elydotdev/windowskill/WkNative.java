@@ -313,4 +313,27 @@ final class WkNative {
             }
         }
     }
+
+    /** GetProcessId, for a Java 8 Process. */
+    public interface ProcessIds extends StdCallLibrary {
+        int GetProcessId(Pointer process);
+    }
+
+    /** The PID of a Java 8 Process (java.lang.ProcessImpl), from the handle it keeps. Windows only. */
+    static long processId(Process process) {
+        if (!Platform.isWindows()) {
+            throw new UnsupportedOperationException("windows-kill works on Windows only");
+        }
+        try {
+            java.lang.reflect.Field handle = process.getClass().getDeclaredField("handle");
+            handle.setAccessible(true);
+            int pid = Native.load("kernel32", ProcessIds.class).GetProcessId(new Pointer(handle.getLong(process)));
+            if (pid == 0) {
+                throw new IllegalArgumentException("windows-kill: this Process has no PID");
+            }
+            return pid & 0xFFFFFFFFL;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("windows-kill: this Process has no PID", e);
+        }
+    }
 }

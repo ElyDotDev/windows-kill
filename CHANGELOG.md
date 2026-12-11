@@ -10,6 +10,9 @@ Still a beta: details may change before 4.0.0.
 ### Closing apps with no visible window
 - `SIGTERM` can now ask a program with no visible window (a tray app, a background app) to close the way an installer does through Restart Manager: the end-session messages (`WM_QUERYENDSESSION` with `ENDSESSION_CLOSEAPP`, then `WM_ENDSESSION`) to its hidden windows. Opt-in: `WK_FLAG_ALLOW_END_SESSION`, `--allow-end-session`, and `allowEndSession` / `allow_end_session` / `AllowEndSession` in the packages. The status is "requested", as the app may refuse. Without it, such an app is now refused with reason "flag-required" (it was "no-window"); one with no window at all is still "no-window".
 
+### Java: a Process, on Java 8 too
+- `ProcessKiller.kill`, `killTree`, `killAsync` and `killTreeAsync` take a `Process` as well as a PID. Java 8 has no `Process.pid()`; the package reads the PID from the handle Java keeps in it. The `Process` is kept reachable for the whole call, so Java keeps its handle open and Windows can't give its PID to another process meanwhile.
+
 ### Faster trees
 - `wk_send_tree` (`--tree`, `killTree` and the like) walks the process tree once. It used to walk it again for each `cmd.exe` in the tree, and twice for trees of more than 64 processes, and looked through the whole process list for each parent.
 
