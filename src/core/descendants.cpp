@@ -253,6 +253,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
         const bool parent_kept = node.parent == kNoParent || nodes[node.parent].kept;
         node.kept = same_parent && parent_kept;
         if (node.kept) {
+            node.shell = second[entry->second].shell; /* taken after the open: the process held, not an earlier PID */
             (node.parent == kNoParent ? opened.root_has_children : nodes[node.parent].has_children) = true;
         }
     }
@@ -264,14 +265,30 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
             kept_at.emplace(nodes[i].pid, i);
         }
     }
+    /* A child only if it started after the parent: a process can outlive its parent, whose PID is then reused. */
+    const auto started_after = [](DWORD pid, std::uint64_t parent_start) {
+        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (handle == nullptr) {
+            return GetLastError() != ERROR_INVALID_PARAMETER; /* exited: no child; can't see it: assume one */
+        }
+        std::uint64_t started = 0;
+        const bool known = wk::core::process_start_time(handle, started);
+        CloseHandle(handle);
+        return !known || started >= parent_start;
+    };
     for (const Entry& entry : second) {
         if (entry.console_host || entry.pid == 0 || entry.pid == self || found.count(entry.pid) != 0) {
             continue;
         }
         if (entry.parent_pid == target_pid) {
-            opened.root_has_children = true;
+            if (!opened.root_has_children && started_after(entry.pid, target_start)) {
+                opened.root_has_children = true;
+            }
         } else if (const auto parent = kept_at.find(entry.parent_pid); parent != kept_at.end()) {
-            nodes[parent->second].has_children = true;
+            Node& node = nodes[parent->second];
+            if (!node.has_children && started_after(entry.pid, starts[parent->second])) {
+                node.has_children = true;
+            }
         }
     }
     return WK_OK;
