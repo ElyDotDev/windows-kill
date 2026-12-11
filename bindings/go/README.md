@@ -12,7 +12,7 @@ Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process,
 Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work, and this package loads it without cgo, so no C compiler is needed.
 
 ```sh
-go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.9
+go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.10
 ```
 
 ## Use
