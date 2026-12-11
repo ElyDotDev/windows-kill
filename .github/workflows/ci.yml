@@ -860,6 +860,52 @@ jobs:
         shell: pwsh
         run: ./bindings/powershell/test.ps1
 
+  # The Java package with the binaries above: built with JDK 21 for Java 8 bytecode, tested on JDK 21 and,
+  # on x64 and x86, again on Java 8 (the oldest supported, through surefire's jvm).
+  java:
+    name: Java package on Windows (${{ matrix.arch }})
+    needs: msvc
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest, jdk: x64, java8: x64 }
+          - { arch: x86, os: windows-latest, jdk: x64, java8: x86 }
+          - { arch: arm64, os: windows-11-arm, jdk: aarch64 }
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.java8
+        id: java8
+        with:
+          distribution: temurin
+          java-version: 8
+          architecture: ${{ matrix.java8 }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          architecture: ${{ matrix.jdk }}
+      - name: Stage the binaries
+        run: ./bindings/java/stage.ps1 -From python-bins
+      - name: Build and test (JDK 21)
+        working-directory: bindings/java
+        run: mvn -B -ntp verify
+      - name: Test on Java 8
+        if: matrix.java8
+        working-directory: bindings/java
+        env:
+          JAVA8: ${{ steps.java8.outputs.path }}
+        run: mvn -B -ntp surefire:test "-Djvm=$env:JAVA8\bin\java.exe"
+
   # The Chocolatey, Scoop and winget packages (packaging/), filled in for the newest published release and
   # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,
   # and a Ctrl+C to a program on another console. They are published from 4.0.0 on (packaging/README.md).
