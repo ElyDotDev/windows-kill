@@ -895,7 +895,8 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
         if aborted:
             return
         try:
-            outcome.append((run(cancel), None))
+            if not cancel.flag.is_set():  # Ctrl+C came before it began: nothing is sent
+                outcome.append((run(cancel), None))
         except BaseException as caught:  # noqa: BLE001 - re-raised in the calling thread
             outcome.append((None, caught))
         finally:
@@ -916,6 +917,7 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
             cancel.close()
             raise
         cancel.set()
+        started.set()  # again: Ctrl+C inside the first set() can come before it woke the worker
         done.wait()
         raise
     value, error = outcome[0]

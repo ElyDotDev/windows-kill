@@ -1,0 +1,39 @@
+# Pull requests: the title (a squash merge's commit) and each commit since this check was added follow
+# Conventional Commits, titles at most 100 characters (scripts/check-commit-msg.sh). Its own workflow so
+# a title edit reruns only this, not CI.
+name: Commit messages
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commits-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  commits:
+    name: Commit messages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=0
+          printf '%s\n' "$PR_TITLE" > "$RUNNER_TEMP/msg"
+          scripts/check-commit-msg.sh "$RUNNER_TEMP/msg" || status=1
+          since=$(git log --format=%H --diff-filter=A "$HEAD" -- scripts/check-commit-msg.sh | tail -n 1)
+          for commit in $(git rev-list --no-merges "$BASE..$HEAD" "^$since^"); do
+            git log -1 --format=%B "$commit" > "$RUNNER_TEMP/msg"
+            scripts/check-commit-msg.sh "$RUNNER_TEMP/msg" || { echo "  in $commit" >&2; status=1; }
+          done
+          exit $status

@@ -343,6 +343,14 @@ void test_helper_kernel32(const std::wstring& child_exe, const std::wstring& dir
             ++failures;
             return;
         }
+        if (is_wow64(child.info.hProcess) != is_wow64(GetCurrentProcess())) {
+            /* The native helper can't reach another architecture's child (the library uses wk-helper-x86.exe). */
+            std::printf("helper kernel32: skipped, the child is another architecture\n");
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+            return;
+        }
         const std::wstring pid = std::to_wstring(child.info.dwProcessId);
         const DWORD code = close_and_end
             ? run_native_helper(head + pid + L" " + std::to_wstring(wk::common::kHelperEventCloseAndEnd) + L" " + self + L" 5000")
