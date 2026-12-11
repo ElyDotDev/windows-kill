@@ -109,6 +109,12 @@ jobs:
         id: version
         shell: pwsh
         run: Add-Content $env:GITHUB_OUTPUT "version=$($env:TAG.Substring(1))"
+      # Releases from 4.0.0-beta.9 on are documented as signed: a real one never goes out without it.
+      - name: Signing is set up
+        if: env.PUBLISH == 'true' && vars.SIGNPATH_ORGANIZATION_ID == ''
+        run: |
+          echo "::error::SIGNPATH_ORGANIZATION_ID is not set: a release must be signed (.signpath/README.md)"
+          exit 1
       - name: Collect the files to sign
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         shell: pwsh

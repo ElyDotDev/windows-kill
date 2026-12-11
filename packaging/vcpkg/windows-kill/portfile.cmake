@@ -13,7 +13,9 @@ if(VCPKG_TARGET_IS_WINDOWS AND NOT VCPKG_TARGET_IS_MINGW AND VCPKG_TARGET_ARCHIT
     set(build_x86 "${CURRENT_BUILDTREES_DIR}/helper-x86")
     file(REMOVE_RECURSE "${build_x86}")
     vcpkg_execute_required_process(
-        COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_PATH}" -B "${build_x86}" -A Win32 -DWK_BUILD_TESTS=OFF
+        # -A needs a Visual Studio generator, CMake's default unless CMAKE_GENERATOR names another (Ninja).
+        COMMAND "${CMAKE_COMMAND}" -E env --unset=CMAKE_GENERATOR
+                "${CMAKE_COMMAND}" -S "${SOURCE_PATH}" -B "${build_x86}" -A Win32 -DWK_BUILD_TESTS=OFF
         WORKING_DIRECTORY "${CURRENT_BUILDTREES_DIR}"
         LOGNAME helper-x86-configure)
     vcpkg_execute_required_process(

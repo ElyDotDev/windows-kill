@@ -73,9 +73,10 @@ class WindowsKillConan(ConanFile):
 
     def build(self):
         if self._helper_x86:
-            # MSBuild (-A Win32) picks its own x86 toolset whatever environment Conan set up for x64.
+            # MSBuild (-A Win32) picks its own x86 toolset whatever environment Conan set up for x64. -A needs
+            # a Visual Studio generator, CMake's default here unless CMAKE_GENERATOR names another (Ninja).
             build_x86 = os.path.join(self.build_folder, "helper-x86")
-            self.run(f'cmake -S "{self.source_folder}" -B "{build_x86}" -A Win32 -DWK_BUILD_TESTS=OFF')
+            self.run(f'cmake -E env --unset=CMAKE_GENERATOR cmake -S "{self.source_folder}" -B "{build_x86}" -A Win32 -DWK_BUILD_TESTS=OFF')
             self.run(f'cmake --build "{build_x86}" --config Release --target wk-helper')
         cmake = CMake(self)
         cmake.configure()
