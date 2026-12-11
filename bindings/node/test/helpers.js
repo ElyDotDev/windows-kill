@@ -5,10 +5,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WindowsKillError } from 'windows-kill';
 
-// Under --experimental-test-coverage the target processes would inherit NODE_V8_COVERAGE and, measured
-// too, they did not end on Ctrl+C in time in CI. This process read it at startup, so its own coverage stays.
-delete process.env.NODE_V8_COVERAGE;
-
 export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', import.meta.url));
 
 export function scratch() {
