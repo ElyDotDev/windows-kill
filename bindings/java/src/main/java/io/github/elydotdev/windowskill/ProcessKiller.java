@@ -63,7 +63,8 @@ public final class ProcessKiller {
 
     /**
      * {@link #kill(long, Signal, KillOptions)} on a thread of its own. Cancelling the future ends the wait at once,
-     * and nothing is forced after it; cancelled before the send began, nothing is sent.
+     * and nothing is forced after it; cancelled before the send began, nothing is sent. A signal already sent can't
+     * be taken back: that includes {@link KillOptions#closeEndsProcess}'s end after the close handler.
      */
     public static CompletableFuture<KillOutcome> killAsync(long pid, Signal signal, KillOptions options) {
         return Cancelable.run(cancel -> killWith(pid, signal, options, cancel));

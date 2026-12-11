@@ -28,10 +28,10 @@ System.out.println(o.exited() + " " + o.forced());
 ## API
 
 - `ProcessKiller.kill(pid, signal[, options])` sends one signal; `killTree` sends it to the process and all its descendants, deepest first (for a program started through `cmd /c` or a launcher). A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?".
-- `killAsync` and `killTreeAsync` return a `CompletableFuture`; cancelling it ends the wait at once, and nothing is forced after it.
+- `killAsync` and `killTreeAsync` return a `CompletableFuture`; cancelling it ends the wait at once, and nothing is forced after it. A signal already on its way still arrives (in a tree, the sends under way go on), and so does `closeEndsProcess`'s end after the close handler, which is part of the signal.
 - `Signal`: `INT` (Ctrl+C), `BREAK` (Ctrl+Break), `CLOSE` (the console close), `TERM` (asks the app to close, as clicking X would; it may refuse: `requested()`), `KILL` (ends it at once).
 - `KillOptions`: `waitFor`, `forceAfter`, `allowConsoleWide`, `closeEndsProcess`, `descendantsOnly`, `methods`, `trace`. Immutable; each returns a changed copy.
-- A signal that wasn't sent throws `WindowsKillException` (unchecked), with `status()` (`NO_SUCH_PROCESS`, `PERMISSION`, ...), `reason()` and `win32Error()`. A process still running after the wait is no error: `exited()` is false.
+- A signal that wasn't sent throws `WindowsKillException` (unchecked), with `status()` (`NO_SUCH_PROCESS`, `PERMISSION`, ...), `reason()` and `win32Error()`. A process still running after the wait is no error: `exited()` is false. `killTree` throws only when the tree can't be listed; a process it couldn't signal has its exception in `TreeProcess.error()`, and `TreeOutcome.ok()` is false.
 
 A process started in a new process group (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens. `Signal.BREAK` reaches it.
 
