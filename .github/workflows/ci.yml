@@ -377,15 +377,23 @@ jobs:
       - run: npm test
         if: ${{ !matrix.coverage }}
       # The same tests with Node's own coverage of the compiled package (dist/), on the run's summary page.
+      # PowerShell, not bash: Git Bash starts Windows programs with Ctrl+C turned off, and the targets would inherit it.
       - name: npm test with coverage
         if: matrix.coverage
-        shell: bash
+        shell: pwsh
         run: |
-          set -o pipefail
-          node --enable-source-maps --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='dist/**' \
-            --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/node.lcov" test/*.test.js | tee "$RUNNER_TEMP/node-test.txt"
-          sed -i 's|^SF:src/|SF:bindings/node/src/|' "$RUNNER_TEMP/node.lcov"
-          { echo '### npm package: coverage (Windows x64)'; echo '```'; sed -n '/start of coverage report/,/end of coverage report/p' "$RUNNER_TEMP/node-test.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          node --enable-source-maps --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='dist/**' `
+            --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov "--test-reporter-destination=$env:RUNNER_TEMP/node.lcov" (Get-Item test/*.test.js).FullName |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/node-test.txt"
+          $code = $LASTEXITCODE
+          (Get-Content "$env:RUNNER_TEMP/node.lcov") -replace '^SF:src[\\/]', 'SF:bindings/node/src/' | Set-Content "$env:RUNNER_TEMP/node.lcov"
+          $lines = Get-Content "$env:RUNNER_TEMP/node-test.txt"
+          $start = [array]::FindIndex($lines, [Predicate[string]] { $args[0] -match 'start of coverage report' })
+          $end = [array]::FindIndex($lines, [Predicate[string]] { $args[0] -match 'end of coverage report' })
+          '### npm package: coverage (Windows x64)', '```' >> $env:GITHUB_STEP_SUMMARY
+          if ($start -ge 0 -and $end -ge $start) { $lines[$start..$end] >> $env:GITHUB_STEP_SUMMARY }
+          '```' >> $env:GITHUB_STEP_SUMMARY
+          exit $code
 
   # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
   # Electron's main process, and in an Electron app packaged by electron-builder with the README's
