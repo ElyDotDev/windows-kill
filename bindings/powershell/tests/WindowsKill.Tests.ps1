@@ -14,13 +14,19 @@ BeforeAll {
         $info.CreateNoWindow = $true
         $info.RedirectStandardOutput = $true
         $p = [System.Diagnostics.Process]::Start($info)
+        $script:started.Add($p)
         while ($p.StandardOutput.ReadLine() -eq '') { }
         $p
     }
+    $script:started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 }
 
 AfterAll {
-    Get-Process ping -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    # Only the targets these tests started, left running by a failed test.
+    foreach ($p in $script:started) {
+        if (-not $p.HasExited) { $p.Kill() }
+        $p.Dispose()
+    }
 }
 
 Describe 'The module' {
@@ -48,6 +54,11 @@ Describe 'Send-ProcessSignal' {
         $result.Exited | Should -BeTrue
         $result.Forced | Should -BeFalse
         $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.Result'
+    }
+
+    It 'takes the signal name in any case' {
+        $target = Start-Target
+        (Send-ProcessSignal -Id $target.Id -Signal sigint -Wait 10).Exited | Should -BeTrue
     }
 
     It 'takes processes from the pipeline' {

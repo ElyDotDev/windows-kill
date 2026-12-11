@@ -936,8 +936,13 @@ jobs:
         run: |
           version=$(sed -n 's/^#define WK_VERSION_\(MAJOR\|MINOR\|PATCH\) \+\([0-9]\+\)$/\2/p' include/windows_kill.h | paste -sd.)
           label=$(sed -n 's/^#define WK_VERSION_PRERELEASE \+"\(.*\)"$/\1/p' include/windows_kill.h)
-          [ -n "$label" ] && version="$version-$label"
-          pkgver=$(echo "$version" | sed -E 's/-([A-Za-z]+)\.?/\1/')
+          pkgver=$version
+          if [ -n "$label" ]; then # as make-packages.ps1: beta.10 is beta10, 1.2 is pre12
+            version="$version-$label"
+            pkglabel=$(printf '%s' "$label" | tr -cd 'A-Za-z0-9')
+            case "$pkglabel" in [0-9]*) pkglabel="pre$pkglabel" ;; esac
+            pkgver="$pkgver$pkglabel"
+          fi
           mkdir -p ../pkg
           git config --global --add safe.directory "$PWD"
           git archive --format=tar.gz --prefix="windows-kill-$version/" -o "../pkg/windows-kill-$version.tar.gz" HEAD

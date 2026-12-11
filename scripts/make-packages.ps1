@@ -59,8 +59,15 @@ $tarball = Join-Path ([System.IO.Path]::GetTempPath()) "windows-kill-v$version.t
 Invoke-WebRequest -UseBasicParsing "https://github.com/ElyDotDev/windows-kill/archive/v$version.tar.gz" -OutFile $tarball
 $tokens['@SOURCE_SHA512@'] = (Get-FileHash $tarball -Algorithm SHA512).Hash.ToLowerInvariant()
 $tokens['@SOURCE_SHA256@'] = (Get-FileHash $tarball -Algorithm SHA256).Hash.ToLowerInvariant() # MSYS2
-# pacman's version has no '-': 4.0.0-beta.10 is 4.0.0beta10, which pacman orders before 4.0.0.
-$tokens['@PKGVER@'] = $version -replace '-([A-Za-z]+)\.?', '$1'
+# pacman's version has no '-': 4.0.0-beta.10 is 4.0.0beta10, which pacman orders before 4.0.0. A label
+# that starts with a digit (4.0.0-1.2) gets 'pre' (4.0.0pre12), as pacman orders 4.0.0.12 after 4.0.0.
+$pkgver = $version
+if ($version -match '^([0-9.]+)-(.+)$') {
+    $pkglabel = $Matches[2] -replace '[^A-Za-z0-9]', ''
+    if ($pkglabel -match '^[0-9]') { $pkglabel = "pre$pkglabel" }
+    $pkgver = $Matches[1] + $pkglabel
+}
+$tokens['@PKGVER@'] = $pkgver
 Remove-Item $tarball
 foreach ($arch in 'x86', 'x64', 'arm64') {
     $name = "windows-kill-$version-$arch.zip"

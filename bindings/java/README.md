@@ -12,6 +12,8 @@ On Windows, `Process.destroy()` and `ProcessHandle.destroy()` end a process on t
 </dependency>
 ```
 
+Java 9 and later (`Process.pid()`); on Java 8, get the PID another way and pass it the same.
+
 ```java
 import io.github.elydotdev.windowskill.*;
 import java.time.Duration;

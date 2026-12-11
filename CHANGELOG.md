@@ -11,7 +11,7 @@ Still a beta: details may change before 4.0.0.
 - `io.github.elydotdev:windows-kill` on Maven Central, for Java 8 and later: `ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(...).forceAfter(...))`, `killTree`, and `killAsync` / `killTreeAsync`, whose `CompletableFuture.cancel` ends the wait with nothing forced after it. A signal that wasn't sent throws `WindowsKillException`. It calls `windows_kill.dll` through JNA; the JAR carries the DLL and helpers for x64, x86 and ARM64 and writes them to `%LOCALAPPDATA%\windows-kill` on first use, except in an elevated process, which needs `-Dwindowskill.dir`. See [bindings/java](bindings/java#readme).
 
 ### PowerShell module (new)
-- `WindowsKill` on the PowerShell Gallery, for Windows PowerShell 5.1 and PowerShell 7: `Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10`, or `Get-Process node | Send-ProcessSignal SIGINT -Tree -ForceAfter 5`. A graceful `Stop-Process`, with `-Tree`, `-ChildrenOnly`, `-Wait`, `-ForceAfter`, `-WhatIf` and a result object per process; a failure is a non-terminating error. It runs the signed `windows-kill.exe` of the machine's architecture, which it carries. See [bindings/powershell](bindings/powershell#readme).
+- `WindowsKill` on the PowerShell Gallery, for Windows PowerShell 5.1 and PowerShell 7: `Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10`, or `Get-Process node | Send-ProcessSignal -Signal SIGINT -Tree -ForceAfter 5`. A graceful `Stop-Process`, with `-Tree`, `-ChildrenOnly`, `-Wait`, `-ForceAfter`, `-WhatIf` and a result object per process; a failure is a non-terminating error. It runs the signed `windows-kill.exe` of the machine's architecture, which it carries. See [bindings/powershell](bindings/powershell#readme).
 
 ## 4.0.0-beta.9
 
