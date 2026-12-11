@@ -410,6 +410,12 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     /* The library's array as it is: a copy could fail to allocate after the tree was signaled. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(array, wk_free_results);
     const std::span<const wk_process_result> entries(array, array != nullptr ? tree.count : 0);
+    if (tree.status == WK_ERR_NO_SUCH_PROCESS && !include_target && tree.win32_error == 0) {
+        if (!g_json) {
+            std::fprintf(stderr, "Error: process %lu has no child processes.\n", static_cast<unsigned long>(pid));
+        }
+        return finish_tree(kNoSuchProcess, tree.status, pid, sig, tree.unopened, {});
+    }
     if (tree.status != WK_OK) {
         if (!g_json) {
             std::fprintf(stderr, "Error: can't signal the tree of %lu: %s (win32 error %lu); nothing sent.\n",
@@ -428,13 +434,7 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
         }
         code = kPermission;
     }
-    if (entries.empty()) {
-        if (code == kOk) {
-            if (!g_json) {
-                std::fprintf(stderr, "Error: process %lu has no child processes.\n", static_cast<unsigned long>(pid));
-            }
-            code = kNoSuchProcess;
-        }
+    if (entries.empty()) { /* every descendant unopened */
         return finish_tree(code, WK_OK, pid, sig, tree.unopened, entries);
     }
 

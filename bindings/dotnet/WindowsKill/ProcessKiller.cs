@@ -111,7 +111,8 @@ public sealed record KillOptions
     /// <summary>Write each delivery attempt to stderr.</summary>
     public bool Trace { get; init; }
 
-    /// <summary>Trees only: signal the descendants, not the process itself.</summary>
+    /// <summary>Trees only: signal the descendants, not the process itself. With none, the tree fails with
+    /// <see cref="KillStatus.NoSuchProcess"/>, as for a missing process.</summary>
     public bool DescendantsOnly { get; init; }
 }
 

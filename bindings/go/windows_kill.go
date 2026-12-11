@@ -79,7 +79,8 @@ type Options struct {
 	// Trace writes each delivery attempt to stderr.
 	Trace bool
 
-	// DescendantsOnly (trees only): signal the descendants, not the process itself.
+	// DescendantsOnly (trees only): signal the descendants, not the process itself. With none, the tree
+	// fails with NoSuchProcess, as for a missing process.
 	DescendantsOnly bool
 }
 

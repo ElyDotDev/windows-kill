@@ -477,7 +477,8 @@ typedef struct wk_tree_result {
  * running at force_after_ms is ended (one deadline for all, counted from the last send; skipped ones never),
  * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
  *
- * Returns the listing's status (result->status). *entries is set to an array of result->count results the
+ * Returns the listing's status (result->status). With WK_TREE_DESCENDANTS_ONLY and no descendants at all (none
+ * unopened either), WK_ERR_NO_SUCH_PROCESS, and nothing is sent. *entries is set to an array of result->count results the
  * library allocates, entry_size bytes apart (NULL when there are none); free it with wk_free_results. It is
  * allocated before anything is sent: if that fails, WK_ERR_SYSTEM and nothing is sent. opts' close_end_ms and
  * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required.

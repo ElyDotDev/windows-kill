@@ -153,7 +153,8 @@ impl Options {
         self
     }
 
-    /// Trees only: signal the descendants, not the process itself.
+    /// Trees only: signal the descendants, not the process itself. With none, the tree fails with
+    /// [`ErrorKind::NoSuchProcess`], as for a missing process.
     pub fn descendants_only(mut self, only: bool) -> Self {
         self.descendants_only = only;
         self

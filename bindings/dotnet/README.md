@@ -57,7 +57,7 @@ A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`
 | `CloseEndsProcess` | `Signal.Close` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
 | `Methods` | Delivery methods to allow: `Methods.Kernel32 \| Methods.Helper`, and so on. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr. |
-| `DescendantsOnly` | Trees: signal only what's under the process. |
+| `DescendantsOnly` | Trees: signal only what's under the process; with nothing under it, `NoSuchProcess`. |
 
 ### Trees
 

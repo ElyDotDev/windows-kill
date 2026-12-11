@@ -33,7 +33,8 @@ class WindowsKillConan(ConanFile):
     default_options = {"shared": False, "fPIC": True}
 
     def set_version(self):
-        header = load(self, os.path.join(self.recipe_folder, ROOT, "include", "windows_kill.h"))
+        # CRLF in a Windows checkout: "$" would not match before "\r".
+        header = load(self, os.path.join(self.recipe_folder, ROOT, "include", "windows_kill.h")).replace("\r\n", "\n")
         parts = [re.search(rf"^#define WK_VERSION_{p} +([0-9]+)$", header, re.M).group(1)
                  for p in ("MAJOR", "MINOR", "PATCH")]
         label = re.search(r'^#define WK_VERSION_PRERELEASE +"([0-9A-Za-z.]*)"$', header, re.M).group(1)

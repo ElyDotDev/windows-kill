@@ -72,7 +72,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 | `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. Not for trees. |
 | `methods(&[...])` | Delivery methods to allow: `Method::Kernel32`, `Helper`, `Window`, `Terminate`. The default is right for nearly everyone. |
 | `trace(true)` | Write each delivery attempt to stderr. |
-| `descendants_only(true)` | Trees: signal only what's under the process. |
+| `descendants_only(true)` | Trees: signal only what's under the process; with nothing under it, `ErrorKind::NoSuchProcess`. |
 
 ### Trees
 

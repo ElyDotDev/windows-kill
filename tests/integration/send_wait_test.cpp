@@ -156,6 +156,14 @@ void test_tree() {
     }
     Sleep(500);
 
+    /* Descendants only, of the leaf: none, so no such process, and nothing sent (it gets one Ctrl+C below). */
+    const wk_wait_options leaf_only{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY};
+    wk_process_result* none = nullptr;
+    wk_tree_result empty{};
+    CHECK(wk_send_tree(pids[2], WK_SIGINT, nullptr, &leaf_only, nullptr, &none, &empty) == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(empty.status == WK_ERR_NO_SUCH_PROCESS && empty.count == 0 && empty.unopened == 0 && none == nullptr);
+    wk_free_results(none);
+
     const wk_wait_options w = waiting(10000);
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
