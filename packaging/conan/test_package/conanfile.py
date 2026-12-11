@@ -27,3 +27,5 @@ class TestPackageConan(ConanFile):
             # Not in the conanrun environment (which has the package's bin on PATH): the DLL and helpers
             # must have been copied beside the program by windows_kill_copy_helpers().
             self.run(os.path.join(self.cpp.build.bindir, "consumer"))
+            if self.settings.os == "Windows" and self.settings.arch == "x86_64" and self.settings.compiler == "msvc":
+                assert os.path.isfile(os.path.join(self.cpp.build.bindir, "wk-helper-x86.exe")), "no 32-bit helper"

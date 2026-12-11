@@ -957,6 +957,7 @@ jobs:
           cmake --build build-consumer --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem build-consumer/Release -Name
+          if (-not (Test-Path build-consumer/Release/wk-helper-x86.exe)) { throw 'no 32-bit helper' }
           ./build-consumer/Release/consumer.exe
           exit $LASTEXITCODE
 

@@ -15,7 +15,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Packaging
 - `cmake --install` installs the library, its headers, the helpers and the CLI, with a CMake package: `find_package(windows_kill CONFIG)`, the target `windows_kill::windows_kill`, and `windows_kill_copy_helpers(<target>)` to put the helpers next to a program.
-- A vcpkg port and a Conan recipe for the C library (`packaging/`), built and used by a test program in CI, as a static library and a DLL. They go to the vcpkg registry and ConanCenter with 4.0.0.
+- A vcpkg port and a Conan recipe for the C library (`packaging/`), built and used by a test program in CI, as a static library and a DLL. An x64 package has `wk-helper-x86.exe` too, for 32-bit targets. They go to the vcpkg registry and ConanCenter with 4.0.0.
 - Off Windows, a shared build is named `libwindows_kill.so` as usual (it was `windows_kill.so`); on Windows it stays `windows_kill.dll`.
 
 ### Testing

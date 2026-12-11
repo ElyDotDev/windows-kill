@@ -60,9 +60,23 @@ class WindowsKillConan(ConanFile):
         toolchain = CMakeToolchain(self)
         toolchain.cache_variables["WK_BUILD_TESTS"] = False
         toolchain.cache_variables["WK_INSTALL"] = True
+        if self._helper_x86:
+            toolchain.cache_variables["WK_HELPER_X86"] = self._helper_x86.replace("\\", "/")
         toolchain.generate()
 
+    @property
+    def _helper_x86(self):
+        """wk-helper-x86.exe for a 64-bit MSVC build, through which a 64-bit program signals 32-bit processes."""
+        if self.settings.os == "Windows" and self.settings.arch == "x86_64" and self.settings.compiler == "msvc":
+            return os.path.join(self.build_folder, "helper-x86", "Release", "wk-helper-x86.exe")
+        return None
+
     def build(self):
+        if self._helper_x86:
+            # MSBuild (-A Win32) picks its own x86 toolset whatever environment Conan set up for x64.
+            build_x86 = os.path.join(self.build_folder, "helper-x86")
+            self.run(f'cmake -S "{self.source_folder}" -B "{build_x86}" -A Win32 -DWK_BUILD_TESTS=OFF')
+            self.run(f'cmake --build "{build_x86}" --config Release --target wk-helper')
         cmake = CMake(self)
         cmake.configure()
         cmake.build()
