@@ -14,6 +14,7 @@
  *   --close-ends-process[=MS]  after SIGCLOSE, end the process like a real console close
  *   --allow-terminate  allow the terminate method (SIGKILL)
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
+ *   --allow-end-session  let SIGTERM ask an app with no visible window to close, as installers do
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit
  *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
  *   --tree             the process and all its descendants, deepest first, each on its own
@@ -202,6 +203,8 @@ void print_help() {
         "  --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's\n"
         "                     console, as typing Ctrl+C there would (its children too). Used only\n"
         "                     when the target can't be signaled alone\n"
+        "  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)\n"
+        "                     to close, as an installer does: the end-session messages\n"
         "  --wait=MS          after a successful send or request, wait up to MS (at most 3600000)\n"
         "                     for the process to exit; exit 8 if it is still running\n"
         "  --force-after=MS   if the process is still running MS after the signal, end it\n"
@@ -319,6 +322,9 @@ void print_result(const wk_process_result& result, wk_signal sig, unsigned long 
                                      "console. --allow-console-wide signals all of them (try --trace).\n");
             } else if (result.reason == WK_REASON_FLAG_REQUIRED && sig == WK_SIGKILL) {
                 std::fprintf(stderr, "Error: -SIGKILL needs --allow-terminate.\n");
+            } else if (result.reason == WK_REASON_FLAG_REQUIRED && sig == WK_SIGTERM) {
+                std::fprintf(stderr, "Error: the app has no visible window. --allow-end-session asks it to close "
+                                     "the way an installer does.\n");
             } else {
                 std::fprintf(stderr, "Error: no delivery method succeeded: %s (try --trace).\n", wk_reason_string(result.reason));
             }
@@ -562,6 +568,10 @@ int main(int argc, char* argv[]) {
         }
         if (std::strcmp(arg, "--allow-console-wide") == 0) {
             flags |= WK_FLAG_ALLOW_CONSOLE_WIDE;
+            continue;
+        }
+        if (std::strcmp(arg, "--allow-end-session") == 0) {
+            flags |= WK_FLAG_ALLOW_END_SESSION;
             continue;
         }
         if (std::strcmp(arg, "--allow-terminate") == 0) {

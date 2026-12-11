@@ -7,6 +7,9 @@ Still a beta: details may change before 4.0.0.
 ### Ctrl+C that does nothing, reported
 - A Ctrl+C delivered to a process that ignores it (started in a new process group that shares its parent's console, anything such a process starts, or one that called `SetConsoleCtrlHandler(NULL, TRUE)`) now says so: the new note `WK_NOTE_CTRL_C_IGNORED`, `ctrl_c_ignored` / `ctrlCIgnored` / `CtrlCIgnored` in every package's result and in the command line's JSON, and a warning from the command line and the PowerShell module. Send Ctrl+Break to those. Read from the target's process parameters, which Windows doesn't document: when they can't be read, nothing is reported. Python's `KillResult` gains the field after `process_not_ended`, so code that builds one by position needs the extra value.
 
+### Closing apps with no visible window
+- `SIGTERM` can now ask a program with no visible window (a tray app, a background app) to close the way an installer does through Restart Manager: the end-session messages (`WM_QUERYENDSESSION` with `ENDSESSION_CLOSEAPP`, then `WM_ENDSESSION`) to its hidden windows. Opt-in: `WK_FLAG_ALLOW_END_SESSION`, `--allow-end-session`, and `allowEndSession` / `allow_end_session` / `AllowEndSession` in the packages. The status is "requested", as the app may refuse. Without it, such an app is now refused with reason "flag-required" (it was "no-window"); one with no window at all is still "no-window".
+
 ### Faster trees
 - `wk_send_tree` (`--tree`, `killTree` and the like) walks the process tree once. It used to walk it again for each `cmd.exe` in the tree, and twice for trees of more than 64 processes, and looked through the whole process list for each parent.
 

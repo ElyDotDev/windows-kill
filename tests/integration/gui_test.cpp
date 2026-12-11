@@ -20,13 +20,16 @@ namespace {
 
 /* Starts a GUI child (optionally refusing WM_CLOSE) and returns its PID and handle. */
 bool start_gui(const std::wstring& gui_exe, const std::wstring& dir, bool refuse, Child& child,
-               DWORD& pid, std::wstring& marker) {
+               DWORD& pid, std::wstring& marker, const wchar_t* mode = nullptr) {
     const std::wstring tag = std::to_wstring(GetTickCount64());
     marker = dir + L"\\gui-marker-" + tag + L".txt";
     const std::wstring ready = dir + L"\\gui-ready-" + tag + L".txt";
     DeleteFileW(marker.c_str());
     DeleteFileW(ready.c_str());
     std::wstring args = L"\"" + marker + L"\" \"" + ready + L"\"" + (refuse ? L" refuse" : L"");
+    if (mode != nullptr) {
+        args += std::wstring(L" ") + mode;
+    }
     if (!launch(gui_exe, args, 0, child)) {
         return false;
     }
@@ -164,6 +167,47 @@ int wmain(int argc, wchar_t* argv[]) {
             DeleteFileW(marker.c_str());
             DeleteFileW(ready.c_str());
         } else {
+            ++failures;
+        }
+    }
+
+    /*
+     * 3c. SIGTERM to a GUI app whose only window is hidden (a tray app): without WK_FLAG_ALLOW_END_SESSION
+     *     nothing is sent and the flag is named; with it, the end-session messages, and the app exits. One
+     *     that answers FALSE to WM_QUERYENDSESSION stays.
+     */
+    {
+        Child child;
+        DWORD pid = 0;
+        std::wstring marker;
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"hidden")) {
+            wk_result r = send_pid(pid, WK_SIGTERM, nullptr);
+            CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_FLAG_REQUIRED);
+            CHECK(alive_after(child.info.hProcess, 500));
+            wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_END_SESSION, 0};
+            r = send_pid(pid, WK_SIGTERM, &opts);
+            std::printf("SIGTERM to a hidden-window app: status=%d method=%u reason=%d\n", r.status, r.method_used,
+                        r.reason);
+            CHECK(r.status == WK_REQUESTED && r.method_used == WK_METHOD_WINDOW_CLOSE);
+            CHECK(WaitForSingleObject(child.info.hProcess, 10000) == WAIT_OBJECT_0);
+            CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            std::fprintf(stderr, "could not start the hidden GUI child\n");
+            ++failures;
+        }
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"hidden-refuse")) {
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_END_SESSION, 0};
+            const wk_result r = send_pid(pid, WK_SIGTERM, &opts);
+            CHECK(r.status == WK_REQUESTED);
+            CHECK(alive_after(child.info.hProcess, 1000));
+            CHECK(GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES);
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+        } else {
+            std::fprintf(stderr, "could not start the refusing hidden GUI child\n");
             ++failures;
         }
     }

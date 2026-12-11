@@ -14,7 +14,7 @@ import java.util.Set;
  * }</pre>
  */
 public final class KillOptions {
-    private static final KillOptions DEFAULTS = new KillOptions(null, null, false, null, null, false, false);
+    private static final KillOptions DEFAULTS = new KillOptions(null, null, false, null, null, false, false, false);
 
     private final Duration wait;
     private final Duration forceAfter;
@@ -23,9 +23,10 @@ public final class KillOptions {
     private final Set<Method> methods;
     private final boolean trace;
     private final boolean descendantsOnly;
+    private final boolean allowEndSession;
 
     private KillOptions(Duration wait, Duration forceAfter, boolean allowConsoleWide, Duration closeEndsProcess,
-            Set<Method> methods, boolean trace, boolean descendantsOnly) {
+            Set<Method> methods, boolean trace, boolean descendantsOnly, boolean allowEndSession) {
         this.wait = wait;
         this.forceAfter = forceAfter;
         this.allowConsoleWide = allowConsoleWide;
@@ -33,6 +34,7 @@ public final class KillOptions {
         this.methods = methods;
         this.trace = trace;
         this.descendantsOnly = descendantsOnly;
+        this.allowEndSession = allowEndSession;
     }
 
     /** No wait, the default methods. */
@@ -46,7 +48,7 @@ public final class KillOptions {
      * mistaken for it.
      */
     public KillOptions waitFor(Duration wait) {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession);
     }
 
     /**
@@ -57,7 +59,7 @@ public final class KillOptions {
      * forced. Not with {@link Signal#KILL}.
      */
     public KillOptions forceAfter(Duration forceAfter) {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession);
     }
 
     /**
@@ -65,7 +67,16 @@ public final class KillOptions {
      * in it would. This process is never signaled. Not for trees.
      */
     public KillOptions allowConsoleWide() {
-        return new KillOptions(wait, forceAfter, true, closeEndsProcess, methods, trace, descendantsOnly);
+        return new KillOptions(wait, forceAfter, true, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession);
+    }
+
+    /**
+     * {@link Signal#TERM} to an app with no visible window (a tray app): ask it to close the way an installer does,
+     * with the end-session messages to its hidden windows. Without it, such an app gives {@link
+     * KillReason#FLAG_REQUIRED}.
+     */
+    public KillOptions allowEndSession() {
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, true);
     }
 
     /**
@@ -73,18 +84,18 @@ public final class KillOptions {
      * the process if it's still running, as Windows does on a real console close. Not for trees.
      */
     public KillOptions closeEndsProcess(Duration handlerTime) {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, handlerTime, methods, trace, descendantsOnly);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, handlerTime, methods, trace, descendantsOnly, allowEndSession);
     }
 
     /** The delivery methods to try, in the library's order, instead of the default list. */
     public KillOptions methods(Set<Method> methods) {
         Set<Method> copy = Collections.unmodifiableSet(methods.isEmpty() ? Method.none() : EnumSet.copyOf(methods));
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, copy, trace, descendantsOnly);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, copy, trace, descendantsOnly, allowEndSession);
     }
 
     /** Write each delivery attempt to stderr. */
     public KillOptions trace() {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, true, descendantsOnly);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, true, descendantsOnly, allowEndSession);
     }
 
     /**
@@ -92,13 +103,14 @@ public final class KillOptions {
      * KillStatus#NO_SUCH_PROCESS}, as for a missing process.
      */
     public KillOptions descendantsOnly() {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, true);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, true, allowEndSession);
     }
 
     WkNative.Options raw(Signal signal) {
         WkNative.Options o = new WkNative.Options();
         o.methods = methods == null ? WkNative.METHOD_DEFAULT : Method.bits(methods);
         o.flags = (trace ? WkNative.FLAG_DEBUG_TRACE : 0) | (allowConsoleWide ? WkNative.FLAG_ALLOW_CONSOLE_WIDE : 0)
+                | (allowEndSession ? WkNative.FLAG_ALLOW_END_SESSION : 0)
                 | (signal == Signal.KILL ? WkNative.FLAG_ALLOW_TERMINATE : 0); // naming KILL is the opt-in
         o.closeEndMs = closeEndsProcess == null ? 0
                 : (int) Math.max(ms(closeEndsProcess, WkNative.CLOSE_END_MS_MAX, "closeEndsProcess"), 1);
