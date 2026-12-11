@@ -129,6 +129,9 @@ bool target_exited(void* process);
 /* The PID of `process` (a HANDLE), or 0 if it can't be read (needs PROCESS_QUERY_LIMITED_INFORMATION). */
 std::uint32_t target_pid(void* process);
 
+/* When `process` started, as a FILETIME in one number. False if it can't be read. */
+bool process_start_time(void* process, std::uint64_t& out);
+
 /*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console
  * program (subsystem IMAGE_SUBSYSTEM_WINDOWS_CUI). Read from the image as loaded, not from the file,

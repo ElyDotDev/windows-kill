@@ -25,17 +25,40 @@
 #include "windows_kill.h"
 
 #include <cstdint>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include "abi.hpp"
+#include "descendants.hpp"
+#include "process_util.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
 #include <tlhelp32.h>
 #endif
 
-namespace {
+#if defined(_WIN32)
 
-/* As in api.cpp: Windows ignores a PID's two low bits when opening it, so such a PID is refused. */
-constexpr std::uint32_t kPidIgnoredBits = 3;
+wk::core::Tree::~Tree() {
+    for (void* handle : handles) {
+        if (handle != nullptr) {
+            CloseHandle(static_cast<HANDLE>(handle));
+        }
+    }
+}
+
+#else
+
+wk::core::Tree::~Tree() = default;
+
+wk_status wk::core::walk_tree(void*, Tree&) {
+    return WK_ERR_SYSTEM; /* no processes to look through off Windows */
+}
+
+#endif
+
+namespace {
 
 #if defined(_WIN32)
 
@@ -48,10 +71,12 @@ struct Node {
     DWORD parent_pid = 0;
     std::size_t parent = 0; /* index of the parent in the list; the target's children use kNoParent */
     bool kept = true;
+    bool shell = false;          /* cmd.exe */
+    bool has_children = false;   /* a kept child, one it couldn't open, or this process */
 };
 constexpr std::size_t kNoParent = static_cast<std::size_t>(-1);
 
-/* The handles opened during a call, closed when it ends unless handed to the caller. */
+/* The handles opened during a call, closed when it ends unless handed on. */
 class OpenedNodes {
 public:
     OpenedNodes() = default;
@@ -68,6 +93,8 @@ public:
     OpenedNodes& operator=(OpenedNodes&&) = delete;
 
     std::vector<Node> nodes;
+    bool root_shell = false;
+    bool root_has_children = false;
 };
 
 /* A process in a snapshot. */
@@ -75,6 +102,7 @@ struct Entry {
     DWORD pid;
     DWORD parent_pid;
     bool console_host;
+    bool shell;
 };
 
 /* The programs a console runs in: never signaled as a descendant (see the top of the file). */
@@ -107,7 +135,8 @@ public:
             return false;
         }
         do {
-            out.push_back(Entry{entry.th32ProcessID, entry.th32ParentProcessID, is_console_host(entry.szExeFile)});
+            out.push_back(Entry{entry.th32ProcessID, entry.th32ParentProcessID, is_console_host(entry.szExeFile),
+                                _wcsicmp(entry.szExeFile, L"cmd.exe") == 0});
         } while (Process32NextW(handle_, &entry));
         return true;
     }
@@ -116,48 +145,37 @@ private:
     HANDLE handle_;
 };
 
-/* When `process` started, as a FILETIME in one number. False if it can't be read. */
-bool start_time(HANDLE process, std::uint64_t& out) {
-    FILETIME created{};
-    FILETIME exited{};
-    FILETIME kernel{};
-    FILETIME user{};
-    if (!GetProcessTimes(process, &created, &exited, &kernel, &user)) {
-        return false;
-    }
-    out = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
-    return true;
-}
-
-bool already_found(const std::vector<Node>& nodes, DWORD pid) {
-    for (const Node& node : nodes) {
-        if (node.pid == pid) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /*
  * Finds the target's descendants (see the top of the file). `nodes` gets every one opened, in the
- * order found (breadth first), with `kept` false for those the second snapshot dropped.
+ * order found (breadth first), with `kept` false for those the second snapshot dropped. One pass over
+ * each snapshot: the children of each parent come from a map built once.
  */
 wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& unopened) {
     unopened = 0;
     const DWORD target_pid = GetProcessId(target);
     std::uint64_t target_start = 0;
-    if (target_pid == 0 || !start_time(target, target_start)) {
+    if (target_pid == 0 || !wk::core::process_start_time(target, target_start)) {
         return WK_ERR_INVALID_ARGUMENT; /* not a process handle, or no PROCESS_QUERY_LIMITED_INFORMATION */
     }
     const DWORD self = GetCurrentProcessId();
+    std::uint64_t self_start = 0;
+    const bool self_start_known = wk::core::process_start_time(GetCurrentProcess(), self_start);
 
     std::vector<Entry> first;
     if (!Snapshot().read(first)) {
         return WK_ERR_SYSTEM;
     }
+    std::unordered_map<DWORD, std::vector<std::size_t>> children_of;
+    for (std::size_t i = 0; i < first.size(); ++i) {
+        children_of[first[i].parent_pid].push_back(i);
+        if (first[i].pid == target_pid) {
+            opened.root_shell = first[i].shell;
+        }
+    }
 
     std::vector<Node>& nodes = opened.nodes;
     std::vector<std::uint64_t> starts;
+    std::unordered_set<DWORD> found;
     /* Breadth first: the target's children, then theirs. `next` walks the parents still to look under. */
     std::size_t next = 0;
     bool target_done = false;
@@ -171,30 +189,47 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
             parent_start = starts[parent_index];
         }
         target_done = true;
+        const auto mark_parent = [&] {
+            (parent_index == kNoParent ? opened.root_has_children : nodes[parent_index].has_children) = true;
+        };
 
-        for (const auto& [pid, ppid, console_host] : first) {
-            if (ppid != parent_pid || pid == parent_pid || pid == 0 || pid == target_pid || pid == self ||
-                console_host || already_found(nodes, pid)) {
-                continue; /* already_found: parent PIDs that loop, which reused PIDs can make */
+        const auto children = children_of.find(parent_pid);
+        if (children == children_of.end()) {
+            continue;
+        }
+        for (const std::size_t index : children->second) {
+            const Entry entry = first[index];
+            if (entry.pid == self) {
+                /* Left out, but still a child; one started before the parent had an older process's PID. */
+                if (!self_start_known || self_start >= parent_start) {
+                    mark_parent();
+                }
+                continue;
             }
-            HANDLE handle = OpenProcess(kDescendantAccess, FALSE, pid);
+            if (entry.pid == parent_pid || entry.pid == 0 || entry.pid == target_pid || entry.console_host ||
+                found.count(entry.pid) != 0) {
+                continue; /* found: parent PIDs that loop, which reused PIDs can make */
+            }
+            HANDLE handle = OpenProcess(kDescendantAccess, FALSE, entry.pid);
             if (handle == nullptr) {
                 if (GetLastError() != ERROR_INVALID_PARAMETER) {
                     ++unopened; /* it exists, but this process can't open it */
+                    mark_parent();
                 }
                 continue; /* ERROR_INVALID_PARAMETER: it has exited since the snapshot */
             }
             std::uint64_t started = 0;
-            if (!start_time(handle, started) || started < parent_start) {
+            if (!wk::core::process_start_time(handle, started) || started < parent_start) {
                 CloseHandle(handle); /* a child of an older process that had the parent's PID */
                 continue;
             }
             try {
-                nodes.push_back(Node{handle, pid, ppid, parent_index, true});
+                nodes.push_back(Node{handle, entry.pid, entry.parent_pid, parent_index, true, entry.shell, false});
             } catch (...) {
                 CloseHandle(handle);
                 throw;
             }
+            found.insert(entry.pid);
             starts.push_back(started);
         }
     }
@@ -206,37 +241,35 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
     if (!Snapshot().read(second)) {
         return WK_ERR_SYSTEM;
     }
+    std::unordered_map<DWORD, std::size_t> in_second;
+    for (std::size_t i = 0; i < second.size(); ++i) {
+        in_second.emplace(second[i].pid, i);
+    }
     for (Node& node : nodes) {
-        bool same_parent = false;
-        for (const Entry& entry : second) {
-            if (entry.pid == node.pid) {
-                same_parent = entry.parent_pid == node.parent_pid && !entry.console_host;
-                break;
-            }
-        }
+        const auto entry = in_second.find(node.pid);
+        const bool same_parent = entry != in_second.end() && second[entry->second].parent_pid == node.parent_pid &&
+                                 !second[entry->second].console_host;
         /* Parents come before their children, so a dropped parent is already marked. */
         const bool parent_kept = node.parent == kNoParent || nodes[node.parent].kept;
         node.kept = same_parent && parent_kept;
+        if (node.kept) {
+            (node.parent == kNoParent ? opened.root_has_children : nodes[node.parent].has_children) = true;
+        }
     }
     return WK_OK;
 }
 
 wk_status open_descendants(HANDLE target, void** handles, std::uint32_t capacity, std::uint32_t* count,
                            std::uint32_t* unopened) {
-    std::uint32_t not_opened = 0;
-    OpenedNodes opened;
-    const wk_status status = find_descendants(target, opened, not_opened);
+    wk::core::Tree tree;
+    const wk_status status = wk::core::walk_tree(target, tree);
     if (unopened != nullptr) {
-        *unopened = not_opened;
+        *unopened = tree.unopened;
     }
     if (status != WK_OK) {
         return status;
     }
-
-    std::uint32_t found = 0;
-    for (const Node& node : opened.nodes) {
-        found += node.kept ? 1u : 0u;
-    }
+    const auto found = static_cast<std::uint32_t>(tree.handles.size());
     *count = found;
     if (capacity == 0) {
         return WK_OK; /* only the count was asked for */
@@ -244,13 +277,9 @@ wk_status open_descendants(HANDLE target, void** handles, std::uint32_t capacity
     if (found > capacity) {
         return WK_ERR_BUFFER_TOO_SMALL; /* `count` says how many are needed; nothing is handed out */
     }
-    /* Found breadth first, so backwards is deepest first. */
-    std::uint32_t out = 0;
-    for (auto node = opened.nodes.rbegin(); node != opened.nodes.rend(); ++node) {
-        if (node->kept) {
-            handles[out++] = node->handle;
-            node->handle = nullptr; /* the caller's now */
-        }
+    for (std::uint32_t i = 0; i < found; ++i) {
+        handles[i] = tree.handles[i];
+        tree.handles[i] = nullptr; /* the caller's now */
     }
     return WK_OK;
 }
@@ -273,22 +302,44 @@ void clear_outputs(std::uint32_t* count, std::uint32_t* unopened) {
 
 } // namespace
 
+#if defined(_WIN32)
+
+wk_status wk::core::walk_tree(void* target, Tree& tree) {
+    OpenedNodes opened;
+    const wk_status status = find_descendants(static_cast<HANDLE>(target), opened, tree.unopened);
+    if (status != WK_OK) {
+        return status;
+    }
+    /* Room first, so no push_back below throws once a handle has left `opened`. */
+    tree.handles.reserve(opened.nodes.size());
+    tree.shell_with_children.reserve(opened.nodes.size());
+    /* Found breadth first, so backwards is deepest first. */
+    for (auto node = opened.nodes.rbegin(); node != opened.nodes.rend(); ++node) {
+        if (node->kept) {
+            tree.handles.push_back(node->handle);
+            node->handle = nullptr;
+            tree.shell_with_children.push_back(node->shell && node->has_children);
+        }
+    }
+    tree.root_shell_with_children = opened.root_shell && opened.root_has_children;
+    return WK_OK;
+}
+
+#endif
+
 extern "C" {
 
 wk_status WK_CALL wk_open_descendants(uint32_t pid, void** handles, uint32_t capacity, uint32_t* count,
                                       uint32_t* unopened) {
     clear_outputs(count, unopened);
-    if (pid == 0 || (pid & kPidIgnoredBits) != 0 || !arguments_ok(handles, capacity, count)) {
+    if (!wk::core::valid_pid(pid) || !arguments_ok(handles, capacity, count)) {
         return WK_ERR_INVALID_ARGUMENT;
     }
 #if defined(_WIN32)
     /* Held for the whole call, so the PID can't be given to another process while its children are found. */
     const HANDLE target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (target == nullptr) {
-        const DWORD error = GetLastError();
-        return error == ERROR_INVALID_PARAMETER ? WK_ERR_NO_SUCH_PROCESS
-               : error == ERROR_ACCESS_DENIED   ? WK_ERR_PERMISSION
-                                                : WK_ERR_SYSTEM;
+        return wk::core::open_error_status(GetLastError());
     }
     wk_status status = WK_ERR_SYSTEM;
     try {

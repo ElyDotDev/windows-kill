@@ -351,6 +351,18 @@ std::uint32_t target_pid(void* process) {
     return GetProcessId(static_cast<HANDLE>(process));
 }
 
+bool process_start_time(void* process, std::uint64_t& out) {
+    FILETIME created{};
+    FILETIME exited{};
+    FILETIME kernel{};
+    FILETIME user{};
+    if (!GetProcessTimes(static_cast<HANDLE>(process), &created, &exited, &kernel, &user)) {
+        return false;
+    }
+    out = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+    return true;
+}
+
 /* This process's machine and WOW64 state never change, so they are looked up once. */
 bool self_is_wow64() {
     static const bool cached = process_is_wow64(GetCurrentProcess());
@@ -519,6 +531,7 @@ void close_target(void*) {}
 WaitState poll_target(void*) { return WaitState::Running; }
 bool target_exited(void*) { return false; }
 std::uint32_t target_pid(void*) { return 0; }
+bool process_start_time(void*, std::uint64_t&) { return false; }
 bool is_console_program(void*) { return false; }
 HelperResult run_helper(HelperProgram, const std::wstring&, std::uint32_t) {
     return {false, 0, 0};
