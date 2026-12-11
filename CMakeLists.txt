@@ -270,7 +270,10 @@ if(WK_BUILD_TESTS)
         if(MINGW)
             target_link_options(wk_helper_attach_test PRIVATE -municode)
         endif()
-        add_dependencies(wk_helper_attach_test wk_ctrl_child)
+        add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
+        # Copied to a folder of its own and run as the helper there: no runtime DLL, like the real one.
+        set_property(TARGET wk_stuck_helper PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        add_dependencies(wk_helper_attach_test wk_ctrl_child wk_stuck_helper)
 
         # The helper's CtrlRoutine finder must find the same address as the export, where there is one.
         add_executable(wk_ctrl_routine_probe tests/integration/ctrl_routine_probe.cpp src/helper/ctrl_routine_finder.cpp)

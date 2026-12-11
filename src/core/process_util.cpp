@@ -433,16 +433,6 @@ TargetRoute route_to_target(void* process) {
     return TargetRoute::Unsupported;
 }
 
-RouteResult route_for(std::uint32_t pid, void* held) {
-    if (held != nullptr) {
-        return {true, 0, route_to_target(held)};
-    }
-    const UniqueHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
-    if (!process) {
-        return {false, GetLastError(), TargetRoute::Unsupported};
-    }
-    return {true, 0, route_to_target(process.get())};
-}
 
 HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
     std::wstring path;
@@ -516,7 +506,6 @@ unsigned short native_machine() { return 0; }
 unsigned short running_machine(void*) { return 0; }
 unsigned short self_machine() { return 0; }
 TargetRoute route_to_target(void*) { return TargetRoute::Unsupported; }
-RouteResult route_for(std::uint32_t, void*) { return {false, 0, TargetRoute::Unsupported}; }
 bool process_exists(std::uint32_t) { return true; }
 void* open_target(std::uint32_t, std::uint32_t& error) {
     error = 0;

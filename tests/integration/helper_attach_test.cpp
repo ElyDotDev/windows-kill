@@ -134,6 +134,11 @@ void test_allow_flag_alone(const std::wstring& child_exe, const std::wstring& di
     CHECK(refused.status == WK_ERR_METHOD_UNAVAILABLE);
     CHECK(WaitForSingleObject(child.info.hProcess, 500) == WAIT_TIMEOUT);
 
+    /* Terminate is for SIGKILL only: SIGINT through it alone is refused, and the child lives. */
+    wk_options terminate_only{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
+    CHECK(send_pid(pid, WK_SIGINT, &terminate_only).status == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(WaitForSingleObject(child.info.hProcess, 500) == WAIT_TIMEOUT);
+
     /* Default list plus the flag: terminate runs. */
     wk_options flag_only{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
     const wk_result killed = send_pid(pid, WK_SIGKILL, &flag_only);
@@ -401,6 +406,34 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
     release(child);
     DeleteFileW(marker.c_str());
     CHECK(wk_set_helper_dir(nullptr) == WK_OK);
+
+    /*
+     * A helper that never finishes is ended after the helper timeout (10 s), and the call reports a system
+     * error with ERROR_TIMEOUT: it may have sent the signal, so no other method runs. This one sent nothing.
+     */
+    const std::wstring stuck = dir + L"\\helper-dir-stuck";
+    CreateDirectoryW(stuck.c_str(), nullptr);
+    CHECK(CopyFileW((own + L"wk_stuck_helper.exe").c_str(), (stuck + L"\\" + helper).c_str(), FALSE));
+    Child alive;
+    if (!start_child(child_exe, marker, alive)) {
+        std::fprintf(stderr, "could not start child for the stuck helper test\n");
+        ++failures;
+        return;
+    }
+    CHECK(wk_set_helper_dir(stuck.c_str()) == WK_OK);
+    const ULONGLONG began = GetTickCount64();
+    const wk_result timed_out = send_pid(static_cast<uint32_t>(alive.info.dwProcessId), WK_SIGINT, &opts);
+    const ULONGLONG took = GetTickCount64() - began;
+    CHECK(wk_set_helper_dir(nullptr) == WK_OK);
+    std::printf("stuck helper: status=%d method=%u win32=%u took=%llums\n", timed_out.status, timed_out.method_used,
+                timed_out.win32_error, took);
+    CHECK(timed_out.status == WK_ERR_SYSTEM && timed_out.method_used == WK_METHOD_HELPER_ATTACH);
+    CHECK(timed_out.win32_error == wk::common::kWinErrorTimeout);
+    CHECK(took >= 9000 && took < 20000);
+    CHECK(WaitForSingleObject(alive.info.hProcess, 0) == WAIT_TIMEOUT);
+    TerminateProcess(alive.info.hProcess, 1);
+    release(alive);
+    DeleteFileW(marker.c_str());
 }
 
 int wmain(int argc, wchar_t* argv[]) {

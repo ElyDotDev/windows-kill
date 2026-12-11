@@ -173,11 +173,8 @@ Outcome kernel32_lookup(const Request& request) {
     const DWORD event = ctrl_event_for(request.sig);
     const std::uint32_t end_after_ms = close_end_ms(request);
 
-    const RouteResult routed = route_for(request.pid, request.process);
-    if (!routed.opened) {
-        return {Attempt::Failed, routed.error};
-    }
-    const TargetRoute route = routed.route;
+    /* request.process: the call holds a handle on the target from before any method runs (api.cpp). */
+    const TargetRoute route = route_to_target(request.process);
 
     /*
      * The address is valid only when both run the same machine code. The one cross case supported,
