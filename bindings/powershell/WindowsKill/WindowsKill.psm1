@@ -144,11 +144,14 @@ function Send-ProcessSignal {
                 $json = $stdout | ConvertFrom-Json
                 $result = ConvertTo-Result $json $(if ($Tree -or $ChildrenOnly) { 'WindowsKill.TreeResult' } else { 'WindowsKill.Result' })
             }
-            if ($code -eq 0) {
+            # Before the exit code: one that ignores Ctrl+C often outlasts -Wait, and the timeout alone wouldn't say why.
+            if ($result) {
                 $ignored = if ($result.PSObject.Properties['Processes']) { @($result.Processes | Where-Object CtrlCIgnored) } else { @($result | Where-Object CtrlCIgnored) }
                 foreach ($r in $ignored) {
                     Write-Warning "process $($r.Pid) ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. -Signal SIGBREAK reaches it."
                 }
+            }
+            if ($code -eq 0) {
                 $result
                 continue
             }
