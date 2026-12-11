@@ -12,6 +12,7 @@ Still a beta: details may change before 4.0.0.
 - CI runs the Rust crate, the Go module and the NuGet package on ARM64 Windows, as they ship ARM64 binaries, and the library's tests on Windows Server 2022 as well as the newest Windows.
 - After a release, each published package (PyPI, crates.io, NuGet, the Go module) is installed from its registry on a clean Windows machine and its library loaded. A dry run can do the same for a version already out.
 - Coverage: CI measures test coverage on Windows for the C library (with the CLI and the helper), and for the npm, Python, Rust, Go and .NET packages, and shows each table on the run's summary page.
+- CI installs the Chocolatey, Scoop and winget packages (`packaging/`, published from 4.0.0 on) for the newest release and checks that the installed `windows-kill` sends Ctrl+C to a program on another console. `scripts/make-packages.ps1 -Version` fills them in for any published release.
 - Fuzzing: CI runs libFuzzer, with the address and undefined-behavior sanitizers, on the command line's argument parsing and on the check `wk_set_helper_dir` makes on a folder. Build the targets with `-DWK_FUZZ=ON` and clang.
 
 ### Documentation

@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: ElyDotDev.WindowsKill
+PackageVersion: '@VERSION@'
+MinimumOSVersion: 10.0.14393.0
+InstallerType: zip
+NestedInstallerType: portable
+# windows-kill.exe needs windows_kill.dll and the helpers from its own folder, which a symbolic
+# link to it doesn't give it: winget adds the folder to PATH instead.
+ArchiveBinariesDependOnPath: true
+ReleaseDate: '@RELEASE_DATE@'
+Installers:
+- Architecture: x86
+  InstallerUrl: https://github.com/ElyDotDev/windows-kill/releases/download/v@VERSION@/windows-kill-@VERSION@-x86.zip
+  InstallerSha256: '@SHA256_X86@'
+  NestedInstallerFiles:
+  - RelativeFilePath: windows-kill-@VERSION@-x86\windows-kill.exe
+- Architecture: x64
+  InstallerUrl: https://github.com/ElyDotDev/windows-kill/releases/download/v@VERSION@/windows-kill-@VERSION@-x64.zip
+  InstallerSha256: '@SHA256_X64@'
+  NestedInstallerFiles:
+  - RelativeFilePath: windows-kill-@VERSION@-x64\windows-kill.exe
+- Architecture: arm64
+  InstallerUrl: https://github.com/ElyDotDev/windows-kill/releases/download/v@VERSION@/windows-kill-@VERSION@-arm64.zip
+  InstallerSha256: '@SHA256_ARM64@'
+  NestedInstallerFiles:
+  - RelativeFilePath: windows-kill-@VERSION@-arm64\windows-kill.exe
+ManifestType: installer
+ManifestVersion: 1.10.0

@@ -1,0 +1,47 @@
+{
+    "version": "@VERSION@",
+    "description": "Send signals to Windows processes by PID, like POSIX kill (Ctrl+C, Ctrl+Break, close, terminate).",
+    "homepage": "https://github.com/ElyDotDev/windows-kill",
+    "license": "MIT",
+    "notes": "Ctrl+C and Ctrl+Break go to the target process only. Run 'windows-kill -h' for the options.",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/ElyDotDev/windows-kill/releases/download/v@VERSION@/windows-kill-@VERSION@-x64.zip",
+            "hash": "@SHA256_X64@",
+            "extract_dir": "windows-kill-@VERSION@-x64"
+        },
+        "32bit": {
+            "url": "https://github.com/ElyDotDev/windows-kill/releases/download/v@VERSION@/windows-kill-@VERSION@-x86.zip",
+            "hash": "@SHA256_X86@",
+            "extract_dir": "windows-kill-@VERSION@-x86"
+        },
+        "arm64": {
+            "url": "https://github.com/ElyDotDev/windows-kill/releases/download/v@VERSION@/windows-kill-@VERSION@-arm64.zip",
+            "hash": "@SHA256_ARM64@",
+            "extract_dir": "windows-kill-@VERSION@-arm64"
+        }
+    },
+    "bin": "windows-kill.exe",
+    "checkver": {
+        "github": "https://github.com/ElyDotDev/windows-kill"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/ElyDotDev/windows-kill/releases/download/v$version/windows-kill-$version-x64.zip",
+                "extract_dir": "windows-kill-$version-x64"
+            },
+            "32bit": {
+                "url": "https://github.com/ElyDotDev/windows-kill/releases/download/v$version/windows-kill-$version-x86.zip",
+                "extract_dir": "windows-kill-$version-x86"
+            },
+            "arm64": {
+                "url": "https://github.com/ElyDotDev/windows-kill/releases/download/v$version/windows-kill-$version-arm64.zip",
+                "extract_dir": "windows-kill-$version-arm64"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS.txt"
+        }
+    }
+}
