@@ -822,7 +822,7 @@ jobs:
   # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,
   # and a Ctrl+C to a program on another console. They are published from 4.0.0 on (packaging/README.md).
   packages:
-    name: Chocolatey, Scoop and winget packages
+    name: Chocolatey and Scoop packages
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -865,7 +865,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           scoop uninstall windows-kill
           exit $LASTEXITCODE
-      # winget isn't on the Windows Server runners: Microsoft's WinGet.Client module installs it.
+
+  # winget on its own runner: it isn't on the Windows Server images, and Microsoft's WinGet.Client module
+  # can't install it on Server 2025 (the bundle has no x64 package there), so Server 2022.
+  winget:
+    name: winget package
+    runs-on: windows-2022
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fill in the templates
+        shell: pwsh
+        run: |
+          $tag = gh release list -R $env:GITHUB_REPOSITORY --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
+          if (-not $tag) { throw 'no published release' }
+          $version = $tag.Substring(1)
+          Add-Content $env:GITHUB_ENV "WK_PKG_VERSION=$version"
+          powershell -ExecutionPolicy Bypass -File scripts/make-packages.ps1 -Version $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: winget
         shell: pwsh
         run: |
