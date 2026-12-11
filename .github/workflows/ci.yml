@@ -174,8 +174,16 @@ jobs:
         if: matrix.coverage
         shell: msys2 {0}
         run: |
-          gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --print-summary --txt build/coverage.txt build
+          gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --print-summary --txt build/coverage.txt --cobertura build/coverage.xml build
           { echo '### C library, CLI and helper: coverage (MinGW-w64 on Windows)'; echo '```'; cat build/coverage.txt; echo '```'; } >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: build/coverage.xml
+          flags: c
+          disable_search: true
+          fail_ci_if_error: false
 
   msvc:
     name: MSVC (x86, x64, ARM64)
@@ -308,11 +316,21 @@ jobs:
           $code = $LASTEXITCODE
           '### Python package: coverage (Windows x64)' >> $env:GITHUB_STEP_SUMMARY
           python -m coverage report --format=markdown >> $env:GITHUB_STEP_SUMMARY
+          python -m coverage xml -o "$env:RUNNER_TEMP/python-coverage.xml"
           exit $code
 
   # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
   # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
   # process (through wk-helper-x86.exe).
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/python-coverage.xml
+          flags: python
+          disable_search: true
+          fail_ci_if_error: false
+
   node-windows:
     name: npm package on Windows (Node ${{ matrix.node }} ${{ matrix.arch }})
     needs: msvc
@@ -345,7 +363,8 @@ jobs:
           node-version: 24
           architecture: x64
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      # With source maps, so coverage is reported against src/*.ts.
+      - run: npm run build -- --sourceMap
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -363,12 +382,23 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='dist/**' test/*.test.js | tee "$RUNNER_TEMP/node-test.txt"
+          node --enable-source-maps --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='dist/**' \
+            --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination="$RUNNER_TEMP/node.lcov" test/*.test.js | tee "$RUNNER_TEMP/node-test.txt"
+          sed -i 's|^SF:src/|SF:bindings/node/src/|' "$RUNNER_TEMP/node.lcov"
           { echo '### npm package: coverage (Windows x64)'; echo '```'; sed -n '/start of coverage report/,/end of coverage report/p' "$RUNNER_TEMP/node-test.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
   # Electron's main process, and in an Electron app packaged by electron-builder with the README's
   # asarUnpack, so the helper programs run from app.asar.unpacked.
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/node.lcov
+          flags: node
+          disable_search: true
+          fail_ci_if_error: false
+
   node-runtimes:
     name: npm package in Bun and Electron
     needs: msvc
@@ -652,7 +682,16 @@ jobs:
           '### Rust crate: coverage (Windows x64)', '```' >> $env:GITHUB_STEP_SUMMARY
           cargo llvm-cov report --target ${{ matrix.target }} --summary-only >> $env:GITHUB_STEP_SUMMARY
           '```' >> $env:GITHUB_STEP_SUMMARY
+          cargo llvm-cov report --target ${{ matrix.target }} --lcov --output-path "$env:RUNNER_TEMP/rust.lcov"
           exit $code
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/rust.lcov
+          flags: rust
+          disable_search: true
+          fail_ci_if_error: false
 
   # The Go module (bindings/go) off Windows: format, vet, and the tests that run everywhere. Go is on
   # the runner images.
@@ -717,6 +756,14 @@ jobs:
             '```' >> $env:GITHUB_STEP_SUMMARY
           }
           exit $code
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/go-cover.out
+          flags: go
+          disable_search: true
+          fail_ci_if_error: false
 
   # The NuGet package (bindings/dotnet) with the msvc job's binaries in runtimes/win-*/native, packed, and
   # tested as installed from that .nupkg: real processes, waits, ForceAfter, cancel, trees, the helper.
@@ -760,7 +807,16 @@ jobs:
           ([xml](Get-Content $report.FullName)).coverage.packages.package | Where-Object name -eq 'WindowsKill' | ForEach-Object {
             "| $($_.name) | $([math]::Round([double]$_.'line-rate' * 100, 1))% | $([math]::Round([double]$_.'branch-rate' * 100, 1))% |"
           } >> $env:GITHUB_STEP_SUMMARY
+          Copy-Item $report.FullName "$env:RUNNER_TEMP/dotnet-coverage.xml"
           exit $code
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/dotnet-coverage.xml
+          flags: dotnet
+          disable_search: true
+          fail_ci_if_error: false
 
   # The Chocolatey, Scoop and winget packages (packaging/), filled in for the newest published release and
   # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,

@@ -11,6 +11,8 @@ Found a security problem? Please don't open a public issue; see [SECURITY.md](SE
 ## Pull requests
 Pull requests are very welcome. For anything big, open an issue first so we can agree on the approach before you spend time on it.
 
+A change that adds or fixes behavior comes with a test that covers it, and CI must pass. Security problems go through [SECURITY.md](SECURITY.md), not a public issue or pull request.
+
 ## Checking before you push
 `scripts/check.sh` runs CI's off-Windows checks for every language: builds, linters, formatters and the tests that work off Windows (Linux or WSL), plus `dotnet format`, which CI doesn't run. `scripts/check.sh rust go` runs only those. It keeps going after a failure and lists every failed step at the end. Only CI runs the tests that need real Windows processes, and the oldest Node.js and Python versions supported; the script uses the ones you have. It runs `npm ci` only when `bindings/node/node_modules` is missing, so delete that folder after the dependencies change.
 
