@@ -484,12 +484,14 @@ def _header_value(name: str) -> int:
 
 
 def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
-    assert _api._NOTE_CTRL_C_IGNORED == _header_value("WK_NOTE_CTRL_C_IGNORED")
-    assert _api._FLAG_ALLOW_END_SESSION == _header_value("WK_FLAG_ALLOW_END_SESSION")
+    assert _header_value("WK_NOTE_CTRL_C_IGNORED") == _api._NOTE_CTRL_C_IGNORED
+    assert _header_value("WK_FLAG_ALLOW_END_SESSION") == _api._FLAG_ALLOW_END_SESSION
     request = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_end_session=True, tree=False)
     assert request.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
     plain = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, tree=False)
     assert not plain.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
     noted = _api._from_native(request, _native.Outcome(pid=4, notes=_header_value("WK_NOTE_CTRL_C_IGNORED")))
-    assert noted.ctrl_c_ignored and not noted.process_not_ended and not noted.others_may_have_received
+    assert noted.ctrl_c_ignored
+    assert not noted.process_not_ended
+    assert not noted.others_may_have_received
     assert not _api._from_native(request, _native.Outcome(pid=4)).ctrl_c_ignored
