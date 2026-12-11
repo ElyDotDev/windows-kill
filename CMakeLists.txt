@@ -291,11 +291,14 @@ if(WK_BUILD_TESTS)
         endif()
         add_dependencies(wk_launch_test wk_ctrl_child)
 
-        add_executable(wk_gui_child tests/integration/gui_child.cpp)
+        # A GUI-subsystem program, as a real window app is (no console: SIGTERM can't fall back to a close event).
+        add_executable(wk_gui_child WIN32 tests/integration/gui_child.cpp)
         target_compile_definitions(wk_gui_child PRIVATE UNICODE _UNICODE)
         target_link_libraries(wk_gui_child PRIVATE user32)
         if(MINGW)
             target_link_options(wk_gui_child PRIVATE -municode)
+        else()
+            target_link_options(wk_gui_child PRIVATE /ENTRY:wmainCRTStartup) # wmain in a GUI program
         endif()
 
         add_executable(wk_gui_test tests/integration/gui_test.cpp)

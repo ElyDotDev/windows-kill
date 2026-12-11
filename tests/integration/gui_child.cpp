@@ -1,9 +1,11 @@
 /*
  * GUI test child. Creates a top-level window and runs a message loop.
  *
- * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse]
+ * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse | hidden | hidden-refuse]
  *   On WM_CLOSE it writes "close" to the marker and destroys its window, so it exits with 0.
  *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt.
+ *   With "hidden" its window is never shown, like a tray app's: it agrees to WM_QUERYENDSESSION and on
+ *   WM_ENDSESSION (TRUE) writes "endsession" and exits. "hidden-refuse" answers FALSE and stays.
  *   The ready file gets this process's PID once its window exists.
  */
 #include <windows.h>
@@ -16,6 +18,7 @@ namespace {
 const wchar_t kClassName[] = L"WkGuiChild";
 wchar_t g_marker[MAX_PATH];
 bool g_refuse = false;
+bool g_hidden = false;
 
 void write_text(const wchar_t* path, const char* text) {
     HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
@@ -37,6 +40,14 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             write_text(g_marker, "close");
             DestroyWindow(window);
             return 0;
+        case WM_QUERYENDSESSION:
+            return g_refuse ? FALSE : TRUE;
+        case WM_ENDSESSION:
+            if (wparam != FALSE && (lparam & ENDSESSION_CLOSEAPP) != 0) {
+                write_text(g_marker, "endsession");
+                DestroyWindow(window);
+            }
+            return 0;
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
@@ -52,7 +63,9 @@ int wmain(int argc, wchar_t* argv[]) {
         return 2;
     }
     lstrcpynW(g_marker, argv[1], MAX_PATH);
-    g_refuse = argc >= 4 && lstrcmpW(argv[3], L"refuse") == 0;
+    const wchar_t* mode = argc >= 4 ? argv[3] : L"";
+    g_refuse = lstrcmpW(mode, L"refuse") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
+    g_hidden = lstrcmpW(mode, L"hidden") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
 
     WNDCLASSW cls{};
     cls.lpfnWndProc = window_proc;
@@ -69,7 +82,9 @@ int wmain(int argc, wchar_t* argv[]) {
     if (window == nullptr) {
         return 4;
     }
-    ShowWindow(window, SW_SHOWNOACTIVATE);
+    if (!g_hidden) {
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
 
     char pid_text[32];
     std::snprintf(pid_text, sizeof(pid_text), "%lu", GetCurrentProcessId());

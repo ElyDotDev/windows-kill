@@ -68,6 +68,11 @@ type Options struct {
 	// that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees.
 	AllowConsoleWide bool
 
+	// AllowEndSession: SigTerm to an app with no visible window (a tray app) asks it to close the way an
+	// installer does, with the end-session messages to its hidden windows. Without it, such an app gives
+	// ReasonFlagRequired.
+	AllowEndSession bool
+
 	// CloseEndsProcess (SigClose only): wait up to this long (at most an hour) for the close handler to
 	// return, then end the process if it's still running, as Windows does on a real console close. Not for
 	// trees.
@@ -252,6 +257,7 @@ const (
 	flagDebugTrace       = 0x01
 	flagAllowTerminate   = 0x08
 	flagAllowConsoleWide = 0x10
+	flagAllowEndSession  = 0x20
 	noteOthersMayHave    = 0x01
 	noteProcessNotEnded  = 0x02
 	noteCtrlCIgnored     = 0x04
@@ -285,6 +291,9 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	}
 	if o.AllowConsoleWide {
 		opts.flags |= flagAllowConsoleWide
+	}
+	if o.AllowEndSession {
+		opts.flags |= flagAllowEndSession
 	}
 	if sig == SigKill {
 		opts.flags |= flagAllowTerminate // naming SigKill is the opt-in the flag stands for

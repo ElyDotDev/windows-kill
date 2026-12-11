@@ -64,6 +64,12 @@ export interface KillOptions {
    */
   allowConsoleWide?: boolean | undefined;
   /**
+   * SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does,
+   * with the end-session messages to its hidden windows. Without it, such an app gives reason
+   * 'flag-required'. Windows only (added in 4.0.0-beta.11).
+   */
+  allowEndSession?: boolean | undefined;
+  /**
    * SIGCLOSE only: wait this many milliseconds (true: 5000, as Windows does) for the target's close
    * handler, then end the process if it is still running, as a real console close does. Windows only.
    */
@@ -257,6 +263,7 @@ const methodDefault = 0x80000000;
 const flagTrace = 0x01;
 const flagAllowTerminate = 0x08;
 const flagAllowConsoleWide = 0x10;
+const flagAllowEndSession = 0x20;
 const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
 const noteCtrlCIgnored = 0x04;
@@ -418,6 +425,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   }
   if (checkBool('trace', options.trace)) request.flags |= flagTrace;
   if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
+  if (checkBool('allowEndSession', options.allowEndSession)) request.flags |= flagAllowEndSession;
   if (options.methods !== undefined) {
     if (!Array.isArray(options.methods) || options.methods.length === 0) {
       throw argError('ERR_INVALID_ARG_VALUE', 'The "methods" option must be a non-empty array');

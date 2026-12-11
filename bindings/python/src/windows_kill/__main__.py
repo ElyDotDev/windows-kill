@@ -74,6 +74,8 @@ Options:
   --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's
                      console, as typing Ctrl+C there would (its children too). Used only
                      when the target can't be signaled alone
+  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)
+                     to close, as an installer does: the end-session messages
   --wait=MS          after a successful send or request, wait up to MS (at most 3600000)
                      for the process to exit; exit 8 if it is still running
   --tree             signal the process and all its descendants (children, their
@@ -156,6 +158,11 @@ def _report(result: KillResult) -> None:
             )
     elif result.reason == "flag-required" and result.signal == "SIGKILL":
         print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
+    elif result.reason == "flag-required" and result.signal == "SIGTERM":
+        print(
+            "Error: the app has no visible window. --allow-end-session asks it to close the way an installer does.",
+            file=sys.stderr,
+        )
     else:
         print(f"Error: {_describe(result)}.", file=sys.stderr)
 
@@ -329,6 +336,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             options["methods"] = names
         elif arg == "--allow-console-wide":
             options["allow_console_wide"] = True
+        elif arg == "--allow-end-session":
+            options["allow_end_session"] = True
         elif arg == "--allow-terminate":
             options["allow_terminate"] = True
         elif arg.startswith("--wait="):

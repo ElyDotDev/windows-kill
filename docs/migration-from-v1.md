@@ -67,6 +67,7 @@ New in 4.0:
 | `-SIGTERM`, `-15` | Ask the app to close: WM_CLOSE to its windows, or its close event for a console app |
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
 | `--allow-console-wide` | Let Ctrl+C / Ctrl+Break reach every process on the target's console (see above) |
+| `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
 | `--close-ends-process[=MS]` | With `-SIGCLOSE`, end the process after its handler, as a real console close does |
 | `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running |
 | `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |

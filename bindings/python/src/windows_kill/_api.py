@@ -249,6 +249,7 @@ _METHOD_DEFAULT = 0x80000000
 _FLAG_TRACE = 0x01
 _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
+_FLAG_ALLOW_END_SESSION = 0x20
 _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
 _NOTE_PROCESS_NOT_ENDED = 0x02
 _NOTE_CTRL_C_IGNORED = 0x04
@@ -374,6 +375,7 @@ def _prepare(
     methods: object,
     trace: object,
     allow_console_wide: object = False,
+    allow_end_session: object = False,
     close_ends_process: object = None,
     include_root: object = True,
     tree: bool,
@@ -410,6 +412,8 @@ def _prepare(
                 "kill_tree signals each process alone: allow_console_wide would signal a console's processes twice"
             )
         request.flags |= _FLAG_ALLOW_CONSOLE_WIDE
+    if _check_bool("allow_end_session", allow_end_session):
+        request.flags |= _FLAG_ALLOW_END_SESSION
     if methods is not None:
         if isinstance(methods, str) or not isinstance(methods, Sequence) or len(methods) == 0:
             raise ValueError("The methods option must be a non-empty sequence of method names")
@@ -944,6 +948,7 @@ def kill(
     close_ends_process: float | bool | None = None,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
 ) -> KillResult:
     """Sends a signal, like os.kill(). Returns the result when it was delivered (or, for SIGTERM, requested),
     and with `wait` (seconds), once the process exited. Raises a WindowsKillError otherwise, unless reject is
@@ -962,6 +967,7 @@ def kill(
         force_after=force_after,
         methods=methods,
         trace=trace,
+        allow_end_session=allow_end_session,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
@@ -1030,6 +1036,7 @@ def kill_tree(
     reject: bool = True,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
 ) -> KillTreeResult:
     """Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
     each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK. A process that exits
@@ -1045,6 +1052,7 @@ def kill_tree(
         force_after=force_after,
         methods=methods,
         trace=trace,
+        allow_end_session=allow_end_session,
         include_root=include_root,
         tree=True,
     )
@@ -1130,6 +1138,7 @@ async def kill_async(
     close_ends_process: float | bool | None = None,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
 ) -> KillResult:
     """kill(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts.
     Cancelling the task ends a wait at once, and nothing is forced after it; the signal was sent already."""
@@ -1141,6 +1150,7 @@ async def kill_async(
         force_after=force_after,
         methods=methods,
         trace=trace,
+        allow_end_session=allow_end_session,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
@@ -1159,6 +1169,7 @@ async def kill_tree_async(
     reject: bool = True,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
 ) -> KillTreeResult:
     """kill_tree(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
     reject = _check_bool("reject", reject)
@@ -1169,6 +1180,7 @@ async def kill_tree_async(
         force_after=force_after,
         methods=methods,
         trace=trace,
+        allow_end_session=allow_end_session,
         include_root=include_root,
         tree=True,
     )

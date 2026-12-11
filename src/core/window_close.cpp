@@ -13,6 +13,12 @@
  * the console subsystem get it: a GUI program with only hidden windows has no close handler, and the
  * default one would end it abruptly. The close event starts a thread in the target, so it is sent
  * only when WK_METHOD_KERNEL32_LOOKUP is enabled too, which it is by default.
+ *
+ * A GUI program with only hidden windows (a tray app, a background app) gets, with
+ * WK_FLAG_ALLOW_END_SESSION, what Restart Manager sends when an installer closes an app: to each of
+ * its top-level windows, WM_QUERYENDSESSION with ENDSESSION_CLOSEAPP, then WM_ENDSESSION, TRUE if
+ * every window agreed and FALSE (the end is called off) if one refused. A program that supports
+ * Restart Manager exits on it. Without the flag, such a program is WK_REASON_FLAG_REQUIRED.
  */
 #include "strategies.hpp"
 
@@ -25,6 +31,7 @@
 #include <windows.h>
 
 #include <cwchar>
+#include <vector>
 
 namespace wk::core {
 
@@ -82,14 +89,81 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
     return TRUE;
 }
 
+/* How long each window gets to answer an end-session message; a hung one is skipped at once. */
+constexpr UINT kEndSessionAnswerMs = 5000;
+
+struct HiddenScan {
+    DWORD pid;
+    std::vector<HWND> windows;
+    bool out_of_memory = false;
+};
+
+/* Every top-level window of the target, hidden or not, but its console and IME windows. */
+BOOL CALLBACK collect_window(HWND window, LPARAM lparam) {
+    HiddenScan* scan = reinterpret_cast<HiddenScan*>(lparam);
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    if (owner != scan->pid) {
+        return TRUE;
+    }
+    wchar_t class_name[64] = {0};
+    GetClassNameW(window, class_name, 64);
+    if (is_console_or_ime_class(class_name)) {
+        return TRUE;
+    }
+    try {
+        scan->windows.push_back(window);
+    } catch (...) { /* std::bad_alloc must not cross the callback */
+        scan->out_of_memory = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* SIGTERM for a GUI program with only hidden windows: the end-session messages (see the top of the file). */
+Outcome end_session(const Request& request) {
+    HiddenScan scan{request.pid, {}};
+    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
+    if (scan.out_of_memory) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
+    if (scan.windows.empty()) {
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW}; /* nothing to ask: a background program */
+    }
+    if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
+        return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
+    }
+    bool agreed = true;
+    bool asked = false;
+    DWORD error = 0;
+    for (const HWND window : scan.windows) {
+        DWORD_PTR answer = 0;
+        if (SendMessageTimeoutW(window, WM_QUERYENDSESSION, 0, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
+                                kEndSessionAnswerMs, &answer) != 0) {
+            asked = true;
+            agreed = agreed && answer != 0;
+        } else {
+            error = GetLastError();
+        }
+    }
+    if (!asked) {
+        return {Attempt::Failed, error};
+    }
+    for (const HWND window : scan.windows) {
+        DWORD_PTR answer = 0;
+        SendMessageTimeoutW(window, WM_ENDSESSION, agreed ? TRUE : FALSE, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
+                            kEndSessionAnswerMs, &answer);
+    }
+    /* Asked, not told: a window may have refused, and a program may stay after WM_ENDSESSION. */
+    return {Attempt::Requested, 0};
+}
+
 /*
  * SIGTERM for a target without a window: a target-only close event, for console programs only. It
  * starts a thread in the target, as KERNEL32_LOOKUP does, so it runs only when that method is enabled.
+ * Any other program gets the end-session messages, if allowed.
  */
 Outcome close_console_program(const Request& request) {
-    if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
-        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
-    }
     bool console = false;
     if (request.process != nullptr) {
         console = is_console_program(request.process);
@@ -102,7 +176,10 @@ Outcome close_console_program(const Request& request) {
         console = is_console_program(process.get());
     }
     if (!console) {
-        /* A GUI or background program with no visible window: nothing to ask. */
+        /* A GUI or background program with no visible window: its hidden ones, if allowed. */
+        return end_session(request);
+    }
+    if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
     }
 

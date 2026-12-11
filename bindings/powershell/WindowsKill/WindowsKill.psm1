@@ -67,6 +67,10 @@ function Send-ProcessSignal {
     Let SIGINT and SIGBREAK reach every process on the target's console when the target can't be signaled
     alone, as pressing Ctrl+C there would.
 
+    .PARAMETER AllowEndSession
+    SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the
+    end-session messages to its hidden windows.
+
     .PARAMETER CloseEndsProcess
     With SIGCLOSE: end the process after its close handler returns, as a real console close does.
 
@@ -91,6 +95,7 @@ function Send-ProcessSignal {
         [ValidateRange(0.001, 3600)]
         [double]$ForceAfter = -1,
         [switch]$AllowConsoleWide,
+        [switch]$AllowEndSession,
         [switch]$CloseEndsProcess
     )
     begin {
@@ -104,6 +109,7 @@ function Send-ProcessSignal {
         if ($Tree) { $options.Add('--tree') }
         if ($ChildrenOnly) { $options.Add('--children') }
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
+        if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($CloseEndsProcess) { $options.Add('--close-ends-process') }
         # Whole milliseconds, a positive time never 0, as the other packages round.
         if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }

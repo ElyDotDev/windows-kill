@@ -100,6 +100,11 @@ public sealed record KillOptions
     /// as Ctrl+C typed in it would. This process is never signaled. Not for trees.</summary>
     public bool AllowConsoleWide { get; init; }
 
+    /// <summary><see cref="Signal.Term"/> to an app with no visible window (a tray app): ask it to close the way an
+    /// installer does, with the end-session messages to its hidden windows. Without it, such an app gives
+    /// <see cref="KillReason.FlagRequired"/>.</summary>
+    public bool AllowEndSession { get; init; }
+
     /// <summary><see cref="Signal.Close"/> only: wait up to this long (at most an hour) for the close handler to
     /// return, then end the process if it's still running, as Windows does on a real console close. Not for
     /// trees.</summary>
@@ -369,6 +374,7 @@ public static class ProcessKiller
             StructSize = (uint)Marshal.SizeOf<Native.Options>(),
             Methods = o.Methods is { } m ? (uint)m : Native.MethodDefault,
             Flags = (o.Trace ? Native.FlagDebugTrace : 0) | (o.AllowConsoleWide ? Native.FlagAllowConsoleWide : 0) |
+                    (o.AllowEndSession ? Native.FlagAllowEndSession : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in
             CloseEndMs = o.CloseEndsProcess is { } c ? Math.Max(Ms(c, Native.CloseEndMsMax, nameof(o.CloseEndsProcess)), 1) : 0,
         };

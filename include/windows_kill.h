@@ -224,6 +224,17 @@ typedef uint32_t wk_method;
  */
 #define WK_FLAG_ALLOW_CONSOLE_WIDE 0x00000010u
 
+/*
+ * Lets WK_SIGTERM ask a program with no visible window (a tray app, a background app) to close the way
+ * an installer does through Restart Manager: WM_QUERYENDSESSION with ENDSESSION_CLOSEAPP to each of its
+ * top-level windows, hidden ones included, then WM_ENDSESSION (TRUE if all agreed). A program that
+ * supports Restart Manager exits; status is WK_REQUESTED, since it may refuse or stay. Without it, such
+ * a program gives WK_REASON_FLAG_REQUIRED; one with no window at all, WK_REASON_NO_WINDOW. Opt-in, as
+ * the program is told the session ends, and some hidden windows belong to libraries it uses. Added in
+ * 4.0.0-beta.11.
+ */
+#define WK_FLAG_ALLOW_END_SESSION 0x00000020u
+
 typedef struct wk_options {
     /*
      * Set to sizeof(wk_options). It lets the struct grow without breaking callers. Fields past

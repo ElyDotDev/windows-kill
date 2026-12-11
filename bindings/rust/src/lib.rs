@@ -97,6 +97,7 @@ pub struct Options {
     wait: Option<Duration>,
     force_after: Option<Duration>,
     allow_console_wide: bool,
+    allow_end_session: bool,
     close_ends_process: Option<Duration>,
     methods: Option<Vec<Method>>,
     trace: bool,
@@ -131,6 +132,14 @@ impl Options {
     /// Ctrl+C typed in it would. This process is never signaled. Not for trees.
     pub fn allow_console_wide(mut self, allow: bool) -> Self {
         self.allow_console_wide = allow;
+        self
+    }
+
+    /// [`Signal::Term`] to an app with no visible window (a tray app): ask it to close the way an installer
+    /// does, with the end-session messages to its hidden windows. Without it, such an app gives
+    /// [`Reason::FlagRequired`].
+    pub fn allow_end_session(mut self, allow: bool) -> Self {
+        self.allow_end_session = allow;
         self
     }
 
@@ -173,6 +182,9 @@ impl Options {
         }
         if self.allow_console_wide {
             flags |= sys::WK_FLAG_ALLOW_CONSOLE_WIDE;
+        }
+        if self.allow_end_session {
+            flags |= sys::WK_FLAG_ALLOW_END_SESSION;
         }
         if signal == Signal::Kill {
             flags |= sys::WK_FLAG_ALLOW_TERMINATE; // naming Signal::Kill is the opt-in the flag stands for
