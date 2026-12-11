@@ -2,19 +2,21 @@
 # The checks CI runs off Windows, locally, before a push: build and lint every language, and run the tests
 # that work off Windows. The Windows-only tests (real processes) still run in CI.
 #
-# Usage: scripts/check.sh [c] [node] [python] [rust] [go] [dotnet]   (no argument: all of them)
+# Usage: scripts/check.sh [c] [node] [python] [rust] [go] [dotnet] [java] [powershell]   (no argument: all)
 #
 # Needs, found on PATH or in their usual user installs: cmake, g++ and MinGW-w64 (c); Node.js through nvm
 # (node); uv (python); rustup's cargo with rustfmt, clippy and the x86_64-pc-windows-gnu target, plus g++ and
 # MinGW-w64, which build.rs compiles the library with (rust); Go in
-# ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet). See CONTRIBUTING.md.
+# ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet); a JDK 21 and Maven (java); PowerShell 7 as a .NET tool,
+# `dotnet tool install --global PowerShell --version 7.4.22` (powershell). See CONTRIBUTING.md.
 set -uo pipefail
 
 export repo; repo=$(cd "$(dirname "$0")/.." && pwd)
 parts=("$@")
-[ ${#parts[@]} -eq 0 ] && parts=(c node python rust go dotnet)
+[ ${#parts[@]} -eq 0 ] && parts=(c node python rust go dotnet java powershell)
 
-export PATH="$HOME/.cargo/bin:$HOME/.local/go/bin:$HOME/.dotnet:$HOME/.local/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$HOME/.local/go/bin:$HOME/.dotnet:$HOME/.dotnet/tools:$HOME/.local/bin:$PATH"
+export DOTNET_ROOT="${DOTNET_ROOT:-$HOME/.dotnet}" # for pwsh, a .NET tool
 if [ -d "$HOME/.nvm/versions/node" ]; then
     PATH="$(ls -d "$HOME"/.nvm/versions/node/*/bin | sort -V | tail -1):$PATH"
 fi
@@ -105,10 +107,34 @@ check_dotnet() {
     step "dotnet: tests build" dotnet build WindowsKill.Tests -c Release -v q -nologo -p:EnableWindowsTargeting=true
 }
 
+check_java() {
+    cd "$repo/bindings/java" || return
+    # The Windows tests (real processes) skip themselves here; they run in CI.
+    step "java: build and test" mvn -B -ntp -q verify
+    step "java: javadoc and sources (release profile, unsigned)" mvn -B -ntp -q -P release -DskipTests -Dgpg.skip verify
+}
+
+check_powershell() {
+    cd "$repo" || return
+    # Every PowerShell script parses, and the module's manifest is valid. Pester's tests need Windows: CI.
+    step "powershell: parse" pwsh -NoProfile -NonInteractive -Command '
+        $bad = 0
+        Get-ChildItem -Recurse -File -Include *.ps1, *.psm1, *.psd1 |
+            Where-Object { $_.FullName -notmatch "[\\/](node_modules|out|target|bin|obj)[\\/]" } |
+            ForEach-Object {
+                $errors = $null
+                [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+                foreach ($e in $errors) { "$($_.FullName):$($e.Extent.StartLineNumber): $($e.Message)"; $bad++ }
+            }
+        exit $bad'
+    step "powershell: module manifest" pwsh -NoProfile -NonInteractive -Command \
+        'Test-ModuleManifest bindings/powershell/WindowsKill/WindowsKill.psd1 -ErrorAction Stop | Out-Null'
+}
+
 for part in "${parts[@]}"; do
     case $part in
-        c | node | python | rust | go | dotnet) "check_$part" ;;
-        *) echo "unknown part: $part (c, node, python, rust, go, dotnet)" >&2; exit 2 ;;
+        c | node | python | rust | go | dotnet | java | powershell) "check_$part" ;;
+        *) echo "unknown part: $part (c, node, python, rust, go, dotnet, java, powershell)" >&2; exit 2 ;;
     esac
 done
 
