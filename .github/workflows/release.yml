@@ -313,12 +313,13 @@ jobs:
           }
           if (-not $inside -and $notes.Count -eq 0) { throw "CHANGELOG.md has no '## $version' section" }
           $notes += ''
-          $notes += 'Checksums: `SHA256SUMS.txt` (check with `sha256sum -c SHA256SUMS.txt`). Build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill`, or offline with the release''s `.intoto.jsonl` file: add `--bundle <that file>`.'
+          $notes += 'Checksums: `SHA256SUMS.txt` (check with `sha256sum -c SHA256SUMS.txt`). Build provenance: `gh attestation verify <file> --repo ElyDotDev/windows-kill`, or offline with the release''s `.intoto.jsonl` file: save the trusted roots while online (`gh attestation trusted-root > trusted_root.jsonl`), then add `--bundle <that file> --custom-trusted-root trusted_root.jsonl`.'
           $notes += ''
           $notes += 'Code signing policy: https://github.com/ElyDotDev/windows-kill#code-signing-policy'
           Set-Content -Path release-notes.md -Value $notes -Encoding utf8
       # The provenance as a release file too (a Sigstore bundle), for checking without GitHub's API:
-      # gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <this file>
+      # gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <this file> --custom-trusted-root <roots>
+      # (offline; <roots> saved while online with gh attestation trusted-root)
       - name: Provenance file
         if: env.PUBLISH == 'true'
         shell: pwsh
@@ -585,7 +586,8 @@ jobs:
     needs: [pypi, crates-io, nuget, go-module]
     # After a real release once all four published; in a dry run, for the given published tag.
     if: >-
-      always() && ((github.event_name == 'push' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))
+      always() && ((github.event_name == 'push' && needs.pypi.result == 'success' && needs.crates-io.result == 'success'
+      && needs.nuget.result == 'success' && needs.go-module.result == 'success')
       || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
     runs-on: windows-latest
     env:

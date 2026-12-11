@@ -391,3 +391,24 @@ def test_ctrl_c_ends_a_blocking_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen[0].flag.is_set()
     # Without a wait, no thread and no cancel.
     assert _api._interruptible(lambda cancel: cancel, waits=False) is None
+
+
+def test_ctrl_c_in_thread_start_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl+C can land in Thread.start() after the thread began: the cancel is freed then, so the worker
+    must return without calling run (which would hand the freed cancel to native code)."""
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    threads: list[threading.Thread] = []
+
+    class InterruptedStart(threading.Thread):
+        def start(self) -> None:
+            super().start()
+            threads.append(self)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(threading, "Thread", InterruptedStart)
+    calls: list[Any] = []
+    with pytest.raises(KeyboardInterrupt):
+        _api._interruptible(calls.append, waits=True)
+    threads[0].join(5)
+    assert not threads[0].is_alive()
+    assert calls == []

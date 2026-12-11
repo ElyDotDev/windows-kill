@@ -887,8 +887,13 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
     cancel = _native.Cancel()
     outcome: list[Any] = []
     done = threading.Event()
+    started = threading.Event()
+    aborted = False
 
     def worker() -> None:
+        started.wait()  # start() returned: from here the worker owns the cancel
+        if aborted:
+            return
         try:
             outcome.append((run(cancel), None))
         except BaseException as caught:  # noqa: BLE001 - re-raised in the calling thread
@@ -901,13 +906,15 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
 
     try:
         threading.Thread(target=worker, name="windows-kill", daemon=False).start()
-    except BaseException:
-        cancel.close()
-        raise
-    try:
+        started.set()
         while not done.wait(0.1):
             pass
     except BaseException:
+        if not started.is_set():  # interrupted before the handoff: the worker, if it began, returns at once
+            aborted = True
+            started.set()
+            cancel.close()
+            raise
         cancel.set()
         done.wait()
         raise

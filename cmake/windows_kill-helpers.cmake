@@ -22,9 +22,14 @@ function(windows_kill_copy_helpers target)
         VERBATIM)
     get_target_property(type windows_kill::windows_kill TYPE)
     if(type STREQUAL "SHARED_LIBRARY")
+        set(dll "$<TARGET_FILE:windows_kill::windows_kill>")
+    else()
+        # Conan's target is an INTERFACE one, whatever the build: its shared package has the DLL beside the helpers.
+        file(GLOB dll "${windows_kill_HELPER_DIR}/windows_kill.dll")
+    endif()
+    if(dll)
         add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:windows_kill::windows_kill>"
-                    "$<TARGET_FILE_DIR:${target}>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:${target}>"
             VERBATIM)
     endif()
 endfunction()

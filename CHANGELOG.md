@@ -11,7 +11,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Code signing
 - The release workflow signs every Windows executable through SignPath once it is set up: `windows-kill.exe`, `windows_kill.dll`, the helpers and the Node.js addon, for x86, x64 and ARM64, before anything is packaged. A release dry run signs with SignPath's test certificate, and its check accepts that untrusted signature while still refusing a file without one.
-- Each release also carries its build provenance as a file (`windows-kill-<version>.intoto.jsonl`), so it can be checked offline: `gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <that file>`.
+- Each release also carries its build provenance as a file (`windows-kill-<version>.intoto.jsonl`), so it can be checked offline: save GitHub's trusted roots while online (`gh attestation trusted-root > trusted_root.jsonl`), then `gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <that file> --custom-trusted-root trusted_root.jsonl`.
 
 ### Packaging
 - `cmake --install` installs the library, its headers, the helpers and the CLI, with a CMake package: `find_package(windows_kill CONFIG)`, the target `windows_kill::windows_kill`, and `windows_kill_copy_helpers(<target>)` to put the helpers next to a program.
