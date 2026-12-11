@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'The tag a release would have, e.g. v4.0.0-beta.9 (a dry run: nothing is published)'
+        description: 'The tag a release would have, e.g. v4.0.0-beta.10 (a dry run: nothing is published)'
         required: true
       smoke:
         description: 'Also install this already-published tag from the registries, e.g. v4.0.0-beta.8 (optional)'
