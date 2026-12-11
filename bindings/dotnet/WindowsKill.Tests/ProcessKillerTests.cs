@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Xunit;
 
@@ -23,6 +25,30 @@ public sealed class ProcessKillerTests
     {
         try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         p.WaitForExit();
+    }
+
+    // The package's bits for the Ctrl+C note and the end-session flag are the header's.
+    [Fact]
+    public void TheCtrlCNoteAndEndSessionFlagMatchTheHeader()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "include", "windows_kill.h")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+        string header = File.ReadAllText(Path.Combine(dir!.FullName, "include", "windows_kill.h"));
+        string native = File.ReadAllText(Path.Combine(dir.FullName, "bindings", "dotnet", "WindowsKill", "Native.cs"));
+        static uint Value(string text, string pattern)
+        {
+            Match m = Regex.Match(text, pattern);
+            Assert.True(m.Success, pattern);
+            return Convert.ToUInt32(m.Groups[1].Value, 16); // 0x00000004 in the header is 0x04 here
+        }
+        Assert.Equal(Value(header, @"#define WK_NOTE_CTRL_C_IGNORED (0x[0-9A-Fa-f]+)u"),
+                     Value(native, @"NoteCtrlCIgnored = (0x[0-9A-Fa-f]+);"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_END_SESSION (0x[0-9A-Fa-f]+)u"),
+                     Value(native, @"FlagAllowEndSession = (0x[0-9A-Fa-f]+);"));
     }
 
     [Fact]

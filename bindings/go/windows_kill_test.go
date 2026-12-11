@@ -1,6 +1,10 @@
 package windowskill
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -37,5 +41,36 @@ func TestATreeIsOKOnlyIfEveryProcessGotIt(t *testing.T) {
 	}
 	if tree := (Tree{Unopened: 1}); tree.OK() {
 		t.Error("an unopened descendant")
+	}
+}
+
+// The package's bits for the Ctrl+C note and the end-session flag are the header's, and reach the structs.
+func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
+	header, err := os.ReadFile(filepath.Join("..", "..", "include", "windows_kill.h"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := func(name string) uint32 {
+		m := regexp.MustCompile(`#define ` + name + ` 0x([0-9A-Fa-f]+)u`).FindSubmatch(header)
+		if m == nil {
+			t.Fatalf("%s not in the header", name)
+		}
+		v, err := strconv.ParseUint(string(m[1]), 16, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uint32(v)
+	}
+	if noteCtrlCIgnored != value("WK_NOTE_CTRL_C_IGNORED") || flagAllowEndSession != value("WK_FLAG_ALLOW_END_SESSION") {
+		t.Fatalf("note %#x, flag %#x: not the header's", noteCtrlCIgnored, flagAllowEndSession)
+	}
+	o, _, ok := (&Options{AllowEndSession: true}).raw(SigTerm)
+	if !ok || o.flags&value("WK_FLAG_ALLOW_END_SESSION") == 0 {
+		t.Fatalf("AllowEndSession: flags %#x", o.flags)
+	}
+	r := processResult{status: statusOK, notes: value("WK_NOTE_CTRL_C_IGNORED")}
+	out, err := r.result()
+	if err != nil || !out.CtrlCIgnored || out.ProcessNotEnded || out.OthersMayHaveReceived {
+		t.Fatalf("note: %+v %v", out, err)
 	}
 }

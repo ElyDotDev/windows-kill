@@ -10,7 +10,9 @@ import json
 import logging
 import math
 import os
+import pathlib
 import pickle
+import re
 import signal
 import subprocess
 import sys
@@ -469,3 +471,25 @@ def test_an_interrupt_as_the_tree_call_returns_still_frees_its_array(monkeypatch
     with pytest.raises(KeyboardInterrupt):
         _native.tree(4, 2, 0, 0, True, -1)
     assert len(freed) == 1
+
+
+# ---- The new note and flag: the package's bits are the header's, and they reach the result and request ----
+
+
+def _header_value(name: str) -> int:
+    header = pathlib.Path(__file__).resolve().parents[3] / "include" / "windows_kill.h"
+    match = re.search(rf"#define {name} (0x[0-9A-Fa-f]+)u", header.read_text(encoding="utf-8"))
+    assert match, name
+    return int(match.group(1), 16)
+
+
+def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
+    assert _api._NOTE_CTRL_C_IGNORED == _header_value("WK_NOTE_CTRL_C_IGNORED")
+    assert _api._FLAG_ALLOW_END_SESSION == _header_value("WK_FLAG_ALLOW_END_SESSION")
+    request = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_end_session=True, tree=False)
+    assert request.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
+    plain = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, tree=False)
+    assert not plain.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
+    noted = _api._from_native(request, _native.Outcome(pid=4, notes=_header_value("WK_NOTE_CTRL_C_IGNORED")))
+    assert noted.ctrl_c_ignored and not noted.process_not_ended and not noted.others_may_have_received
+    assert not _api._from_native(request, _native.Outcome(pid=4)).ctrl_c_ignored
