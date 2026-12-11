@@ -4,8 +4,8 @@ PackageVersion: '@VERSION@'
 MinimumOSVersion: 10.0.14393.0
 InstallerType: zip
 NestedInstallerType: portable
-# windows-kill.exe needs windows_kill.dll and the helpers from its own folder, which a symbolic
-# link to it doesn't give it: winget adds the folder to PATH instead.
+# windows-kill.exe runs wk-helper-x86.exe (32-bit targets) from its own folder: winget puts that
+# folder on PATH instead of linking to the exe, so nothing has to be resolved to find it.
 ArchiveBinariesDependOnPath: true
 ReleaseDate: '@RELEASE_DATE@'
 Installers:
