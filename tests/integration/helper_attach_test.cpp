@@ -322,6 +322,39 @@ void test_helper_protocol() {
 }
 
 /*
+ * The native helper's kernel32 mode, run directly: the library uses it only for a 32-bit target of a 64-bit
+ * caller, or where CtrlRoutine isn't exported, so the sends above never reach it. Ctrl+C ends the child;
+ * close-and-end delivers the close to a child that stays, then ends it as a console close would.
+ */
+void test_helper_kernel32(const std::wstring& child_exe, const std::wstring& dir) {
+    const std::wstring head = std::to_wstring(wk::common::kHelperProtocol) + L" kernel32 ";
+    const std::wstring self = std::to_wstring(GetCurrentProcessId());
+    for (const bool close_and_end : {false, true}) {
+        const std::wstring marker = dir + L"\\marker-helper-kernel32.txt";
+        DeleteFileW(marker.c_str());
+        Child child;
+        if (!start_child(child_exe, marker, child, close_and_end)) {
+            std::fprintf(stderr, "could not start child for the helper's kernel32 mode\n");
+            ++failures;
+            return;
+        }
+        const std::wstring pid = std::to_wstring(child.info.dwProcessId);
+        const DWORD code = close_and_end
+            ? run_native_helper(head + pid + L" " + std::to_wstring(wk::common::kHelperEventCloseAndEnd) + L" " + self + L" 5000")
+            : run_native_helper(head + pid + L" " + std::to_wstring(wk::common::kHelperEventCtrlC) + L" " + self);
+        const DWORD exit_code = static_cast<DWORD>(wait_for_exit(child, 10000));
+        std::printf("helper kernel32 (close_and_end=%d): helper exit 0x%08lX, child exit 0x%08lX\n", close_and_end ? 1 : 0,
+                    static_cast<unsigned long>(code), static_cast<unsigned long>(exit_code));
+        CHECK(code == wk::common::kHelperSent);
+        CHECK(exit_code == (close_and_end ? 0xC000013Au : 0u));
+        CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
+        TerminateProcess(child.info.hProcess, 1);
+        release(child);
+        DeleteFileW(marker.c_str());
+    }
+}
+
+/*
  * wk_set_helper_dir: with an empty folder set, the helper method finds no helper (and the child is left
  * alone); with a folder holding a copy of the helper, it works; NULL goes back to the library's folder.
  */
@@ -388,6 +421,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_cpp_wrapper(child_exe, dir);
     test_nonexistent_pid();
     test_helper_protocol();
+    test_helper_kernel32(child_exe, dir);
     test_send_handle(child_exe, dir);
     test_helper_dir(child_exe, dir);
 
