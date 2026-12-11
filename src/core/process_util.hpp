@@ -136,14 +136,6 @@ std::uint32_t target_pid(void* process);
  */
 bool is_console_program(void* process);
 
-/* route_to_target for a request: through its held handle, or by opening the PID if there is none. */
-struct RouteResult {
-    bool          opened;    /* false if the target couldn't be queried; error says why */
-    std::uint32_t error;
-    TargetRoute   route;
-};
-RouteResult route_for(std::uint32_t pid, void* held);
-
 /*
  * Launches the helper with the protocol version and `args`, waits for it, and returns its exit code.
  * `extra_wait_ms` is added to the usual helper timeout, for a helper that waits on purpose.
