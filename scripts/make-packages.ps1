@@ -63,9 +63,10 @@ $tokens['@SOURCE_SHA256@'] = (Get-FileHash $tarball -Algorithm SHA256).Hash.ToLo
 # that starts with a digit (4.0.0-1.2) gets 'pre' (4.0.0pre12), as pacman orders 4.0.0.12 after 4.0.0.
 $pkgver = $version
 if ($version -match '^([0-9.]+)-(.+)$') {
+    $core = $Matches[1] # the -match below replaces $Matches
     $pkglabel = $Matches[2] -replace '[^A-Za-z0-9]', ''
     if ($pkglabel -match '^[0-9]') { $pkglabel = "pre$pkglabel" }
-    $pkgver = $Matches[1] + $pkglabel
+    $pkgver = $core + $pkglabel
 }
 $tokens['@PKGVER@'] = $pkgver
 Remove-Item $tarball
