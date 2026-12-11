@@ -254,8 +254,9 @@ void test_ctrl_c_ignored() {
         std::printf("ctrl+c %s group: notes=0x%x exited=%d\n", group ? "in its own" : "without a", r.notes, r.exited);
         end(child);
     }
-#if defined(_WIN64)
-    /* A 32-bit target of this 64-bit process: its 32-bit PEB. Reaching it needs wk-helper-x86.exe. */
+#if defined(_M_X64) || defined(__x86_64__)
+    /* A 32-bit target of this x64 process: its 32-bit PEB. Reaching it needs wk-helper-x86.exe. (ARM64 has
+       no helper for x86 targets: the library doesn't reach them.) */
     wchar_t wow64[MAX_PATH] = {0};
     if (GetSystemWow64DirectoryW(wow64, MAX_PATH) == 0) {
         return; /* no WOW64 on this Windows */
