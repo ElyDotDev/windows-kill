@@ -870,9 +870,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, os: windows-latest, jdk: x64, java8: x64 }
-          - { arch: x86, os: windows-latest, jdk: x64, java8: x86 }
-          - { arch: arm64, os: windows-11-arm, jdk: aarch64 }
+          - { arch: x64, os: windows-latest, jdk: x64, jdkfiles: x64, java8: x64 }
+          - { arch: x86, os: windows-latest, jdk: x64, jdkfiles: x64, java8: x86 }
+          - { arch: arm64, os: windows-11-arm, jdk: aarch64, jdkfiles: arm64 }
     defaults:
       run:
         shell: pwsh
@@ -896,15 +896,17 @@ jobs:
           architecture: ${{ matrix.jdk }}
       - name: Stage the binaries
         run: ./bindings/java/stage.ps1 -From python-bins
+      # The runners run elevated, where the package never uses the user's cache folder: the tests name the
+      # staged files' folder for the JVM's architecture instead.
       - name: Build and test (JDK 21)
         working-directory: bindings/java
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp verify "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.jdkfiles }}"
       - name: Test on Java 8
         if: matrix.java8
         working-directory: bindings/java
         env:
           JAVA8: ${{ steps.java8.outputs.path }}
-        run: mvn -B -ntp surefire:test "-Djvm=$env:JAVA8\bin\java.exe"
+        run: mvn -B -ntp surefire:test "-Djvm=$env:JAVA8\bin\java.exe" "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.java8 }}"
 
   # The MSYS2 recipe (packaging/msys2/PKGBUILD) built by makepkg from this commit (git archive standing in for
   # the release's tarball), installed by pacman, and used by packaging/consumer-test: find_package, then a
