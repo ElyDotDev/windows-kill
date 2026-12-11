@@ -115,6 +115,23 @@ class ProcessKillerTest {
         assertEquals(ProcessKiller.VERSION, ProcessKiller.libraryVersion());
     }
 
+    /** The cache folder the package uses when not elevated (CI runs elevated, so the tests load from -Dwindowskill.dir). */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void unpackWritesTheCarriedFiles() throws IOException {
+        java.nio.file.Path dir = WkNative.unpack();
+        assertTrue(dir.getFileName().toString().startsWith("java-" + ProcessKiller.VERSION + "-" + WkNative.architecture() + "-"), dir.toString());
+        String staged = System.getProperty(WkNative.DIR_PROPERTY);
+        for (String name : new String[] {"windows_kill.dll", "wk-helper-" + WkNative.architecture() + ".exe"}) {
+            java.nio.file.Path file = dir.resolve(name);
+            assertTrue(Files.isRegularFile(file), file.toString());
+            if (staged != null) {
+                assertTrue(java.util.Arrays.equals(Files.readAllBytes(Paths.get(staged, name)), Files.readAllBytes(file)), name);
+            }
+        }
+        assertEquals(dir, WkNative.unpack(), "the same folder again, nothing rewritten");
+    }
+
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void ctrlCAndTheWait() throws IOException {
