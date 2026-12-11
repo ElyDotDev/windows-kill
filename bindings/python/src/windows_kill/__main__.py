@@ -235,7 +235,7 @@ def _run_tree(
                 **options,  # type: ignore[arg-type,unused-ignore]
             )
             request.flags &= ~_FLAG_ALLOW_TERMINATE
-            result = _finish_tree(_tree(pid, request), False)
+            result = _finish_tree(_tree(pid, request), False, include_root)
         else:
             result = kill_tree(
                 pid,
@@ -264,15 +264,15 @@ def _run_tree(
         print(_json(result, code == 0))
         return code
 
-    if result.list_status != "ok":
+    if result.list_status == "no-such-process" and not include_root:
+        print(f"Error: process {pid} has no child processes, or doesn't exist.", file=sys.stderr)
+    elif result.list_status != "ok":
         print(f"Error: can't signal the tree of {pid} ({result.list_status}); nothing sent.", file=sys.stderr)
     if result.unopened:
         print(
             f"Error: {result.unopened} child process(es) can't be opened by this process and won't be signaled.",
             file=sys.stderr,
         )
-    elif result.list_status == "ok" and not result.processes:
-        print(f"Error: process {pid} has no child processes.", file=sys.stderr)
     for entry in result.processes:
         if entry.skipped:
             print(

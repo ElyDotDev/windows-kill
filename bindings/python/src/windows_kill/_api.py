@@ -605,14 +605,18 @@ def _error_for(result: KillResult) -> WindowsKillError | None:
     return None
 
 
-def _tree_error_for(result: KillTreeResult) -> WindowsKillError | None:
+def _tree_error_for(result: KillTreeResult, include_root: bool) -> WindowsKillError | None:
     if result.ok:
         return None
     listed = result.list_status
     if listed != "ok":
         code = _ERROR_CODES[listed] or "ERR_WINDOWS_KILL_SYSTEM"
         if listed == "no-such-process":
-            text = f"no process {result.pid}"
+            text = (
+                f"no process {result.pid}"
+                if include_root
+                else f"process {result.pid} has no child processes, or doesn't exist"
+            )
         elif listed == "invalid-argument":
             text = (
                 f"{result.pid} is not a PID Windows gives out"
@@ -959,7 +963,7 @@ def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
     return request.wk_signal if request.wk_signal is not None else nothing_sent("invalid-argument")
 
 
-def _finish_tree(result: KillTreeResult, reject: bool) -> KillTreeResult:
+def _finish_tree(result: KillTreeResult, reject: bool, include_root: bool) -> KillTreeResult:
     if _log.isEnabledFor(logging.DEBUG):
         _log.debug(
             "kill_tree pid %d signal %s: list %s, ok %s, %d processes, %d unopened",
@@ -972,7 +976,7 @@ def _finish_tree(result: KillTreeResult, reject: bool) -> KillTreeResult:
         )
         for entry in result.processes:
             _log_result("kill_tree entry (skipped)" if entry.skipped else "kill_tree entry", entry)
-    error = _tree_error_for(result) if reject else None
+    error = _tree_error_for(result, include_root) if reject else None
     if error is not None:
         raise error
     return result
@@ -1023,7 +1027,8 @@ def kill_tree(
         include_root=include_root,
         tree=True,
     )
-    return _finish_tree(_interruptible(lambda cancel: _tree(target, request, cancel), request.wait_ms >= 0), reject)
+    result = _interruptible(lambda cancel: _tree(target, request, cancel), request.wait_ms >= 0)
+    return _finish_tree(result, reject, request.include_root)
 
 
 _T = TypeVar("_T")
@@ -1148,6 +1153,6 @@ async def kill_tree_async(
     )
     checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts
     if isinstance(checked, KillTreeResult):
-        return _finish_tree(checked, reject)
+        return _finish_tree(checked, reject, request.include_root)
     result = await _on_own_thread(lambda cancel: _tree(target, request, cancel))
-    return _finish_tree(result, reject)
+    return _finish_tree(result, reject, request.include_root)

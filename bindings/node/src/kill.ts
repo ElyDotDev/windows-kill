@@ -577,14 +577,14 @@ function errorFor(result: KillResult): WindowsKillError | undefined {
   return undefined;
 }
 
-function treeErrorFor(result: KillTreeResult): WindowsKillError | undefined {
+function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKillError | undefined {
   if (result.ok) {
     return undefined;
   }
   const listed = result.listStatus;
   if (listed !== 'ok') {
     const code = errorCodes[listed] ?? 'ERR_WINDOWS_KILL_SYSTEM';
-    const text = listed === 'no-such-process' ? `no process ${result.pid}`
+    const text = listed === 'no-such-process' ? includeRoot ? `no process ${result.pid}` : `process ${result.pid} has no child processes, or doesn't exist`
       : listed === 'invalid-argument'
         ? result.pid % 4 !== 0 ? `${result.pid} is not a PID Windows gives out`
           : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE`
@@ -820,9 +820,9 @@ function checkTree(target: KillTarget, request: Request): KillTreeResult | numbe
 }
 
 /** The tree's result, or its WindowsKillError when it failed and options.reject isn't false. */
-function finishTree(name: string, result: KillTreeResult, reject: boolean): KillTreeResult {
+function finishTree(name: string, result: KillTreeResult, reject: boolean, includeRoot: boolean): KillTreeResult {
   logTree(name, result);
-  const error = reject ? treeErrorFor(result) : undefined;
+  const error = reject ? treeErrorFor(result, includeRoot) : undefined;
   if (error !== undefined) {
     throw error;
   }
@@ -844,12 +844,12 @@ export async function killTree(target: KillTarget, signal: KillSignal = 'SIGTERM
   throwIfAborted(request.cancelSignal);
   const wkSignal = checkTree(target, request);
   if (typeof wkSignal !== 'number') {
-    return finishTree('killTree', wkSignal, reject);
+    return finishTree('killTree', wkSignal, reject, request.includeRoot);
   }
   const tree = await cancelable(loadNative().tree(request.pid, wkSignal, request.methods, request.flags,
                                                   request.includeRoot, request.waitMs, request.forceAfterMs, true),
                                 request.cancelSignal);
-  return finishTree('killTree', fromNativeTree(request, tree), reject);
+  return finishTree('killTree', fromNativeTree(request, tree), reject, request.includeRoot);
 }
 
 /** killTree(), blocking. */
@@ -858,9 +858,9 @@ export function killTreeSync(target: KillTarget, signal: KillSignal = 'SIGTERM',
   const request = prepare(target, signal, options, true, true);
   const wkSignal = checkTree(target, request);
   if (typeof wkSignal !== 'number') {
-    return finishTree('killTreeSync', wkSignal, reject);
+    return finishTree('killTreeSync', wkSignal, reject, request.includeRoot);
   }
   const tree = loadNative().tree(request.pid, wkSignal, request.methods, request.flags,
                                  request.includeRoot, request.waitMs, request.forceAfterMs, false);
-  return finishTree('killTreeSync', fromNativeTree(request, tree), reject);
+  return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
 }

@@ -96,7 +96,7 @@ Off Windows, every signal `process.kill` accepts.
 | `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees. |
 | `methods` | `KillMethod[]` | Delivery methods to allow: `'kernel32'`, `'helper'`, `'window'`, `'terminate'`. The default is right for nearly everyone. |
 | `trace` | `boolean` | Write each delivery attempt to stderr. `NODE_DEBUG=windows-kill` turns it on for every call, and logs each call's outcome. |
-| `includeRoot` | `boolean` | Trees only: `false` signals the descendants alone. Default `true`. |
+| `includeRoot` | `boolean` | Trees only: `false` signals the descendants alone; with none, `ESRCH` (`listStatus: 'no-such-process'`). Default `true`. |
 
 Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There the blocking functions don't take `wait` or `forceAfter`, because a child of this process can't be seen to exit while the event loop is blocked: they throw `ENOTSUP`.
 

@@ -328,6 +328,10 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         root.handles.clear();
     }
     const std::size_t n = held.handles.size();
+    /* Descendants only, and there are none (none unopened either): nothing to signal, as for a missing process. */
+    if (n == 0 && t.unopened == 0) {
+        return t.status = WK_ERR_NO_SUCH_PROCESS;
+    }
     /* The caller's array, allocated before anything is sent; handed over only at the end. */
     std::unique_ptr<unsigned char, decltype(&std::free)> array(nullptr, &std::free);
     if (n != 0) {

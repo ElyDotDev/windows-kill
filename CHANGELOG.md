@@ -6,6 +6,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Fixed
 - npm, off Windows: `wait` (or `forceAfter`) longer than about 24.8 days, `Infinity` included, ended at once (a false `ETIMEDOUT`, or an immediate `SIGKILL`): Node's timers fire at once past 2^31-1 ms. Long waits now wait.
+- Signaling only a process's descendants (`--children`, `includeRoot: false`, `include_root=False`, `descendants_only`, `DescendantsOnly`, `WK_TREE_DESCENDANTS_ONLY`) when it has none: every package now reports no such process, as the CLI did (exit 3). They used to succeed with an empty list, as if something had been signaled. The library's `wk_send_tree` returns `WK_ERR_NO_SUCH_PROCESS` then.
 - Python, on Windows: Ctrl+C (KeyboardInterrupt) now ends a `kill(..., wait=...)` or `kill_tree(..., wait=...)` at once, ending the wait and forcing nothing after it. It used to wait out the whole wait first.
 
 ### Code signing

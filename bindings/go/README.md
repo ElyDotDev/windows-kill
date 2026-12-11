@@ -60,7 +60,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | `CloseEndsProcess` | `SigClose` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
 | `Methods` | Delivery methods to allow: `MethodKernel32`, `MethodHelper`, `MethodWindow`, `MethodTerminate`. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr. |
-| `DescendantsOnly` | Trees: signal only what's under the process. |
+| `DescendantsOnly` | Trees: signal only what's under the process; with nothing under it, `NoSuchProcess`. |
 
 ### Trees
 
