@@ -4,6 +4,3 @@ windows-kill provides CMake targets:
   target_link_libraries(main PRIVATE windows_kill::windows_kill)
   # The helper programs, next to main, where the library looks for them:
   windows_kill_copy_helpers(main)
-
-The package has the native helper only: an x64 package has no wk-helper-x86.exe, so from a 64-bit
-program, signals to a 32-bit process that go through it don't work.
