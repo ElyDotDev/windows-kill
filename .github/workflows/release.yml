@@ -311,7 +311,8 @@ jobs:
         run: |
           ./bindings/java/stage.ps1 -From native
           Push-Location bindings/java
-          mvn -B -ntp verify
+          # Elevated here, so not from the user's cache folder: the staged x64 files.
+          mvn -B -ntp verify "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\x64"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Pop-Location
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -754,9 +755,14 @@ jobs:
           ./retry.ps1 'windows-kill on Maven Central' { mvn -B -q -ntp dependency:get "-Dartifact=io.github.elydotdev:windows-kill:$env:VERSION" }
           $m2 = "$HOME/.m2/repository"
           $jna = Get-ChildItem "$m2/net/java/dev/jna/jna" -Recurse -Filter 'jna-*.jar' | Select-Object -First 1
-          $cp = "$m2/io/github/elydotdev/windows-kill/$env:VERSION/windows-kill-$env:VERSION.jar;$($jna.FullName)"
+          $jar = "$m2/io/github/elydotdev/windows-kill/$env:VERSION/windows-kill-$env:VERSION.jar"
+          $cp = "$jar;$($jna.FullName)"
+          # Elevated here, so not from the user's cache folder: the jar's own x64 files, unpacked.
+          Copy-Item $jar java.zip
+          Expand-Archive java.zip java-files
+          $files = (Resolve-Path java-files/io/github/elydotdev/windowskill/native/x64).Path
           Set-Content check.jsh "String v = io.github.elydotdev.windowskill.ProcessKiller.libraryVersion(); System.out.println(v); System.exit(v.equals(`"$env:VERSION`") ? 0 : 1);"
-          jshell --class-path $cp check.jsh
+          jshell "-R-Dwindowskill.dir=$files" --class-path $cp check.jsh
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: PowerShell Gallery
         working-directory: smoke
