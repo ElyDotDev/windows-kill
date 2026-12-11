@@ -120,7 +120,7 @@ check_powershell() {
     step "powershell: parse" pwsh -NoProfile -NonInteractive -Command '
         $bad = 0
         Get-ChildItem -Recurse -File -Include *.ps1, *.psm1, *.psd1 |
-            Where-Object { $_.FullName -notmatch "[\\/](node_modules|out|target|bin|obj)[\\/]" } |
+            Where-Object { [IO.Path]::GetRelativePath($PWD, $_.FullName) -notmatch "(^|[\\/])(node_modules|out|target|bin|obj)[\\/]" } |
             ForEach-Object {
                 $errors = $null
                 [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)

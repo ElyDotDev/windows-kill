@@ -256,6 +256,24 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
             (node.parent == kNoParent ? opened.root_has_children : nodes[node.parent].has_children) = true;
         }
     }
+    /* A child started between the snapshots isn't signaled, but its parent has children all the same: a cmd.exe
+       that just started one must still be skipped, or it asks "Terminate batch job?". */
+    std::unordered_map<DWORD, std::size_t> kept_at;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nodes[i].kept) {
+            kept_at.emplace(nodes[i].pid, i);
+        }
+    }
+    for (const Entry& entry : second) {
+        if (entry.console_host || entry.pid == 0 || entry.pid == self || found.count(entry.pid) != 0) {
+            continue;
+        }
+        if (entry.parent_pid == target_pid) {
+            opened.root_has_children = true;
+        } else if (const auto parent = kept_at.find(entry.parent_pid); parent != kept_at.end()) {
+            nodes[parent->second].has_children = true;
+        }
+    }
     return WK_OK;
 }
 

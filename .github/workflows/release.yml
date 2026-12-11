@@ -706,7 +706,7 @@ jobs:
     # After a real release, once every publisher has finished (one waiting for approval holds this up), each
     # package that published, whether or not another's check failed; in a dry run, all of them for the given tag.
     if: >-
-      always() && ((github.event_name == 'push' && contains(needs.*.result, 'success'))
+      !cancelled() && ((github.event_name == 'push' && contains(needs.*.result, 'success'))
       || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
     runs-on: windows-latest
     env:
@@ -733,7 +733,7 @@ jobs:
           throw "$What never installed"
           '@
       - name: PyPI
-        if: always() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.pypi.result == 'success')
+        if: ${{ !cancelled() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.pypi.result == 'success') }}
         working-directory: smoke
         env:
           PEP440: ${{ steps.v.outputs.pep440 }}
@@ -743,7 +743,7 @@ jobs:
           python -c "import windows_kill as w; r = w.kill(0xFFFFFFFC, 'SIGINT', reject=False); print(w.__version__, r.status); assert r.status == 'no-such-process', r"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: crates.io
-        if: always() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.crates-io.result == 'success')
+        if: ${{ !cancelled() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.crates-io.result == 'success') }}
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -754,13 +754,13 @@ jobs:
           ../retry.ps1 'windows-kill on crates.io' { cargo add "windows-kill@=$env:VERSION" }
           cargo run -q -- $env:VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - if: always() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs['maven-central'].result == 'success')
+      - if: ${{ !cancelled() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs['maven-central'].result == 'success') }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
       - name: Maven Central
-        if: always() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs['maven-central'].result == 'success')
+        if: ${{ !cancelled() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs['maven-central'].result == 'success') }}
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -779,7 +779,7 @@ jobs:
           java "-Dwindowskill.dir=$files" -cp $cp Check.java
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: PowerShell Gallery
-        if: always() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.psgallery.result == 'success')
+        if: ${{ !cancelled() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.psgallery.result == 'success') }}
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -793,7 +793,7 @@ jobs:
           $err[0].CategoryInfo.Category
           if ($err[0].CategoryInfo.Category -ne 'ObjectNotFound') { exit 1 }
       - name: NuGet
-        if: always() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.nuget.result == 'success')
+        if: ${{ !cancelled() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.nuget.result == 'success') }}
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
@@ -805,7 +805,7 @@ jobs:
           dotnet run -- $env:VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Go
-        if: always() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.go-module.result == 'success')
+        if: ${{ !cancelled() && steps.v.outcome == 'success' && (github.event_name == 'workflow_dispatch' || needs.go-module.result == 'success') }}
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
