@@ -119,11 +119,17 @@ function Send-ProcessSignal {
             $info.RedirectStandardError = $true
             # Shares this console, so Ctrl+C here ends a long wait too (nothing is forced after it).
             $run = [System.Diagnostics.Process]::Start($info)
-            $stderr = $run.StandardError.ReadToEndAsync()
-            $stdout = $run.StandardOutput.ReadToEnd()
-            $run.WaitForExit()
-            $code = $run.ExitCode
-            $run.Dispose()
+            try {
+                $stderr = $run.StandardError.ReadToEndAsync()
+                $stdout = $run.StandardOutput.ReadToEnd()
+                $run.WaitForExit()
+                $code = $run.ExitCode
+            } finally {
+                # The command stopped some other way (a host's stop button, a job stopped): end the wait, and with
+                # it -ForceAfter, as Ctrl+C would.
+                if (-not $run.HasExited) { try { $run.Kill() } catch { } }
+                $run.Dispose()
+            }
             $result = $null
             if ($stdout.Trim()) {
                 $json = $stdout | ConvertFrom-Json
