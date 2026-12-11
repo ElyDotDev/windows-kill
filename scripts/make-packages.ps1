@@ -10,6 +10,7 @@
 #   chocolatey\   windows-kill.nuspec and tools\, for `choco pack`
 #   scoop\        windows-kill.json, for a bucket
 #   winget\       manifests\e\ElyDotDev\WindowsKill\<version>\, for winget-pkgs
+#   vcpkg\        ports\windows-kill\, for microsoft/vcpkg (or an overlay: --overlay-ports=<that folder>)
 param(
     [string]$Version = '',
     [string]$Sums = '',
@@ -50,6 +51,13 @@ if ($Sums) {
     $sumLines = $content -split "`r?`n"
 }
 $tokens = @{ '@VERSION@' = $version; '@RELEASE_DATE@' = $ReleaseDate }
+
+# vcpkg checks the release's source archive (GitHub's tarball of the tag) by SHA-512.
+$tarball = Join-Path ([System.IO.Path]::GetTempPath()) "windows-kill-v$version.tar.gz"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+Invoke-WebRequest -UseBasicParsing "https://github.com/ElyDotDev/windows-kill/archive/v$version.tar.gz" -OutFile $tarball
+$tokens['@SOURCE_SHA512@'] = (Get-FileHash $tarball -Algorithm SHA512).Hash.ToLowerInvariant()
+Remove-Item $tarball
 foreach ($arch in 'x86', 'x64', 'arm64') {
     $name = "windows-kill-$version-$arch.zip"
     $hash = foreach ($line in $sumLines) {
@@ -76,6 +84,9 @@ Write-Filled "$templates\scoop\windows-kill.json" "$Out\scoop\windows-kill.json"
 $wingetDir = "$Out\winget\manifests\e\ElyDotDev\WindowsKill\$version"
 foreach ($file in Get-ChildItem "$templates\winget\*.yaml") {
     Write-Filled $file.FullName (Join-Path $wingetDir $file.Name)
+}
+foreach ($file in Get-ChildItem "$templates\vcpkg\windows-kill" -File) {
+    Write-Filled $file.FullName "$Out\vcpkg\ports\windows-kill\$($file.Name)"
 }
 "version $version"
 Get-ChildItem -Recurse -File $Out | ForEach-Object { 'wrote ' + $_.FullName.Substring((Get-Item $Out).FullName.Length + 1) }

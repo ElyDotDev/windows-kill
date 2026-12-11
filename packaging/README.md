@@ -18,9 +18,15 @@ The version comes from `include\windows_kill.h`, and the checksums from the rele
 | `scoop\` | `windows-kill.json` | a pull request to a Scoop bucket, or a bucket of our own |
 | `winget\` | `manifests\e\ElyDotDev\WindowsKill\<version>\` | a pull request to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), checked first with `winget validate --manifest <folder>` |
 
+## vcpkg and Conan (the C library)
+
+- `vcpkg/windows-kill/`: the port for [microsoft/vcpkg](https://github.com/microsoft/vcpkg). `make-packages.ps1` fills in the version and the SHA-512 of the tag's source archive, into `dist\packages\vcpkg\ports\windows-kill`. Try it with `vcpkg install windows-kill --overlay-ports=dist\packages\vcpkg\ports`, then submit it as a pull request (with `vcpkg x-add-version`).
+- `conan/`: a recipe that builds this checkout: `conan create packaging/conan --build=missing` (add `-o "&:shared=True"` for the DLL). For [ConanCenter](https://github.com/conan-io/conan-center-index), the same recipe with a `source()` that downloads the release.
+- `consumer-test/`: a program using the installed package (`find_package`, `windows_kill_copy_helpers`) that sends Ctrl+C through the helper; both packages' tests build and run it.
+
 ## Testing
 
-CI's `packages` job fills in the templates for the newest published release (`make-packages.ps1 -Version <v>`), installs it with each of the three package managers on Windows, and runs `test-installed.ps1`: the version, and a Ctrl+C to a program on another console.
+CI's `vcpkg` and `conan` jobs build the port (from the commit, not a release) and the recipe, static and as a DLL, and run `consumer-test`. Its `packages` and `winget` jobs fill in the templates for the newest published release (`make-packages.ps1 -Version <v>`), install it with each of the three package managers on Windows, and runs `test-installed.ps1`: the version, and a Ctrl+C to a program on another console.
 
 ## Notes
 

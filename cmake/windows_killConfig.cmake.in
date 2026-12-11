@@ -1,0 +1,7 @@
+# find_package(windows_kill CONFIG): the target windows_kill::windows_kill and windows_kill_copy_helpers().
+@PACKAGE_INIT@
+
+set(windows_kill_HELPER_DIR "@PACKAGE_WK_INSTALL_HELPERDIR@")
+include("${CMAKE_CURRENT_LIST_DIR}/windows_killTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/windows_kill-helpers.cmake")
+check_required_components(windows_kill)

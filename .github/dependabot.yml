@@ -27,6 +27,16 @@ updates:
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+  # Conan, for CI's Conan job: packaging/conan/requirements.txt, pinned with hashes.
+  - package-ecosystem: pip
+    directory: /packaging/conan
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      conan:
+        patterns: ["*"]
   # uv: the Python tools are pinned in pyproject.toml and locked with hashes in uv.lock; uv updates both.
   - package-ecosystem: uv
     directory: /bindings/python
