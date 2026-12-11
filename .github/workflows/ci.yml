@@ -253,6 +253,15 @@ jobs:
           name: python-bins
           path: python-bins/
           if-no-files-found: error
+      # windows-kill.exe per architecture, as the PowerShell module carries it.
+      - name: Collect the PowerShell module's binaries
+        shell: pwsh
+        run: ./bindings/powershell/stage.ps1 -Build build-msvc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: powershell-bins
+          path: bindings/powershell/WindowsKill/bin/
+          if-no-files-found: error
 
   # The Python package's wheel with the binaries above, built and tested on Windows: x64 on the oldest
   # and the newest Python, and 32-bit Python. The x64 runs also signal a 32-bit process (through
@@ -825,6 +834,31 @@ jobs:
           flags: dotnet
           disable_search: true
           fail_ci_if_error: false
+
+  # The PowerShell module with the binaries above, tested in Windows PowerShell 5.1 and PowerShell 7, on x64
+  # and ARM64.
+  powershell:
+    name: PowerShell module on Windows (${{ matrix.arch }})
+    needs: msvc
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest }
+          - { arch: arm64, os: windows-11-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: powershell-bins
+          path: bindings/powershell/WindowsKill/bin
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: ./bindings/powershell/test.ps1
+      - name: PowerShell 7
+        shell: pwsh
+        run: ./bindings/powershell/test.ps1
 
   # The Chocolatey, Scoop and winget packages (packaging/), filled in for the newest published release and
   # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,

@@ -1,0 +1,24 @@
+@{
+    RootModule           = 'WindowsKill.psm1'
+    ModuleVersion        = '4.0.0'
+    GUID                 = '1abe1a9e-565c-4660-beab-0bca57374b41'
+    Author               = 'Alireza (Ely) Dabirinejad (ElyDotDev)'
+    CompanyName          = 'ElyDotDev'
+    Copyright            = 'Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev). MIT License.'
+    Description          = 'Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process or process tree, wait for it to exit, and end it if it has not. A graceful alternative to Stop-Process.'
+    PowerShellVersion    = '5.1'
+    CompatiblePSEditions = @('Desktop', 'Core')
+    FunctionsToExport    = @('Send-ProcessSignal')
+    CmdletsToExport      = @()
+    VariablesToExport    = @()
+    AliasesToExport      = @()
+    PrivateData          = @{
+        PSData = @{
+            Prerelease   = 'beta10'
+            Tags         = @('Windows', 'signal', 'Ctrl-C', 'CtrlC', 'Ctrl-Break', 'SIGINT', 'SIGTERM', 'kill', 'process', 'graceful-shutdown', 'GenerateConsoleCtrlEvent', 'PSEdition_Desktop', 'PSEdition_Core')
+            LicenseUri   = 'https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE'
+            ProjectUri   = 'https://github.com/ElyDotDev/windows-kill'
+            ReleaseNotes = 'https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md'
+        }
+    }
+}

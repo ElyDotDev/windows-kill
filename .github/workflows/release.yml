@@ -290,6 +290,21 @@ jobs:
           name: nuget-package
           path: dist/*.nupkg
           if-no-files-found: error
+      # The PowerShell module with the signed windows-kill.exe of each architecture, tested here on x64 in
+      # Windows PowerShell 5.1 and PowerShell 7 (the tests check the module is the release's version).
+      - name: PowerShell module
+        shell: pwsh
+        run: |
+          ./bindings/powershell/stage.ps1 -Build build-msvc
+          powershell -NoProfile -File bindings/powershell/test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File bindings/powershell/test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: powershell-module
+          path: bindings/powershell/WindowsKill/
+          if-no-files-found: error
       # A signed statement that these files were built by this workflow from this commit:
       # gh attestation verify <file> --repo ElyDotDev/windows-kill
       - name: Build provenance
@@ -545,6 +560,34 @@ jobs:
   # bindings/go/v<version>. Go's checksum database records a tag the first time it is fetched, so the tag
   # can never be moved: this runs after review. Gate: the go-releases environment's reviewer. Needs, once:
   # that environment (v* tags only, the reviewer).
+  # Publishes the PowerShell module to the PowerShell Gallery, which has no trusted publishing: an API key
+  # (secret PSGALLERY_API_KEY, scoped to the WindowsKill module) in the psgallery environment, whose
+  # required reviewer approves the job. Needs, once: the key on powershellgallery.com, and the environment.
+  psgallery:
+    name: Publish to the PowerShell Gallery
+    needs: verify-arm64
+    runs-on: windows-latest
+    environment:
+      name: ${{ github.event_name == 'push' && 'psgallery' || '' }}
+      url: https://www.powershellgallery.com/packages/WindowsKill
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: powershell-module
+          path: WindowsKill
+      - name: The module (dry run)
+        if: env.PUBLISH != 'true'
+        shell: pwsh
+        run: |
+          Test-ModuleManifest WindowsKill/WindowsKill.psd1 | Format-List Name, Version, PrivateData
+          Get-ChildItem -Recurse WindowsKill -File | ForEach-Object FullName
+      - name: Publish-PSResource
+        if: env.PUBLISH == 'true'
+        shell: pwsh
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+        run: Publish-PSResource -Path WindowsKill -Repository PSGallery -ApiKey $env:PSGALLERY_API_KEY
+
   go-module:
     name: Tag the Go module
     needs: verify-arm64
@@ -589,11 +632,11 @@ jobs:
   # the staged version is approved on npmjs.com.
   smoke-test:
     name: Install the published packages
-    needs: [pypi, crates-io, nuget, go-module]
-    # After a real release once all four published; in a dry run, for the given published tag.
+    needs: [pypi, crates-io, nuget, go-module, psgallery]
+    # After a real release once all five published; in a dry run, for the given published tag.
     if: >-
       always() && ((github.event_name == 'push' && needs.pypi.result == 'success' && needs.crates-io.result == 'success'
-      && needs.nuget.result == 'success' && needs.go-module.result == 'success')
+      && needs.nuget.result == 'success' && needs.go-module.result == 'success' && needs.psgallery.result == 'success')
       || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
     runs-on: windows-latest
     env:
@@ -639,6 +682,19 @@ jobs:
           ../retry.ps1 'windows-kill on crates.io' { cargo add "windows-kill@=$env:VERSION" }
           cargo run -q -- $env:VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: PowerShell Gallery
+        working-directory: smoke
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          $gallery = $env:VERSION -replace '-(\w+)\.(\d+)$', '-$1$2' # 4.0.0-beta.10 is 4.0.0-beta10 there
+          ./retry.ps1 'WindowsKill on the PowerShell Gallery' { try { Install-PSResource WindowsKill -Version $gallery -Prerelease -TrustRepository -Scope CurrentUser -ErrorAction Stop; $global:LASTEXITCODE = 0 } catch { $global:LASTEXITCODE = 1 } }
+          Import-Module WindowsKill
+          # A PID that can't exist: windows-kill.exe runs and answers.
+          $err = $null
+          Send-ProcessSignal 0x7FFFFFF0 SIGINT -ErrorVariable err -ErrorAction SilentlyContinue
+          $err[0].CategoryInfo.Category
+          if ($err[0].CategoryInfo.Category -ne 'ObjectNotFound') { exit 1 }
       - name: NuGet
         working-directory: smoke
         env:
