@@ -1,0 +1,153 @@
+# Send-ProcessSignal: Ctrl+C, Ctrl+Break, a console close, a window close or a forced end to a Windows
+# process or process tree. It runs windows-kill.exe from bin\<architecture> with --json, so the library does
+# the work and the results are the command line's.
+
+Set-StrictMode -Version 3.0
+
+# The build for this machine, not this PowerShell: an x64 PowerShell on ARM64 must still run the ARM64 exe to
+# reach ARM64 processes. The registry holds the native architecture even in an emulated process.
+$native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -ErrorAction SilentlyContinue).PROCESSOR_ARCHITECTURE
+$arch = switch ($native) { 'ARM64' { 'arm64' } 'AMD64' { 'x64' } default { 'x86' } }
+$script:Exe = Join-Path $PSScriptRoot "bin\$arch\windows-kill.exe"
+
+# The command line's exit codes, for the error message when --json printed nothing.
+$script:ExitMessages = @{
+    1 = 'usage error'; 2 = 'invalid argument'; 3 = 'no such process'; 4 = 'permission denied'
+    5 = 'not attached to a console'; 6 = 'no method could send the signal'; 7 = 'system error'
+    8 = 'the process is still running after the wait'
+}
+
+function ConvertTo-PascalCase([string]$name) {
+    -join ($name -split '_' | ForEach-Object { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) })
+}
+
+# The JSON object as a PowerShell object: PascalCase properties, its own type name for formatting.
+function ConvertTo-Result($json, [string]$typeName) {
+    $properties = [ordered]@{ PSTypeName = $typeName }
+    foreach ($p in $json.PSObject.Properties) {
+        $value = $p.Value
+        if ($p.Name -eq 'processes') { $value = @($value | ForEach-Object { ConvertTo-Result $_ 'WindowsKill.Result' }) }
+        $properties[(ConvertTo-PascalCase $p.Name)] = $value
+    }
+    [pscustomobject]$properties
+}
+
+function Send-ProcessSignal {
+    <#
+    .SYNOPSIS
+    Sends Ctrl+C, Ctrl+Break, a console close, a window close or a forced end to a Windows process.
+
+    .DESCRIPTION
+    Unlike Stop-Process, which ends a process at once, this asks it to stop the way Ctrl+C in its window
+    would, so it can save its work and clean up. Only the target gets the signal, not the rest of its
+    console. With -Wait the command waits for it to exit; with -ForceAfter it ends it if it is still
+    running then. Each process gives one result; a failure is a non-terminating error (use
+    -ErrorAction Stop to stop on it).
+
+    .PARAMETER Id
+    The process ID. Process objects from Get-Process bind to it from the pipeline.
+
+    .PARAMETER Signal
+    SIGINT (Ctrl+C), SIGBREAK (Ctrl+Break), SIGCLOSE (the console close event), SIGTERM (asks the app to
+    close: WM_CLOSE to its windows, or for a console app its close event) or SIGKILL (ends it at once).
+
+    .PARAMETER Tree
+    Signal the process and all its descendants, deepest first, each alone.
+
+    .PARAMETER ChildrenOnly
+    Signal only its descendants.
+
+    .PARAMETER Wait
+    Seconds to wait for the process to exit after the signal. Still running then is an error.
+
+    .PARAMETER ForceAfter
+    Seconds after which a process still running is ended (TerminateProcess). Waits for it too.
+
+    .PARAMETER AllowConsoleWide
+    Let SIGINT and SIGBREAK reach every process on the target's console when the target can't be signaled
+    alone, as pressing Ctrl+C there would.
+
+    .PARAMETER CloseEndsProcess
+    With SIGCLOSE: end the process after its close handler returns, as a real console close does.
+
+    .EXAMPLE
+    Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10
+
+    .EXAMPLE
+    Get-Process node | Send-ProcessSignal -Signal SIGINT -Tree -ForceAfter 5
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType('WindowsKill.Result', 'WindowsKill.TreeResult')]
+    param(
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [int[]]$Id,
+        [Parameter(Position = 1)]
+        [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGTERM', 'SIGKILL')]
+        [string]$Signal = 'SIGTERM',
+        [switch]$Tree,
+        [switch]$ChildrenOnly,
+        [ValidateRange(0, 3600)]
+        [double]$Wait = -1,
+        [ValidateRange(0.001, 3600)]
+        [double]$ForceAfter = -1,
+        [switch]$AllowConsoleWide,
+        [switch]$CloseEndsProcess
+    )
+    begin {
+        if (-not (Test-Path -LiteralPath $script:Exe)) {
+            throw "windows-kill: $($script:Exe) is missing; reinstall the module."
+        }
+        $options = [System.Collections.Generic.List[string]]::new()
+        $options.Add("-$Signal")
+        $options.Add('--json')
+        if ($Signal -eq 'SIGKILL') { $options.Add('--allow-terminate') } # naming SIGKILL is the opt-in
+        if ($Tree) { $options.Add('--tree') }
+        if ($ChildrenOnly) { $options.Add('--children') }
+        if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
+        if ($CloseEndsProcess) { $options.Add('--close-ends-process') }
+        # Whole milliseconds, a positive time never 0, as the other packages round.
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+    }
+    process {
+        foreach ($processId in $Id) {
+            if (-not $PSCmdlet.ShouldProcess("process $processId", "send $Signal")) { continue }
+            $info = [System.Diagnostics.ProcessStartInfo]::new($script:Exe)
+            $info.Arguments = (@($options) + "$processId") -join ' ' # only fixed words and numbers
+            $info.UseShellExecute = $false
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            # Shares this console, so Ctrl+C here ends a long wait too (nothing is forced after it).
+            $run = [System.Diagnostics.Process]::Start($info)
+            $stderr = $run.StandardError.ReadToEndAsync()
+            $stdout = $run.StandardOutput.ReadToEnd()
+            $run.WaitForExit()
+            $code = $run.ExitCode
+            $run.Dispose()
+            $result = $null
+            if ($stdout.Trim()) {
+                $json = $stdout | ConvertFrom-Json
+                $result = ConvertTo-Result $json $(if ($Tree -or $ChildrenOnly) { 'WindowsKill.TreeResult' } else { 'WindowsKill.Result' })
+            }
+            if ($code -eq 0) {
+                $result
+                continue
+            }
+            $message = $script:ExitMessages[$code]
+            if (-not $message) { $message = "exit code $code" }
+            if ($result -and $result.PSObject.Properties['Reason'] -and $result.Reason) { $message += " ($($result.Reason))" }
+            $detail = $stderr.Result.Trim()
+            if ($detail) { $message += ": $detail" }
+            $category = switch ($code) {
+                { $_ -in 1, 2 } { 'InvalidArgument' } 3 { 'ObjectNotFound' } 4 { 'PermissionDenied' }
+                8 { 'OperationTimeout' } default { 'NotSpecified' }
+            }
+            $record = [System.Management.Automation.ErrorRecord]::new(
+                [System.ComponentModel.Win32Exception]::new("windows-kill: process ${processId}: $message"),
+                "WindowsKill.Exit$code", [System.Management.Automation.ErrorCategory]::$category, $result)
+            $PSCmdlet.WriteError($record)
+        }
+    }
+}
+
+Export-ModuleMember -Function Send-ProcessSignal

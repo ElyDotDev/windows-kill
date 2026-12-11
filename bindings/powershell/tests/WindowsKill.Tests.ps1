@@ -1,0 +1,107 @@
+# Pester 5 tests of the WindowsKill module, on Windows, in Windows PowerShell 5.1 and PowerShell 7. The module
+# needs bin\<arch>\windows-kill.exe (CI copies the build there). Targets: ping in a console of its own; it ends
+# on Ctrl+C, and on Ctrl+Break prints its statistics and goes on, so it is a process that ignores the signal.
+
+BeforeAll {
+    $module = Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1'
+    Import-Module $module -Force
+
+    # ping in a hidden console of its own (CreateNoWindow), returned once it printed its first line, which
+    # comes after it set its Ctrl handler.
+    function Start-Target {
+        $info = [System.Diagnostics.ProcessStartInfo]::new('ping', '-n 60 127.0.0.1')
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $p = [System.Diagnostics.Process]::Start($info)
+        while ($p.StandardOutput.ReadLine() -eq '') { }
+        $p
+    }
+}
+
+AfterAll {
+    Get-Process ping -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'The module' {
+    It 'has the version in include/windows_kill.h' {
+        $header = Get-Content (Join-Path $PSScriptRoot '..\..\..\include\windows_kill.h') -Raw
+        $parts = 'MAJOR', 'MINOR', 'PATCH' | ForEach-Object { [regex]::Match($header, "#define WK_VERSION_$_ +(\d+)").Groups[1].Value }
+        $label = [regex]::Match($header, '#define WK_VERSION_PRERELEASE +"([^"]*)"').Groups[1].Value
+        $manifest = Import-PowerShellDataFile $module
+        $manifest.ModuleVersion | Should -Be ($parts -join '.')
+        $manifest.PrivateData.PSData.Prerelease | Should -Be ($label -replace '\.', '') # beta.10 is beta10 on the Gallery
+    }
+
+    It 'passes Test-ModuleManifest' {
+        Test-ModuleManifest $module | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Send-ProcessSignal' {
+    It 'sends Ctrl+C and waits for the exit' {
+        $target = Start-Target
+        $result = Send-ProcessSignal -Id $target.Id -Signal SIGINT -Wait 10
+        $result.Ok | Should -BeTrue
+        $result.Pid | Should -Be $target.Id
+        $result.Signal | Should -Be 'SIGINT'
+        $result.Exited | Should -BeTrue
+        $result.Forced | Should -BeFalse
+        $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.Result'
+    }
+
+    It 'takes processes from the pipeline' {
+        $target = Start-Target
+        $result = Get-Process -Id $target.Id | Send-ProcessSignal -Signal SIGINT -Wait 10
+        $result.Exited | Should -BeTrue
+    }
+
+    It 'ends one that ignores the signal after -ForceAfter' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGBREAK -ForceAfter 0.5
+        $result.Forced | Should -BeTrue
+        $result.Exited | Should -BeTrue
+    }
+
+    It 'reports a process still running after -Wait as an error, with the result' {
+        $target = Start-Target
+        $err = $null
+        $result = Send-ProcessSignal $target.Id SIGBREAK -Wait 0.5 -ErrorVariable err -ErrorAction SilentlyContinue
+        $result | Should -BeNullOrEmpty
+        $err[0].CategoryInfo.Category | Should -Be 'OperationTimeout'
+        $err[0].TargetObject.Exited | Should -BeFalse
+        Stop-Process -Id $target.Id -Force
+    }
+
+    It 'ends a process with SIGKILL, with no extra switch' {
+        $target = Start-Target
+        (Send-ProcessSignal $target.Id SIGKILL -Wait 5).Exited | Should -BeTrue
+    }
+
+    It 'reports a missing process, and stops on it with -ErrorAction Stop' {
+        { Send-ProcessSignal 0x7FFFFFF0 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
+        $err = $null
+        Send-ProcessSignal 0x7FFFFFF0 SIGINT -ErrorVariable err -ErrorAction SilentlyContinue
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
+    It 'signals a tree, and -ChildrenOnly with no children is no such process' {
+        $target = Start-Target
+        $tree = Send-ProcessSignal $target.Id SIGINT -Tree -Wait 10
+        $tree.Ok | Should -BeTrue
+        $tree.PSObject.TypeNames[0] | Should -Be 'WindowsKill.TreeResult'
+        @($tree.Processes).Count | Should -Be 1
+        $tree.Processes[0].Exited | Should -BeTrue
+
+        $lone = Start-Target
+        { Send-ProcessSignal $lone.Id SIGINT -ChildrenOnly -ErrorAction Stop } | Should -Throw '*no such process*'
+        Stop-Process -Id $lone.Id -Force
+    }
+
+    It 'does nothing with -WhatIf' {
+        $target = Start-Target
+        Send-ProcessSignal $target.Id SIGKILL -WhatIf | Should -BeNullOrEmpty
+        $target.HasExited | Should -BeFalse
+        Stop-Process -Id $target.Id -Force
+    }
+}

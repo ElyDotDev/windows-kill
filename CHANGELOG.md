@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### PowerShell module (new)
+- `WindowsKill` on the PowerShell Gallery, for Windows PowerShell 5.1 and PowerShell 7: `Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10`, or `Get-Process node | Send-ProcessSignal SIGINT -Tree -ForceAfter 5`. A graceful `Stop-Process`, with `-Tree`, `-ChildrenOnly`, `-Wait`, `-ForceAfter`, `-WhatIf` and a result object per process; a failure is a non-terminating error. It runs the signed `windows-kill.exe` of the machine's architecture, which it carries. See [bindings/powershell](bindings/powershell#readme).
+
 ## 4.0.0-beta.9
 
 Still a beta: details may change before 4.0.0.

@@ -1,0 +1,44 @@
+# WindowsKill for PowerShell
+
+[![PowerShell Gallery](https://img.shields.io/powershellgallery/v/WindowsKill?include_prereleases)](https://www.powershellgallery.com/packages/WindowsKill) [![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+
+`Stop-Process` ends a process on the spot: no chance to save, flush or clean up. `Send-ProcessSignal` asks it to stop the way Ctrl+C in its window would, and only that process gets it, not the rest of its console.
+
+```powershell
+Install-Module WindowsKill -AllowPrerelease
+Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10
+Get-Process node | Send-ProcessSignal SIGINT -Tree -ForceAfter 5
+```
+
+Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Server 2016 and newer.
+
+## Send-ProcessSignal
+
+| Parameter | |
+| --- | --- |
+| `-Id` | The process ID. Objects from `Get-Process` bind from the pipeline. |
+| `-Signal` | `SIGINT` (Ctrl+C), `SIGBREAK` (Ctrl+Break), `SIGCLOSE` (the console close), `SIGTERM` (the default: asks the app to close, as clicking X would) or `SIGKILL` (ends it at once). |
+| `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?". |
+| `-ChildrenOnly` | Signals only its descendants. |
+| `-Wait` | Seconds to wait for it to exit. Still running then is an error. |
+| `-ForceAfter` | Seconds after which a process still running is ended. Nothing is forced if the signal itself didn't get through. |
+| `-AllowConsoleWide` | Lets Ctrl+C and Ctrl+Break reach the whole console when the target can't be signaled alone. |
+| `-CloseEndsProcess` | With `SIGCLOSE`, ends the process after its handler, as a real console close does. |
+
+It supports `-WhatIf` and `-Confirm`.
+
+Each process gives a result object (`WindowsKill.Result`, or `WindowsKill.TreeResult` with `-Tree` and `-ChildrenOnly`, whose `Processes` lists each one): `Ok`, `Pid`, `Signal`, `Method`, `Exited`, `Forced` and more, the same fields as the npm and Python packages' results. A failure is a non-terminating error whose `TargetObject` is that result; add `-ErrorAction Stop` to stop on it. The error category says what went wrong: `ObjectNotFound` (no such process), `PermissionDenied`, `OperationTimeout` (still running after `-Wait`), `InvalidArgument`.
+
+A process started in a new process group (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens. `SIGBREAK` reaches it.
+
+## How it works
+
+The module carries the signed `windows-kill.exe` for each architecture and runs the one for your machine, with `--json`. In a 64-bit PowerShell, `wk-helper-x86.exe` next to it reaches 32-bit programs. See the [main README](https://github.com/ElyDotDev/windows-kill#readme) for what each signal does.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). The files in this module are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+
+## License
+
+MIT
