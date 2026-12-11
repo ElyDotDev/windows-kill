@@ -92,9 +92,9 @@ Options:
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
-A process started in a new process group (and anything it starts) ignores
-Ctrl+C: it is delivered and reported sent, but nothing happens. -SIGBREAK reaches
-such a process."""
+A process started in a new process group without a console of its own (and
+anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
+nothing happens. -SIGBREAK reaches such a process."""
 
 _LIST = """Available signal types
 \t(1) (SIGBREAK) : CTRL + Break

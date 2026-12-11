@@ -82,7 +82,7 @@ The Promise forms run each call on a thread of its own, so a slow send or a long
 
 Off Windows, every signal `process.kill` accepts.
 
-> **Ctrl+C that does nothing?** A process started in a new process group ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. The result's `ctrlCIgnored` is then true (when it can be read). Send `SIGBREAK` to those.
+> **Ctrl+C that does nothing?** A process started in a new process group without a console of its own ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. The result's `ctrlCIgnored` is then true (when it can be read). Send `SIGBREAK` to those.
 
 ### Options
 

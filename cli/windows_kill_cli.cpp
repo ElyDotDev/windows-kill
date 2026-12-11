@@ -221,9 +221,9 @@ void print_help() {
         "  --trace            print each delivery attempt to stderr\n"
         "  --json             print the result as one JSON object, for scripts; the exit\n"
         "                     code is the same\n"
-        "A process started in a new process group (and anything it starts) ignores\n"
-        "Ctrl+C: it is delivered and reported sent, but nothing happens. -SIGBREAK reaches\n"
-        "such a process.\n");
+        "A process started in a new process group without a console of its own (and\n"
+        "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
+        "nothing happens. -SIGBREAK reaches such a process.\n");
 }
 
 void print_list() {

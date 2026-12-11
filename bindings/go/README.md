@@ -48,7 +48,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | `SigClose` | The console close event, as when its console window is closed. |
 | `SigKill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `SigBreak` to those, or set `ForceAfter`.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `SigBreak` to those, or set `ForceAfter`.
 
 ### Options
 

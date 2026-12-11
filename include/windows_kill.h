@@ -117,7 +117,8 @@ static inline int wk_succeeded(wk_status status) {
  * Statuses (wk_status):
  *   WK_OK         the signal was delivered to the target: a Ctrl event was generated, a thread
  *                 was started in the target, or the process was terminated. A process started
- *                 in a new process group (CREATE_NEW_PROCESS_GROUP, Node's `detached: true`), or by
+ *                 in a new process group without a console of its own (CREATE_NEW_PROCESS_GROUP,
+ *                 Node's `detached: true`), or by
  *                 one, ignores Ctrl+C unless it turns it back on: WK_SIGINT is still WK_OK, and
  *                 nothing happens. WK_SIGBREAK reaches it.
  *   WK_REQUESTED  the request was posted (WM_CLOSE), but the target may still refuse it. Check
