@@ -141,7 +141,7 @@ int wmain(int argc, wchar_t* argv[]) {
             const std::string expected = "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
                                          ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
                                          "\"reason\":null,\"win32_error\":0,\"others_may_have_received\":false,"
-                                         "\"process_not_ended\":false,\"exited\":true,\"forced\":false}";
+                                         "\"process_not_ended\":false,\"ctrl_c_ignored\":false,\"exited\":true,\"forced\":false}";
             CHECK(cli_code == 0);
             CHECK(json == expected);
             std::printf("json: cli exit=%ld, output %s\n", cli_code, json.c_str());

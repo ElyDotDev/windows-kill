@@ -118,6 +118,9 @@ interface KillResultCommon {
   othersMayHaveReceived: boolean;
   /** SIGCLOSE with closeEndsProcess: the process was still running afterwards and could not be ended. */
   processNotEnded: boolean;
+  /** SIGINT sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so
+   *  nothing happens: SIGBREAK reaches it. False when that couldn't be read (added in 4.0.0-beta.11). */
+  ctrlCIgnored: boolean;
   /** With wait: whether the process exited in time; undefined without wait. */
   exited: boolean | undefined;
   /** With forceAfter: it was still running then, and SIGKILL was sent. */
@@ -256,6 +259,7 @@ const flagAllowTerminate = 0x08;
 const flagAllowConsoleWide = 0x10;
 const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
+const noteCtrlCIgnored = 0x04;
 const maxWait = 0xfffffffe;
 const maxTimerMs = 0x7fffffff;
 const maxCloseEnd = 3600000;
@@ -480,6 +484,7 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
     win32Error: o.win32Error,
     othersMayHaveReceived: (o.notes & noteOthersMayHaveReceived) !== 0,
     processNotEnded: (o.notes & noteProcessNotEnded) !== 0,
+    ctrlCIgnored: (o.notes & noteCtrlCIgnored) !== 0,
     exited: o.exited < 0 ? undefined : o.exited === 1,
     forced: o.forced,
   } as KillResult;
@@ -505,7 +510,7 @@ function posixResult(request: Request, status: KillStatus): KillResult {
   return {
     ok: status === 'ok', requested: false, pid: request.pid, signal: request.signal,
     method: status === 'ok' ? 'process.kill' : null, status, reason: null, win32Error: 0,
-    othersMayHaveReceived: false, processNotEnded: false, exited: undefined, forced: false,
+    othersMayHaveReceived: false, processNotEnded: false, ctrlCIgnored: false, exited: undefined, forced: false,
   } as KillResult;
 }
 

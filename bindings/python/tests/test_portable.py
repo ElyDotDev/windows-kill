@@ -113,7 +113,7 @@ def test_windows_kill_error() -> None:
 
 
 def test_results_are_frozen() -> None:
-    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, None, False)
+    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, None, False)
     with pytest.raises(AttributeError):
         result.ok = False  # type: ignore[misc]
     assert pickle.loads(pickle.dumps(result)) == result
@@ -295,6 +295,7 @@ def test_the_command_json(pids: list[int]) -> None:
         "win32_error": 0,
         "others_may_have_received": False,
         "process_not_ended": False,
+        "ctrl_c_ignored": False,
         "exited": None,
         "forced": False,
     }

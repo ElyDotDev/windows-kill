@@ -108,6 +108,10 @@ type Outcome struct {
 	// ProcessNotEnded: SigClose with CloseEndsProcess, and it was still running after its handler and
 	// couldn't be ended.
 	ProcessNotEnded bool
+
+	// CtrlCIgnored: SigInt sent, but the process ignores Ctrl+C (started in a new process group, or it
+	// turned Ctrl+C off), so nothing happens: SigBreak reaches it. False when that couldn't be read.
+	CtrlCIgnored bool
 }
 
 // Status is why a signal wasn't sent.
@@ -250,6 +254,7 @@ const (
 	flagAllowConsoleWide = 0x10
 	noteOthersMayHave    = 0x01
 	noteProcessNotEnded  = 0x02
+	noteCtrlCIgnored     = 0x04
 	noWait               = 0xFFFFFFFF
 	maxWait              = 0xFFFFFFFE
 	treeDescendantsOnly  = 0x01
@@ -315,6 +320,7 @@ func (r *processResult) result() (Outcome, error) {
 		Forced:                r.forced != 0,
 		OthersMayHaveReceived: r.notes&noteOthersMayHave != 0,
 		ProcessNotEnded:       r.notes&noteProcessNotEnded != 0,
+		CtrlCIgnored:          r.notes&noteCtrlCIgnored != 0,
 	}, nil
 }
 

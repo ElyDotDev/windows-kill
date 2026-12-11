@@ -12,6 +12,8 @@ namespace wk::core {
 
 namespace {
 
+constexpr std::uint32_t kQueryAndRead = 0x1000 | 0x0010; /* PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ */
+
 constexpr std::array<Strategy, 4> kStrategies{{
     {WK_METHOD_KERNEL32_LOOKUP, "kernel32-lookup", kernel32_lookup},
     {WK_METHOD_HELPER_ATTACH,   "helper-attach",   helper_attach},
@@ -26,6 +28,21 @@ void trace(std::uint32_t flags, const char* name, const Outcome& outcome) {
     std::fprintf(stderr, "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx\n",
                  name, static_cast<int>(outcome.attempt),
                  static_cast<unsigned long>(outcome.win32_error), static_cast<unsigned long>(outcome.notes));
+}
+
+/* WK_NOTE_CTRL_C_IGNORED if the target ignores Ctrl+C, read before anything is sent; 0 if not or unknown. */
+std::uint32_t ctrl_c_ignored_note(const Request& request) {
+    if (request.process == nullptr) {
+        return 0;
+    }
+    std::uint32_t error = 0;
+    void* readable = open_for(request.pid, request.process, kQueryAndRead, error);
+    if (readable == nullptr) {
+        return 0;
+    }
+    const bool ignored = ignores_ctrl_c(readable);
+    close_target(readable);
+    return ignored ? WK_NOTE_CTRL_C_IGNORED : 0;
 }
 
 } // namespace
@@ -76,6 +93,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     result.reason = WK_REASON_NOT_SUPPORTED;
     wk_reason best = WK_REASON_NONE;
     bool saw_no_console = false;
+    const std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
 
     for (std::size_t i = 0; i < count; ++i) {
         const Strategy& strategy = table[i];
@@ -100,7 +118,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
             /* The delivering method's own error (normally 0), not one left by an earlier failed method. */
             result.win32_error = outcome.win32_error;
             result.reason = WK_REASON_NONE;
-            result.notes = outcome.notes;
+            result.notes = outcome.notes | ctrl_c_note;
             return result;
         }
         if (reason_rank(outcome.reason) > reason_rank(best)) {

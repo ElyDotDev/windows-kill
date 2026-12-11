@@ -140,6 +140,12 @@ bool process_start_time(void* process, std::uint64_t& out);
 bool is_console_program(void* process);
 
 /*
+ * Whether `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ) ignores
+ * Ctrl+C; false when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
+ */
+bool ignores_ctrl_c(void* process);
+
+/*
  * Launches the helper with the protocol version and `args`, waits for it, and returns its exit code.
  * `extra_wait_ms` is added to the usual helper timeout, for a helper that waits on purpose.
  */

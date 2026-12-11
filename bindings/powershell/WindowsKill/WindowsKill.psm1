@@ -139,6 +139,10 @@ function Send-ProcessSignal {
                 $result = ConvertTo-Result $json $(if ($Tree -or $ChildrenOnly) { 'WindowsKill.TreeResult' } else { 'WindowsKill.Result' })
             }
             if ($code -eq 0) {
+                $ignored = if ($result.PSObject.Properties['Processes']) { @($result.Processes | Where-Object CtrlCIgnored) } else { @($result | Where-Object CtrlCIgnored) }
+                foreach ($r in $ignored) {
+                    Write-Warning "process $($r.Pid) ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. -Signal SIGBREAK reaches it."
+                }
                 $result
                 continue
             }

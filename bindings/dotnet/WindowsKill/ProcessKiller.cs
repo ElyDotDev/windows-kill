@@ -141,6 +141,11 @@ public sealed record KillOutcome
     /// <summary><see cref="Signal.Close"/> with <see cref="KillOptions.CloseEndsProcess"/>: it was still running
     /// after its handler and couldn't be ended.</summary>
     public bool ProcessNotEnded { get; init; }
+
+    /// <summary><see cref="Signal.Int"/> sent, but the process ignores Ctrl+C (started in a new process group,
+    /// or it turned Ctrl+C off), so nothing happens: <see cref="Signal.Break"/> reaches it. False when that couldn't
+    /// be read.</summary>
+    public bool CtrlCIgnored { get; init; }
 }
 
 /// <summary>A signal that wasn't sent, or a tree that couldn't be listed.</summary>
@@ -392,6 +397,7 @@ public static class ProcessKiller
             Forced = r.Forced != 0,
             OthersMayHaveReceived = (r.Notes & Native.NoteOthersMayHaveReceived) != 0,
             ProcessNotEnded = (r.Notes & Native.NoteProcessNotEnded) != 0,
+            CtrlCIgnored = (r.Notes & Native.NoteCtrlCIgnored) != 0,
         };
     }
 }

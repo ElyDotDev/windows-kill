@@ -297,6 +297,10 @@ void print_result(const wk_process_result& result, wk_signal sig, unsigned long 
             std::fprintf(stderr, "Warning: another process joined the target's console during the send and may "
                                  "have received the signal too.\n");
         }
+        if ((result.notes & WK_NOTE_CTRL_C_IGNORED) != 0) {
+            std::fprintf(stderr, "Warning: the process ignores Ctrl+C (started in a new process group, or it turned "
+                                 "Ctrl+C off), so nothing happens. -SIGBREAK reaches it.\n");
+        }
         return;
     }
     switch (result.status) {
@@ -364,11 +368,12 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
     print_json_text(std::strcmp(method, "none") == 0 ? nullptr : method);
     std::printf(",\"status\":\"%s\",\"reason\":", status_key(result.status));
     print_json_text(reason_key(result.reason));
-    std::printf(",\"win32_error\":%lu,\"others_may_have_received\":%s,\"process_not_ended\":%s,\"exited\":%s,"
-                "\"forced\":%s",
+    std::printf(",\"win32_error\":%lu,\"others_may_have_received\":%s,\"process_not_ended\":%s,"
+                "\"ctrl_c_ignored\":%s,\"exited\":%s,\"forced\":%s",
                 static_cast<unsigned long>(result.win32_error),
                 json_bool((result.notes & WK_NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0),
                 json_bool((result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0),
+                json_bool((result.notes & WK_NOTE_CTRL_C_IGNORED) != 0),
                 exited < 0 ? "null" : json_bool(exited == 1), json_bool(forced));
 }
 

@@ -129,6 +129,8 @@ struct result {
     }
     /* sigclose with close_end_ms: sent, but the process is still running and could not be ended. */
     [[nodiscard]] constexpr bool process_not_ended() const noexcept { return (notes & WK_NOTE_PROCESS_NOT_ENDED) != 0; }
+    /* sigint sent, but the process ignores Ctrl+C (WK_NOTE_CTRL_C_IGNORED): sigbreak reaches it. */
+    [[nodiscard]] constexpr bool ctrl_c_ignored() const noexcept { return (notes & WK_NOTE_CTRL_C_IGNORED) != 0; }
 };
 
 [[nodiscard]] inline const char* to_string(status s) noexcept {
