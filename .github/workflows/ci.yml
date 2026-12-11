@@ -906,6 +906,64 @@ jobs:
           JAVA8: ${{ steps.java8.outputs.path }}
         run: mvn -B -ntp surefire:test "-Djvm=$env:JAVA8\bin\java.exe"
 
+  # The MSYS2 recipe (packaging/msys2/PKGBUILD) built by makepkg from this commit (git archive standing in for
+  # the release's tarball), installed by pacman, and used by packaging/consumer-test: find_package, then a
+  # Ctrl+C through the installed helper. The program runs from PowerShell: the MSYS2 shell starts Windows
+  # programs with Ctrl+C turned off, and ping would inherit that.
+  msys2:
+    name: MSYS2 package (${{ matrix.msystem }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { msystem: UCRT64, os: windows-latest }
+          - { msystem: CLANG64, os: windows-latest }
+          - { msystem: CLANGARM64, os: windows-11-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        id: msys2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: false
+          install: base-devel git
+          pacboy: toolchain:p cmake:p ninja:p
+      - name: makepkg and pacman
+        shell: msys2 {0}
+        run: |
+          version=$(sed -n 's/^#define WK_VERSION_\(MAJOR\|MINOR\|PATCH\) \+\([0-9]\+\)$/\2/p' include/windows_kill.h | paste -sd.)
+          label=$(sed -n 's/^#define WK_VERSION_PRERELEASE \+"\(.*\)"$/\1/p' include/windows_kill.h)
+          [ -n "$label" ] && version="$version-$label"
+          pkgver=$(echo "$version" | sed -E 's/-([A-Za-z]+)\.?/\1/')
+          mkdir -p ../pkg
+          git config --global --add safe.directory "$PWD"
+          git archive --format=tar.gz --prefix="windows-kill-$version/" -o "../pkg/windows-kill-$version.tar.gz" HEAD
+          sum=$(sha256sum "../pkg/windows-kill-$version.tar.gz" | cut -d' ' -f1)
+          sed -e "s/@VERSION@/$version/; s/@PKGVER@/$pkgver/; s/@SOURCE_SHA256@/$sum/" \
+              -e 's#\.tar\.gz::[^"]*"#.tar.gz"#' packaging/msys2/PKGBUILD > ../pkg/PKGBUILD
+          grep -n '^source\|^pkgver\|^_tag' ../pkg/PKGBUILD
+          cd ../pkg
+          makepkg-mingw --syncdeps --force --noconfirm
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          pacman -Ql "$(ls *.pkg.tar.zst | sed 's/-[^-]*-[^-]*-any.pkg.tar.zst$//')"
+      - name: A program using it
+        shell: msys2 {0}
+        run: |
+          cmake -S packaging/consumer-test -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-consumer
+          ls build-consumer
+      - name: Run it
+        shell: pwsh
+        env:
+          PREFIX: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $env:PATH = "$env:PREFIX\${{ matrix.msystem }}\bin;$env:PATH" # the toolchain's runtime DLLs, as in MSYS2
+          & "$env:PREFIX/${{ matrix.msystem }}/bin/windows-kill.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build-consumer/consumer.exe
+          exit $LASTEXITCODE
+
   # The Chocolatey, Scoop and winget packages (packaging/), filled in for the newest published release and
   # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,
   # and a Ctrl+C to a program on another console. They are published from 4.0.0 on (packaging/README.md).

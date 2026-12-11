@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### MSYS2 package (new)
+- A recipe for MSYS2's `mingw-w64-windows-kill` (`packaging/msys2/PKGBUILD`, UCRT64, CLANG64 and CLANGARM64): the library as a DLL with its headers and CMake package, the helper and `windows-kill.exe`, built from the release's source. CI builds it with `makepkg`, installs it with `pacman` and uses it from a program. It goes to MSYS2 with 4.0.0.
+
 ### Java package (new)
 - `io.github.elydotdev:windows-kill` on Maven Central, for Java 8 and later: `ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(...).forceAfter(...))`, `killTree`, and `killAsync` / `killTreeAsync`, whose `CompletableFuture.cancel` ends the wait with nothing forced after it. A signal that wasn't sent throws `WindowsKillException`. It calls `windows_kill.dll` through JNA; the JAR carries the DLL and helpers for x64, x86 and ARM64 and writes them to `%LOCALAPPDATA%\windows-kill` on first use, except in an elevated process, which needs `-Dwindowskill.dir`. See [bindings/java](bindings/java#readme).
 
