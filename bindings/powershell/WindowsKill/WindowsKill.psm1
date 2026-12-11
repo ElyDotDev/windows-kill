@@ -121,8 +121,11 @@ function Send-ProcessSignal {
             $run = [System.Diagnostics.Process]::Start($info)
             try {
                 $stderr = $run.StandardError.ReadToEndAsync()
-                $stdout = $run.StandardOutput.ReadToEnd()
-                $run.WaitForExit()
+                $stdoutTask = $run.StandardOutput.ReadToEndAsync()
+                # Short waits, not one long call: a stop takes effect between statements, so finally runs at once.
+                while (-not $run.WaitForExit(100)) { }
+                $run.WaitForExit() # and the output read to its end
+                $stdout = $stdoutTask.Result
                 $code = $run.ExitCode
             } finally {
                 # The command stopped some other way (a host's stop button, a job stopped): end the wait, and with

@@ -64,8 +64,9 @@ public final class ProcessKiller {
 
     /**
      * {@link #kill(long, Signal, KillOptions)} on a thread of its own. Cancelling the future ends the wait at once,
-     * and nothing is forced after it; cancelled before the send began, nothing is sent. So a cancelled future doesn't
-     * say which: nothing was sent, or the signal was and its outcome is dropped. A signal already sent can't be taken
+     * and nothing is forced after it; cancelled before the worker began, nothing is sent (a cancel just as it begins
+     * may still be followed by the send). So a cancelled future doesn't say which: nothing was sent, or the signal
+     * was and its outcome is dropped. A signal already sent can't be taken
      * back: that includes {@link KillOptions#closeEndsProcess}'s end after the close handler.
      */
     public static CompletableFuture<KillOutcome> killAsync(long pid, Signal signal, KillOptions options) {
@@ -156,28 +157,28 @@ public final class ProcessKiller {
                 throw new IllegalStateException("windows-kill: can't create a cancel (out of memory?)");
             }
             future.cancel = cancel;
-            Thread worker = new Thread(() -> {
-                try {
-                    boolean go;
-                    synchronized (future.lock) {
-                        go = !future.cancelled;
-                    }
-                    if (go) { // cancelled before it began: nothing is sent
-                        future.complete(send.apply(cancel));
-                    }
-                } catch (Throwable t) {
-                    future.completeExceptionally(t);
-                } finally {
-                    synchronized (future.lock) {
-                        WkNative.lib().wk_cancel_free(cancel);
-                        future.cancel = null;
-                    }
-                }
-            }, "windows-kill");
-            worker.setDaemon(false);
             try {
+                Thread worker = new Thread(() -> {
+                    try {
+                        boolean go;
+                        synchronized (future.lock) {
+                            go = !future.cancelled;
+                        }
+                        if (go) { // cancelled before it began: nothing is sent
+                            future.complete(send.apply(cancel));
+                        }
+                    } catch (Throwable t) {
+                        future.completeExceptionally(t);
+                    } finally {
+                        synchronized (future.lock) {
+                            WkNative.lib().wk_cancel_free(cancel);
+                            future.cancel = null;
+                        }
+                    }
+                }, "windows-kill");
+                worker.setDaemon(false);
                 worker.start();
-            } catch (Throwable t) { // no thread (out of memory): nothing sent, and the cancel is freed here
+            } catch (Throwable t) { // no thread (out of memory, a SecurityException): nothing sent; freed here
                 WkNative.lib().wk_cancel_free(cancel);
                 future.cancel = null;
                 throw t;
