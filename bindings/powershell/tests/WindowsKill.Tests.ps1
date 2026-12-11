@@ -24,7 +24,7 @@ BeforeAll {
 AfterAll {
     # Only the targets these tests started, left running by a failed test.
     foreach ($p in $script:started) {
-        try { if (-not $p.HasExited) { $p.Kill() } } catch [System.InvalidOperationException] { } # exited meanwhile
+        try { if (-not $p.HasExited) { $p.Kill() } } catch { } # it may exit between the check and Kill()
         $p.Dispose()
     }
 }
