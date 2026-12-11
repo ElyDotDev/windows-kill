@@ -40,29 +40,7 @@ class ProcessKillerTest {
         do {
             line = out.readLine();
         } while (line != null && line.isEmpty());
-        return pidOf(target);
-    }
-
-    /** Java 8 has no Process.pid(): through the handle field and kernel32's GetProcessId. */
-    private static long pidOf(Process p) {
-        try {
-            java.lang.reflect.Method pid = Process.class.getMethod("pid"); // Java 9+
-            return (Long) pid.invoke(p);
-        } catch (ReflectiveOperationException e) {
-            try {
-                java.lang.reflect.Field handle = p.getClass().getDeclaredField("handle");
-                handle.setAccessible(true);
-                com.sun.jna.Pointer h = new com.sun.jna.Pointer(handle.getLong(p));
-                Kernel32 k = com.sun.jna.Native.load("kernel32", Kernel32.class);
-                return k.GetProcessId(h) & 0xFFFFFFFFL;
-            } catch (ReflectiveOperationException e2) {
-                throw new IllegalStateException(e2);
-            }
-        }
-    }
-
-    public interface Kernel32 extends com.sun.jna.win32.StdCallLibrary {
-        int GetProcessId(com.sun.jna.Pointer process);
+        return ProcessKiller.pidOf(target);
     }
 
     @AfterEach
@@ -141,6 +119,17 @@ class ProcessKillerTest {
         assertEquals(Boolean.TRUE, o.exited(), o.toString());
         assertFalse(o.forced());
         assertNotNull(o.method());
+    }
+
+    /** The Process overload: its PID on Java 8 too, where Process has no pid(). */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void killTakesAProcess() throws IOException {
+        long pid = startTarget();
+        KillOutcome o = ProcessKiller.kill(target, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        assertEquals(pid, o.pid());
+        assertEquals(Boolean.TRUE, o.exited(), o.toString());
+        assertThrows(NullPointerException.class, () -> ProcessKiller.kill((Process) null, Signal.INT));
     }
 
     @Test

@@ -12,22 +12,20 @@ On Windows, `Process.destroy()` and `ProcessHandle.destroy()` end a process on t
 </dependency>
 ```
 
-Java 9 and later (`Process.pid()`); on Java 8, get the PID another way and pass it the same.
-
 ```java
 import io.github.elydotdev.windowskill.*;
 import java.time.Duration;
 
 Process p = new ProcessBuilder("my-server.exe").start();
 // Ctrl+C, wait up to 10 s, and end it if it's still running after 5.
-KillOutcome o = ProcessKiller.kill(p.pid(), Signal.INT,
+KillOutcome o = ProcessKiller.kill(p, Signal.INT,
         KillOptions.defaults().waitFor(Duration.ofSeconds(10)).forceAfter(Duration.ofSeconds(5)));
 System.out.println(o.exited() + " " + o.forced());
 ```
 
 ## API
 
-- `ProcessKiller.kill(pid, signal[, options])` sends one signal; `killTree` sends it to the process and all its descendants, deepest first (for a program started through `cmd /c` or a launcher). A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?".
+- `ProcessKiller.kill(process or pid, signal[, options])` sends one signal. A `Process` works on Java 8 too, which has no `Process.pid()`; for any other process, pass its PID. `killTree` sends it to the process and all its descendants, deepest first (for a program started through `cmd /c` or a launcher). A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?".
 - `killAsync` and `killTreeAsync` return a `CompletableFuture`; cancelling it ends the wait at once, and nothing is forced after it. A signal already on its way still arrives: a tree's sends, once begun, all go on (`Signal.KILL` included), and a single send's `closeEndsProcess` (for single sends only; a tree refuses it) still ends the process after the close handler.
 - `Signal`: `INT` (Ctrl+C), `BREAK` (Ctrl+Break), `CLOSE` (the console close), `TERM` (asks the app to close, as clicking X would; it may refuse: `requested()`), `KILL` (ends it at once).
 - `KillOptions`: `waitFor`, `forceAfter`, `allowConsoleWide`, `allowEndSession` (SIGTERM to an app with no visible window, as an installer asks it to close), `closeEndsProcess`, `descendantsOnly`, `methods`, `trace`. Immutable; each returns a changed copy.

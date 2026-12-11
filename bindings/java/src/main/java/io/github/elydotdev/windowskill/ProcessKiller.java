@@ -30,7 +30,7 @@ public final class ProcessKiller {
     /**
      * Sends {@code signal} to process {@code pid}, then (with {@link KillOptions#waitFor} or {@link
      * KillOptions#forceAfter}) waits for it. A process still running after the wait is no error: {@link
-     * KillOutcome#exited()} is false. With a Java 9+ {@code Process}, pass {@code process.pid()}.
+     * KillOutcome#exited()} is false. For a {@code Process} you started, see {@link #kill(Process, Signal, KillOptions)}.
      *
      * @throws WindowsKillException the signal wasn't sent; or, with status {@code SYSTEM}, a helper ran but its
      *     outcome is unknown, and the signal may have been sent
@@ -76,6 +76,91 @@ public final class ProcessKiller {
     /** {@link #killTree(long, Signal, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
     public static CompletableFuture<TreeOutcome> killTreeAsync(long pid, Signal signal, KillOptions options) {
         return Cancelable.run(cancel -> killTreeWith(pid, signal, options, cancel));
+    }
+
+    /**
+     * {@link #kill(long, Signal, KillOptions)} for a {@code Process} this JVM started, on Java 8 too (which has no
+     * {@code Process.pid()}). While the {@code Process} is reachable, Java keeps its handle open, so Windows can't
+     * give its PID to another process: this call keeps it reachable until it returns.
+     *
+     * @throws IllegalArgumentException not a process the JVM started (its PID can't be read)
+     */
+    public static KillOutcome kill(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        try {
+            return killWith(pid, signal, options, null);
+        } finally {
+            keepAlive(process);
+        }
+    }
+
+    /** {@link #kill(Process, Signal, KillOptions)} with the default options: no wait. */
+    public static KillOutcome kill(Process process, Signal signal) {
+        return kill(process, signal, KillOptions.defaults());
+    }
+
+    /** {@link #killTree(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
+    public static TreeOutcome killTree(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        try {
+            return killTreeWith(pid, signal, options, null);
+        } finally {
+            keepAlive(process);
+        }
+    }
+
+    /** {@link #killTree(Process, Signal, KillOptions)} with the default options: no wait. */
+    public static TreeOutcome killTree(Process process, Signal signal) {
+        return killTree(process, signal, KillOptions.defaults());
+    }
+
+    /** {@link #killAsync(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
+    public static CompletableFuture<KillOutcome> killAsync(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        return Cancelable.run(cancel -> {
+            try {
+                return killWith(pid, signal, options, cancel);
+            } finally {
+                keepAlive(process);
+            }
+        });
+    }
+
+    /** {@link #killTreeAsync(long, Signal, KillOptions)} for a {@code Process}. */
+    public static CompletableFuture<TreeOutcome> killTreeAsync(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        return Cancelable.run(cancel -> {
+            try {
+                return killTreeWith(pid, signal, options, cancel);
+            } finally {
+                keepAlive(process);
+            }
+        });
+    }
+
+    /** Written so the JIT can't drop a reference before this point (Java 8 has no Reference.reachabilityFence). */
+    private static volatile Object reachable;
+
+    private static void keepAlive(Object o) {
+        reachable = o;
+        reachable = null;
+    }
+
+    /** A Process's PID: pid() on Java 9+; on Java 8, the Windows handle Java keeps in it, through GetProcessId. */
+    static long pidOf(Process process) {
+        if (process == null) {
+            throw new NullPointerException("process");
+        }
+        try {
+            return (Long) Process.class.getMethod("pid").invoke(process);
+        } catch (NoSuchMethodException e) {
+            return WkNative.processId(process); // Java 8
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            // A Process of another kind: pid() is unsupported.
+            throw new IllegalArgumentException("windows-kill: this Process has no PID", e.getCause());
+        } catch (IllegalAccessException e) {
+            throw new IllegalArgumentException("windows-kill: this Process has no PID", e);
+        }
     }
 
     private static int pid32(long pid) {
