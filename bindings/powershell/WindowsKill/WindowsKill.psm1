@@ -98,7 +98,7 @@ function Send-ProcessSignal {
             throw "windows-kill: $($script:Exe) is missing; reinstall the module."
         }
         $options = [System.Collections.Generic.List[string]]::new()
-        $options.Add("-$Signal")
+        $options.Add("-$($Signal.ToUpperInvariant())") # ValidateSet lets sigint through; the CLI wants -SIGINT
         $options.Add('--json')
         if ($Signal -eq 'SIGKILL') { $options.Add('--allow-terminate') } # naming SIGKILL is the opt-in
         if ($Tree) { $options.Add('--tree') }

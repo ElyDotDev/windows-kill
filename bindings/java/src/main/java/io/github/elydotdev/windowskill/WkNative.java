@@ -1,6 +1,7 @@
 package io.github.elydotdev.windowskill;
 
 import com.sun.jna.Library;
+import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Platform;
@@ -237,7 +238,8 @@ final class WkNative {
                     continue;
                 }
                 // Written beside it, then moved over it: a reader never sees half a file.
-                Path partial = dir.resolve(f.getKey() + "." + ProcessIds.self() + ".partial");
+                // A name of its own: two class loaders in one JVM share the PID, and could truncate each other's file.
+                Path partial = Files.createTempFile(dir, f.getKey() + ".", ".partial");
                 Files.write(partial, f.getValue());
                 try {
                     Files.move(partial, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -276,13 +278,14 @@ final class WkNative {
         private Elevation() {
         }
 
-        public interface Advapi32 extends Library {
+        // StdCallLibrary: Windows APIs are __stdcall, which differs from C calls on 32-bit Java.
+        public interface Advapi32 extends StdCallLibrary {
             boolean OpenProcessToken(Pointer process, int access, PointerByReference token);
 
             boolean GetTokenInformation(Pointer token, int infoClass, Pointer info, int length, IntByReference returned);
         }
 
-        public interface Kernel32 extends Library {
+        public interface Kernel32 extends StdCallLibrary {
             Pointer GetCurrentProcess();
 
             boolean CloseHandle(Pointer handle);
@@ -306,18 +309,6 @@ final class WkNative {
             } finally {
                 kernel32.CloseHandle(token.getValue());
             }
-        }
-    }
-
-    /** This process's ID, on Java 8 too. */
-    static final class ProcessIds {
-        private ProcessIds() {
-        }
-
-        static String self() {
-            String name = java.lang.management.ManagementFactory.getRuntimeMXBean().getName(); // "pid@host"
-            int at = name.indexOf('@');
-            return at > 0 ? name.substring(0, at) : Long.toString(System.nanoTime());
         }
     }
 }

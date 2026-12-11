@@ -61,7 +61,7 @@ class ProcessKillerTest {
         }
     }
 
-    public interface Kernel32 extends com.sun.jna.Library {
+    public interface Kernel32 extends com.sun.jna.win32.StdCallLibrary {
         int GetProcessId(com.sun.jna.Pointer process);
     }
 

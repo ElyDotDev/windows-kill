@@ -7,7 +7,7 @@
 ```powershell
 Install-Module WindowsKill -AllowPrerelease
 Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10
-Get-Process node | Send-ProcessSignal SIGINT -Tree -ForceAfter 5
+Get-Process node | Send-ProcessSignal -Signal SIGINT -Tree -ForceAfter 5
 ```
 
 Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Server 2016 and newer.

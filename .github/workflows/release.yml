@@ -747,12 +747,16 @@ jobs:
           ../retry.ps1 'windows-kill on crates.io' { cargo add "windows-kill@=$env:VERSION" }
           cargo run -q -- $env:VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
       - name: Maven Central
         working-directory: smoke
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
-          ./retry.ps1 'windows-kill on Maven Central' { mvn -B -q -ntp dependency:get "-Dartifact=io.github.elydotdev:windows-kill:$env:VERSION" }
+          ./retry.ps1 'windows-kill on Maven Central' { mvn -B -q -ntp -U dependency:get "-Dartifact=io.github.elydotdev:windows-kill:$env:VERSION" }
           $m2 = "$HOME/.m2/repository"
           $jna = Get-ChildItem "$m2/net/java/dev/jna/jna" -Recurse -Filter 'jna-*.jar' | Select-Object -First 1
           $jar = "$m2/io/github/elydotdev/windows-kill/$env:VERSION/windows-kill-$env:VERSION.jar"
@@ -761,8 +765,9 @@ jobs:
           Copy-Item $jar java.zip
           Expand-Archive java.zip java-files
           $files = (Resolve-Path java-files/io/github/elydotdev/windowskill/native/x64).Path
-          Set-Content check.jsh "String v = io.github.elydotdev.windowskill.ProcessKiller.libraryVersion(); System.out.println(v); System.exit(v.equals(`"$env:VERSION`") ? 0 : 1);"
-          jshell "-R-Dwindowskill.dir=$files" --class-path $cp check.jsh
+          # A source-file program, so its exit code is the check's (jshell's System.exit ends only its agent).
+          Set-Content Check.java "public class Check { public static void main(String[] a) { String v = io.github.elydotdev.windowskill.ProcessKiller.libraryVersion(); System.out.println(v); System.exit(v.equals(`"$env:VERSION`") ? 0 : 1); } }"
+          java "-Dwindowskill.dir=$files" -cp $cp Check.java
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: PowerShell Gallery
         working-directory: smoke
