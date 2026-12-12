@@ -103,13 +103,13 @@ std::wstring final_path(const std::wstring& path) {
 }
 
 /*
- * The full path of `module` (nullptr: the executable), with symbolic links followed, or an empty
+ * The full path of `dll` (nullptr: the executable), with symbolic links followed, or an empty
  * path and the Win32 error (never 0).
  */
-PathOrError module_path(HMODULE module) {
+PathOrError module_path(HMODULE dll) {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
-        const DWORD length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+        const DWORD length = GetModuleFileNameW(dll, path.data(), static_cast<DWORD>(path.size()));
         if (length == 0) {
             return {{}, error_or(ERROR_PATH_NOT_FOUND)};
         }
@@ -122,14 +122,14 @@ PathOrError module_path(HMODULE module) {
 }
 
 PathOrError compute_module_directory() {
-    HMODULE module = nullptr;
+    HMODULE dll = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                                 GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(&module_directory), &module)) {
+                            reinterpret_cast<LPCWSTR>(&module_directory), &dll)) {
         return {{}, error_or(ERROR_MOD_NOT_FOUND)};
     }
 
-    PathOrError found = module_path(module);
+    PathOrError found = module_path(dll);
     if (found.error != 0) {
         return found;
     }
