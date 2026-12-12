@@ -88,15 +88,20 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
                                 L"-SIGINT --break-if-ignored ", L"-SIGINT "};
     const std::wstring args = L"/d /c \"\"" + cli_exe + L"\" " + options[static_cast<int>(mode)] +
                               std::to_wstring(target_pid) + L" > \"" + out + L"\" 2> \"" + err + L"\"\"";
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
     Child sender;
-    if (!launch(L"C:\\Windows\\System32\\cmd.exe", args, CREATE_NEW_CONSOLE, sender)) {
+    if (!launch(std::wstring(system) + L"\\cmd.exe", args, CREATE_NEW_CONSOLE, sender)) {
         std::fprintf(stderr, "could not start the CLI\n");
         ++failures;
         TerminateProcess(host.info.hProcess, 1);
         release(host);
         return;
     }
-    const long sender_exit = wait_for_exit(sender, kExitTimeoutMs);
+    const long sender_exit = wait_for_exit(sender, kExitTimeoutMs); /* -1 if it hung: no case expects that */
+    if (sender_exit == -1) {
+        TerminateProcess(sender.info.hProcess, 1);
+    }
     release(sender);
     Sleep(kSettleMs / 2);
 
