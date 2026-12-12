@@ -7,6 +7,7 @@ Still a beta: details may change before 4.0.0.
 ### Documentation
 - New [docs/signals.md](docs/signals.md): which handler each signal reaches in Python, .NET, Go, Java, PowerShell, Node.js and Rust, tested on Windows 11 for the first five. In short, Ctrl+C is the one every runtime treats as "stop gracefully"; Python runs a `SIGBREAK` handler only once a blocking call such as `time.sleep()` returns; .NET reports the close event as `SIGHUP`; PowerShell's `finally` and `clean` blocks run on Ctrl+C only.
 - New [docs/recipes.md](docs/recipes.md): stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, testing a shutdown handler in CI, and getting a JVM thread dump.
+- The npm package works in Deno 2 (`npm:windows-kill`), tested with Deno 2.9.9; its README says how to run it.
 - The README says which packages are published (4.0.0-beta.8 for now) and which come with the next published beta.
 
 ## 4.0.0-beta.12
