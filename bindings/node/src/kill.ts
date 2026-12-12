@@ -70,6 +70,12 @@ export interface KillOptions {
    */
   allowEndSession?: boolean | undefined;
   /**
+   * SIGINT only: if the process ignores Ctrl+C (see ctrlCIgnored), send SIGBREAK instead, in the same call;
+   * the result's sentBreak says so. A process without a Ctrl+Break handler is ended at once, with no cleanup,
+   * which is why it's opt-in. Windows only (added in 4.0.0-beta.12).
+   */
+  breakIfCtrlCIgnored?: boolean | undefined;
+  /**
    * SIGCLOSE only: wait this many milliseconds (true: 5000, as Windows does) for the target's close
    * handler, then end the process if it is still running, as a real console close does. Windows only.
    */
@@ -127,6 +133,8 @@ interface KillResultCommon {
   /** SIGINT sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so
    *  nothing happens: SIGBREAK reaches it. False when that couldn't be read (added in 4.0.0-beta.11). */
   ctrlCIgnored: boolean;
+  /** breakIfCtrlCIgnored: the process ignores Ctrl+C, so SIGBREAK was sent instead (added in 4.0.0-beta.12). */
+  sentBreak: boolean;
   /** With wait: whether the process exited in time; undefined without wait. */
   exited: boolean | undefined;
   /** With forceAfter: it was still running then, and SIGKILL was sent. */
@@ -264,9 +272,11 @@ const flagTrace = 0x01;
 const flagAllowTerminate = 0x08;
 const flagAllowConsoleWide = 0x10;
 const flagAllowEndSession = 0x20;
+const flagBreakIfCtrlCIgnored = 0x40;
 const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
 const noteCtrlCIgnored = 0x04;
+const noteSentBreak = 0x08;
 const maxWait = 0xfffffffe;
 const maxTimerMs = 0x7fffffff;
 const maxCloseEnd = 3600000;
@@ -426,6 +436,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   if (checkBool('trace', options.trace)) request.flags |= flagTrace;
   if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
   if (checkBool('allowEndSession', options.allowEndSession)) request.flags |= flagAllowEndSession;
+  if (checkBool('breakIfCtrlCIgnored', options.breakIfCtrlCIgnored)) request.flags |= flagBreakIfCtrlCIgnored;
   if (options.methods !== undefined) {
     if (!Array.isArray(options.methods) || options.methods.length === 0) {
       throw argError('ERR_INVALID_ARG_VALUE', 'The "methods" option must be a non-empty array');
@@ -493,6 +504,7 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
     othersMayHaveReceived: (o.notes & noteOthersMayHaveReceived) !== 0,
     processNotEnded: (o.notes & noteProcessNotEnded) !== 0,
     ctrlCIgnored: (o.notes & noteCtrlCIgnored) !== 0,
+    sentBreak: (o.notes & noteSentBreak) !== 0,
     exited: o.exited < 0 ? undefined : o.exited === 1,
     forced: o.forced,
   } as KillResult;
@@ -518,7 +530,7 @@ function posixResult(request: Request, status: KillStatus): KillResult {
   return {
     ok: status === 'ok', requested: false, pid: request.pid, signal: request.signal,
     method: status === 'ok' ? 'process.kill' : null, status, reason: null, win32Error: 0,
-    othersMayHaveReceived: false, processNotEnded: false, ctrlCIgnored: false, exited: undefined, forced: false,
+    othersMayHaveReceived: false, processNotEnded: false, ctrlCIgnored: false, sentBreak: false, exited: undefined, forced: false,
   } as KillResult;
 }
 

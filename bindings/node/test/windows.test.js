@@ -396,3 +396,14 @@ test('a detached child ignores Ctrl+C, and the result says so', options, async (
   assert.equal(result.status, 'ok', JSON.stringify(result));
   assert.equal(result.ctrlCIgnored, true, JSON.stringify(result));
 });
+
+test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, which ends', options, async (t) => {
+  const child = spawn(process.execPath, ['-e', "process.on('SIGBREAK', () => process.exit(0)); setTimeout(() => {}, 30000)"],
+    { detached: true, stdio: 'ignore' });
+  t.after(() => { child.kill(); });
+  await new Promise((resolve) => { setTimeout(resolve, 1500); });
+  const result = wk.killSync(/** @type {number} */ (child.pid), 'SIGINT', { breakIfCtrlCIgnored: true, wait: 5000, reject: false });
+  assert.equal(result.ctrlCIgnored, true, JSON.stringify(result));
+  assert.equal(result.sentBreak, true, JSON.stringify(result));
+  assert.equal(result.exited, true, JSON.stringify(result));
+});

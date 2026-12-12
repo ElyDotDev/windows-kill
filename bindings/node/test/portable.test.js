@@ -183,4 +183,6 @@ test('the package\'s bits for the Ctrl+C note and the end-session flag are the h
   };
   assert.equal(value(source, /const noteCtrlCIgnored = (0x[0-9a-f]+);/i), value(header, /#define WK_NOTE_CTRL_C_IGNORED (0x[0-9a-f]+)u/i));
   assert.equal(value(source, /const flagAllowEndSession = (0x[0-9a-f]+);/i), value(header, /#define WK_FLAG_ALLOW_END_SESSION (0x[0-9a-f]+)u/i));
+  assert.equal(value(source, /const noteSentBreak = (0x[0-9a-f]+);/i), value(header, /#define WK_NOTE_SENT_BREAK (0x[0-9a-f]+)u/i));
+  assert.equal(value(source, /const flagBreakIfCtrlCIgnored = (0x[0-9a-f]+);/i), value(header, /#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9a-f]+)u/i));
 });
