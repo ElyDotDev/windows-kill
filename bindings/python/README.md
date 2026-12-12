@@ -92,7 +92,7 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `reject` | `bool` | `False`: return the result even when the signal wasn't sent, instead of raising; check `result.ok`. Invalid arguments still raise. Default `True`. |
 | `allow_console_wide` | `bool` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
 | `allow_end_session` | `bool` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `"flag-required"`. |
-| `break_if_ctrl_c_ignored` | `bool` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. |
+| `break_if_ctrl_c_ignored` | `bool` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `"SIGCLOSE"` or `"SIGTERM"` to end it. |
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
 | `methods` | `Sequence[KillMethod]` | Delivery methods to allow: `"kernel32"`, `"helper"`, `"window"`, `"terminate"`. The default is right for nearly everyone. |
 | `trace` | `bool` | Write each delivery attempt to stderr. |
