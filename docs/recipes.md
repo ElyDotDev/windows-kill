@@ -1,0 +1,74 @@
+# Recipes
+
+Common jobs, with the command line and, where it helps, a package. Which signal a program acts on is in [Which handler each signal reaches](signals.md).
+
+## Stop a PowerShell script so its `finally` and `clean` blocks run
+
+```sh
+windows-kill -SIGINT --wait=10000 <pid>
+```
+
+Ctrl+C stops the running command and runs `finally` (Windows PowerShell 5.1 and PowerShell 7) and `clean` blocks (PowerShell 7.3 and later), then PowerShell exits. Don't use the others: Ctrl+Break puts PowerShell in its debugger, where it waits at a `[DBG]` prompt, and `SIGCLOSE` and `SIGTERM` end it without running `finally` or `clean`. This works under Windows Terminal and other pseudoconsoles too, where `taskkill` and `CloseMainWindow()` do nothing because PowerShell has no window of its own.
+
+## Stop a recording or an encode without losing the file
+
+```sh
+windows-kill -SIGINT --wait=30000 <pid>
+```
+
+Programs such as ffmpeg treat Ctrl+C as "stop, and finish the file": they write the index or trailer that makes the file playable, then exit. Killing them instead (`taskkill /F`, `Process.Kill`) leaves a file that may not play. Give the program time with `--wait`, as finishing a large file can take a while, and check how your program behaves on Ctrl+C before relying on it. If it was started in a new process group without a console of its own, it ignores Ctrl+C; see [Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing).
+
+## Stop a server so it saves
+
+```sh
+windows-kill -SIGINT --wait=60000 --force-after=55000 <pid>
+```
+
+Many console servers (game servers, databases, build daemons) save their state when they get Ctrl+C in their window. This sends Ctrl+C to the server only, not to the other programs on its console, waits up to a minute for it to exit, and ends it after 55 seconds if it's still running. The forced end goes through a handle held from before the signal, so it can't hit another process that got the same PID meanwhile. For a server that only saves on a console close, use `-SIGCLOSE --close-ends-process=60000` instead.
+
+## Close a desktop app (Electron, WinForms, WPF) the way the user would
+
+```sh
+windows-kill -SIGTERM --wait=10000 --force-after=8000 <pid>
+```
+
+`SIGTERM` closes the app's windows, as clicking X would, so the app's own close path runs: Electron's window `close` event (and `window-all-closed`), a WinForms `FormClosing`. Ctrl+C doesn't reach them: a GUI app has no console to take it. The app may ask "Save changes?" or refuse; `--force-after` ends it if it hasn't exited by then. A tray app with no visible window needs `--allow-end-session`.
+
+## Stop a whole tree: `npm run`, `npx`, `cmd /c`, file watchers
+
+```sh
+windows-kill -SIGINT --tree --force-after=5000 <pid>
+```
+
+The PID you have often belongs to a wrapper, not the program doing the work: `npm run dev` starts `cmd.exe`, which starts `node`, which may start more. `--tree` signals every process under it, deepest first, each one alone, and skips a `cmd.exe` running a batch file, which would otherwise ask "Terminate batch job (Y/N)?" and wait. In Node.js, the same is:
+
+```js
+import { killTree } from 'windows-kill';
+
+await killTree(child.pid, 'SIGINT', { forceAfter: 5000 });
+```
+
+This fits apps that start tool servers with `npx` (MCP clients, for example): closing their stdin isn't always enough, and the servers otherwise stay behind as orphans.
+
+## Test a shutdown handler on Windows CI
+
+Node's `child.kill('SIGINT')` ends the child on Windows without running its handlers, so a test of your Ctrl+C handling can't use it. windows-kill delivers a real Ctrl+C:
+
+```js
+import { spawn } from 'node:child_process';
+import { kill } from 'windows-kill';
+
+const child = spawn(process.execPath, ['server.js'], { stdio: 'inherit' });
+// ... wait until the server is ready ...
+await kill(child, 'SIGINT', { wait: 10000 }); // rejects with ETIMEDOUT if it didn't exit
+```
+
+Don't start the child with `detached: true`: that makes it ignore Ctrl+C. GitHub Actions' Git Bash shell also starts programs with Ctrl+C turned off; use `shell: pwsh` for such steps.
+
+## Get a thread dump from a background JVM
+
+```sh
+windows-kill -SIGBREAK <pid>
+```
+
+HotSpot prints a thread dump to the JVM's console on Ctrl+Break and keeps running, unless it was started with `-Xrs`. `jcmd <pid> Thread.print` does the same when the JDK's tools are at hand.
