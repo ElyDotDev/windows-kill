@@ -76,7 +76,9 @@ done 3< "$hosts"
 [[ "${#names[@]}" -gt 0 ]] || { echo "no VMs in $hosts"; exit 2; }
 
 jobs_max="${WK_VM_JOBS:-${#names[@]}}"
-case "$jobs_max" in '' | *[!0-9]* | 0) echo "WK_VM_JOBS must be a positive number"; exit 2 ;; esac
+case "$jobs_max" in '' | *[!0-9]*) echo "WK_VM_JOBS must be a positive number"; exit 2 ;; esac
+jobs_max=$((10#$jobs_max)) # decimal: [[ -ge ]] would read 08 as a bad octal number
+[[ "$jobs_max" -gt 0 ]] || { echo "WK_VM_JOBS must be a positive number"; exit 2; }
 
 out_dir="$(mktemp -d)"
 trap 'rm -rf "$out_dir"' EXIT
