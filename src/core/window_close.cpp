@@ -212,16 +212,29 @@ struct EndSessionJob {
     Outcome outcome{Attempt::Failed, ERROR_GEN_FAILURE};
 };
 
-DWORD WINAPI end_session_worker(LPVOID parameter) {
-    const std::unique_ptr<std::shared_ptr<EndSessionJob>> owned{static_cast<std::shared_ptr<EndSessionJob>*>(parameter)};
-    EndSessionJob& job = **owned;
+struct WorkerStart {
+    std::shared_ptr<EndSessionJob> job;
+    HMODULE module; /* this library, held for the worker: the caller may unload it once it stops waiting */
+};
+
+void run_end_session_job(WorkerStart& start) {
+    EndSessionJob& job = *start.job;
     if (job.desktop != nullptr && !SetThreadDesktop(job.desktop)) {
         job.outcome = {Attempt::Failed, GetLastError()};
     } else {
         job.outcome = end_session_round(job.scan.pid, job.caller, job.scan, job.deadline);
     }
     SetEvent(job.done.get());
-    return 0;
+}
+
+DWORD WINAPI end_session_worker(LPVOID parameter) {
+    HMODULE module = nullptr;
+    {
+        const std::unique_ptr<WorkerStart> start{static_cast<WorkerStart*>(parameter)};
+        module = start->module;
+        run_end_session_job(*start);
+    } /* the job is let go here, while the library is still held */
+    FreeLibraryAndExitThread(module, 0); /* doesn't return into the library */
 }
 
 /*
@@ -246,13 +259,13 @@ Outcome end_session(const Request& request) {
     /* The deadline starts now: a worker that starts late (the loader lock, say) sends no query after it. */
     const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     std::shared_ptr<EndSessionJob> job;
-    std::unique_ptr<std::shared_ptr<EndSessionJob>> for_worker;
+    std::unique_ptr<WorkerStart> for_worker;
     try {
         /* GetThreadDesktop's handle is not ours to close. */
         job = std::make_shared<EndSessionJob>(EndSessionJob{std::move(scan), GetCurrentThreadId(),
                                                             GetThreadDesktop(GetCurrentThreadId()), deadline,
                                                             wk::common::UniqueHandle{}});
-        for_worker = std::make_unique<std::shared_ptr<EndSessionJob>>(job);
+        for_worker = std::make_unique<WorkerStart>(WorkerStart{job, nullptr});
     } catch (const std::bad_alloc&) {
         return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
     }
@@ -260,9 +273,16 @@ Outcome end_session(const Request& request) {
     if (!job->done) {
         return {Attempt::Failed, GetLastError()};
     }
+    /* A reference to the module this code is in (the DLL, or the program it is linked into). */
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&end_session_worker),
+                            &for_worker->module)) {
+        return {Attempt::Failed, GetLastError()};
+    }
     const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, for_worker.get(), 0, nullptr)};
     if (!worker) {
-        return {Attempt::Failed, GetLastError()};
+        const DWORD error = GetLastError();
+        FreeLibrary(for_worker->module);
+        return {Attempt::Failed, error};
     }
     (void)for_worker.release(); /* the worker owns it now */
     /*
