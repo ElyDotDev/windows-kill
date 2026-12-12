@@ -246,9 +246,11 @@ typedef uint32_t wk_method;
  * With WK_SIGINT: if the target ignores Ctrl+C (see WK_NOTE_CTRL_C_IGNORED), send WK_SIGBREAK instead, in the
  * same call, and set WK_NOTE_SENT_BREAK. A target without a Ctrl+Break handler is ended by Windows' default
  * handler, with no cleanup, which is why it is opt-in. When the setting can't be read, Ctrl+C is sent as asked.
- * The Ctrl+Break goes to the target only, even with WK_FLAG_ALLOW_CONSOLE_WIDE: when that isn't possible the
- * call fails (WK_REASON_OTHERS_ON_CONSOLE) rather than end other processes on the console. Does nothing with
- * other signals. Added in 4.0.0-beta.12.
+ * The Ctrl+Break goes to the target only, even with WK_FLAG_ALLOW_CONSOLE_WIDE: it is sent only through
+ * WK_METHOD_KERNEL32_LOOKUP, which runs the handler in the target itself, never through WK_METHOD_HELPER_ATTACH,
+ * whose Ctrl+Break can reach the whole console. When that method can't deliver (not enabled, a 32-bit caller and
+ * a 64-bit target, an elevated target), the call fails rather than end other processes on the console. Does
+ * nothing with other signals. Added in 4.0.0-beta.12; kernel32 only since 4.0.0-beta.13.
  */
 #define WK_FLAG_BREAK_IF_CTRL_C_IGNORED 0x00000040u
 

@@ -96,8 +96,14 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
     if (ctrl_c_note != 0 && (request.flags & WK_FLAG_BREAK_IF_CTRL_C_IGNORED) != 0) {
         request.sig = WK_SIGBREAK; /* Ctrl+C would do nothing; the caller asked for Ctrl+Break then */
-        /* Only to the target: others on its console didn't ignore the Ctrl+C they would have got. */
+        /*
+         * Only to the target: others on its console didn't ignore the Ctrl+C they would have got. Only
+         * KERNEL32_LOOKUP addresses the target alone; the helper's Ctrl+Break can reach the whole console (a
+         * target that doesn't lead a group), so a process joining between its check and its send would get it.
+         */
         request.flags &= ~WK_FLAG_ALLOW_CONSOLE_WIDE;
+        methods &= WK_METHOD_KERNEL32_LOOKUP;
+        request.methods = methods;
         ctrl_c_note |= WK_NOTE_SENT_BREAK;
     }
 
