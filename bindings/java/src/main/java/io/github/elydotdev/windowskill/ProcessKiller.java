@@ -234,6 +234,7 @@ public final class ProcessKiller {
         private final Object lock = new Object();
         private Pointer cancel;
         private boolean cancelled;
+        private boolean finishing; // the worker is completing the future: a cancel now comes too late
 
         static <T> CompletableFuture<T> run(Function<Pointer, T> send) {
             Cancelable<T> future = new Cancelable<>();
@@ -250,10 +251,15 @@ public final class ProcessKiller {
                             go = !future.cancelled;
                         }
                         if (go) { // cancelled before it began: nothing is sent
-                            future.complete(send.apply(cancel));
+                            T result = send.apply(cancel);
+                            if (future.claimCompletion()) {
+                                future.complete(result);
+                            }
                         }
                     } catch (Throwable t) {
-                        future.completeExceptionally(t);
+                        if (future.claimCompletion()) {
+                            future.completeExceptionally(t);
+                        }
                     } finally {
                         synchronized (future.lock) {
                             WkNative.lib().wk_cancel_free(cancel);
@@ -271,20 +277,31 @@ public final class ProcessKiller {
             return future;
         }
 
+        /** The worker may complete the future only if no cancel has begun; after that, a cancel comes too late. */
+        boolean claimCompletion() {
+            synchronized (lock) {
+                if (cancelled) {
+                    return false;
+                }
+                finishing = true;
+                return true;
+            }
+        }
+
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
             synchronized (lock) {
+                if (finishing) {
+                    return false; // completed, or completing, first
+                }
                 cancelled = true;
-            }
-            // Cancelled first, then the native wait ended: the other way round, the worker could complete the
-            // future with the ended wait's result before this cancel, and cancel() would return false.
-            boolean result = super.cancel(mayInterruptIfRunning);
-            synchronized (lock) {
+                // The native wait ends now, before super.cancel runs any completion callback: one that blocks can't
+                // hold the wait open until forceAfter. The worker then leaves the future to this cancel.
                 if (cancel != null) {
                     WkNative.lib().wk_cancel_set(cancel);
                 }
             }
-            return result;
+            return super.cancel(mayInterruptIfRunning);
         }
     }
 }
