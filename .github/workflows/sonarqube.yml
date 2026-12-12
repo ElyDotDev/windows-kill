@@ -32,9 +32,14 @@ jobs:
         if: env.HAVE_TOKEN == 'true'
         with:
           fetch-depth: 0 # blame data, for new-code detection
+      # Sonar's install-build-wrapper action needs unzip, which Windows runners lack: the same file, by hand.
       - name: Install the build wrapper
         if: env.HAVE_TOKEN == 'true'
-        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        shell: pwsh
+        run: |
+          curl.exe -sSfLo build-wrapper.zip https://sonarcloud.io/static/cpp/build-wrapper-win-x86.zip
+          Expand-Archive build-wrapper.zip $env:RUNNER_TEMP
+          Add-Content $env:GITHUB_PATH (Get-ChildItem $env:RUNNER_TEMP -Recurse -Filter build-wrapper-win-x86-64.exe | Select-Object -First 1).DirectoryName
       - name: Build under the build wrapper (MSVC, x64)
         if: env.HAVE_TOKEN == 'true'
         shell: pwsh
