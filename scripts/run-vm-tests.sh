@@ -20,14 +20,14 @@ x86="${2:-}"
 ssh_dir="${WK_SSH_DIR:-/mnt/c/Windows/System32/OpenSSH}"
 key="${WK_KEY:?set WK_KEY to the Windows path of the VM key, e.g. C:\\Users\\you\\.ssh\\wk_vm_key}"
 hosts="$here/vm-hosts.txt"
-[ -f "$hosts" ] || { echo "missing $hosts (one line per VM: <name> <user>@<ip>)"; exit 2; }
+[[ -f "$hosts" ]] || { echo "missing $hosts (one line per VM: <name> <user>@<ip>)"; exit 2; }
 
 ssh_() { "$ssh_dir/ssh.exe" -n -i "$key" -o BatchMode=yes -o ConnectTimeout=10 "$@"; }
 scp_() { "$ssh_dir/scp.exe" -i "$key" -o BatchMode=yes "$@"; }
 
 files=()
 while IFS= read -r f; do files+=("$f"); done < <(find "$build" -maxdepth 1 \( -name '*.exe' -o -name '*.dll' \) ! -name 'wk-helper-x86.exe')
-[ "${#files[@]}" -gt 0 ] || { echo "no binaries in $build"; exit 2; }
+[[ "${#files[@]}" -gt 0 ]] || { echo "no binaries in $build"; exit 2; }
 
 # One VM: copy, start the suite in its desktop session, wait for the results. Output goes to stdout.
 run_vm() {
@@ -49,12 +49,12 @@ run_vm() {
     scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:C:/wk/" >/dev/null 2>&1 \
         || { sleep 5; scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:C:/wk/" >/dev/null; } \
         || { echo "  copy failed"; return; }
-    if [ -n "$x86" ] && [ -f "$x86/wk-helper-x86.exe" ]; then
+    if [[ -n "$x86" ]] && [[ -f "$x86/wk-helper-x86.exe" ]]; then
         scp_ "$x86/wk-helper-x86.exe" "$target:C:/wk/" >/dev/null
-        [ -f "$x86/wk_ctrl_routine_probe.exe" ] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:C:/wk/wk_ctrl_routine_probe_x86.exe" >/dev/null
-        [ -f "$x86/wk_ctrl_child.exe" ] && scp_ "$x86/wk_ctrl_child.exe" "$target:C:/wk/wk_ctrl_child_x86.exe" >/dev/null
-        [ -f "$x86/wk_tree_node.exe" ] && scp_ "$x86/wk_tree_node.exe" "$target:C:/wk/wk_tree_node_x86.exe" >/dev/null
-        if [ -f "$x86/wk_gui_test.exe" ]; then
+        [[ -f "$x86/wk_ctrl_routine_probe.exe" ]] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:C:/wk/wk_ctrl_routine_probe_x86.exe" >/dev/null
+        [[ -f "$x86/wk_ctrl_child.exe" ]] && scp_ "$x86/wk_ctrl_child.exe" "$target:C:/wk/wk_ctrl_child_x86.exe" >/dev/null
+        [[ -f "$x86/wk_tree_node.exe" ]] && scp_ "$x86/wk_tree_node.exe" "$target:C:/wk/wk_tree_node_x86.exe" >/dev/null
+        if [[ -f "$x86/wk_gui_test.exe" ]]; then
             ssh_ "$target" 'powershell -NoProfile -Command "New-Item -ItemType Directory -Force C:\wk\x86 | Out-Null"' >/dev/null
             scp_ "$x86/wk_gui_test.exe" "$x86/wk-helper-x86.exe" "$x86"/*.dll "$target:C:/wk/x86/" >/dev/null
         fi
@@ -68,12 +68,12 @@ run_vm() {
 names=()
 targets=()
 while read -r name target <&3; do
-    [ -z "${name:-}" ] && continue
+    [[ -z "${name:-}" ]] && continue
     case "$name" in \#*) continue ;; esac
     names+=("$name")
     targets+=("$target")
 done 3< "$hosts"
-[ "${#names[@]}" -gt 0 ] || { echo "no VMs in $hosts"; exit 2; }
+[[ "${#names[@]}" -gt 0 ]] || { echo "no VMs in $hosts"; exit 2; }
 
 jobs_max="${WK_VM_JOBS:-${#names[@]}}"
 case "$jobs_max" in '' | *[!0-9]* | 0) echo "WK_VM_JOBS must be a positive number"; exit 2 ;; esac
@@ -91,7 +91,7 @@ trap 'stop_jobs 143' TERM
 echo "running ${#names[@]} VM(s), up to $jobs_max at once"
 running=0
 for i in "${!names[@]}"; do
-    if [ "$running" -ge "$jobs_max" ]; then
+    if [[ "$running" -ge "$jobs_max" ]]; then
         wait -n
         running=$((running - 1))
     fi

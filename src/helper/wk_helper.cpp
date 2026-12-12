@@ -136,11 +136,11 @@ DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event,
  * console (see ctrl_routine_finder.hpp); the library starts the helper with a console of its own.
  */
 DWORD run_kernel32(DWORD target_pid, DWORD event, DWORD end_after_ms) {
-    HMODULE module = GetModuleHandleA("kernelbase.dll");
-    FARPROC routine = module ? GetProcAddress(module, "CtrlRoutine") : nullptr;
+    HMODULE dll = GetModuleHandleA("kernelbase.dll");
+    FARPROC routine = dll ? GetProcAddress(dll, "CtrlRoutine") : nullptr;
     if (routine == nullptr) {
-        module = GetModuleHandleA("kernel32.dll");
-        routine = module ? GetProcAddress(module, "CtrlRoutine") : nullptr;
+        dll = GetModuleHandleA("kernel32.dll");
+        routine = dll ? GetProcAddress(dll, "CtrlRoutine") : nullptr;
     }
     std::uintptr_t address = 0;
     if (routine != nullptr) {

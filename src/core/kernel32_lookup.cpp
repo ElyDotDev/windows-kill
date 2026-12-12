@@ -44,9 +44,9 @@ FARPROC resolve_ctrl_routine_uncached() {
     /* kernel32 forwards CtrlRoutine to kernelbase on current Windows builds; try both. */
     const char* modules[] = {"kernelbase.dll", "kernel32.dll"};
     for (const char* name : modules) {
-        HMODULE module = GetModuleHandleA(name);
-        if (module != nullptr) {
-            FARPROC proc = GetProcAddress(module, "CtrlRoutine");
+        HMODULE dll = GetModuleHandleA(name);
+        if (dll != nullptr) {
+            FARPROC proc = GetProcAddress(dll, "CtrlRoutine");
             if (proc != nullptr) {
                 return proc;
             }

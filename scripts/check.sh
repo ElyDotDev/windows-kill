@@ -17,7 +17,7 @@ parts=("$@")
 
 export PATH="$HOME/.cargo/bin:$HOME/.local/go/bin:$HOME/.dotnet:$HOME/.dotnet/tools:$HOME/.local/bin:$PATH"
 export DOTNET_ROOT="${DOTNET_ROOT:-$HOME/.dotnet}" # for pwsh, a .NET tool
-if [ -d "$HOME/.nvm/versions/node" ]; then
+if [[ -d "$HOME/.nvm/versions/node" ]]; then
     PATH="$(ls -d "$HOME"/.nvm/versions/node/*/bin | sort -V | tail -1):$PATH"
 fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
@@ -48,7 +48,7 @@ check_c() {
 
 check_node() {
     cd "$repo/bindings/node" || return
-    [ -d node_modules ] || step "node: npm ci" npm ci --ignore-scripts
+    [[ -d node_modules ]] || step "node: npm ci" npm ci --ignore-scripts
     for script in version-check build test typecheck lint check; do
         step "node: $script" npm run -s "$script"
     done
@@ -82,7 +82,7 @@ check_rust() {
     step "rust: test" cargo test -q
     # As the release publishes it: the library's sources in native/ (ignored by git), packed and built.
     # Removed after, pass or fail: build.rs prefers native/, so a copy left behind would be built next time.
-    step "rust: package" bash -c '[ ! -e native ] || { echo "native/ is there already: move it away first"; exit 1; }
+    step "rust: package" bash -c '[[ ! -e native ]] || { echo "native/ is there already: move it away first"; exit 1; }
         trap "rm -rf native" EXIT; mkdir -p native/src && cp -r ../../include native/ &&
         cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty &&
         for f in native/include/windows_kill.h native/src/core/wait.cpp; do
@@ -92,7 +92,7 @@ check_rust() {
 
 check_go() {
     cd "$repo/bindings/go" || return
-    step "go: gofmt" bash -c 'out=$(gofmt -l .) && [ -z "$out" ] || { gofmt -d .; false; }'
+    step "go: gofmt" bash -c 'out=$(gofmt -l .) && [[ -z "$out" ]] || { gofmt -d .; false; }'
     step "go: vet" go vet ./...
     step "go: vet (Windows amd64)" env GOOS=windows GOARCH=amd64 go vet ./...
     step "go: vet (Windows 386)" env GOOS=windows GOARCH=386 go vet ./...
@@ -138,7 +138,7 @@ for part in "${parts[@]}"; do
     esac
 done
 
-if [ ${#failed[@]} -gt 0 ]; then
+if [[ ${#failed[@]} -gt 0 ]]; then
     printf '\nFailed:\n' >&2
     printf '  %s\n' "${failed[@]}" >&2
     exit 1

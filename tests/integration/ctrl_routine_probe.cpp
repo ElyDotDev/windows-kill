@@ -25,8 +25,8 @@ constexpr DWORD kNoExport = 0xFFFF0011u;
 
 std::uintptr_t exported_ctrl_routine() {
     for (const wchar_t* name : {L"kernelbase.dll", L"kernel32.dll"}) {
-        if (const HMODULE module = GetModuleHandleW(name)) {
-            if (const FARPROC proc = GetProcAddress(module, "CtrlRoutine")) {
+        if (const HMODULE dll = GetModuleHandleW(name)) {
+            if (const FARPROC proc = GetProcAddress(dll, "CtrlRoutine")) {
                 std::uintptr_t address = 0;
                 std::memcpy(&address, &proc, sizeof(address));
                 return address;

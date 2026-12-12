@@ -112,7 +112,7 @@ jobs:
       - run: mypy --platform win32
       - run: python -m build --wheel
       - run: twine check --strict dist/*
-      - run: python -m pip install dist/*.whl
+      - run: "python -m pip install --no-deps --only-binary :all: dist/*.whl" # the wheel just built, nothing from PyPI
       - run: python -m pytest
 
   mingw:

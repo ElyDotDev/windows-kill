@@ -8,7 +8,7 @@ if ! grep -Eq "^($types)(\([a-z0-9._/-]+\))?!?: [^ ]" <<<"$title"; then
     echo "Not a Conventional Commits title, such as 'fix(python): end the wait on Ctrl+C': $title" >&2
     exit 1
 fi
-if [ "${#title}" -gt 100 ]; then
+if [[ "${#title}" -gt 100 ]]; then
     echo "The title is ${#title} characters; keep it to 100: $title" >&2
     exit 1
 fi
