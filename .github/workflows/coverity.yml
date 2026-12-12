@@ -1,11 +1,11 @@
 # Coverity Scan (scan.coverity.com, free for open source): deep C and C++ analysis of an MSVC build, uploaded
-# weekly; results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
+# on each merge to develop or master; results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
 # COVERITY_SCAN_EMAIL secrets are set (the project's token, and the email of its Coverity account).
 name: Coverity Scan
 
 on:
-  schedule:
-    - cron: '17 4 * * 1' # Mondays; the free service allows a few builds a week
+  push: # each merge; the free service allows 4 builds a day, 28 a week, here
+    branches: [develop, master]
   workflow_dispatch:
 
 permissions:
@@ -50,6 +50,9 @@ jobs:
         run: |
           Compress-Archive cov-int cov-int.zip
           $project = [uri]::EscapeDataString($env:PROJECT)
-          curl.exe -sSf --form-string "token=$env:TOKEN" --form-string "email=$env:EMAIL" --form "file=@cov-int.zip" `
+          $answer = curl.exe -sSf --form-string "token=$env:TOKEN" --form-string "email=$env:EMAIL" --form "file=@cov-int.zip" `
             --form-string "version=$env:GITHUB_SHA" --form-string "description=$env:GITHUB_REF_NAME" `
             "https://scan.coverity.com/builds?project=$project"
+          $answer
+          # A refusal (weekly limit, a build still queued) comes back as HTTP 200 with a message.
+          if ("$answer" -notmatch 'Build successfully submitted') { exit 1 }
