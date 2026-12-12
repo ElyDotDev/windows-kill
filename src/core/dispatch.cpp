@@ -96,6 +96,8 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
     if (ctrl_c_note != 0 && (request.flags & WK_FLAG_BREAK_IF_CTRL_C_IGNORED) != 0) {
         request.sig = WK_SIGBREAK; /* Ctrl+C would do nothing; the caller asked for Ctrl+Break then */
+        /* Only to the target: others on its console didn't ignore the Ctrl+C they would have got. */
+        request.flags &= ~WK_FLAG_ALLOW_CONSOLE_WIDE;
         ctrl_c_note |= WK_NOTE_SENT_BREAK;
     }
 

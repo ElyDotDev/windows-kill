@@ -34,8 +34,12 @@ int wmain(int argc, wchar_t* argv[]) {
     if (argc != 6 && argc != 7) {
         return 2;
     }
-    /* Optional 7th argument "group": the target gets its own process group, so it can be signaled alone. */
+    /* Optional 7th argument "group": the target gets its own process group, so it can be signaled alone.
+       "ignore": both children inherit Ctrl+C turned off (not group leaders, so a Ctrl+Break is console-wide). */
     const DWORD target_flags = (argc == 7 && lstrcmpW(argv[6], L"group") == 0) ? CREATE_NEW_PROCESS_GROUP : 0;
+    if (argc == 7 && lstrcmpW(argv[6], L"ignore") == 0) {
+        SetConsoleCtrlHandler(nullptr, TRUE);
+    }
     if (!start_in_this_console(argv[1], argv[2], argv[3], target_flags) ||
         !start_in_this_console(argv[1], argv[4], argv[5])) {
         return 3;
