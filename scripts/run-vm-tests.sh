@@ -10,8 +10,10 @@
 #   WK_KEY       Windows path of the private key    (default C:\Users\<you>\.ssh\wk_vm_key)
 #   WK_VM_JOBS   how many VMs run at once            (default: all of them; 1 runs them one by one)
 # The VMs are listed in scripts/vm-hosts.txt (not committed), one per line: "<name> <user>@<ip>".
-# The VMs run in parallel. Results are printed per VM, in the file's order, once all are done, and
-# each VM keeps C:\wk\test-results.txt.
+# The VMs run in parallel. Results are printed per VM, in the file's order, once all are done (each test's
+# status and time, the checks it skipped, and for a failure its FAILED lines and the end of its output),
+# then an overview line per VM. Each VM keeps C:\wk\test-results.txt and every test's full output in
+# C:\wk\test-out-<name>.txt. Exits 1 if a test failed or a VM didn't finish.
 
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -87,6 +89,7 @@ trap 'rm -rf "$out_dir"' EXIT
 # groups (each job and its ssh/scp), not whatever started this script. Exits 130 or 143, as the
 # signal would.
 set -m
+# shellcheck disable=SC2317 # called from the traps below
 stop_jobs() { trap - INT TERM; for p in $(jobs -p); do kill -- "-$p" 2>/dev/null; done; exit "$1"; }
 trap 'stop_jobs 130' INT
 trap 'stop_jobs 143' TERM
@@ -105,4 +108,16 @@ done
 wait
 for i in "${!names[@]}"; do
     cat "$out_dir/$i.txt"
+    echo
 done
+# One line per VM: its Windows, then the counts; a VM without a SUMMARY didn't finish. Exits 1 if any VM
+# failed a test or didn't finish, so a script can tell.
+echo "== overview"
+failed=0
+for i in "${!names[@]}"; do
+    machine="$(sed -n 's/^  MACHINE: \([^,]*\),.*/\1/p' "$out_dir/$i.txt")"
+    summary="$(sed -n 's/^  SUMMARY: //p' "$out_dir/$i.txt")"
+    printf '  %-16s %-55s %s\n' "${names[$i]}" "${machine:-?}" "${summary:-did not finish}"
+    if [[ -z "$summary" ]] || ! grep -q ' 0 failed, 0 timed out,' <<< "$summary"; then failed=1; fi
+done
+exit "$failed"
