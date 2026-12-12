@@ -233,6 +233,12 @@ typedef uint32_t wk_method;
  * a program gives WK_REASON_FLAG_REQUIRED; one with no window at all, WK_REASON_NO_WINDOW. Opt-in, as
  * the program is told the session ends, and some hidden windows belong to libraries it uses. Added in
  * 4.0.0-beta.11.
+ *
+ * The windows have 5 s in all to answer. Meanwhile the calling thread answers messages sent to its own
+ * windows, as a thread in SendMessage does, so a window procedure of the caller's may run inside the call:
+ * one that waits for a lock the caller holds blocks it. Call from a thread without windows to avoid that.
+ * If the round's outcome isn't in about 7 s, the call returns WK_ERR_SYSTEM (win32_error ERROR_TIMEOUT)
+ * and no other method runs, as the query may have gone out.
  */
 #define WK_FLAG_ALLOW_END_SESSION 0x00000020u
 

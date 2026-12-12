@@ -31,6 +31,7 @@
 #include <windows.h>
 
 #include <cwchar>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -92,6 +93,7 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
 
 /* How long each window gets to answer an end-session message; a hung one is skipped at once. */
 constexpr ULONGLONG kEndSessionAnswerMs = 5000; /* for all the windows together to answer the query: the target can't stall us */
+constexpr ULONGLONG kEndSessionTailMs = 2000;   /* past that, for the worker to start late and post the outcome */
 
 struct HiddenScan {
     DWORD pid;
@@ -126,11 +128,10 @@ BOOL CALLBACK collect_window(HWND window, LPARAM lparam) {
 }
 
 /* The end-session round over the scanned windows; runs on a worker thread (end_session below), and caller is
-   the thread that asked. */
-Outcome end_session_round(const Request& request, DWORD caller, const HiddenScan& scan) {
+   the thread that asked. No query goes out after deadline, which was set before the worker was started. */
+Outcome end_session_round(DWORD pid, DWORD caller, const HiddenScan& scan, ULONGLONG deadline) {
     /* Still the target's, and not on the caller's thread: a handle can be reused once its window is destroyed,
        and the caller only answers messages while it waits, it doesn't run a query of its own. */
-    const DWORD pid = request.pid;
     const auto still_its = [pid, caller](HWND window) {
         DWORD owner = 0;
         return GetWindowThreadProcessId(window, &owner) != caller && owner == pid;
@@ -164,7 +165,6 @@ Outcome end_session_round(const Request& request, DWORD caller, const HiddenScan
     }
     bool agreed = true;
     DWORD error = 0;
-    const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     for (const HWND window : scan.windows) {
         DWORD_PTR answer = 0;
         bool sent = false;
@@ -202,21 +202,25 @@ Outcome end_session_round(const Request& request, DWORD caller, const HiddenScan
     return {Attempt::Requested, 0};
 }
 
+/* Shared by the caller and the worker, so a caller that stops waiting leaves nothing dangling. */
 struct EndSessionJob {
-    const Request* request;
-    const HiddenScan* scan;
+    HiddenScan scan;
     DWORD caller;
     HDESK desktop; /* the caller's: a new thread starts on the process's */
-    Outcome outcome;
+    ULONGLONG deadline;
+    wk::common::UniqueHandle done; /* set once outcome is written */
+    Outcome outcome{Attempt::Failed, ERROR_GEN_FAILURE};
 };
 
 DWORD WINAPI end_session_worker(LPVOID parameter) {
-    auto* job = static_cast<EndSessionJob*>(parameter);
-    if (job->desktop != nullptr && !SetThreadDesktop(job->desktop)) {
-        job->outcome = {Attempt::Failed, GetLastError()};
-        return 0;
+    const std::unique_ptr<std::shared_ptr<EndSessionJob>> owned{static_cast<std::shared_ptr<EndSessionJob>*>(parameter)};
+    EndSessionJob& job = **owned;
+    if (job.desktop != nullptr && !SetThreadDesktop(job.desktop)) {
+        job.outcome = {Attempt::Failed, GetLastError()};
+    } else {
+        job.outcome = end_session_round(job.scan.pid, job.caller, job.scan, job.deadline);
     }
-    job->outcome = end_session_round(*job->request, job->caller, *job->scan);
+    SetEvent(job.done.get());
     return 0;
 }
 
@@ -239,26 +243,50 @@ Outcome end_session(const Request& request) {
     if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
     }
-    /* GetThreadDesktop's handle is not ours to close. */
-    EndSessionJob job{&request, &scan, GetCurrentThreadId(), GetThreadDesktop(GetCurrentThreadId()),
-                      {Attempt::Failed, ERROR_GEN_FAILURE}};
-    const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, &job, 0, nullptr)};
+    /* The deadline starts now: a worker that starts late (the loader lock, say) sends no query after it. */
+    const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
+    std::shared_ptr<EndSessionJob> job;
+    std::unique_ptr<std::shared_ptr<EndSessionJob>> for_worker;
+    try {
+        /* GetThreadDesktop's handle is not ours to close. */
+        job = std::make_shared<EndSessionJob>(EndSessionJob{std::move(scan), GetCurrentThreadId(),
+                                                            GetThreadDesktop(GetCurrentThreadId()), deadline,
+                                                            wk::common::UniqueHandle{}});
+        for_worker = std::make_unique<std::shared_ptr<EndSessionJob>>(job);
+    } catch (const std::bad_alloc&) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
+    job->done = wk::common::UniqueHandle{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    if (!job->done) {
+        return {Attempt::Failed, GetLastError()};
+    }
+    const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, for_worker.get(), 0, nullptr)};
     if (!worker) {
         return {Attempt::Failed, GetLastError()};
     }
-    /* Bounded: the round's sends time out, and the rest only posts. Meanwhile this thread still answers
-       messages sent to its own windows (a target's handler may call back), as SendMessageTimeoutW did here. */
-    const HANDLE handle = worker.get();
+    (void)for_worker.release(); /* the worker owns it now */
+    /*
+     * Wait for the outcome, not for the thread to end (its exit can wait on the loader lock), and only until
+     * the deadline plus the time to post the outcome. Meanwhile this thread answers messages sent to its own
+     * windows, as SendMessageTimeoutW did here (a target's handler may call back): a window procedure of the
+     * caller's runs here then (documented with WK_FLAG_ALLOW_END_SESSION).
+     */
+    const HANDLE done = job->done.get();
+    const ULONGLONG give_up = deadline + kEndSessionTailMs;
     DWORD woke = WAIT_OBJECT_0 + 1;
     while (woke == WAIT_OBJECT_0 + 1) {
         MSG message;
         (void)PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); /* runs the sent ones */
-        woke = MsgWaitForMultipleObjects(1, &handle, FALSE, INFINITE, QS_SENDMESSAGE);
+        const ULONGLONG now = GetTickCount64();
+        woke = now >= give_up ? WAIT_TIMEOUT
+                              : MsgWaitForMultipleObjects(1, &done, FALSE, static_cast<DWORD>(give_up - now),
+                                                          QS_SENDMESSAGE);
     }
     if (woke != WAIT_OBJECT_0) {
-        (void)WaitForSingleObject(handle, INFINITE); /* the worker uses job and scan until it ends */
+        /* A query may have gone out, and its outcome isn't known: no other method runs. */
+        return {Attempt::Unknown, woke == WAIT_TIMEOUT ? static_cast<DWORD>(ERROR_TIMEOUT) : GetLastError()};
     }
-    return job.outcome;
+    return job->outcome;
 }
 
 /*
