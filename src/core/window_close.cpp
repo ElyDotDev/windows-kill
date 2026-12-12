@@ -125,23 +125,11 @@ BOOL CALLBACK collect_window(HWND window, LPARAM lparam) {
     return TRUE;
 }
 
-/* The end-session round; runs on a worker thread (end_session below), and caller is the thread that asked. */
-Outcome end_session_round(const Request& request, DWORD caller) {
-    HiddenScan scan{request.pid, {}};
-    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
-    if (scan.out_of_memory) {
-        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
-    }
-    if (scan.windows.empty() || scan.visible) {
-        /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
-           end-session is for apps with only hidden windows. */
-        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
-    }
-    if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
-        return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
-    }
-    /* Still the target's, and not the caller's: a handle can be reused once its window is destroyed, and the
-       caller is blocked waiting for this round, so its own windows couldn't answer. */
+/* The end-session round over the scanned windows; runs on a worker thread (end_session below), and caller is
+   the thread that asked. */
+Outcome end_session_round(const Request& request, DWORD caller, const HiddenScan& scan) {
+    /* Still the target's, and not on the caller's thread: a handle can be reused once its window is destroyed,
+       and the caller only answers messages while it waits, it doesn't run a query of its own. */
     const DWORD pid = request.pid;
     const auto still_its = [pid, caller](HWND window) {
         DWORD owner = 0;
@@ -216,8 +204,9 @@ Outcome end_session_round(const Request& request, DWORD caller) {
 
 struct EndSessionJob {
     const Request* request;
+    const HiddenScan* scan;
     DWORD caller;
-    HDESK desktop; /* the caller's: a new thread starts on the process's, and EnumWindows lists only its own */
+    HDESK desktop; /* the caller's: a new thread starts on the process's */
     Outcome outcome;
 };
 
@@ -227,7 +216,7 @@ DWORD WINAPI end_session_worker(LPVOID parameter) {
         job->outcome = {Attempt::Failed, GetLastError()};
         return 0;
     }
-    job->outcome = end_session_round(*job->request, job->caller);
+    job->outcome = end_session_round(*job->request, job->caller, *job->scan);
     return 0;
 }
 
@@ -237,15 +226,38 @@ DWORD WINAPI end_session_worker(LPVOID parameter) {
  * input queue (AttachThreadInput, or a cross-process parent window), and a new thread shares no one's.
  */
 Outcome end_session(const Request& request) {
+    HiddenScan scan{request.pid, {}};
+    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
+    if (scan.out_of_memory) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
+    if (scan.windows.empty() || scan.visible) {
+        /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
+           end-session is for apps with only hidden windows. */
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+    if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
+        return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
+    }
     /* GetThreadDesktop's handle is not ours to close. */
-    EndSessionJob job{&request, GetCurrentThreadId(), GetThreadDesktop(GetCurrentThreadId()),
+    EndSessionJob job{&request, &scan, GetCurrentThreadId(), GetThreadDesktop(GetCurrentThreadId()),
                       {Attempt::Failed, ERROR_GEN_FAILURE}};
     const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, &job, 0, nullptr)};
     if (!worker) {
         return {Attempt::Failed, GetLastError()};
     }
-    /* Bounded: the round's sends time out, and the rest only posts. */
-    WaitForSingleObject(worker.get(), INFINITE);
+    /* Bounded: the round's sends time out, and the rest only posts. Meanwhile this thread still answers
+       messages sent to its own windows (a target's handler may call back), as SendMessageTimeoutW did here. */
+    const HANDLE handle = worker.get();
+    DWORD woke = WAIT_OBJECT_0 + 1;
+    while (woke == WAIT_OBJECT_0 + 1) {
+        MSG message;
+        (void)PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); /* runs the sent ones */
+        woke = MsgWaitForMultipleObjects(1, &handle, FALSE, INFINITE, QS_SENDMESSAGE);
+    }
+    if (woke != WAIT_OBJECT_0) {
+        (void)WaitForSingleObject(handle, INFINITE); /* the worker uses job and scan until it ends */
+    }
     return job.outcome;
 }
 
