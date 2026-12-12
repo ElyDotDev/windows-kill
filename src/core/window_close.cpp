@@ -215,7 +215,7 @@ struct EndSessionJob {
 
 struct WorkerStart {
     std::shared_ptr<EndSessionJob> job;
-    HMODULE module; /* this library, held for the worker: the caller may unload it once it stops waiting */
+    HMODULE library; /* this library, held for the worker: the caller may unload it once it stops waiting */
 };
 
 void run_end_session_job(WorkerStart& start) {
@@ -229,13 +229,13 @@ void run_end_session_job(WorkerStart& start) {
 }
 
 DWORD WINAPI end_session_worker(LPVOID parameter) {
-    HMODULE module = nullptr;
+    HMODULE library = nullptr;
     {
         const std::unique_ptr<WorkerStart> start{static_cast<WorkerStart*>(parameter)};
-        module = start->module;
+        library = start->library;
         run_end_session_job(*start);
     } /* the job is let go here, while the library is still held */
-    FreeLibraryAndExitThread(module, 0); /* doesn't return into the library */
+    FreeLibraryAndExitThread(library, 0); /* doesn't return into the library */
 }
 
 /*
@@ -286,13 +286,13 @@ Outcome end_session(const Request& request) {
     job->target = wk::common::UniqueHandle{target};
     /* A reference to the module this code is in (the DLL, or the program it is linked into). */
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&end_session_worker),
-                            &for_worker->module)) {
+                            &for_worker->library)) {
         return {Attempt::Failed, GetLastError()};
     }
     const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, for_worker.get(), 0, nullptr)};
     if (!worker) {
         const DWORD error = GetLastError();
-        FreeLibrary(for_worker->module);
+        FreeLibrary(for_worker->library);
         return {Attempt::Failed, error};
     }
     (void)for_worker.release(); /* the worker owns it now */
