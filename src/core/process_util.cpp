@@ -565,8 +565,9 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
 
     if (WaitForSingleObject(helper.get(), wk::common::kHelperTimeoutMs + extra_wait_ms) != WAIT_OBJECT_0) {
         /* A stuck helper must not hang the caller. End it and report the timeout. */
-        TerminateProcess(helper.get(), 1);
-        WaitForSingleObject(helper.get(), 1000);
+        /* Best effort: the result is a timeout whether or not these succeed. */
+        (void)TerminateProcess(helper.get(), 1);
+        (void)WaitForSingleObject(helper.get(), 1000);
         /* The helper may already have sent its event, so the caller must not try another method. */
         return {true, wk::common::kWinErrorTimeout, wk::common::kHelperOutcomeUnknown};
     }
