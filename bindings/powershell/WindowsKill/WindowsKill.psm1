@@ -116,6 +116,10 @@ function Send-ProcessSignal {
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ignored') }
+        $action = "send $Signal"
+        if ($BreakIfCtrlCIgnored -and $Signal -eq 'SIGINT') {
+            $action += ' (SIGBREAK instead if it ignores Ctrl+C; one without a Ctrl+Break handler ends without cleanup)'
+        }
         if ($CloseEndsProcess) { $options.Add('--close-ends-process') }
         # Whole milliseconds, a positive time never 0, as the other packages round.
         if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
@@ -123,7 +127,7 @@ function Send-ProcessSignal {
     }
     process {
         foreach ($processId in $Id) {
-            if (-not $PSCmdlet.ShouldProcess("process $processId", "send $Signal")) { continue }
+            if (-not $PSCmdlet.ShouldProcess("process $processId", $action)) { continue }
             $info = [System.Diagnostics.ProcessStartInfo]::new($script:Exe)
             $info.Arguments = (@($options) + "$processId") -join ' ' # only fixed words and numbers
             $info.UseShellExecute = $false
