@@ -118,7 +118,7 @@ def test_windows_kill_error() -> None:
 
 
 def test_results_are_frozen() -> None:
-    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, None, False)
+    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, None, False)
     with pytest.raises(AttributeError):
         result.ok = False  # type: ignore[misc]
     assert pickle.loads(pickle.dumps(result)) == result
@@ -301,6 +301,7 @@ def test_the_command_json(pids: list[int]) -> None:
         "others_may_have_received": False,
         "process_not_ended": False,
         "ctrl_c_ignored": False,
+        "sent_break": False,
         "exited": None,
         "forced": False,
     }
@@ -495,3 +496,15 @@ def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
     assert not noted.process_not_ended
     assert not noted.others_may_have_received
     assert not _api._from_native(request, _native.Outcome(pid=4)).ctrl_c_ignored
+
+
+def test_the_break_fallback_flag_and_note_match_the_header() -> None:
+    assert _header_value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED") == _api._FLAG_BREAK_IF_CTRL_C_IGNORED
+    assert _header_value("WK_NOTE_SENT_BREAK") == _api._NOTE_SENT_BREAK
+    flagged = _api._prepare(4, "SIGINT", wait=None, methods=None, trace=False, break_if_ctrl_c_ignored=True, tree=False)
+    assert flagged.flags & _header_value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED")
+    notes = _header_value("WK_NOTE_CTRL_C_IGNORED") | _header_value("WK_NOTE_SENT_BREAK")
+    sent = _api._from_native(flagged, _native.Outcome(pid=4, notes=notes))
+    assert sent.sent_break
+    assert sent.ctrl_c_ignored
+    assert not _api._from_native(flagged, _native.Outcome(pid=4)).sent_break
