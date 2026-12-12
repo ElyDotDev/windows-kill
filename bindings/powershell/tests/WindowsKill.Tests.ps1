@@ -96,12 +96,12 @@ Describe 'Send-ProcessSignal' {
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
     }
 
-    It 'passes -AllowEndSession to the command line' {
+    It 'passes -AllowEndSession and -BreakIfCtrlCIgnored to the command line' {
         # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
             '"reason":null,"win32_error":0,"others_may_have_received":false,"process_not_ended":false,' +
-            '"ctrl_c_ignored":false,"exited":null,"forced":false}')
+            '"ctrl_c_ignored":false,"sent_break":false,"exited":null,"forced":false}')
         InModuleScope WindowsKill -Parameters @{ stub = $stub } {
             $saved = $script:Exe
             $script:Exe = $stub
@@ -110,6 +110,16 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-end-session'
                 Send-ProcessSignal 4 SIGTERM -AllowEndSession | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-end-session'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ignored'
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ignored'
+                # The confirmation text names the possible Ctrl+Break (-Verbose shows it; -WhatIf's goes to the host).
+                $said = Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -Verbose 4>&1 | Out-String
+                $said | Should -Match 'SIGBREAK instead'
+                # -WhatIf doesn't run the command line.
+                Remove-Item (Join-Path (Split-Path $stub) 'args.txt')
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -WhatIf | Out-Null
+                Join-Path (Split-Path $stub) 'args.txt' | Should -Not -Exist
             } finally {
                 $script:Exe = $saved
             }

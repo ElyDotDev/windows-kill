@@ -35,7 +35,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **PowerShell:** `Install-Module WindowsKill -AllowPrerelease`, then `Send-ProcessSignal`, in Windows PowerShell 5.1 and PowerShell 7. See [bindings/powershell](bindings/powershell#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
-4.0.0 is in beta (4.0.0-beta.11), so details may still change before the final release.
+4.0.0 is in beta (4.0.0-beta.12), so details may still change before the final release.
 
 Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/releases) is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
 
@@ -59,7 +59,7 @@ windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
 
 ### Ctrl+C that seems to do nothing
-Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead.
+Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead, or, since 4.0.0-beta.12, let windows-kill do it: `--break-if-ignored` (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `break_if_ctrl_c_ignored` and the like) sends Ctrl+Break when the target ignores Ctrl+C, and `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it.
 
 ### Closing a console program
 `SIGCLOSE` runs the program's close handler, exactly as if its console window had been closed, but only in that one process. If the handler says "I'll handle it" and keeps running, add `--close-ends-process`: the tool waits up to 5 seconds (or `--close-ends-process=MS`) for the handler to return, then ends the program if it's still running, just like a real console close. Cleanup has to happen inside the handler.
@@ -108,7 +108,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_send` signals a process by PID.
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
-- `wk_version_string()` returns the version, such as `4.0.0-beta.11`.
+- `wk_version_string()` returns the version, such as `4.0.0-beta.12`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
 

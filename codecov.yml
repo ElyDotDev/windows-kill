@@ -1,4 +1,5 @@
-# Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language.
+# Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language; Python's also from
+# its Linux and macOS jobs.
 codecov:
   require_ci_to_pass: false
 coverage:

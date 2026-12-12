@@ -5,6 +5,7 @@
  */
 #include <windows.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
@@ -282,6 +283,46 @@ void test_ctrl_c_ignored() {
 #endif
 }
 
+/*
+ * WK_FLAG_BREAK_IF_CTRL_C_IGNORED: a tree_node in a process group of its own on this console ignores Ctrl+C,
+ * so Ctrl+Break goes out instead and its handler runs (its .signals file) and it exits; both notes are set.
+ * Without the flag, only the Ctrl+C note, and it keeps running. (With WK_FLAG_ALLOW_CONSOLE_WIDE too: sibling_test.)
+ */
+void test_break_if_ctrl_c_ignored() {
+    enum class Case { Flagged, NoFlag };
+    for (const Case c : {Case::Flagged, Case::NoFlag}) {
+        const wchar_t* name = c == Case::Flagged ? L"brk" : L"nobrk";
+        const std::wstring ready = g_dir + L"\\" + name + L".ready";
+        const std::wstring signals = g_dir + L"\\" + name + L".signals";
+        DeleteFileW(ready.c_str());
+        DeleteFileW(signals.c_str());
+        Child child;
+        if (!launch(g_node, L"\"" + g_dir + L"\" " + name + L" 0", CREATE_NEW_PROCESS_GROUP, child)) {
+            std::fprintf(stderr, "could not start tree_node\n");
+            ++failures;
+            return;
+        }
+        DWORD pid = 0;
+        CHECK(read_pid(ready, kReadyTimeoutMs, pid)); /* written once its handler is installed */
+        const std::uint32_t flags = c == Case::Flagged ? WK_FLAG_BREAK_IF_CTRL_C_IGNORED : 0u;
+        const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flags, 0};
+        const wk_wait_options w = waiting(c == Case::Flagged ? 5000 : 1500);
+        wk_process_result r{};
+        const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGINT, &opts, &w, nullptr, &r);
+        const bool handled = GetFileAttributesW(signals.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (c == Case::Flagged) {
+            CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0);
+            CHECK((r.notes & WK_NOTE_SENT_BREAK) != 0 && r.exited == 1 && handled);
+        } else {
+            CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0);
+            CHECK((r.notes & WK_NOTE_SENT_BREAK) == 0 && r.exited == 0 && !handled);
+        }
+        std::printf("ctrl+c ignored, %ls: status=%d reason=%d notes=0x%x exited=%d handler=%s\n", name, status,
+                    r.reason, r.notes, r.exited, handled ? "yes" : "no");
+        end(child);
+    }
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
@@ -298,6 +339,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_tree();
     test_tree_cancelled();
     test_ctrl_c_ignored();
+    test_break_if_ctrl_c_ignored();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

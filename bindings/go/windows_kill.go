@@ -16,7 +16,7 @@ import (
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
-const Version = "4.0.0-beta.11"
+const Version = "4.0.0-beta.12"
 
 // Signal is what to send.
 type Signal int32
@@ -73,6 +73,11 @@ type Options struct {
 	// ReasonFlagRequired.
 	AllowEndSession bool
 
+	// BreakIfCtrlCIgnored (SigInt only): if the process ignores Ctrl+C, send SigBreak instead, in the same
+	// call; Result.SentBreak says so. A process without a Ctrl+Break handler is ended at once, with no
+	// cleanup, which is why it's opt-in.
+	BreakIfCtrlCIgnored bool
+
 	// CloseEndsProcess (SigClose only): wait up to this long (at most an hour) for the close handler to
 	// return, then end the process if it's still running, as Windows does on a real console close. Not for
 	// trees.
@@ -117,6 +122,9 @@ type Outcome struct {
 	// CtrlCIgnored: SigInt sent, but the process ignores Ctrl+C (started in a new process group, or it
 	// turned Ctrl+C off), so nothing happens: SigBreak reaches it. False when that couldn't be read.
 	CtrlCIgnored bool
+
+	// SentBreak: BreakIfCtrlCIgnored, and the process ignores Ctrl+C, so SigBreak was sent instead.
+	SentBreak bool
 }
 
 // Status is why a signal wasn't sent.
@@ -258,9 +266,11 @@ const (
 	flagAllowTerminate   = 0x08
 	flagAllowConsoleWide = 0x10
 	flagAllowEndSession  = 0x20
+	flagBreakIfIgnored   = 0x40
 	noteOthersMayHave    = 0x01
 	noteProcessNotEnded  = 0x02
 	noteCtrlCIgnored     = 0x04
+	noteSentBreak        = 0x08
 	noWait               = 0xFFFFFFFF
 	maxWait              = 0xFFFFFFFE
 	treeDescendantsOnly  = 0x01
@@ -294,6 +304,9 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	}
 	if o.AllowEndSession {
 		opts.flags |= flagAllowEndSession
+	}
+	if o.BreakIfCtrlCIgnored {
+		opts.flags |= flagBreakIfIgnored
 	}
 	if sig == SigKill {
 		opts.flags |= flagAllowTerminate // naming SigKill is the opt-in the flag stands for
@@ -330,6 +343,7 @@ func (r *processResult) result() (Outcome, error) {
 		OthersMayHaveReceived: r.notes&noteOthersMayHave != 0,
 		ProcessNotEnded:       r.notes&noteProcessNotEnded != 0,
 		CtrlCIgnored:          r.notes&noteCtrlCIgnored != 0,
+		SentBreak:             r.notes&noteSentBreak != 0,
 	}, nil
 }
 

@@ -76,6 +76,9 @@ Options:
                      when the target can't be signaled alone
   --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)
                      to close, as an installer does: the end-session messages
+  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that
+                     ignores Ctrl+C. One without a Ctrl+Break handler is ended
+                     at once, with no cleanup
   --wait=MS          after a successful send or request, wait up to MS (at most 3600000)
                      for the process to exit; exit 8 if it is still running
   --tree             signal the process and all its descendants (children, their
@@ -94,7 +97,7 @@ Options:
                      code is the same
 A process started in a new process group without a console of its own (and
 anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
-nothing happens. -SIGBREAK reaches such a process."""
+nothing happens. -SIGBREAK (or --break-if-ignored) reaches such a process."""
 
 _LIST = """Available signal types
 \t(1) (SIGBREAK) : CTRL + Break
@@ -133,7 +136,8 @@ def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
 
 def _report(result: KillResult) -> None:
     """One process's line, as the exe prints it."""
-    line = f"type: {result.signal} | pid: {result.pid} | method: {result.method or 'none'}"
+    sent = "SIGBREAK" if result.sent_break else result.signal
+    line = f"type: {sent} | pid: {result.pid} | method: {result.method or 'none'}"
     if result.requested:
         print(f"Request sent (the app may still refuse). {line}")
     elif result.ok and result.process_not_ended:
@@ -150,10 +154,15 @@ def _report(result: KillResult) -> None:
                 "the signal too.",
                 file=sys.stderr,
             )
-        if result.ctrl_c_ignored:
+        if result.sent_break:
+            print(
+                "Note: the process ignores Ctrl+C, so Ctrl+Break was sent instead (--break-if-ignored).",
+                file=sys.stderr,
+            )
+        elif result.ctrl_c_ignored:
             print(
                 "Warning: the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), "
-                "so nothing happens. -SIGBREAK reaches it.",
+                "so nothing happens. -SIGBREAK or --break-if-ignored reaches it.",
                 file=sys.stderr,
             )
     elif result.reason == "flag-required" and result.signal == "SIGKILL":
@@ -195,6 +204,7 @@ def _not_allowed(pid: int) -> KillResult:
         others_may_have_received=False,
         process_not_ended=False,
         ctrl_c_ignored=False,
+        sent_break=False,
         exited=None,
         forced=False,
     )
@@ -338,6 +348,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             options["allow_console_wide"] = True
         elif arg == "--allow-end-session":
             options["allow_end_session"] = True
+        elif arg == "--break-if-ignored":
+            options["break_if_ctrl_c_ignored"] = True
         elif arg == "--allow-terminate":
             options["allow_terminate"] = True
         elif arg.startswith("--wait="):

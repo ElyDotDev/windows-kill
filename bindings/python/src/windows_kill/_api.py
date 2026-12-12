@@ -123,6 +123,8 @@ class KillResult:
     ctrl_c_ignored: bool
     """SIGINT sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so
     nothing happens: SIGBREAK reaches it. False when that couldn't be read (added in 4.0.0b11)."""
+    sent_break: bool
+    """break_if_ctrl_c_ignored: the process ignores Ctrl+C, so SIGBREAK was sent instead (added in 4.0.0b12)."""
     exited: bool | None
     """With wait: whether the process exited in time; None without wait."""
     forced: bool
@@ -250,9 +252,11 @@ _FLAG_TRACE = 0x01
 _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
 _FLAG_ALLOW_END_SESSION = 0x20
+_FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40
 _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
 _NOTE_PROCESS_NOT_ENDED = 0x02
 _NOTE_CTRL_C_IGNORED = 0x04
+_NOTE_SENT_BREAK = 0x08
 _MAX_WAIT_MS = 0xFFFFFFFE
 _MAX_CLOSE_END_MS = 3_600_000
 
@@ -376,6 +380,7 @@ def _prepare(
     trace: object,
     allow_console_wide: object = False,
     allow_end_session: object = False,
+    break_if_ctrl_c_ignored: object = False,
     close_ends_process: object = None,
     include_root: object = True,
     tree: bool,
@@ -414,6 +419,8 @@ def _prepare(
         request.flags |= _FLAG_ALLOW_CONSOLE_WIDE
     if _check_bool("allow_end_session", allow_end_session):
         request.flags |= _FLAG_ALLOW_END_SESSION
+    if _check_bool("break_if_ctrl_c_ignored", break_if_ctrl_c_ignored):
+        request.flags |= _FLAG_BREAK_IF_CTRL_C_IGNORED
     if methods is not None:
         if isinstance(methods, str) or not isinstance(methods, Sequence) or len(methods) == 0:
             raise ValueError("The methods option must be a non-empty sequence of method names")
@@ -475,6 +482,7 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
         others_may_have_received=o.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
         ctrl_c_ignored=o.notes & _NOTE_CTRL_C_IGNORED != 0,
+        sent_break=o.notes & _NOTE_SENT_BREAK != 0,
         exited=None if o.exited < 0 else o.exited == 1,
         forced=o.forced,
     )
@@ -500,6 +508,7 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
         r.others_may_have_received,
         r.process_not_ended,
         r.ctrl_c_ignored,
+        r.sent_break,
         r.exited,
         r.forced,
         o.skipped,
@@ -530,6 +539,7 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
         others_may_have_received=False,
         process_not_ended=False,
         ctrl_c_ignored=False,
+        sent_break=False,
         exited=None,
         forced=False,
     )
@@ -949,6 +959,7 @@ def kill(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
 ) -> KillResult:
     """Sends a signal, like os.kill(). Returns the result when it was delivered (or, for SIGTERM, requested),
     and with `wait` (seconds), once the process exited. Raises a WindowsKillError otherwise, unless reject is
@@ -968,6 +979,7 @@ def kill(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
@@ -1037,6 +1049,7 @@ def kill_tree(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
 ) -> KillTreeResult:
     """Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
     each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK. A process that exits
@@ -1053,6 +1066,7 @@ def kill_tree(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         include_root=include_root,
         tree=True,
     )
@@ -1139,6 +1153,7 @@ async def kill_async(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
 ) -> KillResult:
     """kill(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts.
     Cancelling the task ends a wait at once, and nothing is forced after it; the signal was sent already."""
@@ -1151,6 +1166,7 @@ async def kill_async(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
@@ -1170,6 +1186,7 @@ async def kill_tree_async(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
 ) -> KillTreeResult:
     """kill_tree(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
     reject = _check_bool("reject", reject)
@@ -1181,6 +1198,7 @@ async def kill_tree_async(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         include_root=include_root,
         tree=True,
     )

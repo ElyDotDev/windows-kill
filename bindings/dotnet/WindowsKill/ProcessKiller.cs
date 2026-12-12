@@ -105,6 +105,11 @@ public sealed record KillOptions
     /// <see cref="KillReason.FlagRequired"/>.</summary>
     public bool AllowEndSession { get; init; }
 
+    /// <summary><see cref="Signal.Int"/> only: if the process ignores Ctrl+C, send <see cref="Signal.Break"/> instead,
+    /// in the same call; <see cref="KillOutcome.SentBreak"/> says so. A process without a Ctrl+Break handler is ended
+    /// at once, with no cleanup, which is why it's opt-in.</summary>
+    public bool BreakIfCtrlCIgnored { get; init; }
+
     /// <summary><see cref="Signal.Close"/> only: wait up to this long (at most an hour) for the close handler to
     /// return, then end the process if it's still running, as Windows does on a real console close. Not for
     /// trees.</summary>
@@ -151,6 +156,10 @@ public sealed record KillOutcome
     /// or it turned Ctrl+C off), so nothing happens: <see cref="Signal.Break"/> reaches it. False when that couldn't
     /// be read.</summary>
     public bool CtrlCIgnored { get; init; }
+
+    /// <summary><see cref="KillOptions.BreakIfCtrlCIgnored"/>: the process ignores Ctrl+C, so
+    /// <see cref="Signal.Break"/> was sent instead.</summary>
+    public bool SentBreak { get; init; }
 }
 
 /// <summary>A signal that wasn't sent, or a tree that couldn't be listed.</summary>
@@ -240,7 +249,7 @@ public sealed record TreeOutcome
 [SupportedOSPlatform("windows")]
 public static class ProcessKiller
 {
-    /// <summary>The library's version, as written in its header: "4.0.0-beta.11".</summary>
+    /// <summary>The library's version, as written in its header: "4.0.0-beta.12".</summary>
     public static string LibraryVersion => Native.Text(Native.wk_version_string());
 
     /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/>, then (with
@@ -375,6 +384,7 @@ public static class ProcessKiller
             Methods = o.Methods is { } m ? (uint)m : Native.MethodDefault,
             Flags = (o.Trace ? Native.FlagDebugTrace : 0) | (o.AllowConsoleWide ? Native.FlagAllowConsoleWide : 0) |
                     (o.AllowEndSession ? Native.FlagAllowEndSession : 0) |
+                    (o.BreakIfCtrlCIgnored ? Native.FlagBreakIfCtrlCIgnored : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in
             CloseEndMs = o.CloseEndsProcess is { } c ? Math.Max(Ms(c, Native.CloseEndMsMax, nameof(o.CloseEndsProcess)), 1) : 0,
         };
@@ -404,6 +414,7 @@ public static class ProcessKiller
             OthersMayHaveReceived = (r.Notes & Native.NoteOthersMayHaveReceived) != 0,
             ProcessNotEnded = (r.Notes & Native.NoteProcessNotEnded) != 0,
             CtrlCIgnored = (r.Notes & Native.NoteCtrlCIgnored) != 0,
+            SentBreak = (r.Notes & Native.NoteSentBreak) != 0,
         };
     }
 }

@@ -9,7 +9,7 @@
     <!-- Debug symbols inside the DLL: line numbers in stack traces, and CI's coverage can read the packed DLL. -->
     <DebugType>embedded</DebugType>
     <PackageId>WindowsKill</PackageId>
-    <Version>4.0.0-beta.11</Version>
+    <Version>4.0.0-beta.12</Version>
     <Authors>ElyDotDev</Authors>
     <Description>Send Ctrl+C, Ctrl+Break, close and other signals to Windows processes, one process or a whole tree, then wait for them to exit or end them.</Description>
     <PackageTags>windows;signal;ctrl-c;ctrl-break;sigint;kill;process;process-tree;graceful-shutdown;GenerateConsoleCtrlEvent</PackageTags>

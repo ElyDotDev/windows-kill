@@ -37,12 +37,19 @@ jobs:
           TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
         run: |
           curl.exe -sSf -o cov.zip --form-string "project=$env:PROJECT" --form-string "token=$env:TOKEN" https://scan.coverity.com/download/cxx/win64
+          # The digest Coverity publishes for this download (md5=1); a mismatch stops here, before anything runs.
+          $expected = (curl.exe -sSf --form-string "project=$env:PROJECT" --form-string "token=$env:TOKEN" --form-string "md5=1" https://scan.coverity.com/download/cxx/win64).Trim()
+          $actual = (Get-FileHash cov.zip -Algorithm MD5).Hash
+          if ($expected -notmatch '^[0-9a-fA-F]{32}$' -or $actual -ne $expected.ToUpperInvariant()) {
+            throw "cov.zip: MD5 $actual, Coverity publishes '$expected'"
+          }
           Expand-Archive cov.zip cov-tools
-          $bin = (Get-ChildItem cov-tools -Recurse -Filter cov-build.exe | Select-Object -First 1).DirectoryName
-          Add-Content $env:GITHUB_PATH $bin
+          $build = @(Get-ChildItem cov-tools -Directory | ForEach-Object { Join-Path $_.FullName 'bin\cov-build.exe' } | Where-Object { Test-Path $_ })
+          if ($build.Count -ne 1) { throw "expected one cov-analysis-*\bin\cov-build.exe, found $($build.Count)" }
+          Add-Content $env:GITHUB_ENV "COV_BUILD=$($build[0])"
       - name: Build under cov-build (MSVC, x64)
         if: env.HAVE_TOKEN == 'true'
-        run: cov-build --dir cov-int pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-coverity -Arch x64
+        run: '& $env:COV_BUILD --dir cov-int pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-coverity -Arch x64'
       - name: Upload
         if: env.HAVE_TOKEN == 'true'
         env:
