@@ -58,7 +58,8 @@ jobs:
       - name: Java dependencies as a CycloneDX SBOM
         if: env.HAVE_TOKEN == 'true'
         working-directory: bindings/java
-        run: mvn -B -ntp -q org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom -DincludeTestScope=true -DoutputFormat=json -DoutputName=windows-kill-java.cdx -DoutputDirectory=target
+        # Quoted: pwsh splits an unquoted -Dname=a.b at the dot.
+        run: mvn -B -ntp -q org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom "-DincludeTestScope=true" "-DoutputFormat=json" "-DoutputName=windows-kill-java.cdx" "-DoutputDirectory=target"
       - name: Scan
         if: env.HAVE_TOKEN == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
