@@ -1,6 +1,10 @@
 # Changelog
 
-## 4.0.0-beta.13
+## 4.0.0-beta.14 (unreleased)
+
+Still a beta: details may change before 4.0.0.
+
+## 4.0.0-beta.13 (unreleased)
 
 Still a beta: details may change before 4.0.0.
 
