@@ -49,6 +49,10 @@ public sealed class ProcessKillerTests
                      Value(native, @"NoteCtrlCIgnored = (0x[0-9A-Fa-f]+);"));
         Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_END_SESSION (0x[0-9A-Fa-f]+)u"),
                      Value(native, @"FlagAllowEndSession = (0x[0-9A-Fa-f]+);"));
+        Assert.Equal(Value(header, @"#define WK_NOTE_SENT_BREAK (0x[0-9A-Fa-f]+)u"),
+                     Value(native, @"NoteSentBreak = (0x[0-9A-Fa-f]+);"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9A-Fa-f]+)u"),
+                     Value(native, @"FlagBreakIfCtrlCIgnored = (0x[0-9A-Fa-f]+);"));
     }
 
     [Fact]
