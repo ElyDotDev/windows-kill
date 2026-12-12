@@ -36,9 +36,11 @@ final class WkNative {
     static final int FLAG_ALLOW_TERMINATE = 0x08;
     static final int FLAG_ALLOW_CONSOLE_WIDE = 0x10;
     static final int FLAG_ALLOW_END_SESSION = 0x20;
+    static final int FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40;
     static final int NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01;
     static final int NOTE_PROCESS_NOT_ENDED = 0x02;
     static final int NOTE_CTRL_C_IGNORED = 0x04;
+    static final int NOTE_SENT_BREAK = 0x08;
     static final int TREE_DESCENDANTS_ONLY = 0x01;
     static final int NO_WAIT = 0xFFFFFFFF;
     static final long MAX_WAIT_MS = 3_600_000L;

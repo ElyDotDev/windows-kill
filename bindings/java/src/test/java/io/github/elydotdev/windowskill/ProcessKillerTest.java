@@ -57,6 +57,13 @@ class ProcessKillerTest {
         assertTrue(o.ctrlCIgnored());
         assertFalse(o.processNotEnded());
         assertFalse(o.othersMayHaveReceived());
+        assertFalse(o.sentBreak());
+        assertEquals(headerValue(header, "WK_NOTE_SENT_BREAK"), WkNative.NOTE_SENT_BREAK);
+        assertEquals(headerValue(header, "WK_FLAG_BREAK_IF_CTRL_C_IGNORED"), WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED);
+        assertTrue((KillOptions.defaults().breakIfCtrlCIgnored().raw(Signal.INT).flags
+                & WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED) != 0);
+        r.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK;
+        assertTrue(new KillOutcome(r).sentBreak());
     }
 
     private static int headerValue(String header, String name) {

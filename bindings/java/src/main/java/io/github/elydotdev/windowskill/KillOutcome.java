@@ -10,6 +10,7 @@ public final class KillOutcome {
     private final boolean othersMayHaveReceived;
     private final boolean processNotEnded;
     private final boolean ctrlCIgnored;
+    private final boolean sentBreak;
 
     KillOutcome(WkNative.ProcessResult r) {
         pid = r.pid & 0xFFFFFFFFL;
@@ -20,6 +21,7 @@ public final class KillOutcome {
         othersMayHaveReceived = (r.notes & WkNative.NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0;
         processNotEnded = (r.notes & WkNative.NOTE_PROCESS_NOT_ENDED) != 0;
         ctrlCIgnored = (r.notes & WkNative.NOTE_CTRL_C_IGNORED) != 0;
+        sentBreak = (r.notes & WkNative.NOTE_SENT_BREAK) != 0;
     }
 
     static Boolean exited(WkNative.ProcessResult r) {
@@ -69,10 +71,15 @@ public final class KillOutcome {
         return ctrlCIgnored;
     }
 
+    /** {@link KillOptions#breakIfCtrlCIgnored()}: the process ignores Ctrl+C, so {@link Signal#BREAK} was sent instead. */
+    public boolean sentBreak() {
+        return sentBreak;
+    }
+
     @Override
     public String toString() {
         return "KillOutcome{pid=" + pid + ", method=" + method + ", requested=" + requested + ", exited=" + exited
                 + ", forced=" + forced + ", othersMayHaveReceived=" + othersMayHaveReceived + ", processNotEnded="
-                + processNotEnded + ", ctrlCIgnored=" + ctrlCIgnored + "}";
+                + processNotEnded + ", ctrlCIgnored=" + ctrlCIgnored + ", sentBreak=" + sentBreak + "}";
     }
 }
