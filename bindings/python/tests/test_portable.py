@@ -421,6 +421,46 @@ def test_ctrl_c_in_thread_start_sends_nothing(monkeypatch: pytest.MonkeyPatch) -
     assert calls == []
 
 
+def test_the_command_reports_the_ctrl_break_fallback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[dict[str, object]] = []
+    notes = {"ctrl_c_ignored": True, "sent_break": True}
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        calls.append(options)
+        return wk.KillResult(
+            True,
+            False,
+            pid,
+            "SIGINT",
+            "kernel32",
+            "ok",
+            None,
+            0,
+            False,
+            False,
+            notes["ctrl_c_ignored"],
+            notes["sent_break"],
+            None,
+            False,
+        )
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    assert main(["-SIGINT", "--break-if-ignored", "4"]) == 0
+    assert calls[-1]["break_if_ctrl_c_ignored"] is True
+    out, err = capsys.readouterr()
+    assert "type: SIGBREAK" in out
+    assert "Ctrl+Break was sent instead" in err
+    # Without the flag: the Ctrl+C note names the option, and the line keeps SIGINT.
+    notes["sent_break"] = False
+    assert main(["-SIGINT", "4"]) == 0
+    assert "break_if_ctrl_c_ignored" not in calls[-1]
+    out, err = capsys.readouterr()
+    assert "type: SIGINT" in out
+    assert "--break-if-ignored reaches it" in err
+
+
 # ---- The library's load and cleanup paths, with stand-ins for the DLL ----------------------------------
 
 
