@@ -5,7 +5,7 @@
 Still a beta: details may change before 4.0.0.
 
 ### Ctrl+Break when Ctrl+C would do nothing
-- New opt-in `WK_FLAG_BREAK_IF_CTRL_C_IGNORED`: a `SIGINT` to a process that ignores Ctrl+C (see `WK_NOTE_CTRL_C_IGNORED`) sends Ctrl+Break instead, in the same call, and sets the new note `WK_NOTE_SENT_BREAK`. In the command line `--break-if-ignored` and `sent_break` in the JSON; in the packages `break_if_ctrl_c_ignored` / `breakIfCtrlCIgnored` / `BreakIfCtrlCIgnored` and `sent_break` / `sentBreak` / `SentBreak`. A process without a Ctrl+Break handler is ended at once, with no cleanup, which is why it's opt-in. When the setting can't be read, Ctrl+C is sent as asked. Trees decide for each process. Python's `KillResult` gains `sent_break` after `ctrl_c_ignored`, so code that builds one by position needs the extra value.
+- New opt-in `WK_FLAG_BREAK_IF_CTRL_C_IGNORED`: a `SIGINT` to a process that ignores Ctrl+C (see `WK_NOTE_CTRL_C_IGNORED`) sends Ctrl+Break instead, in the same call, and sets the new note `WK_NOTE_SENT_BREAK`. In the command line `--break-if-ignored` and `sent_break` in the JSON; in the packages `break_if_ctrl_c_ignored` / `breakIfCtrlCIgnored` / `BreakIfCtrlCIgnored` and `sent_break` / `sentBreak` / `SentBreak`. A process without a Ctrl+Break handler is ended at once, with no cleanup, which is why it's opt-in. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger, at a `[DBG]` prompt; send `SIGCLOSE` or `SIGTERM` to end it. When the setting can't be read, Ctrl+C is sent as asked. Trees decide for each process. Python's `KillResult` gains `sent_break` after `ctrl_c_ignored`, so code that builds one by position needs the extra value.
 
 ## 4.0.0-beta.11
 
