@@ -1,11 +1,12 @@
 # windows-kill for Rust
 
-[![crates.io](https://badgen.net/crates/v/windows-kill?label=crates.io&icon=rust)](https://crates.io/crates/windows-kill/versions)
-[![docs.rs](https://docs.rs/windows-kill/badge.svg)](https://docs.rs/windows-kill)
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
-[![Rust](https://badgen.net/badge/Rust/%E2%89%A51.74/DEA584)](#use)
-[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20x86%20%7C%20arm64/0078D4)](#the-helper-programs)
-[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+[![crates.io](https://img.shields.io/crates/v/windows-kill?label=crates.io&logo=rust)](https://crates.io/crates/windows-kill/versions)
+[![Downloads](https://img.shields.io/crates/d/windows-kill)](https://crates.io/crates/windows-kill)
+[![docs.rs](https://img.shields.io/docsrs/windows-kill)](https://docs.rs/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-%E2%89%A51.74-DEA584)](#use)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#the-helper-programs)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 

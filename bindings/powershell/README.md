@@ -1,6 +1,11 @@
 # WindowsKill for PowerShell
 
-[![PowerShell Gallery](https://img.shields.io/powershellgallery/v/WindowsKill?include_prereleases)](https://www.powershellgallery.com/packages/WindowsKill) [![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![PowerShell Gallery](https://img.shields.io/powershellgallery/v/WindowsKill?include_prereleases)](https://www.powershellgallery.com/packages/WindowsKill)
+[![Downloads](https://img.shields.io/powershellgallery/dt/WindowsKill)](https://www.powershellgallery.com/packages/WindowsKill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![PowerShell](https://img.shields.io/badge/PowerShell-5.1%20%7C%207-5391FE)](#send-processsignal)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#how-it-works)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
 `Stop-Process` ends a process on the spot: no chance to save, flush or clean up. `Send-ProcessSignal` asks it to stop the way Ctrl+C in its window would, and only that process gets it, not the rest of its console.
 

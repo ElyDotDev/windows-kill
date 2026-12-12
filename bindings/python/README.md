@@ -1,11 +1,12 @@
 # windows-kill
 
-[![PyPI](https://badgen.net/pypi/v/windows-kill?label=PyPI&icon=pypi)](https://pypi.org/project/windows-kill/#history)
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
-[![Python](https://badgen.net/badge/Python/%E2%89%A53.10/3776AB)](#install)
-[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20x86%20%7C%20arm64/0078D4)](#install)
-[![Typed](https://badgen.net/badge/types/py.typed/3776AB)](#types)
-[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/windows-kill?label=PyPI&logo=pypi)](https://pypi.org/project/windows-kill/#history)
+[![Downloads](https://img.shields.io/pypi/dm/windows-kill)](https://pypistats.org/packages/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-%E2%89%A53.10-3776AB)](#install)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#install)
+[![Typed](https://img.shields.io/badge/types-py.typed-3776AB)](#types)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
 `os.kill` that works on Windows.
 
