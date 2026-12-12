@@ -46,7 +46,7 @@ A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`
 | `Signal.Close` | The console close event, as when its console window is closed. |
 | `Signal.Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `Signal.Break` to those, or set `ForceAfter`.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `Signal.Break` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`.
 
 ### Options
 
@@ -56,6 +56,7 @@ A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`
 | `ForceAfter` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. If that worked, wait at least 1 s more for it to exit. `Forced` tells whether ending it was accepted, and `Exited` whether it had exited by the end of the wait. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `Signal.Kill`. |
 | `AllowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `AllowEndSession` | `Signal.Term` to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `KillReason.FlagRequired`. |
+| `BreakIfCtrlCIgnored` | `Signal.Int` to a process that ignores Ctrl+C: send `Signal.Break` instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. |
 | `CloseEndsProcess` | `Signal.Close` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
 | `Methods` | Delivery methods to allow: `Methods.Kernel32 \| Methods.Helper`, and so on. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr. |

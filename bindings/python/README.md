@@ -59,8 +59,8 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 
 | Function | Returns |
 | --- | --- |
-| `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False)` | `KillResult` |
-| `kill_tree(target, signal="SIGTERM", *, include_root=True, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False)` | `KillTreeResult` |
+| `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False, break_if_ctrl_c_ignored=False)` | `KillResult` |
+| `kill_tree(target, signal="SIGTERM", *, include_root=True, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, break_if_ctrl_c_ignored=False)` | `KillTreeResult` |
 | `kill_async(...)`, `kill_tree_async(...)` | The same, awaitable. |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
 
@@ -81,7 +81,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 
 A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are Node's and POSIX's, not Windows' own signal numbers. Off Windows, every signal `os.kill` accepts.
 
-> A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those.
+> A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those, or pass `break_if_ctrl_c_ignored=True` to have it sent in that case.
 
 ### Options
 
@@ -92,6 +92,7 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `reject` | `bool` | `False`: return the result even when the signal wasn't sent, instead of raising; check `result.ok`. Invalid arguments still raise. Default `True`. |
 | `allow_console_wide` | `bool` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
 | `allow_end_session` | `bool` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `"flag-required"`. |
+| `break_if_ctrl_c_ignored` | `bool` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. |
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
 | `methods` | `Sequence[KillMethod]` | Delivery methods to allow: `"kernel32"`, `"helper"`, `"window"`, `"terminate"`. The default is right for nearly everyone. |
 | `trace` | `bool` | Write each delivery attempt to stderr. |
@@ -115,6 +116,7 @@ Frozen dataclasses. `kill` returns a `KillResult` when the signal was delivered 
 | `others_may_have_received` | Helper method: a process joined the target's console during the send and may have received it too. |
 | `process_not_ended` | `SIGCLOSE` with `close_ends_process`: the process was still running afterwards and couldn't be ended. |
 | `ctrl_c_ignored` | `SIGINT` was sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. `SIGBREAK` reaches it. |
+| `sent_break` | `break_if_ctrl_c_ignored`: the process ignores Ctrl+C, so `SIGBREAK` was sent instead. |
 | `exited` | With `wait`: whether the process exited in time; `None` without `wait`. |
 | `forced` | With `force_after`: it was still running then, and `SIGKILL` was sent. |
 

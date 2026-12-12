@@ -29,13 +29,14 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | `-ForceAfter` | Seconds after which a process still running is ended. Nothing is forced if the signal itself didn't get through. |
 | `-AllowConsoleWide` | Lets Ctrl+C and Ctrl+Break reach the whole console when the target can't be signaled alone. |
 | `-AllowEndSession` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `flag-required`. |
+| `-BreakIfCtrlCIgnored` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. |
 | `-CloseEndsProcess` | With `SIGCLOSE`, ends the process after its handler, as a real console close does. |
 
 It supports `-WhatIf` and `-Confirm`.
 
 Each process gives a result object (`WindowsKill.Result`, or `WindowsKill.TreeResult` with `-Tree` and `-ChildrenOnly`, whose `Processes` lists each one): `Ok`, `Pid`, `Signal`, `Method`, `Exited`, `Forced` and more, the same fields as the npm and Python packages' results. A failure is a non-terminating error whose `TargetObject` is that result; add `-ErrorAction Stop` to stop on it. The error category says what went wrong: `ObjectNotFound` (no such process), `PermissionDenied`, `OperationTimeout` (still running after `-Wait`), `InvalidArgument`.
 
-A process started in a new process group without a console of its own (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens: the result's `CtrlCIgnored` is true and a warning says so (when it can be read). `SIGBREAK` reaches it.
+A process started in a new process group without a console of its own (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens: the result's `CtrlCIgnored` is true and a warning says so (when it can be read). `SIGBREAK` reaches it; `-BreakIfCtrlCIgnored` sends it in that case, and `SentBreak` says so.
 
 ## How it works
 
