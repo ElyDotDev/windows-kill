@@ -113,6 +113,13 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ignored'
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ignored'
+                # The confirmation text names the possible Ctrl+Break (-Verbose shows it; -WhatIf's goes to the host).
+                $said = Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -Verbose 4>&1 | Out-String
+                $said | Should -Match 'SIGBREAK instead'
+                # -WhatIf doesn't run the command line.
+                Remove-Item (Join-Path (Split-Path $stub) 'args.txt')
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -WhatIf | Out-Null
+                Join-Path (Split-Path $stub) 'args.txt' | Should -Not -Exist
             } finally {
                 $script:Exe = $saved
             }
