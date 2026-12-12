@@ -1,11 +1,11 @@
 # Coverity Scan (scan.coverity.com, free for open source): deep C and C++ analysis of an MSVC build, uploaded
-# for each stable release (and by hand); results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
+# when a stable release is published (and by hand); results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
 # COVERITY_SCAN_EMAIL secrets are set (the project's token, and the email of its Coverity account).
 name: Coverity Scan
 
 on:
-  push:
-    tags: ['v*', '!v*-*'] # stable releases only (v4.0.0, not v4.0.0-beta.11)
+  release:
+    types: [published] # a pre-release (a beta) is skipped below
   workflow_dispatch:
 
 permissions:
@@ -17,6 +17,7 @@ env:
 jobs:
   coverity:
     name: Coverity Scan
+    if: ${{ github.event_name != 'release' || !github.event.release.prerelease }}
     runs-on: windows-latest
     env:
       HAVE_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN != '' && secrets.COVERITY_SCAN_EMAIL != '' }}
