@@ -349,7 +349,7 @@ inline version_info version() noexcept {
     return version_info{(v >> 16) & 0xFFu, (v >> 8) & 0xFFu, v & 0xFFu};
 }
 
-/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.12"). */
+/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.13"). */
 inline const char* version_string() noexcept {
     return wk_version_string();
 }
