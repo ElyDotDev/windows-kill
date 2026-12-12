@@ -13,7 +13,7 @@ set -uo pipefail
 
 export repo; repo=$(cd "$(dirname "$0")/.." && pwd)
 parts=("$@")
-[ ${#parts[@]} -eq 0 ] && parts=(c node python rust go dotnet java powershell)
+[[ ${#parts[@]} -eq 0 ]] && parts=(c node python rust go dotnet java powershell)
 
 export PATH="$HOME/.cargo/bin:$HOME/.local/go/bin:$HOME/.dotnet:$HOME/.dotnet/tools:$HOME/.local/bin:$PATH"
 export DOTNET_ROOT="${DOTNET_ROOT:-$HOME/.dotnet}" # for pwsh, a .NET tool
