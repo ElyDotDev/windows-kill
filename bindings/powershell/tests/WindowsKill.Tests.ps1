@@ -97,9 +97,9 @@ Describe 'Send-ProcessSignal' {
     }
 
     It 'passes -AllowEndSession to the command line' {
-        # A stand-in for the CLI that records its arguments.
+        # A stand-in for the CLI that records its arguments (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
-        Set-Content $stub -Encoding Ascii -Value '@echo off', 'echo %*> "%~dp0args.txt"', 'echo {"pid":4,"ok":true}'
+        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', 'echo {"pid":4,"ok":true}'
         InModuleScope WindowsKill -Parameters @{ stub = $stub } {
             $saved = $script:Exe
             $script:Exe = $stub
