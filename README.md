@@ -59,7 +59,7 @@ windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
 
 ### Ctrl+C that seems to do nothing
-Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.12 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead.
+Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead.
 
 ### Closing a console program
 `SIGCLOSE` runs the program's close handler, exactly as if its console window had been closed, but only in that one process. If the handler says "I'll handle it" and keeps running, add `--close-ends-process`: the tool waits up to 5 seconds (or `--close-ends-process=MS`) for the handler to return, then ends the program if it's still running, just like a real console close. Cleanup has to happen inside the handler.
