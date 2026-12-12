@@ -168,7 +168,7 @@ Types are included, named after the functions: `KillOptions` (`KillSyncOptions` 
 - **CommonJS:** the package is ESM only, and `require('windows-kill')` works on Node.js 22.12+, where `require()` loads ES modules.
 - **TypeScript compiling to CommonJS:** needs TypeScript 5.8+ with `"module": "nodenext"`, or 5.9+ with `"node20"`. `node16`, or `nodenext` before 5.8, reports TS1479.
 - **Jest:** run it in ESM mode (`NODE_OPTIONS=--experimental-vm-modules`). In its default CommonJS mode, Babel must transform the package, `import.meta` included: add `windows-kill` to `transformIgnorePatterns`' exceptions and use `babel-plugin-transform-import-meta`.
-- **Deno 2:** `import { kill } from 'npm:windows-kill@next'` works, addon and all. Deno must be allowed to load native addons (`--allow-ffi`, or `-A`). Tested with Deno 2.9.9 and `-A`: Ctrl+C to a Deno program ran its `Deno.addSignalListener('SIGINT', ...)` handler.
+- **Deno 2:** `import { kill } from 'npm:windows-kill@next'` works, addon and all. Deno must be allowed to load native addons and read the package's files (`--allow-ffi --allow-read`, or `-A`). Tested with Deno 2.9.9 and `-A`: Ctrl+C to a Deno program ran its `Deno.addSignalListener('SIGINT', ...)` handler.
 - **Bundlers:** the package finds its addon next to its own files (`prebuilds/` beside `dist/`), so it must stay a separate package. When bundling an app with webpack, esbuild, Rollup or Vite, mark `windows-kill` as external.
 - **Electron:** the addon loads as it is, but its helper programs can't run from inside an `.asar` archive, so unpack them. With electron-builder:
 

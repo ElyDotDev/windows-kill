@@ -41,6 +41,6 @@ Node.js can listen for `'SIGTERM'` on Windows, but Windows never raises it: wind
 
 ## How long a handler has
 
-A real console close gives the program's handler a few seconds, then Windows ends the program. windows-kill's `SIGCLOSE` runs the handler in that one process only, and Windows doesn't end the program afterwards: a handler that says "I'll handle it" can keep it running (Python above kept running until its sleep was over). Add `--close-ends-process` (`closeEndsProcess`) to wait for the handler to return and then end the program if it's still running, as a real console close would.
+A real console close gives the program's handler a few seconds, then Windows ends the program. windows-kill's `SIGCLOSE` runs the handler in that one process only, and Windows doesn't end the program afterwards: a handler that says "I'll handle it" can keep it running (Python above kept running until its sleep was over). Add `--close-ends-process` (`closeEndsProcess`) to end the program if it's still running 5 seconds later, as a real console close would; `--close-ends-process=MS` (`closeEndsProcess: MS`) sets another limit.
 
 Ctrl+C and Ctrl+Break have no time limit: the program decides when, or whether, to exit. `--wait` (`wait`) waits for the exit you asked for, and `--force-after` (`forceAfter`) ends a program that hasn't exited by then. Both start only once the signal went through: if it couldn't be sent, windows-kill reports that and ends nothing.
