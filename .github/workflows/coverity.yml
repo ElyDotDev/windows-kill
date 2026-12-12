@@ -1,11 +1,11 @@
 # Coverity Scan (scan.coverity.com, free for open source): deep C and C++ analysis of an MSVC build, uploaded
-# on each merge to develop or master; results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
+# for each stable release (and by hand); results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
 # COVERITY_SCAN_EMAIL secrets are set (the project's token, and the email of its Coverity account).
 name: Coverity Scan
 
 on:
-  push: # each merge; the free service allows 4 builds a day, 28 a week, here
-    branches: [develop, master]
+  push:
+    tags: ['v*', '!v*-*'] # stable releases only (v4.0.0, not v4.0.0-beta.11)
   workflow_dispatch:
 
 permissions:
