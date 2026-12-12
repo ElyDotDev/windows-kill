@@ -298,7 +298,8 @@ Outcome end_session(const Request& request) {
         MSG message;
         (void)PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); /* runs the sent ones */
         const ULONGLONG now = GetTickCount64();
-        woke = now >= give_up ? WAIT_TIMEOUT
+        /* At the limit, one last look: the outcome may have come in while a callback of the caller's ran. */
+        woke = now >= give_up ? WaitForSingleObject(done, 0)
                               : MsgWaitForMultipleObjects(1, &done, FALSE, static_cast<DWORD>(give_up - now),
                                                           QS_SENDMESSAGE);
     }
