@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 namespace wk::helper {
@@ -68,20 +69,25 @@ BOOL WINAPI on_ctrl(DWORD ctrl_type) {
  * list is freed: a heap call may change the thread's last error.
  */
 DWORD console_process_count(DWORD& error) {
-    std::vector<DWORD> list(8);
-    for (;;) {
-        const DWORD count = GetConsoleProcessList(list.data(), static_cast<DWORD>(list.size()));
-        if (count == 0) {
-            error = GetLastError();
-            if (error == 0) {
-                error = ERROR_GEN_FAILURE;
+    try { /* out of memory is an error like any other: no exception leaves the helper (Coverity 1693195) */
+        std::vector<DWORD> list(8);
+        for (;;) {
+            const DWORD count = GetConsoleProcessList(list.data(), static_cast<DWORD>(list.size()));
+            if (count == 0) {
+                error = GetLastError();
+                if (error == 0) {
+                    error = ERROR_GEN_FAILURE;
+                }
+                return 0;
             }
-            return 0;
+            if (count <= list.size()) {
+                return count;
+            }
+            list.resize(count);
         }
-        if (count <= list.size()) {
-            return count;
-        }
-        list.resize(count);
+    } catch (const std::exception&) { /* bad_alloc (bad_array_new_length too), or length_error */
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        return 0;
     }
 }
 

@@ -48,7 +48,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
-#include <string>
+#include <exception>
 #include <vector>
 
 namespace {
@@ -165,18 +165,23 @@ DWORD run_kernel32(DWORD target_pid, DWORD event, DWORD end_after_ms) {
  * grows to the real count, so a busy console can't hide a process.
  */
 bool console_processes(std::vector<DWORD>& list, DWORD& error) {
-    list.assign(64, 0);
-    for (;;) {
-        const DWORD count = GetConsoleProcessList(list.data(), static_cast<DWORD>(list.size()));
-        if (count == 0) {
-            error = GetLastError();
-            return false;
-        }
-        if (count <= list.size()) {
+    try { /* out of memory is an error like any other: no exception leaves the helper (Coverity 1693195) */
+        list.assign(64, 0);
+        for (;;) {
+            const DWORD count = GetConsoleProcessList(list.data(), static_cast<DWORD>(list.size()));
+            if (count == 0) {
+                error = GetLastError();
+                return false;
+            }
+            if (count <= list.size()) {
+                list.resize(count);
+                return true;
+            }
             list.resize(count);
-            return true;
         }
-        list.resize(count);
+    } catch (const std::exception&) { /* bad_alloc (bad_array_new_length too), or length_error */
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        return false;
     }
 }
 
@@ -197,7 +202,7 @@ int helper_main(int argc, wchar_t* argv[]) {
         return static_cast<int>(usage());
     }
 
-    const std::wstring mode = argv[1];
+    const wchar_t* const mode = argv[1];
     DWORD target_pid = 0;
     DWORD ctrl_event = 0;
     DWORD caller_pid = 0;
@@ -215,7 +220,7 @@ int helper_main(int argc, wchar_t* argv[]) {
         ctrl_event == wk::common::kHelperEventCtrlC || ctrl_event == wk::common::kHelperEventBreak;
     const DWORD event = (ctrl_event == wk::common::kHelperEventBreak) ? CTRL_BREAK_EVENT : CTRL_C_EVENT;
 
-    if (mode == L"kernel32") {
+    if (std::wcscmp(mode, L"kernel32") == 0) {
         if (ctrl_event == wk::common::kHelperEventClose) {
             return static_cast<int>(run_kernel32(target_pid, CTRL_CLOSE_EVENT, 0));
         }
@@ -237,8 +242,8 @@ int helper_main(int argc, wchar_t* argv[]) {
      *               sets WK_FLAG_ALLOW_CONSOLE_WIDE.
      * console-wide: every process on the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE).
      */
-    const bool console_wide = mode == L"console-wide";
-    if ((mode != L"console" && !console_wide) || !ctrl_c_or_break) {
+    const bool console_wide = std::wcscmp(mode, L"console-wide") == 0;
+    if ((std::wcscmp(mode, L"console") != 0 && !console_wide) || !ctrl_c_or_break) {
         return static_cast<int>(usage());
     }
 
