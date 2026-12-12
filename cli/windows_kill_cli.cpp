@@ -45,6 +45,7 @@
 #include "windows_kill.h"
 
 #include <memory>
+#include <new>
 #include <span>
 #include <vector>
 
@@ -505,14 +506,21 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
  * which the helper refuses like any bad argument.
  */
 int run_as_helper(int argc, char* argv[]) {
-    std::vector<std::wstring> wide(static_cast<std::size_t>(argc));
-    std::vector<wchar_t*> pointers(static_cast<std::size_t>(argc) + 1, nullptr);
-    for (int i = 0; i < argc; ++i) {
-        for (const char* c = argv[i]; *c != '\0'; ++c) {
-            const unsigned char byte = static_cast<unsigned char>(*c);
-            wide[i].push_back(byte < 0x80 ? static_cast<wchar_t>(byte) : L'?');
+    std::vector<std::wstring> wide;
+    std::vector<wchar_t*> pointers;
+    try {
+        wide.resize(static_cast<std::size_t>(argc));
+        pointers.assign(static_cast<std::size_t>(argc) + 1, nullptr);
+        for (int i = 0; i < argc; ++i) {
+            for (const char* c = argv[i]; *c != '\0'; ++c) {
+                const unsigned char byte = static_cast<unsigned char>(*c);
+                wide[i].push_back(byte < 0x80 ? static_cast<wchar_t>(byte) : L'?');
+            }
+            pointers[i] = wide[i].data();
         }
-        pointers[i] = wide[i].data();
+    } catch (const std::bad_alloc&) {
+        /* An exit code the library reads as the helper's error, not a crash it can't decode. */
+        return static_cast<int>(wk::common::helper_error_code(ERROR_NOT_ENOUGH_MEMORY));
     }
     return wk::helper::helper_main(argc, pointers.data());
 }
