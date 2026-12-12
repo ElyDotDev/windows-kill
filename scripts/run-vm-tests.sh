@@ -64,7 +64,7 @@ run_vm() {
     ssh_ "$target" "del C:\\wk\\test-results.txt 2>nul & schtasks /Create /TN wk_tests /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\run-vm-tests.ps1 -Dir C:\\wk\" /SC ONCE /ST 23:59 /RU $user /IT /F >nul && schtasks /Run /TN wk_tests" >/dev/null
     # The run takes a few minutes; poll the results file.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
-    ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 150;$i++){ if (Test-Path C:\wk\test-results.txt) { if (Select-String -Path C:\wk\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path C:\wk\test-results.txt) { Get-Content C:\wk\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
+    ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 600;$i++){ if (Test-Path C:\wk\test-results.txt) { if (Select-String -Path C:\wk\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path C:\wk\test-results.txt) { Get-Content C:\wk\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
 }
 
 names=()

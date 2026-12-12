@@ -5,14 +5,14 @@ It runs the tests CTest registers (same arguments, same pass rules), plus x86 ru
 there. Each test is run here, so use an interactive desktop session: the console tests send real Ctrl events.
 
 Usage (in the folder with the binaries, or pass -Dir):
-  powershell -ExecutionPolicy Bypass -File run-vm-tests.ps1 -Dir C:\wk [-TimeoutSec 300]
+  powershell -ExecutionPolicy Bypass -File run-vm-tests.ps1 -Dir C:\wk [-TimeoutSec 120]
 
 Results: <Dir>\test-results.txt. First a line about the machine, then one line per test
 ("name: PASS|FAIL|TIMEOUT (exit N, S s)"), each followed by indented details: the checks it skipped, and for a
 failure its FAILED lines and the end of its output; then a SUMMARY line and CTEST DONE. Each test's full
 output is in <Dir>\test-out-<name>.txt.
 #>
-param([string]$Dir = "C:\wk", [int]$TimeoutSec = 300)
+param([string]$Dir = "C:\wk", [int]$TimeoutSec = 120)
 $ErrorActionPreference = "Continue"
 $scratch = Join-Path $Dir "test-scratch"
 New-Item -ItemType Directory -Force $scratch | Out-Null
@@ -39,7 +39,14 @@ function Run-Test($name, $exe, [string[]]$testArgs, $regex) {
     $start = @{ FilePath = $exePath; NoNewWindow = $true; PassThru = $true
                 RedirectStandardOutput = $outFile; RedirectStandardError = $errFile }
     if ($testArgs.Count -gt 0) { $start.ArgumentList = ($testArgs | ForEach-Object { Quote $_ }) -join ' ' }
-    $process = Start-Process @start
+    try {
+        $process = Start-Process @start -ErrorAction Stop
+    } catch { # a missing or unstartable program: say so, rather than wait on nothing
+        $script:counts['FAIL']++
+        $script:results.Add(("{0}: FAIL (did not start: {1}: {2})" -f $name, $exePath, $_.Exception.Message))
+        $script:results | Set-Content -Path $resultsFile
+        return
+    }
     $null = $process.Handle # so ExitCode can be read after it exits
     $finished = $process.WaitForExit($TimeoutSec * 1000)
     if (-not $finished) {
@@ -49,7 +56,8 @@ function Run-Test($name, $exe, [string[]]$testArgs, $regex) {
     }
     $watch.Stop()
     $code = if ($finished) { $process.ExitCode } else { 'none' }
-    $out = (Get-Content $outFile -ErrorAction SilentlyContinue) + (Get-Content $errFile -ErrorAction SilentlyContinue)
+    # @() keeps each stream's lines separate: one line alone is a string, and + would append to it.
+    $out = @(Get-Content $outFile -ErrorAction SilentlyContinue) + @(Get-Content $errFile -ErrorAction SilentlyContinue)
     $out | Set-Content $outFile
     Remove-Item $errFile -ErrorAction SilentlyContinue
     $text = $out -join "`n"

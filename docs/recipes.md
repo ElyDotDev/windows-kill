@@ -24,7 +24,7 @@ Programs such as ffmpeg treat Ctrl+C as "stop, and finish the file": they write 
 windows-kill -SIGINT --wait=60000 --force-after=55000 <pid>
 ```
 
-Many console servers (game servers, databases, build daemons) save their state when they get Ctrl+C in their window. This sends Ctrl+C to the server only, not to the other programs on its console, waits up to a minute for it to exit, and ends it after 55 seconds if it's still running. The forced end goes through a handle held from before the signal, so it can't hit another process that got the same PID meanwhile. For a server that only saves on a console close, use `-SIGCLOSE --close-ends-process=60000` instead.
+Many console servers (game servers, databases, build daemons) save their state when they get Ctrl+C in their window. This sends Ctrl+C to the server only, not to the other programs on its console, waits up to a minute for it to exit, and ends it after 55 seconds if it's still running. The forced end goes through a handle held from before the signal, so it can't hit another process that got the same PID meanwhile. If the Ctrl+C can't be sent at all (an elevated server, say), windows-kill exits with an error and forces nothing: check its exit code. For a server that only saves on a console close, use `-SIGCLOSE --close-ends-process=60000` instead.
 
 ## Close a desktop app (Electron, WinForms, WPF) the way the user would
 
@@ -32,7 +32,7 @@ Many console servers (game servers, databases, build daemons) save their state w
 windows-kill -SIGTERM --wait=10000 --force-after=8000 <pid>
 ```
 
-`SIGTERM` closes the app's windows, as clicking X would, so the app's own close path runs: Electron's window `close` event (and `window-all-closed`), a WinForms `FormClosing`. Ctrl+C doesn't reach them: a GUI app has no console to take it. The app may ask "Save changes?" or refuse; `--force-after` ends it if it hasn't exited by then. A tray app with no visible window needs `--allow-end-session`.
+`SIGTERM` closes the app's windows, as clicking X would, so the app's own close path runs: Electron's window `close` event (and `window-all-closed`), a WinForms `FormClosing`. Ctrl+C doesn't reach them: a GUI app has no console to take it. The app may ask "Save changes?" or refuse; `--force-after` ends it if it hasn't exited by then. If no window could be asked to close, windows-kill exits with an error and forces nothing. A tray app with no visible window needs `--allow-end-session`.
 
 ## Stop a whole tree: `npm run`, `npx`, `cmd /c`, file watchers
 
