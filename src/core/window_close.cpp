@@ -209,6 +209,7 @@ struct EndSessionJob {
     HDESK desktop; /* the caller's: a new thread starts on the process's */
     ULONGLONG deadline;
     wk::common::UniqueHandle done; /* set once outcome is written */
+    wk::common::UniqueHandle target; /* held while the worker runs, so its PID can't be given to another process */
     Outcome outcome{Attempt::Failed, ERROR_GEN_FAILURE};
 };
 
@@ -264,7 +265,7 @@ Outcome end_session(const Request& request) {
         /* GetThreadDesktop's handle is not ours to close. */
         job = std::make_shared<EndSessionJob>(EndSessionJob{std::move(scan), GetCurrentThreadId(),
                                                             GetThreadDesktop(GetCurrentThreadId()), deadline,
-                                                            wk::common::UniqueHandle{}});
+                                                            wk::common::UniqueHandle{}, wk::common::UniqueHandle{}});
         for_worker = std::make_unique<WorkerStart>(WorkerStart{job, nullptr});
     } catch (const std::bad_alloc&) {
         return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
@@ -273,6 +274,16 @@ Outcome end_session(const Request& request) {
     if (!job->done) {
         return {Attempt::Failed, GetLastError()};
     }
+    /* The caller's handle closes once it stops waiting; the worker may still post then. */
+    HANDLE target = nullptr;
+    const bool held = request.process != nullptr
+                          ? DuplicateHandle(GetCurrentProcess(), request.process, GetCurrentProcess(), &target, 0, FALSE,
+                                            DUPLICATE_SAME_ACCESS) != 0
+                          : (target = OpenProcess(SYNCHRONIZE, FALSE, request.pid)) != nullptr;
+    if (!held) {
+        return {Attempt::Failed, GetLastError()};
+    }
+    job->target = wk::common::UniqueHandle{target};
     /* A reference to the module this code is in (the DLL, or the program it is linked into). */
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&end_session_worker),
                             &for_worker->module)) {
