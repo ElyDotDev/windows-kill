@@ -62,13 +62,21 @@ void close_pseudoconsole() {
 bool launch_in_pseudoconsole(const std::wstring& child_exe, std::wstring command) {
     HANDLE in_read = nullptr;
     HANDLE out_write = nullptr;
-    if (!CreatePipe(&in_read, &g_pc_input, nullptr, 0) || !CreatePipe(&g_pc_output, &out_write, nullptr, 0)) {
+    if (!CreatePipe(&in_read, &g_pc_input, nullptr, 0)) {
+        std::fprintf(stderr, "pseudoconsole: CreatePipe failed (error %lu)\n", GetLastError());
+        return false;
+    }
+    if (!CreatePipe(&g_pc_output, &out_write, nullptr, 0)) {
+        std::fprintf(stderr, "pseudoconsole: CreatePipe failed (error %lu)\n", GetLastError());
+        CloseHandle(in_read); /* g_pc_input is closed by close_pseudoconsole */
         return false;
     }
     const HRESULT created = g_create_pc(COORD{80, 25}, in_read, out_write, 0, &g_pc);
     CloseHandle(in_read); /* the pseudoconsole holds its own */
     CloseHandle(out_write);
     if (FAILED(created)) {
+        std::fprintf(stderr, "pseudoconsole: CreatePseudoConsole failed (HRESULT 0x%08lx)\n",
+                     static_cast<unsigned long>(created));
         g_pc = nullptr;
         return false;
     }
@@ -77,6 +85,7 @@ bool launch_in_pseudoconsole(const std::wstring& child_exe, std::wstring command
     std::string buffer(size, '\0');
     auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
     if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size)) {
+        std::fprintf(stderr, "pseudoconsole: InitializeProcThreadAttributeList failed (error %lu)\n", GetLastError());
         return false;
     }
     bool started = false;
@@ -91,7 +100,11 @@ bool launch_in_pseudoconsole(const std::wstring& child_exe, std::wstring command
         if (started) {
             CloseHandle(info.hThread);
             CloseHandle(info.hProcess);
+        } else {
+            std::fprintf(stderr, "pseudoconsole: CreateProcessW failed (error %lu)\n", GetLastError());
         }
+    } else {
+        std::fprintf(stderr, "pseudoconsole: UpdateProcThreadAttribute failed (error %lu)\n", GetLastError());
     }
     DeleteProcThreadAttributeList(attributes);
     return started;
