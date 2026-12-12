@@ -71,7 +71,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 | `cancel(&c)` | `c.cancel()` from another thread ends the wait at once, and nothing is forced after it. |
 | `allow_console_wide(true)` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `allow_end_session(true)` | `Signal::Term` to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `Reason::FlagRequired`. |
-| `break_if_ctrl_c_ignored(true)` | `Signal::Int` to a process that ignores Ctrl+C: send `Signal::Break` instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. |
+| `break_if_ctrl_c_ignored(true)` | `Signal::Int` to a process that ignores Ctrl+C: send `Signal::Break` instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `Signal::Close` or `Signal::Term` to end it. |
 | `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. Not for trees. |
 | `methods(&[...])` | Delivery methods to allow: `Method::Kernel32`, `Helper`, `Window`, `Terminate`. The default is right for nearly everyone. |
 | `trace(true)` | Write each delivery attempt to stderr. |

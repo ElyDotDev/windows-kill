@@ -95,7 +95,7 @@ Off Windows, every signal `process.kill` accepts.
 | `reject` | `boolean` | `false`: resolve (or return) the result even when the signal wasn't sent, instead of rejecting (throwing); check `result.ok`. Invalid arguments still reject (throw). Default `true`. |
 | `allowConsoleWide` | `boolean` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
 | `allowEndSession` | `boolean` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `'flag-required'`. |
-| `breakIfCtrlCIgnored` | `boolean` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. |
+| `breakIfCtrlCIgnored` | `boolean` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. |
 | `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees. |
 | `methods` | `KillMethod[]` | Delivery methods to allow: `'kernel32'`, `'helper'`, `'window'`, `'terminate'`. The default is right for nearly everyone. |
 | `trace` | `boolean` | Write each delivery attempt to stderr. `NODE_DEBUG=windows-kill` turns it on for every call, and logs each call's outcome. |

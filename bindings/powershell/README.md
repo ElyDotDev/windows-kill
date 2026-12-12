@@ -29,7 +29,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | `-ForceAfter` | Seconds after which a process still running is ended. Nothing is forced if the signal itself didn't get through. |
 | `-AllowConsoleWide` | Lets Ctrl+C and Ctrl+Break reach the whole console when the target can't be signaled alone. |
 | `-AllowEndSession` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `flag-required`. |
-| `-BreakIfCtrlCIgnored` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. |
+| `-BreakIfCtrlCIgnored` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send SIGCLOSE or SIGTERM to end it. |
 | `-CloseEndsProcess` | With `SIGCLOSE`, ends the process after its handler, as a real console close does. |
 
 It supports `-WhatIf` and `-Confirm`.
