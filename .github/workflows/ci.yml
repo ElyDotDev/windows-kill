@@ -130,7 +130,11 @@ jobs:
       - run: mypy --platform win32
       - run: python -m build --wheel
       - run: twine check --strict dist/*
-      - run: "python -m pip install --no-deps --only-binary :all: dist/*.whl" # the wheel just built, nothing from PyPI
+      # The wheel just built, by its own hash: nothing from PyPI, and nothing else under its name.
+      - run: |
+          wheel="$(ls "$PWD"/dist/*.whl)"
+          echo "windows-kill @ file://$wheel --hash=sha256:$(sha256sum "$wheel" | cut -d' ' -f1)" > "$RUNNER_TEMP/wheel.txt"
+          python -m pip install --no-deps --require-hashes -r "$RUNNER_TEMP/wheel.txt"
       - run: python -m pytest
         if: matrix.python == '3.10' # coverage needs 3.11 or later
       # The off-Windows paths (os.kill, pidfd, kqueue), as installed; Codecov merges them with the Windows run's.
