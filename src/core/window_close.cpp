@@ -91,7 +91,7 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
 }
 
 /* How long each window gets to answer an end-session message; a hung one is skipped at once. */
-constexpr ULONGLONG kEndSessionAnswerMs = 5000; /* for all the windows together, per round: the target can't stall us */
+constexpr ULONGLONG kEndSessionAnswerMs = 5000; /* for all the windows together to answer the query: the target can't stall us */
 
 struct HiddenScan {
     DWORD pid;
@@ -176,7 +176,7 @@ Outcome end_session(const Request& request) {
     }
     bool agreed = true;
     DWORD error = 0;
-    ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
+    const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     for (const HWND window : scan.windows) {
         DWORD_PTR answer = 0;
         bool sent = false;
@@ -194,17 +194,14 @@ Outcome end_session(const Request& request) {
     if (asked.empty() && late.empty()) {
         return {Attempt::Failed, error != 0 ? error : ERROR_GEN_FAILURE};
     }
-    /* All agreed: go ahead. Otherwise the ones asked are told it's off, as Restart Manager does. */
-    deadline = GetTickCount64() + kEndSessionAnswerMs;
+    /* All agreed: go ahead. Otherwise the ones asked are told it's off, as Restart Manager does. Posted
+       (SendNotifyMessageW): a busy window still gets it, where a timed-out send would be dropped, and a
+       late one hears it's off once its handler returns. Nothing here needs the answer. */
     for (const HWND window : asked) {
-        DWORD_PTR answer = 0;
-        bool sent = false;
-        /* A window the round's time ran out before still hears the outcome, without holding us up. */
-        if (!send(window, WM_ENDSESSION, agreed ? TRUE : FALSE, deadline, answer, sent) && !sent && still_its(window)) {
+        if (still_its(window)) {
             SendNotifyMessageW(window, WM_ENDSESSION, agreed ? TRUE : FALSE, ENDSESSION_CLOSEAPP);
         }
     }
-    /* A late one hears it's off once its handler returns, without holding us up. */
     for (const HWND window : late) {
         if (still_its(window)) {
             SendNotifyMessageW(window, WM_ENDSESSION, FALSE, ENDSESSION_CLOSEAPP);
