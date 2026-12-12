@@ -5,6 +5,7 @@ from __future__ import annotations
 import _thread
 import asyncio
 import ctypes
+import dataclasses
 import errno
 import json
 import logging
@@ -459,6 +460,148 @@ def test_the_command_reports_the_ctrl_break_fallback(
     out, err = capsys.readouterr()
     assert "type: SIGINT" in out
     assert "--break-if-ignored reaches it" in err
+
+
+# ---- The command's text and exit codes, from made-up results (any platform) ---------------------------
+
+
+def a_result(**changes: Any) -> wk.KillResult:
+    base = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, None, False)
+    return dataclasses.replace(base, **changes)
+
+
+def an_entry(**changes: Any) -> wk.KillTreeEntry:
+    return wk.KillTreeEntry(**{**dataclasses.asdict(a_result()), "skipped": False, **changes})
+
+
+@pytest.mark.parametrize(
+    ("changes", "out", "err"),
+    [
+        ({"requested": True, "status": "requested"}, "Request sent (the app may still refuse).", ""),
+        ({"process_not_ended": True, "win32_error": 5}, "Signal sent. type", "could not be ended (win32 error 5)"),
+        ({"others_may_have_received": True}, "Signal sent successfully.", "another process joined"),
+        (
+            {"ok": False, "status": "method-unavailable", "reason": "flag-required", "signal": "SIGKILL"},
+            "",
+            "--allow-terminate",
+        ),
+        (
+            {"ok": False, "status": "method-unavailable", "reason": "flag-required", "signal": "SIGTERM"},
+            "",
+            "--allow-end-session",
+        ),
+        ({"ok": False, "status": "no-such-process", "method": None}, "", "Error: "),
+    ],
+)
+def test_the_command_reports_each_outcome(
+    capsys: pytest.CaptureFixture[str], changes: dict[str, Any], out: str, err: str
+) -> None:
+    cli._report(a_result(**changes))
+    said, warned = capsys.readouterr()
+    assert out in said
+    assert err in warned
+    if not out:
+        assert said == ""
+
+
+@pytest.mark.parametrize(
+    ("changes", "force_after", "out", "err"),
+    [
+        ({"exited": True, "forced": True}, 100, "was still running after 100 ms: ending it.", ""),
+        ({"exited": False}, 100, "is still running after 500 ms.", "could not be ended"),
+        ({"exited": False}, None, "is still running after 500 ms.", ""),
+        ({"exited": True}, None, "has exited.", ""),
+    ],
+)
+def test_the_command_reports_the_wait(
+    capsys: pytest.CaptureFixture[str], changes: dict[str, Any], force_after: int | None, out: str, err: str
+) -> None:
+    cli._report_wait(a_result(**changes), 500, force_after)
+    said, warned = capsys.readouterr()
+    assert out in said
+    assert err in warned
+    assert bool(err) == bool(warned)
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({}, 0),
+        ({"process_not_ended": True}, 8),
+        ({"exited": False}, 8),
+        ({"ok": False, "status": "permission"}, 4),
+        ({"ok": False, "status": "system"}, 7),
+    ],
+)
+def test_the_command_exit_codes(monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], code: int) -> None:
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: a_result(**changes))
+    assert main(["-SIGINT", "--wait=10", "4"]) == code
+    assert main(["-SIGINT", "--json", "4"]) == code
+
+
+def test_sigkill_without_allow_terminate_is_refused_for_a_running_process(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[object] = []
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        calls.append(sig)
+        return a_result()
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    assert main(["-SIGKILL", "4"]) == 6
+    assert calls == [0]  # only the check that it exists; nothing is sent
+    assert "--allow-terminate" in capsys.readouterr().err
+
+
+def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
+    return wk.KillTreeResult(list_status == "ok", list_status, 4, "SIGINT", unopened, entries)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("args", "tree", "code", "out", "err"),
+    [
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5)), 0, "pid: 5", ""),
+        (["--children"], a_tree("no-such-process"), 3, "", "has no child processes, or doesn't exist"),
+        (["--tree"], a_tree("permission"), 4, "", "can't signal the tree of 4 (permission)"),
+        (["--tree"], a_tree("ok", 2, an_entry(pid=5)), 4, "pid: 5", "2 child process(es) can't be opened"),
+        (["--tree"], a_tree("ok", 0), 3, "", ""),
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None)), 0, "Skipped process 5", ""),
+        # Already gone counts as done.
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="no-such-process")), 0, "already exited", ""),
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, process_not_ended=True)), 8, "Signal sent.", "could not be ended"),
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="permission")), 4, "", "Error: "),
+        (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=False)), 8, "still running after 10 ms", ""),
+        (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=True)), 0, "Process 5 has exited.", ""),
+    ],
+)
+def test_the_command_reports_a_tree(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    tree: wk.KillTreeResult,
+    code: int,
+    out: str,
+    err: str,
+) -> None:
+    monkeypatch.setattr(cli, "kill_tree", lambda *a, **k: tree)
+    assert main(["-SIGINT", *args, "4"]) == code
+    said, warned = capsys.readouterr()
+    assert out in said
+    assert err in warned
+    assert main(["-SIGINT", *args, "--json", "4"]) == code
+    assert json.loads(capsys.readouterr().out)["ok"] is (code == 0)
+
+
+def test_the_command_reports_a_tree_call_off_this_platform(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def unsupported(*args: object, **kwargs: object) -> None:
+        raise _api._not_on_this_platform("kill_tree", 4)
+
+    monkeypatch.setattr(cli, "kill_tree", unsupported)
+    assert main(["-SIGINT", "--tree", "4"]) == 1
+    assert "ENOTSUP" in capsys.readouterr().err
 
 
 # ---- The library's load and cleanup paths, with stand-ins for the DLL ----------------------------------
