@@ -174,7 +174,8 @@ test('an exited ChildProcess is not signaled', async () => {
 
 test('the package\'s bits for the Ctrl+C note and the end-session flag are the header\'s', () => {
   const header = readFileSync(new URL('../../../include/windows_kill.h', import.meta.url), 'utf8');
-  const source = readFileSync(new URL('../src/kill.ts', import.meta.url), 'utf8');
+  // The built kill.js of the package this suite tests (the installed one in CI), not the checkout's source.
+  const source = readFileSync(new URL('kill.js', import.meta.resolve('windows-kill')), 'utf8');
   /** @param {string} text @param {RegExp} pattern */
   const value = (text, pattern) => {
     const match = pattern.exec(text);
