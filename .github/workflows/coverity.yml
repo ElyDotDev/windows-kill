@@ -1,0 +1,55 @@
+# Coverity Scan (scan.coverity.com, free for open source): deep C and C++ analysis of an MSVC build, uploaded
+# weekly; results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
+# COVERITY_SCAN_EMAIL secrets are set (the project's token, and the email of its Coverity account).
+name: Coverity Scan
+
+on:
+  schedule:
+    - cron: '17 4 * * 1' # Mondays; the free service allows a few builds a week
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT: ElyDotDev/windows-kill # the project's name on scan.coverity.com
+
+jobs:
+  coverity:
+    name: Coverity Scan
+    runs-on: windows-latest
+    env:
+      HAVE_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN != '' && secrets.COVERITY_SCAN_EMAIL != '' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Token
+        if: env.HAVE_TOKEN != 'true'
+        run: |
+          echo "::notice::COVERITY_SCAN_TOKEN or COVERITY_SCAN_EMAIL is not set: no scan."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAVE_TOKEN == 'true'
+      - name: Download the Coverity tools
+        if: env.HAVE_TOKEN == 'true'
+        env:
+          TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+        run: |
+          curl.exe -sSf -o cov.zip --form-string "project=$env:PROJECT" --form-string "token=$env:TOKEN" https://scan.coverity.com/download/cxx/win64
+          Expand-Archive cov.zip cov-tools
+          $bin = (Get-ChildItem cov-tools -Recurse -Filter cov-build.exe | Select-Object -First 1).DirectoryName
+          Add-Content $env:GITHUB_PATH $bin
+      - name: Build under cov-build (MSVC, x64)
+        if: env.HAVE_TOKEN == 'true'
+        run: cov-build --dir cov-int pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-coverity -Arch x64
+      - name: Upload
+        if: env.HAVE_TOKEN == 'true'
+        env:
+          TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+          EMAIL: ${{ secrets.COVERITY_SCAN_EMAIL }}
+        run: |
+          Compress-Archive cov-int cov-int.zip
+          $project = [uri]::EscapeDataString($env:PROJECT)
+          curl.exe -sSf --form-string "token=$env:TOKEN" --form-string "email=$env:EMAIL" --form "file=@cov-int.zip" `
+            --form-string "version=$env:GITHUB_SHA" --form-string "description=$env:GITHUB_REF_NAME" `
+            "https://scan.coverity.com/builds?project=$project"

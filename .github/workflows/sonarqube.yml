@@ -1,0 +1,49 @@
+# SonarQube Cloud: bugs, code smells and duplication in every language, with a quality gate on each pull
+# request. The C and C++ are analyzed from an MSVC build run under Sonar's build wrapper. Does nothing until
+# the SONAR_TOKEN secret is set (a token from sonarcloud.io, with automatic analysis turned off there).
+name: SonarQube
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonarqube-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sonarqube:
+    name: SonarQube Cloud
+    runs-on: windows-latest
+    env:
+      BUILD_WRAPPER_OUT_DIR: build-wrapper-out
+      HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - name: Token
+        if: env.HAVE_TOKEN != 'true'
+        run: |
+          echo "::notice::SONAR_TOKEN is not set (or this is a fork's pull request): no analysis."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAVE_TOKEN == 'true'
+        with:
+          fetch-depth: 0 # blame data, for new-code detection
+      - name: Install the build wrapper
+        if: env.HAVE_TOKEN == 'true'
+        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+      - name: Build under the build wrapper (MSVC, x64)
+        if: env.HAVE_TOKEN == 'true'
+        shell: pwsh
+        run: build-wrapper-win-x86-64 --out-dir $env:BUILD_WRAPPER_OUT_DIR pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-sonar -Arch x64
+      - name: Scan
+        if: env.HAVE_TOKEN == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            --define sonar.cfamily.compile-commands=${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json
