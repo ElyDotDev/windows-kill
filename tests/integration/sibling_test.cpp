@@ -13,6 +13,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "test_support.hpp"
 #include "windows_kill.h"
@@ -44,6 +45,45 @@ std::string read_text(const std::wstring& path) {
         CloseHandle(file);
     }
     return text;
+}
+
+/* An inheritable handle to a new file at path, for a child's stdout or stderr. */
+HANDLE create_capture(const std::wstring& path) {
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    return CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, 0, nullptr);
+}
+
+/*
+ * The CLI on a new console (minimized, as launch() does), with its stdout and stderr in files. Started
+ * directly, not through cmd /c, so nothing in a path is expanded, and a timeout can end the CLI itself.
+ * Only the two file handles are inherited.
+ */
+bool launch_capturing(const std::wstring& exe, const std::wstring& args, HANDLE out, HANDLE err, Child& child) {
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<unsigned char> buffer(size);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size)) {
+        return false;
+    }
+    HANDLE inherited[] = {out, err};
+    bool started = false;
+    if (UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited),
+                                  nullptr, nullptr)) {
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        startup.StartupInfo.wShowWindow = SW_SHOWMINNOACTIVE;
+        startup.StartupInfo.hStdOutput = out;
+        startup.StartupInfo.hStdError = err;
+        std::wstring command = L"\"" + exe + L"\" " + args;
+        started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
+                                 CREATE_NEW_CONSOLE | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+                                 &startup.StartupInfo, &child.info) != 0;
+        child.started = started;
+    }
+    DeleteProcThreadAttributeList(attributes);
+    return started;
 }
 
 void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const std::wstring& cli_exe,
@@ -81,18 +121,25 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     }
     Sleep(kSettleMs);
 
-    /* The CLI runs on its own console, so it is not on the shared console; cmd keeps its output in files. */
+    /* The CLI runs on its own console, so it is not on the shared console. */
     const std::wstring out = dir + L"\\" + tag + L"-out.txt";
     const std::wstring err = dir + L"\\" + tag + L"-err.txt";
     const wchar_t* options[] = {L"-SIGINT ", L"-SIGINT --break-if-ignored --allow-console-wide --method=helper ",
                                 L"-SIGINT --break-if-ignored ", L"-SIGINT "};
-    const std::wstring args = L"/d /c \"\"" + cli_exe + L"\" " + options[static_cast<int>(mode)] +
-                              std::to_wstring(target_pid) + L" > \"" + out + L"\" 2> \"" + err + L"\"\"";
-    wchar_t system[MAX_PATH] = {0};
-    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring args = options[static_cast<int>(mode)] + std::to_wstring(target_pid);
+    HANDLE out_file = create_capture(out);
+    HANDLE err_file = create_capture(err);
     Child sender;
-    if (!launch(std::wstring(system) + L"\\cmd.exe", args, CREATE_NEW_CONSOLE, sender)) {
-        std::fprintf(stderr, "could not start the CLI\n");
+    const bool launched = out_file != INVALID_HANDLE_VALUE && err_file != INVALID_HANDLE_VALUE &&
+                          launch_capturing(cli_exe, args, out_file, err_file, sender);
+    const DWORD launch_error = launched ? 0 : GetLastError(); /* before CloseHandle can change it */
+    for (HANDLE file : {out_file, err_file}) {
+        if (file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file); /* the CLI holds its own copies */
+        }
+    }
+    if (!launched) {
+        std::fprintf(stderr, "could not start the CLI (error %lu)\n", launch_error);
         ++failures;
         TerminateProcess(host.info.hProcess, 1);
         release(host);
