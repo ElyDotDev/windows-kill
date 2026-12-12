@@ -349,7 +349,7 @@ jobs:
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
           python -m build --wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item dist/*.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ('${{ matrix.coverage }}' -ne 'true') { python -m pytest; exit $LASTEXITCODE }
           # Coverage of the installed package, on the run's summary page.
@@ -598,7 +598,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m build --wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item dist/*.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
 
@@ -655,7 +655,7 @@ jobs:
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
           python -m build --wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item dist/*.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
 
