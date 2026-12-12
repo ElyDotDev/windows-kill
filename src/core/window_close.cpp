@@ -125,8 +125,8 @@ BOOL CALLBACK collect_window(HWND window, LPARAM lparam) {
     return TRUE;
 }
 
-/* SIGTERM for a GUI program with only hidden windows: the end-session messages (see the top of the file). */
-Outcome end_session(const Request& request) {
+/* The end-session round; runs on a worker thread (end_session below), and caller is the thread that asked. */
+Outcome end_session_round(const Request& request, DWORD caller) {
     HiddenScan scan{request.pid, {}};
     EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
     if (scan.out_of_memory) {
@@ -140,12 +140,12 @@ Outcome end_session(const Request& request) {
     if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
     }
-    /* Still the target's, and on another thread: a handle can be reused once its window is destroyed, and a
-       window on the caller's own thread would run its handler right here, with no timeout. */
+    /* Still the target's, and not the caller's: a handle can be reused once its window is destroyed, and the
+       caller is blocked waiting for this round, so its own windows couldn't answer. */
     const DWORD pid = request.pid;
-    const auto still_its = [pid](HWND window) {
+    const auto still_its = [pid, caller](HWND window) {
         DWORD owner = 0;
-        return GetWindowThreadProcessId(window, &owner) != GetCurrentThreadId() && owner == pid;
+        return GetWindowThreadProcessId(window, &owner) != caller && owner == pid;
     };
     /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no.
        sent says whether the message went out at all (no time left, or not its window: it didn't). */
@@ -212,6 +212,34 @@ Outcome end_session(const Request& request) {
     }
     /* Asked, not told: a window may have refused, and a program may stay after WM_ENDSESSION. */
     return {Attempt::Requested, 0};
+}
+
+struct EndSessionJob {
+    const Request* request;
+    DWORD caller;
+    Outcome outcome;
+};
+
+DWORD WINAPI end_session_worker(LPVOID parameter) {
+    auto* job = static_cast<EndSessionJob*>(parameter);
+    job->outcome = end_session_round(*job->request, job->caller);
+    return 0;
+}
+
+/*
+ * SIGTERM for a GUI program with only hidden windows: the end-session messages (see the top of the file).
+ * On a new thread: SendMessageTimeoutW ignores its timeout for a window whose thread shares the sender's
+ * input queue (AttachThreadInput, or a cross-process parent window), and a new thread shares no one's.
+ */
+Outcome end_session(const Request& request) {
+    EndSessionJob job{&request, GetCurrentThreadId(), {Attempt::Failed, ERROR_GEN_FAILURE}};
+    const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, &job, 0, nullptr)};
+    if (!worker) {
+        return {Attempt::Failed, GetLastError()};
+    }
+    /* Bounded: the round's sends time out, and the rest only posts. */
+    WaitForSingleObject(worker.get(), INFINITE);
+    return job.outcome;
 }
 
 /*
