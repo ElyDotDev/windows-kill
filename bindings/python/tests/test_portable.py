@@ -498,10 +498,8 @@ def test_the_command_reports_each_outcome(
 ) -> None:
     cli._report(a_result(**changes))
     said, warned = capsys.readouterr()
-    assert out in said
-    assert err in warned
-    if not out:
-        assert said == ""
+    assert out in said if out else said == ""
+    assert err in warned if err else warned == ""
 
 
 @pytest.mark.parametrize(
@@ -587,8 +585,8 @@ def test_the_command_reports_a_tree(
     monkeypatch.setattr(cli, "kill_tree", lambda *a, **k: tree)
     assert main(["-SIGINT", *args, "4"]) == code
     said, warned = capsys.readouterr()
-    assert out in said
-    assert err in warned
+    assert out in said if out else said == ""
+    assert err in warned if err else warned == ""
     assert main(["-SIGINT", *args, "--json", "4"]) == code
     assert json.loads(capsys.readouterr().out)["ok"] is (code == 0)
 
