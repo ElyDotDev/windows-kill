@@ -30,8 +30,11 @@ namespace {
  *   Fallback: --break-if-ignored with the default methods reaches the target alone; the CLI's line names
  *         SIGBREAK, and a note says why.
  *   Ignored: no flag; the Ctrl+C reaches no handler, and the warning names --break-if-ignored.
+ *   Alone: the target only, alone on its console, ignoring Ctrl+C. --break-if-ignored --method=helper: the
+ *         helper would send the Ctrl+Break console-wide, so a process joining at that moment could get it.
+ *         The substituted Ctrl+Break uses only methods that address the target, so nothing is sent (exit 6).
  */
-enum class Mode { Plain, Wide, Fallback, Ignored };
+enum class Mode { Plain, Wide, Fallback, Ignored, Alone };
 
 std::string read_text(const std::wstring& path) {
     std::string text;
@@ -89,7 +92,8 @@ bool launch_capturing(const std::wstring& exe, const std::wstring& args, HANDLE 
 void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const std::wstring& cli_exe,
               const std::wstring& dir, Mode mode) {
     const bool ignoring = mode != Mode::Plain;
-    const wchar_t* tags[] = {L"sibling", L"sibling-wide", L"sibling-fb", L"sibling-ign"};
+    const bool alone = mode == Mode::Alone;
+    const wchar_t* tags[] = {L"sibling", L"sibling-wide", L"sibling-fb", L"sibling-ign", L"sibling-alone"};
     const std::wstring tag = tags[static_cast<int>(mode)];
     const std::wstring target_marker = dir + L"\\" + tag + L"-target.txt";
     const std::wstring target_ready = dir + L"\\" + tag + L"-target-ready.txt";
@@ -102,7 +106,7 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     /* The host runs on a new console and starts both children on it. */
     Child host;
     const std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready +
-        L"\" \"" + sibling_marker + L"\" \"" + sibling_ready + L"\"" + (ignoring ? L" ignore" : L"");
+        L"\" \"" + sibling_marker + L"\" \"" + sibling_ready + L"\"" + (alone ? L" ignore-alone" : ignoring ? L" ignore" : L"");
     if (!launch(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
         std::fprintf(stderr, "could not start the host console\n");
         ++failures;
@@ -112,12 +116,15 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     DWORD target_pid = 0;
     DWORD sibling_pid = 0;
     if (!read_pid(target_ready, kReadyTimeoutMs, target_pid) ||
-        !read_pid(sibling_ready, kReadyTimeoutMs, sibling_pid)) {
+        (!alone && !read_pid(sibling_ready, kReadyTimeoutMs, sibling_pid))) {
         std::fprintf(stderr, "target or sibling did not start\n");
         ++failures;
         TerminateProcess(host.info.hProcess, 1);
         release(host);
         return;
+    }
+    if (alone) {
+        CHECK(wait_for_exit(host, kExitTimeoutMs) == 0); /* the host leaves; the target is alone on the console */
     }
     Sleep(kSettleMs);
 
@@ -125,7 +132,7 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     const std::wstring out = dir + L"\\" + tag + L"-out.txt";
     const std::wstring err = dir + L"\\" + tag + L"-err.txt";
     const wchar_t* options[] = {L"-SIGINT ", L"-SIGINT --break-if-ignored --allow-console-wide --method=helper ",
-                                L"-SIGINT --break-if-ignored ", L"-SIGINT "};
+                                L"-SIGINT --break-if-ignored ", L"-SIGINT ", L"-SIGINT --break-if-ignored --method=helper "};
     const std::wstring args = options[static_cast<int>(mode)] + std::to_wstring(target_pid);
     HANDLE out_file = create_capture(out);
     HANDLE err_file = create_capture(err);
@@ -174,6 +181,9 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
             CHECK(said.find("type: SIGINT") != std::string::npos);
             CHECK(warned.find("--break-if-ignored reaches it") != std::string::npos);
             break;
+        case Mode::Alone: /* the helper is the only method given, and the fallback can't use it */
+            CHECK(sender_exit == 6 && !target_got);
+            break;
     }
     CHECK(!sibling_got);
     std::printf("%ls: CLI exit=%ld, target signaled: %s, sibling on the same console signaled: %s\n", tag.c_str(),
@@ -181,6 +191,9 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
 
     /* End the children and the host. The sibling and target may already have exited. */
     for (const DWORD pid : {target_pid, sibling_pid}) {
+        if (pid == 0) {
+            continue;
+        }
         HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
         if (p != nullptr) {
             TerminateProcess(p, 1);
@@ -198,7 +211,7 @@ int wmain(int argc, wchar_t* argv[]) {
         std::fprintf(stderr, "usage: wk_sibling_test <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir>\n");
         return 2;
     }
-    for (const Mode mode : {Mode::Plain, Mode::Wide, Mode::Fallback, Mode::Ignored}) {
+    for (const Mode mode : {Mode::Plain, Mode::Wide, Mode::Fallback, Mode::Ignored, Mode::Alone}) {
         run_case(argv[1], argv[2], argv[3], argv[4], mode);
     }
 

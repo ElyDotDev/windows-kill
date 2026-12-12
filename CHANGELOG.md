@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Ctrl+Break fallback: target only, always
+- With `WK_FLAG_BREAK_IF_CTRL_C_IGNORED` (`--break-if-ignored`), the Ctrl+Break sent in place of an ignored Ctrl+C now goes only through `WK_METHOD_KERNEL32_LOOKUP`, which runs the handler inside the target. It no longer goes through the helper: there a Ctrl+Break to a target that doesn't lead its own process group reaches the whole console, so a process joining the console just as it was sent could be ended too. When kernel32 can't deliver (not enabled, a 32-bit caller and a 64-bit target, an elevated target), the call fails and nothing is sent. An explicit `SIGBREAK` is unchanged.
+
 ### Documentation
 - New [docs/signals.md](docs/signals.md): which handler each signal reaches in Python, .NET, Go, Java, PowerShell, Node.js and Rust, tested on Windows 11 for the first five. In short, Ctrl+C is the one every runtime treats as "stop gracefully"; Python runs a `SIGBREAK` handler only once a blocking call such as `time.sleep()` returns; .NET reports the close event as `SIGHUP`; PowerShell's `finally` and `clean` blocks run on Ctrl+C only.
 - New [docs/recipes.md](docs/recipes.md): stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, testing a shutdown handler in CI, and getting a JVM thread dump.
