@@ -77,7 +77,7 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     const bool target_got = GetFileAttributesW(target_marker.c_str()) != INVALID_FILE_ATTRIBUTES;
     const bool sibling_got = GetFileAttributesW(sibling_marker.c_str()) != INVALID_FILE_ATTRIBUTES;
     if (fallback) {
-        CHECK(sender_exit != 0); /* refused: the Ctrl+Break would have reached the sibling */
+        CHECK(sender_exit == 6); /* the CLI's "method unavailable": the Ctrl+Break would have reached the sibling */
         CHECK(!target_got);
     } else {
         CHECK(sender_exit == 0);
