@@ -71,6 +71,10 @@ function Send-ProcessSignal {
     SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the
     end-session messages to its hidden windows.
 
+    .PARAMETER BreakIfCtrlCIgnored
+    With SIGINT: if the process ignores Ctrl+C, send SIGBREAK instead (SentBreak says so). A process without
+    a Ctrl+Break handler is ended at once, with no cleanup.
+
     .PARAMETER CloseEndsProcess
     With SIGCLOSE: end the process after its close handler returns, as a real console close does.
 
@@ -96,6 +100,7 @@ function Send-ProcessSignal {
         [double]$ForceAfter = -1,
         [switch]$AllowConsoleWide,
         [switch]$AllowEndSession,
+        [switch]$BreakIfCtrlCIgnored,
         [switch]$CloseEndsProcess
     )
     begin {
@@ -110,6 +115,7 @@ function Send-ProcessSignal {
         if ($ChildrenOnly) { $options.Add('--children') }
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
+        if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ignored') }
         if ($CloseEndsProcess) { $options.Add('--close-ends-process') }
         # Whole milliseconds, a positive time never 0, as the other packages round.
         if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
@@ -147,8 +153,8 @@ function Send-ProcessSignal {
             # Before the exit code: one that ignores Ctrl+C often outlasts -Wait, and the timeout alone wouldn't say why.
             if ($result) {
                 $ignored = if ($result.PSObject.Properties['Processes']) { @($result.Processes | Where-Object CtrlCIgnored) } else { @($result | Where-Object CtrlCIgnored) }
-                foreach ($r in $ignored) {
-                    Write-Warning "process $($r.Pid) ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. -Signal SIGBREAK reaches it."
+                foreach ($r in $ignored | Where-Object { -not $_.SentBreak }) {
+                    Write-Warning "process $($r.Pid) ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. -Signal SIGBREAK or -BreakIfCtrlCIgnored reaches it."
                 }
             }
             if ($code -eq 0) {
