@@ -83,6 +83,7 @@ enum class flag : std::uint32_t {
     allow_terminate = WK_FLAG_ALLOW_TERMINATE,
     allow_console_wide = WK_FLAG_ALLOW_CONSOLE_WIDE,
     allow_end_session = WK_FLAG_ALLOW_END_SESSION,
+    break_if_ctrl_c_ignored = WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
 };
 
 constexpr method operator|(method a, method b) noexcept {
@@ -132,6 +133,8 @@ struct result {
     [[nodiscard]] constexpr bool process_not_ended() const noexcept { return (notes & WK_NOTE_PROCESS_NOT_ENDED) != 0; }
     /* sigint sent, but the process ignores Ctrl+C (WK_NOTE_CTRL_C_IGNORED): sigbreak reaches it. */
     [[nodiscard]] constexpr bool ctrl_c_ignored() const noexcept { return (notes & WK_NOTE_CTRL_C_IGNORED) != 0; }
+    /* flag::break_if_ctrl_c_ignored: sigbreak went out instead (WK_NOTE_SENT_BREAK). */
+    [[nodiscard]] constexpr bool sent_break() const noexcept { return (notes & WK_NOTE_SENT_BREAK) != 0; }
 };
 
 [[nodiscard]] inline const char* to_string(status s) noexcept {

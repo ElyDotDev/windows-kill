@@ -439,12 +439,14 @@ void test_rejects_unknown_bits() {
         wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT | method, 0, 0};
         CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
     }
-    for (const std::uint32_t flag : {0x02u, 0x04u, 0x40u, 0x80000000u}) {
+    for (const std::uint32_t flag : {0x02u, 0x04u, 0x80u, 0x80000000u}) {
         wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flag, 0};
         CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
     }
     wk_options all{sizeof(wk_options), WK_METHOD_DEFAULT | WK_METHOD_TERMINATE,
-                   WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE | WK_FLAG_ALLOW_END_SESSION, 0};
+                   WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE | WK_FLAG_ALLOW_END_SESSION |
+                       WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
+                   0};
     CHECK(send_pid(kNoSuchPid, WK_SIGINT, &all).status != WK_ERR_INVALID_ARGUMENT);
 }
 

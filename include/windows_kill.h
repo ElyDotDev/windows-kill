@@ -236,6 +236,14 @@ typedef uint32_t wk_method;
  */
 #define WK_FLAG_ALLOW_END_SESSION 0x00000020u
 
+/*
+ * With WK_SIGINT: if the target ignores Ctrl+C (see WK_NOTE_CTRL_C_IGNORED), send WK_SIGBREAK instead, in the
+ * same call, and set WK_NOTE_SENT_BREAK. A target without a Ctrl+Break handler is ended by Windows' default
+ * handler, with no cleanup, which is why it is opt-in. When the setting can't be read, Ctrl+C is sent as asked.
+ * Does nothing with other signals. Added in 4.0.0-beta.12.
+ */
+#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED 0x00000040u
+
 typedef struct wk_options {
     /*
      * Set to sizeof(wk_options). It lets the struct grow without breaking callers. Fields past
@@ -299,6 +307,11 @@ enum {
  *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.11.
  */
 #define WK_NOTE_CTRL_C_IGNORED 0x00000004u
+/*
+ *   WK_NOTE_SENT_BREAK  WK_FLAG_BREAK_IF_CTRL_C_IGNORED: the target ignores Ctrl+C, so Ctrl+Break was sent
+ *       instead (WK_NOTE_CTRL_C_IGNORED is set too). Added in 4.0.0-beta.12.
+ */
+#define WK_NOTE_SENT_BREAK 0x00000008u
 
 /* sizeof(wk_result) in 4.0, the layout struct_size 0 asks for. */
 #define WK_RESULT_SIZE_4_0 24u

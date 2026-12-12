@@ -93,7 +93,11 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     result.reason = WK_REASON_NOT_SUPPORTED;
     wk_reason best = WK_REASON_NONE;
     bool saw_no_console = false;
-    const std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
+    std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
+    if (ctrl_c_note != 0 && (request.flags & WK_FLAG_BREAK_IF_CTRL_C_IGNORED) != 0) {
+        request.sig = WK_SIGBREAK; /* Ctrl+C would do nothing; the caller asked for Ctrl+Break then */
+        ctrl_c_note |= WK_NOTE_SENT_BREAK;
+    }
 
     for (std::size_t i = 0; i < count; ++i) {
         const Strategy& strategy = table[i];
