@@ -14,6 +14,8 @@ Each target was a small program in a console of its own, sent each signal by `wi
 | Python 3.14, `signal.signal()` for `SIGINT` and `SIGBREAK` | the `SIGINT` handler, then `atexit`; exits | the `SIGBREAK` handler, **but only once `time.sleep(30)` returned** (see below) | the `SIGBREAK` handler, the same way | the `SIGBREAK` handler, the same way |
 | .NET 8, `Console.CancelKeyPress` | `CancelKeyPress` (`ControlC`); exits | `CancelKeyPress` (`ControlBreak`); exits | `ProcessExit`; exits | `ProcessExit`; exits |
 | .NET 8, `PosixSignalRegistration` | `SIGINT`; exits | `SIGQUIT`; exits | `SIGHUP`, then `ProcessExit`; exits | `SIGHUP`, then `ProcessExit`; exits |
+| .NET 8, a Generic Host app (ASP.NET Core, worker services) | graceful stop: `ApplicationStopping`, `StopAsync`; exits | graceful stop; exits | `ProcessExit` only, no graceful stop; exits | `ProcessExit` only, no graceful stop; exits |
+| .NET 10, a Generic Host app | graceful stop; exits | graceful stop; exits | **nothing runs**; exits | **nothing runs**; exits |
 | Go 1.27, no `signal.Notify` | exits | exits | exits | exits |
 | Go 1.27, `signal.Notify(c, os.Interrupt, syscall.SIGTERM)` | `os.Interrupt` | `os.Interrupt` | `syscall.SIGTERM` | `syscall.SIGTERM` |
 | Java 21, a shutdown hook | the hook runs; exits | **keeps running** (HotSpot prints a thread dump) | the hook runs; exits | the hook runs; exits |
@@ -28,6 +30,7 @@ Things to know:
 - **PowerShell enters its debugger on Ctrl+Break** and waits at a `[DBG]` prompt: `--break-if-ignored` doesn't end a PowerShell target. The close event and `SIGTERM` end it without running `finally` or `clean`. Send `SIGINT` to run them.
 - **Java prints a thread dump on Ctrl+Break and keeps running** (unless started with `-Xrs`). That makes `windows-kill -SIGBREAK <pid>` a way to get a thread dump of a JVM running in the background.
 - **.NET reports the close event as `SIGHUP`**, not `SIGTERM`, through `PosixSignalRegistration`; `ProcessExit` follows. `Console.CancelKeyPress` sees Ctrl+C and Ctrl+Break only.
+- **.NET 10 apps on the Generic Host (ASP.NET Core, worker services) get no cleanup at all from the close event or `SIGTERM`.** .NET 10 dropped the runtime's default handlers for the close and shutdown events; the host listens for `SIGTERM`, which on Windows is the shutdown event, not the close event. Send `SIGINT` (or `SIGBREAK`) to a .NET app: both run the host's graceful stop on .NET 8 and 10. The .NET 10 rows were tested on Windows Server 2025 with self-contained builds.
 - **Go** delivers Ctrl+C and Ctrl+Break as `os.Interrupt`, and the close event as `syscall.SIGTERM`. Without `signal.Notify`, each one ends the program.
 
 ## From the documentation, not tested here
