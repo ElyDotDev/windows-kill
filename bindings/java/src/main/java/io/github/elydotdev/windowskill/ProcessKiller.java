@@ -275,11 +275,16 @@ public final class ProcessKiller {
         public boolean cancel(boolean mayInterruptIfRunning) {
             synchronized (lock) {
                 cancelled = true;
+            }
+            // Cancelled first, then the native wait ended: the other way round, the worker could complete the
+            // future with the ended wait's result before this cancel, and cancel() would return false.
+            boolean result = super.cancel(mayInterruptIfRunning);
+            synchronized (lock) {
                 if (cancel != null) {
                     WkNative.lib().wk_cancel_set(cancel);
                 }
             }
-            return super.cancel(mayInterruptIfRunning);
+            return result;
         }
     }
 }
