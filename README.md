@@ -28,14 +28,14 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **Command line:** download the zip for your machine from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). `windows-kill.exe` runs on its own, so you can copy just that file wherever you like. (On x64, keep `wk-helper-x86.exe` next to it if you want to signal 32-bit programs.)
 - **Node.js and Electron:** `npm install windows-kill@next`. See [bindings/node](bindings/node#readme).
 - **Python:** `pip install --pre windows-kill`. This also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
-- **Rust:** the `windows-kill` crate, not on crates.io yet. See [bindings/rust](bindings/rust#readme).
+- **Rust:** the `windows-kill` crate on crates.io. See [bindings/rust](bindings/rust#readme).
 - **Go:** `github.com/ElyDotDev/windows-kill/bindings/go/v4`, without cgo. See [bindings/go](bindings/go#readme).
-- **.NET:** the `WindowsKill` NuGet package, not on NuGet yet. See [bindings/dotnet](bindings/dotnet#readme).
-- **Java:** `io.github.elydotdev:windows-kill` on Maven Central, Java 8 and later. See [bindings/java](bindings/java#readme).
-- **PowerShell:** `Install-Module WindowsKill -AllowPrerelease`, then `Send-ProcessSignal`, in Windows PowerShell 5.1 and PowerShell 7. See [bindings/powershell](bindings/powershell#readme).
+- **.NET:** `dotnet add package WindowsKill --prerelease`, the `WindowsKill` package on NuGet. See [bindings/dotnet](bindings/dotnet#readme).
+- **Java:** `io.github.elydotdev:windows-kill`, Java 8 and later; on Maven Central from the next published beta. See [bindings/java](bindings/java#readme).
+- **PowerShell:** the `WindowsKill` module, then `Send-ProcessSignal`, in Windows PowerShell 5.1 and PowerShell 7; on the PowerShell Gallery (`Install-Module WindowsKill -AllowPrerelease`) from the next published beta. See [bindings/powershell](bindings/powershell#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
-4.0.0 is in beta (4.0.0-beta.13), so details may still change before the final release.
+4.0.0 is in beta (4.0.0-beta.13), so details may still change before the final release. The published packages and the releases page are at 4.0.0-beta.8 for now: the betas after it are built and tested here, and come out together once the releases are signed.
 
 Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/releases) is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
 
@@ -83,6 +83,9 @@ You get one line per process. A process that got a reused PID is never mistaken 
 
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program, say), `--allow-console-wide` sends it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell get it too. windows-kill itself is never on that console.
+
+### Which signal to send
+Each language runtime turns these events into its own signals, and acts on them differently: [Which handler each signal reaches](docs/signals.md) has a table for Python, .NET, Go, Java, PowerShell, Node.js and Rust. [Recipes](docs/recipes.md) covers common jobs: stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, testing a shutdown handler in CI, and a JVM thread dump.
 
 ## How it works
 For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread inside the target at Windows' own Ctrl handler, so the program reacts exactly as it would to the real key press, and nothing else on its console notices. A 64-bit windows-kill reaches 32-bit programs through a small helper, `wk-helper-x86.exe`. This needs permission to create a thread in the target, so a program running as administrator can't be reached from one that isn't.
