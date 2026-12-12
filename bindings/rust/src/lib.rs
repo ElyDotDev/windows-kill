@@ -834,7 +834,10 @@ mod tests {
             (sys::WK_ERR_SYSTEM, ErrorKind::System),
         ];
         for (status, kind) in kinds {
-            assert_eq!(Error::new(status, 0, 0, 0).kind, kind);
+            let err = Error::new(status, 0, 0, 0);
+            assert_eq!(err.kind, kind);
+            let expected = text(unsafe { sys::wk_status_string(status) });
+            assert_eq!(err.to_string(), format!("windows-kill: {expected}"));
         }
         let reasons = [
             (1, Reason::NotSupported),
