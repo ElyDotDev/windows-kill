@@ -201,7 +201,8 @@ class ProcessKillerTest {
                 KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(20)));
         Thread.sleep(300);
         long began = System.nanoTime();
-        assertTrue(f.cancel(true));
+        assertTrue(f.cancel(true),
+                () -> "finished before the cancel: " + f.handle((o, e) -> String.valueOf(o != null ? o : e)).join());
         assertThrows(CancellationException.class, f::join);
         assertTrue(target.isAlive(), "not forced");
         assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");
