@@ -38,6 +38,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -532,7 +533,7 @@ int run_as_helper(int argc, char* argv[]) {
             }
             pointers[i] = wide[i].data();
         }
-    } catch (const std::bad_alloc&) {
+    } catch (const std::exception&) { /* bad_alloc, or length_error from the vectors */
         /* An exit code the library reads as the helper's error, not a crash it can't decode. */
         return static_cast<int>(wk::common::helper_error_code(ERROR_NOT_ENOUGH_MEMORY));
     }
