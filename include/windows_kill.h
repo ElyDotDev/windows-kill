@@ -57,11 +57,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.11" makes this 4.0.0-beta.11; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.12" makes this 4.0.0-beta.12; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.11"
+#define WK_VERSION_PRERELEASE "beta.12"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -232,7 +232,7 @@ typedef uint32_t wk_method;
  * supports Restart Manager exits; status is WK_REQUESTED, since it may refuse or stay. Without it, such
  * a program gives WK_REASON_FLAG_REQUIRED; one with no window at all, WK_REASON_NO_WINDOW. Opt-in, as
  * the program is told the session ends, and some hidden windows belong to libraries it uses. Added in
- * 4.0.0-beta.11.
+ * 4.0.0-beta.12.
  */
 #define WK_FLAG_ALLOW_END_SESSION 0x00000020u
 
@@ -296,7 +296,7 @@ enum {
  *       it was started with CREATE_NEW_PROCESS_GROUP (and so was each process it starts, which inherit
  *       the setting), or it called SetConsoleCtrlHandler(NULL, TRUE). WK_SIGBREAK reaches it. Read from
  *       the target's process parameters, which Windows doesn't document: when they can't be read the
- *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.11.
+ *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.12.
  */
 #define WK_NOTE_CTRL_C_IGNORED 0x00000004u
 
@@ -360,7 +360,7 @@ WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.11", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.12", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */

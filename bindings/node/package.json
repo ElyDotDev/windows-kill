@@ -1,6 +1,6 @@
 {
   "name": "windows-kill",
-  "version": "4.0.0-beta.11",
+  "version": "4.0.0-beta.12",
   "description": "process.kill that works on Windows: send Ctrl+C, Ctrl+Break, close and terminate to a process or a process tree",
   "keywords": [
     "kill",
