@@ -401,8 +401,8 @@ test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs
   // The child writes its ready file once the handler is in, and exits 42 from the handler: Windows' default
   // Ctrl+Break handling would end it with another code.
   const ready = join(scratch(), 'break.ready');
-  const script = `process.on('SIGBREAK', () => process.exit(42)); require('fs').writeFileSync(${JSON.stringify(ready)}, ''); setTimeout(() => {}, 30000)`;
-  const child = spawn(process.execPath, ['-e', script], { detached: true, stdio: 'ignore' });
+  const script = "process.on('SIGBREAK', () => process.exit(42)); require('fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 30000)";
+  const child = spawn(process.execPath, ['-e', script, ready], { detached: true, stdio: 'ignore' });
   const exitCode = new Promise((resolve) => { child.on('exit', (code) => { resolve(code); }); });
   t.after(() => { child.kill(); });
   for (let i = 0; i < 100 && !existsSync(ready); ++i) await new Promise((resolve) => { setTimeout(resolve, 100); });
