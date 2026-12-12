@@ -232,7 +232,7 @@ typedef uint32_t wk_method;
  * supports Restart Manager exits; status is WK_REQUESTED, since it may refuse or stay. Without it, such
  * a program gives WK_REASON_FLAG_REQUIRED; one with no window at all, WK_REASON_NO_WINDOW. Opt-in, as
  * the program is told the session ends, and some hidden windows belong to libraries it uses. Added in
- * 4.0.0-beta.12.
+ * 4.0.0-beta.11.
  */
 #define WK_FLAG_ALLOW_END_SESSION 0x00000020u
 
@@ -296,7 +296,7 @@ enum {
  *       it was started with CREATE_NEW_PROCESS_GROUP (and so was each process it starts, which inherit
  *       the setting), or it called SetConsoleCtrlHandler(NULL, TRUE). WK_SIGBREAK reaches it. Read from
  *       the target's process parameters, which Windows doesn't document: when they can't be read the
- *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.12.
+ *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.11.
  */
 #define WK_NOTE_CTRL_C_IGNORED 0x00000004u
 
