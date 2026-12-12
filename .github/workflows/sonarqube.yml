@@ -44,6 +44,15 @@ jobs:
         if: env.HAVE_TOKEN == 'true'
         shell: pwsh
         run: build-wrapper-win-x86-64 --out-dir $env:BUILD_WRAPPER_OUT_DIR pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-sonar -Arch x64
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.HAVE_TOKEN == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Compile the Java binding (its analyzer reads the classes)
+        if: env.HAVE_TOKEN == 'true'
+        working-directory: bindings/java
+        run: mvn -B -ntp -q test-compile
       - name: Scan
         if: env.HAVE_TOKEN == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1

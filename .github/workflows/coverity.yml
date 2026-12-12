@@ -7,8 +7,6 @@ on:
   schedule:
     - cron: '17 4 * * 1' # Mondays; the free service allows a few builds a week
   workflow_dispatch:
-  pull_request: # a change to this file is tried on its pull request
-    paths: ['.github/workflows/coverity.yml']
 
 permissions:
   contents: read

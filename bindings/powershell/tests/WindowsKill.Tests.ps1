@@ -96,11 +96,22 @@ Describe 'Send-ProcessSignal' {
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
     }
 
-    It 'passes -AllowEndSession to the command line, which takes it' {
-        # A missing process, not a usage error (exit 1): the option reached the CLI and was accepted.
-        $err = $null
-        Send-ProcessSignal 0x7FFFFFF0 SIGTERM -AllowEndSession -ErrorVariable err -ErrorAction SilentlyContinue
-        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    It 'passes -AllowEndSession to the command line' {
+        # A stand-in for the CLI that records its arguments.
+        $stub = Join-Path $TestDrive 'wk-stub.cmd'
+        Set-Content $stub -Encoding Ascii -Value '@echo off', 'echo %*> "%~dp0args.txt"', 'echo {"pid":4,"ok":true}'
+        InModuleScope WindowsKill -Parameters @{ stub = $stub } {
+            $saved = $script:Exe
+            $script:Exe = $stub
+            try {
+                Send-ProcessSignal 4 SIGTERM | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-end-session'
+                Send-ProcessSignal 4 SIGTERM -AllowEndSession | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-end-session'
+            } finally {
+                $script:Exe = $saved
+            }
+        }
     }
 
     It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {
