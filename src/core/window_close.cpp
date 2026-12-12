@@ -147,9 +147,11 @@ Outcome end_session(const Request& request) {
         DWORD owner = 0;
         return GetWindowThreadProcessId(window, &owner) != GetCurrentThreadId() && owner == pid;
     };
-    /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no. */
+    /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no.
+       sent says whether the message went out at all (no time left, or not its window: it didn't). */
     const auto send = [&still_its](HWND window, UINT message, WPARAM wparam, ULONGLONG deadline,
-                                   DWORD_PTR& answer) {
+                                   DWORD_PTR& answer, bool& sent) {
+        sent = false;
         const ULONGLONG now = GetTickCount64();
         if (now >= deadline) {
             SetLastError(ERROR_TIMEOUT);
@@ -159,6 +161,7 @@ Outcome end_session(const Request& request) {
             SetLastError(ERROR_INVALID_WINDOW_HANDLE);
             return false;
         }
+        sent = true;
         SetLastError(0); /* so a failure doesn't report an older error */
         return SendMessageTimeoutW(window, message, wparam, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
                                    static_cast<UINT>(deadline - now), &answer) != 0;
@@ -176,26 +179,30 @@ Outcome end_session(const Request& request) {
     ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     for (const HWND window : scan.windows) {
         DWORD_PTR answer = 0;
-        const bool sent_before_deadline = GetTickCount64() < deadline;
-        if (send(window, WM_QUERYENDSESSION, 0, deadline, answer)) {
+        bool sent = false;
+        if (send(window, WM_QUERYENDSESSION, 0, deadline, answer, sent)) {
             asked.push_back(window);
             agreed = agreed && answer != 0;
         } else {
             error = GetLastError();
             agreed = false;
-            if (sent_before_deadline && error == ERROR_TIMEOUT) {
+            if (sent && error == ERROR_TIMEOUT) {
                 late.push_back(window);
             }
         }
     }
     if (asked.empty() && late.empty()) {
-        return {Attempt::Failed, error != 0 ? error : ERROR_TIMEOUT};
+        return {Attempt::Failed, error != 0 ? error : ERROR_GEN_FAILURE};
     }
     /* All agreed: go ahead. Otherwise the ones asked are told it's off, as Restart Manager does. */
     deadline = GetTickCount64() + kEndSessionAnswerMs;
     for (const HWND window : asked) {
         DWORD_PTR answer = 0;
-        send(window, WM_ENDSESSION, agreed ? TRUE : FALSE, deadline, answer);
+        bool sent = false;
+        /* A window the round's time ran out before still hears the outcome, without holding us up. */
+        if (!send(window, WM_ENDSESSION, agreed ? TRUE : FALSE, deadline, answer, sent) && !sent && still_its(window)) {
+            SendNotifyMessageW(window, WM_ENDSESSION, agreed ? TRUE : FALSE, ENDSESSION_CLOSEAPP);
+        }
     }
     /* A late one hears it's off once its handler returns, without holding us up. */
     for (const HWND window : late) {
