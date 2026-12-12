@@ -1,6 +1,8 @@
 package windowskill
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,6 +49,9 @@ func TestATreeIsOKOnlyIfEveryProcessGotIt(t *testing.T) {
 // The package's bits for the Ctrl+C note and the end-session flag are the header's, and reach the structs.
 func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 	header, err := os.ReadFile(filepath.Join("..", "..", "include", "windows_kill.h"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the C header is in the repository, not in the downloaded module")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
