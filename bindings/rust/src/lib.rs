@@ -823,6 +823,47 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::InvalidArgument);
     }
 
+    #[test]
+    fn errors_map_every_status_and_reason_both_ways() {
+        let kinds = [
+            (sys::WK_ERR_INVALID_ARGUMENT, ErrorKind::InvalidArgument),
+            (sys::WK_ERR_NO_SUCH_PROCESS, ErrorKind::NoSuchProcess),
+            (sys::WK_ERR_PERMISSION, ErrorKind::Permission),
+            (sys::WK_ERR_NOT_ATTACHED, ErrorKind::NotAttached),
+            (sys::WK_ERR_METHOD_UNAVAILABLE, ErrorKind::MethodUnavailable),
+            (sys::WK_ERR_SYSTEM, ErrorKind::System),
+        ];
+        for (status, kind) in kinds {
+            assert_eq!(Error::new(status, 0, 0, 0).kind, kind);
+        }
+        let reasons = [
+            (1, Reason::NotSupported),
+            (2, Reason::FlagRequired),
+            (3, Reason::HelperMissing),
+            (4, Reason::SharedConsole),
+            (5, Reason::NoWindow),
+            (6, Reason::HelperMismatch),
+            (7, Reason::OthersOnConsole),
+            (8, Reason::RoutineMismatch),
+            (99, Reason::Other(99)),
+        ];
+        for (raw, reason) in reasons {
+            let err = Error::new(sys::WK_ERR_METHOD_UNAVAILABLE, 8, raw, 5);
+            assert_eq!(err.reason, Some(reason));
+            // The text is the library's own for the same code, so the mapping back to it is checked too.
+            let expected = text(unsafe { sys::wk_reason_string(raw) });
+            let shown = err.to_string();
+            assert!(shown.contains(&format!(": {expected}")), "{shown}");
+            assert!(
+                shown.contains("(pid 8)") && shown.ends_with("(Windows error 5)"),
+                "{shown}"
+            );
+        }
+        let plain = Error::new(sys::WK_ERR_SYSTEM, 0, 0, 0);
+        assert_eq!(plain.reason, None);
+        assert!(!plain.to_string().contains("pid") && !plain.to_string().contains("Windows error"));
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_missing_process_is_reported() {
