@@ -33,10 +33,12 @@ pub const WK_FLAG_DEBUG_TRACE: u32 = 0x01;
 pub const WK_FLAG_ALLOW_TERMINATE: u32 = 0x08;
 pub const WK_FLAG_ALLOW_CONSOLE_WIDE: u32 = 0x10;
 pub const WK_FLAG_ALLOW_END_SESSION: u32 = 0x20;
+pub const WK_FLAG_BREAK_IF_CTRL_C_IGNORED: u32 = 0x40;
 
 pub const WK_NOTE_OTHERS_MAY_HAVE_RECEIVED: u32 = 0x01;
 pub const WK_NOTE_PROCESS_NOT_ENDED: u32 = 0x02;
 pub const WK_NOTE_CTRL_C_IGNORED: u32 = 0x04;
+pub const WK_NOTE_SENT_BREAK: u32 = 0x08;
 
 pub const WK_NO_WAIT: u32 = 0xFFFF_FFFF;
 pub const WK_NO_FORCE: u32 = 0xFFFF_FFFF;

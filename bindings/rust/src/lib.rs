@@ -98,6 +98,7 @@ pub struct Options {
     force_after: Option<Duration>,
     allow_console_wide: bool,
     allow_end_session: bool,
+    break_if_ctrl_c_ignored: bool,
     close_ends_process: Option<Duration>,
     methods: Option<Vec<Method>>,
     trace: bool,
@@ -143,6 +144,14 @@ impl Options {
         self
     }
 
+    /// [`Signal::Int`] only: if the process ignores Ctrl+C, send [`Signal::Break`] instead, in the same call;
+    /// [`Outcome::sent_break`] says so. A process without a Ctrl+Break handler is ended at once, with no
+    /// cleanup, which is why it's opt-in.
+    pub fn break_if_ctrl_c_ignored(mut self, allow: bool) -> Self {
+        self.break_if_ctrl_c_ignored = allow;
+        self
+    }
+
     /// [`Signal::Close`] only: wait up to this long (at most an hour) for the close handler to return, then
     /// end the process if it's still running, as Windows does on a real console close. Not for trees.
     pub fn close_ends_process(mut self, within: Duration) -> Self {
@@ -185,6 +194,9 @@ impl Options {
         }
         if self.allow_end_session {
             flags |= sys::WK_FLAG_ALLOW_END_SESSION;
+        }
+        if self.break_if_ctrl_c_ignored {
+            flags |= sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
         }
         if signal == Signal::Kill {
             flags |= sys::WK_FLAG_ALLOW_TERMINATE; // naming Signal::Kill is the opt-in the flag stands for
@@ -291,6 +303,8 @@ pub struct Outcome {
     /// [`Signal::Int`] sent, but the process ignores Ctrl+C (started in a new process group, or it turned
     /// Ctrl+C off), so nothing happens: [`Signal::Break`] reaches it. False when that couldn't be read.
     pub ctrl_c_ignored: bool,
+    /// [`Options::break_if_ctrl_c_ignored`]: the process ignores Ctrl+C, so [`Signal::Break`] was sent instead.
+    pub sent_break: bool,
 }
 
 /// Why a signal wasn't sent.
@@ -423,6 +437,7 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
         others_may_have_received: r.notes & sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended: r.notes & sys::WK_NOTE_PROCESS_NOT_ENDED != 0,
         ctrl_c_ignored: r.notes & sys::WK_NOTE_CTRL_C_IGNORED != 0,
+        sent_break: r.notes & sys::WK_NOTE_SENT_BREAK != 0,
     })
 }
 
@@ -557,6 +572,7 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
                     others_may_have_received: false,
                     process_not_ended: false,
                     ctrl_c_ignored: false,
+                    sent_break: false,
                 })
             } else {
                 outcome(r)
@@ -723,6 +739,20 @@ mod tests {
         };
         let out = outcome(&r).unwrap();
         assert!(out.ctrl_c_ignored && !out.process_not_ended && !out.others_may_have_received);
+        assert!(!out.sent_break);
+        assert_eq!(sys::WK_NOTE_SENT_BREAK, value("WK_NOTE_SENT_BREAK"));
+        assert_eq!(
+            sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
+            value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED")
+        );
+        let (flagged, _) = Options::new().break_if_ctrl_c_ignored(true).raw(Signal::Int).unwrap();
+        assert_ne!(flagged.flags & sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED, 0);
+        let sent = sys::wk_process_result {
+            status: sys::WK_OK,
+            notes: sys::WK_NOTE_CTRL_C_IGNORED | sys::WK_NOTE_SENT_BREAK,
+            ..Default::default()
+        };
+        assert!(outcome(&sent).unwrap().sent_break);
     }
 
     #[test]
