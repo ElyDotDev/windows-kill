@@ -387,7 +387,9 @@ test('0.3 interface: the replaced process.kill', options, async (t) => {
 
 test('a detached child ignores Ctrl+C, and the result says so', options, async (t) => {
   // detached: a new process group with no console of its own, which Windows starts with Ctrl+C off.
-  const child = spawn('ping', ['-n', '30', '127.0.0.1'], { detached: true, stdio: 'ignore' });
+  // Node itself, so the child has the caller's architecture: an x64 Node emulated on ARM64 can't reach a
+  // native ARM64 one (ping, say) without a console.
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' });
   t.after(() => { child.kill(); });
   await new Promise((resolve) => { setTimeout(resolve, 1500); });
   const result = wk.killSync(/** @type {number} */ (child.pid), 'SIGINT', { reject: false });
