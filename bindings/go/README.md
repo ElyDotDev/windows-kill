@@ -1,11 +1,11 @@
 # windows-kill for Go
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/ElyDotDev/windows-kill/bindings/go/v4.svg)](https://pkg.go.dev/github.com/ElyDotDev/windows-kill/bindings/go/v4)
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
-[![Go](https://badgen.net/badge/Go/%E2%89%A51.21/00ADD8)](#use)
-[![cgo](https://badgen.net/badge/cgo/not%20needed/00ADD8)](#where-the-dll-comes-from)
-[![Windows](https://badgen.net/badge/Windows/amd64%20%7C%20386%20%7C%20arm64/0078D4)](#where-the-dll-comes-from)
-[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+[![Go Reference](https://img.shields.io/badge/Go-reference-007D9C?logo=go)](https://pkg.go.dev/github.com/ElyDotDev/windows-kill/bindings/go/v4)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-%E2%89%A51.21-00ADD8)](#use)
+[![cgo](https://img.shields.io/badge/cgo-not%20needed-00ADD8)](#where-the-dll-comes-from)
+[![Windows](https://img.shields.io/badge/Windows-amd64%20%7C%20386%20%7C%20arm64-0078D4)](#where-the-dll-comes-from)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 

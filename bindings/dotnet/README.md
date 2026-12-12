@@ -1,10 +1,11 @@
 # windows-kill for .NET
 
-[![NuGet](https://badgen.net/nuget/v/WindowsKill/pre?label=NuGet&icon=nuget)](https://www.nuget.org/packages/WindowsKill#versions-body-tab)
-[![CI](https://badgen.net/github/checks/ElyDotDev/windows-kill/develop?label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
-[![.NET](https://badgen.net/badge/.NET/%E2%89%A58/512BD4)](#use)
-[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20x86%20%7C%20arm64/0078D4)](#the-files)
-[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+[![NuGet](https://img.shields.io/nuget/vpre/WindowsKill?label=NuGet&logo=nuget)](https://www.nuget.org/packages/WindowsKill#versions-body-tab)
+[![Downloads](https://img.shields.io/nuget/dt/WindowsKill)](https://www.nuget.org/packages/WindowsKill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![.NET](https://img.shields.io/badge/.NET-%E2%89%A58-512BD4)](#use)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#the-files)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 

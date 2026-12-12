@@ -1,12 +1,13 @@
 # windows-kill
 
-[![npm@next](https://badgen.net/npm/v/windows-kill/next?label=npm%40next&icon=npm)](https://www.npmjs.com/package/windows-kill?activeTab=versions)
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
-[![Node.js](https://badgen.net/badge/node/%E2%89%A522.12/339933)](#install)
-[![Node-API](https://badgen.net/badge/Node-API/v8/339933)](https://nodejs.org/api/n-api.html)
-[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20ia32%20%7C%20arm64/0078D4)](#install)
-[![Types](https://badgen.net/badge/types/included/3178C6?icon=typescript)](#typescript)
-[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](LICENSE)
+[![npm@next](https://img.shields.io/npm/v/windows-kill/next?label=npm%40next&logo=npm)](https://www.npmjs.com/package/windows-kill?activeTab=versions)
+[![Downloads](https://img.shields.io/npm/dm/windows-kill)](https://www.npmjs.com/package/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/node-%E2%89%A522.12-339933)](#install)
+[![Node-API](https://img.shields.io/badge/Node--API-v8-339933)](https://nodejs.org/api/n-api.html)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20ia32%20%7C%20arm64-0078D4)](#install)
+[![Types](https://img.shields.io/badge/types-included-3178C6?logo=typescript)](#typescript)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](LICENSE)
 
 `process.kill` that works on Windows.
 

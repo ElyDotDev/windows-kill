@@ -1,6 +1,11 @@
 # windows-kill for Java
 
-[![Maven Central](https://img.shields.io/maven-central/v/io.github.elydotdev/windows-kill)](https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill) [![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.elydotdev/windows-kill)](https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill)
+[![Javadoc](https://img.shields.io/badge/Javadoc-reference-ED8B00?logo=openjdk)](https://javadoc.io/doc/io.github.elydotdev/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Java](https://img.shields.io/badge/Java-%E2%89%A58-ED8B00)](#api)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#the-library-and-its-helpers)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
 On Windows, `Process.destroy()` and `ProcessHandle.destroy()` end a process on the spot: no chance to save, flush or clean up. windows-kill asks it to stop the way Ctrl+C in its window would, and only that process gets it, not the rest of its console. Java 8 and later, on x86, x64 and ARM64 Windows 10 / Server 2016 and newer.
 
