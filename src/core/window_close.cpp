@@ -217,11 +217,16 @@ Outcome end_session_round(const Request& request, DWORD caller) {
 struct EndSessionJob {
     const Request* request;
     DWORD caller;
+    HDESK desktop; /* the caller's: a new thread starts on the process's, and EnumWindows lists only its own */
     Outcome outcome;
 };
 
 DWORD WINAPI end_session_worker(LPVOID parameter) {
     auto* job = static_cast<EndSessionJob*>(parameter);
+    if (job->desktop != nullptr && !SetThreadDesktop(job->desktop)) {
+        job->outcome = {Attempt::Failed, GetLastError()};
+        return 0;
+    }
     job->outcome = end_session_round(*job->request, job->caller);
     return 0;
 }
@@ -232,7 +237,9 @@ DWORD WINAPI end_session_worker(LPVOID parameter) {
  * input queue (AttachThreadInput, or a cross-process parent window), and a new thread shares no one's.
  */
 Outcome end_session(const Request& request) {
-    EndSessionJob job{&request, GetCurrentThreadId(), {Attempt::Failed, ERROR_GEN_FAILURE}};
+    /* GetThreadDesktop's handle is not ours to close. */
+    EndSessionJob job{&request, GetCurrentThreadId(), GetThreadDesktop(GetCurrentThreadId()),
+                      {Attempt::Failed, ERROR_GEN_FAILURE}};
     const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, &job, 0, nullptr)};
     if (!worker) {
         return {Attempt::Failed, GetLastError()};
