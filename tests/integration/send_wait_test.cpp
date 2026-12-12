@@ -282,6 +282,38 @@ void test_ctrl_c_ignored() {
 #endif
 }
 
+/*
+ * WK_FLAG_BREAK_IF_CTRL_C_IGNORED: a tree_node in a process group of its own on this console ignores Ctrl+C,
+ * so Ctrl+Break goes out instead, its handler runs and it exits; both notes are set. Without the flag, only
+ * the Ctrl+C note, and it keeps running.
+ */
+void test_break_if_ctrl_c_ignored() {
+    for (const bool flagged : {true, false}) {
+        Child child;
+        if (!launch(g_node, L"\"" + g_dir + L"\" " + (flagged ? L"brk" : L"nobrk") + L" 0", CREATE_NEW_PROCESS_GROUP,
+                    child)) {
+            std::fprintf(stderr, "could not start tree_node\n");
+            ++failures;
+            return;
+        }
+        Sleep(kSettleMs);
+        const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flagged ? WK_FLAG_BREAK_IF_CTRL_C_IGNORED : 0u,
+                              0};
+        const wk_wait_options w = waiting(flagged ? 5000 : 1500);
+        wk_process_result r{};
+        CHECK(wk_send_wait(child.info.dwProcessId, WK_SIGINT, &opts, &w, nullptr, &r) == WK_OK);
+        CHECK((r.notes & WK_NOTE_CTRL_C_IGNORED) != 0);
+        if (flagged) {
+            CHECK((r.notes & WK_NOTE_SENT_BREAK) != 0 && r.exited == 1);
+        } else {
+            CHECK((r.notes & WK_NOTE_SENT_BREAK) == 0 && r.exited == 0);
+        }
+        std::printf("ctrl+c ignored, %s: notes=0x%x exited=%d\n", flagged ? "break if ignored" : "no flag", r.notes,
+                    r.exited);
+        end(child);
+    }
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
@@ -298,6 +330,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_tree();
     test_tree_cancelled();
     test_ctrl_c_ignored();
+    test_break_if_ctrl_c_ignored();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
