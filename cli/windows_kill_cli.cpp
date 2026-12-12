@@ -15,6 +15,7 @@
  *   --allow-terminate  allow the terminate method (SIGKILL)
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
  *   --allow-end-session  let SIGTERM ask an app with no visible window to close, as installers do
+ *   --break-if-ignored  with SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit
  *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
  *   --tree             the process and all its descendants, deepest first, each on its own
@@ -206,6 +207,9 @@ void print_help() {
         "                     when the target can't be signaled alone\n"
         "  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)\n"
         "                     to close, as an installer does: the end-session messages\n"
+        "  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that\n"
+        "                     ignores Ctrl+C. One without a Ctrl+Break handler is ended\n"
+        "                     at once, with no cleanup\n"
         "  --wait=MS          after a successful send or request, wait up to MS (at most 3600000)\n"
         "                     for the process to exit; exit 8 if it is still running\n"
         "  --force-after=MS   if the process is still running MS after the signal, end it\n"
@@ -224,7 +228,7 @@ void print_help() {
         "                     code is the same\n"
         "A process started in a new process group without a console of its own (and\n"
         "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
-        "nothing happens. -SIGBREAK reaches such a process.\n");
+        "nothing happens. -SIGBREAK (or --break-if-ignored) reaches such a process.\n");
 }
 
 void print_list() {
@@ -281,7 +285,13 @@ bool close_end_failed(const wk_process_result& result) {
     return result.status == WK_OK && (result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0;
 }
 
-void print_result(const wk_process_result& result, wk_signal sig, unsigned long pid) {
+/* The signal that went out: SIGBREAK instead of SIGINT with --break-if-ignored (WK_NOTE_SENT_BREAK). */
+wk_signal sent_signal(const wk_process_result& result, wk_signal sig) {
+    return (result.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : sig;
+}
+
+void print_result(const wk_process_result& result, wk_signal asked, unsigned long pid) {
+    const wk_signal sig = sent_signal(result, asked);
     if (result.status == WK_REQUESTED) {
         std::printf("Request sent (the app may still refuse). type: %s | pid: %lu | method: %s\n",
                     signal_name(sig), pid, method_name(result.method_used));
@@ -301,9 +311,12 @@ void print_result(const wk_process_result& result, wk_signal sig, unsigned long 
             std::fprintf(stderr, "Warning: another process joined the target's console during the send and may "
                                  "have received the signal too.\n");
         }
-        if ((result.notes & WK_NOTE_CTRL_C_IGNORED) != 0) {
+        if ((result.notes & WK_NOTE_SENT_BREAK) != 0) {
+            std::fprintf(stderr, "Note: the process ignores Ctrl+C, so Ctrl+Break was sent instead "
+                                 "(--break-if-ignored).\n");
+        } else if ((result.notes & WK_NOTE_CTRL_C_IGNORED) != 0) {
             std::fprintf(stderr, "Warning: the process ignores Ctrl+C (started in a new process group, or it turned "
-                                 "Ctrl+C off), so nothing happens. -SIGBREAK reaches it.\n");
+                                 "Ctrl+C off), so nothing happens. -SIGBREAK or --break-if-ignored reaches it.\n");
         }
         return;
     }
@@ -376,11 +389,12 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
     std::printf(",\"status\":\"%s\",\"reason\":", status_key(result.status));
     print_json_text(reason_key(result.reason));
     std::printf(",\"win32_error\":%lu,\"others_may_have_received\":%s,\"process_not_ended\":%s,"
-                "\"ctrl_c_ignored\":%s,\"exited\":%s,\"forced\":%s",
+                "\"ctrl_c_ignored\":%s,\"sent_break\":%s,\"exited\":%s,\"forced\":%s",
                 static_cast<unsigned long>(result.win32_error),
                 json_bool((result.notes & WK_NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0),
                 json_bool((result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0),
                 json_bool((result.notes & WK_NOTE_CTRL_C_IGNORED) != 0),
+                json_bool((result.notes & WK_NOTE_SENT_BREAK) != 0),
                 exited < 0 ? "null" : json_bool(exited == 1), json_bool(forced));
 }
 
@@ -580,6 +594,10 @@ int main(int argc, char* argv[]) {
         }
         if (std::strcmp(arg, "--allow-end-session") == 0) {
             flags |= WK_FLAG_ALLOW_END_SESSION;
+            continue;
+        }
+        if (std::strcmp(arg, "--break-if-ignored") == 0) {
+            flags |= WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
             continue;
         }
         if (std::strcmp(arg, "--allow-terminate") == 0) {
