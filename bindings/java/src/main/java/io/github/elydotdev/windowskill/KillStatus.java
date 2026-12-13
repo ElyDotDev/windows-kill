@@ -17,12 +17,18 @@ public enum KillStatus {
 
     static KillStatus of(int status) {
         switch (status) {
-            case 1: return INVALID_ARGUMENT;
-            case 2: return NO_SUCH_PROCESS;
-            case 3: return PERMISSION;
-            case 4: return NOT_ATTACHED;
-            case 5: return METHOD_UNAVAILABLE;
-            default: return SYSTEM; // new statuses are only errors
+            case 1:
+                return INVALID_ARGUMENT;
+            case 2:
+                return NO_SUCH_PROCESS;
+            case 3:
+                return PERMISSION;
+            case 4:
+                return NOT_ATTACHED;
+            case 5:
+                return METHOD_UNAVAILABLE;
+            default:
+                return SYSTEM; // new statuses are only errors
         }
     }
 }

@@ -2,7 +2,6 @@ package io.github.elydotdev.windowskill;
 
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.PointerByReference;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -19,8 +18,7 @@ public final class ProcessKiller {
     /** This package's version, which the library it loads must have: "4.0.0-beta.14". */
     public static final String VERSION = "4.0.0-beta.14";
 
-    private ProcessKiller() {
-    }
+    private ProcessKiller() {}
 
     /** The loaded library's version, as written in its header: "4.0.0-beta.14". */
     public static String libraryVersion() {
@@ -244,29 +242,31 @@ public final class ProcessKiller {
             }
             future.cancel = cancel;
             try {
-                Thread worker = new Thread(() -> {
-                    try {
-                        boolean go;
-                        synchronized (future.lock) {
-                            go = !future.cancelled;
-                        }
-                        if (go) { // cancelled before it began: nothing is sent
-                            T result = send.apply(cancel);
-                            if (future.claimCompletion()) {
-                                future.complete(result);
+                Thread worker = new Thread(
+                        () -> {
+                            try {
+                                boolean go;
+                                synchronized (future.lock) {
+                                    go = !future.cancelled;
+                                }
+                                if (go) { // cancelled before it began: nothing is sent
+                                    T result = send.apply(cancel);
+                                    if (future.claimCompletion()) {
+                                        future.complete(result);
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                if (future.claimCompletion()) {
+                                    future.completeExceptionally(t);
+                                }
+                            } finally {
+                                synchronized (future.lock) {
+                                    WkNative.lib().wk_cancel_free(cancel);
+                                    future.cancel = null;
+                                }
                             }
-                        }
-                    } catch (Throwable t) {
-                        if (future.claimCompletion()) {
-                            future.completeExceptionally(t);
-                        }
-                    } finally {
-                        synchronized (future.lock) {
-                            WkNative.lib().wk_cancel_free(cancel);
-                            future.cancel = null;
-                        }
-                    }
-                }, "windows-kill");
+                        },
+                        "windows-kill");
                 worker.setDaemon(false);
                 worker.start();
             } catch (Throwable t) { // no thread (out of memory, a SecurityException): nothing sent; freed here
