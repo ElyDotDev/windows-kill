@@ -19,7 +19,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -34,7 +33,9 @@ class ProcessKillerTest {
      * ignores the signal. Returned once it printed its first line, which comes after it set its Ctrl handler.
      */
     private long startTarget() throws IOException {
-        target = new ProcessBuilder("ping", "-n", "60", "127.0.0.1").redirectErrorStream(true).start();
+        target = new ProcessBuilder("ping", "-n", "60", "127.0.0.1")
+                .redirectErrorStream(true)
+                .start();
         BufferedReader out = new BufferedReader(new InputStreamReader(target.getInputStream(), StandardCharsets.UTF_8));
         String line;
         do {
@@ -46,10 +47,12 @@ class ProcessKillerTest {
     /** The package's bits for the Ctrl+C note and the end-session flag are the header's, and reach the structs. */
     @Test
     void ctrlCNoteAndEndSessionFlagMatchTheHeader() throws IOException {
-        String header = new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
+        String header =
+                new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
         assertEquals(headerValue(header, "WK_NOTE_CTRL_C_IGNORED"), WkNative.NOTE_CTRL_C_IGNORED);
         assertEquals(headerValue(header, "WK_FLAG_ALLOW_END_SESSION"), WkNative.FLAG_ALLOW_END_SESSION);
-        assertTrue((KillOptions.defaults().allowEndSession().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION) != 0);
+        assertTrue((KillOptions.defaults().allowEndSession().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION)
+                != 0);
         assertEquals(0, KillOptions.defaults().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION);
         WkNative.ProcessResult r = new WkNative.ProcessResult();
         r.notes = WkNative.NOTE_CTRL_C_IGNORED;
@@ -61,9 +64,11 @@ class ProcessKillerTest {
         assertEquals(headerValue(header, "WK_NOTE_SENT_BREAK"), WkNative.NOTE_SENT_BREAK);
         assertEquals(headerValue(header, "WK_FLAG_BREAK_IF_CTRL_C_IGNORED"), WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED);
         assertTrue((KillOptions.defaults().breakIfCtrlCIgnored().raw(Signal.INT).flags
-                & WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED) != 0);
+                        & WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED)
+                != 0);
         assertEquals(headerValue(header, "WK_FLAG_CTRL_C_EXIT_CODE"), WkNative.FLAG_CTRL_C_EXIT_CODE);
-        assertTrue((KillOptions.defaults().ctrlCExitCode().raw(Signal.KILL).flags & WkNative.FLAG_CTRL_C_EXIT_CODE) != 0);
+        assertTrue(
+                (KillOptions.defaults().ctrlCExitCode().raw(Signal.KILL).flags & WkNative.FLAG_CTRL_C_EXIT_CODE) != 0);
         r.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK;
         assertTrue(new KillOutcome(r).sentBreak());
     }
@@ -83,14 +88,17 @@ class ProcessKillerTest {
 
     @Test
     void theVersionIsTheHeaders() throws IOException {
-        String header = new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
+        String header =
+                new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
         StringBuilder version = new StringBuilder();
         for (String part : new String[] {"MAJOR", "MINOR", "PATCH"}) {
-            Matcher m = Pattern.compile("#define WK_VERSION_" + part + " +(\\d+)").matcher(header);
+            Matcher m =
+                    Pattern.compile("#define WK_VERSION_" + part + " +(\\d+)").matcher(header);
             assertTrue(m.find(), part);
             version.append(version.length() == 0 ? "" : ".").append(m.group(1));
         }
-        Matcher label = Pattern.compile("#define WK_VERSION_PRERELEASE +\"([^\"]*)\"").matcher(header);
+        Matcher label =
+                Pattern.compile("#define WK_VERSION_PRERELEASE +\"([^\"]*)\"").matcher(header);
         assertTrue(label.find());
         if (!label.group(1).isEmpty()) {
             version.append('-').append(label.group(1));
@@ -100,10 +108,14 @@ class ProcessKillerTest {
 
     @Test
     void badTimesAndPidsAreRefusedBeforeAnythingLoads() {
-        assertThrows(IllegalArgumentException.class,
-                () -> ProcessKiller.kill(1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofMillis(-1))));
-        assertThrows(IllegalArgumentException.class,
-                () -> ProcessKiller.kill(1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofHours(2))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ProcessKiller.kill(
+                        1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofMillis(-1))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ProcessKiller.kill(
+                        1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofHours(2))));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(0, Signal.INT));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(1L << 32, Signal.INT));
     }
@@ -115,14 +127,22 @@ class ProcessKillerTest {
         assertEquals(2, o.rawWait().forceAfterMs);
         assertEquals(WkNative.NO_WAIT, KillOptions.defaults().rawWait().waitMs);
         assertEquals(WkNative.FLAG_ALLOW_TERMINATE, KillOptions.defaults().raw(Signal.KILL).flags);
-        assertEquals(0x02, KillOptions.defaults().methods(EnumSet.of(Method.KERNEL32)).raw(Signal.INT).methods);
+        assertEquals(
+                0x02,
+                KillOptions.defaults().methods(EnumSet.of(Method.KERNEL32)).raw(Signal.INT).methods);
     }
 
     @Test
     void treeFlagsCombine() {
         assertEquals(0, KillOptions.defaults().rawWait().treeFlags);
-        assertEquals(WkNative.TREE_DESCENDANTS_ONLY | WkNative.TREE_END_BATCH_PROMPT,
-                KillOptions.defaults().descendantsOnly().endBatchPrompt().waitFor(Duration.ofSeconds(1)).rawWait().treeFlags);
+        assertEquals(
+                WkNative.TREE_DESCENDANTS_ONLY | WkNative.TREE_END_BATCH_PROMPT,
+                KillOptions.defaults()
+                        .descendantsOnly()
+                        .endBatchPrompt()
+                        .waitFor(Duration.ofSeconds(1))
+                        .rawWait()
+                        .treeFlags);
     }
 
     @Test
@@ -136,13 +156,19 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void unpackWritesTheCarriedFiles() throws IOException {
         java.nio.file.Path dir = WkNative.unpack();
-        assertTrue(dir.getFileName().toString().startsWith("java-" + ProcessKiller.VERSION + "-" + WkNative.architecture() + "-"), dir.toString());
+        assertTrue(
+                dir.getFileName()
+                        .toString()
+                        .startsWith("java-" + ProcessKiller.VERSION + "-" + WkNative.architecture() + "-"),
+                dir.toString());
         String staged = System.getProperty(WkNative.DIR_PROPERTY);
         for (String name : new String[] {"windows_kill.dll", "wk-helper-" + WkNative.architecture() + ".exe"}) {
             java.nio.file.Path file = dir.resolve(name);
             assertTrue(Files.isRegularFile(file), file.toString());
             if (staged != null) {
-                assertTrue(java.util.Arrays.equals(Files.readAllBytes(Paths.get(staged, name)), Files.readAllBytes(file)), name);
+                assertTrue(
+                        java.util.Arrays.equals(Files.readAllBytes(Paths.get(staged, name)), Files.readAllBytes(file)),
+                        name);
             }
         }
         assertEquals(dir, WkNative.unpack(), "the same folder again, nothing rewritten");
@@ -152,7 +178,8 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void ctrlCAndTheWait() throws IOException {
         long pid = startTarget();
-        KillOutcome o = ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        KillOutcome o =
+                ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertEquals(pid, o.pid());
         assertEquals(Boolean.TRUE, o.exited(), o.toString());
         assertFalse(o.forced());
@@ -164,7 +191,8 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void shutdownThroughKernel32() throws IOException {
         long pid = startTarget();
-        KillOutcome o = ProcessKiller.kill(pid, Signal.SHUTDOWN, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        KillOutcome o =
+                ProcessKiller.kill(pid, Signal.SHUTDOWN, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertEquals(Method.KERNEL32, o.method(), o.toString());
         assertEquals(Boolean.TRUE, o.exited(), o.toString());
     }
@@ -174,7 +202,8 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void killTakesAProcess() throws IOException {
         long pid = startTarget();
-        KillOutcome o = ProcessKiller.kill(target, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        KillOutcome o =
+                ProcessKiller.kill(target, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertEquals(pid, o.pid());
         assertEquals(Boolean.TRUE, o.exited(), o.toString());
         assertThrows(NullPointerException.class, () -> ProcessKiller.kill((Process) null, Signal.INT));
@@ -184,7 +213,8 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void forceAfterEndsOneThatIgnoresIt() throws IOException {
         long pid = startTarget();
-        KillOutcome o = ProcessKiller.kill(pid, Signal.BREAK, KillOptions.defaults().forceAfter(Duration.ofMillis(300)));
+        KillOutcome o =
+                ProcessKiller.kill(pid, Signal.BREAK, KillOptions.defaults().forceAfter(Duration.ofMillis(300)));
         assertTrue(o.forced(), o.toString());
         assertEquals(Boolean.TRUE, o.exited());
     }
@@ -193,7 +223,8 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void ctrlCExitCodeWhenForced() throws IOException, InterruptedException {
         long pid = startTarget();
-        KillOptions options = KillOptions.defaults().forceAfter(Duration.ofMillis(300)).ctrlCExitCode();
+        KillOptions options =
+                KillOptions.defaults().forceAfter(Duration.ofMillis(300)).ctrlCExitCode();
         KillOutcome o = ProcessKiller.kill(pid, Signal.BREAK, options);
         assertTrue(o.forced(), o.toString());
         assertEquals(0xC000013A, target.waitFor());
@@ -203,7 +234,8 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void killEndsItWithNoFlag() throws IOException {
         long pid = startTarget();
-        KillOutcome o = ProcessKiller.kill(pid, Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(5)));
+        KillOutcome o =
+                ProcessKiller.kill(pid, Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(5)));
         assertEquals(Boolean.TRUE, o.exited());
         assertEquals(Method.TERMINATE, o.method());
     }
@@ -211,7 +243,8 @@ class ProcessKillerTest {
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void aMissingProcessThrows() {
-        WindowsKillException e = assertThrows(WindowsKillException.class, () -> ProcessKiller.kill(0x7FFFFFF0L, Signal.INT));
+        WindowsKillException e =
+                assertThrows(WindowsKillException.class, () -> ProcessKiller.kill(0x7FFFFFF0L, Signal.INT));
         assertEquals(KillStatus.NO_SUCH_PROCESS, e.status());
         assertTrue(e.getMessage().startsWith("windows-kill: "), e.getMessage());
     }
@@ -220,10 +253,13 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void aTreeAndDescendantsOnly() throws IOException {
         long pid = startTarget();
-        WindowsKillException none = assertThrows(WindowsKillException.class,
-                () -> ProcessKiller.killTree(pid, Signal.INT, KillOptions.defaults().descendantsOnly()));
+        WindowsKillException none = assertThrows(
+                WindowsKillException.class,
+                () -> ProcessKiller.killTree(
+                        pid, Signal.INT, KillOptions.defaults().descendantsOnly()));
         assertEquals(KillStatus.NO_SUCH_PROCESS, none.status());
-        TreeOutcome t = ProcessKiller.killTree(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        TreeOutcome t =
+                ProcessKiller.killTree(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertTrue(t.ok(), t.toString());
         assertEquals(1, t.processes().size());
         assertEquals(pid, t.processes().get(0).pid());
@@ -233,12 +269,16 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void cancellingTheFutureEndsTheWaitAndNothingIsForced() throws Exception {
         long pid = startTarget();
-        CompletableFuture<KillOutcome> f = ProcessKiller.killAsync(pid, Signal.BREAK,
+        CompletableFuture<KillOutcome> f = ProcessKiller.killAsync(
+                pid,
+                Signal.BREAK,
                 KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(20)));
         Thread.sleep(300);
         long began = System.nanoTime();
-        assertTrue(f.cancel(true),
-                () -> "finished before the cancel: " + f.handle((o, e) -> String.valueOf(o != null ? o : e)).join());
+        assertTrue(
+                f.cancel(true),
+                () -> "finished before the cancel: "
+                        + f.handle((o, e) -> String.valueOf(o != null ? o : e)).join());
         assertThrows(CancellationException.class, f::join);
         assertTrue(target.isAlive(), "not forced");
         assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");

@@ -1,7 +1,6 @@
 package io.github.elydotdev.windowskill;
 
 import com.sun.jna.Library;
-import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.Platform;
@@ -10,7 +9,7 @@ import com.sun.jna.Structure;
 import com.sun.jna.WString;
 import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.ptr.PointerByReference;
-
+import com.sun.jna.win32.StdCallLibrary;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,8 +25,7 @@ import java.util.Map;
 
 /** windows_kill.dll through JNA (JNA's Native is com.sun.jna.Native): the C API's functions and structs, and finding and loading the DLL. */
 final class WkNative {
-    private WkNative() {
-    }
+    private WkNative() {}
 
     static final int STATUS_OK = 0;
     static final int STATUS_REQUESTED = 7;
@@ -54,7 +52,13 @@ final class WkNative {
     public interface Wk extends Library {
         int wk_send_wait(int pid, int sig, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
 
-        int wk_send_tree(int pid, int sig, Options opts, WaitOptions wait, Pointer cancel, PointerByReference entries,
+        int wk_send_tree(
+                int pid,
+                int sig,
+                Options opts,
+                WaitOptions wait,
+                Pointer cancel,
+                PointerByReference entries,
                 TreeResult result);
 
         void wk_free_results(Pointer entries);
@@ -98,8 +102,18 @@ final class WkNative {
         }
     }
 
-    @Structure.FieldOrder({"structSize", "pid", "status", "methodUsed", "win32Error", "reason", "notes", "exited",
-            "forced", "skipped"})
+    @Structure.FieldOrder({
+        "structSize",
+        "pid",
+        "status",
+        "methodUsed",
+        "win32Error",
+        "reason",
+        "notes",
+        "exited",
+        "forced",
+        "skipped"
+    })
     public static final class ProcessResult extends Structure {
         public int structSize;
         public int pid;
@@ -170,7 +184,8 @@ final class WkNative {
             }
             folder = unpack();
         }
-        Wk loaded = Native.load(folder.resolve("windows_kill.dll").toAbsolutePath().toString(), Wk.class);
+        Wk loaded =
+                Native.load(folder.resolve("windows_kill.dll").toAbsolutePath().toString(), Wk.class);
         String version = loaded.wk_version_string();
         if (!ProcessKiller.VERSION.equals(version)) {
             throw new IllegalStateException("windows-kill: " + folder + "\\windows_kill.dll is version " + version
@@ -234,8 +249,8 @@ final class WkNative {
         for (byte b : sum.digest()) {
             hex.append(String.format("%02x", b));
         }
-        Path dir = Paths.get(base, "windows-kill",
-                "java-" + ProcessKiller.VERSION + "-" + arch + "-" + hex.substring(0, 12));
+        Path dir = Paths.get(
+                base, "windows-kill", "java-" + ProcessKiller.VERSION + "-" + arch + "-" + hex.substring(0, 12));
         try {
             Files.createDirectories(dir);
             for (Map.Entry<String, byte[]> f : files.entrySet()) {
@@ -270,7 +285,7 @@ final class WkNative {
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[65536];
-            for (int n; (n = in.read(buffer)) > 0;) {
+            for (int n; (n = in.read(buffer)) > 0; ) {
                 out.write(buffer, 0, n);
             }
             return out.toByteArray();
@@ -281,14 +296,14 @@ final class WkNative {
 
     /** Whether this process runs elevated (or that can't be told: then as if it did, the safe side). */
     static final class Elevation {
-        private Elevation() {
-        }
+        private Elevation() {}
 
         // StdCallLibrary: Windows APIs are __stdcall, which differs from C calls on 32-bit Java.
         public interface Advapi32 extends StdCallLibrary {
             boolean OpenProcessToken(Pointer process, int access, PointerByReference token);
 
-            boolean GetTokenInformation(Pointer token, int infoClass, Pointer info, int length, IntByReference returned);
+            boolean GetTokenInformation(
+                    Pointer token, int infoClass, Pointer info, int length, IntByReference returned);
         }
 
         public interface Kernel32 extends StdCallLibrary {
@@ -308,7 +323,8 @@ final class WkNative {
             }
             try {
                 Memory elevation = new Memory(4);
-                if (!advapi32.GetTokenInformation(token.getValue(), tokenElevation, elevation, 4, new IntByReference())) {
+                if (!advapi32.GetTokenInformation(
+                        token.getValue(), tokenElevation, elevation, 4, new IntByReference())) {
                     return true;
                 }
                 return elevation.getInt(0) != 0;
