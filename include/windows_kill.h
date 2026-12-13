@@ -262,6 +262,14 @@ typedef uint32_t wk_method;
  */
 #define WK_FLAG_BREAK_IF_CTRL_C_IGNORED 0x00000040u
 
+/*
+ * The terminate method (WK_SIGKILL, and wk_wait_options.force_after_ms) ends the process with exit code
+ * STATUS_CONTROL_C_EXIT (0xC000013A), the one a program ended by Ctrl+C has, instead of 1: its parent sees it
+ * as interrupted. A cmd.exe running a batch file then asks "Terminate batch job (Y/N)?"; in a tree send that
+ * cmd.exe is ended too (see WK_TREE_LEAVE_BATCH_PROMPT). Added in 4.0.0-beta.14.
+ */
+#define WK_FLAG_CTRL_C_EXIT_CODE 0x00000080u
+
 typedef struct wk_options {
     /*
      * Set to sizeof(wk_options). It lets the struct grow without breaking callers. Fields past

@@ -104,6 +104,7 @@ pub struct Options {
     allow_console_wide: bool,
     allow_end_session: bool,
     break_if_ctrl_c_ignored: bool,
+    ctrl_c_exit_code: bool,
     close_ends_process: Option<Duration>,
     methods: Option<Vec<Method>>,
     trace: bool,
@@ -155,6 +156,14 @@ impl Options {
     /// cleanup, which is why it's opt-in.
     pub fn break_if_ctrl_c_ignored(mut self, allow: bool) -> Self {
         self.break_if_ctrl_c_ignored = allow;
+        self
+    }
+
+    /// [`Signal::Kill`] and [`Options::force_after`] end the process with exit code 0xC000013A
+    /// (`STATUS_CONTROL_C_EXIT`, as Ctrl+C does) instead of 1, so its parent sees it as interrupted.
+    /// Added in 4.0.0-beta.14.
+    pub fn ctrl_c_exit_code(mut self, on: bool) -> Self {
+        self.ctrl_c_exit_code = on;
         self
     }
 
@@ -211,6 +220,9 @@ impl Options {
         }
         if self.break_if_ctrl_c_ignored {
             flags |= sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
+        }
+        if self.ctrl_c_exit_code {
+            flags |= sys::WK_FLAG_CTRL_C_EXIT_CODE;
         }
         if signal == Signal::Kill {
             flags |= sys::WK_FLAG_ALLOW_TERMINATE; // naming Signal::Kill is the opt-in the flag stands for
@@ -767,6 +779,9 @@ mod tests {
         );
         let (flagged, _) = Options::new().break_if_ctrl_c_ignored(true).raw(Signal::Int).unwrap();
         assert_ne!(flagged.flags & sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED, 0);
+        assert_eq!(sys::WK_FLAG_CTRL_C_EXIT_CODE, value("WK_FLAG_CTRL_C_EXIT_CODE"));
+        let (exit_code, _) = Options::new().ctrl_c_exit_code(true).raw(Signal::Kill).unwrap();
+        assert_ne!(exit_code.flags & sys::WK_FLAG_CTRL_C_EXIT_CODE, 0);
         let sent = sys::wk_process_result {
             status: sys::WK_OK,
             notes: sys::WK_NOTE_CTRL_C_IGNORED | sys::WK_NOTE_SENT_BREAK,

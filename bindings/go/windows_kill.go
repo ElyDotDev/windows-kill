@@ -83,6 +83,10 @@ type Options struct {
 	// cleanup, which is why it's opt-in.
 	BreakIfCtrlCIgnored bool
 
+	// CtrlCExitCode: SigKill and ForceAfter end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT,
+	// as Ctrl+C does) instead of 1, so its parent sees it as interrupted. Added in 4.0.0-beta.14.
+	CtrlCExitCode bool
+
 	// CloseEndsProcess (SigClose only): wait up to this long (at most an hour) for the close handler to
 	// return, then end the process if it's still running, as Windows does on a real console close. Not for
 	// trees.
@@ -278,6 +282,7 @@ const (
 	flagAllowConsoleWide = 0x10
 	flagAllowEndSession  = 0x20
 	flagBreakIfIgnored   = 0x40
+	flagCtrlCExitCode    = 0x80
 	noteOthersMayHave    = 0x01
 	noteProcessNotEnded  = 0x02
 	noteCtrlCIgnored     = 0x04
@@ -319,6 +324,9 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	}
 	if o.BreakIfCtrlCIgnored {
 		opts.flags |= flagBreakIfIgnored
+	}
+	if o.CtrlCExitCode {
+		opts.flags |= flagCtrlCExitCode
 	}
 	if sig == SigKill {
 		opts.flags |= flagAllowTerminate // naming SigKill is the opt-in the flag stands for

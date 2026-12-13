@@ -85,6 +85,10 @@ func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 	if !ok || o.flags&value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED") == 0 {
 		t.Fatalf("BreakIfCtrlCIgnored: flags %#x", o.flags)
 	}
+	o, _, ok = (&Options{CtrlCExitCode: true}).raw(SigKill)
+	if !ok || flagCtrlCExitCode != value("WK_FLAG_CTRL_C_EXIT_CODE") || o.flags&flagCtrlCExitCode == 0 {
+		t.Fatalf("CtrlCExitCode: flags %#x", o.flags)
+	}
 	r = processResult{status: statusOK, notes: value("WK_NOTE_CTRL_C_IGNORED") | value("WK_NOTE_SENT_BREAK")}
 	if out, err = r.result(); err != nil || !out.SentBreak || !out.CtrlCIgnored {
 		t.Fatalf("sent break: %+v %v", out, err)

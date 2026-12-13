@@ -14,7 +14,7 @@ import java.util.Set;
  * }</pre>
  */
 public final class KillOptions {
-    private static final KillOptions DEFAULTS = new KillOptions(null, null, false, null, null, false, false, false, false, false);
+    private static final KillOptions DEFAULTS = new KillOptions(null, null, false, null, null, false, false, false, false, false, false);
 
     private final Duration wait;
     private final Duration forceAfter;
@@ -26,10 +26,11 @@ public final class KillOptions {
     private final boolean allowEndSession;
     private final boolean breakIfCtrlCIgnored;
     private final boolean leaveBatchPrompt;
+    private final boolean ctrlCExitCode;
 
     private KillOptions(Duration wait, Duration forceAfter, boolean allowConsoleWide, Duration closeEndsProcess,
             Set<Method> methods, boolean trace, boolean descendantsOnly, boolean allowEndSession,
-            boolean breakIfCtrlCIgnored, boolean leaveBatchPrompt) {
+            boolean breakIfCtrlCIgnored, boolean leaveBatchPrompt, boolean ctrlCExitCode) {
         this.wait = wait;
         this.forceAfter = forceAfter;
         this.allowConsoleWide = allowConsoleWide;
@@ -40,6 +41,7 @@ public final class KillOptions {
         this.allowEndSession = allowEndSession;
         this.breakIfCtrlCIgnored = breakIfCtrlCIgnored;
         this.leaveBatchPrompt = leaveBatchPrompt;
+        this.ctrlCExitCode = ctrlCExitCode;
     }
 
     /** No wait, the default methods. */
@@ -53,7 +55,7 @@ public final class KillOptions {
      * mistaken for it.
      */
     public KillOptions waitFor(Duration wait) {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /**
@@ -64,7 +66,7 @@ public final class KillOptions {
      * forced. Not with {@link Signal#KILL}.
      */
     public KillOptions forceAfter(Duration forceAfter) {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /**
@@ -72,7 +74,7 @@ public final class KillOptions {
      * in it would. This process is never signaled. Not for trees.
      */
     public KillOptions allowConsoleWide() {
-        return new KillOptions(wait, forceAfter, true, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, true, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /**
@@ -81,7 +83,7 @@ public final class KillOptions {
      * KillReason#FLAG_REQUIRED}.
      */
     public KillOptions allowEndSession() {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, true, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, true, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /**
@@ -91,7 +93,7 @@ public final class KillOptions {
      */
     public KillOptions breakIfCtrlCIgnored() {
         return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly,
-                allowEndSession, true, leaveBatchPrompt);
+                allowEndSession, true, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /**
@@ -99,18 +101,18 @@ public final class KillOptions {
      * the process if it's still running, as Windows does on a real console close. Not for trees.
      */
     public KillOptions closeEndsProcess(Duration handlerTime) {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, handlerTime, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, handlerTime, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /** The delivery methods to try, in the library's order, instead of the default list. */
     public KillOptions methods(Set<Method> methods) {
         Set<Method> copy = Collections.unmodifiableSet(methods.isEmpty() ? Method.none() : EnumSet.copyOf(methods));
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, copy, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, copy, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /** Write each delivery attempt to stderr. */
     public KillOptions trace() {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, true, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, true, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /**
@@ -118,7 +120,7 @@ public final class KillOptions {
      * KillStatus#NO_SUCH_PROCESS}, as for a missing process.
      */
     public KillOptions descendantsOnly() {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, true, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, true, allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, ctrlCExitCode);
     }
 
     /**
@@ -127,7 +129,16 @@ public final class KillOptions {
      * without watching. Added in 4.0.0-beta.14.
      */
     public KillOptions leaveBatchPrompt() {
-        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, true);
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly, allowEndSession, breakIfCtrlCIgnored, true, ctrlCExitCode);
+    }
+
+    /**
+     * {@link Signal#KILL} and {@link #forceAfter} end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT, as
+     * Ctrl+C does) instead of 1, so its parent sees it as interrupted. Added in 4.0.0-beta.14.
+     */
+    public KillOptions ctrlCExitCode() {
+        return new KillOptions(wait, forceAfter, allowConsoleWide, closeEndsProcess, methods, trace, descendantsOnly,
+                allowEndSession, breakIfCtrlCIgnored, leaveBatchPrompt, true);
     }
 
     WkNative.Options raw(Signal signal) {
@@ -136,6 +147,7 @@ public final class KillOptions {
         o.flags = (trace ? WkNative.FLAG_DEBUG_TRACE : 0) | (allowConsoleWide ? WkNative.FLAG_ALLOW_CONSOLE_WIDE : 0)
                 | (allowEndSession ? WkNative.FLAG_ALLOW_END_SESSION : 0)
                 | (breakIfCtrlCIgnored ? WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED : 0)
+                | (ctrlCExitCode ? WkNative.FLAG_CTRL_C_EXIT_CODE : 0)
                 | (signal == Signal.KILL ? WkNative.FLAG_ALLOW_TERMINATE : 0); // naming KILL is the opt-in
         o.closeEndMs = closeEndsProcess == null ? 0
                 : (int) Math.max(ms(closeEndsProcess, WkNative.CLOSE_END_MS_MAX, "closeEndsProcess"), 1);

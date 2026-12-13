@@ -98,6 +98,8 @@ def test_tree_argument_checks() -> None:
         wk.kill_tree(NO_SUCH_PID, "SIGINT", include_root=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         wk.kill_tree(NO_SUCH_PID, "SIGINT", leave_batch_prompt=1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        wk.kill(NO_SUCH_PID, "SIGKILL", ctrl_c_exit_code=1)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="non-empty"):
         asyncio.run(wk.kill_tree_async(NO_SUCH_PID, "SIGINT", methods=[]))
 
@@ -686,6 +688,9 @@ def test_the_break_fallback_flag_and_note_match_the_header() -> None:
     assert _header_value("WK_NOTE_SENT_BREAK") == _api._NOTE_SENT_BREAK
     flagged = _api._prepare(4, "SIGINT", wait=None, methods=None, trace=False, break_if_ctrl_c_ignored=True, tree=False)
     assert flagged.flags & _header_value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED")
+    assert _header_value("WK_FLAG_CTRL_C_EXIT_CODE") == _api._FLAG_CTRL_C_EXIT_CODE
+    exit_code = _api._prepare(4, "SIGKILL", wait=None, methods=None, trace=False, ctrl_c_exit_code=True, tree=False)
+    assert exit_code.flags & _api._FLAG_CTRL_C_EXIT_CODE
     notes = _header_value("WK_NOTE_CTRL_C_IGNORED") | _header_value("WK_NOTE_SENT_BREAK")
     sent = _api._from_native(flagged, _native.Outcome(pid=4, notes=notes))
     assert sent.sent_break

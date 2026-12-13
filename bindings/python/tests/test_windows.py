@@ -108,6 +108,10 @@ def test_sigkill_terminates(pids: list[int]) -> None:
     pids.extend(started)
     assert wk.kill(started[0], 9, wait=15).exited is True, "Node's (and POSIX's) number for SIGKILL"
     process.wait(15)
+    process, pid = start_stays()
+    pids.append(pid)
+    assert wk.kill(process, "SIGKILL", wait=15, ctrl_c_exit_code=True).exited is True
+    assert process.wait(15) == 0xC000013A
 
 
 def test_sigshutdown_through_kernel32(pids: list[int]) -> None:

@@ -19,6 +19,7 @@
  *   --break-if-ignored  with SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit
  *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
+ *   --ctrl-c-exit-code  end a process (SIGKILL, --force-after) with exit code 0xC000013A, not 1
  *   --tree             the process and all its descendants, deepest first, each on its own
  *   --children         its descendants only
  *   --leave-batch-prompt  with --tree or --children, leave a skipped cmd.exe at its batch prompt
@@ -224,6 +225,9 @@ void print_help() {
         "                     to MS + 5000. With --tree, MS counts from the last send, and\n"
         "                     it ends each process the signal reached, except a skipped\n"
         "                     cmd.exe\n"
+        "  --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code\n"
+        "                     0xC000013A, as Ctrl+C does, instead of 1: its parent sees it\n"
+        "                     as interrupted\n"
         "  --tree             signal the process and all its descendants (children, their\n"
         "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
         "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
@@ -617,6 +621,10 @@ int main(int argc, char* argv[]) {
         }
         if (std::strcmp(arg, "--break-if-ignored") == 0) {
             flags |= WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
+            continue;
+        }
+        if (std::strcmp(arg, "--ctrl-c-exit-code") == 0) {
+            flags |= WK_FLAG_CTRL_C_EXIT_CODE;
             continue;
         }
         if (std::strcmp(arg, "--allow-terminate") == 0) {

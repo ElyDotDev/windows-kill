@@ -84,8 +84,23 @@ void test_refuses_then_forced() {
     const ULONGLONG took = GetTickCount64() - began;
     CHECK(r.exited == 1 && r.forced == 1);
     CHECK(took < 3000);
-    std::printf("forced: exited=%d forced=%u took=%llums\n", r.exited, r.forced, took);
+    DWORD code = 0;
+    CHECK(GetExitCodeProcess(child.info.hProcess, &code) && code == 1);
+    std::printf("forced: exited=%d forced=%u took=%llums code=%lu\n", r.exited, r.forced, took, code);
     end(child);
+
+    /* WK_FLAG_CTRL_C_EXIT_CODE: forced with Ctrl+C's exit code. */
+    Child again;
+    if (!start_gui(L"sw-refuse-cc", true, again, pid)) {
+        ++failures;
+        return;
+    }
+    const wk_options cc{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_CTRL_C_EXIT_CODE, 0};
+    CHECK(wk_send_wait(pid, WK_SIGTERM, &cc, &forcing, nullptr, &r) == WK_REQUESTED);
+    CHECK(r.exited == 1 && r.forced == 1);
+    CHECK(GetExitCodeProcess(again.info.hProcess, &code) && code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT));
+    std::printf("forced, Ctrl+C's code: exited=%d forced=%u code=0x%lx\n", r.exited, r.forced, code);
+    end(again);
 }
 
 /* The caller's own handle: forced through it. */

@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Ctrl+C's exit code for a forced end
+- `WK_FLAG_CTRL_C_EXIT_CODE`: the terminate method (`SIGKILL`, and the force after a wait) ends the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT), the one Ctrl+C gives, instead of 1, so its parent sees it as interrupted. Opt-in: `--ctrl-c-exit-code`, `ctrlCExitCode` (Node.js, Java), `ctrl_c_exit_code` (Python, Rust), `CtrlCExitCode` (.NET, Go, PowerShell).
+
 ### SIGSHUTDOWN, the shutdown event
 - `WK_SIGSHUTDOWN` (6) sends `CTRL_SHUTDOWN_EVENT` to the target alone, as Windows does when it shuts down and Docker does when it stops a Windows container: `-SIGSHUTDOWN` (`-6`) in the CLI, `'SIGSHUTDOWN'` (Node.js, Python, PowerShell), `Signal::Shutdown` (Rust), `Signal.Shutdown` (.NET), `SigShutdown` (Go), `Signal.SHUTDOWN` (Java). Through the kernel32 method only, trees included.
 - It is the signal .NET apps on the Generic Host (ASP.NET Core, worker services) stop gracefully on besides Ctrl+C and Ctrl+Break. On .NET 10 the close event and `SIGTERM` give them no cleanup at all. Go sees it as `syscall.SIGTERM`, Java runs its shutdown hooks. [docs/signals.md](docs/signals.md) has the table.

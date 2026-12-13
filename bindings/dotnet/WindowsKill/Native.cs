@@ -15,6 +15,7 @@ internal static class Native
     internal const uint FlagAllowConsoleWide = 0x10;
     internal const uint FlagAllowEndSession = 0x20;
     internal const uint FlagBreakIfCtrlCIgnored = 0x40;
+    internal const uint FlagCtrlCExitCode = 0x80;
     internal const uint NoteOthersMayHaveReceived = 0x01;
     internal const uint NoteProcessNotEnded = 0x02;
     internal const uint NoteCtrlCIgnored = 0x04;

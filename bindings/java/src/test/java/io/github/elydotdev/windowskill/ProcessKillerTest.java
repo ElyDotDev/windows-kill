@@ -62,6 +62,8 @@ class ProcessKillerTest {
         assertEquals(headerValue(header, "WK_FLAG_BREAK_IF_CTRL_C_IGNORED"), WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED);
         assertTrue((KillOptions.defaults().breakIfCtrlCIgnored().raw(Signal.INT).flags
                 & WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED) != 0);
+        assertEquals(headerValue(header, "WK_FLAG_CTRL_C_EXIT_CODE"), WkNative.FLAG_CTRL_C_EXIT_CODE);
+        assertTrue((KillOptions.defaults().ctrlCExitCode().raw(Signal.KILL).flags & WkNative.FLAG_CTRL_C_EXIT_CODE) != 0);
         r.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK;
         assertTrue(new KillOutcome(r).sentBreak());
     }
@@ -185,6 +187,16 @@ class ProcessKillerTest {
         KillOutcome o = ProcessKiller.kill(pid, Signal.BREAK, KillOptions.defaults().forceAfter(Duration.ofMillis(300)));
         assertTrue(o.forced(), o.toString());
         assertEquals(Boolean.TRUE, o.exited());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void ctrlCExitCodeWhenForced() throws IOException, InterruptedException {
+        long pid = startTarget();
+        KillOptions options = KillOptions.defaults().forceAfter(Duration.ofMillis(300)).ctrlCExitCode();
+        KillOutcome o = ProcessKiller.kill(pid, Signal.BREAK, options);
+        assertTrue(o.forced(), o.toString());
+        assertEquals(0xC000013A, target.waitFor());
     }
 
     @Test

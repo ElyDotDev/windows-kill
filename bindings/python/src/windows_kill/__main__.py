@@ -102,6 +102,9 @@ Options:
                      to MS + 5000. With --tree, MS counts from the last send, and
                      it ends each process the signal reached, except a skipped
                      cmd.exe
+  --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code
+                     0xC000013A, as Ctrl+C does, instead of 1: its parent sees it
+                     as interrupted
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
@@ -369,6 +372,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             options["allow_end_session"] = True
         elif arg == "--break-if-ignored":
             options["break_if_ctrl_c_ignored"] = True
+        elif arg == "--ctrl-c-exit-code":
+            options["ctrl_c_exit_code"] = True
         elif arg == "--allow-terminate":
             options["allow_terminate"] = True
         elif arg.startswith("--wait="):
