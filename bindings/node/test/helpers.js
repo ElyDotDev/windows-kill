@@ -33,13 +33,25 @@ export function startReady(command, args, count, options = {}) {
   const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, ...options });
   return new Promise((resolve, reject) => {
     let text = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error(`not ready in time: ${text}`)); }, 30000);
-    child.on('error', (error) => { clearTimeout(timer); reject(error); });
-    child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`exited with ${code} before ready: ${text}`)); });
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`not ready in time: ${text}`));
+    }, 30000);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`exited with ${code} before ready: ${text}`));
+    });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       text += chunk;
-      const pids = text.split('\n').filter((l) => l.startsWith('ready ')).map((l) => Number(l.slice(6)));
+      const pids = text
+        .split('\n')
+        .filter((l) => l.startsWith('ready '))
+        .map((l) => Number(l.slice(6)));
       if (pids.length >= count) {
         clearTimeout(timer);
         child.removeAllListeners('exit');
@@ -56,7 +68,11 @@ export function startReady(command, args, count, options = {}) {
  */
 export function exited(child) {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => { child.once('exit', () => { resolve(); }); });
+  return new Promise((resolve) => {
+    child.once('exit', () => {
+      resolve();
+    });
+  });
 }
 
 /**
@@ -65,7 +81,11 @@ export function exited(child) {
  */
 export function cleanup(pids) {
   for (const pid of pids) {
-    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
   }
 }
 
@@ -85,8 +105,11 @@ export const noSuchPid = 0x3ffffffc;
 export async function startInOwnConsole(signals, log) {
   const ready = join(scratch(), 'ready.txt');
   const line = `/d /c start "" "${process.execPath}" "${childScript}" ${signals} 0 "${log}"`;
-  const starter = spawn('cmd.exe', [line], { windowsVerbatimArguments: true, stdio: 'ignore',
-                                              env: { ...process.env, WK_READY_FILE: ready } });
+  const starter = spawn('cmd.exe', [line], {
+    windowsVerbatimArguments: true,
+    stdio: 'ignore',
+    env: { ...process.env, WK_READY_FILE: ready },
+  });
   await new Promise((resolve) => starter.once('exit', resolve));
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {

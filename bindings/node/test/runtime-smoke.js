@@ -11,17 +11,23 @@ import { join } from 'node:path';
 import { kill, version } from 'windows-kill';
 
 const runtime = 'Bun' in globalThis ? 'Bun' : process.versions.electron === undefined ? 'Node.js' : 'Electron';
-setTimeout(() => { console.log('FAIL: timed out'); process.exit(1); }, 90000).unref();
+setTimeout(() => {
+  console.log('FAIL: timed out');
+  process.exit(1);
+}, 90000).unref();
 
 const dir = mkdtempSync(join(tmpdir(), 'wk-smoke-'));
 const childScript = join(dir, 'child.js');
-writeFileSync(childScript, `
+writeFileSync(
+  childScript,
+  `
 const fs = require('node:fs');
 const [ready, log] = process.argv.slice(2);
 process.on('SIGINT', () => { fs.writeFileSync(log, 'SIGINT'); process.exit(0); });
 setInterval(() => {}, 1000);
 fs.writeFileSync(ready, String(process.pid));
-`);
+`,
+);
 
 /**
  * Starts a Node.js process (node from PATH: process.execPath is the runtime under test) and resolves its
@@ -33,8 +39,10 @@ async function startChild(name, ownConsole) {
   const ready = join(dir, `${name}.ready`);
   const log = join(dir, `${name}.log`);
   if (ownConsole) {
-    spawn('cmd.exe', [`/d /c start "" node "${childScript}" "${ready}" "${log}"`],
-          { windowsVerbatimArguments: true, stdio: 'ignore' });
+    spawn('cmd.exe', [`/d /c start "" node "${childScript}" "${ready}" "${log}"`], {
+      windowsVerbatimArguments: true,
+      stdio: 'ignore',
+    });
   } else {
     spawn('node', [childScript, ready, log], { stdio: 'ignore' });
   }
@@ -63,20 +71,29 @@ async function check(name, run) {
   }
 }
 
-console.log(`windows-kill ${version} on ${runtime} ${process.versions.bun ?? process.versions.electron ?? process.version}`,
-            process.arch);
+console.log(
+  `windows-kill ${version} on ${runtime} ${process.versions.bun ?? process.versions.electron ?? process.version}`,
+  process.arch,
+);
 await check('require() returns the package', () => {
   const required = /** @type {unknown} */ (createRequire(import.meta.url)('windows-kill'));
-  return (typeof required === 'function' && /** @type {{ kill?: unknown }} */ (required).kill === kill) ||
-         `got ${typeof required}`;
+  return (
+    (typeof required === 'function' && /** @type {{ kill?: unknown }} */ (required).kill === kill) ||
+    `got ${typeof required}`
+  );
 });
-for (const [name, options] of /** @type {const} */ ([['default methods', {}], ['helper method', { methods: ['helper'] }]])) {
+for (const [name, options] of /** @type {const} */ ([
+  ['default methods', {}],
+  ['helper method', { methods: ['helper'] }],
+])) {
   await check(`SIGINT, ${name}`, async () => {
     const { pid, log } = await startChild(name.replace(' ', '-'), name === 'helper method');
     const result = await kill(pid, 'SIGINT', { ...options, wait: 15000 });
     const logged = existsSync(log) ? readFileSync(log, 'utf8') : '';
-    return (result.ok && result.exited === true && logged === 'SIGINT') ||
-           `method ${String(result.method)}, exited ${String(result.exited)}, logged '${logged}'`;
+    return (
+      (result.ok && result.exited === true && logged === 'SIGINT') ||
+      `method ${String(result.method)}, exited ${String(result.exited)}, logged '${logged}'`
+    );
   });
 }
 process.exit(failed.length === 0 ? 0 : 1);

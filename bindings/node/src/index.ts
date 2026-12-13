@@ -22,7 +22,14 @@ interface WindowsKillModule {
   version: string;
 }
 
-const cjs: WindowsKillModule = Object.assign(windowsKill, { kill, killSync, killTree, killTreeSync, WindowsKillError, version });
+const cjs: WindowsKillModule = Object.assign(windowsKill, {
+  kill,
+  killSync,
+  killTree,
+  killTreeSync,
+  WindowsKillError,
+  version,
+});
 // oxlint-disable-next-line typescript/no-namespace -- the types, for `import wk = require('windows-kill')`
 declare namespace cjs {
   export type WindowsSignal = types.WindowsSignal;

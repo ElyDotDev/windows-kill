@@ -19,10 +19,39 @@ export type WindowsSignal = 'SIGINT' | 'SIGBREAK' | 'SIGTERM' | 'SIGKILL' | 'SIG
  */
 export type KillSignal =
   | WindowsSignal
-  | 'SIGABRT' | 'SIGALRM' | 'SIGBUS' | 'SIGCHLD' | 'SIGCONT' | 'SIGFPE' | 'SIGHUP' | 'SIGILL' | 'SIGIO'
-  | 'SIGIOT' | 'SIGPIPE' | 'SIGPOLL' | 'SIGPROF' | 'SIGPWR' | 'SIGQUIT' | 'SIGSEGV' | 'SIGSTKFLT'
-  | 'SIGSTOP' | 'SIGSYS' | 'SIGTRAP' | 'SIGTSTP' | 'SIGTTIN' | 'SIGTTOU' | 'SIGUNUSED' | 'SIGURG'
-  | 'SIGUSR1' | 'SIGUSR2' | 'SIGVTALRM' | 'SIGWINCH' | 'SIGXCPU' | 'SIGXFSZ' | 'SIGLOST' | 'SIGINFO'
+  | 'SIGABRT'
+  | 'SIGALRM'
+  | 'SIGBUS'
+  | 'SIGCHLD'
+  | 'SIGCONT'
+  | 'SIGFPE'
+  | 'SIGHUP'
+  | 'SIGILL'
+  | 'SIGIO'
+  | 'SIGIOT'
+  | 'SIGPIPE'
+  | 'SIGPOLL'
+  | 'SIGPROF'
+  | 'SIGPWR'
+  | 'SIGQUIT'
+  | 'SIGSEGV'
+  | 'SIGSTKFLT'
+  | 'SIGSTOP'
+  | 'SIGSYS'
+  | 'SIGTRAP'
+  | 'SIGTSTP'
+  | 'SIGTTIN'
+  | 'SIGTTOU'
+  | 'SIGUNUSED'
+  | 'SIGURG'
+  | 'SIGUSR1'
+  | 'SIGUSR2'
+  | 'SIGVTALRM'
+  | 'SIGWINCH'
+  | 'SIGXCPU'
+  | 'SIGXFSZ'
+  | 'SIGLOST'
+  | 'SIGINFO'
   | number;
 /** A delivery method on Windows. */
 export type KillMethod = 'kernel32' | 'helper' | 'window' | 'terminate';
@@ -196,29 +225,29 @@ interface KillTreeResultCommon {
 export type KillTreeResult =
   | (KillTreeResultCommon & { ok: true; listStatus: 'ok'; unopened: 0 })
   | (KillTreeResultCommon & {
-    ok: false;
-    /**
-     * Of listing the process and its descendants, not the outcome: 'ok' when they were found, even if
-     * some couldn't be signaled. Otherwise why nothing was sent; processes is then empty.
-     */
-    listStatus: KillTreeListStatus;
-    /** Descendants this process can't open (an elevated process, say): not signaled. */
-    unopened: number;
-  });
+      ok: false;
+      /**
+       * Of listing the process and its descendants, not the outcome: 'ok' when they were found, even if
+       * some couldn't be signaled. Otherwise why nothing was sent; processes is then empty.
+       */
+      listStatus: KillTreeListStatus;
+      /** Descendants this process can't open (an elevated process, say): not signaled. */
+      unopened: number;
+    });
 
 /**
  * A WindowsKillError's code. Node's own where process.kill has one; ETIMEDOUT after `wait`; ENOTSUP for
  * what this platform can't do; and the package's own, in Node's ERR_ style for library errors.
  */
 export type WindowsKillErrorCode =
-  | 'ESRCH'                          // no such process
-  | 'EPERM'                          // not allowed to signal it (an elevated process, say)
-  | 'EINVAL'                         // a PID Windows never gives out, or a signal Windows doesn't take
-  | 'ETIMEDOUT'                      // still running after `wait` (or after closeEndsProcess)
-  | 'ENOTSUP'                        // not on this platform (killTree off Windows, ...)
-  | 'ERR_WINDOWS_KILL_NOT_ATTACHED'  // the target has no console this can reach
-  | 'ERR_WINDOWS_KILL_NO_METHOD'     // no delivery method could send it; see error.reason
-  | 'ERR_WINDOWS_KILL_SYSTEM';       // an unexpected Windows error; see error.win32Error
+  | 'ESRCH' // no such process
+  | 'EPERM' // not allowed to signal it (an elevated process, say)
+  | 'EINVAL' // a PID Windows never gives out, or a signal Windows doesn't take
+  | 'ETIMEDOUT' // still running after `wait` (or after closeEndsProcess)
+  | 'ENOTSUP' // not on this platform (killTree off Windows, ...)
+  | 'ERR_WINDOWS_KILL_NOT_ATTACHED' // the target has no console this can reach
+  | 'ERR_WINDOWS_KILL_NO_METHOD' // no delivery method could send it; see error.reason
+  | 'ERR_WINDOWS_KILL_SYSTEM'; // an unexpected Windows error; see error.win32Error
 
 const errorCodes: Readonly<Record<KillStatus, WindowsKillErrorCode | undefined>> = {
   ok: undefined,
@@ -248,7 +277,13 @@ export class WindowsKillError extends Error {
   readonly win32Error: number;
 
   /** @internal The package creates these; the parameters may change. */
-  constructor(code: WindowsKillErrorCode, message: string, pid?: number, result?: KillResult | KillTreeResult, cause?: unknown) {
+  constructor(
+    code: WindowsKillErrorCode,
+    message: string,
+    pid?: number,
+    result?: KillResult | KillTreeResult,
+    cause?: unknown,
+  ) {
     super(message, cause === undefined ? undefined : { cause });
     this.code = code;
     this.pid = pid;
@@ -276,10 +311,22 @@ const signalNumbers: Readonly<Record<WindowsSignal, number>> = {
   SIGTERM: 15,
 };
 // Node's numbers for these on Windows (os.constants.signals).
-const nodeNumbers: Readonly<Record<number, WindowsSignal>> = { 2: 'SIGINT', 9: 'SIGKILL', 15: 'SIGTERM', 21: 'SIGBREAK' };
+const nodeNumbers: Readonly<Record<number, WindowsSignal>> = {
+  2: 'SIGINT',
+  9: 'SIGKILL',
+  15: 'SIGTERM',
+  21: 'SIGBREAK',
+};
 
-const methodBits: Readonly<Record<KillMethod, number>> = { helper: 0x01, kernel32: 0x02, window: 0x10, terminate: 0x20 };
-const bitMethods = new Map<number, KillMethod>(Object.entries(methodBits).map(([name, bit]) => [bit, name as KillMethod]));
+const methodBits: Readonly<Record<KillMethod, number>> = {
+  helper: 0x01,
+  kernel32: 0x02,
+  window: 0x10,
+  terminate: 0x20,
+};
+const bitMethods = new Map<number, KillMethod>(
+  Object.entries(methodBits).map(([name, bit]) => [bit, name as KillMethod]),
+);
 const methodDefault = 0x80000000;
 const flagTrace = 0x01;
 const flagAllowTerminate = 0x08;
@@ -296,12 +343,26 @@ const maxTimerMs = 0x7fffffff;
 const maxCloseEnd = 3600000;
 
 const statusNames: readonly KillStatus[] = [
-  'ok', 'invalid-argument', 'no-such-process', 'permission', 'not-attached', 'method-unavailable', 'system',
-  'requested', 'system', /* 8, buffer too small: only from listing, and the addon retries it */
+  'ok',
+  'invalid-argument',
+  'no-such-process',
+  'permission',
+  'not-attached',
+  'method-unavailable',
+  'system',
+  'requested',
+  'system' /* 8, buffer too small: only from listing, and the addon retries it */,
 ];
 const reasonNames: readonly (KillReason | null)[] = [
-  null, 'not-supported', 'flag-required', 'helper-missing', 'shared-console', 'no-window', 'helper-mismatch',
-  'others-on-console', 'routine-mismatch',
+  null,
+  'not-supported',
+  'flag-required',
+  'helper-missing',
+  'shared-console',
+  'no-window',
+  'helper-mismatch',
+  'others-on-console',
+  'routine-mismatch',
 ];
 
 /**
@@ -320,10 +381,12 @@ function hasExited(target: unknown): boolean {
 function pidOf(target: unknown): number {
   const pid: unknown = typeof target === 'object' && target !== null ? (target as { pid?: unknown }).pid : target;
   if (typeof pid !== 'number') {
-    throw argError('ERR_INVALID_ARG_TYPE',
-                   typeof target === 'object' && target !== null
-                     ? 'The target has no pid (a ChildProcess that failed to start?)'
-                     : 'The "pid" argument must be a number or an object with a pid');
+    throw argError(
+      'ERR_INVALID_ARG_TYPE',
+      typeof target === 'object' && target !== null
+        ? 'The target has no pid (a ChildProcess that failed to start?)'
+        : 'The "pid" argument must be a number or an object with a pid',
+    );
   }
   // Windows PIDs are 32-bit unsigned; process.kill() elsewhere takes a 32-bit signed one.
   if (!Number.isInteger(pid) || pid <= 0 || pid > (isWindows ? 0xffffffff : 0x7fffffff)) {
@@ -351,8 +414,10 @@ function checkMs(name: string, value: unknown, min: number, max: number): number
     return maxWait;
   }
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw argError('ERR_OUT_OF_RANGE',
-                   `The "${name}" option must be an integer from ${min} to ${max}. Received ${String(value)}`);
+    throw argError(
+      'ERR_OUT_OF_RANGE',
+      `The "${name}" option must be an integer from ${min} to ${max}. Received ${String(value)}`,
+    );
   }
   return value;
 }
@@ -366,8 +431,10 @@ function checkBool(name: string, value: unknown): boolean {
 
 /** An AbortError, as Node's own APIs reject with: code ABORT_ERR, the reason as cause. */
 function abortError(cancelSignal: AbortSignal): Error {
-  return Object.assign(new Error('The operation was aborted', { cause: cancelSignal.reason }),
-                       { name: 'AbortError', code: 'ABORT_ERR' });
+  return Object.assign(new Error('The operation was aborted', { cause: cancelSignal.reason }), {
+    name: 'AbortError',
+    code: 'ABORT_ERR',
+  });
 }
 
 function throwIfAborted(cancelSignal: AbortSignal | undefined): void {
@@ -436,15 +503,24 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     }
   }
   const request: Request = {
-    pid, signal: given, wkSignal: undefined, methods: methodDefault, flags: debug.enabled ? flagTrace : 0,
-    closeEndMs: 0, waitMs: wait, forceAfterMs: forceAfter, cancelSignal: checkCancelSignal(options.cancelSignal, sync),
+    pid,
+    signal: given,
+    wkSignal: undefined,
+    methods: methodDefault,
+    flags: debug.enabled ? flagTrace : 0,
+    closeEndMs: 0,
+    waitMs: wait,
+    forceAfterMs: forceAfter,
+    cancelSignal: checkCancelSignal(options.cancelSignal, sync),
     includeRoot: options.includeRoot === undefined ? true : checkBool('includeRoot', options.includeRoot),
     endBatchPrompt: checkBool('endBatchPrompt', options.endBatchPrompt),
     unsupported: false,
   };
   if (tree && options.allowConsoleWide !== undefined) {
-    throw argError('ERR_INVALID_ARG_VALUE',
-                   'killTree signals each process alone: allowConsoleWide would signal a console\'s processes twice');
+    throw argError(
+      'ERR_INVALID_ARG_VALUE',
+      "killTree signals each process alone: allowConsoleWide would signal a console's processes twice",
+    );
   }
   if (tree && options.closeEndsProcess !== undefined) {
     throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take closeEndsProcess');
@@ -460,10 +536,13 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     }
     request.methods = 0;
     for (const method of options.methods as unknown[]) {
-      const bit = typeof method === 'string' && Object.hasOwn(methodBits, method) ? methodBits[method as KillMethod] : undefined;
+      const bit =
+        typeof method === 'string' && Object.hasOwn(methodBits, method) ? methodBits[method as KillMethod] : undefined;
       if (bit === undefined) {
-        throw argError('ERR_INVALID_ARG_VALUE',
-                       `Unknown method ${String(method)}; the methods are ${Object.keys(methodBits).join(', ')}`);
+        throw argError(
+          'ERR_INVALID_ARG_VALUE',
+          `Unknown method ${String(method)}; the methods are ${Object.keys(methodBits).join(', ')}`,
+        );
       }
       request.methods |= bit;
     }
@@ -471,8 +550,8 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
 
   // The library's number for the signal; off Windows, process.kill() takes every signal.
   const name = typeof given === 'number' ? (isWindows ? nodeNumbers[given] : undefined) : given;
-  const wkSignal = name !== undefined && Object.hasOwn(signalNumbers, name)
-    ? signalNumbers[name as WindowsSignal] : undefined;
+  const wkSignal =
+    name !== undefined && Object.hasOwn(signalNumbers, name) ? signalNumbers[name as WindowsSignal] : undefined;
   request.wkSignal = isWindows ? wkSignal : undefined;
   // SIGKILL terminates, as process.kill does; naming it is the opt-in the library's flag stands for.
   if (wkSignal === signalNumbers.SIGKILL) request.flags |= flagAllowTerminate;
@@ -480,8 +559,8 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     if (wkSignal !== signalNumbers.SIGCLOSE) {
       throw argError('ERR_INVALID_ARG_VALUE', 'closeEndsProcess applies to SIGCLOSE only');
     }
-    request.closeEndMs = options.closeEndsProcess === true
-      ? 5000 : checkMs('closeEndsProcess', options.closeEndsProcess, 1, maxCloseEnd);
+    request.closeEndMs =
+      options.closeEndsProcess === true ? 5000 : checkMs('closeEndsProcess', options.closeEndsProcess, 1, maxCloseEnd);
   }
   if (isWindows) {
     if (given === 0) {
@@ -529,25 +608,49 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
 
 function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
   switch (status) {
-    case 'ok': case 'no-such-process': case 'permission': case 'invalid-argument': return status;
-    default: return 'system';
+    case 'ok':
+    case 'no-such-process':
+    case 'permission':
+    case 'invalid-argument':
+      return status;
+    default:
+      return 'system';
   }
 }
 
 function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
   const listed = treeStatus(statusNames[t.status]);
   const processes = t.entries.map((e): KillTreeEntry => ({ ...fromNative(request, e), skipped: e.skipped }));
-  const ok = listed === 'ok' && t.unopened === 0 &&
-             processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
-  return { ok, listStatus: listed, pid: request.pid, signal: request.signal, unopened: t.unopened, processes } as
-    KillTreeResult;
+  const ok =
+    listed === 'ok' &&
+    t.unopened === 0 &&
+    processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
+  return {
+    ok,
+    listStatus: listed,
+    pid: request.pid,
+    signal: request.signal,
+    unopened: t.unopened,
+    processes,
+  } as KillTreeResult;
 }
 
 function posixResult(request: Request, status: KillStatus): KillResult {
   return {
-    ok: status === 'ok', requested: false, pid: request.pid, signal: request.signal,
-    method: status === 'ok' ? 'process.kill' : null, status, reason: null, win32Error: 0,
-    othersMayHaveReceived: false, processNotEnded: false, ctrlCIgnored: false, sentBreak: false, exited: undefined, forced: false,
+    ok: status === 'ok',
+    requested: false,
+    pid: request.pid,
+    signal: request.signal,
+    method: status === 'ok' ? 'process.kill' : null,
+    status,
+    reason: null,
+    win32Error: 0,
+    othersMayHaveReceived: false,
+    processNotEnded: false,
+    ctrlCIgnored: false,
+    sentBreak: false,
+    exited: undefined,
+    forced: false,
   } as KillResult;
 }
 
@@ -572,20 +675,23 @@ function viaProcessKill(request: Request): KillResult {
 
 const reasonText: Readonly<Record<KillReason, string>> = {
   'not-supported': 'no enabled method handles this signal or target',
-  'flag-required': 'the library\'s opt-in flag for this method is not set',
-  'helper-missing': 'a helper executable is missing next to the addon, or can\'t start',
-  'shared-console': 'this process shares the target\'s console',
+  'flag-required': "the library's opt-in flag for this method is not set",
+  'helper-missing': "a helper executable is missing next to the addon, or can't start",
+  'shared-console': "this process shares the target's console",
   'no-window': 'the target has no window to close',
   'helper-mismatch': 'a helper next to the addon is from another version',
-  'others-on-console': 'the target can\'t be signaled alone, and other processes share its console ' +
-                       '(allowConsoleWide signals all of them)',
+  'others-on-console':
+    "the target can't be signaled alone, and other processes share its console " +
+    '(allowConsoleWide signals all of them)',
   'routine-mismatch': 'the Ctrl handler routine is at another address in the target',
 };
 
 function describe(result: KillResult): string {
   switch (result.status) {
-    case 'no-such-process': return `no process ${result.pid}`;
-    case 'permission': return `not allowed to signal process ${result.pid}`;
+    case 'no-such-process':
+      return `no process ${result.pid}`;
+    case 'permission':
+      return `not allowed to signal process ${result.pid}`;
     case 'invalid-argument':
       if (isWindows && result.pid % 4 !== 0) {
         return `${result.pid} is not a PID Windows gives out`;
@@ -593,11 +699,15 @@ function describe(result: KillResult): string {
       return isWindows && typeof result.signal === 'string' && !Object.hasOwn(signalNumbers, result.signal)
         ? `signal ${result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
         : `invalid argument (signal ${String(result.signal)}, pid ${result.pid})`;
-    case 'not-attached': return `process ${result.pid} has no console this can reach`;
+    case 'not-attached':
+      return `process ${result.pid} has no console this can reach`;
     case 'method-unavailable':
-      return `no delivery method succeeded for process ${result.pid}: ` +
-             (result.reason === null ? 'unknown reason' : reasonText[result.reason]);
-    default: return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
+      return (
+        `no delivery method succeeded for process ${result.pid}: ` +
+        (result.reason === null ? 'unknown reason' : reasonText[result.reason])
+      );
+    default:
+      return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
   }
 }
 
@@ -608,13 +718,21 @@ function errorFor(result: KillResult): WindowsKillError | undefined {
     return new WindowsKillError(code, `kill ${code}: ${describe(result)}`, result.pid, result);
   }
   if (result.processNotEnded) {
-    return new WindowsKillError('ETIMEDOUT',
-                                `kill ETIMEDOUT: process ${result.pid} was still running after closeEndsProcess ` +
-                                `and could not be ended (win32 error ${result.win32Error})`, result.pid, result);
+    return new WindowsKillError(
+      'ETIMEDOUT',
+      `kill ETIMEDOUT: process ${result.pid} was still running after closeEndsProcess ` +
+        `and could not be ended (win32 error ${result.win32Error})`,
+      result.pid,
+      result,
+    );
   }
   if (result.exited === false) {
-    return new WindowsKillError('ETIMEDOUT', `kill ETIMEDOUT: process ${result.pid} is still running after the wait`,
-                                result.pid, result);
+    return new WindowsKillError(
+      'ETIMEDOUT',
+      `kill ETIMEDOUT: process ${result.pid} is still running after the wait`,
+      result.pid,
+      result,
+    );
   }
   return undefined;
 }
@@ -626,11 +744,16 @@ function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKill
   const listed = result.listStatus;
   if (listed !== 'ok') {
     const code = errorCodes[listed] ?? 'ERR_WINDOWS_KILL_SYSTEM';
-    const text = listed === 'no-such-process' ? includeRoot ? `no process ${result.pid}` : `process ${result.pid} has no child processes, or doesn't exist`
-      : listed === 'invalid-argument'
-        ? result.pid % 4 !== 0 ? `${result.pid} is not a PID Windows gives out`
-          : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
-      : `can't list the child processes of ${result.pid}`;
+    const text =
+      listed === 'no-such-process'
+        ? includeRoot
+          ? `no process ${result.pid}`
+          : `process ${result.pid} has no child processes, or doesn't exist`
+        : listed === 'invalid-argument'
+          ? result.pid % 4 !== 0
+            ? `${result.pid} is not a PID Windows gives out`
+            : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
+          : `can't list the child processes of ${result.pid}`;
     return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, result.pid, result);
   }
   const failed = result.processes.find((p) => !p.ok && !p.skipped && p.status !== 'no-such-process');
@@ -639,11 +762,20 @@ function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKill
     return new WindowsKillError(code, `kill ${code}: ${describe(failed)}`, result.pid, result);
   }
   if (result.unopened !== 0) {
-    return new WindowsKillError('EPERM', `kill EPERM: ${result.unopened} child process(es) of ${result.pid} ` +
-                                'can\'t be opened by this process and were not signaled', result.pid, result);
+    return new WindowsKillError(
+      'EPERM',
+      `kill EPERM: ${result.unopened} child process(es) of ${result.pid} ` +
+        "can't be opened by this process and were not signaled",
+      result.pid,
+      result,
+    );
   }
-  return new WindowsKillError('ETIMEDOUT', `kill ETIMEDOUT: processes of the tree of ${result.pid} are still ` +
-                              'running after the wait', result.pid, result);
+  return new WindowsKillError(
+    'ETIMEDOUT',
+    `kill ETIMEDOUT: processes of the tree of ${result.pid} are still ` + 'running after the wait',
+    result.pid,
+    result,
+  );
 }
 
 // ---- Waiting off Windows -----------------------------------------------------------------------
@@ -661,30 +793,49 @@ function isRunning(pid: number): boolean {
  * Off Windows: resolves whether the process exited within ms. A ChildProcess is watched for 'exit'.
  * Rejects with an AbortError when cancelSignal aborts.
  */
-async function waitOffWindows(target: unknown, pid: number, ms: number, cancelSignal: AbortSignal | undefined): Promise<boolean> {
+async function waitOffWindows(
+  target: unknown,
+  pid: number,
+  ms: number,
+  cancelSignal: AbortSignal | undefined,
+): Promise<boolean> {
   throwIfAborted(cancelSignal);
-  const child = typeof target === 'object' && target !== null && 'once' in target ? target as ChildProcess : undefined;
+  const child =
+    typeof target === 'object' && target !== null && 'once' in target ? (target as ChildProcess) : undefined;
   if (child !== undefined) {
     if (child.exitCode !== null || child.signalCode !== null) {
       return true;
     }
     return new Promise((resolve, reject) => {
-      const done = (): void => { clearTimeout(timer); child.off('exit', onExit); cancelSignal?.removeEventListener('abort', onAbort); };
+      const done = (): void => {
+        clearTimeout(timer);
+        child.off('exit', onExit);
+        cancelSignal?.removeEventListener('abort', onAbort);
+      };
       // Node's timers hold at most 2^31-1 ms and fire at once past it: a longer wait re-arms in parts.
       let timer: ReturnType<typeof setTimeout>;
       const arm = (left: number): void => {
-        timer = setTimeout(() => {
-          if (left > maxTimerMs) {
-            arm(left - maxTimerMs);
-          } else {
-            done();
-            resolve(false);
-          }
-        }, Math.min(left, maxTimerMs));
+        timer = setTimeout(
+          () => {
+            if (left > maxTimerMs) {
+              arm(left - maxTimerMs);
+            } else {
+              done();
+              resolve(false);
+            }
+          },
+          Math.min(left, maxTimerMs),
+        );
       };
       arm(ms);
-      const onExit = (): void => { done(); resolve(true); };
-      const onAbort = (): void => { done(); if (cancelSignal !== undefined) reject(abortError(cancelSignal)); };
+      const onExit = (): void => {
+        done();
+        resolve(true);
+      };
+      const onAbort = (): void => {
+        done();
+        if (cancelSignal !== undefined) reject(abortError(cancelSignal));
+      };
       child.once('exit', onExit);
       cancelSignal?.addEventListener('abort', onAbort, { once: true });
     });
@@ -714,7 +865,9 @@ function notOnThisPlatform(what: string, pid: number): WindowsKillError {
  * if it did.
  */
 async function cancelable<T>(call: Cancelable<T>, cancelSignal: AbortSignal | undefined): Promise<T> {
-  const onAbort = (): void => { call.cancel(); };
+  const onAbort = (): void => {
+    call.cancel();
+  };
   cancelSignal?.addEventListener('abort', onAbort, { once: true });
   try {
     return await call;
@@ -741,15 +894,25 @@ async function finishOffWindows(target: KillTarget, request: Request, result: Ki
     try {
       process.kill(request.pid, 'SIGKILL');
       result.forced = true;
-    } catch { /* exited meanwhile, or not allowed: the wait below tells */ }
+    } catch {
+      /* exited meanwhile, or not allowed: the wait below tells */
+    }
     waited = Date.now() - started;
   }
   // A SIGKILL'd process still takes a moment to end: after a force, wait at least forceGraceMs for it.
-  result.exited = await waitOffWindows(target, request.pid, Math.max(result.forced ? forceGraceMs : 0, request.waitMs - waited),
-                                       request.cancelSignal);
+  result.exited = await waitOffWindows(
+    target,
+    request.pid,
+    Math.max(result.forced ? forceGraceMs : 0, request.waitMs - waited),
+    request.cancelSignal,
+  );
 }
 
-async function sendAsync(target: KillTarget, signal: KillSignal, options: KillOptions | undefined): Promise<KillResult> {
+async function sendAsync(
+  target: KillTarget,
+  signal: KillSignal,
+  options: KillOptions | undefined,
+): Promise<KillResult> {
   const request = prepare(target, signal, options, false, false);
   throwIfAborted(request.cancelSignal);
   if (hasExited(target)) {
@@ -765,9 +928,19 @@ async function sendAsync(target: KillTarget, signal: KillSignal, options: KillOp
     }
     return result;
   }
-  const outcome = await cancelable(loadNative().send(request.pid, request.wkSignal, request.methods, request.flags,
-                                                     request.closeEndMs, request.waitMs, request.forceAfterMs, true),
-                                   request.cancelSignal);
+  const outcome = await cancelable(
+    loadNative().send(
+      request.pid,
+      request.wkSignal,
+      request.methods,
+      request.flags,
+      request.closeEndMs,
+      request.waitMs,
+      request.forceAfterMs,
+      true,
+    ),
+    request.cancelSignal,
+  );
   return fromNative(request, outcome);
 }
 
@@ -783,13 +956,26 @@ function sendBlocking(target: KillTarget, signal: KillSignal, options: KillSyncO
     if (request.waitMs >= 0) {
       // A child of this process stays a zombie until Node's event loop reaps it, so a blocking wait
       // could never see it exit.
-      throw notOnThisPlatform('the wait and forceAfter options of the Sync functions need the event loop: ' +
-                              'use the Promise form', request.pid);
+      throw notOnThisPlatform(
+        'the wait and forceAfter options of the Sync functions need the event loop: ' + 'use the Promise form',
+        request.pid,
+      );
     }
     return viaProcessKill(request);
   }
-  return fromNative(request, loadNative().send(request.pid, request.wkSignal, request.methods, request.flags,
-                                               request.closeEndMs, request.waitMs, request.forceAfterMs, false));
+  return fromNative(
+    request,
+    loadNative().send(
+      request.pid,
+      request.wkSignal,
+      request.methods,
+      request.flags,
+      request.closeEndMs,
+      request.waitMs,
+      request.forceAfterMs,
+      false,
+    ),
+  );
 }
 
 /** Whether a failed result rejects (throws): options.reject, default true. */
@@ -800,16 +986,32 @@ function rejects(options: unknown): boolean {
 
 function logResult(name: string, result: KillResult): void {
   if (debug.enabled) {
-    debug('%s pid %d signal %s: %s, method %s, win32 error %d, exited %s, forced %s', name, result.pid,
-          String(result.signal), result.status, String(result.method), result.win32Error, String(result.exited),
-          String(result.forced));
+    debug(
+      '%s pid %d signal %s: %s, method %s, win32 error %d, exited %s, forced %s',
+      name,
+      result.pid,
+      String(result.signal),
+      result.status,
+      String(result.method),
+      result.win32Error,
+      String(result.exited),
+      String(result.forced),
+    );
   }
 }
 
 function logTree(name: string, result: KillTreeResult): void {
   if (debug.enabled) {
-    debug('%s pid %d signal %s: list %s, ok %s, %d processes, %d unopened', name, result.pid, String(result.signal),
-          result.listStatus, String(result.ok), result.processes.length, result.unopened);
+    debug(
+      '%s pid %d signal %s: list %s, ok %s, %d processes, %d unopened',
+      name,
+      result.pid,
+      String(result.signal),
+      result.listStatus,
+      String(result.ok),
+      result.processes.length,
+      result.unopened,
+    );
     for (const entry of result.processes) {
       logResult(`${name} entry${entry.skipped ? ' (skipped)' : ''}`, entry);
     }
@@ -821,7 +1023,11 @@ function logTree(name: string, result: KillTreeResult): void {
  * requested), and with `wait`, once the process exited. Rejects with a WindowsKillError otherwise,
  * unless options.reject is false: then it resolves the result either way (check result.ok).
  */
-export async function kill(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: KillOptions): Promise<KillResult> {
+export async function kill(
+  target: KillTarget,
+  signal: KillSignal = 'SIGTERM',
+  options?: KillOptions,
+): Promise<KillResult> {
   const reject = rejects(options);
   const result = await sendAsync(target, signal, options);
   logResult('kill', result);
@@ -849,8 +1055,14 @@ export function killSync(target: KillTarget, signal: KillSignal = 'SIGTERM', opt
  * sent. Off Windows it throws ENOTSUP, reject or not: there is no tree to report on.
  */
 function checkTree(target: KillTarget, request: Request): KillTreeResult | number {
-  const nothingSent = (status: KillTreeListStatus): KillTreeResult =>
-    ({ ok: false, listStatus: status, pid: request.pid, signal: request.signal, unopened: 0, processes: [] });
+  const nothingSent = (status: KillTreeListStatus): KillTreeResult => ({
+    ok: false,
+    listStatus: status,
+    pid: request.pid,
+    signal: request.signal,
+    unopened: 0,
+    processes: [],
+  });
   // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it.
   if (hasExited(target)) {
     return nothingSent('no-such-process');
@@ -871,7 +1083,6 @@ function finishTree(name: string, result: KillTreeResult, reject: boolean, inclu
   return result;
 }
 
-
 /** The library's WK_TREE_* flags for a request. */
 function treeFlags(request: Request): number {
   return (request.includeRoot ? 0 : 0x1) | (request.endBatchPrompt ? 0x2 : 0);
@@ -886,7 +1097,11 @@ function treeFlags(request: Request): number {
  * way (check ok, and listStatus for why nothing was sent). With forceAfter, each process still running then
  * (but a skipped cmd.exe) is sent SIGKILL. Windows only: rejects with ENOTSUP elsewhere.
  */
-export async function killTree(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: KillTreeOptions): Promise<KillTreeResult> {
+export async function killTree(
+  target: KillTarget,
+  signal: KillSignal = 'SIGTERM',
+  options?: KillTreeOptions,
+): Promise<KillTreeResult> {
   const reject = rejects(options);
   const request = prepare(target, signal, options, true, false);
   throwIfAborted(request.cancelSignal);
@@ -894,21 +1109,43 @@ export async function killTree(target: KillTarget, signal: KillSignal = 'SIGTERM
   if (typeof wkSignal !== 'number') {
     return finishTree('killTree', wkSignal, reject, request.includeRoot);
   }
-  const tree = await cancelable(loadNative().tree(request.pid, wkSignal, request.methods, request.flags,
-                                                  treeFlags(request), request.waitMs, request.forceAfterMs, true),
-                                request.cancelSignal);
+  const tree = await cancelable(
+    loadNative().tree(
+      request.pid,
+      wkSignal,
+      request.methods,
+      request.flags,
+      treeFlags(request),
+      request.waitMs,
+      request.forceAfterMs,
+      true,
+    ),
+    request.cancelSignal,
+  );
   return finishTree('killTree', fromNativeTree(request, tree), reject, request.includeRoot);
 }
 
 /** killTree(), blocking. */
-export function killTreeSync(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: KillTreeSyncOptions): KillTreeResult {
+export function killTreeSync(
+  target: KillTarget,
+  signal: KillSignal = 'SIGTERM',
+  options?: KillTreeSyncOptions,
+): KillTreeResult {
   const reject = rejects(options);
   const request = prepare(target, signal, options, true, true);
   const wkSignal = checkTree(target, request);
   if (typeof wkSignal !== 'number') {
     return finishTree('killTreeSync', wkSignal, reject, request.includeRoot);
   }
-  const tree = loadNative().tree(request.pid, wkSignal, request.methods, request.flags,
-                                 treeFlags(request), request.waitMs, request.forceAfterMs, false);
+  const tree = loadNative().tree(
+    request.pid,
+    wkSignal,
+    request.methods,
+    request.flags,
+    treeFlags(request),
+    request.waitMs,
+    request.forceAfterMs,
+    false,
+  );
   return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
 }
