@@ -189,10 +189,11 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
         if (WaitForSingleObject(targets[j], 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(targets[j], &code)) {
             return false; /* a child still running: the batch file goes on */
         }
-        /* Signaled by this call, or a skipped cmd.exe this call ended: not an exit of its own, or another's. */
+        /* Ended by this call (forced, or a skipped cmd.exe it ended), or reached by its signal: not an exit of its
+           own, or another's. */
         const wk_process_result& r = results[j];
         const bool ignored = (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0 && (r.notes & WK_NOTE_SENT_BREAK) == 0;
-        const bool by_this_call = r.skipped != 0 ? r.forced != 0 : wk_succeeded(r.status) && !ignored;
+        const bool by_this_call = r.forced != 0 || (r.skipped == 0 && wk_succeeded(r.status) && !ignored);
         ctrl_c_exit = ctrl_c_exit || (code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT) && by_this_call);
     }
     if (!ctrl_c_exit || WaitForSingleObject(targets[shell], 0) == WAIT_OBJECT_0 ||
