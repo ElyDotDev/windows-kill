@@ -178,8 +178,8 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
  * once cancelled.
  */
 bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<std::size_t>& parents,
-                         const std::vector<wk_process_result>& results, std::size_t shell, std::uint32_t flags,
-                         wk_cancel* cancel) {
+                         const std::vector<wk_process_result>& results, std::size_t shell, ULONGLONG deadline,
+                         std::uint32_t flags, wk_cancel* cancel) {
     bool ctrl_c_exit = false;
     for (std::size_t j = 0; j < targets.size(); ++j) {
         if (parents[j] != shell) {
@@ -190,7 +190,9 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
             return false; /* a child still running: the batch file goes on */
         }
         /* Signaled by this call, or a skipped cmd.exe this call ended: not an exit of its own, or another's. */
-        const bool by_this_call = results[j].skipped != 0 ? results[j].forced != 0 : wk_succeeded(results[j].status);
+        const wk_process_result& r = results[j];
+        const bool ignored = (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0 && (r.notes & WK_NOTE_SENT_BREAK) == 0;
+        const bool by_this_call = r.skipped != 0 ? r.forced != 0 : wk_succeeded(r.status) && !ignored;
         ctrl_c_exit = ctrl_c_exit || (code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT) && by_this_call);
     }
     if (!ctrl_c_exit || WaitForSingleObject(targets[shell], 0) == WAIT_OBJECT_0 ||
@@ -208,8 +210,12 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
         const HANDLE p = static_cast<HANDLE>(
             wk::core::open_for(GetProcessId(targets[shell]), targets[shell], PROCESS_TERMINATE, error));
         if (p != nullptr) {
-            ended = TerminateProcess(p, static_cast<UINT>(STATUS_CONTROL_C_EXIT)) != 0;
-            error = ended ? 0 : GetLastError();
+            if (GetTickCount64() <= deadline) { /* the watch may have run out since the caller checked */
+                ended = TerminateProcess(p, static_cast<UINT>(STATUS_CONTROL_C_EXIT)) != 0;
+                error = ended ? 0 : GetLastError();
+            } else {
+                tried = false;
+            }
             CloseHandle(p);
         }
     }
@@ -374,7 +380,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         }
         /* Past the watch, waits only observe: a grace never starts another end. */
         return !cancelled && GetTickCount64() <= deadline &&
-               end_at_batch_prompt(targets, parents, results, i, flags, cancel);
+               end_at_batch_prompt(targets, parents, results, i, deadline, flags, cancel);
     };
     if (wait.wait_ms == WK_NO_WAIT && watch_prompts) {
         /* No wait asked: only the skipped cmd.exe are watched, for a short while. */
