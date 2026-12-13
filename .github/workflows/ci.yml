@@ -192,8 +192,10 @@ jobs:
         shell: msys2 {0}
         env:
           COVERAGE: ${{ matrix.coverage && '--coverage' || '' }}
+          # Unoptimized for coverage: optimized code reports lines inside a run function as never run.
+          BUILD_TYPE: ${{ matrix.coverage && 'Debug' || 'Release' }}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
             "-DCMAKE_CXX_FLAGS=$COVERAGE" "-DCMAKE_EXE_LINKER_FLAGS=$COVERAGE" "-DCMAKE_SHARED_LINKER_FLAGS=$COVERAGE"
           cmake --build build --parallel
       # Run from the MSYS2 shell, which starts Windows programs with Ctrl+C turned off: the tests turn it
