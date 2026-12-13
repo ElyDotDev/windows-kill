@@ -358,7 +358,7 @@ bool wk::core::has_running_child(void* process) {
         if (entry.parent_pid != pid || entry.pid == 0 || entry.console_host) {
             continue;
         }
-        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.pid);
+        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, entry.pid);
         if (handle == nullptr) {
             if (GetLastError() != ERROR_INVALID_PARAMETER) {
                 return true; /* there, but can't be looked at */
@@ -367,9 +367,9 @@ bool wk::core::has_running_child(void* process) {
         }
         std::uint64_t started = 0;
         const bool known = wk::core::process_start_time(handle, started);
-        const bool running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        const bool exited = WaitForSingleObject(handle, 0) == WAIT_OBJECT_0; /* a failed wait counts as running */
         CloseHandle(handle);
-        if (running && (!known || started >= start)) { /* older: a child of an earlier process with this PID */
+        if (!exited && (!known || started >= start)) { /* older: a child of an earlier process with this PID */
             return true;
         }
     }

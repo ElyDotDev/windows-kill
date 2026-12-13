@@ -189,9 +189,9 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
         if (WaitForSingleObject(targets[j], 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(targets[j], &code)) {
             return false; /* a child still running: the batch file goes on */
         }
-        /* Signaled by this call (or itself a skipped cmd.exe this call ended): not an exit of its own. */
-        ctrl_c_exit = ctrl_c_exit || (code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT) &&
-                                      wk_succeeded(results[j].status));
+        /* Signaled by this call, or a skipped cmd.exe this call ended: not an exit of its own, or another's. */
+        const bool by_this_call = results[j].skipped != 0 ? results[j].forced != 0 : wk_succeeded(results[j].status);
+        ctrl_c_exit = ctrl_c_exit || (code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT) && by_this_call);
     }
     if (!ctrl_c_exit || WaitForSingleObject(targets[shell], 0) == WAIT_OBJECT_0 ||
         wk::core::has_running_child(targets[shell])) {
@@ -372,7 +372,9 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                 cancelled = wait_for(targets[j], cancel, left_until(deadline)) == Waited::Cancelled;
             }
         }
-        return !cancelled && end_at_batch_prompt(targets, parents, results, i, flags, cancel);
+        /* Past the watch, waits only observe: a grace never starts another end. */
+        return !cancelled && GetTickCount64() <= deadline &&
+               end_at_batch_prompt(targets, parents, results, i, flags, cancel);
     };
     if (wait.wait_ms == WK_NO_WAIT && watch_prompts) {
         /* No wait asked: only the skipped cmd.exe are watched, for a short while. */
