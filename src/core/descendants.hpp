@@ -37,6 +37,10 @@ struct Tree {
 /* Fills `tree` for `target` (a process handle with PROCESS_QUERY_LIMITED_INFORMATION). Windows only. */
 wk_status walk_tree(void* target, Tree& tree);
 
+/* Whether `process` has a running child now (one started after it), from a fresh snapshot; true when that
+   can't be told. Windows only. */
+bool has_running_child(void* process);
+
 } // namespace wk::core
 
 #endif

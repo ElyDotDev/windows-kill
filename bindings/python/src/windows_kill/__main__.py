@@ -322,7 +322,7 @@ def _run_tree(
             )
             if entry.forced:
                 print(
-                    f"Ended process {entry.pid}: a child of it ended by Ctrl+C, so it was waiting at "
+                    f"Ending process {entry.pid}: a child of it ended by Ctrl+C, so it was waiting at "
                     '"Terminate batch job (Y/N)?".'
                 )
         elif entry.status == "no-such-process":
