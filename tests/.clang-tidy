@@ -1,0 +1,3 @@
+# The tests: as the root .clang-tidy, but their cleanup (TerminateProcess, waits on the way out) is best effort.
+InheritParentConfig: true
+Checks: -bugprone-unused-return-value

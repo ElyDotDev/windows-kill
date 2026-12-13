@@ -1,0 +1,29 @@
+# clang-tidy for the C and C++ (scripts/check.sh runs it on the MinGW build). Its checks are the kinds of bug
+# Coverity, SonarQube and the reviews found here before: an exception escaping main (bugprone-exception-escape),
+# a use after move, a leak (clang-analyzer), and an unchecked Win32 result. Off: Win32 patterns that are
+# deliberate (GetProcAddress casts, int flags, switches on status codes) and style-only checks.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
+  -bugprone-branch-clone,
+  -bugprone-switch-missing-default-case,
+  -bugprone-unhandled-code-paths,
+  -bugprone-bitwise-pointer-cast,
+  -bugprone-casting-through-void,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-throwing-static-initialization,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  performance-*,
+  -performance-enum-size,
+  -performance-no-int-to-ptr,
+  -performance-inefficient-string-concatenation
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(src|cli|include|tests)/'
+CheckOptions:
+  # Their result says whether it worked; ignoring it was a Coverity finding (CID 1693187). (void) marks a
+  # deliberate best effort.
+  bugprone-unused-return-value.CheckedFunctions: '::WaitForSingleObject;::WaitForMultipleObjects;::GetExitCodeProcess;::TerminateProcess;::ReadProcessMemory;::WriteProcessMemory;::DuplicateHandle;::GetProcessTimes;::ResumeThread'
+  bugprone-unused-return-value.AllowCastToVoid: true

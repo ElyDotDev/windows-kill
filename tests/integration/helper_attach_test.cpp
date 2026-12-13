@@ -379,7 +379,7 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
     wchar_t self[MAX_PATH] = {0};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     std::wstring own = self;
-    own.resize(own.find_last_of(L"\\") + 1);
+    own.resize(own.find_last_of(L'\\') + 1);
     const std::wstring empty = dir + L"\\helper-dir-empty";
     const std::wstring copied = dir + L"\\helper-dir-copy";
     CreateDirectoryW(empty.c_str(), nullptr);
