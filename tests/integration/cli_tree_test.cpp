@@ -14,13 +14,15 @@
  *   - The same with a node that exits with STATUS_CONTROL_C_EXIT, as a program ended by Ctrl+C does: cmd.exe
  *     waits at "Terminate batch job (Y/N)?" and is left there; with --end-batch-prompt it is ended, with --wait
  *     and (watched for 5 s) without.
- *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool.
+ *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool, and
+ *     -SIGSHUTDOWN to a 32-bit node, whose handler must get CTRL_SHUTDOWN_EVENT (the helper's event 4).
  *
  * Usage: wk_cli_tree_test.exe <windows-kill.exe> <wk_tree_node.exe> <scratch dir> [32-bit wk_tree_node.exe]
  */
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -316,6 +318,27 @@ void x86_case(const std::wstring& cli, const std::wstring& node_x86) {
         CHECK(exited(tree, i));
     }
     end_tree(tree);
+
+    Tree shut;
+    if (!start_tree(L"wowshut", 0, shut, node_x86)) {
+        ++failures;
+        return;
+    }
+    const long shut_code = run_cli(cli, L"-SIGSHUTDOWN " + std::to_wstring(shut.pids[0]) + L" --wait=10000");
+    /* The node writes "shutdown" for CTRL_SHUTDOWN_EVENT only. */
+    char logged[16] = {0};
+    const HANDLE file = CreateFileW((g_dir + L"\\" + shut.names[0] + L".signals").c_str(), GENERIC_READ,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD read = 0;
+        ReadFile(file, logged, sizeof(logged) - 1, &read, nullptr);
+        CloseHandle(file);
+    }
+    std::printf("-SIGSHUTDOWN to a 32-bit node exit=%ld logged=%s", shut_code, logged[0] != 0 ? logged : "nothing\n");
+    CHECK(shut_code == 0);
+    CHECK(std::strcmp(logged, "shutdown\n") == 0);
+    CHECK(exited(shut, 0));
+    end_tree(shut);
 }
 
 } // namespace
