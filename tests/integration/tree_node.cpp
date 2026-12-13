@@ -71,8 +71,8 @@ int wmain(int argc, wchar_t* argv[]) {
     if (depth > 0) {
         wchar_t self[MAX_PATH] = {0};
         GetModuleFileNameW(nullptr, self, MAX_PATH);
-        std::wstring command = L"\"" + std::wstring(self) + L"\" \"" + dir + L"\" " + name + L"c " +
-                               std::to_wstring(depth - 1);
+        std::wstring command =
+            L"\"" + std::wstring(self) + L"\" \"" + dir + L"\" " + name + L"c " + std::to_wstring(depth - 1);
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION info{};

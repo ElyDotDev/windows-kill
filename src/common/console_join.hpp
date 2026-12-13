@@ -15,8 +15,7 @@ namespace wk::common {
  * wasn't signaled. One case it can't see: a listed process exits and a new one gets the same PID and
  * joins, all within the helper's delivery wait. Windows doesn't reuse PIDs that quickly.
  */
-template <typename Pid>
-bool others_joined(const std::vector<Pid>& before, const std::vector<Pid>& after) {
+template <typename Pid> bool others_joined(const std::vector<Pid>& before, const std::vector<Pid>& after) {
     for (const Pid pid : after) {
         if (std::find(before.begin(), before.end(), pid) == before.end()) {
             return true;

@@ -8,7 +8,7 @@ namespace wk::core {
 
 /* Result of launching a helper process. */
 struct HelperResult {
-    bool          launched;     /* false if the helper could not be started */
+    bool launched;              /* false if the helper could not be started */
     std::uint32_t launch_error; /* Win32 error when !launched, or why the outcome is unknown */
     std::uint32_t exit_code;    /* helper's exit code when launched; kHelperOutcomeUnknown if unknown */
 };
@@ -72,8 +72,8 @@ unsigned short self_machine();
  * without IsWow64Process2), ARM64 Windows gives false (x64 emulation makes the WOW64 flags
  * unreliable there); other systems compare the WOW64 flags, since they run only x64 and x86 code.
  */
-constexpr bool machines_match(unsigned short self, unsigned short target, unsigned short native,
-                              bool self_wow64, bool target_wow64) {
+constexpr bool machines_match(unsigned short self, unsigned short target, unsigned short native, bool self_wow64,
+                              bool target_wow64) {
     if (self != 0 || target != 0) {
         return self != 0 && self == target;
     }

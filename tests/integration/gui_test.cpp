@@ -19,8 +19,8 @@ using namespace wk_test;
 namespace {
 
 /* Starts a GUI child (optionally refusing WM_CLOSE) and returns its PID and handle. */
-bool start_gui(const std::wstring& gui_exe, const std::wstring& dir, bool refuse, Child& child,
-               DWORD& pid, std::wstring& marker, const wchar_t* mode = nullptr) {
+bool start_gui(const std::wstring& gui_exe, const std::wstring& dir, bool refuse, Child& child, DWORD& pid,
+               std::wstring& marker, const wchar_t* mode = nullptr) {
     const std::wstring tag = std::to_wstring(GetTickCount64());
     marker = dir + L"\\gui-marker-" + tag + L".txt";
     const std::wstring ready = dir + L"\\gui-ready-" + tag + L".txt";

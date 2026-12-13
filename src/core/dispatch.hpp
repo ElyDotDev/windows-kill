@@ -24,7 +24,7 @@ inline bool is_ctrl_signal(wk_signal sig) {
 
 struct Request {
     std::uint32_t pid = 0;
-    wk_signal     sig = 0;   /* a WK_SIG* value; 0 is none */
+    wk_signal sig = 0; /* a WK_SIG* value; 0 is none */
     std::uint32_t flags = 0;
     std::uint32_t close_end_ms = 0; /* wk_options.close_end_ms */
     /*
@@ -34,7 +34,7 @@ struct Request {
      * directly, and a method then opens the target by PID. Methods use it for queries and duplicate
      * it for more access (open_for), opening by PID only when that fails, which is safe while it is held.
      */
-    void*         process = nullptr;
+    void* process = nullptr;
     /*
      * The enabled methods (set by dispatch). A method that reuses another method's mechanism, as
      * WINDOW_CLOSE uses KERNEL32_LOOKUP's for console programs, does so only if that one is enabled.
@@ -43,19 +43,19 @@ struct Request {
 };
 
 struct Outcome {
-    Attempt       attempt = Attempt::NotAttempted; /* the safe default: lets the dispatcher fall back */
+    Attempt attempt = Attempt::NotAttempted; /* the safe default: lets the dispatcher fall back */
     std::uint32_t win32_error = 0;
-    wk_reason     reason = WK_REASON_NONE; /* set when a method is NotAttempted, to explain why */
-    bool          not_attached = false;    /* the console attach failed; win32_error is its error */
-    std::uint32_t notes = 0;               /* WK_NOTE_* for a delivered send, copied to wk_result.notes */
+    wk_reason reason = WK_REASON_NONE; /* set when a method is NotAttempted, to explain why */
+    bool not_attached = false;         /* the console attach failed; win32_error is its error */
+    std::uint32_t notes = 0;           /* WK_NOTE_* for a delivered send, copied to wk_result.notes */
 };
 
 using StrategyFn = Outcome (*)(const Request&);
 
 struct Strategy {
-    wk_method   method;
+    wk_method method;
     const char* name;
-    StrategyFn  run;
+    StrategyFn run;
 };
 
 /*
@@ -79,8 +79,7 @@ std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags);
 /* One of the five signals. */
 bool valid_signal(wk_signal sig);
 
-bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags,
-                     std::uint32_t& close_end_ms);
+bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags, std::uint32_t& close_end_ms);
 
 /*
  * The last WK_REASON_* value. wk_reason is an integer, not an enum, so no compiler warns about a
@@ -102,8 +101,7 @@ const Strategy* strategies(std::size_t& count);
 wk_result dispatch_send(const Request& request, std::uint32_t methods);
 
 /* Same as dispatch_send, but with the strategy table given. Unit tests use it to inject strategies. */
-wk_result dispatch_send_with(const Request& request, std::uint32_t methods, const Strategy* table,
-                             std::size_t count);
+wk_result dispatch_send_with(const Request& request, std::uint32_t methods, const Strategy* table, std::size_t count);
 
 } // namespace wk::core
 

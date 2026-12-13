@@ -95,9 +95,8 @@ BOOL WINAPI swallow_ctrl(DWORD /*ctrl_type*/) {
  * that long for the handler and ends the process if it is still running.
  */
 DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event, DWORD end_after_ms) {
-    const DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
-                         PROCESS_VM_WRITE | PROCESS_VM_READ |
-                         (end_after_ms != 0 ? SYNCHRONIZE | PROCESS_TERMINATE : 0);
+    const DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                         PROCESS_VM_READ | (end_after_ms != 0 ? SYNCHRONIZE | PROCESS_TERMINATE : 0);
     const wk::common::UniqueHandle process{OpenProcess(access, FALSE, target_pid)};
     if (!process) {
         return error_exit(GetLastError());
@@ -114,17 +113,15 @@ DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event,
     }
 
     const auto start = wk::common::function_cast<LPTHREAD_START_ROUTINE>(routine);
-    const wk::common::UniqueHandle thread{
-        CreateRemoteThread(process.get(), nullptr, 0, start,
-                           reinterpret_cast<LPVOID>(static_cast<uintptr_t>(event)), 0, nullptr)};
+    const wk::common::UniqueHandle thread{CreateRemoteThread(
+        process.get(), nullptr, 0, start, reinterpret_cast<LPVOID>(static_cast<uintptr_t>(event)), 0, nullptr)};
     if (!thread) {
         return error_exit(GetLastError());
     }
 
     /* The event is delivered either way; a failure to end the process is still reported. */
     const DWORD end_error =
-        end_after_ms != 0 ? wk::common::wait_for_close_handler_then_end(process.get(), thread.get(), end_after_ms)
-                          : 0;
+        end_after_ms != 0 ? wk::common::wait_for_close_handler_then_end(process.get(), thread.get(), end_after_ms) : 0;
     return end_error == 0 ? wk::common::kHelperSent : wk::common::helper_end_failure_code(end_error);
 }
 
@@ -208,8 +205,8 @@ int helper_main(int argc, wchar_t* argv[]) {
     DWORD ctrl_event = 0;
     DWORD caller_pid = 0;
     if (!parse_number(argv[2], 0xFFFFFFFFul, target_pid) || target_pid == 0 ||
-        !parse_number(argv[3], 0xFFFFul, ctrl_event) ||
-        !parse_number(argv[4], 0xFFFFFFFFul, caller_pid) || caller_pid == 0) {
+        !parse_number(argv[3], 0xFFFFul, ctrl_event) || !parse_number(argv[4], 0xFFFFFFFFul, caller_pid) ||
+        caller_pid == 0) {
         return static_cast<int>(usage());
     }
 

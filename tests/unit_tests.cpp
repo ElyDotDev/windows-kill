@@ -7,8 +7,8 @@
 #include "windows_kill.h"
 
 #if defined(_WIN32)
-#include <windows.h>
-#include <sddl.h>
+#  include <windows.h>
+#  include <sddl.h>
 #endif
 
 #include "../src/common/console_join.hpp"
@@ -18,20 +18,20 @@
 #include "../src/core/strategies.hpp"
 #include "../src/core/helper_outcome.hpp"
 #if defined(_WIN32)
-#include "../src/common/function_cast.hpp"
-#include "../src/common/routine_check.hpp"
+#  include "../src/common/function_cast.hpp"
+#  include "../src/common/routine_check.hpp"
 #endif
 
 namespace {
 
 int failures = 0;
 
-#define CHECK(cond)                                                       \
-    do {                                                                  \
-        if (!(cond)) {                                                    \
-            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-            ++failures;                                                   \
-        }                                                                 \
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);                                     \
+            ++failures;                                                                                                \
+        }                                                                                                              \
     } while (0)
 
 /* wk_send / wk_send_handle with the full result returned, as the tests check its fields. */
@@ -62,7 +62,10 @@ void test_version() {
     CHECK(!wk_succeeded(WK_ERR_SYSTEM) && !wk_succeeded(WK_ERR_INVALID_ARGUMENT) && !wk_succeeded(99));
     /* The status is evaluated once, so wk_succeeded(wk_send(...)) sends once. */
     int calls = 0;
-    const auto counted = [&calls]() { ++calls; return static_cast<wk_status>(WK_REQUESTED); };
+    const auto counted = [&calls]() {
+        ++calls;
+        return static_cast<wk_status>(WK_REQUESTED);
+    };
     CHECK(wk_succeeded(counted()));
     CHECK(calls == 1);
 }
@@ -291,7 +294,7 @@ void test_others_joined() {
     using wk::common::others_joined;
     const std::vector<std::uint32_t> before{100, 200, 300};
     CHECK(!others_joined(before, before));
-    CHECK(!others_joined(before, std::vector<std::uint32_t>{100, 300}));    /* one left */
+    CHECK(!others_joined(before, std::vector<std::uint32_t>{100, 300})); /* one left */
     CHECK(others_joined(before, std::vector<std::uint32_t>{100, 200, 300, 400}));
     CHECK(others_joined(before, std::vector<std::uint32_t>{100, 300, 400})); /* same count: one left, one joined */
     CHECK(others_joined(std::vector<std::uint32_t>{}, std::vector<std::uint32_t>{1}));
@@ -355,8 +358,8 @@ void test_timeout_stops_the_chain() {
         {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
     };
     g_later_calls = 0;
-    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
-                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    const wk_result r =
+        dispatch_send_with(Request{1234, WK_SIGINT, 0}, WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
     CHECK(r.status == WK_ERR_SYSTEM);
     CHECK(r.win32_error == 1460); /* ERROR_TIMEOUT */
     CHECK(r.method_used == WK_METHOD_HELPER_ATTACH);
@@ -376,8 +379,8 @@ void test_unreadable_exit_code_stops_the_chain() {
         {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
     };
     g_later_calls = 0;
-    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
-                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    const wk_result r =
+        dispatch_send_with(Request{1234, WK_SIGINT, 0}, WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
     CHECK(r.status == WK_ERR_SYSTEM);
     CHECK(r.win32_error == 6);
     CHECK(r.method_used == WK_METHOD_HELPER_ATTACH);
@@ -388,11 +391,14 @@ void test_unreadable_exit_code_stops_the_chain() {
 void test_delivered_result_drops_earlier_error() {
     using namespace wk::core;
     const Strategy table[] = {
-        {WK_METHOD_HELPER_ATTACH, "denied", [](const Request&) { return Outcome{Attempt::Failed, 5}; }},
+        {WK_METHOD_HELPER_ATTACH, "denied",
+         [](const Request&) {
+             return Outcome{Attempt::Failed, 5};
+         }},
         {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
     };
-    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
-                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    const wk_result r =
+        dispatch_send_with(Request{1234, WK_SIGINT, 0}, WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
     CHECK(r.status == WK_OK);
     CHECK(r.win32_error == 0);
 }
@@ -401,12 +407,15 @@ void test_delivered_result_drops_earlier_error() {
 void test_chain_reaches_later_method() {
     using namespace wk::core;
     const Strategy table[] = {
-        {WK_METHOD_HELPER_ATTACH, "not-attempted", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED}; }},
+        {WK_METHOD_HELPER_ATTACH, "not-attempted",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+         }},
         {WK_METHOD_KERNEL32_LOOKUP, "later", counting_later},
     };
     g_later_calls = 0;
-    const wk_result r = dispatch_send_with(Request{1234, WK_SIGINT, 0},
-                                           WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
+    const wk_result r =
+        dispatch_send_with(Request{1234, WK_SIGINT, 0}, WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP, table, 2);
     CHECK(r.status == WK_OK);
     CHECK(r.method_used == WK_METHOD_KERNEL32_LOOKUP);
     CHECK(g_later_calls == 1);
@@ -460,7 +469,8 @@ std::uint32_t g_seen_methods = 0;
 void test_strategies_see_enabled_methods() {
     using namespace wk::core;
     const Strategy table[] = {
-        {WK_METHOD_WINDOW_CLOSE, "records", [](const Request& request) {
+        {WK_METHOD_WINDOW_CLOSE, "records",
+         [](const Request& request) {
              g_seen_methods = request.methods;
              return Outcome{Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
          }},
@@ -515,8 +525,7 @@ void test_routine_check() {
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION child{};
     wchar_t command[] = L"wk_unit_tests --target";
-    if (!CreateProcessW(path, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
-                        &child)) {
+    if (!CreateProcessW(path, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child)) {
         std::fprintf(stderr, "could not start the target: %lu\n", GetLastError());
         ++failures;
         return;
@@ -577,8 +586,14 @@ void test_every_reason_is_handled() {
 void test_routine_mismatch_is_reported() {
     using namespace wk::core;
     const Strategy table[] = {
-        {WK_METHOD_KERNEL32_LOOKUP, "mismatch", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_ROUTINE_MISMATCH}; }},
-        {WK_METHOD_HELPER_ATTACH, "unsupported", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED}; }},
+        {WK_METHOD_KERNEL32_LOOKUP, "mismatch",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 0, WK_REASON_ROUTINE_MISMATCH};
+         }},
+        {WK_METHOD_HELPER_ATTACH, "unsupported",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+         }},
     };
     /* This process's PID: when nothing is sent, Windows reports a PID that doesn't exist as such. */
 #if defined(_WIN32)
@@ -586,8 +601,8 @@ void test_routine_mismatch_is_reported() {
 #else
     const std::uint32_t pid = 1234;
 #endif
-    const wk_result r = dispatch_send_with(Request{pid, WK_SIGINT, 0},
-                                           WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_HELPER_ATTACH, table, 2);
+    const wk_result r =
+        dispatch_send_with(Request{pid, WK_SIGINT, 0}, WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_HELPER_ATTACH, table, 2);
     CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
     CHECK(r.reason == WK_REASON_ROUTINE_MISMATCH);
 }
@@ -596,7 +611,10 @@ void test_routine_mismatch_is_reported() {
 void test_sigkill_without_flag() {
     using namespace wk::core;
     const Strategy table[] = {
-        {WK_METHOD_WINDOW_CLOSE, "unsupported", [](const Request&) { return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED}; }},
+        {WK_METHOD_WINDOW_CLOSE, "unsupported",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+         }},
     };
 #if defined(_WIN32)
     const std::uint32_t pid = GetCurrentProcessId();
@@ -607,8 +625,8 @@ void test_sigkill_without_flag() {
     CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
     CHECK(r.reason == WK_REASON_FLAG_REQUIRED);
     /* With the flag, the methods' own reason stands. */
-    const wk_result flagged = dispatch_send_with(Request{pid, WK_SIGKILL, WK_FLAG_ALLOW_TERMINATE},
-                                                 kDefaultMethods, table, 1);
+    const wk_result flagged =
+        dispatch_send_with(Request{pid, WK_SIGKILL, WK_FLAG_ALLOW_TERMINATE}, kDefaultMethods, table, 1);
     CHECK(flagged.reason == WK_REASON_NOT_SUPPORTED);
 }
 
@@ -867,7 +885,8 @@ void test_wait_arguments() {
     wk_process_result* entries = nullptr;
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &unknown_flag, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT); /* entries required */
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) ==
+          WK_ERR_INVALID_ARGUMENT); /* entries required */
     const wk_options close_end{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 1000};
     CHECK(wk_send_tree(pid, WK_SIGCLOSE, &close_end, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     const wk_options console_wide{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_CONSOLE_WIDE, 0};

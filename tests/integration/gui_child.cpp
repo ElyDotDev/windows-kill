@@ -23,8 +23,7 @@ bool g_hidden = false;
 bool g_slow = false;
 
 void write_text(const wchar_t* path, const char* text) {
-    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                              nullptr);
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         return;
     }
@@ -82,9 +81,8 @@ int wmain(int argc, wchar_t* argv[]) {
     }
 
     /* Shown, like a real app's window: the SIGTERM path only closes visible, unowned windows. */
-    HWND window = CreateWindowExW(0, kClassName, L"wk-gui-child", WS_OVERLAPPEDWINDOW,
-                                  CW_USEDEFAULT, CW_USEDEFAULT, 200, 100, nullptr, nullptr,
-                                  cls.hInstance, nullptr);
+    HWND window = CreateWindowExW(0, kClassName, L"wk-gui-child", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                                  200, 100, nullptr, nullptr, cls.hInstance, nullptr);
     if (window == nullptr) {
         return 4;
     }

@@ -8,17 +8,18 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include "process_util.hpp"
+#  include "process_util.hpp"
 
-#include "../common/unique_handle.hpp"
+#  include "../common/unique_handle.hpp"
 
 namespace wk::core {
 
 Outcome terminate(const Request& request) {
     if (request.sig != WK_SIGKILL || (request.flags & WK_FLAG_ALLOW_TERMINATE) == 0) {
-        return {Attempt::NotAttempted, 0, request.sig == WK_SIGKILL ? WK_REASON_FLAG_REQUIRED : WK_REASON_NOT_SUPPORTED};
+        return {Attempt::NotAttempted, 0,
+                request.sig == WK_SIGKILL ? WK_REASON_FLAG_REQUIRED : WK_REASON_NOT_SUPPORTED};
     }
 
     std::uint32_t error = 0;

@@ -94,8 +94,8 @@ int wmain(int argc, wchar_t* argv[]) {
 
     /* An empty folder with only the CLI in it. */
     CreateDirectoryW(dir.c_str(), nullptr);
-    for (const wchar_t* name : {L"windows_kill.dll", L"wk-helper-x86.exe", L"wk-helper-x64.exe",
-                                L"wk-helper-arm64.exe"}) {
+    for (const wchar_t* name :
+         {L"windows_kill.dll", L"wk-helper-x86.exe", L"wk-helper-x64.exe", L"wk-helper-arm64.exe"}) {
         DeleteFileW((dir + L"\\" + name).c_str());
     }
     const std::wstring cli = dir + L"\\windows-kill.exe";
@@ -111,7 +111,8 @@ int wmain(int argc, wchar_t* argv[]) {
 
     /* The app icon is built in: icon group 1, the one Explorer shows. Read as data, so any bitness loads. */
     bool has_icon = false;
-    if (HMODULE image = LoadLibraryExW(cli.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) {
+    if (HMODULE image =
+            LoadLibraryExW(cli.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) {
         has_icon = FindResourceW(image, MAKEINTRESOURCEW(1), RT_GROUP_ICON) != nullptr;
         FreeLibrary(image);
     }
@@ -197,7 +198,8 @@ int wmain(int argc, wchar_t* argv[]) {
             std::printf("no wk-helper-x86.exe next to the built CLI: link check skipped\n");
         } else if (!CreateSymbolicLinkW(link.c_str(), built_cli.c_str(), kAllowUnprivileged) &&
                    /* Windows before 10 1703 (Server 2016) refuses that flag: ask again without it. */
-                   !(GetLastError() == ERROR_INVALID_PARAMETER && CreateSymbolicLinkW(link.c_str(), built_cli.c_str(), 0))) {
+                   !(GetLastError() == ERROR_INVALID_PARAMETER &&
+                     CreateSymbolicLinkW(link.c_str(), built_cli.c_str(), 0))) {
             std::printf("can't create a symbolic link (error %lu): link check skipped\n", GetLastError());
         } else {
             Child link_target;

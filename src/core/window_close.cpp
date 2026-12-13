@@ -28,12 +28,12 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include <cwchar>
-#include <memory>
-#include <new>
-#include <vector>
+#  include <cwchar>
+#  include <memory>
+#  include <new>
+#  include <vector>
 
 namespace wk::core {
 
@@ -41,9 +41,9 @@ namespace {
 
 struct Scan {
     DWORD pid;
-    DWORD owned;   /* top-level windows owned by the target */
-    DWORD posted;  /* of those, WM_CLOSE posted successfully */
-    DWORD error;   /* last PostMessage error, if any */
+    DWORD owned;  /* top-level windows owned by the target */
+    DWORD posted; /* of those, WM_CLOSE posted successfully */
+    DWORD error;  /* last PostMessage error, if any */
 };
 
 /*
@@ -92,8 +92,9 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
 }
 
 /* How long each window gets to answer an end-session message; a hung one is skipped at once. */
-constexpr ULONGLONG kEndSessionAnswerMs = 5000; /* for all the windows together to answer the query: the target can't stall us */
-constexpr ULONGLONG kEndSessionTailMs = 2000;   /* past that, for the worker to start late and post the outcome */
+constexpr ULONGLONG kEndSessionAnswerMs =
+    5000; /* for all the windows together to answer the query: the target can't stall us */
+constexpr ULONGLONG kEndSessionTailMs = 2000; /* past that, for the worker to start late and post the outcome */
 
 struct HiddenScan {
     DWORD pid;
@@ -138,8 +139,8 @@ Outcome end_session_round(DWORD pid, DWORD caller, const HiddenScan& scan, ULONG
     };
     /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no.
        sent says whether the message went out at all (no time left, or not its window: it didn't). */
-    const auto send = [&still_its](HWND window, UINT message, WPARAM wparam, ULONGLONG deadline,
-                                   DWORD_PTR& answer, bool& sent) {
+    const auto send = [&still_its](HWND window, UINT message, WPARAM wparam, ULONGLONG deadline, DWORD_PTR& answer,
+                                   bool& sent) {
         sent = false;
         const ULONGLONG now = GetTickCount64();
         if (now >= deadline) {
@@ -208,7 +209,7 @@ struct EndSessionJob {
     DWORD caller;
     HDESK desktop; /* the caller's: a new thread starts on the process's */
     ULONGLONG deadline;
-    wk::common::UniqueHandle done; /* set once outcome is written */
+    wk::common::UniqueHandle done;   /* set once outcome is written */
     wk::common::UniqueHandle target; /* held while the worker runs, so its PID can't be given to another process */
     Outcome outcome{Attempt::Failed, ERROR_GEN_FAILURE};
 };
@@ -277,8 +278,8 @@ Outcome end_session(const Request& request) {
     /* The caller's handle closes once it stops waiting; the worker may still post then. */
     HANDLE target = nullptr;
     const bool held = request.process != nullptr
-                          ? DuplicateHandle(GetCurrentProcess(), request.process, GetCurrentProcess(), &target, 0, FALSE,
-                                            DUPLICATE_SAME_ACCESS) != 0
+                          ? DuplicateHandle(GetCurrentProcess(), request.process, GetCurrentProcess(), &target, 0,
+                                            FALSE, DUPLICATE_SAME_ACCESS) != 0
                           : (target = OpenProcess(SYNCHRONIZE, FALSE, request.pid)) != nullptr;
     if (!held) {
         return {Attempt::Failed, GetLastError()};
@@ -311,9 +312,9 @@ Outcome end_session(const Request& request) {
         (void)PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); /* runs the sent ones */
         const ULONGLONG now = GetTickCount64();
         /* At the limit, one last look: the outcome may have come in while a callback of the caller's ran. */
-        woke = now >= give_up ? WaitForSingleObject(done, 0)
-                              : MsgWaitForMultipleObjects(1, &done, FALSE, static_cast<DWORD>(give_up - now),
-                                                          QS_SENDMESSAGE);
+        woke = now >= give_up
+                   ? WaitForSingleObject(done, 0)
+                   : MsgWaitForMultipleObjects(1, &done, FALSE, static_cast<DWORD>(give_up - now), QS_SENDMESSAGE);
     }
     if (woke != WAIT_OBJECT_0) {
         /* A query may have gone out, and its outcome isn't known: no other method runs. */

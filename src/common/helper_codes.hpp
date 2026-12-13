@@ -10,8 +10,8 @@
 namespace wk::common {
 
 /* Win32 error codes the library reports. */
-constexpr std::uint32_t kWinErrorAccessDenied = 5;  /* ERROR_ACCESS_DENIED */
-constexpr std::uint32_t kWinErrorTimeout = 1460;    /* ERROR_TIMEOUT */
+constexpr std::uint32_t kWinErrorAccessDenied = 5; /* ERROR_ACCESS_DENIED */
+constexpr std::uint32_t kWinErrorTimeout = 1460;   /* ERROR_TIMEOUT */
 
 /*
  * Helper exit codes.
@@ -81,7 +81,6 @@ constexpr std::uint32_t kHelperSharedConsole = 0xFFFF0001u;
 
 /* 0xFFFF0002 was kHelperNoCloseWindow (the close mode, removed before 4.0). Not reused. */
 
-
 /*
  * Exit code run_helper reports when it cannot tell what the helper did: the helper timed out and
  * was ended, or its exit code could not be read. It may already have sent the signal, so the
@@ -95,7 +94,8 @@ constexpr std::uint32_t kHelperOutcomeUnknown = 0xFFFF0003u;
  * left next to a newer library fails visibly instead of misreading the arguments. Bump it whenever
  * the arguments or exit codes change meaning.
  */
-constexpr unsigned kHelperProtocol = 4; /* 2: kHelperRoutineMismatch. 3: every exit code marked. 4: kHelperEventShutdown */
+constexpr unsigned kHelperProtocol =
+    4; /* 2: kHelperRoutineMismatch. 3: every exit code marked. 4: kHelperEventShutdown */
 
 /*
  * The first argument that runs windows-kill.exe as its own native helper: the helper's arguments

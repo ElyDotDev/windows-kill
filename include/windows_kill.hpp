@@ -114,12 +114,14 @@ struct options {
 struct result {
     wk::status status = wk::status::ok;
     wk::method method_used = wk::method::none; /* the method that delivered, or none */
-    std::uint32_t win32_error = 0;     /* GetLastError() of the failing attempt, 0 if none */
-    wk::reason reason = wk::reason::none;  /* why, when status is method_unavailable */
-    std::uint32_t notes = 0;               /* WK_NOTE_* bits about a delivered send */
+    std::uint32_t win32_error = 0;             /* GetLastError() of the failing attempt, 0 if none */
+    wk::reason reason = wk::reason::none;      /* why, when status is method_unavailable */
+    std::uint32_t notes = 0;                   /* WK_NOTE_* bits about a delivered send */
 
     /* True for ok and requested: the signal was sent or the request was posted. */
-    [[nodiscard]] constexpr bool succeeded() const noexcept { return status == wk::status::ok || status == wk::status::requested; }
+    [[nodiscard]] constexpr bool succeeded() const noexcept {
+        return status == wk::status::ok || status == wk::status::requested;
+    }
     /* True when the request was only posted (WK_SIGTERM); the target may still refuse it. */
     [[nodiscard]] constexpr bool requested() const noexcept { return status == wk::status::requested; }
     constexpr explicit operator bool() const noexcept { return succeeded(); }
@@ -236,8 +238,7 @@ inline result send_handle(void* process, signal sig, const options& opts = {}) {
 
 class descendants;
 namespace detail {
-template <typename Open>
-descendants open_descendants(Open open);
+template <typename Open> descendants open_descendants(Open open);
 } // namespace detail
 
 /*
@@ -279,8 +280,7 @@ public:
     }
 
 private:
-    template <typename Open>
-    friend descendants detail::open_descendants(Open open);
+    template <typename Open> friend descendants detail::open_descendants(Open open);
 
     void close() noexcept {
         wk_close_handles(handles_.data(), static_cast<std::uint32_t>(handles_.size()));
@@ -294,8 +294,7 @@ private:
 namespace detail {
 
 /* Lists with room for most trees, and asks again with the count needed while the tree is larger. */
-template <typename Open>
-descendants open_descendants(Open open) {
+template <typename Open> descendants open_descendants(Open open) {
     std::vector<void*> buffer(64, nullptr);
     for (int attempt = 0;; ++attempt) {
         std::uint32_t count = 0;
@@ -321,10 +320,10 @@ descendants open_descendants(Open open) {
 
 /* The descendants of process `pid`, deepest first. Throws wk::error (no_such_process, permission, ...). */
 [[nodiscard]] inline descendants open_descendants(std::uint32_t pid) {
-    return detail::open_descendants([pid](void** handles, std::uint32_t capacity, std::uint32_t* count,
-                                         std::uint32_t* unopened) {
-        return wk_open_descendants(pid, handles, capacity, count, unopened);
-    });
+    return detail::open_descendants(
+        [pid](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
+            return wk_open_descendants(pid, handles, capacity, count, unopened);
+        });
 }
 
 /*
@@ -332,10 +331,10 @@ descendants open_descendants(Open open) {
  * not closed). Throws wk::error.
  */
 [[nodiscard]] inline descendants open_descendants_handle(void* process) {
-    return detail::open_descendants([process](void** handles, std::uint32_t capacity, std::uint32_t* count,
-                                             std::uint32_t* unopened) {
-        return wk_open_descendants_handle(process, handles, capacity, count, unopened);
-    });
+    return detail::open_descendants(
+        [process](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
+            return wk_open_descendants_handle(process, handles, capacity, count, unopened);
+        });
 }
 
 struct version_info {

@@ -4,8 +4,8 @@
  * A host process on its own console starts two children, a target and a sibling, so both share
  * that console. This test process stays on its own console. A separate CLI process sends SIGINT to
  * the target with the default methods. Only the target may receive it: the default reaches the
- * target alone (only WK_FLAG_ALLOW_CONSOLE_WIDE reaches the whole console), although the sibling shares its console. The test
- * process itself is not on that console, so it must survive.
+ * target alone (only WK_FLAG_ALLOW_CONSOLE_WIDE reaches the whole console), although the sibling shares its console.
+ * The test process itself is not on that console, so it must survive.
  *
  * Usage: wk_sibling_test.exe <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir>
  */
@@ -105,8 +105,11 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
 
     /* The host runs on a new console and starts both children on it. */
     Child host;
-    const std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready +
-        L"\" \"" + sibling_marker + L"\" \"" + sibling_ready + L"\"" + (alone ? L" ignore-alone" : ignoring ? L" ignore" : L"");
+    const std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready + L"\" \"" +
+                                   sibling_marker + L"\" \"" + sibling_ready + L"\"" +
+                                   (alone      ? L" ignore-alone"
+                                    : ignoring ? L" ignore"
+                                               : L"");
     if (!launch(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
         std::fprintf(stderr, "could not start the host console\n");
         ++failures;
@@ -132,7 +135,8 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     const std::wstring out = dir + L"\\" + tag + L"-out.txt";
     const std::wstring err = dir + L"\\" + tag + L"-err.txt";
     const wchar_t* options[] = {L"-SIGINT ", L"-SIGINT --break-if-ignored --allow-console-wide --method=helper ",
-                                L"-SIGINT --break-if-ignored ", L"-SIGINT ", L"-SIGINT --break-if-ignored --method=helper "};
+                                L"-SIGINT --break-if-ignored ", L"-SIGINT ",
+                                L"-SIGINT --break-if-ignored --method=helper "};
     const std::wstring args = options[static_cast<int>(mode)] + std::to_wstring(target_pid);
     HANDLE out_file = create_capture(out);
     HANDLE err_file = create_capture(err);
@@ -208,7 +212,9 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
 
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 5) {
-        std::fprintf(stderr, "usage: wk_sibling_test <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir>\n");
+        std::fprintf(
+            stderr,
+            "usage: wk_sibling_test <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir>\n");
         return 2;
     }
     for (const Mode mode : {Mode::Plain, Mode::Wide, Mode::Fallback, Mode::Ignored, Mode::Alone}) {

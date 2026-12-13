@@ -3,9 +3,9 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include "helper_codes.hpp"
+#  include "helper_codes.hpp"
 
 namespace wk::common {
 
@@ -29,8 +29,7 @@ inline DWORD wait_for_close_handler_then_end(HANDLE process, HANDLE thread, DWOR
         return 0; /* already gone: no handler, a handler that returned FALSE, or it exited itself */
     }
     DWORD thread_exit = 0;
-    if (thread_wait == WAIT_OBJECT_0 && GetExitCodeThread(thread, &thread_exit) &&
-        thread_exit == kStatusControlCExit) {
+    if (thread_wait == WAIT_OBJECT_0 && GetExitCodeThread(thread, &thread_exit) && thread_exit == kStatusControlCExit) {
         /* The thread was ended by CtrlRoutine's own ExitProcess: the process is on its way out. */
         if (WaitForSingleObject(process, kExitingGraceMs) == WAIT_OBJECT_0) {
             return 0;

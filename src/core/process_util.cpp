@@ -9,7 +9,9 @@ namespace wk::core {
 bool is_helper_directory_path(const std::wstring& value) {
     const bool drive = value.size() >= 3 && ((value[0] | 0x20) >= L'a' && (value[0] | 0x20) <= L'z') &&
                        value[1] == L':' && (value[2] == L'\\' || value[2] == L'/');
-    const auto separator = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+    const auto separator = [](wchar_t c) {
+        return c == L'\\' || c == L'/';
+    };
     /* \\server\share at least: a server alone would make the helper's name the share. */
     bool unc = value.size() >= 5 && separator(value[0]) && separator(value[1]) && !separator(value[2]);
     if (unc) {
@@ -26,9 +28,9 @@ bool is_helper_directory_path(const std::wstring& value) {
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include <cstddef>
+#  include <cstddef>
 
 namespace wk::core {
 
@@ -43,8 +45,7 @@ using IsWow64ProcessFn = BOOL(WINAPI*)(HANDLE, PBOOL);
  * IsWow64Process2, for one, isn't on every Windows Server 2016 build, and GetProcessInformation's
  * machine class is Windows 11's.
  */
-template <typename Fn>
-Fn load_kernel32(const char* name) {
+template <typename Fn> Fn load_kernel32(const char* name) {
     const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
     return kernel32 != nullptr ? wk::common::function_cast<Fn>(GetProcAddress(kernel32, name)) : nullptr;
 }
@@ -55,7 +56,7 @@ constexpr int kProcessMachineTypeInfo = 9;
 struct MachineTypeInfo {
     USHORT process_machine;
     USHORT reserved;
-    ULONG  machine_attributes;
+    ULONG machine_attributes;
 };
 
 /* A path, or an empty path and the Win32 error (never 0) of the step that failed. */
@@ -75,8 +76,8 @@ DWORD error_or(DWORD fallback) {
  * where wk-helper-x86.exe isn't. Returns `path` unchanged if it can't be resolved.
  */
 std::wstring final_path(const std::wstring& path) {
-    const HANDLE file = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                    nullptr, OPEN_EXISTING, 0, nullptr);
+    const HANDLE file = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         return path;
     }
@@ -123,8 +124,7 @@ PathOrError module_path(HMODULE dll) {
 
 PathOrError compute_module_directory() {
     HMODULE dll = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             reinterpret_cast<LPCWSTR>(&module_directory), &dll)) {
         return {{}, error_or(ERROR_MOD_NOT_FOUND)};
     }
@@ -142,13 +142,13 @@ PathOrError compute_module_directory() {
 
 /* The helper file for this build's machine. */
 const wchar_t* native_helper_name() {
-#if defined(_M_ARM64) || defined(__aarch64__)
+#  if defined(_M_ARM64) || defined(__aarch64__)
     return L"wk-helper-arm64.exe";
-#elif defined(_WIN64)
+#  elif defined(_WIN64)
     return L"wk-helper-x64.exe";
-#else
+#  else
     return L"wk-helper-x86.exe";
-#endif
+#  endif
 }
 
 } // namespace
@@ -250,8 +250,8 @@ void* open_target(std::uint32_t pid, std::uint32_t& error) {
 
 void* open_for(std::uint32_t pid, void* held, std::uint32_t access, std::uint32_t& error) {
     HANDLE copy = nullptr;
-    if (held != nullptr && DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(held), GetCurrentProcess(),
-                                           &copy, access, FALSE, 0)) {
+    if (held != nullptr &&
+        DuplicateHandle(GetCurrentProcess(), static_cast<HANDLE>(held), GetCurrentProcess(), &copy, access, FALSE, 0)) {
         error = 0;
         return copy;
     }
@@ -268,12 +268,12 @@ void close_target(void* process) {
 
 WaitState poll_target(void* process) {
     switch (WaitForSingleObject(static_cast<HANDLE>(process), 0)) {
-    case WAIT_OBJECT_0:
-        return WaitState::Exited;
-    case WAIT_FAILED:
-        return WaitState::CannotWait;
-    default:
-        return WaitState::Running;
+        case WAIT_OBJECT_0:
+            return WaitState::Exited;
+        case WAIT_FAILED:
+            return WaitState::CannotWait;
+        default:
+            return WaitState::Running;
     }
 }
 
@@ -300,21 +300,21 @@ namespace {
  * the image the process was started from, as loaded, not the file now on disk.
  */
 struct SectionImageInformation {
-    void*         transfer_address;
-    ULONG         zero_bits;
-    SIZE_T        maximum_stack_size;
-    SIZE_T        committed_stack_size;
-    ULONG         subsystem_type;
-    ULONG         subsystem_version;
-    ULONG         operating_system_version;
-    USHORT        image_characteristics;
-    USHORT        dll_characteristics;
-    USHORT        machine;
-    BOOLEAN       image_contains_code;
-    UCHAR         image_flags;
-    ULONG         loader_flags;
-    ULONG         image_file_size;
-    ULONG         checksum;
+    void* transfer_address;
+    ULONG zero_bits;
+    SIZE_T maximum_stack_size;
+    SIZE_T committed_stack_size;
+    ULONG subsystem_type;
+    ULONG subsystem_version;
+    ULONG operating_system_version;
+    USHORT image_characteristics;
+    USHORT dll_characteristics;
+    USHORT machine;
+    BOOLEAN image_contains_code;
+    UCHAR image_flags;
+    ULONG loader_flags;
+    ULONG image_file_size;
+    ULONG checksum;
 };
 
 constexpr int kProcessImageInformation = 37;
@@ -350,11 +350,9 @@ bool is_console_program(void* process) {
 namespace {
 
 /* Reads a T at `address` in `process`; false unless all of it was read. */
-template <typename T>
-bool read_remote(HANDLE process, std::uintptr_t address, T& out) {
+template <typename T> bool read_remote(HANDLE process, std::uintptr_t address, T& out) {
     SIZE_T read = 0;
-    return address != 0 &&
-           ReadProcessMemory(process, reinterpret_cast<LPCVOID>(address), &out, sizeof(out), &read) &&
+    return address != 0 && ReadProcessMemory(process, reinterpret_cast<LPCVOID>(address), &out, sizeof(out), &read) &&
            read == sizeof(out);
 }
 
@@ -362,10 +360,10 @@ constexpr int kProcessBasicInformation = 0;
 constexpr int kProcessWow64Information = 26;
 
 struct ProcessBasicInformation {
-    LONG      exit_status;
-    void*     peb;
+    LONG exit_status;
+    void* peb;
     ULONG_PTR affinity;
-    LONG      base_priority;
+    LONG base_priority;
     ULONG_PTR pid;
     ULONG_PTR parent_pid;
 };
@@ -391,36 +389,36 @@ bool ignores_ctrl_c(void* process) {
     }
     ULONG flags = 0;
     switch (route_to_target(process)) {
-    case TargetRoute::SameMachine: {
-        /* Our own pointer size: a WOW64 caller gets a WOW64 target's 32-bit PEB here. */
-        ProcessBasicInformation info{};
-        if (query(handle, kProcessBasicInformation, &info, sizeof(info), nullptr) < 0) {
-            return false;
+        case TargetRoute::SameMachine: {
+            /* Our own pointer size: a WOW64 caller gets a WOW64 target's 32-bit PEB here. */
+            ProcessBasicInformation info{};
+            if (query(handle, kProcessBasicInformation, &info, sizeof(info), nullptr) < 0) {
+                return false;
+            }
+            const std::uintptr_t peb = reinterpret_cast<std::uintptr_t>(info.peb);
+            constexpr bool wide = sizeof(void*) == 8;
+            std::uintptr_t parameters = 0;
+            if (!read_remote(handle, peb + (wide ? kPebParameters64 : kPebParameters32), parameters) ||
+                !read_remote(handle, parameters + (wide ? kConsoleFlags64 : kConsoleFlags32), flags)) {
+                return false;
+            }
+            break;
         }
-        const std::uintptr_t peb = reinterpret_cast<std::uintptr_t>(info.peb);
-        constexpr bool wide = sizeof(void*) == 8;
-        std::uintptr_t parameters = 0;
-        if (!read_remote(handle, peb + (wide ? kPebParameters64 : kPebParameters32), parameters) ||
-            !read_remote(handle, parameters + (wide ? kConsoleFlags64 : kConsoleFlags32), flags)) {
-            return false;
+        case TargetRoute::ViaX86Helper: {
+            /* A 32-bit target of this 64-bit process: its 32-bit PEB, which its 32-bit kernelbase reads. */
+            ULONG_PTR peb32 = 0;
+            if (query(handle, kProcessWow64Information, &peb32, sizeof(peb32), nullptr) < 0) {
+                return false;
+            }
+            std::uint32_t parameters = 0;
+            if (!read_remote(handle, peb32 + kPebParameters32, parameters) ||
+                !read_remote(handle, std::uintptr_t{parameters} + kConsoleFlags32, flags)) {
+                return false;
+            }
+            break;
         }
-        break;
-    }
-    case TargetRoute::ViaX86Helper: {
-        /* A 32-bit target of this 64-bit process: its 32-bit PEB, which its 32-bit kernelbase reads. */
-        ULONG_PTR peb32 = 0;
-        if (query(handle, kProcessWow64Information, &peb32, sizeof(peb32), nullptr) < 0) {
+        case TargetRoute::Unsupported:
             return false;
-        }
-        std::uint32_t parameters = 0;
-        if (!read_remote(handle, peb32 + kPebParameters32, parameters) ||
-            !read_remote(handle, std::uintptr_t{parameters} + kConsoleFlags32, flags)) {
-            return false;
-        }
-        break;
-    }
-    case TargetRoute::Unsupported:
-        return false;
     }
     return (flags & kIgnoreCtrlC) != 0;
 }
@@ -523,11 +521,10 @@ TargetRoute route_to_target(void* process) {
     return TargetRoute::Unsupported;
 }
 
-
 HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
     std::wstring path;
     std::wstring mode_argument;
-#if defined(WK_SELF_HELPER)
+#  if defined(WK_SELF_HELPER)
     if (program == HelperProgram::Native) {
         /*
          * The command-line tool is its own native helper: the same build, so the protocol always
@@ -540,7 +537,7 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
         path = self.path;
         mode_argument = std::wstring(wk::common::kHelperModeArgument) + L" ";
     }
-#endif
+#  endif
     if (path.empty()) {
         std::wstring directory;
         if (const std::uint32_t error = helper_directory(directory); error != 0) {
@@ -549,15 +546,15 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
         path = directory + (program == HelperProgram::X86 ? L"wk-helper-x86.exe" : native_helper_name());
     }
     /* The protocol version goes first, so a helper from another version refuses (helper_codes.hpp). */
-    std::wstring command_line = L"\"" + path + L"\" " + mode_argument +
-                                std::to_wstring(wk::common::kHelperProtocol) + L" " + args;
+    std::wstring command_line =
+        L"\"" + path + L"\" " + mode_argument + std::to_wstring(wk::common::kHelperProtocol) + L" " + args;
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};
 
-    if (!CreateProcessW(path.c_str(), command_line.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info)) {
+    if (!CreateProcessW(path.c_str(), command_line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                        &startup, &info)) {
         return {false, GetLastError(), 0};
     }
     const UniqueHandle helper_thread{info.hThread};
@@ -589,15 +586,33 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
 
 namespace wk::core {
 
-std::uint32_t module_directory(std::wstring&) { return 50; /* ERROR_NOT_SUPPORTED */ }
-bool set_helper_directory(const wchar_t*) { return false; }
-bool process_is_wow64(void*) { return false; }
-bool self_is_wow64() { return false; }
-unsigned short native_machine() { return 0; }
-unsigned short running_machine(void*) { return 0; }
-unsigned short self_machine() { return 0; }
-TargetRoute route_to_target(void*) { return TargetRoute::Unsupported; }
-bool process_exists(std::uint32_t) { return true; }
+std::uint32_t module_directory(std::wstring&) {
+    return 50; /* ERROR_NOT_SUPPORTED */
+}
+bool set_helper_directory(const wchar_t*) {
+    return false;
+}
+bool process_is_wow64(void*) {
+    return false;
+}
+bool self_is_wow64() {
+    return false;
+}
+unsigned short native_machine() {
+    return 0;
+}
+unsigned short running_machine(void*) {
+    return 0;
+}
+unsigned short self_machine() {
+    return 0;
+}
+TargetRoute route_to_target(void*) {
+    return TargetRoute::Unsupported;
+}
+bool process_exists(std::uint32_t) {
+    return true;
+}
 void* open_target(std::uint32_t, std::uint32_t& error) {
     error = 0;
     return nullptr;
@@ -607,12 +622,24 @@ void* open_for(std::uint32_t, void*, std::uint32_t, std::uint32_t& error) {
     return nullptr;
 }
 void close_target(void*) {}
-WaitState poll_target(void*) { return WaitState::Running; }
-bool target_exited(void*) { return false; }
-std::uint32_t target_pid(void*) { return 0; }
-bool process_start_time(void*, std::uint64_t&) { return false; }
-bool is_console_program(void*) { return false; }
-bool ignores_ctrl_c(void*) { return false; }
+WaitState poll_target(void*) {
+    return WaitState::Running;
+}
+bool target_exited(void*) {
+    return false;
+}
+std::uint32_t target_pid(void*) {
+    return 0;
+}
+bool process_start_time(void*, std::uint64_t&) {
+    return false;
+}
+bool is_console_program(void*) {
+    return false;
+}
+bool ignores_ctrl_c(void*) {
+    return false;
+}
 HelperResult run_helper(HelperProgram, const std::wstring&, std::uint32_t) {
     return {false, 0, 0};
 }

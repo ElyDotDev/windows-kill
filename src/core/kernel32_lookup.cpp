@@ -32,9 +32,9 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include <cstdint>
+#  include <cstdint>
 
 namespace wk::core {
 
@@ -61,19 +61,24 @@ FARPROC resolve_ctrl_routine() {
     return cached;
 }
 
-constexpr DWORD kAccess = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
-                      PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ;
+constexpr DWORD kAccess =
+    PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ;
 
 /* Ending the process after a close needs these as well; asked for only when the flag is set. */
 constexpr DWORD kEndAccess = SYNCHRONIZE | PROCESS_TERMINATE;
 
-/* The CtrlRoutine parameter for a signal: CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2, CTRL_SHUTDOWN_EVENT 6. */
+/* The CtrlRoutine parameter for a signal: CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2,
+ * CTRL_SHUTDOWN_EVENT 6. */
 DWORD ctrl_event_for(wk_signal sig) {
     switch (sig) {
-        case WK_SIGBREAK: return CTRL_BREAK_EVENT;
-        case WK_SIGCLOSE: return CTRL_CLOSE_EVENT;
-        case WK_SIGSHUTDOWN: return CTRL_SHUTDOWN_EVENT;
-        default:          return CTRL_C_EVENT;
+        case WK_SIGBREAK:
+            return CTRL_BREAK_EVENT;
+        case WK_SIGCLOSE:
+            return CTRL_CLOSE_EVENT;
+        case WK_SIGSHUTDOWN:
+            return CTRL_SHUTDOWN_EVENT;
+        default:
+            return CTRL_C_EVENT;
     }
 }
 
@@ -110,9 +115,9 @@ Outcome inject_at(void* process, std::uintptr_t address, std::uint32_t event, st
     }
 
     const auto start = wk::common::function_cast<LPTHREAD_START_ROUTINE>(address);
-    const wk::common::UniqueHandle thread{
-        CreateRemoteThread(static_cast<HANDLE>(process), nullptr, 0, start,
-                           reinterpret_cast<LPVOID>(static_cast<uintptr_t>(event)), 0, nullptr)};
+    const wk::common::UniqueHandle thread{CreateRemoteThread(static_cast<HANDLE>(process), nullptr, 0, start,
+                                                             reinterpret_cast<LPVOID>(static_cast<uintptr_t>(event)), 0,
+                                                             nullptr)};
     if (!thread) {
         return {Attempt::Failed, GetLastError()};
     }
@@ -138,11 +143,14 @@ namespace {
 /* The helper's <ctrl_event> code for a request (see helper_codes.hpp). */
 unsigned helper_event_for(const Request& request) {
     switch (request.sig) {
-        case WK_SIGBREAK: return wk::common::kHelperEventBreak;
-        case WK_SIGSHUTDOWN: return wk::common::kHelperEventShutdown;
+        case WK_SIGBREAK:
+            return wk::common::kHelperEventBreak;
+        case WK_SIGSHUTDOWN:
+            return wk::common::kHelperEventShutdown;
         case WK_SIGCLOSE:
             return close_end_ms(request) != 0 ? wk::common::kHelperEventCloseAndEnd : wk::common::kHelperEventClose;
-        default:          return wk::common::kHelperEventCtrlC;
+        default:
+            return wk::common::kHelperEventCtrlC;
     }
 }
 

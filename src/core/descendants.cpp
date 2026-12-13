@@ -35,8 +35,8 @@
 #include "process_util.hpp"
 
 #if defined(_WIN32)
-#include <windows.h>
-#include <tlhelp32.h>
+#  include <windows.h>
+#  include <tlhelp32.h>
 #endif
 
 #if defined(_WIN32)
@@ -76,9 +76,9 @@ struct Node {
     DWORD parent_pid = 0;
     std::size_t parent = 0; /* index of the parent in the list; the target's children use kNoParent */
     bool kept = true;
-    bool shell = false;          /* cmd.exe */
-    bool has_children = false;   /* a kept child, one it couldn't open, or this process */
-    bool untracked = false;      /* a child not in the list: one it couldn't open, a newer one, or this process */
+    bool shell = false;        /* cmd.exe */
+    bool has_children = false; /* a kept child, one it couldn't open, or this process */
+    bool untracked = false;    /* a child not in the list: one it couldn't open, a newer one, or this process */
 };
 constexpr std::size_t kNoParent = static_cast<std::size_t>(-1);
 
@@ -196,10 +196,11 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
             parent_start = starts[parent_index];
         }
         target_done = true;
-        const auto mark_parent = [&] { /* a child left out of the list */
-            (parent_index == kNoParent ? opened.root_has_children : nodes[parent_index].has_children) = true;
-            (parent_index == kNoParent ? opened.root_untracked : nodes[parent_index].untracked) = true;
-        };
+        const auto mark_parent =
+            [&] { /* a child left out of the list */
+                  (parent_index == kNoParent ? opened.root_has_children : nodes[parent_index].has_children) = true;
+                  (parent_index == kNoParent ? opened.root_untracked : nodes[parent_index].untracked) = true;
+            };
 
         const auto children = children_of.find(parent_pid);
         if (children == children_of.end()) {

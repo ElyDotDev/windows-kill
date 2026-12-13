@@ -22,17 +22,14 @@ using namespace wk_test;
 
 namespace {
 
-
 /*
  * A child in its own console, so it can't share the test driver's console. Returns once the child
  * has installed its Ctrl handler (it writes a ready file then), so a signal can't beat the handler.
  */
-bool start_child(const std::wstring& child_exe, const std::wstring& marker, Child& child,
-                 bool stay = false) {
+bool start_child(const std::wstring& child_exe, const std::wstring& marker, Child& child, bool stay = false) {
     const std::wstring ready = marker + L".ready";
     DeleteFileW(ready.c_str());
-    const std::wstring args =
-        std::wstring(stay ? L"--stay " : L"") + L"\"" + marker + L"\" \"" + ready + L"\"";
+    const std::wstring args = std::wstring(stay ? L"--stay " : L"") + L"\"" + marker + L"\" \"" + ready + L"\"";
     if (!launch(child_exe, args, CREATE_NEW_CONSOLE, child)) {
         return false;
     }
@@ -48,7 +45,6 @@ bool start_child(const std::wstring& child_exe, const std::wstring& marker, Chil
     return true;
 }
 
-
 /*
  * KERNEL32_LOOKUP works for same-bitness targets, and for 32-bit (WOW64) targets from a 64-bit
  * caller (via the 32-bit helper). A 32-bit caller can't reach a 64-bit target.
@@ -59,8 +55,8 @@ bool kernel32_supported(HANDLE target) {
     return caller_wow64 == target_wow64 || (!caller_wow64 && target_wow64);
 }
 
-void test_signal(const std::wstring& child_exe, const std::wstring& dir, wk_signal sig,
-                 wk_method method, const char* name) {
+void test_signal(const std::wstring& child_exe, const std::wstring& dir, wk_signal sig, wk_method method,
+                 const char* name) {
     const std::wstring marker = dir + L"\\marker-" + std::to_wstring(GetTickCount64()) + L".txt";
     DeleteFileW(marker.c_str());
 
@@ -71,11 +67,9 @@ void test_signal(const std::wstring& child_exe, const std::wstring& dir, wk_sign
         return;
     }
 
-
     /* If the child already exited, a failed attach means nothing about the console. Say so. */
     if (WaitForSingleObject(child.info.hProcess, 0) != WAIT_TIMEOUT) {
-        std::fprintf(stderr, "%s: child already exited before the send (exit %ld)\n", name,
-                     wait_for_exit(child, 0));
+        std::fprintf(stderr, "%s: child already exited before the send (exit %ld)\n", name, wait_for_exit(child, 0));
     }
 
     if (method == WK_METHOD_KERNEL32_LOOKUP && !kernel32_supported(child.info.hProcess)) {
@@ -99,8 +93,8 @@ void test_signal(const std::wstring& child_exe, const std::wstring& dir, wk_sign
     CHECK(result.method_used == method);
     CHECK(result.notes == 0); /* the child is alone on its console and nothing joins it */
     if (result.status != WK_OK) {
-        std::fprintf(stderr, "%s: status=%d win32_error=%u reason=%d (%s)\n", name, result.status,
-                     result.win32_error, result.reason, wk_reason_string(result.reason));
+        std::fprintf(stderr, "%s: status=%d win32_error=%u reason=%d (%s)\n", name, result.status, result.win32_error,
+                     result.reason, wk_reason_string(result.reason));
     }
 
     const long exit_code = wait_for_exit(child, 10000);
@@ -294,8 +288,8 @@ DWORD run_native_helper(const std::wstring& args) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};
-    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                        nullptr, &startup, &info)) {
+    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                        &startup, &info)) {
         return 1;
     }
     DWORD code = 1;
@@ -319,7 +313,8 @@ void test_helper_protocol() {
     const std::wstring current = std::to_wstring(wk::common::kHelperProtocol);
     const std::wstring next = std::to_wstring(wk::common::kHelperProtocol + 1);
     CHECK(run_native_helper(next + L" console " + self + L" 0 " + self) == wk::common::kHelperProtocolMismatch);
-    CHECK(run_native_helper(L"1 console " + self + L" 0 " + self) == wk::common::kHelperProtocolMismatch); /* the previous version */
+    CHECK(run_native_helper(L"1 console " + self + L" 0 " + self) ==
+          wk::common::kHelperProtocolMismatch); /* the previous version */
     CHECK(run_native_helper(L"console " + self + L" 0 " + self) == wk::common::kHelperProtocolMismatch);
     CHECK(run_native_helper(L"") == wk::common::kHelperProtocolMismatch);
     /* The right version gets past the check: bad arguments after it are the usage error, marked. */
@@ -352,12 +347,14 @@ void test_helper_kernel32(const std::wstring& child_exe, const std::wstring& dir
             return;
         }
         const std::wstring pid = std::to_wstring(child.info.dwProcessId);
-        const DWORD code = close_and_end
-            ? run_native_helper(head + pid + L" " + std::to_wstring(wk::common::kHelperEventCloseAndEnd) + L" " + self + L" 5000")
-            : run_native_helper(head + pid + L" " + std::to_wstring(wk::common::kHelperEventCtrlC) + L" " + self);
+        const DWORD code =
+            close_and_end
+                ? run_native_helper(head + pid + L" " + std::to_wstring(wk::common::kHelperEventCloseAndEnd) + L" " +
+                                    self + L" 5000")
+                : run_native_helper(head + pid + L" " + std::to_wstring(wk::common::kHelperEventCtrlC) + L" " + self);
         const DWORD exit_code = static_cast<DWORD>(wait_for_exit(child, 10000));
-        std::printf("helper kernel32 (close_and_end=%d): helper exit 0x%08lX, child exit 0x%08lX\n", close_and_end ? 1 : 0,
-                    static_cast<unsigned long>(code), static_cast<unsigned long>(exit_code));
+        std::printf("helper kernel32 (close_and_end=%d): helper exit 0x%08lX, child exit 0x%08lX\n",
+                    close_and_end ? 1 : 0, static_cast<unsigned long>(code), static_cast<unsigned long>(exit_code));
         CHECK(code == wk::common::kHelperSent);
         CHECK(exit_code == (close_and_end ? 0xC000013Au : 0u));
         CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);

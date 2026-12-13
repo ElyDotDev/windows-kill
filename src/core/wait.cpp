@@ -19,7 +19,7 @@
 #include "process_util.hpp"
 
 #if defined(_WIN32)
-#include <windows.h>
+#  include <windows.h>
 #endif
 
 struct wk_cancel {
@@ -89,8 +89,8 @@ bool check_options(const wk_options* opts, bool tree, std::uint32_t& flags) {
 }
 
 /* The checks wk_send_wait and wk_send_wait_handle share; false: an invalid argument. */
-bool single_args_ok(const wk_process_result* result, const wk_wait_options* wait, wk_signal sig,
-                    const wk_options* opts, Wait& w, std::uint32_t& flags) {
+bool single_args_ok(const wk_process_result* result, const wk_wait_options* wait, wk_signal sig, const wk_options* opts,
+                    Wait& w, std::uint32_t& flags) {
     return (result == nullptr || size_ok(result->struct_size, sizeof(*result))) && resolve_wait(wait, sig, w) &&
            w.tree_flags == 0 && check_options(opts, false, flags);
 }
@@ -294,8 +294,7 @@ struct Held {
 };
 
 wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, std::uint32_t flags, const Wait& wait,
-                    wk_cancel* cancel, unsigned char*& entries, std::uint32_t stride,
-                    wk_tree_result& t) {
+                    wk_cancel* cancel, unsigned char*& entries, std::uint32_t stride, wk_tree_result& t) {
     DWORD error = 0;
     Held root;
     root.handles.reserve(1); /* allocated before the open: a handle is never left without an owner */
@@ -348,7 +347,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
 
     std::vector<wk_process_result> results(n);
     std::vector<std::size_t> waited; /* signaled or skipped */
-    waited.reserve(n); /* no allocation once the first signal is sent */
+    waited.reserve(n);               /* no allocation once the first signal is sent */
     for (std::size_t i = 0; i < n; ++i) {
         results[i] = with_status(WK_OK, GetProcessId(targets[i]));
         results[i].skipped = (sig == WK_SIGINT || sig == WK_SIGBREAK) && shells[i] ? 1 : 0;
@@ -568,8 +567,8 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
     }
 }
 
-wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_options* opts,
-                                      const wk_wait_options* wait, [[maybe_unused]] wk_cancel* cancel, wk_process_result* result) {
+wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
+                                      [[maybe_unused]] wk_cancel* cancel, wk_process_result* result) {
     Wait w;
     std::uint32_t flags = 0;
     if (!single_args_ok(result, wait, sig, opts, w, flags)) {
