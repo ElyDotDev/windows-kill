@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.0.0-beta.14 (unreleased)
+## 4.0.0-beta.14
 
 Still a beta: details may change before 4.0.0.
 
@@ -16,7 +16,7 @@ Still a beta: details may change before 4.0.0.
 - A tree send skips a `cmd.exe` with children for Ctrl+C and Ctrl+Break, but `cmd.exe` asks "Terminate batch job (Y/N)?" all the same when a child of it exits with STATUS_CONTROL_C_EXIT (0xC000013A), which Python, Node.js and most programs ended by Ctrl+C do, and waits forever. `WK_TREE_END_BATCH_PROMPT` ends such a `cmd.exe` once all its children have exited, with that exit code, and reports it as forced. It watches within the wait, or for up to 5 seconds without one. A `cmd.exe` with a child the walk couldn't open, or one started during it, is never ended.
 - Opt-in, because an interactive `cmd.exe` running a program looks the same and would be closed: `--end-batch-prompt`, `endBatchPrompt` (Node.js, Java), `end_batch_prompt` (Python, Rust), `EndBatchPrompt` (.NET, Go, PowerShell).
 
-## 4.0.0-beta.13 (unreleased)
+## 4.0.0-beta.13
 
 Still a beta: details may change before 4.0.0.
 
