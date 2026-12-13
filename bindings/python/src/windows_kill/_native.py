@@ -30,6 +30,7 @@ WK_SIGBREAK = 1
 _NO_WAIT = 0xFFFFFFFF  # WK_NO_WAIT and WK_NO_FORCE
 _MAX_WAIT = 0xFFFFFFFE  # WK_MAX_WAIT
 _TREE_DESCENDANTS_ONLY = 0x1
+_TREE_LEAVE_BATCH_PROMPT = 0x2
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _SYNCHRONIZE = 0x00100000
@@ -331,12 +332,16 @@ def tree(
     wait_ms: int,
     force_after_ms: int = -1,
     cancel: Cancel | None = None,
+    leave_batch_prompt: bool = False,
 ) -> TreeOutcome:
     """wk_send_tree: the process's descendants, deepest first, then (include_root) the process, each signaled
     on its own through a handle held from before the sends. Mirrors the CLI's --tree and --children."""
     lib = library()
     opts = _options(methods, flags, 0)
-    wait = _wait_options(wait_ms, force_after_ms, 0 if include_root else _TREE_DESCENDANTS_ONLY)
+    tree_flags = (0 if include_root else _TREE_DESCENDANTS_ONLY) | (
+        _TREE_LEAVE_BATCH_PROMPT if leave_batch_prompt else 0
+    )
+    wait = _wait_options(wait_ms, force_after_ms, tree_flags)
     native = cancel.native if cancel is not None else None
     entries = ctypes.POINTER(_ProcessResult)()
     result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))

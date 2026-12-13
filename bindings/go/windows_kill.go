@@ -92,6 +92,11 @@ type Options struct {
 	// DescendantsOnly (trees only): signal the descendants, not the process itself. With none, the tree
 	// fails with NoSuchProcess, as for a missing process.
 	DescendantsOnly bool
+
+	// LeaveBatchPrompt (trees only): a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it
+	// ends by Ctrl+C, so KillTree ends it then (watched for within the wait, or for 5 s without one). true
+	// leaves it running, and returns without watching. Added in 4.0.0-beta.14.
+	LeaveBatchPrompt bool
 }
 
 // Outcome is what happened to a process the signal reached.
@@ -183,8 +188,9 @@ type TreeProcess struct {
 	PID uint32
 
 	// Skipped: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at
-	// "Terminate batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced;
-	// only Outcome.Waited and Outcome.Exited are meaningful.
+	// "Terminate batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at
+	// ForceAfter; but if a child of it ends by Ctrl+C it asks all the same, and is then ended (Outcome.Forced;
+	// see Options.LeaveBatchPrompt). Only Outcome.Waited, Exited and Forced are meaningful.
 	Skipped bool
 
 	Outcome Outcome
@@ -274,6 +280,7 @@ const (
 	noWait               = 0xFFFFFFFF
 	maxWait              = 0xFFFFFFFE
 	treeDescendantsOnly  = 0x01
+	treeLeaveBatchPrompt = 0x02
 	closeEndMsMax        = 3600000
 )
 
@@ -324,7 +331,10 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 		wait.forceAfterMs, ok = ms(o.ForceAfter, maxWait)
 	}
 	if o.DescendantsOnly {
-		wait.treeFlags = treeDescendantsOnly
+		wait.treeFlags |= treeDescendantsOnly
+	}
+	if o.LeaveBatchPrompt {
+		wait.treeFlags |= treeLeaveBatchPrompt
 	}
 	return opts, wait, ok
 }
@@ -350,7 +360,7 @@ func (r *processResult) result() (Outcome, error) {
 func (r *processResult) treeProcess() TreeProcess {
 	p := TreeProcess{PID: r.pid, Skipped: r.skipped != 0}
 	if p.Skipped {
-		p.Outcome = Outcome{PID: r.pid, Waited: r.exited >= 0, Exited: r.exited == 1}
+		p.Outcome = Outcome{PID: r.pid, Waited: r.exited >= 0, Exited: r.exited == 1, Forced: r.forced != 0}
 	} else {
 		p.Outcome, p.Err = r.result()
 	}

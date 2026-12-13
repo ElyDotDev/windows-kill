@@ -185,6 +185,38 @@ def test_kill_tree_skips_a_batch_files_cmd(pids: list[int]) -> None:
     assert logged(log) == [f"{started[0]} SIGINT"]
 
 
+def batch_with_a_sleeping_python() -> Path:
+    """A batch file whose Python child prints "ready <pid>" and sleeps: Ctrl+C ends it with KeyboardInterrupt,
+    that is with STATUS_CONTROL_C_EXIT, after which cmd.exe asks "Terminate batch job (Y/N)?"."""
+    batch = scratch() / "sleep.cmd"
+    code = "import os, time; print('ready', os.getpid(), flush=True); time.sleep(30)"
+    batch.write_text(f'@"{PYTHON}" -c "{code}"\r\n@echo after\r\n', encoding="utf-8")
+    return batch
+
+
+def test_kill_tree_ends_a_cmd_left_at_the_batch_prompt(pids: list[int]) -> None:
+    process, started = start_ready(["cmd.exe", "/d", "/c", str(batch_with_a_sleeping_python())], 1)
+    pids.extend([*started, process.pid])
+    result = wk.kill_tree(process, "SIGINT")  # no wait: the skipped cmd.exe is still watched for
+    child, cmd = result.processes
+    assert child.pid == started[0]
+    assert child.ok
+    assert cmd.skipped
+    assert cmd.forced
+    assert process.wait(5) == 0xC000013A
+
+
+def test_kill_tree_can_leave_a_cmd_at_the_batch_prompt(pids: list[int]) -> None:
+    process, started = start_ready(["cmd.exe", "/d", "/c", str(batch_with_a_sleeping_python())], 1)
+    pids.extend([*started, process.pid])
+    result = wk.kill_tree(process, "SIGINT", leave_batch_prompt=True)
+    assert result.processes[1].skipped
+    assert not result.processes[1].forced
+    time.sleep(3)
+    assert process.poll() is None, "still at the prompt"
+    process.kill()
+
+
 def test_kill_tree_esrch_for_no_process() -> None:
     with pytest.raises(ProcessLookupError) as caught:
         wk.kill_tree(NO_SUCH_PID, "SIGINT")

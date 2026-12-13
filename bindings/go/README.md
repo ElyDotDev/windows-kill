@@ -66,7 +66,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 
 ### Trees
 
-`KillTree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. An error means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.Processes`, and `tree.OK()` tells whether all of them got it (and, with a wait, exited).
+`KillTree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. If a child of it ends by Ctrl+C, it asks all the same, so it is then ended (watched for within the wait, or for 5 s without one; reported as forced); `LeaveBatchPrompt: true` leaves it running. An error means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.Processes`, and `tree.OK()` tells whether all of them got it (and, with a wait, exited).
 
 ## Where the DLL comes from
 

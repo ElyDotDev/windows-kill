@@ -24,6 +24,7 @@
  */
 #include "windows_kill.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
@@ -348,14 +349,25 @@ wk_status wk::core::walk_tree(void* target, Tree& tree) {
     /* Room first, so no push_back below throws once a handle has left `opened`. */
     tree.handles.reserve(opened.nodes.size());
     tree.shell_with_children.reserve(opened.nodes.size());
+    tree.parent.reserve(opened.nodes.size());
+    std::vector<std::size_t> index_of(opened.nodes.size(), Tree::kTarget); /* node -> handle index */
     /* Found breadth first, so backwards is deepest first. */
     for (auto node = opened.nodes.rbegin(); node != opened.nodes.rend(); ++node) {
         if (node->kept) {
+            index_of[static_cast<std::size_t>(opened.nodes.rend() - node) - 1] = tree.handles.size();
             tree.handles.push_back(node->handle);
             node->handle = nullptr;
             tree.shell_with_children.push_back(node->shell && node->has_children);
         }
     }
+    /* A kept node's parent is kept too (a dropped parent drops its children). */
+    for (const Node& node : opened.nodes) {
+        if (node.kept) {
+            tree.parent.push_back(node.parent == kNoParent ? Tree::kTarget : index_of[node.parent]);
+        }
+    }
+    /* That was in found order; handles are in reverse found order. */
+    std::reverse(tree.parent.begin(), tree.parent.end());
     tree.root_shell_with_children = opened.root_shell && opened.root_has_children;
     return WK_OK;
 }

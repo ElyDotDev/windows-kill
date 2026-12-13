@@ -2,13 +2,13 @@
  * Test process tree for the --tree / --children tests: each node starts the next one on the same
  * console, so a tree of depth 2 is root -> child -> grandchild, all sharing one console.
  *
- * Usage: wk_tree_node.exe <dir> <name> <depth>
+ * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit]
  *
  * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
  * then writes its PID to <dir>\<name>.ready. Every Ctrl+C, Ctrl+Break or close event it gets adds a
  * line to <dir>\<name>.signals, so a test can check that it got exactly one. After the first, it
- * stays a moment longer (to record a second one, if sent) and exits with 0. Without a signal, it
- * exits with 3 after 30 seconds.
+ * stays a moment longer (to record a second one, if sent) and exits with 0, or with ctrl-c-exit, with
+ * STATUS_CONTROL_C_EXIT, as a program ended by Ctrl+C does. Without a signal, it exits with 3 after 30 seconds.
  */
 #include <windows.h>
 
@@ -51,7 +51,7 @@ void write_pid(const std::wstring& path) {
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
-    if (argc != 4) {
+    if (argc != 4 && argc != 5) {
         return 2;
     }
     const std::wstring dir = argv[1];
@@ -83,7 +83,7 @@ int wmain(int argc, wchar_t* argv[]) {
     for (int waited_ms = 0; waited_ms < 30000; waited_ms += 50) {
         if (InterlockedCompareExchange(&g_signals, 0, 0) != 0) {
             Sleep(1500);
-            return 0;
+            return argc == 5 ? static_cast<int>(STATUS_CONTROL_C_EXIT) : 0;
         }
         Sleep(50);
     }

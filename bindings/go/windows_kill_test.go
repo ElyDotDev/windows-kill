@@ -17,9 +17,9 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 		t.Fatalf("nil options: %+v %+v %v", o, w, ok)
 	}
 	o, w, ok = (&Options{Wait: 2 * time.Second, ForceAfter: time.Second, Methods: []Method{MethodHelper},
-		Trace: true, DescendantsOnly: true}).raw(SigKill)
+		Trace: true, DescendantsOnly: true, LeaveBatchPrompt: true}).raw(SigKill)
 	if !ok || o.methods != uint32(MethodHelper) || o.flags != flagDebugTrace|flagAllowTerminate ||
-		w.waitMs != 2000 || w.forceAfterMs != 1000 || w.treeFlags != treeDescendantsOnly {
+		w.waitMs != 2000 || w.forceAfterMs != 1000 || w.treeFlags != treeDescendantsOnly|treeLeaveBatchPrompt {
 		t.Fatalf("options: %+v %+v %v", o, w, ok)
 	}
 	if o, _, _ := (&Options{CloseEndsProcess: time.Microsecond}).raw(SigClose); o.closeEndMs != 1 {

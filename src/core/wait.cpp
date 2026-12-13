@@ -16,6 +16,7 @@
 #include "abi.hpp"
 #include "descendants.hpp"
 #include "dispatch.hpp"
+#include "process_util.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -33,6 +34,8 @@ namespace {
 
 /* wait_ms when only force_after_ms is given. */
 constexpr std::uint32_t kWaitPastForceMs = 5000;
+/* How long a tree send without a wait watches for a skipped cmd.exe left at its batch prompt. */
+constexpr std::uint32_t kBatchPromptWatchMs = 5000;
 
 static_assert(sizeof(wk_wait_options) == 16 && sizeof(wk_process_result) == 40 && sizeof(wk_tree_result) == 24,
               "these layouts are ABI");
@@ -59,7 +62,7 @@ bool resolve_wait(const wk_wait_options* in, wk_signal sig, Wait& out) {
     out.wait_ms = in->wait_ms;
     out.force_ms = in->force_after_ms;
     out.tree_flags = in->tree_flags;
-    if ((out.tree_flags & ~WK_TREE_DESCENDANTS_ONLY) != 0) {
+    if ((out.tree_flags & ~(WK_TREE_DESCENDANTS_ONLY | WK_TREE_LEAVE_BATCH_PROMPT)) != 0) {
         return false;
     }
     if (out.force_ms != WK_NO_FORCE) {
@@ -167,6 +170,46 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     return forced;
 }
 
+/*
+ * A skipped cmd.exe whose children have all exited, one of them with STATUS_CONTROL_C_EXIT, waits at
+ * "Terminate batch job (Y/N)?" for an answer that never comes: end it, with that code. Under the cancel lock,
+ * as a force; never once cancelled.
+ */
+bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<std::size_t>& parents,
+                         std::size_t shell, wk_cancel* cancel) {
+    bool ctrl_c_exit = false;
+    for (std::size_t j = 0; j < targets.size(); ++j) {
+        if (parents[j] != shell) {
+            continue;
+        }
+        DWORD code = 0;
+        if (WaitForSingleObject(targets[j], 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(targets[j], &code)) {
+            return false; /* a child still running: the batch file goes on */
+        }
+        ctrl_c_exit = ctrl_c_exit || code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT);
+    }
+    if (!ctrl_c_exit || WaitForSingleObject(targets[shell], 0) == WAIT_OBJECT_0) {
+        return false;
+    }
+    if (cancel != nullptr) {
+        AcquireSRWLockExclusive(&cancel->lock);
+    }
+    bool ended = false;
+    if (cancel == nullptr || !cancel->set) {
+        std::uint32_t error = 0;
+        const HANDLE p = static_cast<HANDLE>(
+            wk::core::open_for(GetProcessId(targets[shell]), targets[shell], PROCESS_TERMINATE, error));
+        if (p != nullptr) {
+            ended = TerminateProcess(p, static_cast<UINT>(STATUS_CONTROL_C_EXIT)) != 0;
+            CloseHandle(p);
+        }
+    }
+    if (cancel != nullptr) {
+        ReleaseSRWLockExclusive(&cancel->lock);
+    }
+    return ended;
+}
+
 DWORD left_until(ULONGLONG deadline) {
     const ULONGLONG now = GetTickCount64();
     return now >= deadline ? 0 : static_cast<DWORD>(deadline - now < WK_MAX_WAIT ? deadline - now : WK_MAX_WAIT);
@@ -254,9 +297,14 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     }
     std::vector<HANDLE> targets(tree.handles.begin(), tree.handles.end()); /* not owned: tree and root close them */
     std::vector<bool> shells = tree.shell_with_children;
+    std::vector<std::size_t> parents = tree.parent; /* kTarget: the target, or none in the list */
     if ((wait.tree_flags & WK_TREE_DESCENDANTS_ONLY) == 0) {
+        for (std::size_t& parent : parents) {
+            parent = parent == wk::core::Tree::kTarget ? targets.size() : parent;
+        }
         targets.push_back(root.handles[0]);
         shells.push_back(tree.root_shell_with_children);
+        parents.push_back(wk::core::Tree::kTarget);
     }
     const std::size_t n = targets.size();
     /* Descendants only, and there are none (none unopened either): nothing to signal, as for a missing process. */
@@ -293,6 +341,28 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         }
     }
 
+    const bool watch_prompts = (wait.tree_flags & WK_TREE_LEAVE_BATCH_PROMPT) == 0;
+    if (wait.wait_ms == WK_NO_WAIT && watch_prompts) {
+        /* No wait asked: watch only the skipped cmd.exe, and only their children, for a short while. */
+        const ULONGLONG deadline = GetTickCount64() + kBatchPromptWatchMs;
+        bool cancelled = false;
+        for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
+            const std::size_t i = waited[k];
+            if (results[i].skipped == 0) {
+                continue;
+            }
+            for (std::size_t j = 0; j < n && !cancelled; ++j) {
+                if (parents[j] == i) {
+                    cancelled = wait_for(targets[j], cancel, left_until(deadline)) == Waited::Cancelled;
+                }
+            }
+            if (!cancelled && end_at_batch_prompt(targets, parents, i, cancel)) {
+                results[i].forced = 1;
+                results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : 0;
+            }
+        }
+    }
+
     if (wait.wait_ms != WK_NO_WAIT) {
         /*
          * Two passes, so a process that outlives its wait (a skipped cmd.exe still running its batch file, or
@@ -324,6 +394,13 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
             }
         }
         for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
+            /* Deepest first: a skipped cmd.exe's children have been waited for by now. */
+            if (watch_prompts && results[waited[k]].skipped != 0 &&
+                end_at_batch_prompt(targets, parents, waited[k], cancel)) {
+                results[waited[k]].forced = 1;
+                const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
+                deadline = deadline > grace ? deadline : grace;
+            }
             const Waited w = wait_for(targets[waited[k]], cancel, left_until(deadline));
             results[waited[k]].exited = w == Waited::Exited ? 1 : 0;
             cancelled = w == Waited::Cancelled;

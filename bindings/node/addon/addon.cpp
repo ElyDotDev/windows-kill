@@ -10,7 +10,7 @@
  *
  *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async)
  *       -> { status, method, win32Error, reason, notes, exited, forced }
- *   tree(pid, signal, methods, flags, includeRoot, waitMs, forceAfterMs, async)
+ *   tree(pid, signal, methods, flags, treeFlags, waitMs, forceAfterMs, async)
  *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
  *            notes, exited, forced }] }
  *   version() -> "4.0.0-beta.14"
@@ -69,7 +69,7 @@ struct TreeRequest {
     uint32_t pid = 0;
     wk_signal sig = 0;
     wk_options opts{};
-    bool include_root = true;
+    uint32_t tree_flags = 0; /* WK_TREE_* */
     int64_t wait_ms = -1;
     int64_t force_after_ms = -1;
     std::shared_ptr<Cancel> cancel;
@@ -123,8 +123,7 @@ SendOutcome run_send(const SendRequest& request) {
 
 /* wk_send_tree, which returns an array it allocated (allocated before anything is sent). */
 TreeOutcome run_tree(const TreeRequest& request) {
-    const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms,
-                                              request.include_root ? 0u : WK_TREE_DESCENDANTS_ONLY);
+    const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, request.tree_flags);
     TreeOutcome out;
     wk_process_result* entries = nullptr;
     wk_tree_result tree{};
@@ -459,7 +458,7 @@ napi_value js_tree(napi_env env, napi_callback_info info) {
     request.opts.struct_size = sizeof(wk_options);
     if (argc != 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
         !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
-        !get_bool(env, argv[4], &request.include_root) || !get_wait(env, argv[5], &request.wait_ms) ||
+        !get_uint32(env, argv[4], &request.tree_flags) || !get_wait(env, argv[5], &request.wait_ms) ||
         !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native tree");
     }
