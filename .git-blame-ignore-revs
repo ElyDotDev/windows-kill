@@ -3,3 +3,5 @@
 ee07d05fb0ac1b8e0639cd035577b86de330aa24
 # style(node): format with Prettier
 ea2de9841c270f6ca71363cd17c8dd780d0ea6cf
+# style(java): format with palantir-java-format
+8e5257988b8209c436bba7270899ef233386aeb8
