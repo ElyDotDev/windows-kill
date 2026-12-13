@@ -2,13 +2,14 @@
  * Test process tree for the --tree / --children tests: each node starts the next one on the same
  * console, so a tree of depth 2 is root -> child -> grandchild, all sharing one console.
  *
- * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit]
+ * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit | ignore-ctrl-c]
  *
  * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
  * then writes its PID to <dir>\<name>.ready. Every Ctrl+C, Ctrl+Break or close event it gets adds a
  * line to <dir>\<name>.signals (a shutdown event too), so a test can check that it got exactly one. After the first, it
  * stays a moment longer (to record a second one, if sent) and exits with 0, or with ctrl-c-exit, with
  * STATUS_CONTROL_C_EXIT, as a program ended by Ctrl+C does. Without a signal, it exits with 3 after 30 seconds.
+ * With ignore-ctrl-c it ignores Ctrl+C (SetConsoleCtrlHandler(NULL, TRUE)), as a detached process does.
  */
 #include <windows.h>
 
@@ -62,7 +63,8 @@ int wmain(int argc, wchar_t* argv[]) {
     const int depth = _wtoi(argv[3]);
     g_signals_file = dir + L"\\" + name + L".signals";
 
-    if (!SetConsoleCtrlHandler(on_ctrl, TRUE)) {
+    const bool ignore_ctrl_c = argc == 5 && std::wcscmp(argv[4], L"ignore-ctrl-c") == 0;
+    if (!SetConsoleCtrlHandler(on_ctrl, TRUE) || (ignore_ctrl_c && !SetConsoleCtrlHandler(nullptr, TRUE))) {
         return 4;
     }
 
@@ -86,7 +88,7 @@ int wmain(int argc, wchar_t* argv[]) {
     for (int waited_ms = 0; waited_ms < 30000; waited_ms += 50) {
         if (InterlockedCompareExchange(&g_signals, 0, 0) != 0) {
             Sleep(1500);
-            return argc == 5 ? static_cast<int>(STATUS_CONTROL_C_EXIT) : 0;
+            return argc == 5 && !ignore_ctrl_c ? static_cast<int>(STATUS_CONTROL_C_EXIT) : 0;
         }
         Sleep(50);
     }
