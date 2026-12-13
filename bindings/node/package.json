@@ -50,6 +50,8 @@
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "typecheck": "tsc -p test/tsconfig.json",
     "lint": "oxlint",
+    "format": "prettier --write src test scripts",
+    "format:check": "prettier --check src test scripts",
     "check": "publint --strict && attw --pack . --profile esm-only",
     "version-check": "node scripts/check-version.mjs",
     "check-prebuilds": "node scripts/check-prebuilds.mjs",
@@ -61,6 +63,7 @@
     "node-api-headers": "1.9.0",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
+    "prettier": "3.10.2",
     "publint": "0.3.25",
     "typescript": "7.0.2"
   },
