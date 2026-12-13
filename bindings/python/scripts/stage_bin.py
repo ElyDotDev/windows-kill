@@ -61,7 +61,8 @@ def main(argv: list[str]) -> int:
         print(f"both folders must be inside {REPOSITORY}", file=sys.stderr)
         return 2
     # It's emptied first: reached through a link (a symlink or junction), that would empty the folder behind it.
-    if to != Path(os.path.normpath(given.absolute())):
+    # Compared as text: Path equality folds case on Windows, even in a case-sensitive folder.
+    if str(to) != os.path.normpath(given.absolute()):
         print(f"{given} is reached through a link: give the folder itself", file=sys.stderr)
         return 2
     failed = False
