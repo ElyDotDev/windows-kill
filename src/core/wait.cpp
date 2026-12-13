@@ -133,6 +133,8 @@ wk_status deliver(const wk_process_result& r, wk_process_result* out) {
 
 /* After a forced end, how long the process gets to be seen exiting, past wait_ms if need be. */
 constexpr std::uint32_t kForceGraceMs = 1000;
+/* How often a watched cmd.exe is checked for being at "Terminate batch job (Y/N)?". */
+constexpr DWORD kPromptPollMs = 50;
 
 enum class Waited { Exited, Timeout, Cancelled };
 
@@ -370,29 +372,52 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
      * waits at "Terminate batch job (Y/N)?". Each of its children, the ones whose send failed too.
      */
     const bool watch_prompts = (wait.tree_flags & WK_TREE_END_BATCH_PROMPT) != 0;
-    const auto at_prompt = [&](std::size_t i, ULONGLONG deadline, bool& cancelled) {
-        if (!watch_prompts || results[i].skipped == 0 || untracked[i]) {
-            return false;
-        }
-        for (std::size_t j = 0; j < n && !cancelled; ++j) {
-            if (parents[j] == i) {
-                cancelled = wait_for(targets[j], cancel, left_until(deadline)) == Waited::Cancelled;
+    /*
+     * Every such cmd.exe at once, checked each kPromptPollMs until `deadline`, so one whose batch file goes on
+     * can't use up the watch of another already asking. Returns the ones ended; sets `cancelled`.
+     */
+    const auto end_prompts = [&](ULONGLONG deadline, bool& cancelled) {
+        std::vector<std::size_t> pending;
+        std::vector<std::size_t> ended;
+        if (watch_prompts) {
+            for (const std::size_t i : waited) {
+                if (results[i].skipped != 0 && !untracked[i]) {
+                    pending.push_back(i);
+                }
             }
         }
-        /* Past the watch, waits only observe: a grace never starts another end. */
-        return !cancelled && GetTickCount64() <= deadline &&
-               end_at_batch_prompt(targets, parents, results, i, deadline, flags, cancel);
+        while (!pending.empty() && !cancelled) {
+            for (std::size_t k = pending.size(); k-- > 0;) {
+                const std::size_t i = pending[k];
+                bool running = false;
+                for (std::size_t j = 0; j < n && !running; ++j) {
+                    running = parents[j] == i && WaitForSingleObject(targets[j], 0) != WAIT_OBJECT_0;
+                }
+                if (running && WaitForSingleObject(targets[i], 0) != WAIT_OBJECT_0) {
+                    continue; /* its batch file may still end at the question */
+                }
+                /* Past the watch, waits only observe: a grace never starts another end. */
+                if (!running && GetTickCount64() <= deadline &&
+                    end_at_batch_prompt(targets, parents, results, i, deadline, flags, cancel)) {
+                    ended.push_back(i);
+                }
+                pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(k));
+            }
+            const DWORD left = left_until(deadline);
+            if (pending.empty() || left == 0) {
+                break;
+            }
+            cancelled = wait_for(targets[pending.front()], cancel, left < kPromptPollMs ? left : kPromptPollMs) ==
+                        Waited::Cancelled;
+        }
+        return ended;
     };
     if (wait.wait_ms == WK_NO_WAIT && watch_prompts) {
         /* No wait asked: only the skipped cmd.exe are watched, for a short while. */
-        const ULONGLONG deadline = GetTickCount64() + kBatchPromptWatchMs;
         bool cancelled = false;
-        for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
-            const std::size_t i = waited[k];
-            if (at_prompt(i, deadline, cancelled)) {
-                results[i].forced = 1;
-                results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : 0;
-            }
+        for (const std::size_t i : end_prompts(GetTickCount64() + kBatchPromptWatchMs, cancelled)) {
+            results[i].forced = 1;
+            results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : 0;
         }
     }
 
@@ -427,15 +452,16 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                 deadline = deadline > grace ? deadline : grace;
             }
         }
+        const std::vector<std::size_t> ended =
+            cancelled ? std::vector<std::size_t>{} : end_prompts(watch_until, cancelled);
+        for (const std::size_t i : ended) {
+            results[i].forced = 1;
+        }
+        if (!ended.empty()) { /* one grace for them, from when the last one was ended */
+            const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
+            deadline = deadline > grace ? deadline : grace;
+        }
         for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
-            if (at_prompt(waited[k], watch_until, cancelled)) {
-                results[waited[k]].forced = 1;
-                const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
-                deadline = deadline > grace ? deadline : grace;
-            }
-            if (cancelled) {
-                break;
-            }
             const Waited w = wait_for(targets[waited[k]], cancel, left_until(deadline));
             results[waited[k]].exited = w == Waited::Exited ? 1 : 0;
             cancelled = w == Waited::Cancelled;
