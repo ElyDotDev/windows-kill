@@ -12,8 +12,8 @@
  *     Ctrl+C, cmd.exe is skipped (sent Ctrl+C, it would ask "Terminate batch job (Y/N)?" and hang),
  *     and the batch file goes on to its last line and ends.
  *   - The same with a node that exits with STATUS_CONTROL_C_EXIT, as a program ended by Ctrl+C does: cmd.exe
- *     would wait at "Terminate batch job (Y/N)?", so it is ended, with --wait and (watched for 5 s) without;
- *     with --leave-batch-prompt it is left running.
+ *     waits at "Terminate batch job (Y/N)?" and is left there; with --end-batch-prompt it is ended, with --wait
+ *     and (watched for 5 s) without.
  *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool.
  *
  * Usage: wk_cli_tree_test.exe <windows-kill.exe> <wk_tree_node.exe> <scratch dir> [32-bit wk_tree_node.exe]
@@ -227,7 +227,7 @@ void leaf_case(const std::wstring& cli) {
 }
 
 /* How batch_case's node exits, and how the CLI is run. */
-enum class Batch { Exits0, CtrlCExitWait, CtrlCExitNoWait, CtrlCExitLeave };
+enum class Batch { Exits0, CtrlCExitLeft, CtrlCExitEndWait, CtrlCExitEndNoWait };
 
 /* cmd /c wrap.cmd: a batch file that runs a node, then writes batch.after. */
 void batch_case(const std::wstring& cli, Batch mode) {
@@ -270,9 +270,10 @@ void batch_case(const std::wstring& cli, Batch mode) {
         return;
     }
     Sleep(kSettleMs);
-    const wchar_t* extra = mode == Batch::CtrlCExitNoWait  ? L""
-                           : mode == Batch::CtrlCExitLeave ? L" --leave-batch-prompt"
-                                                           : L" --wait=10000";
+    const wchar_t* extra = mode == Batch::CtrlCExitEndWait     ? L" --end-batch-prompt --wait=10000"
+                           : mode == Batch::CtrlCExitEndNoWait ? L" --end-batch-prompt"
+                           : mode == Batch::CtrlCExitLeft      ? L"" /* a wait would report it still running */
+                                                               : L" --wait=10000";
     const long code = run_cli(cli, L"-SIGINT --tree " + std::to_wstring(cmd.info.dwProcessId) + extra);
     const long cmd_exit = wait_for_exit(cmd, 5000);
     const bool went_on = GetFileAttributesW(after.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -285,11 +286,11 @@ void batch_case(const std::wstring& cli, Batch mode) {
         case Batch::Exits0: /* left alone, it goes on when its child exits */
             CHECK(cmd_exit == 0 && went_on);
             break;
-        case Batch::CtrlCExitWait:
-        case Batch::CtrlCExitNoWait: /* at the prompt: ended, as a Ctrl+C would have */
+        case Batch::CtrlCExitEndWait:
+        case Batch::CtrlCExitEndNoWait: /* at the prompt: ended, as a Ctrl+C would have */
             CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
             break;
-        case Batch::CtrlCExitLeave: /* still at the prompt */
+        case Batch::CtrlCExitLeft: /* still at the prompt */
             CHECK(cmd_exit == -1 && !went_on);
             break;
     }
@@ -339,7 +340,7 @@ int wmain(int argc, wchar_t* argv[]) {
     tree_case(cli);
     children_case(cli);
     leaf_case(cli);
-    for (const Batch mode : {Batch::Exits0, Batch::CtrlCExitWait, Batch::CtrlCExitNoWait, Batch::CtrlCExitLeave}) {
+    for (const Batch mode : {Batch::Exits0, Batch::CtrlCExitLeft, Batch::CtrlCExitEndWait, Batch::CtrlCExitEndNoWait}) {
         batch_case(cli, mode);
     }
     if (argc == 5) {

@@ -265,8 +265,8 @@ typedef uint32_t wk_method;
 /*
  * The terminate method (WK_SIGKILL, and wk_wait_options.force_after_ms) ends the process with exit code
  * STATUS_CONTROL_C_EXIT (0xC000013A), the one a program ended by Ctrl+C has, instead of 1: its parent sees it
- * as interrupted. A cmd.exe running a batch file then asks "Terminate batch job (Y/N)?"; in a tree send that
- * cmd.exe is ended too (see WK_TREE_LEAVE_BATCH_PROMPT). Added in 4.0.0-beta.14.
+ * as interrupted. A cmd.exe running a batch file then asks "Terminate batch job (Y/N)?"; in a tree send
+ * with WK_TREE_END_BATCH_PROMPT that cmd.exe is ended too. Added in 4.0.0-beta.14.
  */
 #define WK_FLAG_CTRL_C_EXIT_CODE 0x00000080u
 
@@ -476,9 +476,9 @@ WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
 #define WK_NO_FORCE  0xFFFFFFFFu /* wk_wait_options.force_after_ms: never force */
 #define WK_MAX_WAIT  0xFFFFFFFEu /* the longest wait, about 49 days */
 #define WK_TREE_DESCENDANTS_ONLY 0x00000001u /* wk_send_tree: leave the process itself alone */
-/* wk_send_tree: leave a skipped cmd.exe at "Terminate batch job (Y/N)?" running, and don't watch for it (see
-   wk_send_tree). Added in 4.0.0-beta.14. */
-#define WK_TREE_LEAVE_BATCH_PROMPT 0x00000002u
+/* wk_send_tree: end a skipped cmd.exe left at "Terminate batch job (Y/N)?" (see wk_send_tree). Added in
+   4.0.0-beta.14. */
+#define WK_TREE_END_BATCH_PROMPT 0x00000002u
 
 typedef struct wk_wait_options {
     uint32_t struct_size;    /* sizeof(wk_wait_options), or 0 */
@@ -494,7 +494,7 @@ typedef struct wk_wait_options {
      * Not with WK_SIGKILL, and wait_ms can't be less.
      */
     uint32_t force_after_ms;
-    uint32_t tree_flags;     /* wk_send_tree: WK_TREE_DESCENDANTS_ONLY, WK_TREE_LEAVE_BATCH_PROMPT; 0 for wk_send_wait */
+    uint32_t tree_flags;     /* wk_send_tree: WK_TREE_DESCENDANTS_ONLY, WK_TREE_END_BATCH_PROMPT; 0 for wk_send_wait */
 } wk_wait_options;
 
 typedef struct wk_process_result {
@@ -508,8 +508,8 @@ typedef struct wk_process_result {
     int32_t   exited;        /* 1: exited within the wait; 0: still running; -1: not waited for */
     uint32_t  forced;        /* 1: still running at force_after_ms, and ending it was accepted (exited: whether it did) */
     uint32_t  skipped;       /* wk_send_tree: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break (see
-                                wk_open_descendants); waited for, never forced at force_after_ms, but ended
-                                (forced 1) if left at its batch prompt (see wk_send_tree) */
+                                wk_open_descendants); waited for, never forced at force_after_ms. With
+                                WK_TREE_END_BATCH_PROMPT, ended (forced 1) if left at its batch prompt */
 } wk_process_result;
 
 /*
@@ -540,13 +540,14 @@ typedef struct wk_tree_result {
  * running at force_after_ms is ended (one deadline for all, counted from the last send; skipped ones never),
  * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
  *
- * A skipped cmd.exe still asks "Terminate batch job (Y/N)?", and waits for an answer that never comes, when a
- * child of its exits with STATUS_CONTROL_C_EXIT, which most programs ended by Ctrl+C do. So once all its
- * children have exited, one of them with that code, a skipped cmd.exe is ended (TerminateProcess, exit code
- * STATUS_CONTROL_C_EXIT: a cmd.exe running it as part of a batch file asks too, and is ended the same way), and
- * reported with forced 1. This is watched for within the wait, or, without one, for up to 5000 ms after the
- * sends: the call then returns sooner only when the tree has no skipped cmd.exe. WK_TREE_LEAVE_BATCH_PROMPT
- * turns it off: such a cmd.exe is left running, and a call without a wait returns at once.
+ * A skipped cmd.exe running a batch file still asks "Terminate batch job (Y/N)?" when a child of its exits with
+ * STATUS_CONTROL_C_EXIT, which most programs ended by Ctrl+C do, and waits for an answer when its input is a
+ * console or an open pipe. With WK_TREE_END_BATCH_PROMPT (opt-in), once all its children have exited, one of
+ * them with that code, a skipped cmd.exe is ended (TerminateProcess, exit code STATUS_CONTROL_C_EXIT, so a
+ * cmd.exe running it from a batch file asks too, and is ended the same way) and reported with forced 1. This is
+ * watched for within the wait, or, without one, for up to 5000 ms after the sends. A cmd.exe with a child the
+ * walk couldn't open, or one started during it, is never ended. It is opt-in because nothing tells a batch
+ * file's cmd.exe from an interactive one, which would otherwise be closed instead of going back to its prompt.
  *
  * Returns the listing's status (result->status). With WK_TREE_DESCENDANTS_ONLY and no descendants at all (none
  * unopened either), WK_ERR_NO_SUCH_PROCESS, and nothing is sent. *entries is set to an array of result->count results the

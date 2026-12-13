@@ -52,7 +52,7 @@ public sealed class ProcessKillerTests
         Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_END_SESSION (0x[0-9A-Fa-f]+)u"), Built("FlagAllowEndSession"));
         Assert.Equal(Value(header, @"#define WK_NOTE_SENT_BREAK (0x[0-9A-Fa-f]+)u"), Built("NoteSentBreak"));
         Assert.Equal(Value(header, @"#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9A-Fa-f]+)u"), Built("FlagBreakIfCtrlCIgnored"));
-        Assert.Equal(Value(header, @"#define WK_TREE_LEAVE_BATCH_PROMPT (0x[0-9A-Fa-f]+)u"), Built("TreeLeaveBatchPrompt"));
+        Assert.Equal(Value(header, @"#define WK_TREE_END_BATCH_PROMPT (0x[0-9A-Fa-f]+)u"), Built("TreeEndBatchPrompt"));
         Assert.Equal(Value(header, @"#define WK_FLAG_CTRL_C_EXIT_CODE (0x[0-9A-Fa-f]+)u"), Built("FlagCtrlCExitCode"));
         Assert.Equal((uint)Signal.Shutdown, Value(header, @"WK_SIGSHUTDOWN = (\d+),")); // one digit: hex and decimal agree
     }

@@ -102,10 +102,10 @@ type Options struct {
 	// fails with NoSuchProcess, as for a missing process.
 	DescendantsOnly bool
 
-	// LeaveBatchPrompt (trees only): a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it
-	// ends by Ctrl+C, so KillTree ends it then (watched for within the wait, or for 5 s without one). true
-	// leaves it running, and returns without watching. Added in 4.0.0-beta.14.
-	LeaveBatchPrompt bool
+	// EndBatchPrompt (trees only): a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it
+	// ends by Ctrl+C, and waits. true ends it then (watched for within the wait, or for 5 s without one). Not
+	// for an interactive cmd.exe, which it would close. Added in 4.0.0-beta.14.
+	EndBatchPrompt bool
 }
 
 // Outcome is what happened to a process the signal reached.
@@ -198,8 +198,8 @@ type TreeProcess struct {
 
 	// Skipped: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at
 	// "Terminate batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at
-	// ForceAfter; but if a child of it ends by Ctrl+C it asks all the same, and is then ended (Outcome.Forced;
-	// see Options.LeaveBatchPrompt). Only Outcome.Waited, Exited and Forced are meaningful.
+	// ForceAfter; but if a child of it ends by Ctrl+C it asks all the same, and with Options.EndBatchPrompt is
+	// then ended (Outcome.Forced). Only Outcome.Waited, Exited and Forced are meaningful.
 	Skipped bool
 
 	Outcome Outcome
@@ -290,7 +290,7 @@ const (
 	noWait               = 0xFFFFFFFF
 	maxWait              = 0xFFFFFFFE
 	treeDescendantsOnly  = 0x01
-	treeLeaveBatchPrompt = 0x02
+	treeEndBatchPrompt   = 0x02
 	closeEndMsMax        = 3600000
 )
 
@@ -346,8 +346,8 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	if o.DescendantsOnly {
 		wait.treeFlags |= treeDescendantsOnly
 	}
-	if o.LeaveBatchPrompt {
-		wait.treeFlags |= treeLeaveBatchPrompt
+	if o.EndBatchPrompt {
+		wait.treeFlags |= treeEndBatchPrompt
 	}
 	return opts, wait, ok
 }

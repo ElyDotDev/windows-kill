@@ -22,8 +22,8 @@ public final class TreeProcess {
     /**
      * A cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate batch job
      * (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at forceAfter; but if a child of
-     * it ends by Ctrl+C it asks all the same, and is then ended ({@link KillOutcome#forced()}; see {@link
-     * KillOptions#leaveBatchPrompt()}). Only {@link KillOutcome#exited()} and forced are meaningful.
+     * it ends by Ctrl+C it asks all the same, and with {@link KillOptions#endBatchPrompt()} is then ended ({@link
+     * KillOutcome#forced()}). Only {@link KillOutcome#exited()} and forced are meaningful.
      */
     public boolean skipped() {
         return skipped;

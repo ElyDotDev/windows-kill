@@ -91,12 +91,11 @@ Options:
                      got it. A cmd.exe with child processes is skipped for Ctrl+C
                      and Ctrl+Break (it goes on when they exit). Not with
                      --allow-console-wide or --close-ends-process
-                     If a child of a skipped cmd.exe ends by Ctrl+C, that cmd.exe asks
-                     "Terminate batch job (Y/N)?": it is then ended (watched for
-                     --wait, or 5000 ms without it)
   --children         signal its descendants only; exit 3 if it has none
-  --leave-batch-prompt  with --tree or --children: leave such a cmd.exe running,
-                     and return without watching
+  --end-batch-prompt  with --tree or --children: if a child of a skipped cmd.exe
+                     ends by Ctrl+C, that cmd.exe asks "Terminate batch job (Y/N)?";
+                     end it then (watched for --wait, or 5000 ms without it). Not for
+                     an interactive cmd.exe, which it would close
   --force-after=MS   if the process is still running MS after the signal, end it
                      (TerminateProcess), then wait for it to exit. --wait defaults
                      to MS + 5000. With --tree, MS counts from the last send, and
@@ -256,7 +255,7 @@ def _run_tree(
     as_json: bool,
 ) -> int:
     allowed = options.pop("allow_terminate")
-    leave = bool(options.pop("leave_batch_prompt", False))
+    end_prompt = bool(options.pop("end_batch_prompt", False))
     options.pop("allow_console_wide", None)
     options.pop("close_ends_process", None)
     wait = None if wait_ms is None else wait_ms / 1000
@@ -269,7 +268,7 @@ def _run_tree(
                 sig,
                 wait=wait,
                 include_root=include_root,
-                leave_batch_prompt=leave,
+                end_batch_prompt=end_prompt,
                 tree=True,
                 methods=options.pop("methods", None),
                 trace=options.pop("trace", False),
@@ -282,7 +281,7 @@ def _run_tree(
                 pid,
                 sig,
                 include_root=include_root,
-                leave_batch_prompt=leave,
+                end_batch_prompt=end_prompt,
                 wait=wait,
                 reject=False,
                 **options,  # type: ignore[arg-type]
@@ -332,7 +331,9 @@ def _run_tree(
             _report(entry)
     if wait_ms is not None:
         for entry in result.processes:
-            if entry.exited is not None:  # a skipped cmd.exe is never forced
+            if entry.skipped and entry.forced:
+                continue  # ended at its batch prompt: said above
+            if entry.exited is not None:  # a skipped cmd.exe is never forced at force_after_ms
                 _report_wait(entry, wait_ms, None if entry.skipped else force_after_ms)
     return code
 
@@ -395,8 +396,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             tree = True
         elif arg == "--children":
             children = True
-        elif arg == "--leave-batch-prompt":
-            options["leave_batch_prompt"] = True
+        elif arg == "--end-batch-prompt":
+            options["end_batch_prompt"] = True
         elif arg == "--trace":
             options["trace"] = True
         elif arg == "--json":
@@ -427,8 +428,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _usage("--close-ends-process applies to -SIGCLOSE only.")
     if tree and children:
         return _usage("--tree and --children can't be used together.")
-    if options.get("leave_batch_prompt") and not (tree or children):
-        return _usage("--leave-batch-prompt is for --tree and --children.")
+    if options.get("end_batch_prompt") and not (tree or children):
+        return _usage("--end-batch-prompt is for --tree and --children.")
     if (tree or children) and close_end_ms:
         return _usage("--close-ends-process can't be used with --tree or --children.")
     if (tree or children) and options.get("allow_console_wide"):

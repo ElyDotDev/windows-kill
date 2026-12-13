@@ -23,7 +23,7 @@ internal static class Native
     internal const uint NoWait = 0xFFFFFFFF;
     internal const uint MaxWait = 0xFFFFFFFE;
     internal const uint TreeDescendantsOnly = 0x01;
-    internal const uint TreeLeaveBatchPrompt = 0x02;
+    internal const uint TreeEndBatchPrompt = 0x02;
     internal const uint CloseEndMsMax = 3600000;
     internal const int StatusOk = 0;
     internal const int StatusRequested = 7;

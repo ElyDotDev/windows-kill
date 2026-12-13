@@ -136,7 +136,8 @@ class KillTreeEntry(KillResult):
     skipped: bool
     """Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it would
     ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit. It still asks if
-    a child of it ends by Ctrl+C: then it is ended, and forced is True (added in 4.0.0b14)."""
+    a child of it ends by Ctrl+C: with end_batch_prompt it is then ended, and forced is True (added in
+    4.0.0b14)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,7 +376,7 @@ class _Request:
     wait_ms: int  # -1: no wait
     force_after_ms: int  # -1: never forced
     include_root: bool
-    leave_batch_prompt: bool
+    end_batch_prompt: bool
     exists_check: bool  # signal 0 on Windows
     unsupported: bool  # Windows: a signal it doesn't send, or a PID it never gives out
 
@@ -394,7 +395,7 @@ def _prepare(
     ctrl_c_exit_code: object = False,
     close_ends_process: object = None,
     include_root: object = True,
-    leave_batch_prompt: object = False,
+    end_batch_prompt: object = False,
     tree: bool,
 ) -> _Request:
     pid = _pid_of(target)
@@ -418,7 +419,7 @@ def _prepare(
         wait_ms=wait_ms,
         force_after_ms=force_ms,
         include_root=_check_bool("include_root", include_root),
-        leave_batch_prompt=_check_bool("leave_batch_prompt", leave_batch_prompt),
+        end_batch_prompt=_check_bool("end_batch_prompt", end_batch_prompt),
         exists_check=False,
         unsupported=False,
     )
@@ -1053,7 +1054,7 @@ def _tree(target: object, request: _Request, cancel: _native.Cancel | None = Non
         request.wait_ms,
         request.force_after_ms,
         cancel,
-        request.leave_batch_prompt,
+        request.end_batch_prompt,
     )
     return _from_native_tree(request, outcome)
 
@@ -1071,12 +1072,13 @@ def kill_tree(
     allow_end_session: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
-    leave_batch_prompt: bool = False,
+    end_batch_prompt: bool = False,
 ) -> KillTreeResult:
     """Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
     each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK; if a child of it then
-    ends by Ctrl+C, it asks "Terminate batch job (Y/N)?", so it is ended (watched for within wait, or for 5 s
-    without one; leave_batch_prompt=True leaves it and returns at once). A process that exits
+    ends by Ctrl+C, it asks "Terminate batch job (Y/N)?" and waits. end_batch_prompt=True ends it then (watched
+    for within wait, or for 5 s without one); not for an interactive cmd.exe, which it would close (added in
+    4.0.0b14). A process that exits
     before its turn counts as done. Raises a WindowsKillError, with the KillTreeResult as `result`, if any
     process could not be signaled, could not be opened, or (with wait) was still running; with reject False
     it returns the KillTreeResult either way (check ok, and list_status for why nothing was sent).
@@ -1093,11 +1095,11 @@ def kill_tree(
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         include_root=include_root,
-        leave_batch_prompt=leave_batch_prompt,
+        end_batch_prompt=end_batch_prompt,
         tree=True,
     )
-    # Without a wait it may still watch a skipped cmd.exe for a few seconds.
-    watches = request.wait_ms >= 0 or not request.leave_batch_prompt
+    # Without a wait, end_batch_prompt may still watch a skipped cmd.exe for a few seconds.
+    watches = request.wait_ms >= 0 or request.end_batch_prompt
     result = _interruptible(lambda cancel: _tree(target, request, cancel), watches)
     return _finish_tree(result, reject, request.include_root)
 
@@ -1218,7 +1220,7 @@ async def kill_tree_async(
     allow_end_session: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
-    leave_batch_prompt: bool = False,
+    end_batch_prompt: bool = False,
 ) -> KillTreeResult:
     """kill_tree(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
     reject = _check_bool("reject", reject)
@@ -1233,7 +1235,7 @@ async def kill_tree_async(
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         include_root=include_root,
-        leave_batch_prompt=leave_batch_prompt,
+        end_batch_prompt=end_batch_prompt,
         tree=True,
     )
     checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts

@@ -216,7 +216,8 @@ def start_batch() -> tuple[subprocess.Popen[str], list[int]]:
 def test_kill_tree_ends_a_cmd_left_at_the_batch_prompt(pids: list[int]) -> None:
     process, started = start_batch()
     pids.extend([*started, process.pid])
-    result = wk.kill_tree(process, "SIGINT")  # no wait: the skipped cmd.exe is still watched for
+    # A wait, for slow (emulated) runners: there the child can take longer than the 5 s watched without one.
+    result = wk.kill_tree(process, "SIGINT", end_batch_prompt=True, wait=30)
     child, cmd = result.processes
     assert child.pid == started[0]
     assert child.ok
@@ -225,10 +226,10 @@ def test_kill_tree_ends_a_cmd_left_at_the_batch_prompt(pids: list[int]) -> None:
     assert process.wait(5) == 0xC000013A
 
 
-def test_kill_tree_can_leave_a_cmd_at_the_batch_prompt(pids: list[int]) -> None:
+def test_kill_tree_leaves_a_cmd_at_the_batch_prompt_by_default(pids: list[int]) -> None:
     process, started = start_batch()
     pids.extend([*started, process.pid])
-    result = wk.kill_tree(process, "SIGINT", leave_batch_prompt=True)
+    result = wk.kill_tree(process, "SIGINT")
     assert result.processes[1].skipped
     assert not result.processes[1].forced
     time.sleep(3)

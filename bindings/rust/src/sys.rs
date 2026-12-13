@@ -46,7 +46,7 @@ pub const WK_NO_WAIT: u32 = 0xFFFF_FFFF;
 pub const WK_NO_FORCE: u32 = 0xFFFF_FFFF;
 pub const WK_MAX_WAIT: u32 = 0xFFFF_FFFE;
 pub const WK_TREE_DESCENDANTS_ONLY: u32 = 0x01;
-pub const WK_TREE_LEAVE_BATCH_PROMPT: u32 = 0x02;
+pub const WK_TREE_END_BATCH_PROMPT: u32 = 0x02;
 pub const WK_CLOSE_END_MS_MAX: u32 = 3_600_000;
 
 #[repr(C)]
