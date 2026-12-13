@@ -207,8 +207,14 @@ def batch_with_a_sleeping_python() -> Path:
     return batch
 
 
+def start_batch() -> tuple[subprocess.Popen[str], list[int]]:
+    """cmd.exe running that batch file. Its stdin is a pipe left open: at the question cmd.exe reads it, and an
+    empty stdin's end of file (CI's) would end the batch by itself."""
+    return start_ready(["cmd.exe", "/d", "/c", str(batch_with_a_sleeping_python())], 1, stdin=subprocess.PIPE)
+
+
 def test_kill_tree_ends_a_cmd_left_at_the_batch_prompt(pids: list[int]) -> None:
-    process, started = start_ready(["cmd.exe", "/d", "/c", str(batch_with_a_sleeping_python())], 1)
+    process, started = start_batch()
     pids.extend([*started, process.pid])
     result = wk.kill_tree(process, "SIGINT")  # no wait: the skipped cmd.exe is still watched for
     child, cmd = result.processes
@@ -220,7 +226,7 @@ def test_kill_tree_ends_a_cmd_left_at_the_batch_prompt(pids: list[int]) -> None:
 
 
 def test_kill_tree_can_leave_a_cmd_at_the_batch_prompt(pids: list[int]) -> None:
-    process, started = start_ready(["cmd.exe", "/d", "/c", str(batch_with_a_sleeping_python())], 1)
+    process, started = start_batch()
     pids.extend([*started, process.pid])
     result = wk.kill_tree(process, "SIGINT", leave_batch_prompt=True)
     assert result.processes[1].skipped
