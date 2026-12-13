@@ -1,3 +1,5 @@
 # Format-only commits, skipped by git blame (git config blame.ignoreRevsFile .git-blame-ignore-revs) and GitHub.
 # style: format the C and C++ with clang-format
 ee07d05fb0ac1b8e0639cd035577b86de330aa24
+# style(node): format with Prettier
+ea2de9841c270f6ca71363cd17c8dd780d0ea6cf
