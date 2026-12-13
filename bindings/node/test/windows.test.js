@@ -275,12 +275,16 @@ test('killTree ends a cmd.exe left at the batch prompt', options, async (t) => {
   const { child, pids } = await batchWithASleepingNode();
   t.after(() => { cleanup([...pids, child.pid]); });
   const exited = new Promise((resolve) => { child.removeAllListeners('exit'); child.on('exit', resolve); });
+  // Each step with its own limit, so a hang says where it is.
+  const within = (promise, ms, what) => Promise.race([promise, new Promise((_, reject) => {
+    setTimeout(() => { reject(new Error(`${what}: nothing after ${ms} ms`)); }, ms).unref();
+  })]);
   // A wait, for slow (emulated) runners: there the child can take longer than the 5 s watched without one.
-  const result = await wk.killTree(child, 'SIGINT', { endBatchPrompt: true, wait: 30000 });
+  const result = await within(wk.killTree(child, 'SIGINT', { endBatchPrompt: true, wait: 30000 }), 60000, 'killTree');
   const cmd = result.processes[1];
-  assert.equal(cmd.skipped, true);
-  assert.equal(cmd.forced, true);
-  assert.equal(await exited, 0xC000013A);
+  assert.equal(cmd.skipped, true, JSON.stringify(result));
+  assert.equal(cmd.forced, true, JSON.stringify(result));
+  assert.equal(await within(exited, 15000, `cmd.exe's exit (${JSON.stringify(result)})`), 0xC000013A);
 });
 
 test('killTree leaves a cmd.exe at the batch prompt by default', options, async (t) => {
