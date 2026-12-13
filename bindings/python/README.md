@@ -142,7 +142,7 @@ So `except ProcessLookupError` and `except PermissionError` work as they do arou
 
 `kill_tree` is for a program started through `cmd /c`, a launcher or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. Windows only: elsewhere it raises `ENOTSUP`.
 
-A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python's `KeyboardInterrupt` does), so `kill_tree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced=True`; `leave_batch_prompt=True` leaves it running and returns at once.
+A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python's `KeyboardInterrupt` does), and waits. With `end_batch_prompt=True`, `kill_tree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced=True`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
 It returns a `KillTreeResult(ok, list_status, pid, signal, unopened, processes)`:
 

@@ -121,8 +121,8 @@ class ProcessKillerTest {
     @Test
     void treeFlagsCombine() {
         assertEquals(0, KillOptions.defaults().rawWait().treeFlags);
-        assertEquals(WkNative.TREE_DESCENDANTS_ONLY | WkNative.TREE_LEAVE_BATCH_PROMPT,
-                KillOptions.defaults().descendantsOnly().leaveBatchPrompt().waitFor(Duration.ofSeconds(1)).rawWait().treeFlags);
+        assertEquals(WkNative.TREE_DESCENDANTS_ONLY | WkNative.TREE_END_BATCH_PROMPT,
+                KillOptions.defaults().descendantsOnly().endBatchPrompt().waitFor(Duration.ofSeconds(1)).rawWait().treeFlags);
     }
 
     @Test

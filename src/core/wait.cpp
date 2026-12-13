@@ -62,7 +62,7 @@ bool resolve_wait(const wk_wait_options* in, wk_signal sig, Wait& out) {
     out.wait_ms = in->wait_ms;
     out.force_ms = in->force_after_ms;
     out.tree_flags = in->tree_flags;
-    if ((out.tree_flags & ~(WK_TREE_DESCENDANTS_ONLY | WK_TREE_LEAVE_BATCH_PROMPT)) != 0) {
+    if ((out.tree_flags & ~(WK_TREE_DESCENDANTS_ONLY | WK_TREE_END_BATCH_PROMPT)) != 0) {
         return false;
     }
     if (out.force_ms != WK_NO_FORCE) {
@@ -177,7 +177,7 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
  * as a force; never once cancelled.
  */
 bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<std::size_t>& parents,
-                         std::size_t shell, wk_cancel* cancel) {
+                         std::size_t shell, std::uint32_t flags, wk_cancel* cancel) {
     bool ctrl_c_exit = false;
     for (std::size_t j = 0; j < targets.size(); ++j) {
         if (parents[j] != shell) {
@@ -196,17 +196,25 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
         AcquireSRWLockExclusive(&cancel->lock);
     }
     bool ended = false;
+    bool tried = false;
+    std::uint32_t error = 0;
     if (cancel == nullptr || !cancel->set) {
-        std::uint32_t error = 0;
+        tried = true;
         const HANDLE p = static_cast<HANDLE>(
             wk::core::open_for(GetProcessId(targets[shell]), targets[shell], PROCESS_TERMINATE, error));
         if (p != nullptr) {
             ended = TerminateProcess(p, static_cast<UINT>(STATUS_CONTROL_C_EXIT)) != 0;
+            error = ended ? 0 : GetLastError();
             CloseHandle(p);
         }
     }
     if (cancel != nullptr) {
         ReleaseSRWLockExclusive(&cancel->lock);
+    }
+    if (tried && (flags & WK_FLAG_DEBUG_TRACE) != 0) { /* after the lock, as in force() */
+        std::fprintf(stderr, "[windows-kill] end batch prompt pid=%lu ended=%d win32_error=%lu\n",
+                     static_cast<unsigned long>(GetProcessId(targets[shell])), ended ? 1 : 0,
+                     static_cast<unsigned long>(error));
     }
     return ended;
 }
@@ -298,6 +306,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     }
     std::vector<HANDLE> targets(tree.handles.begin(), tree.handles.end()); /* not owned: tree and root close them */
     std::vector<bool> shells = tree.shell_with_children;
+    std::vector<bool> untracked = tree.untracked_children;
     std::vector<std::size_t> parents = tree.parent; /* kTarget: the target, or none in the list */
     if ((wait.tree_flags & WK_TREE_DESCENDANTS_ONLY) == 0) {
         for (std::size_t& parent : parents) {
@@ -305,6 +314,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         }
         targets.push_back(root.handles[0]);
         shells.push_back(tree.root_shell_with_children);
+        untracked.push_back(tree.root_untracked_children);
         parents.push_back(wk::core::Tree::kTarget);
     }
     const std::size_t n = targets.size();
@@ -342,22 +352,30 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         }
     }
 
-    const bool watch_prompts = (wait.tree_flags & WK_TREE_LEAVE_BATCH_PROMPT) == 0;
+    /*
+     * WK_TREE_END_BATCH_PROMPT: a skipped cmd.exe whose every child is in the list (none it couldn't open or
+     * that started during the walk) is watched until its children have exited, by `deadline`, then ended if it
+     * waits at "Terminate batch job (Y/N)?". Each of its children, the ones whose send failed too.
+     */
+    const bool watch_prompts = (wait.tree_flags & WK_TREE_END_BATCH_PROMPT) != 0;
+    const auto at_prompt = [&](std::size_t i, ULONGLONG deadline, bool& cancelled) {
+        if (!watch_prompts || results[i].skipped == 0 || untracked[i]) {
+            return false;
+        }
+        for (std::size_t j = 0; j < n && !cancelled; ++j) {
+            if (parents[j] == i) {
+                cancelled = wait_for(targets[j], cancel, left_until(deadline)) == Waited::Cancelled;
+            }
+        }
+        return !cancelled && end_at_batch_prompt(targets, parents, i, flags, cancel);
+    };
     if (wait.wait_ms == WK_NO_WAIT && watch_prompts) {
-        /* No wait asked: watch only the skipped cmd.exe, and only their children, for a short while. */
+        /* No wait asked: only the skipped cmd.exe are watched, for a short while. */
         const ULONGLONG deadline = GetTickCount64() + kBatchPromptWatchMs;
         bool cancelled = false;
         for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
             const std::size_t i = waited[k];
-            if (results[i].skipped == 0) {
-                continue;
-            }
-            for (std::size_t j = 0; j < n && !cancelled; ++j) {
-                if (parents[j] == i) {
-                    cancelled = wait_for(targets[j], cancel, left_until(deadline)) == Waited::Cancelled;
-                }
-            }
-            if (!cancelled && end_at_batch_prompt(targets, parents, i, cancel)) {
+            if (at_prompt(i, deadline, cancelled)) {
                 results[i].forced = 1;
                 results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : 0;
             }
@@ -395,12 +413,13 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
             }
         }
         for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
-            /* Deepest first: a skipped cmd.exe's children have been waited for by now. */
-            if (watch_prompts && results[waited[k]].skipped != 0 &&
-                end_at_batch_prompt(targets, parents, waited[k], cancel)) {
+            if (at_prompt(waited[k], deadline, cancelled)) {
                 results[waited[k]].forced = 1;
                 const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
                 deadline = deadline > grace ? deadline : grace;
+            }
+            if (cancelled) {
+                break;
             }
             const Waited w = wait_for(targets[waited[k]], cancel, left_until(deadline));
             results[waited[k]].exited = w == Waited::Exited ? 1 : 0;

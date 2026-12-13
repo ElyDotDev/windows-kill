@@ -135,9 +135,9 @@ public sealed record KillOptions
     public bool DescendantsOnly { get; init; }
 
     /// <summary>Trees only. A skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by
-    /// Ctrl+C, so <c>KillTree</c> ends it then (watched for within the wait, or for 5 s without one). true leaves
-    /// it running, and returns without watching. Added in 4.0.0-beta.14.</summary>
-    public bool LeaveBatchPrompt { get; init; }
+    /// Ctrl+C, and waits. true ends it then (watched for within the wait, or for 5 s without one). Not for an
+    /// interactive cmd.exe, which it would close. Added in 4.0.0-beta.14.</summary>
+    public bool EndBatchPrompt { get; init; }
 }
 
 /// <summary>What happened to a process the signal reached.</summary>
@@ -221,8 +221,8 @@ public sealed record TreeProcess
 
     /// <summary>A cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate
     /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at ForceAfter;
-    /// but if a child of it ends by Ctrl+C it asks all the same, and is then ended (<see cref="KillOutcome.Forced"/>;
-    /// see <see cref="KillOptions.LeaveBatchPrompt"/>). Only Exited and Forced are meaningful.</summary>
+    /// but if a child of it ends by Ctrl+C it asks all the same, and with <see cref="KillOptions.EndBatchPrompt"/>
+    /// is then ended (<see cref="KillOutcome.Forced"/>). Only Exited and Forced are meaningful.</summary>
     public bool Skipped { get; init; }
 
     /// <summary>The signal's outcome; null when it wasn't sent (see <see cref="Error"/>).</summary>
@@ -409,7 +409,7 @@ public static class ProcessKiller
             StructSize = (uint)Marshal.SizeOf<Native.WaitOptions>(),
             WaitMs = o.Wait is { } w ? Ms(w, Native.MaxWait, nameof(o.Wait)) : Native.NoWait,
             ForceAfterMs = o.ForceAfter is { } f ? Ms(f, Native.MaxWait, nameof(o.ForceAfter)) : Native.NoWait,
-            TreeFlags = (o.DescendantsOnly ? Native.TreeDescendantsOnly : 0) | (o.LeaveBatchPrompt ? Native.TreeLeaveBatchPrompt : 0),
+            TreeFlags = (o.DescendantsOnly ? Native.TreeDescendantsOnly : 0) | (o.EndBatchPrompt ? Native.TreeEndBatchPrompt : 0),
         };
         return (opts, wait);
     }

@@ -74,6 +74,7 @@ struct Node {
     bool kept = true;
     bool shell = false;          /* cmd.exe */
     bool has_children = false;   /* a kept child, one it couldn't open, or this process */
+    bool untracked = false;      /* a child not in the list: one it couldn't open, a newer one, or this process */
 };
 constexpr std::size_t kNoParent = static_cast<std::size_t>(-1);
 
@@ -96,6 +97,7 @@ public:
     std::vector<Node> nodes;
     bool root_shell = false;
     bool root_has_children = false;
+    bool root_untracked = false;
 };
 
 /* A process in a snapshot. */
@@ -190,8 +192,9 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
             parent_start = starts[parent_index];
         }
         target_done = true;
-        const auto mark_parent = [&] {
+        const auto mark_parent = [&] { /* a child left out of the list */
             (parent_index == kNoParent ? opened.root_has_children : nodes[parent_index].has_children) = true;
+            (parent_index == kNoParent ? opened.root_untracked : nodes[parent_index].untracked) = true;
         };
 
         const auto children = children_of.find(parent_pid);
@@ -282,13 +285,13 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
             continue;
         }
         if (entry.parent_pid == target_pid) {
-            if (!opened.root_has_children && started_after(entry.pid, target_start)) {
-                opened.root_has_children = true;
+            if (!opened.root_untracked && started_after(entry.pid, target_start)) {
+                opened.root_has_children = opened.root_untracked = true;
             }
         } else if (const auto parent = kept_at.find(entry.parent_pid); parent != kept_at.end()) {
             Node& node = nodes[parent->second];
-            if (!node.has_children && started_after(entry.pid, starts[parent->second])) {
-                node.has_children = true;
+            if (!node.untracked && started_after(entry.pid, starts[parent->second])) {
+                node.has_children = node.untracked = true;
             }
         }
     }
@@ -349,6 +352,7 @@ wk_status wk::core::walk_tree(void* target, Tree& tree) {
     /* Room first, so no push_back below throws once a handle has left `opened`. */
     tree.handles.reserve(opened.nodes.size());
     tree.shell_with_children.reserve(opened.nodes.size());
+    tree.untracked_children.reserve(opened.nodes.size());
     tree.parent.reserve(opened.nodes.size());
     std::vector<std::size_t> index_of(opened.nodes.size(), Tree::kTarget); /* node -> handle index */
     /* Found breadth first, so backwards is deepest first. */
@@ -358,6 +362,7 @@ wk_status wk::core::walk_tree(void* target, Tree& tree) {
             tree.handles.push_back(node->handle);
             node->handle = nullptr;
             tree.shell_with_children.push_back(node->shell && node->has_children);
+            tree.untracked_children.push_back(node->untracked);
         }
     }
     /* A kept node's parent is kept too (a dropped parent drops its children). */
@@ -369,6 +374,7 @@ wk_status wk::core::walk_tree(void* target, Tree& tree) {
     /* That was in found order; handles are in reverse found order. */
     std::reverse(tree.parent.begin(), tree.parent.end());
     tree.root_shell_with_children = opened.root_shell && opened.root_has_children;
+    tree.root_untracked_children = opened.root_untracked;
     return WK_OK;
 }
 

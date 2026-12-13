@@ -58,10 +58,10 @@ function Send-ProcessSignal {
     .PARAMETER ChildrenOnly
     Signal only its descendants.
 
-    .PARAMETER LeaveBatchPrompt
+    .PARAMETER EndBatchPrompt
     With -Tree or -ChildrenOnly: a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by
-    Ctrl+C, so it is ended then (watched for within -Wait, or for 5 s without it). This leaves it running, and
-    returns without watching.
+    Ctrl+C, and waits. This ends it then (watched for within -Wait, or for 5 s without it). Not for an
+    interactive cmd.exe, which it would close.
 
     .PARAMETER Wait
     Seconds to wait for the process to exit after the signal. Still running then is an error.
@@ -104,7 +104,7 @@ function Send-ProcessSignal {
         [string]$Signal = 'SIGTERM',
         [switch]$Tree,
         [switch]$ChildrenOnly,
-        [switch]$LeaveBatchPrompt,
+        [switch]$EndBatchPrompt,
         [ValidateRange(0, 3600)]
         [double]$Wait = -1,
         [ValidateRange(0.001, 3600)]
@@ -125,7 +125,7 @@ function Send-ProcessSignal {
         if ($Signal -eq 'SIGKILL') { $options.Add('--allow-terminate') } # naming SIGKILL is the opt-in
         if ($Tree) { $options.Add('--tree') }
         if ($ChildrenOnly) { $options.Add('--children') }
-        if ($LeaveBatchPrompt) { $options.Add('--leave-batch-prompt') }
+        if ($EndBatchPrompt) { $options.Add('--end-batch-prompt') }
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ignored') }
@@ -133,6 +133,9 @@ function Send-ProcessSignal {
         $action = "send $Signal"
         if ($BreakIfCtrlCIgnored -and $Signal -eq 'SIGINT') {
             $action += ' (SIGBREAK instead if it ignores Ctrl+C; one without a Ctrl+Break handler ends without cleanup)'
+        }
+        if ($EndBatchPrompt -and ($Tree -or $ChildrenOnly) -and $Signal -in 'SIGINT', 'SIGBREAK') {
+            $action += ', and end a cmd.exe left at "Terminate batch job (Y/N)?"'
         }
         if ($CloseEndsProcess) { $options.Add('--close-ends-process') }
         # Whole milliseconds, a positive time never 0, as the other packages round.

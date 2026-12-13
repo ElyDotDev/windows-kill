@@ -123,7 +123,7 @@ async function refused(): Promise<void> {
   const options: KillOptions = {};
   // @ts-expect-error includeRoot is a tree option
   options.includeRoot = true;
-  const treeOptions: KillTreeOptions = { includeRoot: true, leaveBatchPrompt: true };
+  const treeOptions: KillTreeOptions = { includeRoot: true, endBatchPrompt: true };
   use(status, code, treeOptions, noSend, treeStatus, treeResultStatus);
 }
 

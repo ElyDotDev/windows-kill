@@ -22,7 +22,7 @@
  *   --ctrl-c-exit-code  end a process (SIGKILL, --force-after) with exit code 0xC000013A, not 1
  *   --tree             the process and all its descendants, deepest first, each on its own
  *   --children         its descendants only
- *   --leave-batch-prompt  with --tree or --children, leave a skipped cmd.exe at its batch prompt
+ *   --end-batch-prompt  with --tree or --children, end a skipped cmd.exe left at its batch prompt
  *   --trace            print each delivery attempt to stderr
  *   --json             print the result as one JSON object on stdout, and nothing else
  *
@@ -233,12 +233,11 @@ void print_help() {
         "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
         "                     and Ctrl+Break (it goes on when they exit). Not with\n"
         "                     --allow-console-wide or --close-ends-process\n"
-        "                     If a child of a skipped cmd.exe ends by Ctrl+C, that cmd.exe asks\n"
-        "                     \"Terminate batch job (Y/N)?\": it is then ended (watched for\n"
-        "                     --wait, or 5000 ms without it)\n"
         "  --children         signal its descendants only; exit 3 if it has none\n"
-        "  --leave-batch-prompt  with --tree or --children: leave such a cmd.exe running,\n"
-        "                     and return without watching\n"
+        "  --end-batch-prompt  with --tree or --children: if a child of a skipped cmd.exe\n"
+        "                     ends by Ctrl+C, that cmd.exe asks \"Terminate batch job (Y/N)?\";\n"
+        "                     end it then (watched for --wait, or 5000 ms without it). Not for\n"
+        "                     an interactive cmd.exe, which it would close\n"
         "  --trace            print each delivery attempt to stderr\n"
         "  --json             print the result as one JSON object, for scripts; the exit\n"
         "                     code is the same\n"
@@ -441,12 +440,12 @@ int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal si
  * target, each through a handle held from before the sends; then the reports. A process that has exited by
  * its turn counts as done.
  */
-int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_target, bool leave_prompt,
+int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_target, bool end_prompt,
              bool wait_requested, unsigned long wait_ms, long force_after_ms) {
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
                                force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE,
                                (include_target ? 0u : WK_TREE_DESCENDANTS_ONLY) |
-                                   (leave_prompt ? WK_TREE_LEAVE_BATCH_PROMPT : 0u)};
+                                   (end_prompt ? WK_TREE_END_BATCH_PROMPT : 0u)};
     wk_process_result* array = nullptr;
     wk_tree_result tree{};
     wk_send_tree(pid, sig, &opts, &wait, nullptr, &array, &tree);
@@ -586,7 +585,7 @@ int main(int argc, char* argv[]) {
     uint32_t close_end_ms = 0;
     bool tree = false;     /* --tree */
     bool children = false; /* --children */
-    bool leave_prompt = false; /* --leave-batch-prompt */
+    bool end_prompt = false; /* --end-batch-prompt */
 
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
@@ -670,8 +669,8 @@ int main(int argc, char* argv[]) {
             children = true;
             continue;
         }
-        if (std::strcmp(arg, "--leave-batch-prompt") == 0) {
-            leave_prompt = true;
+        if (std::strcmp(arg, "--end-batch-prompt") == 0) {
+            end_prompt = true;
             continue;
         }
         if (std::strcmp(arg, "--trace") == 0) {
@@ -729,8 +728,8 @@ int main(int argc, char* argv[]) {
         std::fprintf(stderr, "--tree and --children can't be used together. Use -h for help.\n");
         return kUsage;
     }
-    if (leave_prompt && !tree && !children) {
-        std::fprintf(stderr, "--leave-batch-prompt is for --tree and --children. Use -h for help.\n");
+    if (end_prompt && !tree && !children) {
+        std::fprintf(stderr, "--end-batch-prompt is for --tree and --children. Use -h for help.\n");
         return kUsage;
     }
     if ((tree || children) && close_end_ms != 0) {
@@ -765,7 +764,7 @@ int main(int argc, char* argv[]) {
     wk_options opts{sizeof(wk_options), methods, flags, close_end_ms};
     if (tree || children) {
 #if defined(_WIN32)
-        return run_tree(pid, signal->sig, opts, tree, leave_prompt, wait_requested, wait_ms, force_after_ms);
+        return run_tree(pid, signal->sig, opts, tree, end_prompt, wait_requested, wait_ms, force_after_ms);
 #else
         std::fprintf(stderr, "--tree and --children are supported on Windows only.\n");
         return kUsage;

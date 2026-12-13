@@ -97,7 +97,7 @@ def test_tree_argument_checks() -> None:
     with pytest.raises(TypeError):
         wk.kill_tree(NO_SUCH_PID, "SIGINT", include_root=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        wk.kill_tree(NO_SUCH_PID, "SIGINT", leave_batch_prompt=1)  # type: ignore[arg-type]
+        wk.kill_tree(NO_SUCH_PID, "SIGINT", end_batch_prompt=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         wk.kill(NO_SUCH_PID, "SIGKILL", ctrl_c_exit_code=1)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="non-empty"):
