@@ -58,6 +58,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 | `Signal::Break` | Ctrl+Break. |
 | `Signal::Term` | Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program without one. It may refuse: `outcome.requested` is true, and a wait tells you whether it exited. |
 | `Signal::Close` | The console close event, as when its console window is closed. |
+| `Signal::Shutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. |
 | `Signal::Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
 > A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, add `break_if_ctrl_c_ignored(true)` to have it sent for you (`sent_break` tells), or add `force_after`.

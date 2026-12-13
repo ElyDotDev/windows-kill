@@ -32,6 +32,8 @@ _SIGNALS = {
     "-2": "SIGINT",
     "-SIGCLOSE": "SIGCLOSE",
     "-3": "SIGCLOSE",
+    "-SIGSHUTDOWN": "SIGSHUTDOWN",
+    "-6": "SIGSHUTDOWN",
     "-SIGTERM": "SIGTERM",
     "-15": "SIGTERM",
     "-SIGKILL": "SIGKILL",
@@ -61,6 +63,9 @@ Options:
   -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its
                      handler returns TRUE, the process keeps running unless
                      --close-ends-process is given
+  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when
+                     Windows shuts down or a container stops. .NET apps on the Generic
+                     Host (ASP.NET Core) stop gracefully on it
   -l                 list of signal types
   --version          print the version and exit
   -h                 this help
@@ -108,6 +113,7 @@ _LIST = """Available signal types
 \t(1) (SIGBREAK) : CTRL + Break
 \t(2) (SIGINT) : CTRL + C
 \t(3) (SIGCLOSE) : console close event, to the target only
+\t(6) (SIGSHUTDOWN) : shutdown event, to the target only
 \t(15) (SIGTERM) : graceful close: ask the app to close
 \t(9) (SIGKILL) : forced kill (TerminateProcess; needs --allow-terminate)"""
 

@@ -6,7 +6,7 @@
  *
  * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
  * then writes its PID to <dir>\<name>.ready. Every Ctrl+C, Ctrl+Break or close event it gets adds a
- * line to <dir>\<name>.signals, so a test can check that it got exactly one. After the first, it
+ * line to <dir>\<name>.signals (a shutdown event too), so a test can check that it got exactly one. After the first, it
  * stays a moment longer (to record a second one, if sent) and exits with 0, or with ctrl-c-exit, with
  * STATUS_CONTROL_C_EXIT, as a program ended by Ctrl+C does. Without a signal, it exits with 3 after 30 seconds.
  */
@@ -22,7 +22,8 @@ volatile LONG g_signals = 0;
 std::wstring g_signals_file;
 
 BOOL WINAPI on_ctrl(DWORD ctrl_type) {
-    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
+    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT ||
+        ctrl_type == CTRL_SHUTDOWN_EVENT) {
         HANDLE file = CreateFileW(g_signals_file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) {

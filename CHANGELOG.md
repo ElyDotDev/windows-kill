@@ -4,6 +4,11 @@
 
 Still a beta: details may change before 4.0.0.
 
+### SIGSHUTDOWN, the shutdown event
+- `WK_SIGSHUTDOWN` (6) sends `CTRL_SHUTDOWN_EVENT` to the target alone, as Windows does when it shuts down and Docker does when it stops a Windows container: `-SIGSHUTDOWN` (`-6`) in the CLI, `'SIGSHUTDOWN'` (Node.js, Python, PowerShell), `Signal::Shutdown` (Rust), `Signal.Shutdown` (.NET), `SigShutdown` (Go), `Signal.SHUTDOWN` (Java). Through the kernel32 method only, trees included.
+- It is the signal .NET apps on the Generic Host (ASP.NET Core, worker services) stop gracefully on besides Ctrl+C and Ctrl+Break. On .NET 10 the close event and `SIGTERM` give them no cleanup at all. Go sees it as `syscall.SIGTERM`, Java runs its shutdown hooks. [docs/signals.md](docs/signals.md) has the table.
+- The helper protocol is now 4: the helper takes the shutdown event for 32-bit targets.
+
 ### Trees: no cmd.exe left at "Terminate batch job (Y/N)?"
 - A tree send skips a `cmd.exe` with children for Ctrl+C and Ctrl+Break, but `cmd.exe` asks "Terminate batch job (Y/N)?" all the same when a child of it exits with STATUS_CONTROL_C_EXIT (0xC000013A), which Python, Node.js and most programs ended by Ctrl+C do. It then waited forever. Now `wk_send_tree` (`--tree`, `--children`, `killTree` and the others) ends such a `cmd.exe` once all its children have exited, with that exit code, and reports it as forced. It watches within the wait, or for up to 5 seconds without one; with no skipped `cmd.exe` in the tree, a call without a wait still returns at once.
 - `WK_TREE_LEAVE_BATCH_PROMPT` turns it off: `--leave-batch-prompt`, `leaveBatchPrompt` (Node.js, Java), `leave_batch_prompt` (Python, Rust), `LeaveBatchPrompt` (.NET, Go, PowerShell).

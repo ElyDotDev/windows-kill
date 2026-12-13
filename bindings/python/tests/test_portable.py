@@ -151,7 +151,7 @@ def test_off_windows_os_kill(pids: list[int]) -> None:
     sent = wk.kill(gone, "SIGINT", reject=False)
     assert not sent.ok
     assert sent.status == "no-such-process"
-    for name in ("SIGBREAK", "SIGCLOSE"):
+    for name in ("SIGBREAK", "SIGCLOSE", "SIGSHUTDOWN"):
         with pytest.raises(wk.WindowsKillError) as invalid:
             wk.kill(gone, name)
         assert invalid.value.code == "EINVAL"

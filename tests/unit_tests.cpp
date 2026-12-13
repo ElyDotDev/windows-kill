@@ -100,6 +100,10 @@ void test_rejects_pid_with_low_bits() {
 void test_rejects_unknown_signal() {
     wk_result r = send_pid(kNoSuchPid, 42, nullptr);
     CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
+    for (const wk_signal unknown : {0, 4, 5, 7}) { /* around WK_SIGSHUTDOWN */
+        CHECK(send_pid(kNoSuchPid, unknown, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+    }
+    CHECK(send_pid(kNoSuchPid, WK_SIGSHUTDOWN, nullptr).status != WK_ERR_INVALID_ARGUMENT);
 }
 
 void test_rejects_short_options_struct() {

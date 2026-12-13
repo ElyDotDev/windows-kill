@@ -148,6 +148,13 @@ Describe 'Send-ProcessSignal' {
         Stop-Process -Id $lone.Id -Force
     }
 
+    It 'sends SIGSHUTDOWN through kernel32' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGSHUTDOWN -Wait 10
+        $result.Method | Should -Be 'kernel32'
+        $result.Exited | Should -BeTrue
+    }
+
     It 'does nothing with -WhatIf' {
         $target = Start-Target
         Send-ProcessSignal $target.Id SIGKILL -WhatIf | Should -BeNullOrEmpty

@@ -68,6 +68,14 @@ func TestCtrlCAndTheWait(t *testing.T) {
 	}
 }
 
+func TestShutdownThroughKernel32(t *testing.T) {
+	cmd := ping(t) // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigShutdown, &Options{Wait: 10 * time.Second})
+	if err != nil || out.Method != MethodKernel32 || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
 func TestForceAfterEndsOneThatIgnoresIt(t *testing.T) {
 	cmd := ping(t)
 	began := time.Now()

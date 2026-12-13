@@ -43,7 +43,7 @@ __all__ = [
     "kill_tree_async",
 ]
 
-WindowsSignal = Literal["SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE"]
+WindowsSignal = Literal["SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE", "SIGSHUTDOWN"]
 """The signals windows-kill sends on Windows."""
 
 KillSignal = Union[str, int]
@@ -240,7 +240,14 @@ def _rebuild_error(
 
 _IS_WINDOWS = sys.platform == "win32"
 
-_SIGNAL_NUMBERS: dict[str, int] = {"SIGBREAK": 1, "SIGINT": 2, "SIGCLOSE": 3, "SIGKILL": 9, "SIGTERM": 15}
+_SIGNAL_NUMBERS: dict[str, int] = {
+    "SIGBREAK": 1,
+    "SIGINT": 2,
+    "SIGCLOSE": 3,
+    "SIGSHUTDOWN": 6,
+    "SIGKILL": 9,
+    "SIGTERM": 15,
+}
 # Node's numbers for these on Windows; Python's signal module uses the same for SIGINT, SIGBREAK, SIGTERM.
 _NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "SIGBREAK"}
 # signal.CTRL_C_EVENT and CTRL_BREAK_EVENT, as os.kill takes them on Windows.
@@ -599,7 +606,7 @@ def _describe(result: KillResult) -> str:
         if _not_windows_signal(result.signal):
             return (
                 f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
-                "SIGKILL or SIGCLOSE"
+                "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
             )
         return f"invalid argument (signal {result.signal}, pid {result.pid})"
     if result.status == "not-attached":
@@ -647,7 +654,7 @@ def _tree_error_for(result: KillTreeResult, include_root: bool) -> WindowsKillEr
                 f"{result.pid} is not a PID Windows gives out"
                 if result.pid & _native.PID_IGNORED_BITS
                 else f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
-                "SIGKILL or SIGCLOSE"
+                "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
             )
         else:
             text = f"can't list the child processes of {result.pid}"

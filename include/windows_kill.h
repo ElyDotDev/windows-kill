@@ -87,6 +87,13 @@ enum {
     WK_SIGBREAK = 1, /* CTRL_BREAK_EVENT. Numbers 1 and 3 are kept from the v1 CLI (-1, -2, -3) and are not POSIX. */
     WK_SIGINT   = 2, /* CTRL_C_EVENT */
     WK_SIGCLOSE = 3, /* CTRL_CLOSE_EVENT to the target only, as when its console is closed */
+    /*
+     * CTRL_SHUTDOWN_EVENT to the target only, as when Windows shuts down or a Windows container is stopped.
+     * .NET raises PosixSignal.SIGTERM for it (the Generic Host's graceful stop), Go syscall.SIGTERM, Java its
+     * shutdown hooks. KERNEL32_LOOKUP only. A handler that returns FALSE, or no handler, ends the process; one
+     * that returns TRUE leaves it running. Added in 4.0.0-beta.14.
+     */
+    WK_SIGSHUTDOWN = 6,
     WK_SIGKILL  = 9, /* forced termination (TerminateProcess); opt-in with WK_FLAG_ALLOW_TERMINATE */
     WK_SIGTERM  = 15 /* graceful close: WM_CLOSE to the process's top-level windows */
 };
@@ -132,7 +139,7 @@ static inline int wk_succeeded(wk_status status) {
  * Delivery methods (wk_method). Bit values; the library tries the enabled ones in this order.
  * Only the target is signaled, unless the caller sets WK_FLAG_ALLOW_CONSOLE_WIDE.
  *
- *   WK_METHOD_KERNEL32_LOOKUP (Ctrl+C, Ctrl+Break, close) Starts a thread at kernelbase!CtrlRoutine in the
+ *   WK_METHOD_KERNEL32_LOOKUP (Ctrl+C, Ctrl+Break, close, shutdown) Starts a thread at kernelbase!CtrlRoutine in the
  *                             target, with the event as its parameter: the target's handlers run as for
  *                             the real event, in the target only. CtrlRoutine is not a documented
  *                             export; it is found by name, and its address is valid only for the
@@ -141,6 +148,7 @@ static inline int wk_succeeded(wk_status status) {
  *                             cannot reach a 64-bit target this way, and the method is skipped. Needs
  *                             thread-creation access to the target, so an elevated target refuses a
  *                             caller that isn't elevated.
+ *                             For WK_SIGSHUTDOWN it passes CTRL_SHUTDOWN_EVENT.
  *                             For WK_SIGCLOSE it passes CTRL_CLOSE_EVENT, on classic and pseudo
  *                             (ConPTY) consoles alike, with or without a console window. A handler that
  *                             returns FALSE, or no handler, ends the process (exit code 0xC000013A). A

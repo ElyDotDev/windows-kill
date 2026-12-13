@@ -19,6 +19,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 ## What it can do
 - **Ctrl+C (`SIGINT`) and Ctrl+Break (`SIGBREAK`)** to one process, without touching anything else on its console.
 - **A console close (`SIGCLOSE`)**, as if the window's X was clicked, again to that process alone.
+- **A shutdown event (`SIGSHUTDOWN`)**, as when Windows shuts down or a Windows container stops: the one .NET apps on the Generic Host (ASP.NET Core, worker services) stop gracefully on, besides Ctrl+C.
 - **A polite close request (`SIGTERM`)**: closes the app's windows, the way clicking X would. The app may say no.
 - **Ending a process (`SIGKILL`)**, when you really mean it.
 - **Whole process trees** (`--tree`), for when the PID you have belongs to `cmd /c`, `npm run` or a file watcher rather than the program itself.
@@ -50,6 +51,7 @@ It works like POSIX `kill`: a signal and a PID. It tells you whether the signal 
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2)
 windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -1)
 windows-kill -SIGCLOSE 4320     # console close
+windows-kill -SIGSHUTDOWN 4320  # shutdown event (or -6)
 windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup

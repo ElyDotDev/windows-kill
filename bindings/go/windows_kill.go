@@ -28,6 +28,11 @@ const (
 	SigInt Signal = 2
 	// SigClose is the console close event, as when the target's console window is closed; to the target only.
 	SigClose Signal = 3
+	// SigShutdown is the shutdown event (CTRL_SHUTDOWN_EVENT), as when Windows shuts down or a Windows
+	// container stops; to the target only. A Go program sees it as syscall.SIGTERM with signal.Notify; .NET
+	// apps on the Generic Host stop gracefully on it. Without a handler, it ends the program. Added in
+	// 4.0.0-beta.14.
+	SigShutdown Signal = 6
 	// SigKill ends the process at once (TerminateProcess), with no cleanup. Its children keep running.
 	SigKill Signal = 9
 	// SigTerm asks the program to close: WM_CLOSE to its windows, or the close event for a console program
