@@ -93,7 +93,7 @@ void end_tree(Tree& tree) {
 bool start_tree(const std::wstring& name, int depth, Tree& tree, const std::wstring& node_exe = g_node_exe) {
     tree.size = depth + 1;
     std::wstring node = name;
-    for (int i = 0; i < tree.size; ++i, node += L"c") {
+    for (int i = 0; i < tree.size; ++i, node += L'c') {
         tree.names[i] = node;
         DeleteFileW((g_dir + L"\\" + node + L".ready").c_str());
         DeleteFileW((g_dir + L"\\" + node + L".signals").c_str());
