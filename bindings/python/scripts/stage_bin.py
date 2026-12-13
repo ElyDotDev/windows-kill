@@ -10,6 +10,7 @@ the repository: <to> is deleted first, so a mistyped path can't empty another fo
 
 from __future__ import annotations
 
+import os
 import shutil
 import struct
 import sys
@@ -54,9 +55,14 @@ def main(argv: list[str]) -> int:
         return 2
     platform = argv[0]
     source = inside_repository(Path(argv[1]))
-    to = inside_repository(Path(argv[2]) if len(argv) == 3 else HERE / "src" / "windows_kill" / "_bin")
+    given = Path(argv[2]) if len(argv) == 3 else HERE / "src" / "windows_kill" / "_bin"
+    to = inside_repository(given)
     if source is None or to is None:
         print(f"both folders must be inside {REPOSITORY}", file=sys.stderr)
+        return 2
+    # It's emptied first: reached through a link (a symlink or junction), that would empty the folder behind it.
+    if to != Path(os.path.normpath(given.absolute())):
+        print(f"{given} is reached through a link: give the folder itself", file=sys.stderr)
         return 2
     failed = False
     for name in FILES[platform]:
