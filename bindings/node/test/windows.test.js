@@ -267,7 +267,8 @@ async function batchWithASleepingNode() {
   const batch = join(scratch(), 'sleep.cmd');
   const code = "console.log('ready ' + process.pid); setTimeout(() => {}, 30000)";
   writeFileSync(batch, `@"${process.execPath}" -e "${code}"\r\n@echo after\r\n`);
-  return startReady('cmd.exe', ['/d', '/c', batch], 1);
+  // stdin a pipe left open: at the question cmd.exe reads it, and NUL's end of file would end the batch itself.
+  return startReady('cmd.exe', ['/d', '/c', batch], 1, { stdio: ['pipe', 'pipe', 'inherit'] });
 }
 
 test('killTree ends a cmd.exe left at the batch prompt', options, async (t) => {
