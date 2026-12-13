@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "windows_kill.h"
@@ -320,7 +321,16 @@ void test_shutdown() {
     const wk_wait_options w = waiting(5000);
     wk_process_result r{};
     const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGSHUTDOWN, nullptr, &w, nullptr, &r);
-    const bool handled = GetFileAttributesW(signals.c_str()) != INVALID_FILE_ATTRIBUTES;
+    /* The handler writes "shutdown" for CTRL_SHUTDOWN_EVENT only, so another event can't pass for it. */
+    char logged[16] = {0};
+    DWORD read = 0;
+    const HANDLE file = CreateFileW(signals.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                    OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        ReadFile(file, logged, sizeof(logged) - 1, &read, nullptr);
+        CloseHandle(file);
+    }
+    const bool handled = std::strcmp(logged, "shutdown\n") == 0;
     CHECK(status == WK_OK && r.method_used == WK_METHOD_KERNEL32_LOOKUP && r.exited == 1 && handled);
     std::printf("shutdown event: status=%d method=0x%x exited=%d handler=%s\n", status, r.method_used, r.exited,
                 handled ? "yes" : "no");

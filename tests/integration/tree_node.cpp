@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <string>
 
@@ -27,9 +28,10 @@ BOOL WINAPI on_ctrl(DWORD ctrl_type) {
         HANDLE file = CreateFileW(g_signals_file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) {
-            const char line[] = "signal\n";
+            /* A line per signal; the shutdown event says so, for the test that sends it. */
+            const char* line = ctrl_type == CTRL_SHUTDOWN_EVENT ? "shutdown\n" : "signal\n";
             DWORD written = 0;
-            WriteFile(file, line, sizeof(line) - 1, &written, nullptr);
+            WriteFile(file, line, static_cast<DWORD>(std::strlen(line)), &written, nullptr);
             CloseHandle(file);
         }
         InterlockedIncrement(&g_signals);
