@@ -42,13 +42,13 @@ windows-kill -SIGINT --tree --force-after=5000 <pid>
 
 The PID you have often belongs to a wrapper, not the program doing the work: `npm run dev` starts `cmd.exe`, which starts `node`, which may start more. `--tree` signals every process under it, deepest first, each one alone, and skips a `cmd.exe` running a batch file.
 
-A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone; with `--wait` or `--force-after` it's watched within that time, without them for up to 5 seconds:
+A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone. It's watched for within the wait: `--wait`, or with only `--force-after` that time plus 5 seconds (10 seconds below); without either, for up to 5 seconds:
 
 ```sh
 windows-kill -SIGINT --tree --end-batch-prompt --force-after=5000 <pid>
 ```
 
-It's opt-in because it ends a `cmd.exe` you might be typing in. A `cmd.exe` with no console input (stdin from NUL or an empty pipe) doesn't ask, and carries on with the rest of the batch file. In Node.js, the same is:
+It's opt-in because it ends a `cmd.exe` you might be typing in. A `cmd.exe` with no console input (stdin from NUL or an empty pipe) doesn't ask, and normally carries on with the rest of the batch file; with `--end-batch-prompt` it can still be ended before its remaining built-in commands run, since the child's exit code is the only sign of the question. In Node.js, the same is:
 
 ```js
 import { killTree } from 'windows-kill';
