@@ -111,6 +111,12 @@ export interface KillOptions {
 export interface KillTreeOptions extends Omit<KillOptions, 'allowConsoleWide' | 'closeEndsProcess'> {
   /** Signal the process itself too, after its descendants. Default true; false signals its descendants only. */
   includeRoot?: boolean | undefined;
+  /**
+   * A skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C, so killTree ends it
+   * then (watched for within wait, or for 5 s without one). true: leave it running, and return without
+   * watching. Default false. Added in 4.0.0-beta.14.
+   */
+  leaveBatchPrompt?: boolean | undefined;
 }
 
 /** The options of killSync: as kill's, without cancelSignal. */
@@ -165,7 +171,8 @@ export type KillResult = KillDelivered | KillNotDelivered;
 export type KillTreeEntry = KillResult & {
   /**
    * Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it
-   * would ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit.
+   * would ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit. It still
+   * asks if a child of it ends by Ctrl+C: then it is ended, and forced is true (unless leaveBatchPrompt).
    */
   skipped: boolean;
 };
@@ -400,6 +407,7 @@ interface Request {
   forceAfterMs: number;
   cancelSignal: AbortSignal | undefined;
   includeRoot: boolean;
+  leaveBatchPrompt: boolean;
   /** Windows: a signal it doesn't send (SIGHUP, say); the result is 'invalid-argument'. */
   unsupported: boolean;
 }
@@ -424,6 +432,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     pid, signal: given, wkSignal: undefined, methods: methodDefault, flags: debug.enabled ? flagTrace : 0,
     closeEndMs: 0, waitMs: wait, forceAfterMs: forceAfter, cancelSignal: checkCancelSignal(options.cancelSignal, sync),
     includeRoot: options.includeRoot === undefined ? true : checkBool('includeRoot', options.includeRoot),
+    leaveBatchPrompt: checkBool('leaveBatchPrompt', options.leaveBatchPrompt),
     unsupported: false,
   };
   if (tree && options.allowConsoleWide !== undefined) {
@@ -854,6 +863,12 @@ function finishTree(name: string, result: KillTreeResult, reject: boolean, inclu
   return result;
 }
 
+
+/** The library's WK_TREE_* flags for a request. */
+function treeFlags(request: Request): number {
+  return (request.includeRoot ? 0 : 0x1) | (request.leaveBatchPrompt ? 0x2 : 0);
+}
+
 /**
  * Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
  * each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK (see
@@ -872,7 +887,7 @@ export async function killTree(target: KillTarget, signal: KillSignal = 'SIGTERM
     return finishTree('killTree', wkSignal, reject, request.includeRoot);
   }
   const tree = await cancelable(loadNative().tree(request.pid, wkSignal, request.methods, request.flags,
-                                                  request.includeRoot, request.waitMs, request.forceAfterMs, true),
+                                                  treeFlags(request), request.waitMs, request.forceAfterMs, true),
                                 request.cancelSignal);
   return finishTree('killTree', fromNativeTree(request, tree), reject, request.includeRoot);
 }
@@ -886,6 +901,6 @@ export function killTreeSync(target: KillTarget, signal: KillSignal = 'SIGTERM',
     return finishTree('killTreeSync', wkSignal, reject, request.includeRoot);
   }
   const tree = loadNative().tree(request.pid, wkSignal, request.methods, request.flags,
-                                 request.includeRoot, request.waitMs, request.forceAfterMs, false);
+                                 treeFlags(request), request.waitMs, request.forceAfterMs, false);
   return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
 }

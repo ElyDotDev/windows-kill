@@ -23,7 +23,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | --- | --- |
 | `-Id` | The process ID. Objects from `Get-Process` bind from the pipeline. |
 | `-Signal` | `SIGINT` (Ctrl+C), `SIGBREAK` (Ctrl+Break), `SIGCLOSE` (the console close), `SIGTERM` (the default: asks the app to close, as clicking X would) or `SIGKILL` (ends it at once). |
-| `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?". |
+| `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?"; if a child of it ends by Ctrl+C it asks all the same, and is then ended (`-LeaveBatchPrompt` leaves it). |
 | `-ChildrenOnly` | Signals only its descendants. |
 | `-Wait` | Seconds to wait for it to exit. Still running then is an error. |
 | `-ForceAfter` | Seconds after which a process still running is ended. Nothing is forced if the signal itself didn't get through. |

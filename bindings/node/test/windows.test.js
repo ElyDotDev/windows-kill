@@ -246,6 +246,35 @@ test('killTree skips a batch file\'s cmd.exe', options, async (t) => {
   assert.deepEqual(logged(log), [`${pids[0]} SIGINT`]);
 });
 
+/* A batch file whose node child has no SIGINT listener: Ctrl+C ends it with STATUS_CONTROL_C_EXIT, after which
+   cmd.exe asks "Terminate batch job (Y/N)?". */
+async function batchWithASleepingNode() {
+  const batch = join(scratch(), 'sleep.cmd');
+  const code = "console.log('ready ' + process.pid); setTimeout(() => {}, 30000)";
+  writeFileSync(batch, `@"${process.execPath}" -e "${code}"\r\n@echo after\r\n`);
+  return startReady('cmd.exe', ['/d', '/c', batch], 1);
+}
+
+test('killTree ends a cmd.exe left at the batch prompt', options, async (t) => {
+  const { child, pids } = await batchWithASleepingNode();
+  t.after(() => { cleanup([...pids, child.pid]); });
+  const exited = new Promise((resolve) => { child.removeAllListeners('exit'); child.on('exit', resolve); });
+  const result = await wk.killTree(child, 'SIGINT'); // no wait: the skipped cmd.exe is still watched for
+  const cmd = result.processes[1];
+  assert.equal(cmd.skipped, true);
+  assert.equal(cmd.forced, true);
+  assert.equal(await exited, 0xC000013A);
+});
+
+test('killTree can leave a cmd.exe at the batch prompt', options, async (t) => {
+  const { child, pids } = await batchWithASleepingNode();
+  t.after(() => { cleanup([...pids, child.pid]); });
+  const result = wk.killTreeSync(child, 'SIGINT', { leaveBatchPrompt: true });
+  assert.equal(result.processes[1].forced, false);
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  assert.equal(child.exitCode, null, 'still at the prompt');
+});
+
 test('killTree: ESRCH for no process', options, async () => {
   const gone = noSuchPid;
   const error = await rejection(wk.killTree(gone, 'SIGINT'));

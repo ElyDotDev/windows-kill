@@ -858,7 +858,7 @@ void test_wait_arguments() {
     CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &tree_flag, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
     const wk_wait_options odd_size{6, 0, 0, 0};
     CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &odd_size, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
-    const wk_wait_options unknown_flag{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, 2};
+    const wk_wait_options unknown_flag{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, 4};
     wk_tree_result t{};
     wk_process_result* entries = nullptr;
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &unknown_flag, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);

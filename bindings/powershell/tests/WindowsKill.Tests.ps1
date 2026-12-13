@@ -96,7 +96,7 @@ Describe 'Send-ProcessSignal' {
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
     }
 
-    It 'passes -AllowEndSession and -BreakIfCtrlCIgnored to the command line' {
+    It 'passes -AllowEndSession, -BreakIfCtrlCIgnored and -LeaveBatchPrompt to the command line' {
         # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
@@ -113,6 +113,8 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ignored'
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ignored'
+                Send-ProcessSignal 4 SIGINT -Tree -LeaveBatchPrompt | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--tree --leave-batch-prompt'
                 # The confirmation text names the possible Ctrl+Break (-Verbose shows it; -WhatIf's goes to the host).
                 $said = Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -Verbose 4>&1 | Out-String
                 $said | Should -Match 'SIGBREAK instead'

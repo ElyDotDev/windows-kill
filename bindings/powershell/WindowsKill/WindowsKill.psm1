@@ -57,6 +57,11 @@ function Send-ProcessSignal {
     .PARAMETER ChildrenOnly
     Signal only its descendants.
 
+    .PARAMETER LeaveBatchPrompt
+    With -Tree or -ChildrenOnly: a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by
+    Ctrl+C, so it is ended then (watched for within -Wait, or for 5 s without it). This leaves it running, and
+    returns without watching.
+
     .PARAMETER Wait
     Seconds to wait for the process to exit after the signal. Still running then is an error.
 
@@ -94,6 +99,7 @@ function Send-ProcessSignal {
         [string]$Signal = 'SIGTERM',
         [switch]$Tree,
         [switch]$ChildrenOnly,
+        [switch]$LeaveBatchPrompt,
         [ValidateRange(0, 3600)]
         [double]$Wait = -1,
         [ValidateRange(0.001, 3600)]
@@ -113,6 +119,7 @@ function Send-ProcessSignal {
         if ($Signal -eq 'SIGKILL') { $options.Add('--allow-terminate') } # naming SIGKILL is the opt-in
         if ($Tree) { $options.Add('--tree') }
         if ($ChildrenOnly) { $options.Add('--children') }
+        if ($LeaveBatchPrompt) { $options.Add('--leave-batch-prompt') }
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ignored') }

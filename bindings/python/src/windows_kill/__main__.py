@@ -86,7 +86,12 @@ Options:
                      got it. A cmd.exe with child processes is skipped for Ctrl+C
                      and Ctrl+Break (it goes on when they exit). Not with
                      --allow-console-wide or --close-ends-process
+                     If a child of a skipped cmd.exe ends by Ctrl+C, that cmd.exe asks
+                     "Terminate batch job (Y/N)?": it is then ended (watched for
+                     --wait, or 5000 ms without it)
   --children         signal its descendants only; exit 3 if it has none
+  --leave-batch-prompt  with --tree or --children: leave such a cmd.exe running,
+                     and return without watching
   --force-after=MS   if the process is still running MS after the signal, end it
                      (TerminateProcess), then wait for it to exit. --wait defaults
                      to MS + 5000. With --tree, MS counts from the last send, and
@@ -242,6 +247,7 @@ def _run_tree(
     as_json: bool,
 ) -> int:
     allowed = options.pop("allow_terminate")
+    leave = bool(options.pop("leave_batch_prompt", False))
     options.pop("allow_console_wide", None)
     options.pop("close_ends_process", None)
     wait = None if wait_ms is None else wait_ms / 1000
@@ -254,6 +260,7 @@ def _run_tree(
                 sig,
                 wait=wait,
                 include_root=include_root,
+                leave_batch_prompt=leave,
                 tree=True,
                 methods=options.pop("methods", None),
                 trace=options.pop("trace", False),
@@ -266,6 +273,7 @@ def _run_tree(
                 pid,
                 sig,
                 include_root=include_root,
+                leave_batch_prompt=leave,
                 wait=wait,
                 reject=False,
                 **options,  # type: ignore[arg-type]
@@ -304,6 +312,11 @@ def _run_tree(
                 f"Skipped process {entry.pid} (cmd.exe with child processes): it goes on when they exit; given {sig} "
                 'it would ask "Terminate batch job (Y/N)?" and wait.'
             )
+            if entry.forced:
+                print(
+                    f"Ended process {entry.pid}: a child of it ended by Ctrl+C, so it was waiting at "
+                    '"Terminate batch job (Y/N)?".'
+                )
         elif entry.status == "no-such-process":
             print(f"Process {entry.pid} has already exited.")
         else:
@@ -371,6 +384,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             tree = True
         elif arg == "--children":
             children = True
+        elif arg == "--leave-batch-prompt":
+            options["leave_batch_prompt"] = True
         elif arg == "--trace":
             options["trace"] = True
         elif arg == "--json":
@@ -401,6 +416,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _usage("--close-ends-process applies to -SIGCLOSE only.")
     if tree and children:
         return _usage("--tree and --children can't be used together.")
+    if options.get("leave_batch_prompt") and not (tree or children):
+        return _usage("--leave-batch-prompt is for --tree and --children.")
     if (tree or children) and close_end_ms:
         return _usage("--close-ends-process can't be used with --tree or --children.")
     if (tree or children) and options.get("allow_console_wide"):

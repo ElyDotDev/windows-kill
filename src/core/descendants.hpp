@@ -18,6 +18,9 @@ struct Tree {
     /* Per handle: a cmd.exe with children, which asks "Terminate batch job (Y/N)?" on Ctrl+C or Ctrl+Break. */
     std::vector<bool> shell_with_children;
     bool root_shell_with_children = false; /* the same for the target itself */
+    /* Per handle: the index in `handles` of its parent, or kTarget for the target's own children. */
+    std::vector<std::size_t> parent;
+    static constexpr std::size_t kTarget = static_cast<std::size_t>(-1);
     std::uint32_t unopened = 0;
 
     Tree() = default;

@@ -103,6 +103,7 @@ pub struct Options {
     methods: Option<Vec<Method>>,
     trace: bool,
     descendants_only: bool,
+    leave_batch_prompt: bool,
     cancel: Option<Cancel>,
 }
 
@@ -178,6 +179,14 @@ impl Options {
         self
     }
 
+    /// Trees only. A skipped `cmd.exe` asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C,
+    /// so [`kill_tree`] ends it then (watched for within the wait, or for 5 s without one). `true` leaves it
+    /// running, and returns without watching. Added in 4.0.0-beta.14.
+    pub fn leave_batch_prompt(mut self, leave: bool) -> Self {
+        self.leave_batch_prompt = leave;
+        self
+    }
+
     /// Lets another thread end the wait early with [`Cancel::cancel`]; nothing is forced after it.
     pub fn cancel(mut self, cancel: &Cancel) -> Self {
         self.cancel = Some(cancel.clone());
@@ -223,6 +232,10 @@ impl Options {
                 .map_or(Ok(sys::WK_NO_FORCE), |d| ms(d, sys::WK_MAX_WAIT))?,
             tree_flags: if self.descendants_only {
                 sys::WK_TREE_DESCENDANTS_ONLY
+            } else {
+                0
+            } | if self.leave_batch_prompt {
+                sys::WK_TREE_LEAVE_BATCH_PROMPT
             } else {
                 0
             },
@@ -447,7 +460,7 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
 /// is `Ok` with `exited: Some(false)`.
 pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<Outcome, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
-    if options.descendants_only {
+    if options.descendants_only || options.leave_batch_prompt {
         return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, pid, 0, 0));
     }
     ensure_helpers();
@@ -471,7 +484,7 @@ pub fn kill_handle(
 ) -> Result<Outcome, Error> {
     use std::os::windows::io::AsRawHandle;
     let (opts, wait) = options.raw(signal)?;
-    if options.descendants_only {
+    if options.descendants_only || options.leave_batch_prompt {
         return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0));
     }
     ensure_helpers();
@@ -498,9 +511,11 @@ pub fn kill_handle(
 pub struct TreeProcess {
     pub pid: u32,
     /// A `cmd.exe` with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate
-    /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced.
+    /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at
+    /// `force_after`; but if a child of it ends by Ctrl+C it asks all the same, and is then ended (`forced`;
+    /// see [`Options::leave_batch_prompt`]).
     pub skipped: bool,
-    /// The signal's outcome; for a skipped process, only `exited` is meaningful.
+    /// The signal's outcome; for a skipped process, only `exited` and `forced` are meaningful.
     pub result: Result<Outcome, Error>,
 }
 
@@ -568,7 +583,7 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
                     method: None,
                     requested: false,
                     exited: if r.exited < 0 { None } else { Some(r.exited == 1) },
-                    forced: false,
+                    forced: r.forced != 0, // ended at its batch prompt
                     others_may_have_received: false,
                     process_not_ended: false,
                     ctrl_c_ignored: false,
@@ -790,6 +805,11 @@ mod tests {
         let descendants = Options::new().descendants_only(true);
         assert_eq!(
             kill(pid, Signal::Int, &descendants).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+        let leave = Options::new().leave_batch_prompt(true);
+        assert_eq!(
+            kill(pid, Signal::Int, &leave).unwrap_err().kind,
             ErrorKind::InvalidArgument
         );
     }

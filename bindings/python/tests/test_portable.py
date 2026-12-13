@@ -96,6 +96,8 @@ def test_tree_argument_checks() -> None:
         wk.kill_tree(NO_SUCH_PID, "SIGINT", close_ends_process=True)  # type: ignore[call-arg]
     with pytest.raises(TypeError):
         wk.kill_tree(NO_SUCH_PID, "SIGINT", include_root=1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        wk.kill_tree(NO_SUCH_PID, "SIGINT", leave_batch_prompt=1)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="non-empty"):
         asyncio.run(wk.kill_tree_async(NO_SUCH_PID, "SIGINT", methods=[]))
 

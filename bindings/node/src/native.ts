@@ -35,9 +35,9 @@ export interface Native {
        forceAfterMs: number, async: false): NativeOutcome;
   send(pid: number, signal: number, methods: number, flags: number, closeEndMs: number, waitMs: number,
        forceAfterMs: number, async: true): Cancelable<NativeOutcome>;
-  tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
+  tree(pid: number, signal: number, methods: number, flags: number, treeFlags: number, waitMs: number,
        forceAfterMs: number, async: false): NativeTree;
-  tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
+  tree(pid: number, signal: number, methods: number, flags: number, treeFlags: number, waitMs: number,
        forceAfterMs: number, async: true): Cancelable<NativeTree>;
   version(): string;
 }
