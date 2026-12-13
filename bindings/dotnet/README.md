@@ -58,6 +58,7 @@ A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`
 | `AllowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `AllowEndSession` | `Signal.Term` to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `KillReason.FlagRequired`. |
 | `BreakIfCtrlCIgnored` | `Signal.Int` to a process that ignores Ctrl+C: send `Signal.Break` instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `Signal.Close` or `Signal.Term` to end it. |
+| `CtrlCExitCode` | `Signal.Kill` and `ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `CloseEndsProcess` | `Signal.Close` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
 | `Methods` | Delivery methods to allow: `Methods.Kernel32 \| Methods.Helper`, and so on. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr. |

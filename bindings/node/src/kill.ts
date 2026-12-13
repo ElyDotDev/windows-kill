@@ -76,6 +76,11 @@ export interface KillOptions {
    */
   breakIfCtrlCIgnored?: boolean | undefined;
   /**
+   * SIGKILL and forceAfter end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT, as Ctrl+C does)
+   * instead of 1, so its parent sees it as interrupted. Windows only (added in 4.0.0-beta.14).
+   */
+  ctrlCExitCode?: boolean | undefined;
+  /**
    * SIGCLOSE only: wait this many milliseconds (true: 5000, as Windows does) for the target's close
    * handler, then end the process if it is still running, as a real console close does. Windows only.
    */
@@ -281,6 +286,7 @@ const flagAllowTerminate = 0x08;
 const flagAllowConsoleWide = 0x10;
 const flagAllowEndSession = 0x20;
 const flagBreakIfCtrlCIgnored = 0x40;
+const flagCtrlCExitCode = 0x80;
 const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
 const noteCtrlCIgnored = 0x04;
@@ -447,6 +453,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
   if (checkBool('allowEndSession', options.allowEndSession)) request.flags |= flagAllowEndSession;
   if (checkBool('breakIfCtrlCIgnored', options.breakIfCtrlCIgnored)) request.flags |= flagBreakIfCtrlCIgnored;
+  if (checkBool('ctrlCExitCode', options.ctrlCExitCode)) request.flags |= flagCtrlCExitCode;
   if (options.methods !== undefined) {
     if (!Array.isArray(options.methods) || options.methods.length === 0) {
       throw argError('ERR_INVALID_ARG_VALUE', 'The "methods" option must be a non-empty array');

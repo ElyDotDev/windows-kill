@@ -146,7 +146,7 @@ Waited wait_for(HANDLE process, wk_cancel* cancel, DWORD ms) {
     return r == WAIT_OBJECT_0 ? Waited::Exited : r == WAIT_OBJECT_0 + 1 ? Waited::Cancelled : Waited::Timeout;
 }
 
-/* TerminateProcess through the held handle, with the caller's trace flag. Never once cancelled. */
+/* TerminateProcess through the held handle, with the caller's trace and exit-code flags. Never once cancelled. */
 bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     if (cancel != nullptr) {
         AcquireSRWLockExclusive(&cancel->lock); /* wk_cancel_set takes it too: a force and a cancel never cross */
@@ -156,7 +156,8 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     wk_result r{};
     if (cancel == nullptr || !cancel->set) {
         /* No trace under the lock: a write to a full stderr pipe would hold up wk_cancel_set. */
-        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
+        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE,
+                              WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE), 0};
         forced = wk_succeeded(wk_send_handle(process, WK_SIGKILL, &opts, &r)); /* not if it has exited */
         tried = true;
     }

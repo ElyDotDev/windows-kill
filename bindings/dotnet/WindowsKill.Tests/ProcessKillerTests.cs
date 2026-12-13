@@ -53,6 +53,7 @@ public sealed class ProcessKillerTests
         Assert.Equal(Value(header, @"#define WK_NOTE_SENT_BREAK (0x[0-9A-Fa-f]+)u"), Built("NoteSentBreak"));
         Assert.Equal(Value(header, @"#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9A-Fa-f]+)u"), Built("FlagBreakIfCtrlCIgnored"));
         Assert.Equal(Value(header, @"#define WK_TREE_LEAVE_BATCH_PROMPT (0x[0-9A-Fa-f]+)u"), Built("TreeLeaveBatchPrompt"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_CTRL_C_EXIT_CODE (0x[0-9A-Fa-f]+)u"), Built("FlagCtrlCExitCode"));
         Assert.Equal((uint)Signal.Shutdown, Value(header, @"WK_SIGSHUTDOWN = (\d+),")); // one digit: hex and decimal agree
     }
 
@@ -90,6 +91,15 @@ public sealed class ProcessKillerTests
         var outcome = ProcessKiller.Kill(p.Id, Signal.Break, new KillOptions { ForceAfter = TimeSpan.FromMilliseconds(300) });
         Assert.True(outcome.Forced);
         Assert.True(outcome.Exited == true);
+        p.WaitForExit();
+        Assert.Equal(1, p.ExitCode);
+        End(p);
+        p = Ping();
+        outcome = ProcessKiller.Kill(p.Id, Signal.Break,
+            new KillOptions { ForceAfter = TimeSpan.FromMilliseconds(300), CtrlCExitCode = true });
+        Assert.True(outcome.Forced);
+        p.WaitForExit();
+        Assert.Equal(unchecked((int)0xC000013A), p.ExitCode);
         End(p);
     }
 

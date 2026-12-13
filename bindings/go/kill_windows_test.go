@@ -85,6 +85,19 @@ func TestForceAfterEndsOneThatIgnoresIt(t *testing.T) {
 	}
 }
 
+func TestCtrlCExitCodeWhenForced(t *testing.T) {
+	cmd := ping(t)
+	opts := &Options{ForceAfter: 300 * time.Millisecond, CtrlCExitCode: true}
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigBreak, opts)
+	if err != nil || !out.Forced || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+	cmd.Wait()
+	if code := uint32(cmd.ProcessState.ExitCode()); code != 0xC000013A {
+		t.Fatalf("exit code %#x", code)
+	}
+}
+
 func TestThroughAHandle(t *testing.T) {
 	cmd := ping(t)
 	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE|syscall.PROCESS_TERMINATE|0x1000, false, uint32(cmd.Process.Pid))

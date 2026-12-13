@@ -114,6 +114,11 @@ public sealed record KillOptions
     /// at once, with no cleanup, which is why it's opt-in.</summary>
     public bool BreakIfCtrlCIgnored { get; init; }
 
+    /// <summary><see cref="Signal.Kill"/> and <see cref="ForceAfter"/> end the process with exit code 0xC000013A
+    /// (STATUS_CONTROL_C_EXIT, as Ctrl+C does) instead of 1, so its parent sees it as interrupted. Added in
+    /// 4.0.0-beta.14.</summary>
+    public bool CtrlCExitCode { get; init; }
+
     /// <summary><see cref="Signal.Close"/> only: wait up to this long (at most an hour) for the close handler to
     /// return, then end the process if it's still running, as Windows does on a real console close. Not for
     /// trees.</summary>
@@ -395,6 +400,7 @@ public static class ProcessKiller
             Flags = (o.Trace ? Native.FlagDebugTrace : 0) | (o.AllowConsoleWide ? Native.FlagAllowConsoleWide : 0) |
                     (o.AllowEndSession ? Native.FlagAllowEndSession : 0) |
                     (o.BreakIfCtrlCIgnored ? Native.FlagBreakIfCtrlCIgnored : 0) |
+                    (o.CtrlCExitCode ? Native.FlagCtrlCExitCode : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in
             CloseEndMs = o.CloseEndsProcess is { } c ? Math.Max(Ms(c, Native.CloseEndMsMax, nameof(o.CloseEndsProcess)), 1) : 0,
         };

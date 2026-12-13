@@ -81,12 +81,12 @@ test('the helper method refuses a process on this console', options, async (t) =
 test('SIGSHUTDOWN reaches a process through kernel32', options, async (t) => {
   // No listener for it: Windows' default handler ends the process.
   const { child, pids } = await startReady(process.execPath, ['-e', "console.log('ready ' + process.pid); setInterval(() => {}, 1000)"], 1);
-  t.after(() => { cleanup([...pids, child.pid]); });
-  const exited = new Promise((resolve) => { child.removeAllListeners('exit'); child.on('exit', resolve); });
+  t.after(() => { cleanup(pids); });
+  const exitCode = new Promise((resolve) => { child.on('exit', resolve); });
   const result = await wk.kill(child, 'SIGSHUTDOWN', { wait: 15000 });
   assert.equal(result.method, 'kernel32');
   assert.equal(result.exited, true);
-  assert.equal(await exited, 0xC000013A);
+  assert.equal(await exitCode, 0xC000013A);
 });
 
 test('SIGKILL terminates', options, async (t) => {
@@ -98,6 +98,10 @@ test('SIGKILL terminates', options, async (t) => {
   const { child: second, pid: secondPid } = await startChild(t);
   assert.equal(wk.killSync(secondPid, 9, { wait: 15000 }).exited, true, 'Node\'s number for SIGKILL');
   await exited(second);
+  const { child: third, pid: thirdPid } = await startChild(t);
+  const thirdExit = new Promise((resolve) => { third.on('exit', resolve); });
+  assert.equal(wk.killSync(thirdPid, 'SIGKILL', { wait: 15000, ctrlCExitCode: true }).exited, true);
+  assert.equal(await thirdExit, 0xC000013A);
 });
 
 test('wait: ETIMEDOUT when the process stays', options, async (t) => {

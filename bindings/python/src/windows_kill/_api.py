@@ -261,6 +261,7 @@ _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
 _FLAG_ALLOW_END_SESSION = 0x20
 _FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40
+_FLAG_CTRL_C_EXIT_CODE = 0x80
 _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
 _NOTE_PROCESS_NOT_ENDED = 0x02
 _NOTE_CTRL_C_IGNORED = 0x04
@@ -390,6 +391,7 @@ def _prepare(
     allow_console_wide: object = False,
     allow_end_session: object = False,
     break_if_ctrl_c_ignored: object = False,
+    ctrl_c_exit_code: object = False,
     close_ends_process: object = None,
     include_root: object = True,
     leave_batch_prompt: object = False,
@@ -432,6 +434,8 @@ def _prepare(
         request.flags |= _FLAG_ALLOW_END_SESSION
     if _check_bool("break_if_ctrl_c_ignored", break_if_ctrl_c_ignored):
         request.flags |= _FLAG_BREAK_IF_CTRL_C_IGNORED
+    if _check_bool("ctrl_c_exit_code", ctrl_c_exit_code):
+        request.flags |= _FLAG_CTRL_C_EXIT_CODE
     if methods is not None:
         if isinstance(methods, str) or not isinstance(methods, Sequence) or len(methods) == 0:
             raise ValueError("The methods option must be a non-empty sequence of method names")
@@ -971,6 +975,7 @@ def kill(
     trace: bool = False,
     allow_end_session: bool = False,
     break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
 ) -> KillResult:
     """Sends a signal, like os.kill(). Returns the result when it was delivered (or, for SIGTERM, requested),
     and with `wait` (seconds), once the process exited. Raises a WindowsKillError otherwise, unless reject is
@@ -980,7 +985,9 @@ def kill(
     waited for (at least 1 s more if it was ended); result.forced tells. Only once the signal was delivered.
     On Windows the SIGKILL goes through the handle held from before the signal, so never to
     another process given the PID.
-    `wait` then defaults to force_after + 5 and can't be less than it."""
+    `wait` then defaults to force_after + 5 and can't be less than it. With ctrl_c_exit_code, SIGKILL and
+    force_after end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT, as Ctrl+C does) instead
+    of 1, so its parent sees it as interrupted (added in 4.0.0b14)."""
     reject = _check_bool("reject", reject)
     request = _prepare(
         target,
@@ -991,6 +998,7 @@ def kill(
         trace=trace,
         allow_end_session=allow_end_session,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
@@ -1062,6 +1070,7 @@ def kill_tree(
     trace: bool = False,
     allow_end_session: bool = False,
     break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
     leave_batch_prompt: bool = False,
 ) -> KillTreeResult:
     """Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
@@ -1082,6 +1091,7 @@ def kill_tree(
         trace=trace,
         allow_end_session=allow_end_session,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
         include_root=include_root,
         leave_batch_prompt=leave_batch_prompt,
         tree=True,
@@ -1172,6 +1182,7 @@ async def kill_async(
     trace: bool = False,
     allow_end_session: bool = False,
     break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
 ) -> KillResult:
     """kill(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts.
     Cancelling the task ends a wait at once, and nothing is forced after it; the signal was sent already."""
@@ -1185,6 +1196,7 @@ async def kill_async(
         trace=trace,
         allow_end_session=allow_end_session,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
@@ -1205,6 +1217,7 @@ async def kill_tree_async(
     trace: bool = False,
     allow_end_session: bool = False,
     break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
     leave_batch_prompt: bool = False,
 ) -> KillTreeResult:
     """kill_tree(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
@@ -1218,6 +1231,7 @@ async def kill_tree_async(
         trace=trace,
         allow_end_session=allow_end_session,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
         include_root=include_root,
         leave_batch_prompt=leave_batch_prompt,
         tree=True,

@@ -81,6 +81,10 @@ function Send-ProcessSignal {
     With SIGINT: if the process ignores Ctrl+C, send SIGBREAK instead (SentBreak says so). A process without
     a Ctrl+Break handler is ended at once, with no cleanup.
 
+    .PARAMETER CtrlCExitCode
+    SIGKILL and -ForceAfter end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1, so its
+    parent sees it as interrupted.
+
     .PARAMETER CloseEndsProcess
     With SIGCLOSE: end the process after its close handler returns, as a real console close does.
 
@@ -108,6 +112,7 @@ function Send-ProcessSignal {
         [switch]$AllowConsoleWide,
         [switch]$AllowEndSession,
         [switch]$BreakIfCtrlCIgnored,
+        [switch]$CtrlCExitCode,
         [switch]$CloseEndsProcess
     )
     begin {
@@ -124,6 +129,7 @@ function Send-ProcessSignal {
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ignored') }
+        if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         $action = "send $Signal"
         if ($BreakIfCtrlCIgnored -and $Signal -eq 'SIGINT') {
             $action += ' (SIGBREAK instead if it ignores Ctrl+C; one without a Ctrl+Break handler ends without cleanup)'

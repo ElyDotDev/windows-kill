@@ -68,6 +68,17 @@ fn force_after_ends_one_that_ignores_it() {
 }
 
 #[test]
+fn ctrl_c_exit_code_when_forced() {
+    let mut child = ping();
+    let options = Options::new()
+        .force_after(Duration::from_millis(300))
+        .ctrl_c_exit_code(true);
+    let outcome = kill(child.id(), Signal::Break, &options).unwrap();
+    assert_eq!((outcome.forced, outcome.exited), (true, Some(true)));
+    assert_eq!(child.wait().unwrap().code(), Some(0xC000013Au32 as i32));
+}
+
+#[test]
 fn through_a_childs_handle() {
     let child = ping();
     let options = Options::new()
