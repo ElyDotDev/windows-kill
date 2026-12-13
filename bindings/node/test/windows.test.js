@@ -276,6 +276,7 @@ test('killTree ends a cmd.exe left at the batch prompt', options, async (t) => {
   t.after(() => { cleanup([...pids, child.pid]); });
   const exited = new Promise((resolve) => { child.removeAllListeners('exit'); child.on('exit', resolve); });
   // Each step with its own limit, so a hang says where it is.
+  /** @type {<T>(promise: Promise<T>, ms: number, what: string) => Promise<T>} */
   const within = (promise, ms, what) => Promise.race([promise, new Promise((_, reject) => {
     setTimeout(() => { reject(new Error(`${what}: nothing after ${ms} ms`)); }, ms).unref();
   })]);
