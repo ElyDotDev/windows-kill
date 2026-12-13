@@ -373,7 +373,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     const bool watch_prompts = (wait.tree_flags & WK_TREE_END_BATCH_PROMPT) != 0;
     /*
      * Every such cmd.exe at once, checked each kPromptPollMs until `deadline`, so one whose batch file goes on
-     * can't use up the watch of another already asking. Returns the ones ended; sets `cancelled`.
+     * can't use up the watch of another already asking. Returns the ones ended (forced set); sets `cancelled`.
      */
     const auto end_prompts = [&](ULONGLONG deadline, bool& cancelled) {
         std::vector<std::size_t> pending;
@@ -398,6 +398,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                 /* Past the watch, waits only observe: a grace never starts another end. */
                 if (!running && GetTickCount64() <= deadline &&
                     end_at_batch_prompt(targets, parents, results, i, deadline, flags, cancel)) {
+                    results[i].forced = 1; /* at once: a cmd.exe that ran this one counts its exit as this call's */
                     ended.push_back(i);
                 }
                 pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(k));
@@ -415,7 +416,6 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         /* No wait asked: only the skipped cmd.exe are watched, for a short while. */
         bool cancelled = false;
         for (const std::size_t i : end_prompts(GetTickCount64() + kBatchPromptWatchMs, cancelled)) {
-            results[i].forced = 1;
             results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : 0;
         }
     }
@@ -453,9 +453,6 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         }
         const std::vector<std::size_t> ended =
             cancelled ? std::vector<std::size_t>{} : end_prompts(watch_until, cancelled);
-        for (const std::size_t i : ended) {
-            results[i].forced = 1;
-        }
         if (!ended.empty()) { /* one grace for them, from when the last one was ended */
             const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
             deadline = deadline > grace ? deadline : grace;
