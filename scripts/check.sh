@@ -8,20 +8,15 @@
 # (node); uv (python); rustup's cargo with rustfmt, clippy and the x86_64-pc-windows-gnu target, plus g++ and
 # MinGW-w64, which build.rs compiles the library with (rust); Go in
 # ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet); a JDK 21 and Maven (java); PowerShell 7 as a .NET tool,
-# `dotnet tool install --global PowerShell --version 7.4.22` (powershell). See CONTRIBUTING.md.
+# `dotnet tool install --global PowerShell --version 7.4.22`, with the PSScriptAnalyzer module (powershell). clang-format
+# and clang-tidy run through uv (c). See CONTRIBUTING.md; scripts/format.sh fixes what the format checks report.
 set -uo pipefail
 
 export repo; repo=$(cd "$(dirname "$0")/.." && pwd)
 parts=("$@")
 [[ ${#parts[@]} -eq 0 ]] && parts=(c node python rust go dotnet java powershell)
 
-export PATH="$HOME/.cargo/bin:$HOME/.local/go/bin:$HOME/.dotnet:$HOME/.dotnet/tools:$HOME/.local/bin:$PATH"
-export DOTNET_ROOT="${DOTNET_ROOT:-$HOME/.dotnet}" # for pwsh, a .NET tool
-if [[ -d "$HOME/.nvm/versions/node" ]]; then
-    PATH="$(ls -d "$HOME"/.nvm/versions/node/*/bin | sort -V | tail -1):$PATH"
-fi
-export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 # no libicu needed in WSL
+source "$repo/scripts/dev-env.sh"
 
 failed=()
 step() { # step <name> <command...>: runs it, and records a failure without stopping
@@ -39,17 +34,25 @@ check_c() {
         cmake --build "$repo/out/check-linux" --parallel >/dev/null'
     step "c: Linux tests" ctest --test-dir "$repo/out/check-linux" --output-on-failure -Q
     step "c: MinGW x64 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw" \
-        -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
+        -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null &&
         cmake --build "$repo/out/check-mingw" --parallel >/dev/null'
     step "c: MinGW x86 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw32" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
         cmake --build "$repo/out/check-mingw32" --parallel >/dev/null'
+    step "c: clang-format" bash -c 'cd "$repo" && c_files | xargs bash -c '"'"'clang_format --dry-run --Werror "$@"'"'"' _'
+    # .clang-tidy's checks, with the x64 MinGW build's compile commands (the Windows code paths).
+    step "c: clang-tidy" bash -c 'cd "$repo" && python3 -c "
+import json, sys
+seen = {e[\"file\"] for e in json.load(open(sys.argv[1])) if \"/_deps/\" not in e[\"file\"]}
+print(\"\\n\".join(sorted(seen)))" out/check-mingw/compile_commands.json |
+        xargs -P "$(nproc)" -n 1 bash -c '"'"'clang_tidy -p "$repo/out/check-mingw" --quiet "$1"'"'"' _'
 }
 
 check_node() {
     cd "$repo/bindings/node" || return
     [[ -d node_modules ]] || step "node: npm ci" npm ci --ignore-scripts
-    for script in version-check build test typecheck lint check; do
+    for script in version-check build test typecheck lint format:check check; do
         step "node: $script" npm run -s "$script"
     done
 }
@@ -110,6 +113,7 @@ check_dotnet() {
 check_java() {
     cd "$repo/bindings/java" || return
     # The Windows tests (real processes) skip themselves here; they run in CI.
+    step "java: format" mvn -B -ntp -q spotless:check
     step "java: build and test" mvn -B -ntp -q verify
     step "java: javadoc and sources (release profile, unsigned)" mvn -B -ntp -q -P release -DskipTests -Dgpg.skip verify
 }
@@ -129,6 +133,7 @@ check_powershell() {
         exit $bad'
     step "powershell: module manifest" pwsh -NoProfile -NonInteractive -Command \
         'Test-ModuleManifest bindings/powershell/WindowsKill/WindowsKill.psd1 -ErrorAction Stop | Out-Null'
+    step "powershell: PSScriptAnalyzer and formatting" pwsh -NoProfile -NonInteractive -File scripts/powershell-style.ps1
 }
 
 for part in "${parts[@]}"; do
