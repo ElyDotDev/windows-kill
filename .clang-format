@@ -1,0 +1,19 @@
+# clang-format for the C and C++ (scripts/format.sh applies it; scripts/check.sh checks it).
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
+IndentCaseLabels: true
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortLambdasOnASingleLine: Empty
+AllowShortBlocksOnASingleLine: Never
+PointerAlignment: Left
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 0
+SortIncludes: Never
+IncludeBlocks: Preserve
+IndentPPDirectives: AfterHash
+PPIndentWidth: 2

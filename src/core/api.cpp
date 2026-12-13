@@ -58,12 +58,12 @@ static_assert(sizeof(wk_result) == 24);
 static_assert(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reason) == 4);
 /* The status values are ABI too: callers compare them as numbers. */
 static_assert(WK_OK == 0 && WK_ERR_INVALID_ARGUMENT == 1 && WK_ERR_NO_SUCH_PROCESS == 2 && WK_ERR_PERMISSION == 3 &&
-              WK_ERR_NOT_ATTACHED == 4 && WK_ERR_METHOD_UNAVAILABLE == 5 && WK_ERR_SYSTEM == 6 &&
-              WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8,
+                  WK_ERR_NOT_ATTACHED == 4 && WK_ERR_METHOD_UNAVAILABLE == 5 && WK_ERR_SYSTEM == 6 &&
+                  WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8,
               "wk_status values are ABI");
 static_assert(WK_REASON_NONE == 0 && WK_REASON_NOT_SUPPORTED == 1 && WK_REASON_FLAG_REQUIRED == 2 &&
-              WK_REASON_HELPER_MISSING == 3 && WK_REASON_SHARED_CONSOLE == 4 && WK_REASON_NO_WINDOW == 5 &&
-              WK_REASON_HELPER_MISMATCH == 6 && WK_REASON_OTHERS_ON_CONSOLE == 7 && WK_REASON_ROUTINE_MISMATCH == 8,
+                  WK_REASON_HELPER_MISSING == 3 && WK_REASON_SHARED_CONSOLE == 4 && WK_REASON_NO_WINDOW == 5 &&
+                  WK_REASON_HELPER_MISMATCH == 6 && WK_REASON_OTHERS_ON_CONSOLE == 7 && WK_REASON_ROUTINE_MISMATCH == 8,
               "wk_reason values are ABI");
 
 /* struct_size of the first wk_options layout: struct_size, methods, flags. */
@@ -76,10 +76,10 @@ static_assert(kMinOptionsSize == 12);
  * existing caller gets.
  */
 constexpr std::uint32_t kKnownMethods = WK_METHOD_DEFAULT | WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP |
-                                       WK_METHOD_WINDOW_CLOSE | WK_METHOD_TERMINATE;
-constexpr std::uint32_t kKnownFlags =
-    WK_FLAG_DEBUG_TRACE | WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE | WK_FLAG_ALLOW_END_SESSION |
-    WK_FLAG_BREAK_IF_CTRL_C_IGNORED | WK_FLAG_CTRL_C_EXIT_CODE;
+                                        WK_METHOD_WINDOW_CLOSE | WK_METHOD_TERMINATE;
+constexpr std::uint32_t kKnownFlags = WK_FLAG_DEBUG_TRACE | WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE |
+                                      WK_FLAG_ALLOW_END_SESSION | WK_FLAG_BREAK_IF_CTRL_C_IGNORED |
+                                      WK_FLAG_CTRL_C_EXIT_CODE;
 
 using wk::core::whole_fields;
 
@@ -114,8 +114,7 @@ bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, s
         close_end_ms = opts->close_end_ms;
     }
     /* An empty list is refused, not read as the default set: WK_METHOD_DEFAULT asks for that. */
-    if (opts->methods == WK_METHOD_NONE || (opts->methods & ~kKnownMethods) != 0 ||
-        (opts->flags & ~kKnownFlags) != 0) {
+    if (opts->methods == WK_METHOD_NONE || (opts->methods & ~kKnownMethods) != 0 || (opts->flags & ~kKnownFlags) != 0) {
         return false;
     }
     flags = opts->flags;
@@ -252,12 +251,12 @@ wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
         return invalid(); /* not a process handle, or no PROCESS_QUERY_LIMITED_INFORMATION access */
     }
     switch (wk::core::poll_target(process)) {
-    case wk::core::WaitState::CannotWait:
-        return invalid(); /* no SYNCHRONIZE: whether it has exited can't be told for sure */
-    case wk::core::WaitState::Exited:
-        return no_such_process();
-    case wk::core::WaitState::Running:
-        break;
+        case wk::core::WaitState::CannotWait:
+            return invalid(); /* no SYNCHRONIZE: whether it has exited can't be told for sure */
+        case wk::core::WaitState::Exited:
+            return no_such_process();
+        case wk::core::WaitState::Running:
+            break;
     }
 
     wk::core::Request request{pid, sig, flags, close_end_ms};
@@ -297,30 +296,51 @@ wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options*
 
 const char* WK_CALL wk_reason_string(wk_reason reason) {
     switch (reason) {
-        case WK_REASON_NONE:              return "none";
-        case WK_REASON_NOT_SUPPORTED:     return "signal or target not supported by any enabled method";
-        case WK_REASON_FLAG_REQUIRED:     return "an opt-in flag is required (see WK_FLAG_ALLOW_*)";
-        case WK_REASON_HELPER_MISSING:    return "a helper executable is missing next to the library, or can't start";
-        case WK_REASON_SHARED_CONSOLE:    return "the caller shares the target's console";
-        case WK_REASON_NO_WINDOW:         return "the target has no top-level window";
-        case WK_REASON_OTHERS_ON_CONSOLE: return "other processes share the target's console and would be signaled too (WK_FLAG_ALLOW_CONSOLE_WIDE allows it)";
-        case WK_REASON_HELPER_MISMATCH:   return "a helper executable next to the library is from another version; install the helpers that came with this library";
-        case WK_REASON_ROUTINE_MISMATCH:  return "the Ctrl handler routine is at a different address in the target (another kernelbase.dll, such as in a container)";
+        case WK_REASON_NONE:
+            return "none";
+        case WK_REASON_NOT_SUPPORTED:
+            return "signal or target not supported by any enabled method";
+        case WK_REASON_FLAG_REQUIRED:
+            return "an opt-in flag is required (see WK_FLAG_ALLOW_*)";
+        case WK_REASON_HELPER_MISSING:
+            return "a helper executable is missing next to the library, or can't start";
+        case WK_REASON_SHARED_CONSOLE:
+            return "the caller shares the target's console";
+        case WK_REASON_NO_WINDOW:
+            return "the target has no top-level window";
+        case WK_REASON_OTHERS_ON_CONSOLE:
+            return "other processes share the target's console and would be signaled too (WK_FLAG_ALLOW_CONSOLE_WIDE "
+                   "allows it)";
+        case WK_REASON_HELPER_MISMATCH:
+            return "a helper executable next to the library is from another version; install the helpers that came "
+                   "with this library";
+        case WK_REASON_ROUTINE_MISMATCH:
+            return "the Ctrl handler routine is at a different address in the target (another kernelbase.dll, such as "
+                   "in a container)";
     }
     return "unknown reason";
 }
 
 const char* WK_CALL wk_status_string(wk_status status) {
     switch (status) {
-        case WK_OK:                       return "ok";
-        case WK_ERR_INVALID_ARGUMENT:     return "invalid argument";
-        case WK_ERR_NO_SUCH_PROCESS:      return "no such process";
-        case WK_ERR_PERMISSION:           return "permission denied";
-        case WK_ERR_NOT_ATTACHED:         return "target is not attached to a console";
-        case WK_ERR_METHOD_UNAVAILABLE:   return "no delivery method succeeded";
-        case WK_ERR_SYSTEM:               return "system error";
-        case WK_REQUESTED:                return "requested (the target may still refuse)";
-        case WK_ERR_BUFFER_TOO_SMALL:     return "buffer too small";
+        case WK_OK:
+            return "ok";
+        case WK_ERR_INVALID_ARGUMENT:
+            return "invalid argument";
+        case WK_ERR_NO_SUCH_PROCESS:
+            return "no such process";
+        case WK_ERR_PERMISSION:
+            return "permission denied";
+        case WK_ERR_NOT_ATTACHED:
+            return "target is not attached to a console";
+        case WK_ERR_METHOD_UNAVAILABLE:
+            return "no delivery method succeeded";
+        case WK_ERR_SYSTEM:
+            return "system error";
+        case WK_REQUESTED:
+            return "requested (the target may still refuse)";
+        case WK_ERR_BUFFER_TOO_SMALL:
+            return "buffer too small";
     }
     return "unknown status";
 }

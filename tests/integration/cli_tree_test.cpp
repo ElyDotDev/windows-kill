@@ -110,8 +110,8 @@ bool start_tree(const std::wstring& name, int depth, Tree& tree, const std::wstr
             end_tree(tree);
             return false;
         }
-        tree.handles[i] = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
-                                      tree.pids[i]);
+        tree.handles[i] =
+            OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, tree.pids[i]);
     }
     Sleep(kSettleMs);
     return true;
@@ -165,7 +165,7 @@ void library_case() {
         }
         wk::descendants by_handle = wk::open_descendants_handle(tree.handles[0]);
         CHECK(by_handle.size() == 2);
-        found = std::move(by_handle); /* closes the first list's handles */
+        found = std::move(by_handle);                  /* closes the first list's handles */
         CHECK(found.size() == 2 && by_handle.empty()); // NOLINT(bugprone-use-after-move): moved-from is empty
         bool threw = false;
         try {
@@ -249,7 +249,7 @@ void batch_case(const std::wstring& cli, Batch mode) {
         return;
     }
     const std::wstring wide = L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir + L"\" batch 0" + node_mode +
-        L"\r\necho done> \"" + after + L"\"\r\n";
+                              L"\r\necho done> \"" + after + L"\"\r\n";
     std::string text; /* the paths are ASCII */
     for (const wchar_t c : wide) {
         text.push_back(static_cast<char>(c));
@@ -275,7 +275,8 @@ void batch_case(const std::wstring& cli, Batch mode) {
         return;
     }
     Sleep(kSettleMs);
-    const wchar_t* extra = mode == Batch::IgnoresForced ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code --trace"
+    const wchar_t* extra = mode == Batch::IgnoresForced
+                               ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code --trace"
                            : mode == Batch::CtrlCExitEndWait   ? L" --end-batch-prompt --wait=10000"
                            : mode == Batch::CtrlCExitEndNoWait ? L" --end-batch-prompt"
                            : mode == Batch::CtrlCExitLeft      ? L"" /* a wait would report it still running */
@@ -287,8 +288,7 @@ void batch_case(const std::wstring& cli, Batch mode) {
                 mode == Batch::IgnoresForced ? L"node ignores Ctrl+C"
                 : ctrl_c_exit                ? L"node exits 0xC000013A"
                                              : L"node exits 0",
-                extra, code, signals_of(L"batch"),
-                static_cast<unsigned long>(cmd_exit), went_on ? "yes" : "no");
+                extra, code, signals_of(L"batch"), static_cast<unsigned long>(cmd_exit), went_on ? "yes" : "no");
     CHECK(code == 0);
     CHECK(signals_of(L"batch") == (mode == Batch::IgnoresForced ? 0 : 1));
     switch (mode) {

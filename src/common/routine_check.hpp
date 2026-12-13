@@ -3,11 +3,11 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
+#  include <cstddef>
+#  include <cstdint>
+#  include <cstring>
 
 namespace wk::common {
 

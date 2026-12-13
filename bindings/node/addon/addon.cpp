@@ -116,8 +116,7 @@ SendOutcome from_library(const wk_process_result& r) {
 SendOutcome run_send(const SendRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, 0);
     wk_process_result r{};
-    wk_send_wait(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
-                 &r);
+    wk_send_wait(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr, &r);
     return from_library(r);
 }
 
@@ -169,11 +168,11 @@ Outcome run_safely(Outcome (*run)(const Request&), const Request& request) noexc
 /* ---- JavaScript conversions ---------------------------------------------------------------- */
 
 /* Returns from the calling function with nullptr (a pending exception) when a Node-API call fails. */
-#define WK_NAPI(call)                                                                                  \
-    do {                                                                                               \
-        if ((call) != napi_ok) {                                                                       \
-            return nullptr;                                                                            \
-        }                                                                                              \
+#define WK_NAPI(call)                                                                                                  \
+    do {                                                                                                               \
+        if ((call) != napi_ok) {                                                                                       \
+            return nullptr;                                                                                            \
+        }                                                                                                              \
     } while (0)
 
 napi_value throw_type_error(napi_env env, const char* message) {
@@ -218,7 +217,7 @@ napi_value tree_to_js(napi_env env, const TreeOutcome& t) {
         WK_NAPI(napi_set_element(env, entries, i, entry));
     }
     if (!set_number(env, object, "status", t.status) || !set_number(env, object, "win32Error", t.win32_error) ||
-        !set_number(env, object, "unopened", t.unopened) ) {
+        !set_number(env, object, "unopened", t.unopened)) {
         return nullptr;
     }
     WK_NAPI(napi_set_named_property(env, object, "entries", entries));
@@ -277,8 +276,7 @@ void link_closing(void* arg) {
     (*ref)->alive = false;
 }
 
-template <typename Request, typename Outcome>
-struct Job {
+template <typename Request, typename Outcome> struct Job {
     Request request;
     Outcome outcome;
     napi_deferred deferred = nullptr;
@@ -392,10 +390,10 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
         napi_release_threadsafe_function(link->tsfn, napi_tsfn_release);
         return 0;
     };
-    /* A 256 KB stack, reserved: plenty for this code and the library (their largest buffers are a few hundred bytes), and one call
-       per process in a large Promise.all doesn't use up a 32-bit address space. */
-    const HANDLE thread = CreateThread(nullptr, 256 * 1024, work, job.get(), STACK_SIZE_PARAM_IS_A_RESERVATION,
-                                       nullptr);
+    /* A 256 KB stack, reserved: plenty for this code and the library (their largest buffers are a few hundred bytes),
+       and one call per process in a large Promise.all doesn't use up a 32-bit address space. */
+    const HANDLE thread =
+        CreateThread(nullptr, 256 * 1024, work, job.get(), STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (thread == nullptr) {
         napi_remove_env_cleanup_hook(env, link_closing, job->hook_arg);
         delete job->hook_arg;
@@ -411,8 +409,7 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
 /* ---- Exported functions -------------------------------------------------------------------- */
 
 /* The Promise form's cancel event; false (an exception pending) if it can't be made. */
-template <typename Request>
-bool make_cancel(napi_env env, Request& request) {
+template <typename Request> bool make_cancel(napi_env env, Request& request) {
     try {
         request.cancel = std::make_shared<Cancel>();
     } catch (...) {

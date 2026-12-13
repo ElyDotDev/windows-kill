@@ -8,7 +8,7 @@
 #include <windows_kill.h>
 
 #if defined(_WIN32)
-#include <windows.h>
+#  include <windows.h>
 
 int main(void) {
     printf("windows-kill %s\n", wk_version_string());

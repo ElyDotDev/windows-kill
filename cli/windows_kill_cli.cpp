@@ -44,7 +44,7 @@
 #include <exception>
 
 #if defined(_WIN32)
-#include <windows.h>
+#  include <windows.h>
 #endif
 
 #include "windows_kill.h"
@@ -55,10 +55,10 @@
 #include <vector>
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
-#include "common/helper_codes.hpp"
-#include "helper/wk_helper.hpp"
+#  include "common/helper_codes.hpp"
+#  include "helper/wk_helper.hpp"
 
-#include <string>
+#  include <string>
 #endif
 
 namespace {
@@ -86,28 +86,28 @@ enum ExitCode : int {
 struct SignalName {
     const char* long_name;
     const char* short_name;
-    wk_signal   sig;
+    wk_signal sig;
     const char* description;
 };
 
 constexpr SignalName kSignals[] = {
     {"-SIGBREAK", "-1", WK_SIGBREAK, "CTRL + Break"},
-    {"-SIGINT",   "-2", WK_SIGINT,   "CTRL + C"},
+    {"-SIGINT", "-2", WK_SIGINT, "CTRL + C"},
     {"-SIGCLOSE", "-3", WK_SIGCLOSE, "console close event, to the target only"},
     {"-SIGSHUTDOWN", "-6", WK_SIGSHUTDOWN, "shutdown event, to the target only"},
-    {"-SIGTERM",  "-15", WK_SIGTERM,  "graceful close: ask the app to close"},
-    {"-SIGKILL",  "-9",  WK_SIGKILL,  "forced kill (TerminateProcess; needs --allow-terminate)"},
+    {"-SIGTERM", "-15", WK_SIGTERM, "graceful close: ask the app to close"},
+    {"-SIGKILL", "-9", WK_SIGKILL, "forced kill (TerminateProcess; needs --allow-terminate)"},
 };
 
 struct MethodName {
     const char* name;
-    wk_method   method;
+    wk_method method;
 };
 
 constexpr MethodName kMethods[] = {
-    {"helper",    WK_METHOD_HELPER_ATTACH},
-    {"kernel32",  WK_METHOD_KERNEL32_LOOKUP},
-    {"window",    WK_METHOD_WINDOW_CLOSE},
+    {"helper", WK_METHOD_HELPER_ATTACH},
+    {"kernel32", WK_METHOD_KERNEL32_LOOKUP},
+    {"window", WK_METHOD_WINDOW_CLOSE},
     {"terminate", WK_METHOD_TERMINATE},
 };
 
@@ -187,63 +187,62 @@ void print_version() {
 }
 
 void print_help() {
-    std::printf(
-        "You should give the signal type and the pid to send the signal.\n"
-        "Example: windows-kill -SIGINT 1236\n"
-        "Options:\n"
-        "  -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)\n"
-        "  -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)\n"
-        "  -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its\n"
-        "                     handler returns TRUE, the process keeps running unless\n"
-        "                     --close-ends-process is given\n"
-        "  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when\n"
-        "                     Windows shuts down or a container stops. .NET apps on the Generic\n"
-        "                     Host (ASP.NET Core) stop gracefully on it\n"
-        "  -l                 list of signal types\n"
-        "  --version          print the version and exit\n"
-        "  -h                 this help\n"
-        "  -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or for a console\n"
-        "                     app, its close event (to the target only). The app may refuse\n"
-        "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
-        "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
-        "                     The list is used as given; --allow-* adds a method only without it\n"
-        "  --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows\n"
-        "                     does) for the handler, then end the process if it is still running\n"
-        "  --allow-terminate  allow the terminate method (for -SIGKILL)\n"
-        "  --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's\n"
-        "                     console, as typing Ctrl+C there would (its children too). Used only\n"
-        "                     when the target can't be signaled alone\n"
-        "  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)\n"
-        "                     to close, as an installer does: the end-session messages\n"
-        "  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that\n"
-        "                     ignores Ctrl+C. One without a Ctrl+Break handler is ended\n"
-        "                     at once, with no cleanup\n"
-        "  --wait=MS          after a successful send or request, wait up to MS (at most 3600000)\n"
-        "                     for the process to exit; exit 8 if it is still running\n"
-        "  --force-after=MS   if the process is still running MS after the signal, end it\n"
-        "                     (TerminateProcess), then wait for it to exit. --wait defaults\n"
-        "                     to MS + 5000. With --tree, MS counts from the last send, and\n"
-        "                     it ends each process the signal reached, except a skipped\n"
-        "                     cmd.exe\n"
-        "  --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code\n"
-        "                     0xC000013A, as Ctrl+C does, instead of 1: its parent sees it\n"
-        "                     as interrupted\n"
-        "  --tree             signal the process and all its descendants (children, their\n"
-        "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
-        "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
-        "                     and Ctrl+Break (it goes on when they exit). Not with\n"
-        "                     --allow-console-wide or --close-ends-process\n"
-        "  --children         signal its descendants only; exit 3 if it has none\n"
-        "  --end-batch-prompt  with --tree or --children: if a child of a skipped cmd.exe\n"
-        "                     ends by Ctrl+C, that cmd.exe asks \"Terminate batch job (Y/N)?\";\n"
-        "                     end it then (watched for --wait, or 5000 ms without it). Not for\n"
-        "                     an interactive cmd.exe, which it would close\n"
-        "  --trace            print each delivery attempt to stderr\n"
-        "  --json             print the result as one JSON object, for scripts; the exit\n"
-        "                     code is the same\n"
-        "A process started in a new process group without a console of its own (and\n"
-        "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
-        "nothing happens. -SIGBREAK (or --break-if-ignored) reaches such a process.\n");
+    std::printf("You should give the signal type and the pid to send the signal.\n"
+                "Example: windows-kill -SIGINT 1236\n"
+                "Options:\n"
+                "  -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)\n"
+                "  -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)\n"
+                "  -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its\n"
+                "                     handler returns TRUE, the process keeps running unless\n"
+                "                     --close-ends-process is given\n"
+                "  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when\n"
+                "                     Windows shuts down or a container stops. .NET apps on the Generic\n"
+                "                     Host (ASP.NET Core) stop gracefully on it\n"
+                "  -l                 list of signal types\n"
+                "  --version          print the version and exit\n"
+                "  -h                 this help\n"
+                "  -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or for a console\n"
+                "                     app, its close event (to the target only). The app may refuse\n"
+                "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
+                "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
+                "                     The list is used as given; --allow-* adds a method only without it\n"
+                "  --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows\n"
+                "                     does) for the handler, then end the process if it is still running\n"
+                "  --allow-terminate  allow the terminate method (for -SIGKILL)\n"
+                "  --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's\n"
+                "                     console, as typing Ctrl+C there would (its children too). Used only\n"
+                "                     when the target can't be signaled alone\n"
+                "  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)\n"
+                "                     to close, as an installer does: the end-session messages\n"
+                "  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that\n"
+                "                     ignores Ctrl+C. One without a Ctrl+Break handler is ended\n"
+                "                     at once, with no cleanup\n"
+                "  --wait=MS          after a successful send or request, wait up to MS (at most 3600000)\n"
+                "                     for the process to exit; exit 8 if it is still running\n"
+                "  --force-after=MS   if the process is still running MS after the signal, end it\n"
+                "                     (TerminateProcess), then wait for it to exit. --wait defaults\n"
+                "                     to MS + 5000. With --tree, MS counts from the last send, and\n"
+                "                     it ends each process the signal reached, except a skipped\n"
+                "                     cmd.exe\n"
+                "  --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code\n"
+                "                     0xC000013A, as Ctrl+C does, instead of 1: its parent sees it\n"
+                "                     as interrupted\n"
+                "  --tree             signal the process and all its descendants (children, their\n"
+                "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
+                "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
+                "                     and Ctrl+Break (it goes on when they exit). Not with\n"
+                "                     --allow-console-wide or --close-ends-process\n"
+                "  --children         signal its descendants only; exit 3 if it has none\n"
+                "  --end-batch-prompt  with --tree or --children: if a child of a skipped cmd.exe\n"
+                "                     ends by Ctrl+C, that cmd.exe asks \"Terminate batch job (Y/N)?\";\n"
+                "                     end it then (watched for --wait, or 5000 ms without it). Not for\n"
+                "                     an interactive cmd.exe, which it would close\n"
+                "  --trace            print each delivery attempt to stderr\n"
+                "  --json             print the result as one JSON object, for scripts; the exit\n"
+                "                     code is the same\n"
+                "A process started in a new process group without a console of its own (and\n"
+                "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
+                "nothing happens. -SIGBREAK (or --break-if-ignored) reaches such a process.\n");
 }
 
 void print_list() {
@@ -282,15 +281,24 @@ void report_exit(const wk_process_result& r, unsigned long wait_ms) {
 
 int exit_for(wk_status status) {
     switch (status) {
-        case WK_OK:                       return kOk;
-        case WK_REQUESTED:                return kOk;
-        case WK_ERR_INVALID_ARGUMENT:     return kInvalidArgument;
-        case WK_ERR_NO_SUCH_PROCESS:      return kNoSuchProcess;
-        case WK_ERR_PERMISSION:           return kPermission;
-        case WK_ERR_NOT_ATTACHED:         return kNotAttached;
-        case WK_ERR_METHOD_UNAVAILABLE:   return kMethodUnavailable;
-        case WK_ERR_SYSTEM:               return kSystem;
-        case WK_ERR_BUFFER_TOO_SMALL:     return kSystem;
+        case WK_OK:
+            return kOk;
+        case WK_REQUESTED:
+            return kOk;
+        case WK_ERR_INVALID_ARGUMENT:
+            return kInvalidArgument;
+        case WK_ERR_NO_SUCH_PROCESS:
+            return kNoSuchProcess;
+        case WK_ERR_PERMISSION:
+            return kPermission;
+        case WK_ERR_NOT_ATTACHED:
+            return kNotAttached;
+        case WK_ERR_METHOD_UNAVAILABLE:
+            return kMethodUnavailable;
+        case WK_ERR_SYSTEM:
+            return kSystem;
+        case WK_ERR_BUFFER_TOO_SMALL:
+            return kSystem;
     }
     return kSystem;
 }
@@ -308,8 +316,8 @@ wk_signal sent_signal(const wk_process_result& result, wk_signal sig) {
 void print_result(const wk_process_result& result, wk_signal asked, unsigned long pid) {
     const wk_signal sig = sent_signal(result, asked);
     if (result.status == WK_REQUESTED) {
-        std::printf("Request sent (the app may still refuse). type: %s | pid: %lu | method: %s\n",
-                    signal_name(sig), pid, method_name(result.method_used));
+        std::printf("Request sent (the app may still refuse). type: %s | pid: %lu | method: %s\n", signal_name(sig),
+                    pid, method_name(result.method_used));
         return;
     }
     if (close_end_failed(result)) {
@@ -320,8 +328,8 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
         return;
     }
     if (result.status == WK_OK) {
-        std::printf("Signal sent successfully. type: %s | pid: %lu | method: %s\n",
-                    signal_name(sig), pid, method_name(result.method_used));
+        std::printf("Signal sent successfully. type: %s | pid: %lu | method: %s\n", signal_name(sig), pid,
+                    method_name(result.method_used));
         if ((result.notes & WK_NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0) {
             std::fprintf(stderr, "Warning: another process joined the target's console during the send and may "
                                  "have received the signal too.\n");
@@ -355,26 +363,28 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
                 std::fprintf(stderr, "Error: the app has no visible window. --allow-end-session asks it to close "
                                      "the way an installer does.\n");
             } else {
-                std::fprintf(stderr, "Error: no delivery method succeeded: %s (try --trace).\n", wk_reason_string(result.reason));
+                std::fprintf(stderr, "Error: no delivery method succeeded: %s (try --trace).\n",
+                             wk_reason_string(result.reason));
             }
             break;
         default:
             std::fprintf(stderr, "Error: %s (win32 error %lu)\n", wk_status_string(result.status),
-                        static_cast<unsigned long>(result.win32_error));
+                         static_cast<unsigned long>(result.win32_error));
             break;
     }
 }
 
 /* --json names: the same as the npm and Python packages' results. */
 const char* status_key(int32_t status) {
-    static const char* const kKeys[] = {"ok",     "invalid-argument", "no-such-process", "permission", "not-attached",
-                                        "method-unavailable", "system", "requested", "system"};
+    static const char* const kKeys[] = {"ok",         "invalid-argument", "no-such-process",
+                                        "permission", "not-attached",     "method-unavailable",
+                                        "system",     "requested",        "system"};
     return status >= 0 && status < 9 ? kKeys[status] : "system";
 }
 
 const char* reason_key(int32_t reason) {
-    static const char* const kKeys[] = {nullptr,         "not-supported",   "flag-required",
-                                        "helper-missing", "shared-console", "no-window",
+    static const char* const kKeys[] = {nullptr,           "not-supported",     "flag-required",
+                                        "helper-missing",  "shared-console",    "no-window",
                                         "helper-mismatch", "others-on-console", "routine-mismatch"};
     return reason > 0 && reason < 9 ? kKeys[reason] : nullptr;
 }
@@ -409,8 +419,8 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
                 json_bool((result.notes & WK_NOTE_OTHERS_MAY_HAVE_RECEIVED) != 0),
                 json_bool((result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0),
                 json_bool((result.notes & WK_NOTE_CTRL_C_IGNORED) != 0),
-                json_bool((result.notes & WK_NOTE_SENT_BREAK) != 0),
-                exited < 0 ? "null" : json_bool(exited == 1), json_bool(forced));
+                json_bool((result.notes & WK_NOTE_SENT_BREAK) != 0), exited < 0 ? "null" : json_bool(exited == 1),
+                json_bool(forced));
 }
 
 #if defined(_WIN32)
@@ -425,7 +435,8 @@ int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal si
                                  ? list_status
                                  : WK_ERR_SYSTEM;
     std::printf("{\"ok\":%s,\"list_status\":\"%s\",\"pid\":%lu,\"signal\":\"%s\",\"unopened\":%lu,\"processes\":[",
-                json_bool(code == kOk), status_key(listed), pid, signal_name(sig), static_cast<unsigned long>(unopened));
+                json_bool(code == kOk), status_key(listed), pid, signal_name(sig),
+                static_cast<unsigned long>(unopened));
     for (std::size_t i = 0; i < entries.size(); ++i) {
         std::printf(i == 0 ? "{" : ",{");
         print_json_fields(entries[i], sig);
@@ -481,14 +492,17 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     }
 
     /* Signaled, or skipped: --wait waits for those too. */
-    const auto waited_for = [](const wk_process_result& e) { return e.skipped != 0 || wk_succeeded(e.status); };
+    const auto waited_for = [](const wk_process_result& e) {
+        return e.skipped != 0 || wk_succeeded(e.status);
+    };
     for (const wk_process_result& entry : entries) {
         const unsigned long entry_pid = entry.pid;
         if (entry.skipped != 0) {
             if (!g_json) {
-                std::printf("Skipped process %lu (cmd.exe with child processes): it goes on when they exit; given %s it "
-                            "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
-                            entry_pid, signal_name(sig));
+                std::printf(
+                    "Skipped process %lu (cmd.exe with child processes): it goes on when they exit; given %s it "
+                    "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
+                    entry_pid, signal_name(sig));
                 if (entry.forced != 0) {
                     std::printf("Ending process %lu: a child of it ended by Ctrl+C, so it was waiting at \"Terminate "
                                 "batch job (Y/N)?\".\n",
@@ -583,8 +597,8 @@ int main(int argc, char* argv[]) {
     bool wait_requested = false; /* --wait=0 is a request too: check at once whether it has exited */
     long force_after_ms = -1;    /* --force-after; -1: never */
     uint32_t close_end_ms = 0;
-    bool tree = false;     /* --tree */
-    bool children = false; /* --children */
+    bool tree = false;       /* --tree */
+    bool children = false;   /* --children */
     bool end_prompt = false; /* --end-batch-prompt */
 
     for (int i = 1; i < argc; ++i) {

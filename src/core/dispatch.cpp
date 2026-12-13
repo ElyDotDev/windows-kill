@@ -16,18 +16,18 @@ constexpr std::uint32_t kQueryAndRead = 0x1000 | 0x0010; /* PROCESS_QUERY_LIMITE
 
 constexpr std::array<Strategy, 4> kStrategies{{
     {WK_METHOD_KERNEL32_LOOKUP, "kernel32-lookup", kernel32_lookup},
-    {WK_METHOD_HELPER_ATTACH,   "helper-attach",   helper_attach},
-    {WK_METHOD_WINDOW_CLOSE,    "window-close",    window_close},
-    {WK_METHOD_TERMINATE,       "terminate",       terminate},
+    {WK_METHOD_HELPER_ATTACH, "helper-attach", helper_attach},
+    {WK_METHOD_WINDOW_CLOSE, "window-close", window_close},
+    {WK_METHOD_TERMINATE, "terminate", terminate},
 }};
 
 void trace(std::uint32_t flags, const char* name, const Outcome& outcome) {
     if ((flags & WK_FLAG_DEBUG_TRACE) == 0) {
         return;
     }
-    std::fprintf(stderr, "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx\n",
-                 name, static_cast<int>(outcome.attempt),
-                 static_cast<unsigned long>(outcome.win32_error), static_cast<unsigned long>(outcome.notes));
+    std::fprintf(stderr, "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx\n", name,
+                 static_cast<int>(outcome.attempt), static_cast<unsigned long>(outcome.win32_error),
+                 static_cast<unsigned long>(outcome.notes));
 }
 
 /* WK_NOTE_CTRL_C_IGNORED if the target ignores Ctrl+C, read before anything is sent; 0 if not or unknown. */
@@ -65,15 +65,24 @@ const Strategy* strategies(std::size_t& count) {
 
 int reason_rank(wk_reason reason) {
     switch (reason) {
-        case WK_REASON_FLAG_REQUIRED:     return 6;
-        case WK_REASON_HELPER_MISSING:    return 5;
-        case WK_REASON_HELPER_MISMATCH:   return 5;
-        case WK_REASON_ROUTINE_MISMATCH:  return 5;
-        case WK_REASON_SHARED_CONSOLE:    return 4;
-        case WK_REASON_OTHERS_ON_CONSOLE: return 4;
-        case WK_REASON_NO_WINDOW:         return 3;
-        case WK_REASON_NOT_SUPPORTED:     return 1;
-        default:                          return 0;
+        case WK_REASON_FLAG_REQUIRED:
+            return 6;
+        case WK_REASON_HELPER_MISSING:
+            return 5;
+        case WK_REASON_HELPER_MISMATCH:
+            return 5;
+        case WK_REASON_ROUTINE_MISMATCH:
+            return 5;
+        case WK_REASON_SHARED_CONSOLE:
+            return 4;
+        case WK_REASON_OTHERS_ON_CONSOLE:
+            return 4;
+        case WK_REASON_NO_WINDOW:
+            return 3;
+        case WK_REASON_NOT_SUPPORTED:
+            return 1;
+        default:
+            return 0;
     }
 }
 

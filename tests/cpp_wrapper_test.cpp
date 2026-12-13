@@ -15,12 +15,12 @@ namespace {
 
 int failures = 0;
 
-#define CHECK(cond)                                                                \
-    do {                                                                           \
-        if (!(cond)) {                                                             \
-            std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #cond); \
-            ++failures;                                                            \
-        }                                                                          \
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #cond);                              \
+            ++failures;                                                                                                \
+        }                                                                                                              \
     } while (0)
 
 /* The wrapper's values are the C API's values. */
@@ -37,7 +37,8 @@ static_assert(static_cast<std::uint32_t>(wk::flag::allow_terminate | wk::flag::d
 static_assert(std::is_base_of_v<std::runtime_error, wk::error>);
 /* wk::descendants owns handles: it moves, but never copies. */
 static_assert(!std::is_copy_constructible_v<wk::descendants> && !std::is_copy_assignable_v<wk::descendants>);
-static_assert(std::is_nothrow_move_constructible_v<wk::descendants> && std::is_nothrow_move_assignable_v<wk::descendants>);
+static_assert(std::is_nothrow_move_constructible_v<wk::descendants> &&
+              std::is_nothrow_move_assignable_v<wk::descendants>);
 
 void test_version() {
     const wk::version_info v = wk::version();

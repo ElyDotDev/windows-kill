@@ -14,13 +14,13 @@
 namespace {
 
 bool start_in_this_console(const std::wstring& exe, const std::wstring& marker, const std::wstring& ready,
-                          DWORD flags = 0) {
+                           DWORD flags = 0) {
     std::wstring command = L"\"" + exe + L"\" \"" + marker + L"\" \"" + ready + L"\"";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};
-    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr,
-                        &startup, &info)) {
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &startup,
+                        &info)) {
         return false;
     }
     CloseHandle(info.hThread);

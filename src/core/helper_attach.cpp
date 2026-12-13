@@ -15,9 +15,9 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include <string>
+#  include <string>
 
 namespace wk::core {
 
@@ -29,10 +29,10 @@ Outcome helper_attach(const Request& request) {
 
     /* "console" refuses when other processes share the target's console; "console-wide" allows it. */
     const wchar_t* mode = (request.flags & WK_FLAG_ALLOW_CONSOLE_WIDE) != 0 ? L"console-wide " : L"console ";
-    const std::wstring args = mode + std::to_wstring(request.pid) + L" " +
-                              std::to_wstring(request.sig == WK_SIGBREAK ? wk::common::kHelperEventBreak
-                                                                         : wk::common::kHelperEventCtrlC) + L" " +
-                              std::to_wstring(GetCurrentProcessId());
+    const std::wstring args =
+        mode + std::to_wstring(request.pid) + L" " +
+        std::to_wstring(request.sig == WK_SIGBREAK ? wk::common::kHelperEventBreak : wk::common::kHelperEventCtrlC) +
+        L" " + std::to_wstring(GetCurrentProcessId());
 
     return helper_run_outcome(run_helper(HelperProgram::Native, args));
 }

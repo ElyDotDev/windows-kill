@@ -11,8 +11,7 @@ namespace wk::common {
  * to integers that is defined everywhere; std::bit_cast is, and it refuses types of different
  * sizes at compile time.
  */
-template <typename To, typename From>
-constexpr To function_cast(From from) noexcept {
+template <typename To, typename From> constexpr To function_cast(From from) noexcept {
     static_assert(sizeof(To) == sizeof(From), "function_cast between types of different sizes");
     return std::bit_cast<To>(from);
 }

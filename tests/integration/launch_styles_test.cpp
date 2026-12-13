@@ -26,7 +26,7 @@ using namespace wk_test;
 namespace {
 
 #ifndef PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
-#define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
+#  define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
 #endif
 
 enum class Style { Shared, CmdStart, Detached, Pseudoconsole };
@@ -112,10 +112,14 @@ bool launch_in_pseudoconsole(const std::wstring& child_exe, std::wstring command
 
 const char* style_name(Style style) {
     switch (style) {
-        case Style::Shared:    return "shared-console";
-        case Style::CmdStart:  return "cmd-start";
-        case Style::Detached:  return "detached";
-        case Style::Pseudoconsole: return "pseudoconsole";
+        case Style::Shared:
+            return "shared-console";
+        case Style::CmdStart:
+            return "cmd-start";
+        case Style::Detached:
+            return "detached";
+        case Style::Pseudoconsole:
+            return "pseudoconsole";
     }
     return "?";
 }
@@ -123,8 +127,7 @@ const char* style_name(Style style) {
 /* Reads the child's PID from its ready file, waiting up to timeout_ms. */
 
 /* Starts the child in the given style. Returns false if the launch itself failed. */
-bool launch(Style style, const std::wstring& child_exe, const std::wstring& marker,
-            const std::wstring& ready) {
+bool launch(Style style, const std::wstring& child_exe, const std::wstring& marker, const std::wstring& ready) {
     std::wstring args = L"\"" + child_exe + L"\" \"" + marker + L"\" \"" + ready + L"\"";
 
     if (style == Style::CmdStart) {
@@ -132,8 +135,7 @@ bool launch(Style style, const std::wstring& child_exe, const std::wstring& mark
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION info{};
-        if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
-                            &startup, &info)) {
+        if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info)) {
             return false;
         }
         WaitForSingleObject(info.hProcess, 10000); /* cmd exits right after starting the child */
@@ -151,8 +153,8 @@ bool launch(Style style, const std::wstring& child_exe, const std::wstring& mark
     PROCESS_INFORMATION info{};
     const DWORD flags = (style == Style::Detached) ? DETACHED_PROCESS : 0;
     std::wstring command = args;
-    if (!CreateProcessW(child_exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr,
-                        nullptr, &startup, &info)) {
+    if (!CreateProcessW(child_exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &startup,
+                        &info)) {
         return false;
     }
     /* The child's own process is tracked through the ready file. Keep the handles closed here. */
@@ -175,8 +177,7 @@ Expect expectation(Style style, wk_method method) {
     return Expect::Delivered;
 }
 
-void run_case(Style style, const std::wstring& child_exe, const std::wstring& dir, wk_signal sig,
-              wk_method method) {
+void run_case(Style style, const std::wstring& child_exe, const std::wstring& dir, wk_signal sig, wk_method method) {
     const std::wstring tag = std::to_wstring(GetTickCount64());
     const std::wstring marker = dir + L"\\marker-" + tag + L".txt";
     const std::wstring ready = dir + L"\\ready-" + tag + L".txt";
@@ -201,8 +202,7 @@ void run_case(Style style, const std::wstring& child_exe, const std::wstring& di
         return;
     }
 
-    HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
-                               FALSE, pid);
+    HANDLE child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid);
     if (child == nullptr) {
         std::fprintf(stderr, "%s: could not open child %lu (error %lu)\n", name, pid, GetLastError());
         ++failures;
@@ -232,16 +232,16 @@ void run_case(Style style, const std::wstring& child_exe, const std::wstring& di
         CHECK(result.method_used == 0);
         CHECK(WaitForSingleObject(child, 1000) == WAIT_TIMEOUT);
         CHECK(GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES);
-        std::printf("%-15s %-8s %-12s refused as expected (status=%d)\n", name,
-                    "helper", sig == WK_SIGBREAK ? "SIGBREAK" : "SIGINT", result.status);
+        std::printf("%-15s %-8s %-12s refused as expected (status=%d)\n", name, "helper",
+                    sig == WK_SIGBREAK ? "SIGBREAK" : "SIGINT", result.status);
     } else {
         /* Informational: give the child a few seconds, then report whether it actually handled the signal. */
         const bool exited = WaitForSingleObject(child, 3000) == WAIT_OBJECT_0;
         const bool marked = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
-        std::printf("%-15s %-8s %-12s INFO status=%d child_exited=%s marker=%s (not asserted)\n",
-                    name, method == WK_METHOD_HELPER_ATTACH ? "helper" : "kernel32",
-                    sig == WK_SIGBREAK ? "SIGBREAK" : "SIGINT", result.status,
-                    exited ? "yes" : "no", marked ? "yes" : "no");
+        std::printf("%-15s %-8s %-12s INFO status=%d child_exited=%s marker=%s (not asserted)\n", name,
+                    method == WK_METHOD_HELPER_ATTACH ? "helper" : "kernel32",
+                    sig == WK_SIGBREAK ? "SIGBREAK" : "SIGINT", result.status, exited ? "yes" : "no",
+                    marked ? "yes" : "no");
     }
 
     TerminateProcess(child, 1);
@@ -271,8 +271,8 @@ int wmain(int argc, wchar_t* argv[]) {
     HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
     g_create_pc = reinterpret_cast<CreatePseudoConsoleFn>(
         reinterpret_cast<void*>(GetProcAddress(kernel32, "CreatePseudoConsole")));
-    g_close_pc = reinterpret_cast<ClosePseudoConsoleFn>(
-        reinterpret_cast<void*>(GetProcAddress(kernel32, "ClosePseudoConsole")));
+    g_close_pc =
+        reinterpret_cast<ClosePseudoConsoleFn>(reinterpret_cast<void*>(GetProcAddress(kernel32, "ClosePseudoConsole")));
 
     const Style styles[] = {Style::Shared, Style::CmdStart, Style::Detached, Style::Pseudoconsole};
     const wk_method methods[] = {WK_METHOD_HELPER_ATTACH, WK_METHOD_KERNEL32_LOOKUP};
