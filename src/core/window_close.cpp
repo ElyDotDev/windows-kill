@@ -289,13 +289,14 @@ Outcome end_session(const Request& request) {
                             &for_worker->library)) {
         return {Attempt::Failed, GetLastError()};
     }
-    const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, for_worker.get(), 0, nullptr)};
+    WorkerStart* const handed = for_worker.release(); /* the worker owns it once it starts */
+    const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, handed, 0, nullptr)};
     if (!worker) {
         const DWORD error = GetLastError();
+        for_worker.reset(handed); /* it never started: ours again */
         FreeLibrary(for_worker->library);
         return {Attempt::Failed, error};
     }
-    (void)for_worker.release(); /* the worker owns it now */
     /*
      * Wait for the outcome, not for the thread to end (its exit can wait on the loader lock), and only until
      * the deadline plus the time to post the outcome. Meanwhile this thread answers messages sent to its own
