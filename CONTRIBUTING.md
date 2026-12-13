@@ -19,20 +19,22 @@ Commits and pull request titles follow [Conventional Commits](https://www.conven
 CI checks this on pull requests. To check each commit as you make it: `git config core.hooksPath .githooks`.
 
 ## Checking before you push
-`scripts/check.sh` runs CI's off-Windows checks for every language: builds, linters, formatters and the tests that work off Windows (Linux or WSL), plus `dotnet format`, which CI doesn't run, and a parse of every PowerShell script. `scripts/check.sh rust go` runs only those. It keeps going after a failure and lists every failed step at the end. Only CI runs the tests that need real Windows processes, the fuzzing (build it yourself with `-DWK_FUZZ=ON` and clang), and the oldest Node.js and Python versions supported; the script uses the ones you have. It runs `npm ci` only when `bindings/node/node_modules` is missing, so delete that folder after the dependencies change.
+`scripts/format.sh` formats every language in place, with the settings CI checks: clang-format for the C and C++, Prettier (Node.js), ruff (Python), rustfmt, gofmt, `dotnet format`, Spotless with palantir-java-format (Java), and PSScriptAnalyzer's formatter (PowerShell). `scripts/format.sh c node` formats only those. So the loop is: edit, `scripts/format.sh`, then `scripts/check.sh` before you push. The commits that only reformatted are listed in `.git-blame-ignore-revs`: `git config blame.ignoreRevsFile .git-blame-ignore-revs` makes `git blame` skip them (GitHub does already).
+
+`scripts/check.sh` runs CI's off-Windows checks for every language: builds, linters, formatters and the tests that work off Windows (Linux or WSL), plus a parse of every PowerShell script. The linters' rules carry what earlier reviews and scanners found here: clang-tidy (`.clang-tidy`: an exception escaping `main`, a use after move, leaks, an unchecked Win32 wait or result), oxlint, ruff, clippy, `go vet`, the Java compiler's `-Xlint:all -Werror`, and PSScriptAnalyzer (`PSScriptAnalyzerSettings.psd1`, which also checks the syntax works on Windows PowerShell 5.1). `scripts/check.sh rust go` runs only those. It keeps going after a failure and lists every failed step at the end. Only CI runs the tests that need real Windows processes, the fuzzing (build it yourself with `-DWK_FUZZ=ON` and clang), and the oldest Node.js and Python versions supported; the script uses the ones you have. It runs `npm ci` only when `bindings/node/node_modules` is missing, so delete that folder after the dependencies change.
 
 What it needs. The apt packages (for `c`, `rust` and `java`) are system-wide, installed with `sudo`; the rest install for your user only:
 
 | Part | Tools |
 | --- | --- |
-| `c` | CMake 3.21+, g++, and MinGW-w64 (`sudo apt install cmake g++ mingw-w64`) |
+| `c` | CMake 3.21+, g++, and MinGW-w64 (`sudo apt install cmake g++ mingw-w64`); clang-format and clang-tidy run through [uv](https://docs.astral.sh/uv/)'s `uvx`, at CI's versions |
 | `node` | Node.js 22.12+ through [nvm](https://github.com/nvm-sh/nvm) |
 | `python` | [uv](https://docs.astral.sh/uv/) |
 | `rust` | [rustup](https://rustup.rs) with `--profile minimal --component rustfmt,clippy`, then `rustup target add x86_64-pc-windows-gnu`; and g++ and MinGW-w64 (as for `c`), which build the library into the crate |
 | `go` | Go from [go.dev/dl](https://go.dev/dl/), unpacked to `~/.local/go` |
 | `dotnet` | The .NET 8 SDK: download [dot.net/v1/dotnet-install.sh](https://dot.net/v1/dotnet-install.sh), then `bash ./dotnet-install.sh --channel 8.0 --install-dir ~/.dotnet`; the script runs it without libicu |
 | `java` | A JDK 21 and Maven (`sudo apt install openjdk-21-jdk-headless maven`) |
-| `powershell` | PowerShell 7 as a .NET tool, on the SDK above: `~/.dotnet/dotnet tool install --global PowerShell --version 7.4.22` (the 7.4 line runs on .NET 8; it needs libicu: `sudo apt install libicu76`, or `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`) |
+| `powershell` | PowerShell 7 as a .NET tool, on the SDK above: `~/.dotnet/dotnet tool install --global PowerShell --version 7.4.22` (the 7.4 line runs on .NET 8; it needs libicu: `sudo apt install libicu76`, or `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`), and in it `Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser` |
 
 ## Building and testing the library
 See [Build from source](README.md#build-from-source-cmake) for the basics. The CMake options:

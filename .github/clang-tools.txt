@@ -1,0 +1,4 @@
+# clang-format and clang-tidy for CI's MinGW-w64 cross-build job, checked by hash (pip --require-hashes).
+# scripts/dev-env.sh runs the same versions locally.
+clang-format==23.1.5 --hash=sha256:d97ce49911ba8c89ef3f3c0735a9c7818e4780ab4812c67d1c5fcd829d16ae52
+clang-tidy==23.1.6 --hash=sha256:d1e5374190dec5976901dde4881eba7a11ce38f3c65b84c5364ac59f26ff042d
