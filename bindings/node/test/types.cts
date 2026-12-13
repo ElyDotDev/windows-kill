@@ -5,7 +5,9 @@
 // oxlint-disable-next-line typescript/no-require-imports -- the require() form is what this file tests
 import wk = require('windows-kill');
 
-function use(..._values: unknown[]): void { /* nothing to do */ }
+function use(..._values: unknown[]): void {
+  /* nothing to do */
+}
 
 function accepted(): void {
   const result: wk.KillResult = wk.killSync(1234, 'SIGINT');

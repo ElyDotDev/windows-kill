@@ -10,7 +10,9 @@ import * as wk from 'windows-kill';
 import { childScript, cleanup, noSuchPid, logged, scratch, startReady } from './helpers.js';
 
 const isWindows = process.platform === 'win32';
-const pkg = /** @type {{ version: string }} */ (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')));
+const pkg = /** @type {{ version: string }} */ (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+);
 
 test('exports', () => {
   for (const name of ['kill', 'killSync', 'killTree', 'killTreeSync']) {
@@ -60,28 +62,46 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 9, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 0, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { cancelSignal: {} }), { code: 'ERR_INVALID_ARG_TYPE' });
-  assert.throws(() => wk.killSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }),
-                { code: 'ERR_INVALID_ARG_VALUE' });
-  assert.throws(() => wk.killTreeSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }),
-                { code: 'ERR_INVALID_ARG_VALUE' });
+  assert.throws(() => wk.killSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+  });
+  assert.throws(() => wk.killTreeSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }), {
+    code: 'ERR_INVALID_ARG_VALUE',
+  });
 });
 
 test('cancelSignal aborted before the call: nothing is sent', async () => {
   const reason = new Error('stop');
   // A PID with no process: had anything been sent, this would be ESRCH.
-  await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { cancelSignal: AbortSignal.abort(reason) }),
-                       (error) => error instanceof Error && error.name === 'AbortError' &&
-                                  /** @type {{ code?: unknown }} */ (error).code === 'ABORT_ERR' && error.cause === reason);
+  await assert.rejects(
+    wk.kill(noSuchPid, 'SIGINT', { cancelSignal: AbortSignal.abort(reason) }),
+    (error) =>
+      error instanceof Error &&
+      error.name === 'AbortError' &&
+      /** @type {{ code?: unknown }} */ (error).code === 'ABORT_ERR' &&
+      error.cause === reason,
+  );
   await assert.rejects(wk.killTree(noSuchPid, 'SIGINT', { cancelSignal: AbortSignal.abort() }), { name: 'AbortError' });
   // reject: false doesn't turn an abort into a result.
-  await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { reject: false, cancelSignal: AbortSignal.abort() }),
-                       { name: 'AbortError' });
+  await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { reject: false, cancelSignal: AbortSignal.abort() }), {
+    name: 'AbortError',
+  });
 });
 
 test('NODE_DEBUG=windows-kill logs each call', () => {
-  const run = spawnSync(process.execPath,
-    ['--input-type=module', '-e', `import { killSync } from 'windows-kill'; killSync(${noSuchPid}, 'SIGINT', { reject: false });`],
-    { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', env: { ...process.env, NODE_DEBUG: 'windows-kill' } });
+  const run = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { killSync } from 'windows-kill'; killSync(${noSuchPid}, 'SIGINT', { reject: false });`,
+    ],
+    {
+      cwd: fileURLToPath(new URL('..', import.meta.url)),
+      encoding: 'utf8',
+      env: { ...process.env, NODE_DEBUG: 'windows-kill' },
+    },
+  );
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stderr, new RegExp(`WINDOWS-KILL \\d+: killSync pid ${noSuchPid} signal SIGINT: no-such-process`));
 });
@@ -96,36 +116,59 @@ test('WindowsKillError', () => {
 });
 
 test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) => {
-  const stubborn = ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"];
+  const stubborn = [
+    '-e',
+    "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)",
+  ];
   const pids = [];
-  t.after(() => { cleanup(pids); });
-  const { child, pids: [pid] } = await startReady(process.execPath, stubborn, 1);
+  t.after(() => {
+    cleanup(pids);
+  });
+  const {
+    child,
+    pids: [pid],
+  } = await startReady(process.execPath, stubborn, 1);
   pids.push(pid);
   const result = await wk.kill(child, 'SIGTERM', { forceAfter: 300 });
   assert.equal(result.forced, true);
   assert.equal(result.exited, true);
 
   // wait no longer than forceAfter: the forced process is still waited for.
-  const { child: tight, pids: [tightPid] } = await startReady(process.execPath, stubborn, 1);
+  const {
+    child: tight,
+    pids: [tightPid],
+  } = await startReady(process.execPath, stubborn, 1);
   pids.push(tightPid);
   const exact = await wk.kill(tight, 'SIGTERM', { forceAfter: 300, wait: 300 });
   assert.equal(exact.forced, true);
   assert.equal(exact.exited, true);
 
-  const { child: second, pids: [secondPid] } = await startReady(process.execPath, stubborn, 1);
+  const {
+    child: second,
+    pids: [secondPid],
+  } = await startReady(process.execPath, stubborn, 1);
   pids.push(secondPid);
   const started = Date.now();
-  await assert.rejects(wk.kill(second, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }),
-                       { name: 'AbortError' });
+  await assert.rejects(wk.kill(second, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }), {
+    name: 'AbortError',
+  });
   assert.ok(Date.now() - started < 10000);
   assert.equal(second.exitCode, null, 'still running: nothing forced');
 });
 
 test('off Windows: wait: Infinity really waits (past the longest timer Node holds)', { skip: isWindows }, async (t) => {
   // Ends 300 ms after SIGTERM: a wait that fired at once would report it still running.
-  const slow = ['-e', "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300)); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"];
-  const { child, pids: [pid] } = await startReady(process.execPath, slow, 1);
-  t.after(() => { cleanup([pid]); });
+  const slow = [
+    '-e',
+    "process.on('SIGTERM', () => setTimeout(() => process.exit(0), 300)); setInterval(() => {}, 1000); console.log('ready ' + process.pid)",
+  ];
+  const {
+    child,
+    pids: [pid],
+  } = await startReady(process.execPath, slow, 1);
+  t.after(() => {
+    cleanup([pid]);
+  });
   const result = await wk.kill(child, 'SIGTERM', { wait: Infinity });
   assert.equal(result.exited, true);
 });
@@ -134,9 +177,14 @@ test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   const dir = scratch();
   const log = join(dir, 'log.txt');
   const pids = [];
-  t.after(() => { cleanup(pids); });
+  t.after(() => {
+    cleanup(pids);
+  });
 
-  const { child, pids: [pid] } = await startReady(process.execPath, [childScript, 'SIGINT', '0', log], 1);
+  const {
+    child,
+    pids: [pid],
+  } = await startReady(process.execPath, [childScript, 'SIGINT', '0', log], 1);
   pids.push(pid);
   const result = await wk.kill(child, 'SIGINT', { wait: 10000 });
   assert.equal(result.ok, true);
@@ -175,7 +223,7 @@ test('an exited ChildProcess is not signaled', async () => {
   assert.throws(() => wk.killTreeSync(child, 'SIGINT'), { code: 'ESRCH' });
 });
 
-test('the package\'s bits for the Ctrl+C note and the end-session flag are the header\'s', () => {
+test("the package's bits for the Ctrl+C note and the end-session flag are the header's", () => {
   const header = readFileSync(new URL('../../../include/windows_kill.h', import.meta.url), 'utf8');
   // The built kill.js of the package this suite tests (the installed one in CI), not the checkout's source.
   const source = readFileSync(new URL('kill.js', import.meta.resolve('windows-kill')), 'utf8');
@@ -185,8 +233,20 @@ test('the package\'s bits for the Ctrl+C note and the end-session flag are the h
     assert.ok(match, String(pattern));
     return Number(match[1]);
   };
-  assert.equal(value(source, /const noteCtrlCIgnored = (0x[0-9a-f]+);/i), value(header, /#define WK_NOTE_CTRL_C_IGNORED (0x[0-9a-f]+)u/i));
-  assert.equal(value(source, /const flagAllowEndSession = (0x[0-9a-f]+);/i), value(header, /#define WK_FLAG_ALLOW_END_SESSION (0x[0-9a-f]+)u/i));
-  assert.equal(value(source, /const noteSentBreak = (0x[0-9a-f]+);/i), value(header, /#define WK_NOTE_SENT_BREAK (0x[0-9a-f]+)u/i));
-  assert.equal(value(source, /const flagBreakIfCtrlCIgnored = (0x[0-9a-f]+);/i), value(header, /#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9a-f]+)u/i));
+  assert.equal(
+    value(source, /const noteCtrlCIgnored = (0x[0-9a-f]+);/i),
+    value(header, /#define WK_NOTE_CTRL_C_IGNORED (0x[0-9a-f]+)u/i),
+  );
+  assert.equal(
+    value(source, /const flagAllowEndSession = (0x[0-9a-f]+);/i),
+    value(header, /#define WK_FLAG_ALLOW_END_SESSION (0x[0-9a-f]+)u/i),
+  );
+  assert.equal(
+    value(source, /const noteSentBreak = (0x[0-9a-f]+);/i),
+    value(header, /#define WK_NOTE_SENT_BREAK (0x[0-9a-f]+)u/i),
+  );
+  assert.equal(
+    value(source, /const flagBreakIfCtrlCIgnored = (0x[0-9a-f]+);/i),
+    value(header, /#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9a-f]+)u/i),
+  );
 });

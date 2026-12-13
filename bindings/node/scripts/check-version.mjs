@@ -9,10 +9,15 @@ const part = (name) => {
 };
 const prerelease = part('PRERELEASE');
 const expected = `${part('MAJOR')}.${part('MINOR')}.${part('PATCH')}${prerelease ? `-${prerelease}` : ''}`;
-const actual = /** @type {{ version: string }} */ (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))).version;
+const actual = /** @type {{ version: string }} */ (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+).version;
 const source = /version = '([^']*)'/.exec(readFileSync(new URL('../src/version.ts', import.meta.url), 'utf8'))?.[1];
 let ok = true;
-for (const [file, found] of [['package.json', actual], ['src/version.ts', source]]) {
+for (const [file, found] of [
+  ['package.json', actual],
+  ['src/version.ts', source],
+]) {
   if (found !== expected) {
     console.error(`bindings/node/${file} has version ${found}; include/windows_kill.h says ${expected}.`);
     ok = false;
