@@ -275,7 +275,7 @@ void batch_case(const std::wstring& cli, Batch mode) {
         return;
     }
     Sleep(kSettleMs);
-    const wchar_t* extra = mode == Batch::IgnoresForced ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code"
+    const wchar_t* extra = mode == Batch::IgnoresForced ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code --trace"
                            : mode == Batch::CtrlCExitEndWait   ? L" --end-batch-prompt --wait=10000"
                            : mode == Batch::CtrlCExitEndNoWait ? L" --end-batch-prompt"
                            : mode == Batch::CtrlCExitLeft      ? L"" /* a wait would report it still running */
