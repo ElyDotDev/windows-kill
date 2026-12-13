@@ -38,6 +38,7 @@ enum class signal : int {
     sigbreak = WK_SIGBREAK,
     sigint = WK_SIGINT,
     sigclose = WK_SIGCLOSE,
+    sigshutdown = WK_SIGSHUTDOWN,
     sigkill = WK_SIGKILL,
     sigterm = WK_SIGTERM,
 };

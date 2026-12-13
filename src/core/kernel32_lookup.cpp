@@ -17,7 +17,7 @@
  * does not end the process after a handler returns TRUE here (it does on a real console close), so
  * with wk_options.close_end_ms set the handler gets that long and the process is then ended if it
  * is still running. Measured the same on Windows 10, 11 and Server 2016 to 2025, on
- * classic and pseudo (ConPTY) consoles.
+ * classic and pseudo (ConPTY) consoles. WK_SIGSHUTDOWN passes CTRL_SHUTDOWN_EVENT, nothing more.
  */
 #include "strategies.hpp"
 
@@ -67,11 +67,12 @@ constexpr DWORD kAccess = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
 /* Ending the process after a close needs these as well; asked for only when the flag is set. */
 constexpr DWORD kEndAccess = SYNCHRONIZE | PROCESS_TERMINATE;
 
-/* The CtrlRoutine parameter for a signal: CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2. */
+/* The CtrlRoutine parameter for a signal: CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2, CTRL_SHUTDOWN_EVENT 6. */
 DWORD ctrl_event_for(wk_signal sig) {
     switch (sig) {
         case WK_SIGBREAK: return CTRL_BREAK_EVENT;
         case WK_SIGCLOSE: return CTRL_CLOSE_EVENT;
+        case WK_SIGSHUTDOWN: return CTRL_SHUTDOWN_EVENT;
         default:          return CTRL_C_EVENT;
     }
 }
@@ -138,6 +139,7 @@ namespace {
 unsigned helper_event_for(const Request& request) {
     switch (request.sig) {
         case WK_SIGBREAK: return wk::common::kHelperEventBreak;
+        case WK_SIGSHUTDOWN: return wk::common::kHelperEventShutdown;
         case WK_SIGCLOSE:
             return close_end_ms(request) != 0 ? wk::common::kHelperEventCloseAndEnd : wk::common::kHelperEventClose;
         default:          return wk::common::kHelperEventCtrlC;
@@ -165,7 +167,7 @@ Outcome inject_via_helper(const Request& request, HelperProgram helper) {
 } // namespace
 
 Outcome kernel32_lookup(const Request& request) {
-    if (!is_ctrl_signal(request.sig) && request.sig != WK_SIGCLOSE) {
+    if (!is_ctrl_signal(request.sig) && request.sig != WK_SIGCLOSE && request.sig != WK_SIGSHUTDOWN) {
         return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
     }
 

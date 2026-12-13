@@ -46,6 +46,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | `SigBreak` | Ctrl+Break. |
 | `SigTerm` | Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program without one. It may refuse: `out.Requested` is true, and a wait tells you whether it exited. |
 | `SigClose` | The console close event, as when its console window is closed. |
+| `SigShutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. |
 | `SigKill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
 > A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `SigBreak` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`.

@@ -78,6 +78,17 @@ test('the helper method refuses a process on this console', options, async (t) =
   assert.deepEqual(logged(log), []);
 });
 
+test('SIGSHUTDOWN reaches a process through kernel32', options, async (t) => {
+  // No listener for it: Windows' default handler ends the process.
+  const { child, pids } = await startReady(process.execPath, ['-e', "console.log('ready ' + process.pid); setInterval(() => {}, 1000)"], 1);
+  t.after(() => { cleanup([...pids, child.pid]); });
+  const exited = new Promise((resolve) => { child.removeAllListeners('exit'); child.on('exit', resolve); });
+  const result = await wk.kill(child, 'SIGSHUTDOWN', { wait: 15000 });
+  assert.equal(result.method, 'kernel32');
+  assert.equal(result.exited, true);
+  assert.equal(await exited, 0xC000013A);
+});
+
 test('SIGKILL terminates', options, async (t) => {
   const { child, pid } = await startChild(t);
   const result = await wk.kill(pid, 'SIGKILL', { wait: 15000 });

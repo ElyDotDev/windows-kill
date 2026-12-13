@@ -76,6 +76,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `"SIGBREAK"` | 21 | Ctrl+Break. |
 | `"SIGTERM"` (default) | 15 | Asks the program to close: `WM_CLOSE` to its windows, or the console close event for a console program without one. It may refuse: `result.requested` is true, and `wait` tells you whether it exited. |
 | `"SIGCLOSE"` | | The console close event, as when its console window is closed. With `close_ends_process`, the program is ended if it is still running after its handler, as Windows does. |
+| `"SIGSHUTDOWN"` | | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. Added in 4.0.0b14. |
 | `"SIGKILL"` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
 | `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX. |
 

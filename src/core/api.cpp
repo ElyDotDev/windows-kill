@@ -86,7 +86,8 @@ using wk::core::whole_fields;
 } // namespace
 
 bool wk::core::valid_signal(wk_signal sig) {
-    return sig == WK_SIGBREAK || sig == WK_SIGINT || sig == WK_SIGCLOSE || sig == WK_SIGTERM || sig == WK_SIGKILL;
+    return sig == WK_SIGBREAK || sig == WK_SIGINT || sig == WK_SIGCLOSE || sig == WK_SIGSHUTDOWN || sig == WK_SIGTERM ||
+           sig == WK_SIGKILL;
 }
 
 /* Returns false if the options struct is malformed; the outputs are filled otherwise. */

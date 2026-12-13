@@ -288,6 +288,30 @@ void test_ctrl_c_ignored() {
  * so Ctrl+Break goes out instead and its handler runs (its .signals file) and it exits; both notes are set.
  * Without the flag, only the Ctrl+C note, and it keeps running. (With WK_FLAG_ALLOW_CONSOLE_WIDE too: sibling_test.)
  */
+/* WK_SIGSHUTDOWN: CTRL_SHUTDOWN_EVENT through kernel32 reaches the target's handler, which then exits. */
+void test_shutdown() {
+    const std::wstring ready = g_dir + L"\\shut.ready";
+    const std::wstring signals = g_dir + L"\\shut.signals";
+    DeleteFileW(ready.c_str());
+    DeleteFileW(signals.c_str());
+    Child child;
+    if (!launch(g_node, L"\"" + g_dir + L"\" shut 0", CREATE_NEW_CONSOLE, child)) {
+        std::fprintf(stderr, "could not start tree_node\n");
+        ++failures;
+        return;
+    }
+    DWORD pid = 0;
+    CHECK(read_pid(ready, kReadyTimeoutMs, pid));
+    const wk_wait_options w = waiting(5000);
+    wk_process_result r{};
+    const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGSHUTDOWN, nullptr, &w, nullptr, &r);
+    const bool handled = GetFileAttributesW(signals.c_str()) != INVALID_FILE_ATTRIBUTES;
+    CHECK(status == WK_OK && r.method_used == WK_METHOD_KERNEL32_LOOKUP && r.exited == 1 && handled);
+    std::printf("shutdown event: status=%d method=0x%x exited=%d handler=%s\n", status, r.method_used, r.exited,
+                handled ? "yes" : "no");
+    end(child);
+}
+
 void test_break_if_ctrl_c_ignored() {
     enum class Case { Flagged, NoFlag };
     for (const Case c : {Case::Flagged, Case::NoFlag}) {
@@ -340,6 +364,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_tree_cancelled();
     test_ctrl_c_ignored();
     test_break_if_ctrl_c_ignored();
+    test_shutdown();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

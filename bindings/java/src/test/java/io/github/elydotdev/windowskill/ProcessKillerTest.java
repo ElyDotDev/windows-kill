@@ -157,6 +157,16 @@ class ProcessKillerTest {
         assertNotNull(o.method());
     }
 
+    /** ping handles Ctrl+C and Ctrl+Break only: the shutdown event ends it. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void shutdownThroughKernel32() throws IOException {
+        long pid = startTarget();
+        KillOutcome o = ProcessKiller.kill(pid, Signal.SHUTDOWN, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+        assertEquals(Method.KERNEL32, o.method(), o.toString());
+        assertEquals(Boolean.TRUE, o.exited(), o.toString());
+    }
+
     /** The Process overload: its PID on Java 8 too, where Process has no pid(). */
     @Test
     @EnabledOnOs(OS.WINDOWS)

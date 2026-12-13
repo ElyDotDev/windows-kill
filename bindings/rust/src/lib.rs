@@ -37,6 +37,10 @@ pub enum Signal {
     Break,
     /// The console close event, as when the target's console window is closed; to the target only.
     Close,
+    /// The shutdown event (`CTRL_SHUTDOWN_EVENT`), as when Windows shuts down or a Windows container stops;
+    /// to the target only. .NET apps on the Generic Host stop gracefully on it. A program without a handler
+    /// for it is ended. Added in 4.0.0-beta.14.
+    Shutdown,
     /// Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program
     /// without one. It may refuse: the outcome is then [`Outcome::requested`].
     Term,
@@ -50,6 +54,7 @@ impl Signal {
             Signal::Int => sys::WK_SIGINT,
             Signal::Break => sys::WK_SIGBREAK,
             Signal::Close => sys::WK_SIGCLOSE,
+            Signal::Shutdown => sys::WK_SIGSHUTDOWN,
             Signal::Term => sys::WK_SIGTERM,
             Signal::Kill => sys::WK_SIGKILL,
         }

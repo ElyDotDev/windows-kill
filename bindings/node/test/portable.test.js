@@ -151,6 +151,7 @@ test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   assert.equal(sent.status, 'no-such-process');
   await assert.rejects(wk.kill(gone, 'SIGBREAK'), { code: 'EINVAL' });
   await assert.rejects(wk.kill(gone, 'SIGCLOSE'), { code: 'EINVAL' });
+  await assert.rejects(wk.kill(gone, 'SIGSHUTDOWN'), { code: 'EINVAL' });
   await assert.rejects(wk.killTree(gone, 'SIGINT'), { code: 'ENOTSUP' });
   assert.throws(() => wk.killTreeSync(gone, 'SIGINT'), { code: 'ENOTSUP' });
   assert.throws(() => wk.killSync(gone, 'SIGINT', { wait: 100 }), { code: 'ENOTSUP' });

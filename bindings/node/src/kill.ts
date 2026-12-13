@@ -2,7 +2,7 @@
 //
 // On Windows, signals go through the windows-kill library (a Node-API addon): Ctrl+C and Ctrl+Break
 // reach the target process only, SIGTERM asks it to close, SIGCLOSE sends the console close event,
-// SIGKILL terminates it. Everywhere else, kill() is process.kill().
+// SIGSHUTDOWN the shutdown event, SIGKILL terminates it. Everywhere else, kill() is process.kill().
 import type { ChildProcess } from 'node:child_process';
 import { debuglog } from 'node:util';
 import { loadNative, type Cancelable, type NativeOutcome, type NativeTree } from './native.js';
@@ -11,7 +11,7 @@ import { loadNative, type Cancelable, type NativeOutcome, type NativeTree } from
 const debug = debuglog('windows-kill');
 
 /** The signals windows-kill sends on Windows. */
-export type WindowsSignal = 'SIGINT' | 'SIGBREAK' | 'SIGTERM' | 'SIGKILL' | 'SIGCLOSE';
+export type WindowsSignal = 'SIGINT' | 'SIGBREAK' | 'SIGTERM' | 'SIGKILL' | 'SIGCLOSE' | 'SIGSHUTDOWN';
 /**
  * A signal name or number. Off Windows, any signal process.kill() accepts. Spelled out here (the same
  * list as @types/node's Signals) so the types need nothing else installed, and a misspelled name
@@ -266,6 +266,7 @@ const signalNumbers: Readonly<Record<WindowsSignal, number>> = {
   SIGBREAK: 1,
   SIGINT: 2,
   SIGCLOSE: 3,
+  SIGSHUTDOWN: 6,
   SIGKILL: 9,
   SIGTERM: 15,
 };
@@ -583,7 +584,7 @@ function describe(result: KillResult): string {
         return `${result.pid} is not a PID Windows gives out`;
       }
       return isWindows && typeof result.signal === 'string' && !Object.hasOwn(signalNumbers, result.signal)
-        ? `signal ${result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE`
+        ? `signal ${result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
         : `invalid argument (signal ${String(result.signal)}, pid ${result.pid})`;
     case 'not-attached': return `process ${result.pid} has no console this can reach`;
     case 'method-unavailable':
@@ -621,7 +622,7 @@ function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKill
     const text = listed === 'no-such-process' ? includeRoot ? `no process ${result.pid}` : `process ${result.pid} has no child processes, or doesn't exist`
       : listed === 'invalid-argument'
         ? result.pid % 4 !== 0 ? `${result.pid} is not a PID Windows gives out`
-          : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL or SIGCLOSE`
+          : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
       : `can't list the child processes of ${result.pid}`;
     return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, result.pid, result);
   }

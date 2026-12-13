@@ -11,7 +11,8 @@
  *                          CtrlRoutine comes from its export, or where it isn't exported, from a
  *                          Ctrl event raised on this helper's own console (ctrl_routine_finder.hpp)
  *   ctrl_event: 0 = CTRL_C_EVENT, 1 = CTRL_BREAK_EVENT; kernel32 mode also takes 2 = CTRL_CLOSE_EVENT
- *               and 3 = CTRL_CLOSE_EVENT, then wait up to close_end_ms for the handler and end the process
+ *               and 3 = CTRL_CLOSE_EVENT, then wait up to close_end_ms for the handler and end the process,
+ *               and 4 = CTRL_SHUTDOWN_EVENT
  *
  * Bad arguments exit with helper_error_code(ERROR_INVALID_PARAMETER) and send nothing: a number
  * that isn't plain decimal digits, a PID of 0, a ctrl_event the mode doesn't take, or kernel32 code 3
@@ -223,6 +224,9 @@ int helper_main(int argc, wchar_t* argv[]) {
     if (std::wcscmp(mode, L"kernel32") == 0) {
         if (ctrl_event == wk::common::kHelperEventClose) {
             return static_cast<int>(run_kernel32(target_pid, CTRL_CLOSE_EVENT, 0));
+        }
+        if (ctrl_event == wk::common::kHelperEventShutdown) {
+            return static_cast<int>(run_kernel32(target_pid, CTRL_SHUTDOWN_EVENT, 0));
         }
         if (ctrl_event == wk::common::kHelperEventCloseAndEnd) {
             DWORD end_ms = 0;

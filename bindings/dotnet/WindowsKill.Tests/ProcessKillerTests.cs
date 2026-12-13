@@ -53,6 +53,7 @@ public sealed class ProcessKillerTests
         Assert.Equal(Value(header, @"#define WK_NOTE_SENT_BREAK (0x[0-9A-Fa-f]+)u"), Built("NoteSentBreak"));
         Assert.Equal(Value(header, @"#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9A-Fa-f]+)u"), Built("FlagBreakIfCtrlCIgnored"));
         Assert.Equal(Value(header, @"#define WK_TREE_LEAVE_BATCH_PROMPT (0x[0-9A-Fa-f]+)u"), Built("TreeLeaveBatchPrompt"));
+        Assert.Equal((uint)Signal.Shutdown, Value(header, @"WK_SIGSHUTDOWN = (\d+),")); // one digit: hex and decimal agree
     }
 
     [Fact]
@@ -60,6 +61,16 @@ public sealed class ProcessKillerTests
     {
         var version = typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         Assert.Equal(version.Split('+')[0], ProcessKiller.LibraryVersion);
+    }
+
+    [Fact]
+    public void ShutdownThroughKernel32()
+    {
+        var p = Ping(); // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it
+        var outcome = ProcessKiller.Kill(p.Id, Signal.Shutdown, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        Assert.Equal(Methods.Kernel32, outcome.Method);
+        Assert.True(outcome.Exited == true);
+        End(p);
     }
 
     [Fact]

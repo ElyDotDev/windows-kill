@@ -5,6 +5,7 @@
  *   -SIGINT | -2       Ctrl+C
  *   -SIGBREAK | -1     Ctrl+Break
  *   -SIGCLOSE | -3     console close event, to the target only
+ *   -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only
  *   -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or a close event to a console app
  *   -SIGKILL | -9      forced kill: TerminateProcess (needs --allow-terminate)
  *   -l                 list signals
@@ -92,6 +93,7 @@ constexpr SignalName kSignals[] = {
     {"-SIGBREAK", "-1", WK_SIGBREAK, "CTRL + Break"},
     {"-SIGINT",   "-2", WK_SIGINT,   "CTRL + C"},
     {"-SIGCLOSE", "-3", WK_SIGCLOSE, "console close event, to the target only"},
+    {"-SIGSHUTDOWN", "-6", WK_SIGSHUTDOWN, "shutdown event, to the target only"},
     {"-SIGTERM",  "-15", WK_SIGTERM,  "graceful close: ask the app to close"},
     {"-SIGKILL",  "-9",  WK_SIGKILL,  "forced kill (TerminateProcess; needs --allow-terminate)"},
 };
@@ -193,6 +195,9 @@ void print_help() {
         "  -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its\n"
         "                     handler returns TRUE, the process keeps running unless\n"
         "                     --close-ends-process is given\n"
+        "  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when\n"
+        "                     Windows shuts down or a container stops. .NET apps on the Generic\n"
+        "                     Host (ASP.NET Core) stop gracefully on it\n"
         "  -l                 list of signal types\n"
         "  --version          print the version and exit\n"
         "  -h                 this help\n"

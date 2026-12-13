@@ -110,6 +110,15 @@ def test_sigkill_terminates(pids: list[int]) -> None:
     process.wait(15)
 
 
+def test_sigshutdown_through_kernel32(pids: list[int]) -> None:
+    process, pid = start_stays()
+    pids.append(pid)
+    result = wk.kill(process, "SIGSHUTDOWN", wait=15)
+    assert result.method == "kernel32"
+    assert result.exited is True
+    assert process.wait(15) == 0xC000013A, "no handler for it: Windows' default ends the process"
+
+
 def test_wait_times_out_when_the_process_stays(pids: list[int]) -> None:
     _, pid = start_stays()
     pids.append(pid)

@@ -19,6 +19,7 @@ async function accepted(): Promise<void> {
   const c: KillResult = killSync(1234, 9);
   const d: KillResult = await kill(1234, 'SIGKILL', { methods: ['terminate'] });
   const e: KillResult = await kill(1234, 'SIGCLOSE', { closeEndsProcess: true, methods: ['kernel32'] });
+  await kill(1234, 'SIGSHUTDOWN', { wait: 1000 });
   const f: KillResult = await kill(1234, 'SIGHUP'); // off Windows, any Node signal
   const g: KillResult = await kill(1234);           // SIGTERM by default
   const t: KillTreeResult = await killTree(1234, 'SIGINT', { includeRoot: false, wait: 1000 });

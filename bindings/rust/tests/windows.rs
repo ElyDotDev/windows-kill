@@ -39,6 +39,20 @@ fn ctrl_c_and_the_wait() {
 }
 
 #[test]
+fn shutdown_through_kernel32() {
+    let mut child = ping(); // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it
+    let outcome = kill(
+        child.id(),
+        Signal::Shutdown,
+        &Options::new().wait(Duration::from_secs(10)),
+    )
+    .unwrap();
+    assert_eq!(outcome.method, Some(windows_kill::Method::Kernel32));
+    assert_eq!(outcome.exited, Some(true));
+    assert_eq!(child.wait().unwrap().code(), Some(0xC000013Au32 as i32));
+}
+
+#[test]
 fn force_after_ends_one_that_ignores_it() {
     let child = ping();
     let began = Instant::now();

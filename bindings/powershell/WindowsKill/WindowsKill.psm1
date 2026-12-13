@@ -48,8 +48,9 @@ function Send-ProcessSignal {
     The process ID. Process objects from Get-Process bind to it from the pipeline.
 
     .PARAMETER Signal
-    SIGINT (Ctrl+C), SIGBREAK (Ctrl+Break), SIGCLOSE (the console close event), SIGTERM (asks the app to
-    close: WM_CLOSE to its windows, or for a console app its close event) or SIGKILL (ends it at once).
+    SIGINT (Ctrl+C), SIGBREAK (Ctrl+Break), SIGCLOSE (the console close event), SIGSHUTDOWN (the shutdown
+    event, as when Windows shuts down; .NET apps on the Generic Host stop gracefully on it), SIGTERM (asks the
+    app to close: WM_CLOSE to its windows, or for a console app its close event) or SIGKILL (ends it at once).
 
     .PARAMETER Tree
     Signal the process and all its descendants, deepest first, each alone.
@@ -95,7 +96,7 @@ function Send-ProcessSignal {
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
         [int[]]$Id,
         [Parameter(Position = 1)]
-        [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGTERM', 'SIGKILL')]
+        [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
         [string]$Signal = 'SIGTERM',
         [switch]$Tree,
         [switch]$ChildrenOnly,
