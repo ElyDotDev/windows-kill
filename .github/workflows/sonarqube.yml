@@ -53,6 +53,13 @@ jobs:
         if: env.HAVE_TOKEN == 'true'
         working-directory: bindings/java
         run: mvn -B -ntp -q test-compile
+      # Its dependencies' jars, for the analyzer to resolve their types (sonar.java.libraries, test.libraries).
+      - name: Java dependency jars
+        if: env.HAVE_TOKEN == 'true'
+        working-directory: bindings/java
+        run: |
+          mvn -B -ntp -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/libs" &&
+          mvn -B -ntp -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=test" "-DoutputDirectory=target/test-libs"
       # The Java binding's dependency graph (test scope too) for Sonar's dependency scan, made here, without the
       # Sonar token, so the scan itself never runs Maven (sonar.sca.mavenNoResolve in sonar-project.properties).
       - name: Java dependencies as a CycloneDX SBOM
