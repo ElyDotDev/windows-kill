@@ -490,7 +490,7 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
                             "would ask \"Terminate batch job (Y/N)?\" and wait.\n",
                             entry_pid, signal_name(sig));
                 if (entry.forced != 0) {
-                    std::printf("Ended process %lu: a child of it ended by Ctrl+C, so it was waiting at \"Terminate "
+                    std::printf("Ending process %lu: a child of it ended by Ctrl+C, so it was waiting at \"Terminate "
                                 "batch job (Y/N)?\".\n",
                                 entry_pid);
                 }

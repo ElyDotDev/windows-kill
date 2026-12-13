@@ -288,9 +288,16 @@ test('killTree ends a cmd.exe left at the batch prompt', options, async (t) => {
   assert.equal(cmd.exited, true, JSON.stringify(result)); // seen on the library's own handle
   // shortcut: x64 Node emulated on ARM64 sometimes never emits 'exit' for the native cmd.exe; the exit code is
   // checked there only when it does (the C and Python tests check it too).
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
   /** @type {unknown} */
-  const code = await Promise.race([exited, new Promise((resolve) => { setTimeout(resolve, 15000); })]);
-  if (code !== undefined) assert.equal(code, 0xC000013A);
+  const code = await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, 15000); })]);
+  clearTimeout(timer);
+  if (code === undefined) {
+    t.diagnostic("Node reported no 'exit' for cmd.exe within 15 s: its exit code is not checked on this runner");
+  } else {
+    assert.equal(code, 0xC000013A);
+  }
 });
 
 test('killTree leaves a cmd.exe at the batch prompt by default', options, async (t) => {

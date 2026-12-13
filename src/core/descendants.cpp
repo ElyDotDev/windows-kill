@@ -57,6 +57,10 @@ wk_status wk::core::walk_tree(void*, Tree&) {
     return WK_ERR_SYSTEM; /* no processes to look through off Windows */
 }
 
+bool wk::core::has_running_child(void*) {
+    return true;
+}
+
 #endif
 
 namespace {
@@ -342,6 +346,35 @@ void clear_outputs(std::uint32_t* count, std::uint32_t* unopened) {
 } // namespace
 
 #if defined(_WIN32)
+
+bool wk::core::has_running_child(void* process) {
+    const DWORD pid = GetProcessId(static_cast<HANDLE>(process));
+    std::uint64_t start = 0;
+    std::vector<Entry> list;
+    if (pid == 0 || !wk::core::process_start_time(process, start) || !Snapshot().read(list)) {
+        return true;
+    }
+    for (const Entry& entry : list) {
+        if (entry.parent_pid != pid || entry.pid == 0 || entry.console_host) {
+            continue;
+        }
+        HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.pid);
+        if (handle == nullptr) {
+            if (GetLastError() != ERROR_INVALID_PARAMETER) {
+                return true; /* there, but can't be looked at */
+            }
+            continue; /* exited since the snapshot */
+        }
+        std::uint64_t started = 0;
+        const bool known = wk::core::process_start_time(handle, started);
+        const bool running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        CloseHandle(handle);
+        if (running && (!known || started >= start)) { /* older: a child of an earlier process with this PID */
+            return true;
+        }
+    }
+    return false;
+}
 
 wk_status wk::core::walk_tree(void* target, Tree& tree) {
     OpenedNodes opened;

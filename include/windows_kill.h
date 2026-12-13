@@ -266,7 +266,8 @@ typedef uint32_t wk_method;
  * The terminate method (WK_SIGKILL, and wk_wait_options.force_after_ms) ends the process with exit code
  * STATUS_CONTROL_C_EXIT (0xC000013A), the one a program ended by Ctrl+C has, instead of 1: its parent sees it
  * as interrupted. A cmd.exe running a batch file then asks "Terminate batch job (Y/N)?"; in a tree send
- * with WK_TREE_END_BATCH_PROMPT that cmd.exe is ended too. Added in 4.0.0-beta.14.
+ * with WK_TREE_END_BATCH_PROMPT that cmd.exe is ended too, unless it is the target left out by
+ * WK_TREE_DESCENDANTS_ONLY. Added in 4.0.0-beta.14.
  */
 #define WK_FLAG_CTRL_C_EXIT_CODE 0x00000080u
 
@@ -546,7 +547,11 @@ typedef struct wk_tree_result {
  * them with that code, a skipped cmd.exe is ended (TerminateProcess, exit code STATUS_CONTROL_C_EXIT, so a
  * cmd.exe running it from a batch file asks too, and is ended the same way) and reported with forced 1. This is
  * watched for within the wait, or, without one, for up to 5000 ms after the sends. A cmd.exe with a child the
- * walk couldn't open, or one started during it, is never ended. It is opt-in because nothing tells a batch
+ * walk couldn't open, or one started during it, or a running child when it would be ended, is never ended; nor is
+ * one whose children's Ctrl+C exit didn't come from this call's signal. A cmd.exe outside the tree (the target,
+ * with WK_TREE_DESCENDANTS_ONLY) that ran an ended one from a batch file asks too, and is left asking. The exit
+ * code is the only sign of the question: a batch file whose cmd.exe doesn't wait for an answer (input from NUL
+ * or an empty pipe) and has only built-in commands left can be ended before they run. It is opt-in because nothing tells a batch
  * file's cmd.exe from an interactive one, which would otherwise be closed instead of going back to its prompt.
  *
  * Returns the listing's status (result->status). With WK_TREE_DESCENDANTS_ONLY and no descendants at all (none
