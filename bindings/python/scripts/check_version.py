@@ -1,4 +1,6 @@
-"""Fails unless _version.py's versions are the library's, from include/windows_kill.h.
+"""Fails unless _version.py's versions are the library's, from include/windows_kill.h, and CHANGELOG.md's
+first heading is that version, exactly: the release workflow takes the notes from "## <version>", so a
+heading like "## 4.0.0-beta.13 (unreleased)" would fail the tag's release.
 
 LIBRARY_VERSION is the library's version as written (4.0.0-beta.5); __version__ is the same in PEP 440's
 spelling (4.0.0b5), which is what PyPI shows.
@@ -13,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 HEADER = HERE.parent.parent / "include" / "windows_kill.h"
 VERSION_FILE = HERE / "src" / "windows_kill" / "_version.py"
+CHANGELOG = HERE.parent.parent / "CHANGELOG.md"
 
 PEP440_PRERELEASE = {"alpha": "a", "beta": "b", "rc": "rc"}
 
@@ -43,6 +46,12 @@ def main() -> int:
         if found.get(name) != expected:
             print(f"_version.py has {name} = {found.get(name)!r}; include/windows_kill.h says {expected!r}.")
             failed = True
+    heading = next(
+        (line for line in CHANGELOG.read_text(encoding="utf-8").splitlines() if line.startswith("## ")), None
+    )
+    if heading != f"## {library}":
+        print(f"CHANGELOG.md's first heading is {heading!r}; the release needs '## {library}'.")
+        failed = True
     if failed:
         return 1
     print(f"version {pep440} ({library}) matches include/windows_kill.h")
