@@ -16,7 +16,8 @@ $checksums = @{
 $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
 if ($env:ChocolateyForceX86 -eq 'true') {
     $arch = 'x86'
-} elseif ($native -eq 'ARM64') { # before the width check: some Chocolatey versions call ARM64 32-bit
+} elseif ($native -eq 'ARM64') {
+    # before the width check: some Chocolatey versions call ARM64 32-bit
     $arch = 'arm64'
 } elseif (Get-OSArchitectureWidth 32) {
     $arch = 'x86'

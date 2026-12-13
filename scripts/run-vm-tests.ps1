@@ -31,17 +31,20 @@ if (Test-Path $cli) { $results.Add("BUILD: $(@(& $cli --version)[0])") }
 
 function Quote([string]$s) { if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s } }
 
-function Run-Test($name, $exe, [string[]]$testArgs, $regex) {
+function Invoke-Test($name, $exe, [string[]]$testArgs, $regex) {
     $exePath = Join-Path $Dir $exe
     $outFile = Join-Path $Dir "test-out-$name.txt"
     $errFile = Join-Path $Dir "test-err-$name.txt"
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $start = @{ FilePath = $exePath; NoNewWindow = $true; PassThru = $true
-                RedirectStandardOutput = $outFile; RedirectStandardError = $errFile }
+    $start = @{
+        FilePath = $exePath; NoNewWindow = $true; PassThru = $true
+        RedirectStandardOutput = $outFile; RedirectStandardError = $errFile
+    }
     if ($testArgs.Count -gt 0) { $start.ArgumentList = ($testArgs | ForEach-Object { Quote $_ }) -join ' ' }
     try {
         $process = Start-Process @start -ErrorAction Stop
-    } catch { # a missing or unstartable program: say so, rather than wait on nothing
+    } catch {
+        # a missing or unstartable program: say so, rather than wait on nothing
         $script:counts['FAIL']++
         $script:results.Add(("{0}: FAIL (did not start: {1}: {2})" -f $name, $exePath, $_.Exception.Message))
         $script:results | Set-Content -Path $resultsFile
@@ -78,56 +81,56 @@ function Run-Test($name, $exe, [string[]]$testArgs, $regex) {
     $script:results | Set-Content -Path $resultsFile
 }
 
-Run-Test "unit_tests" "wk_unit_tests.exe" @() $null
-Run-Test "cpp_wrapper" "wk_cpp_wrapper_test.exe" @() $null
-Run-Test "cli_help" "windows-kill.exe" @("-h") $null
-Run-Test "cli_list" "windows-kill.exe" @("-l") $null
-Run-Test "cli_no_arguments" "windows-kill.exe" @() "Not enough argument"
-Run-Test "cli_bad_signal" "windows-kill.exe" @("-SIGFOO", "1236") "Signal type -SIGFOO not supported"
-Run-Test "cli_bad_method" "windows-kill.exe" @("--method=bogus", "-SIGINT", "1236") "Unknown method in --method=bogus"
-Run-Test "cli_zero_pid" "windows-kill.exe" @("-SIGINT", "0") "Invalid pid: 0"
-Run-Test "cli_unaligned_pid" "windows-kill.exe" @("-SIGINT", "1233") "never has its two low bits set"
-Run-Test "cli_signal_without_pid" "windows-kill.exe" @("-SIGINT") "Not enough argument"
-Run-Test "cli_negative_wait" "windows-kill.exe" @("-SIGTERM", "1236", "--wait=-1") "Invalid --wait=-1"
-Run-Test "cli_zero_close_end" "windows-kill.exe" @("-SIGCLOSE", "1236", "--close-ends-process=0") "Invalid --close-ends-process=0"
-Run-Test "cli_close_end_needs_sigclose" "windows-kill.exe" @("-SIGINT", "1236", "--close-ends-process") "applies to -SIGCLOSE only"
+Invoke-Test "unit_tests" "wk_unit_tests.exe" @() $null
+Invoke-Test "cpp_wrapper" "wk_cpp_wrapper_test.exe" @() $null
+Invoke-Test "cli_help" "windows-kill.exe" @("-h") $null
+Invoke-Test "cli_list" "windows-kill.exe" @("-l") $null
+Invoke-Test "cli_no_arguments" "windows-kill.exe" @() "Not enough argument"
+Invoke-Test "cli_bad_signal" "windows-kill.exe" @("-SIGFOO", "1236") "Signal type -SIGFOO not supported"
+Invoke-Test "cli_bad_method" "windows-kill.exe" @("--method=bogus", "-SIGINT", "1236") "Unknown method in --method=bogus"
+Invoke-Test "cli_zero_pid" "windows-kill.exe" @("-SIGINT", "0") "Invalid pid: 0"
+Invoke-Test "cli_unaligned_pid" "windows-kill.exe" @("-SIGINT", "1233") "never has its two low bits set"
+Invoke-Test "cli_signal_without_pid" "windows-kill.exe" @("-SIGINT") "Not enough argument"
+Invoke-Test "cli_negative_wait" "windows-kill.exe" @("-SIGTERM", "1236", "--wait=-1") "Invalid --wait=-1"
+Invoke-Test "cli_zero_close_end" "windows-kill.exe" @("-SIGCLOSE", "1236", "--close-ends-process=0") "Invalid --close-ends-process=0"
+Invoke-Test "cli_close_end_needs_sigclose" "windows-kill.exe" @("-SIGINT", "1236", "--close-ends-process") "applies to -SIGCLOSE only"
 
-Run-Test "ctrl_routine_probe" "wk_ctrl_routine_probe.exe" @() $null
+Invoke-Test "ctrl_routine_probe" "wk_ctrl_routine_probe.exe" @() $null
 if (Test-Path (Join-Path $Dir "wk_ctrl_routine_probe_x86.exe")) {
-    Run-Test "ctrl_routine_probe_x86" "wk_ctrl_routine_probe_x86.exe" @() $null
+    Invoke-Test "ctrl_routine_probe_x86" "wk_ctrl_routine_probe_x86.exe" @() $null
 }
 
-Run-Test "helper_attach" "wk_helper_attach_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
+Invoke-Test "helper_attach" "wk_helper_attach_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 # A 32-bit target of this 64-bit test: KERNEL32_LOOKUP goes through wk-helper-x86.exe.
 if (Test-Path (Join-Path $Dir "wk_ctrl_child_x86.exe")) {
-    Run-Test "helper_attach_x86" "wk_helper_attach_test.exe" @((Join-Path $Dir "wk_ctrl_child_x86.exe"), $scratch) $null
+    Invoke-Test "helper_attach_x86" "wk_helper_attach_test.exe" @((Join-Path $Dir "wk_ctrl_child_x86.exe"), $scratch) $null
 }
 
-Run-Test "launch_styles" "wk_launch_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
-Run-Test "gui_refusal" "wk_gui_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
+Invoke-Test "launch_styles" "wk_launch_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
+Invoke-Test "gui_refusal" "wk_gui_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 # The 32-bit test against the 64-bit children: a 32-bit caller can't reach a 64-bit console app's close
 # handler, and must say so (NOT_SUPPORTED). It sits in x86\ with the 32-bit library and helper.
 if (Test-Path (Join-Path $Dir "x86\wk_gui_test.exe")) {
-    Run-Test "gui_x86" "x86\wk_gui_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
+    Invoke-Test "gui_x86" "x86\wk_gui_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 }
 
-Run-Test "cli_wait" "wk_cli_wait_test.exe" @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_gui_child.exe"), $scratch) $null
-Run-Test "sibling" "wk_sibling_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch) $null
-Run-Test "sibling_break_all" "wk_sibling_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch, "all") $null
-Run-Test "sibling_break_group" "wk_sibling_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch, "group") $null
-Run-Test "cli_break_group" "wk_cli_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch, "group") $null
-Run-Test "cli_break_none" "wk_cli_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch, "none") $null
-Run-Test "cli_break_refused" "wk_cli_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch, "refused") $null
-Run-Test "cli_single" "wk_cli_single_test.exe" @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
+Invoke-Test "cli_wait" "wk_cli_wait_test.exe" @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_gui_child.exe"), $scratch) $null
+Invoke-Test "sibling" "wk_sibling_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch) $null
+Invoke-Test "sibling_break_all" "wk_sibling_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch, "all") $null
+Invoke-Test "sibling_break_group" "wk_sibling_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch, "group") $null
+Invoke-Test "cli_break_group" "wk_cli_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch, "group") $null
+Invoke-Test "cli_break_none" "wk_cli_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch, "none") $null
+Invoke-Test "cli_break_refused" "wk_cli_break_test.exe" @((Join-Path $Dir "wk_sibling_host.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch, "refused") $null
+Invoke-Test "cli_single" "wk_cli_single_test.exe" @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 
 $treeArgs = @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch)
 if (Test-Path (Join-Path $Dir "wk_tree_node_x86.exe")) { $treeArgs += (Join-Path $Dir "wk_tree_node_x86.exe") }
-Run-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null
-Run-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
+Invoke-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null
+Invoke-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
 
 $total = $counts.PASS + $counts.FAIL + $counts.TIMEOUT
 $results.Add(("SUMMARY: {0} passed, {1} failed, {2} timed out, of {3}; {4} with skipped checks; {5:N0} s" -f
-              $counts.PASS, $counts.FAIL, $counts.TIMEOUT, $total, $withSkips, ((Get-Date) - $started).TotalSeconds))
+        $counts.PASS, $counts.FAIL, $counts.TIMEOUT, $total, $withSkips, ((Get-Date) - $started).TotalSeconds))
 $results.Add("CTEST DONE")
 $results | Set-Content -Path $resultsFile
 $results
