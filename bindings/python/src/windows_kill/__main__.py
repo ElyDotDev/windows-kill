@@ -190,7 +190,7 @@ def _report(result: KillResult) -> None:
 
 
 def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -> None:
-    if result.forced:
+    if result.forced and force_after_ms is not None:  # not a cmd.exe ended at its batch prompt
         print(f"Process {result.pid} was still running after {force_after_ms} ms: ending it.")
     elif force_after_ms is not None and result.exited is False:
         print(
@@ -331,8 +331,6 @@ def _run_tree(
             _report(entry)
     if wait_ms is not None:
         for entry in result.processes:
-            if entry.skipped and entry.forced:
-                continue  # ended at its batch prompt: said above
             if entry.exited is not None:  # a skipped cmd.exe is never forced at force_after_ms
                 _report_wait(entry, wait_ms, None if entry.skipped else force_after_ms)
     return code

@@ -575,6 +575,21 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
         (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="permission")), 4, "", "Error: "),
         (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=False)), 8, "still running after 10 ms", ""),
         (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=True)), 0, "Process 5 has exited.", ""),
+        # A cmd.exe ended at its batch prompt: its exit, or that it is still running, but no force line.
+        (
+            ["--tree", "--end-batch-prompt", "--wait=10"],
+            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=True)),
+            0,
+            "Process 5 has exited.",
+            "",
+        ),
+        (
+            ["--tree", "--end-batch-prompt", "--wait=10"],
+            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=False)),
+            8,
+            "Process 5 is still running after 10 ms.",
+            "",
+        ),
     ],
 )
 def test_the_command_reports_a_tree(
@@ -591,6 +606,7 @@ def test_the_command_reports_a_tree(
     said, warned = capsys.readouterr()
     assert out in said if out else said == ""
     assert err in warned if err else warned == ""
+    assert "None ms" not in said
     assert main(["-SIGINT", *args, "--json", "4"]) == code
     assert json.loads(capsys.readouterr().out)["ok"] is (code == 0)
 
