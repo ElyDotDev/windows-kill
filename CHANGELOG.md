@@ -13,6 +13,9 @@ Still a beta: details may change before 4.0.0.
 ### Stopping a service
 - A wait whose service status can no longer be read (the service deleted mid-wait, say) ends there, with `exited` unknown and the error in `win32_error`, and nothing is forced. Before, it polled on until the deadline.
 
+### Ctrl+C fallback
+- When `WK_FLAG_BREAK_IF_CTRL_C_IGNORED` tries Ctrl+Break and nothing can be sent, the failed result keeps `WK_NOTE_CTRL_C_IGNORED`, so the caller learns why Ctrl+Break was tried. Before, a failure dropped every note.
+
 ### .NET
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 

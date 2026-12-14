@@ -346,7 +346,9 @@ enum {
  *       it was started with CREATE_NEW_PROCESS_GROUP (and so was each process it starts, which inherit
  *       the setting), or it called SetConsoleCtrlHandler(NULL, TRUE). WK_SIGBREAK reaches it. Read from
  *       the target's process parameters, which Windows doesn't document: when they can't be read the
- *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.11.
+ *       note is left out, so its absence doesn't promise the Ctrl+C was acted on. Added in 4.0.0-beta.11. Since
+ *       4.0.0-beta.16 it is set on a failed WK_SIGINT too, so a caller of WK_FLAG_BREAK_IF_CTRL_C_IGNORED whose
+ *       Ctrl+Break couldn't be sent learns why it was tried.
  */
 #define WK_NOTE_CTRL_C_IGNORED 0x00000004u
 /*
