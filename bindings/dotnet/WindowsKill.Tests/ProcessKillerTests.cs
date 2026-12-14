@@ -66,6 +66,16 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
+    public void AnotherVersionsLibraryIsRefused()
+    {
+        var mismatch = typeof(ProcessKiller).GetMethod("Mismatch", BindingFlags.NonPublic | BindingFlags.Static)!;
+        string? Check(string found, string? package) => (string?)mismatch.Invoke(null, new object?[] { found, package });
+        Assert.Null(Check("4.0.0-beta.16", "4.0.0-beta.16+abc123"));
+        Assert.Null(Check("4.0.0-beta.16", null));
+        Assert.Contains("version 4.0.0-beta.15, but this package is 4.0.0-beta.16", Check("4.0.0-beta.15", "4.0.0-beta.16"));
+    }
+
+    [Fact]
     public void ShutdownThroughKernel32()
     {
         var p = Ping(); // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it

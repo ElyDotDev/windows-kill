@@ -7,6 +7,9 @@ Still a beta: details may change before 4.0.0.
 ### Console signals to a GUI program are refused
 - `SIGINT`, `SIGBREAK`, `SIGCLOSE` and `SIGSHUTDOWN` to a GUI program now fail with the new reason `WK_REASON_GUI_PROGRAM` (`gui-program`; `Reason::GuiProgram`, `KillReason.GuiProgram`, `ReasonGUIProgram`, `KillReason.GUI_PROGRAM`), and nothing is sent. Before, Ctrl+Break and the close and shutdown events ended such a program at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save, while the result said `ok`; Ctrl+C did nothing, since GUI programs start with it ignored. Use `SIGTERM` to ask it to close, or `SIGKILL` to end it.
 
+### .NET
+- The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
+
 ### C++ wrapper
 - `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `reason::gui_program`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`.
 

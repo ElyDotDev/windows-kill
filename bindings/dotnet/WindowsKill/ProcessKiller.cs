@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
@@ -274,6 +275,18 @@ public static class ProcessKiller
     /// <summary>The library's version, as written in its header: "4.0.0-beta.16".</summary>
     public static string LibraryVersion => Native.Text(Native.wk_version_string());
 
+    // Checked before the first send: another version's DLL would misread the structs.
+    private static readonly Lazy<string?> VersionProblem = new(() => Mismatch(LibraryVersion,
+        typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion));
+
+    internal static string? Mismatch(string found, string? package)
+    {
+        var expected = package?.Split('+')[0];
+        return expected == null || found == expected
+            ? null
+            : $"windows-kill: windows_kill.dll is version {found}, but this package is {expected}; use the DLL that came with it.";
+    }
+
     /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/>, then (with
     /// <see cref="KillOptions.Wait"/> or <see cref="KillOptions.ForceAfter"/>) waits for it. A process still
     /// running after the wait is no error: <see cref="KillOutcome.Exited"/> is false. Cancelling ends the wait at
@@ -396,6 +409,8 @@ public static class ProcessKiller
 
     private static void WithCancel(CancellationToken token, Action<IntPtr> send)
     {
+        if (VersionProblem.Value is { } problem)
+            throw new InvalidOperationException(problem);
         token.ThrowIfCancellationRequested();
         if (!token.CanBeCanceled)
         {
