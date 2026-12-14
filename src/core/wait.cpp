@@ -139,7 +139,7 @@ constexpr std::uint32_t kForceGraceMs = 1000;
 /* How often a watched cmd.exe is checked for being at "Terminate batch job (Y/N)?". */
 constexpr DWORD kPromptPollMs = 50;
 
-enum class Waited { Exited, Timeout, Cancelled };
+enum class Waited { Exited, Timeout, Cancelled, Failed }; /* Failed: the service's status can't be read */
 
 /* Waits up to ms for the process to exit; a cancel ends it at once. An exit seen first wins. */
 Waited wait_for(HANDLE process, wk_cancel* cancel, DWORD ms) {
@@ -627,11 +627,18 @@ DWORD service_state(SC_HANDLE service, DWORD* pid = nullptr, bool* own = nullptr
     return status.dwCurrentState;
 }
 
-/* Polls the SCM until the service has stopped, or ms pass; a cancel ends it at once. */
+/*
+ * Polls the SCM until the service has stopped, or ms pass; a cancel ends it at once. Failed, with GetLastError set,
+ * once its status can't be read: polling on would only spin until the deadline.
+ */
 Waited wait_stopped(SC_HANDLE service, wk_cancel* cancel, DWORD ms) {
     const ULONGLONG deadline = GetTickCount64() + ms;
     for (;;) {
-        if (service_state(service) == SERVICE_STOPPED) {
+        const DWORD state = service_state(service);
+        if (state == 0) {
+            return Waited::Failed;
+        }
+        if (state == SERVICE_STOPPED) {
             return Waited::Exited;
         }
         const DWORD left = left_until(deadline);
@@ -752,6 +759,11 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
     const ULONGLONG deadline = GetTickCount64() + w.wait_ms;
     if (to_force) {
         const Waited first = wait_stopped(service.handle, cancel, w.force_ms);
+        if (first == Waited::Failed) {
+            r.win32_error = GetLastError(); /* not known whether it stopped: nothing is forced */
+            r.exited = -1;
+            return r;
+        }
         if (first != Waited::Timeout) {
             r.exited = first == Waited::Exited ? 1 : 0;
             return r;
@@ -762,7 +774,11 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
     if (r.forced != 0 && left < kForceGraceMs) {
         left = kForceGraceMs;
     }
-    r.exited = wait_stopped(service.handle, cancel, left) == Waited::Exited ? 1 : 0;
+    const Waited waited = wait_stopped(service.handle, cancel, left);
+    if (waited == Waited::Failed) {
+        r.win32_error = GetLastError();
+    }
+    r.exited = waited == Waited::Exited ? 1 : waited == Waited::Failed ? -1 : 0;
     return r;
 }
 
