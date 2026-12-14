@@ -135,6 +135,30 @@ Describe 'Send-ProcessSignal' {
         }
     }
 
+    It 'Send-ServiceStop passes the name, -Wait and -ForceAfter to the command line' {
+        $stub = Join-Path $TestDrive 'wk-service-stub.cmd'
+        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"service":"My Svc","pid":4,' +
+            '"status":"requested","win32_error":0,"exited":true,"forced":false}')
+        InModuleScope WindowsKill -Parameters @{ stub = $stub } {
+            $saved = $script:Exe
+            $script:Exe = $stub
+            try {
+                $result = Send-ServiceStop 'My Svc' -Wait 2 -ForceAfter 1
+                $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.ServiceResult'
+                $result.Exited | Should -BeTrue
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2000 --force-after=1000 "--service=My Svc"'
+                { Send-ServiceStop 'a"b' } | Should -Throw
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'Send-ServiceStop of a missing service is ObjectNotFound' {
+        Send-ServiceStop 'wk-no-such-service-here' -ErrorVariable err -ErrorAction SilentlyContinue
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
     It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {
         $json = '{"pid":4,"ok":true,"ctrl_c_ignored":true}' | ConvertFrom-Json
         InModuleScope WindowsKill -Parameters @{ json = $json } {

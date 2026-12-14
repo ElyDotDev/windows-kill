@@ -40,6 +40,14 @@ Each process gives a result object (`WindowsKill.Result`, or `WindowsKill.TreeRe
 
 A process started in a new process group without a console of its own (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens: the result's `CtrlCIgnored` is true and a warning says so (when it can be read). `SIGBREAK` reaches it; `-BreakIfCtrlCIgnored` sends it in that case, and `SentBreak` says so.
 
+## Send-ServiceStop
+
+Stops a Windows service through the Service Control Manager, as `Stop-Service` and `sc stop` do, then with `-Wait` waits for it to stop and with `-ForceAfter` ends its process if it hasn't (only for a service with a process of its own; one that shares an `svchost` process stops without that process exiting). `-Name` is its service name, as `sc query` shows; `Get-Service` objects bind from the pipeline. `-CtrlCExitCode` as above. It usually needs an elevated PowerShell, supports `-WhatIf` and `-Confirm`, and gives a `WindowsKill.ServiceResult`: `Ok`, `Requested`, `Service`, `Pid`, `Status`, `Win32Error`, `Exited`, `Forced`. Errors are as for `Send-ProcessSignal`: `ObjectNotFound` for a service that doesn't exist or isn't running. Added in 4.0.0-beta.15.
+
+```powershell
+Send-ServiceStop MyService -Wait 30 -ForceAfter 20
+```
+
 ## How it works
 
 The module carries the signed `windows-kill.exe` for each architecture and runs the one for your machine, with `--json`. In a 64-bit PowerShell, `wk-helper-x86.exe` next to it reaches 32-bit programs. See the [main README](https://github.com/ElyDotDev/windows-kill#readme) for what each signal does.
