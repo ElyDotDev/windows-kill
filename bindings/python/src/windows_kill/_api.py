@@ -1255,3 +1255,72 @@ async def kill_tree_async(
         return _finish_tree(checked, reject, request.include_root)
     result = await _on_own_thread(lambda cancel: _tree(target, request, cancel))
     return _finish_tree(result, reject, request.include_root)
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceStopResult:
+    """What stop_service did (added in 4.0.0b15)."""
+
+    ok: bool
+    """The stop was asked for. The service decides how to stop, so it may still be running."""
+    service: str
+    pid: int
+    """The service's process, 0 if it couldn't be read."""
+    status: KillStatus
+    """'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running."""
+    win32_error: int
+    exited: bool | None
+    """With wait: whether the service reached the stopped state in time; None without wait."""
+    forced: bool
+    """With force_after: it hadn't stopped by then, and its process was ended."""
+
+
+def stop_service(
+    name: str,
+    *,
+    wait: float | None = None,
+    force_after: float | None = None,
+    reject: bool = True,
+    ctrl_c_exit_code: bool = False,
+    trace: bool = False,
+) -> ServiceStopResult:
+    """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
+    as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
+    (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
+    stopped by then; only for a service with a process of its own. Usually needs administrator rights. Raises a
+    WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still running after the wait),
+    unless reject is False. Windows only (added in 4.0.0b15)."""
+    if not isinstance(name, str) or not name:
+        raise TypeError("The service name must be a non-empty str")
+    reject = _check_bool("reject", reject)
+    wait_ms = -1 if wait is None else _check_ms("wait", wait, _MAX_WAIT_MS)
+    force_ms = -1 if force_after is None else _check_ms("force_after", force_after, _MAX_WAIT_MS)
+    if force_ms >= 0:
+        if wait is None:
+            wait_ms = min(force_ms + 5000, _MAX_WAIT_MS)
+        elif wait_ms < force_ms:
+            raise ValueError("The wait option must not be less than force_after")
+    flags = (_FLAG_TRACE if _check_bool("trace", trace) else 0) | (
+        _FLAG_CTRL_C_EXIT_CODE if _check_bool("ctrl_c_exit_code", ctrl_c_exit_code) else 0
+    )
+    if not _IS_WINDOWS:
+        raise _error("ENOTSUP", f"stop_service ENOTSUP: Windows services on {sys.platform}")
+    o = _interruptible(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel), wait_ms >= 0)
+    status = _status_name(o.status)
+    result = ServiceStopResult(
+        ok=status in ("ok", "requested"),
+        service=name,
+        pid=o.pid,
+        status=status,
+        win32_error=o.win32_error,
+        exited=None if o.exited < 0 else o.exited == 1,
+        forced=o.forced,
+    )
+    if reject and not result.ok:
+        code = _ERROR_CODES[status] or "ERR_WINDOWS_KILL_SYSTEM"
+        raise _error(
+            code, f"stop_service {code}: service {name}: {status} (win32 error {result.win32_error})", result.pid
+        )
+    if reject and result.exited is False:
+        raise _error("ETIMEDOUT", f"stop_service ETIMEDOUT: service {name} has not stopped after the wait", o.pid)
+    return result

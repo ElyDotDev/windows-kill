@@ -29,6 +29,7 @@ WK_SIGINT = 2
 WK_SIGBREAK = 1
 _NO_WAIT = 0xFFFFFFFF  # WK_NO_WAIT and WK_NO_FORCE
 _MAX_WAIT = 0xFFFFFFFE  # WK_MAX_WAIT
+_METHOD_DEFAULT = 0x80000000  # WK_METHOD_DEFAULT
 _TREE_DESCENDANTS_ONLY = 0x1
 _TREE_END_BATCH_PROMPT = 0x2
 
@@ -141,6 +142,15 @@ class _Library:
             ctypes.POINTER(_TreeResult),
         ]
         self.send_tree.restype = i32
+        self.stop_service = dll.wk_stop_service
+        self.stop_service.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.POINTER(_Options),
+            ctypes.POINTER(_WaitOptions),
+            handle,
+            ctypes.POINTER(_ProcessResult),
+        ]
+        self.stop_service.restype = i32
         self.free_results = dll.wk_free_results
         self.free_results.argtypes = [ctypes.POINTER(_ProcessResult)]
         self.free_results.restype = None
@@ -294,6 +304,18 @@ def send(
     result = _ProcessResult(ctypes.sizeof(_ProcessResult))
     native = cancel.native if cancel is not None else None
     lib.send_wait(pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(result))
+    return _outcome(result)
+
+
+def stop_service(name: str, flags: int, wait_ms: int, force_after_ms: int, cancel: Cancel | None = None) -> Outcome:
+    """wk_stop_service: the service's SCM stop; with wait_ms >= 0, a wait for it to stop, and with force_after_ms >= 0,
+    its process ended if it hasn't stopped by then."""
+    lib = library()
+    opts = _options(_METHOD_DEFAULT, flags, 0)
+    wait = _wait_options(wait_ms, force_after_ms)
+    result = _ProcessResult(ctypes.sizeof(_ProcessResult))
+    native = cancel.native if cancel is not None else None
+    lib.stop_service(name, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(result))
     return _outcome(result)
 
 
