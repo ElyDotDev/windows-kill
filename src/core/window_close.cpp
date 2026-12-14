@@ -19,6 +19,10 @@
  * its top-level windows, WM_QUERYENDSESSION with ENDSESSION_CLOSEAPP, then WM_ENDSESSION, TRUE if
  * every window agreed and FALSE (the end is called off) if one refused. A program that supports
  * Restart Manager exits on it. Without the flag, such a program is WK_REASON_FLAG_REQUIRED.
+ *
+ * A GUI program with no window at all (a message loop only) gets, with WK_FLAG_ALLOW_THREAD_QUIT, WM_QUIT posted
+ * to each of its threads, as NSSM does: a GetMessage loop returns and the program runs its own exit path.
+ * Without the flag, or with no thread that has a message queue, it is WK_REASON_NO_WINDOW.
  */
 #include "strategies.hpp"
 
@@ -29,6 +33,8 @@
 #if defined(_WIN32)
 
 #  include <windows.h>
+
+#  include <tlhelp32.h>
 
 #  include <cwchar>
 #  include <memory>
@@ -239,6 +245,35 @@ DWORD WINAPI end_session_worker(LPVOID parameter) {
     FreeLibraryAndExitThread(library, 0); /* doesn't return into the library */
 }
 
+/* SIGTERM for a GUI program with no window: WM_QUIT to its threads, if allowed (see the top of the file). */
+Outcome thread_quit(const Request& request) {
+    if ((request.flags & WK_FLAG_ALLOW_THREAD_QUIT) == 0) {
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+    const wk::common::UniqueHandle snapshot{CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)};
+    if (!snapshot) {
+        return {Attempt::Failed, GetLastError()};
+    }
+    THREADENTRY32 entry{};
+    entry.dwSize = sizeof(entry);
+    DWORD posted = 0;
+    DWORD error = 0;
+    for (BOOL more = Thread32First(snapshot.get(), &entry); more; more = Thread32Next(snapshot.get(), &entry)) {
+        if (entry.th32OwnerProcessID != request.pid) {
+            continue;
+        }
+        if (PostThreadMessageW(entry.th32ThreadID, WM_QUIT, 0, 0)) {
+            ++posted;
+        } else if (GetLastError() != ERROR_INVALID_THREAD_ID) { /* that one: no message queue */
+            error = GetLastError();
+        }
+    }
+    if (posted > 0) {
+        return {Attempt::Requested, 0}; /* its loop may not be one that ends on WM_QUIT */
+    }
+    return error != 0 ? Outcome{Attempt::Failed, error} : Outcome{Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+}
+
 /*
  * SIGTERM for a GUI program with only hidden windows: the end-session messages (see the top of the file).
  * On a new thread: SendMessageTimeoutW ignores its timeout for a window whose thread shares the sender's
@@ -250,7 +285,10 @@ Outcome end_session(const Request& request) {
     if (scan.out_of_memory) {
         return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
     }
-    if (scan.windows.empty() || scan.visible) {
+    if (scan.windows.empty()) {
+        return thread_quit(request);
+    }
+    if (scan.visible) {
         /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
            end-session is for apps with only hidden windows. */
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};

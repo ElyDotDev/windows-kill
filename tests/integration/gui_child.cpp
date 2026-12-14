@@ -1,13 +1,14 @@
 /*
  * GUI test child. Creates a top-level window and runs a message loop.
  *
- * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse | hidden | hidden-refuse]
+ * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse | hidden | hidden-refuse | hidden-slow | windowless]
  *   On WM_CLOSE it writes "close" to the marker and destroys its window, so it exits with 0.
  *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt.
  *   With "hidden" its window is never shown, like a tray app's: it agrees to WM_QUERYENDSESSION and on
  *   WM_ENDSESSION (TRUE) writes "endsession" and exits. "hidden-refuse" answers FALSE and stays.
  *   "hidden-slow" has two hidden windows: one agrees, the other answers only after 6 s (too late).
- *   The ready file gets this process's PID once its window exists.
+ *   "windowless" has no window, only a message loop: when the loop ends (WM_QUIT) it writes "quit" and exits.
+ *   The ready file gets this process's PID once its window (or, windowless, its message queue) exists.
  */
 #include <windows.h>
 
@@ -71,6 +72,18 @@ int wmain(int argc, wchar_t* argv[]) {
     g_refuse = lstrcmpW(mode, L"refuse") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
     g_slow = lstrcmpW(mode, L"hidden-slow") == 0;
     g_hidden = g_slow || lstrcmpW(mode, L"hidden") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
+    if (lstrcmpW(mode, L"windowless") == 0) {
+        MSG message;
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE); /* the thread's message queue, before the PID is out */
+        char pid_text[32];
+        std::snprintf(pid_text, sizeof(pid_text), "%lu", GetCurrentProcessId());
+        write_text(argv[2], pid_text);
+        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            DispatchMessageW(&message);
+        }
+        write_text(g_marker, "quit");
+        return 0;
+    }
 
     WNDCLASSW cls{};
     cls.lpfnWndProc = window_proc;
