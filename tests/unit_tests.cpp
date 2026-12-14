@@ -887,6 +887,11 @@ void test_helper_directory_path() {
     CHECK(!is_helper_directory_path(L"\\\\server"));
     CHECK(!is_helper_directory_path(L"\\\\server\\"));
     CHECK(!is_helper_directory_path(L"\\\\\\share"));
+    CHECK(!is_helper_directory_path(L"\\\\?\\C:\\helpers"));
+    CHECK(!is_helper_directory_path(L"//?/C:/helpers"));
+    CHECK(!is_helper_directory_path(L"\\\\.\\C:\\helpers"));
+    CHECK(!is_helper_directory_path(L"\\\\?\\UNC\\server\\share"));
+    CHECK(is_helper_directory_path(L"\\\\.a\\share")); /* a server whose name starts with a dot */
     CHECK(!is_helper_directory_path(std::wstring(32767, L'a').insert(0, L"C:\\")));
     CHECK(is_helper_directory_path(std::wstring(32763, L'a').insert(0, L"C:\\")));
 }

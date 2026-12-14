@@ -19,7 +19,9 @@ bool is_helper_directory_path(const std::wstring& value) {
         while (i < value.size() && !separator(value[i])) {
             ++i;
         }
-        unc = i + 1 < value.size() && !separator(value[i + 1]);
+        /* \\?\ and \\.\ are device paths, not a server: refused, as the helper's path is built by joining. */
+        const bool device = i == 3 && (value[2] == L'?' || value[2] == L'.');
+        unc = !device && i + 1 < value.size() && !separator(value[i + 1]);
     }
     return (drive || unc) && value.size() < 32767;
 }

@@ -16,6 +16,9 @@ Still a beta: details may change before 4.0.0.
 ### Ctrl+C fallback
 - When `WK_FLAG_BREAK_IF_CTRL_C_IGNORED` tries Ctrl+Break and nothing can be sent, the failed result keeps `WK_NOTE_CTRL_C_IGNORED`, so the caller learns why Ctrl+Break was tried. Before, a failure dropped every note.
 
+### Helper folder
+- `wk_set_helper_dir` (and each package's helper-folder call) refuses a `\\?\` or `\\.\` device path as an invalid argument. Before, it took the `?` or `.` for a server name.
+
 ### .NET
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 
