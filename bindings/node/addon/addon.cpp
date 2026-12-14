@@ -15,7 +15,7 @@
  *            notes, exited, forced }] }
  *   stopService(name, flags, waitMs, forceAfterMs, async)
  *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
- *   version() -> "4.0.0-beta.15"
+ *   version() -> "4.0.0-beta.16"
  *
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
  * forceAfterMs is -1, or how long after the signal a process still running is sent SIGKILL (forced);

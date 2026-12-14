@@ -269,7 +269,7 @@ public sealed record TreeOutcome
 [SupportedOSPlatform("windows")]
 public static class ProcessKiller
 {
-    /// <summary>The library's version, as written in its header: "4.0.0-beta.15".</summary>
+    /// <summary>The library's version, as written in its header: "4.0.0-beta.16".</summary>
     public static string LibraryVersion => Native.Text(Native.wk_version_string());
 
     /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/>, then (with
