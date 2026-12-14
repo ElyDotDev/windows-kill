@@ -101,7 +101,6 @@ constexpr unsigned kHelperProtocol =
  * The first argument that runs windows-kill.exe as its own native helper: the helper's arguments
  * follow it, protocol version first. Not a documented option of the command-line tool.
  */
-constexpr char kHelperModeArgumentNarrow[] = "--wk-helper";
 constexpr wchar_t kHelperModeArgument[] = L"--wk-helper";
 
 /* Helper exit code: the helper doesn't speak the library's protocol version. Nothing was sent. */

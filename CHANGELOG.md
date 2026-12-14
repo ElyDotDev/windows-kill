@@ -19,6 +19,9 @@ Still a beta: details may change before 4.0.0.
 ### Helper folder
 - `wk_set_helper_dir` (and each package's helper-folder call) refuses a `\\?\` or `\\.\` device path as an invalid argument. Before, it took the `?` or `.` for a server name.
 
+### Command line
+- `windows-kill.exe` reads its arguments as typed (UTF-16, through `wmain`). Before, they went through the code page, whose best-fit mapping could turn a fullwidth `－` or `＝` into `-` or `=` and so into an option, and a character it lacked into another. `--service` already read the wide name; every argument does now.
+
 ### npm
 - A Worker that ends cancels its calls still waiting: the wait ends, and a `forceAfter` it set never comes. Before, the call's thread waited on, and could force the process after the Worker was gone.
 

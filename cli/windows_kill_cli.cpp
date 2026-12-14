@@ -36,7 +36,7 @@
  *
  * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
  * is also the library's native helper: run with --wk-helper first, it is wk-helper-*.exe instead of
- * the command-line tool (see run_as_helper). Only a 64-bit build's 32-bit targets still need a
+ * the command-line tool (see wmain). Only a 64-bit build's 32-bit targets still need a
  * helper file, wk-helper-x86.exe, next to it.
  */
 #include <cstdint>
@@ -49,8 +49,6 @@
 
 #if defined(_WIN32)
 #  include <windows.h>
-
-#  include <shellapi.h>
 #endif
 
 #include "windows_kill.h"
@@ -490,26 +488,16 @@ int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal si
     return code;
 }
 
-/*
- * The --service=NAME argument as typed, from the wide command line: main's narrow argv holds it in the code page,
- * where a character it lacks is replaced (Ā becomes A), which could name another service. Empty if not found.
- */
-std::wstring wide_service_name() {
-    int count = 0;
-    LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
-    std::wstring name;
-    if (args == nullptr) {
-        return name;
+/* The --service name back in UTF-16 (wmain made every argument UTF-8); empty if it isn't valid UTF-8. */
+std::wstring wide_service_name(const char* name) {
+    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, nullptr, 0);
+    std::wstring wide;
+    if (length > 1) {
+        wide.resize(static_cast<std::size_t>(length));
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide.data(), length);
+        wide.resize(static_cast<std::size_t>(length - 1));
     }
-    static const wchar_t kPrefix[] = L"--service=";
-    const std::size_t prefix = sizeof(kPrefix) / sizeof(kPrefix[0]) - 1;
-    for (int i = 1; i < count; ++i) {
-        if (std::wcsncmp(args[i], kPrefix, prefix) == 0) {
-            name = args[i] + prefix;
-        }
-    }
-    LocalFree(static_cast<HLOCAL>(args));
-    return name;
+    return wide;
 }
 
 /*
@@ -532,7 +520,7 @@ std::string shown_name(const std::wstring& wide) {
 
 /* --service=NAME: wk_stop_service, then the reports. */
 int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned long wait_ms, long force_after_ms) {
-    const std::wstring wide = wide_service_name();
+    const std::wstring wide = wide_service_name(name);
     if (wide.empty()) {
         std::fprintf(stderr, "Invalid service name: %s\n", name);
         return kUsage;
@@ -677,42 +665,12 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
 }
 #endif
 
-#if defined(_WIN32) && defined(WK_SELF_HELPER)
-/*
- * The helper mode: argv[0] is --wk-helper, then the helper's arguments. Every one of them is a word
- * or a decimal number in ASCII, so each byte becomes one wide character; any other byte becomes '?',
- * which the helper refuses like any bad argument.
- */
-int run_as_helper(int argc, char* argv[]) {
-    std::vector<std::wstring> wide;
-    std::vector<wchar_t*> pointers;
-    try {
-        wide.resize(static_cast<std::size_t>(argc));
-        pointers.assign(static_cast<std::size_t>(argc) + 1, nullptr);
-        for (int i = 0; i < argc; ++i) {
-            for (const char* c = argv[i]; *c != '\0'; ++c) {
-                const unsigned char byte = static_cast<unsigned char>(*c);
-                wide[i].push_back(byte < 0x80 ? static_cast<wchar_t>(byte) : L'?');
-            }
-            pointers[i] = wide[i].data();
-        }
-    } catch (const std::exception&) { /* bad_alloc, or length_error from the vectors */
-        /* An exit code the library reads as the helper's error, not a crash it can't decode. */
-        return static_cast<int>(wk::common::helper_error_code(ERROR_NOT_ENOUGH_MEMORY));
-    }
-    return wk::helper::helper_main(argc, pointers.data());
-}
-#endif
-
 } // namespace
 
-int main(int argc, char* argv[]) {
-#if defined(_WIN32) && defined(WK_SELF_HELPER)
-    /* First, before any output or other work: in helper mode this process is only the helper. */
-    if (argc >= 2 && std::strcmp(argv[1], wk::common::kHelperModeArgumentNarrow) == 0) {
-        return run_as_helper(argc - 1, argv + 1);
-    }
-#endif
+namespace {
+
+/* The command line, its arguments in UTF-8 on Windows (see wmain). */
+int run(int argc, char* argv[]) {
     if (argc == 1) {
         std::fprintf(stderr, "Not enough argument. Use -h for help.\n");
         return kUsage;
@@ -986,3 +944,44 @@ int main(int argc, char* argv[]) {
     }
     return code;
 }
+
+} // namespace
+
+#if defined(_WIN32)
+/*
+ * The arguments as typed, in UTF-16. A narrow main would get them through the code page, whose best-fit mapping
+ * turns a fullwidth hyphen or quote into an ASCII one, and a character it lacks into another (Ā into A, naming
+ * another service). UTF-8 keeps every one, and an option only matches its ASCII spelling.
+ */
+int wmain(int argc, wchar_t* argv[]) {
+#  if defined(WK_SELF_HELPER)
+    /* First, before any output or other work: in helper mode this process is only the helper. */
+    if (argc >= 2 && std::wcscmp(argv[1], wk::common::kHelperModeArgument) == 0) {
+        return wk::helper::helper_main(argc - 1, argv + 1);
+    }
+#  endif
+    std::vector<std::string> utf8;
+    std::vector<char*> pointers;
+    try {
+        utf8.resize(static_cast<std::size_t>(argc));
+        pointers.assign(static_cast<std::size_t>(argc) + 1, nullptr);
+        for (int i = 0; i < argc; ++i) {
+            const int length = WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, nullptr, 0, nullptr, nullptr);
+            if (length > 1) {
+                utf8[i].resize(static_cast<std::size_t>(length));
+                WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, utf8[i].data(), length, nullptr, nullptr);
+                utf8[i].resize(static_cast<std::size_t>(length - 1));
+            }
+            pointers[i] = utf8[i].data();
+        }
+    } catch (const std::exception&) {
+        std::fprintf(stderr, "Out of memory.\n");
+        return kSystem;
+    }
+    return run(argc, pointers.data());
+}
+#else
+int main(int argc, char* argv[]) {
+    return run(argc, argv);
+}
+#endif
