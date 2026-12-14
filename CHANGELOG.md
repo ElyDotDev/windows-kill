@@ -9,7 +9,11 @@ Still a beta: details may change before 4.0.0.
 
 ### Stopping a Windows service
 - New `wk_stop_service` stops a service by name through the Service Control Manager, as `sc stop` does, then with a wait waits for it to stop and with `force_after` ends its process if it hasn't (only a service with a process of its own; one that shares its process is refused, and nothing is sent). The result has the service's pid and method `WK_METHOD_SERVICE_CONTROL`; a missing or stopped service is `WK_ERR_NO_SUCH_PROCESS`.
+- `force_after` is refused (`WK_ERR_INVALID_ARGUMENT`, nothing sent) for a driver or a service with no process, and (`WK_ERR_METHOD_UNAVAILABLE`, `ERROR_SERVICE_CANNOT_ACCEPT_CTRL`, nothing sent) for a service already starting or stopping, whose process ID Windows doesn't vouch for then. The process it ends is held from before the stop and checked to still be the service's.
 - The command line's `--service=NAME` (with `--wait`, `--force-after`, `--ctrl-c-exit-code`, `--trace`, `--json`), and in the packages `stop_service` (Python), `stopService`/`stopServiceSync` (npm), `stop_service` (Rust), `StopService`/`StopServiceAsync` (.NET), `StopService` (Go), `stopService`/`stopServiceAsync` (Java) and `Send-ServiceStop` (PowerShell).
+
+### .NET
+- Native calls use `LibraryImport` instead of `DllImport`: the marshalling is generated at compile time. No change to the API.
 
 ### Documentation
 - The C header, the command line's `--help` and the migration guide say what the package READMEs already did: PowerShell doesn't end on the Ctrl+Break that `--break-if-ignored` sends, but stops in its debugger; `SIGCLOSE` or `SIGTERM` end it.
