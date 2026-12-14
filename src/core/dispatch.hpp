@@ -72,13 +72,13 @@ constexpr std::uint32_t kDefaultMethods = WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_
  */
 std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags);
 
+/* One of the five signals. */
+bool valid_signal(wk_signal sig);
+
 /*
  * Checks a caller's options (NULL allowed) and fills the methods to try (expanded, never the
  * WK_METHOD_DEFAULT marker), the flags and close_end_ms. False if the options are invalid.
  */
-/* One of the five signals. */
-bool valid_signal(wk_signal sig);
-
 bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags, std::uint32_t& close_end_ms);
 
 /*
