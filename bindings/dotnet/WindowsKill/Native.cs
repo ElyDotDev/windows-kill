@@ -1,11 +1,12 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace WindowsKill;
 
 /// <summary>The C API (include/windows_kill.h). Every function is __cdecl (WK_CALL).</summary>
-internal static class Native
+internal static partial class Native
 {
     private const string Library = "windows_kill";
 
@@ -61,42 +62,53 @@ internal static class Native
         public uint Win32Error, Count, Unopened, EntrySize;
     }
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int wk_send_wait(uint pid, int sig, ref Options opts, ref WaitOptions wait, IntPtr cancel,
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_send_wait(uint pid, int sig, ref Options opts, ref WaitOptions wait, IntPtr cancel,
         ref ProcessResult result);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int wk_stop_service([MarshalAs(UnmanagedType.LPWStr)] string name, ref Options opts,
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf16)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_stop_service(string name, ref Options opts,
         ref WaitOptions wait, IntPtr cancel, ref ProcessResult result);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int wk_send_wait_handle(SafeProcessHandle process, int sig, ref Options opts, ref WaitOptions wait,
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_send_wait_handle(SafeProcessHandle process, int sig, ref Options opts, ref WaitOptions wait,
         IntPtr cancel, ref ProcessResult result);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern int wk_send_tree(uint pid, int sig, ref Options opts, ref WaitOptions wait, IntPtr cancel,
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_send_tree(uint pid, int sig, ref Options opts, ref WaitOptions wait, IntPtr cancel,
         out IntPtr entries, ref TreeResult result);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern void wk_free_results(IntPtr entries);
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial void wk_free_results(IntPtr entries);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl, SetLastError = true)]
-    internal static extern IntPtr wk_cancel_create();
+    [LibraryImport(Library, SetLastError = true)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial IntPtr wk_cancel_create();
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern void wk_cancel_set(IntPtr cancel);
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial void wk_cancel_set(IntPtr cancel);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern void wk_cancel_free(IntPtr cancel);
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial void wk_cancel_free(IntPtr cancel);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr wk_version_string();
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial IntPtr wk_version_string();
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr wk_status_string(int status);
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial IntPtr wk_status_string(int status);
 
-    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    internal static extern IntPtr wk_reason_string(int reason);
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial IntPtr wk_reason_string(int reason);
 
     internal static string Text(IntPtr s) => Marshal.PtrToStringAnsi(s) ?? "";
 }
