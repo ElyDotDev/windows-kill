@@ -519,9 +519,10 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   # Publishes the Rust crate to crates.io, with the library's sources (built on the user's machine) and the
-  # signed helpers inside, as tested in `release`. Gate: the crates-io environment, whose reviewer approves
-  # the job. Needs, once: that environment (v* tags only, the reviewer) with the secret CARGO_REGISTRY_TOKEN,
-  # a crates.io API token scoped to publish windows-kill.
+  # signed helpers inside, as tested in `release`, through trusted publishing (GitHub's OIDC token for a
+  # crates.io token that lasts 30 minutes, revoked when the job ends; no secret stored). Gate: the crates-io
+  # environment, whose reviewer approves the job. Needs, once: that environment (v* tags only, the reviewer),
+  # and on crates.io a trusted publisher for windows-kill: this repository, release.yml, environment crates-io.
   crates-io:
     name: Publish to crates.io
     needs: verify-arm64
@@ -529,6 +530,8 @@ jobs:
     environment:
       name: ${{ github.event_name == 'push' && 'crates-io' || '' }}
       url: https://crates.io/crates/windows-kill
+    permissions:
+      id-token: write # trusted publishing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -537,10 +540,14 @@ jobs:
         with:
           name: rust-files
           path: bindings/rust
+      - name: crates.io login
+        if: env.PUBLISH == 'true'
+        id: login
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: cargo publish
         working-directory: bindings/rust
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.login.outputs.token }}
         run: cargo publish --allow-dirty $([ "$PUBLISH" = true ] || echo --dry-run)
 
   # Publishes the NuGet package built and tested in `release`, through trusted publishing (GitHub's OIDC
