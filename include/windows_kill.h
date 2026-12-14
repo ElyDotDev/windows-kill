@@ -278,9 +278,11 @@ typedef uint32_t wk_method;
 /*
  * WK_SIGTERM to a GUI program with no window at all (a message loop only, which WM_CLOSE and the end-session
  * messages can't reach): post WM_QUIT to each of its threads, as NSSM does. A GetMessage loop then returns and
- * the program runs its own exit path; status is WK_REQUESTED, as a loop may not end on it. Without the flag, or
- * when no thread has a message queue, WK_REASON_NO_WINDOW. Opt-in: WM_QUIT ends a loop without asking the
- * program, so it is never sent to a program with a window. Added in 4.0.0-beta.15.
+ * the program may run its own exit path and exit; status is WK_REQUESTED, as a loop may not end on it (wait to
+ * know). Without the flag, or when no thread has a message queue, WK_REASON_NO_WINDOW. Opt-in: WM_QUIT ends a loop
+ * without asking the program, so it is never sent to a program with a top-level window, visible or hidden, whose
+ * close a user may have to confirm. Message-only windows (HWND_MESSAGE, such as the one COM creates) have no
+ * user interface and don't count. Added in 4.0.0-beta.15.
  */
 #define WK_FLAG_ALLOW_THREAD_QUIT 0x00000100u
 

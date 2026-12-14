@@ -697,16 +697,26 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         r.win32_error = ERROR_INVALID_PARAMETER;
         return r;
     }
-    /* Held from before the stop, so a force never reaches another process given its PID. */
+    /* Held from before the stop, so a force never reaches another process given its PID; and checked to be the
+       service's still once held, as the PID may have gone to another process between the read and the open. */
     DWORD error = 0;
-    const wk::common::UniqueHandle process{to_force ? open_held(pid, true, error) : nullptr};
-    if (to_force && !process) {
+    wk::common::UniqueHandle process{to_force && pid != 0 ? open_held(pid, true, error) : nullptr};
+    if (to_force && !process && state == SERVICE_RUNNING) {
         return open_failed(error, pid);
     }
+    DWORD held_pid = 0;
+    bool held_own = false;
+    if (process && (service_state(service.handle, &held_pid, &held_own) == 0 || held_pid != pid)) {
+        process.reset(); /* not the service's process (any more): nothing to force */
+    }
+    /* A service already stopping may have no process to hold: the stop goes on, and nothing can be forced. */
     SERVICE_STATUS status{};
     if (!ControlService(service.handle, SERVICE_CONTROL_STOP, &status)) {
         error = GetLastError();
-        if (!(error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL && state == SERVICE_STOP_PENDING)) {
+        DWORD now_pid = 0;
+        bool now_own = false;
+        if (!(error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL &&
+              service_state(service.handle, &now_pid, &now_own) == SERVICE_STOP_PENDING)) {
             return service_failed(error, pid); /* nothing was asked */
         }
     }
@@ -726,7 +736,7 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
             r.exited = first == Waited::Exited ? 1 : 0;
             return r;
         }
-        r.forced = force(process.get(), flags, cancel) ? 1 : 0;
+        r.forced = process && force(process.get(), flags, cancel) ? 1 : 0;
     }
     DWORD left = left_until(deadline);
     if (r.forced != 0 && left < kForceGraceMs) {

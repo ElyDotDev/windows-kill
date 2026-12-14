@@ -110,7 +110,7 @@ public sealed record KillOptions
     public bool AllowEndSession { get; init; }
 
     /// <summary><see cref="Signal.Term"/> to a program with no window at all, only a message loop: post WM_QUIT to
-    /// its threads, so the loop ends and it exits on its own. Never sent to a program with a window. Without it,
+    /// its threads, so the loop ends and it may exit. Never sent to a program with a window. Without it,
     /// such a program gives <see cref="KillReason.NoWindow"/>. Added in 4.0.0-beta.15.</summary>
     public bool AllowThreadQuit { get; init; }
 

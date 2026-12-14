@@ -5,7 +5,7 @@
 Still a beta: details may change before 4.0.0.
 
 ### SIGTERM to a program with no window
-- New opt-in `WK_FLAG_ALLOW_THREAD_QUIT` (`--allow-thread-quit`, `allow_thread_quit`, `allowThreadQuit`, `AllowThreadQuit`, `-AllowThreadQuit`): `SIGTERM` to a GUI program with no window at all, only a message loop, posts WM_QUIT to its threads, as NSSM does. Its loop ends and it runs its own exit path; the status is "requested". Before, and still without the flag, such a program gives reason `no-window`. It is never sent to a program with a window, since WM_QUIT would end it without asking.
+- New opt-in `WK_FLAG_ALLOW_THREAD_QUIT` (`--allow-thread-quit`, `allow_thread_quit`, `allowThreadQuit`, `AllowThreadQuit`, `-AllowThreadQuit`): `SIGTERM` to a GUI program with no window at all, only a message loop, posts WM_QUIT to its threads, as NSSM does. A GetMessage loop ends, and the program may run its own exit path and exit; the status is "requested", so wait to know whether it did. Before, and still without the flag, such a program gives reason `no-window`. It is never sent to a program with a top-level window, since WM_QUIT would end it without asking; message-only windows, which have no user interface, don't count.
 
 ### Stopping a Windows service
 - New `wk_stop_service` stops a service by name through the Service Control Manager, as `sc stop` does, then with a wait waits for it to stop and with `force_after` ends its process if it hasn't (only a service with a process of its own; one that shares its process is refused, and nothing is sent). The result has the service's pid and method `WK_METHOD_SERVICE_CONTROL`; a missing or stopped service is `WK_ERR_NO_SUCH_PROCESS`.

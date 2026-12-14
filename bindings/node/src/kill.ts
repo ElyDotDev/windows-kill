@@ -100,7 +100,7 @@ export interface KillOptions {
   allowEndSession?: boolean | undefined;
   /**
    * SIGTERM to a program with no window at all, only a message loop: post WM_QUIT to its threads, so the loop
-   * ends and it exits on its own. Never sent to a program with a window. Without it, such a program gives
+   * ends and it may exit. Never sent to a program with a window. Without it, such a program gives
    * reason 'no-window'. Windows only (added in 4.0.0-beta.15).
    */
   allowThreadQuit?: boolean | undefined;
@@ -277,8 +277,8 @@ export class WindowsKillError extends Error {
   readonly code: WindowsKillErrorCode;
   readonly syscall = 'kill';
   readonly pid: number | undefined;
-  /** The result that failed: a KillResult, or for killTree a KillTreeResult. */
-  readonly result: KillResult | KillTreeResult | undefined;
+  /** The result that failed: a KillResult, for killTree a KillTreeResult, for stopService a StopServiceResult. */
+  readonly result: KillResult | KillTreeResult | StopServiceResult | undefined;
   readonly reason: KillReason | null;
   readonly win32Error: number;
 
@@ -287,7 +287,7 @@ export class WindowsKillError extends Error {
     code: WindowsKillErrorCode,
     message: string,
     pid?: number,
-    result?: KillResult | KillTreeResult,
+    result?: KillResult | KillTreeResult | StopServiceResult,
     cause?: unknown,
   ) {
     super(message, cause === undefined ? undefined : { cause });
@@ -1247,10 +1247,16 @@ function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolea
       code,
       `stopService ${code}: service ${request.name}: ${status} (win32 error ${o.win32Error})`,
       o.pid,
+      result,
     );
   }
   if (reject && result.exited === false) {
-    throw new WindowsKillError('ETIMEDOUT', `stopService ETIMEDOUT: service ${request.name} has not stopped`, o.pid);
+    throw new WindowsKillError(
+      'ETIMEDOUT',
+      `stopService ETIMEDOUT: service ${request.name} has not stopped`,
+      o.pid,
+      result,
+    );
   }
   return result;
 }

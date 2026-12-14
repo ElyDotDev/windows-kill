@@ -338,12 +338,15 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
         job.reset(new JobT());
         job->link = std::make_shared<Link>();
         job->hook_arg = new LinkRef(job->link);
+        job->request = request; /* a ServiceRequest's name allocates */
     } catch (...) {
+        if (job) {
+            delete job->hook_arg; /* null, or not yet owned by anything else */
+        }
         napi_throw_error(env, nullptr, "windows-kill: out of memory");
         return nullptr;
     }
     std::unique_ptr<LinkRef> hook_arg(job->hook_arg); /* until the hook is added */
-    job->request = request;
     napi_value promise;
     napi_value resource_name;
     WK_NAPI(napi_create_promise(env, &job->deferred, &promise));
