@@ -84,7 +84,7 @@ Options:
   --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)
                      to close, as an installer does: the end-session messages
   --allow-thread-quit  let -SIGTERM post WM_QUIT to a program with no window at all
-                     (a message loop only): its loop ends and it exits on its own
+                     (a message loop only): its loop ends and it may exit
   --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that
                      ignores Ctrl+C. One without a Ctrl+Break handler is ended
                      at once, with no cleanup; PowerShell stops in its debugger

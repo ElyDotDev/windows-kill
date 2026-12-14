@@ -173,7 +173,7 @@ class WindowsKillError(OSError):
 
     code: WindowsKillErrorCode
     pid: int | None
-    result: KillResult | KillTreeResult | None
+    result: KillResult | KillTreeResult | ServiceStopResult | None
     reason: KillReason | None
     win32_error: int
 
@@ -182,7 +182,7 @@ class WindowsKillError(OSError):
         code: WindowsKillErrorCode,
         message: str,
         pid: int | None = None,
-        result: KillResult | KillTreeResult | None = None,
+        result: KillResult | KillTreeResult | ServiceStopResult | None = None,
     ) -> None:
         super().__init__(message)
         self.errno = _ERRNOS.get(code)
@@ -191,7 +191,7 @@ class WindowsKillError(OSError):
         self.pid = pid
         self.result = result
         self.reason = result.reason if isinstance(result, KillResult) else None
-        self.win32_error = result.win32_error if isinstance(result, KillResult) else 0
+        self.win32_error = result.win32_error if isinstance(result, (KillResult, ServiceStopResult)) else 0
 
     def __str__(self) -> str:
         return self.strerror or ""
@@ -223,7 +223,7 @@ def _error(
     code: WindowsKillErrorCode,
     message: str,
     pid: int | None = None,
-    result: KillResult | KillTreeResult | None = None,
+    result: KillResult | KillTreeResult | ServiceStopResult | None = None,
 ) -> WindowsKillError:
     return _ERROR_CLASSES.get(code, WindowsKillError)(code, message, pid, result)
 
@@ -232,7 +232,7 @@ def _rebuild_error(
     code: WindowsKillErrorCode,
     message: str,
     pid: int | None,
-    result: KillResult | KillTreeResult | None,
+    result: KillResult | KillTreeResult | ServiceStopResult | None,
 ) -> WindowsKillError:
     return _error(code, message, pid, result)
 
@@ -1321,8 +1321,13 @@ def stop_service(
     if reject and not result.ok:
         code = _ERROR_CODES[status] or "ERR_WINDOWS_KILL_SYSTEM"
         raise _error(
-            code, f"stop_service {code}: service {name}: {status} (win32 error {result.win32_error})", result.pid
+            code,
+            f"stop_service {code}: service {name}: {status} (win32 error {result.win32_error})",
+            result.pid,
+            result,
         )
     if reject and result.exited is False:
-        raise _error("ETIMEDOUT", f"stop_service ETIMEDOUT: service {name} has not stopped after the wait", o.pid)
+        raise _error(
+            "ETIMEDOUT", f"stop_service ETIMEDOUT: service {name} has not stopped after the wait", o.pid, result
+        )
     return result

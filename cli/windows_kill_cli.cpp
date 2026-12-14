@@ -44,10 +44,13 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <exception>
 
 #if defined(_WIN32)
 #  include <windows.h>
+
+#  include <shellapi.h>
 #endif
 
 #include "windows_kill.h"
@@ -220,7 +223,7 @@ void print_help() {
                 "  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)\n"
                 "                     to close, as an installer does: the end-session messages\n"
                 "  --allow-thread-quit  let -SIGTERM post WM_QUIT to a program with no window at all\n"
-                "                     (a message loop only): its loop ends and it exits on its own\n"
+                "                     (a message loop only): its loop ends and it may exit\n"
                 "  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that\n"
                 "                     ignores Ctrl+C. One without a Ctrl+Break handler is ended\n"
                 "                     at once, with no cleanup; PowerShell stops in its debugger\n"
@@ -476,11 +479,32 @@ int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal si
     return code;
 }
 
+/*
+ * The --service=NAME argument as typed, from the wide command line: main's narrow argv holds it in the code page,
+ * where a character it lacks is replaced (Ā becomes A), which could name another service. Empty if not found.
+ */
+std::wstring wide_service_name() {
+    int count = 0;
+    LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &count);
+    std::wstring name;
+    if (args == nullptr) {
+        return name;
+    }
+    static const wchar_t kPrefix[] = L"--service=";
+    const std::size_t prefix = sizeof(kPrefix) / sizeof(kPrefix[0]) - 1;
+    for (int i = 1; i < count; ++i) {
+        if (std::wcsncmp(args[i], kPrefix, prefix) == 0) {
+            name = args[i] + prefix;
+        }
+    }
+    LocalFree(static_cast<HLOCAL>(args));
+    return name;
+}
+
 /* --service=NAME: wk_stop_service, then the reports. */
 int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned long wait_ms, long force_after_ms) {
-    const int length = MultiByteToWideChar(CP_ACP, 0, name, -1, nullptr, 0);
-    std::wstring wide(length > 0 ? static_cast<std::size_t>(length) : 1, L'\0');
-    if (length <= 0 || MultiByteToWideChar(CP_ACP, 0, name, -1, wide.data(), length) != length) {
+    const std::wstring wide = wide_service_name();
+    if (wide.empty()) {
         std::fprintf(stderr, "Invalid service name: %s\n", name);
         return kUsage;
     }
@@ -496,7 +520,7 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
     if (g_json) {
         std::printf("{\"ok\":%s,\"requested\":%s,\"service\":", json_bool(wk_succeeded(r.status)),
                     json_bool(r.status == WK_REQUESTED));
-        print_json_wide(std::wstring(wide.c_str())); /* caller text: escaped */
+        print_json_wide(wide); /* caller text: escaped */
         std::printf(",\"pid\":%lu,\"status\":\"%s\",\"win32_error\":%lu,\"exited\":%s,\"forced\":%s}\n",
                     static_cast<unsigned long>(r.pid), status_key(r.status), static_cast<unsigned long>(r.win32_error),
                     r.exited < 0 ? "null" : json_bool(r.exited == 1), json_bool(r.forced != 0));

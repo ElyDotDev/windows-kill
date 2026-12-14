@@ -442,8 +442,10 @@ def test_the_command_forces_a_process_that_stays(pids: list[int]) -> None:
 
 
 def test_stop_service_of_a_missing_service() -> None:
-    with pytest.raises(ProcessLookupError):
+    with pytest.raises(wk.WindowsKillError) as raised:
         wk.stop_service("wk-no-such-service-here")
+    assert isinstance(raised.value, ProcessLookupError)
+    assert raised.value.win32_error == 1060
     result = wk.stop_service("wk-no-such-service-here", reject=False)
     assert not result.ok
     assert result.status == "no-such-process"

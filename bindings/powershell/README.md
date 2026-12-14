@@ -29,7 +29,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | `-ForceAfter` | Seconds after which a process still running is ended. Nothing is forced if the signal itself didn't get through. |
 | `-AllowConsoleWide` | Lets Ctrl+C and Ctrl+Break reach the whole console when the target can't be signaled alone. |
 | `-AllowEndSession` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `flag-required`. |
-| `-AllowThreadQuit` | SIGTERM to a program with no window at all, only a message loop: post WM_QUIT to its threads, so the loop ends and it exits on its own. Never sent to a program with a window. Without it, such a program is refused with reason `no-window`. Added in 4.0.0-beta.15. |
+| `-AllowThreadQuit` | SIGTERM to a program with no window at all, only a message loop: post WM_QUIT to its threads, so the loop ends and it may exit. Never sent to a program with a window. Without it, such a program is refused with reason `no-window`. Added in 4.0.0-beta.15. |
 | `-BreakIfCtrlCIgnored` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send SIGCLOSE or SIGTERM to end it. |
 | `-CtrlCExitCode` | `SIGKILL` and `-ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `-CloseEndsProcess` | With `SIGCLOSE`, ends the process after its handler, as a real console close does. |
@@ -42,7 +42,7 @@ A process started in a new process group without a console of its own (and anyth
 
 ## Send-ServiceStop
 
-Stops a Windows service through the Service Control Manager, as `Stop-Service` and `sc stop` do, then with `-Wait` waits for it to stop and with `-ForceAfter` ends its process if it hasn't (only for a service with a process of its own; one that shares an `svchost` process stops without that process exiting). `-Name` is its service name, as `sc query` shows; `Get-Service` objects bind from the pipeline. `-CtrlCExitCode` as above. It usually needs an elevated PowerShell, supports `-WhatIf` and `-Confirm`, and gives a `WindowsKill.ServiceResult`: `Ok`, `Requested`, `Service`, `Pid`, `Status`, `Win32Error`, `Exited`, `Forced`. Errors are as for `Send-ProcessSignal`: `ObjectNotFound` for a service that doesn't exist or isn't running. Added in 4.0.0-beta.15.
+Stops a Windows service through the Service Control Manager, as `Stop-Service` and `sc stop` do, then with `-Wait` waits for it to stop and with `-ForceAfter` ends its process if it hasn't (only for a service with a process of its own: for one that shares an `svchost` process it is refused and nothing is sent, so leave it out, and the service stops without that process exiting). `-Name` is its service name, as `sc query` shows; `Get-Service` objects bind from the pipeline. `-CtrlCExitCode` as above. It usually needs an elevated PowerShell, supports `-WhatIf` and `-Confirm`, and gives a `WindowsKill.ServiceResult`: `Ok`, `Requested`, `Service`, `Pid`, `Status`, `Win32Error`, `Exited`, `Forced`. Errors are as for `Send-ProcessSignal`: `ObjectNotFound` for a service that doesn't exist or isn't running. Added in 4.0.0-beta.15.
 
 ```powershell
 Send-ServiceStop MyService -Wait 30 -ForceAfter 20

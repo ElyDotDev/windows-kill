@@ -250,10 +250,11 @@ Outcome thread_quit(const Request& request) {
     if ((request.flags & WK_FLAG_ALLOW_THREAD_QUIT) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
     }
-    const wk::common::UniqueHandle snapshot{CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)};
-    if (!snapshot) {
+    const HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (raw == INVALID_HANDLE_VALUE) { /* not nullptr, which UniqueHandle takes for empty */
         return {Attempt::Failed, GetLastError()};
     }
+    const wk::common::UniqueHandle snapshot{raw};
     THREADENTRY32 entry{};
     entry.dwSize = sizeof(entry);
     DWORD posted = 0;

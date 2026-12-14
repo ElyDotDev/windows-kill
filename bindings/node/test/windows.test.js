@@ -630,7 +630,7 @@ test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs
 });
 
 test('stopService of a missing service', options, async () => {
-  await assert.rejects(wk.stopService('wk-no-such-service-here'), { code: 'ESRCH' });
+  await assert.rejects(wk.stopService('wk-no-such-service-here'), { code: 'ESRCH', win32Error: 1060 });
   const result = wk.stopServiceSync('wk-no-such-service-here', { reject: false });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'no-such-process');
