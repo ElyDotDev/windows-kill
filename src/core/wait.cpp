@@ -1,6 +1,7 @@
 /*
  * wk_send_wait, wk_send_wait_handle, wk_send_tree and wk_cancel: a send, then the wait for the process to
  * exit, an optional forced end, and cancelling the wait from another thread. Built on the public API.
+ * wk_stop_service: a service's SCM stop, with the same wait and force.
  */
 #include "windows_kill.h"
 
@@ -17,6 +18,8 @@
 #include "descendants.hpp"
 #include "dispatch.hpp"
 #include "process_util.hpp"
+
+#include "../common/unique_handle.hpp"
 
 #if defined(_WIN32)
 #  include <windows.h>
@@ -585,6 +588,183 @@ wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_opt
     wk_process_result r = from_send(sent, 0);
 #endif
     return deliver(r, result);
+}
+
+#if defined(_WIN32)
+namespace {
+
+constexpr DWORD kServicePollMs = 100;
+
+/* Closes a service or service-manager handle. */
+struct ScHandle {
+    SC_HANDLE handle;
+    explicit ScHandle(SC_HANDLE h) : handle(h) {}
+    ScHandle(const ScHandle&) = delete;
+    ScHandle& operator=(const ScHandle&) = delete;
+    ~ScHandle() {
+        if (handle != nullptr) {
+            CloseServiceHandle(handle);
+        }
+    }
+};
+
+/* The service's state (0 when it can't be read), its process, and whether it has that process to itself. */
+DWORD service_state(SC_HANDLE service, DWORD* pid = nullptr, bool* own = nullptr) {
+    SERVICE_STATUS_PROCESS status{};
+    DWORD needed = 0;
+    if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status),
+                              &needed)) {
+        return 0;
+    }
+    if (pid != nullptr) {
+        *pid = status.dwProcessId;
+    }
+    if (own != nullptr) {
+        *own = (status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) == 0;
+    }
+    return status.dwCurrentState;
+}
+
+/* Polls the SCM until the service has stopped, or ms pass; a cancel ends it at once. */
+Waited wait_stopped(SC_HANDLE service, wk_cancel* cancel, DWORD ms) {
+    const ULONGLONG deadline = GetTickCount64() + ms;
+    for (;;) {
+        if (service_state(service) == SERVICE_STOPPED) {
+            return Waited::Exited;
+        }
+        const DWORD left = left_until(deadline);
+        if (left == 0) {
+            return Waited::Timeout;
+        }
+        const DWORD step = left < kServicePollMs ? left : kServicePollMs;
+        if (cancel != nullptr) {
+            if (WaitForSingleObject(cancel->event, step) == WAIT_OBJECT_0) {
+                return Waited::Cancelled;
+            }
+        } else {
+            Sleep(step);
+        }
+    }
+}
+
+wk_process_result service_failed(DWORD error, std::uint32_t pid = 0) {
+    wk_status status = WK_ERR_SYSTEM;
+    switch (error) {
+        case ERROR_SERVICE_DOES_NOT_EXIST:
+        case ERROR_SERVICE_NOT_ACTIVE:
+            status = WK_ERR_NO_SUCH_PROCESS;
+            break;
+        case ERROR_ACCESS_DENIED:
+            status = WK_ERR_PERMISSION;
+            break;
+        case ERROR_INVALID_NAME:
+            status = WK_ERR_INVALID_ARGUMENT;
+            break;
+        case ERROR_DEPENDENT_SERVICES_RUNNING:
+        case ERROR_INVALID_SERVICE_CONTROL:
+        case ERROR_SERVICE_CANNOT_ACCEPT_CTRL:
+            status = WK_ERR_METHOD_UNAVAILABLE;
+            break;
+        default:
+            break;
+    }
+    wk_process_result r = with_status(status, pid);
+    r.win32_error = error;
+    return r;
+}
+
+wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const Wait& w, wk_cancel* cancel) {
+    const ScHandle manager{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
+    if (manager.handle == nullptr) {
+        return service_failed(GetLastError());
+    }
+    const ScHandle service{OpenServiceW(manager.handle, name, SERVICE_STOP | SERVICE_QUERY_STATUS)};
+    if (service.handle == nullptr) {
+        return service_failed(GetLastError());
+    }
+    DWORD pid = 0;
+    bool own = false;
+    const DWORD state = service_state(service.handle, &pid, &own);
+    if (state == 0) {
+        return service_failed(GetLastError());
+    }
+    if (state == SERVICE_STOPPED) {
+        return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid);
+    }
+    const bool to_force = w.force_ms != WK_NO_FORCE;
+    if (to_force && !own) { /* ending svchost would end every service in it */
+        wk_process_result r = with_status(WK_ERR_INVALID_ARGUMENT, pid);
+        r.win32_error = ERROR_INVALID_PARAMETER;
+        return r;
+    }
+    /* Held from before the stop, so a force never reaches another process given its PID. */
+    DWORD error = 0;
+    const wk::common::UniqueHandle process{to_force ? open_held(pid, true, error) : nullptr};
+    if (to_force && !process) {
+        return open_failed(error, pid);
+    }
+    SERVICE_STATUS status{};
+    if (!ControlService(service.handle, SERVICE_CONTROL_STOP, &status)) {
+        error = GetLastError();
+        if (!(error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL && state == SERVICE_STOP_PENDING)) {
+            return service_failed(error, pid); /* nothing was asked */
+        }
+    }
+    if ((flags & WK_FLAG_DEBUG_TRACE) != 0) {
+        std::fprintf(stderr, "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=%lu\n",
+                     static_cast<unsigned long>(pid));
+    }
+    wk_process_result r = with_status(WK_REQUESTED, pid);
+    r.method_used = WK_METHOD_SERVICE_CONTROL;
+    if (w.wait_ms == WK_NO_WAIT) {
+        return r;
+    }
+    const ULONGLONG deadline = GetTickCount64() + w.wait_ms;
+    if (to_force) {
+        const Waited first = wait_stopped(service.handle, cancel, w.force_ms);
+        if (first != Waited::Timeout) {
+            r.exited = first == Waited::Exited ? 1 : 0;
+            return r;
+        }
+        r.forced = force(process.get(), flags, cancel) ? 1 : 0;
+    }
+    DWORD left = left_until(deadline);
+    if (r.forced != 0 && left < kForceGraceMs) {
+        left = kForceGraceMs;
+    }
+    r.exited = wait_stopped(service.handle, cancel, left) == Waited::Exited ? 1 : 0;
+    return r;
+}
+
+} // namespace
+#endif
+
+wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, const wk_wait_options* wait,
+                                  wk_cancel* cancel, wk_process_result* result) {
+    try {
+        Wait w;
+        std::uint32_t flags = 0;
+        std::uint32_t methods = 0;
+        std::uint32_t close_end_ms = 0;
+        if (name == nullptr || name[0] == L'\0' ||
+            (result != nullptr && !size_ok(result->struct_size, sizeof(*result))) ||
+            !resolve_wait(wait, WK_SIGTERM, w) || w.tree_flags != 0 ||
+            !wk::core::resolve_options(opts, methods, flags, close_end_ms) ||
+            (opts != nullptr && opts->methods != WK_METHOD_DEFAULT) || close_end_ms != 0 ||
+            (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0) {
+            return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
+        }
+#if defined(_WIN32)
+        return deliver(stop_service(name, flags, w, cancel), result);
+#else
+        (void)cancel;
+        return deliver(with_status(WK_ERR_SYSTEM), result);
+#endif
+    } catch (...) { /* std::bad_alloc */
+        wk_process_result r = with_status(WK_ERR_SYSTEM);
+        r.win32_error = 8; /* ERROR_NOT_ENOUGH_MEMORY */
+        return deliver(r, result);
+    }
 }
 
 wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,

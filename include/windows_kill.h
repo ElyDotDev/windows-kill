@@ -179,11 +179,11 @@ static inline int wk_succeeded(wk_status status) {
  *                             close handler runs; with no handler, Windows ends it (0xC000013A). Its
  *                             console window is never closed, since that would signal every process
  *                             on the console. A GUI program without a visible window is not reached
- *                             (WK_REASON_NO_WINDOW). The console close event starts a thread in the
- *                             target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too
- *                             (it is by default); without it, a console program gets
- *                             WK_REASON_NO_WINDOW. When the close event is sent, method_used is
- *                             WK_METHOD_WINDOW_CLOSE, as for WM_CLOSE.
+ *                             (WK_REASON_NO_WINDOW) unless WK_FLAG_ALLOW_END_SESSION (hidden windows) or
+ *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies. The console close event starts a
+ * thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too (it is by default); without
+ * it, a console program gets WK_REASON_NO_WINDOW. When the close event is sent, method_used is WK_METHOD_WINDOW_CLOSE,
+ * as for WM_CLOSE.
  *
  *   WK_METHOD_TERMINATE       (WK_SIGKILL) TerminateProcess. Opt-in with WK_FLAG_ALLOW_TERMINATE. Ends the
  *                             process with no cleanup; its children keep running.
@@ -199,8 +199,9 @@ typedef uint32_t wk_method;
 #define WK_METHOD_KERNEL32_LOOKUP 0x02u /* GetProcAddress("CtrlRoutine") + remote thread */
 /* 0x04 and 0x08 are reserved: CLOSE_WINDOW and STACKWALK, removed before 4.0. Any bit not defined
    here, reserved ones included, makes wk_send return WK_ERR_INVALID_ARGUMENT. */
-#define WK_METHOD_WINDOW_CLOSE 0x10u /* WM_CLOSE to the target's top-level windows (WK_SIGTERM) */
-#define WK_METHOD_TERMINATE 0x20u    /* TerminateProcess (WK_SIGKILL); opt-in only */
+#define WK_METHOD_WINDOW_CLOSE 0x10u    /* WM_CLOSE to the target's top-level windows (WK_SIGTERM) */
+#define WK_METHOD_TERMINATE 0x20u       /* TerminateProcess (WK_SIGKILL); opt-in only */
+#define WK_METHOD_SERVICE_CONTROL 0x40u /* wk_process_result.method_used only: wk_stop_service's SCM stop */
 /*
  * This library's default set: a marker, expanded when the call runs, so a caller built against 4.0
  * gets whatever default set the DLL it loads has. In 4.0 that is KERNEL32_LOOKUP, HELPER_ATTACH and
@@ -579,6 +580,29 @@ WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_opti
 
 /* Frees an array wk_send_tree returned. NULL is ignored. */
 WK_API void WK_CALL wk_free_results(wk_process_result* entries);
+
+/*
+ * Stops a Windows service through the Service Control Manager, as `sc stop` does: SERVICE_CONTROL_STOP to the
+ * service `name` (its service name, as `sc query` shows, not its display name). The service decides how to stop,
+ * so the status is WK_REQUESTED, and result->pid is its process. Stopping usually needs administrator rights.
+ *
+ * wait (may be NULL): wait_ms waits for the service to reach the stopped state (exited 1), polling the SCM, since a
+ * service that shares its process (svchost) stops without the process exiting. force_after_ms ends the service's
+ * process (TerminateProcess, with WK_FLAG_CTRL_C_EXIT_CODE's exit code if set) if the service hasn't stopped by
+ * then, through a handle held from before the stop; only for a service with a process of its own: for one that
+ * shares its process it is WK_ERR_INVALID_ARGUMENT, and nothing is sent. tree_flags must be 0. cancel ends the wait.
+ *
+ * opts (may be NULL): methods must be WK_METHOD_DEFAULT and close_end_ms 0; of the flags, only WK_FLAG_DEBUG_TRACE
+ * and WK_FLAG_CTRL_C_EXIT_CODE are taken. Anything else is WK_ERR_INVALID_ARGUMENT.
+ *
+ * Errors: WK_ERR_NO_SUCH_PROCESS for a service that doesn't exist (win32_error ERROR_SERVICE_DOES_NOT_EXIST) or
+ * isn't running (ERROR_SERVICE_NOT_ACTIVE); WK_ERR_PERMISSION without the right to stop it;
+ * WK_ERR_METHOD_UNAVAILABLE for one that can't take a stop now (ERROR_DEPENDENT_SERVICES_RUNNING,
+ * ERROR_INVALID_SERVICE_CONTROL, ERROR_SERVICE_CANNOT_ACCEPT_CTRL). A service already stopping is WK_REQUESTED.
+ * Added in 4.0.0-beta.15.
+ */
+WK_API wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, const wk_wait_options* wait,
+                                         wk_cancel* cancel, wk_process_result* result);
 
 #ifdef __cplusplus
 }
