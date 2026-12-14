@@ -27,6 +27,39 @@ public sealed class ProcessKillerTests
         p.WaitForExit();
     }
 
+    // Every status and reason in tests/vectors/result-names.json, shared by every package's tests, is the enum
+    // member of that name (NoSuchProcess for no-such-process).
+    [Fact]
+    public void NamesEveryStatusAndReasonAsTheVectorsDo()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "tests", "vectors", "result-names.json")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+        using var json = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(dir!.FullName, "tests", "vectors", "result-names.json")));
+        static string Kebab(string name) => Regex.Replace(name, "(?<=[a-z])([A-Z])", "-$1").ToLowerInvariant();
+        int errors = 0;
+        foreach (var entry in json.RootElement.GetProperty("statuses").EnumerateObject())
+        {
+            int value = int.Parse(entry.Name);
+            if (value is 0 or 7)
+                continue; // ok and requested are no error
+            Assert.Equal(entry.Value.GetString(), Kebab(((KillStatus)value).ToString()));
+            errors++;
+        }
+        Assert.Equal(Enum.GetValues<KillStatus>().Length, errors);
+        int reasons = 0;
+        foreach (var entry in json.RootElement.GetProperty("reasons").EnumerateObject())
+        {
+            Assert.Equal(entry.Value.GetString(), Kebab(((KillReason)int.Parse(entry.Name)).ToString()));
+            reasons++;
+        }
+        Assert.Equal(Enum.GetValues<KillReason>().Length - 1, reasons); // and None
+    }
+
     // The package's bits for the Ctrl+C note and the end-session flag are the header's.
     [Fact]
     public void TheCtrlCNoteAndEndSessionFlagMatchTheHeader()

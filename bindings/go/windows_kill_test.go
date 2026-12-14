@@ -1,12 +1,14 @@
 package windowskill
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,5 +98,60 @@ func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 	r = processResult{status: statusOK, notes: value("WK_NOTE_CTRL_C_IGNORED") | value("WK_NOTE_SENT_BREAK")}
 	if out, err = r.result(); err != nil || !out.SentBreak || !out.CtrlCIgnored {
 		t.Fatalf("sent break: %+v %v", out, err)
+	}
+}
+
+// Every status and reason in tests/vectors/result-names.json, shared by every package's tests, has the constant of
+// that name and value (NoSuchProcess for no-such-process, ReasonGUIProgram for gui-program).
+func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "vectors", "result-names.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the vectors are in the repository, not in the downloaded module")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct{ Statuses, Reasons map[string]string }
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile("windows_kill.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kebab := func(name string) string {
+		// GUIProgram is gui-program: an acronym ends at the capital that starts the next word.
+		name = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`).ReplaceAllString(name, "${1}_$2")
+		name = regexp.MustCompile(`([a-z])([A-Z])`).ReplaceAllString(name, "${1}_$2")
+		return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+	}
+	consts := func(pattern string) map[string]string {
+		found := map[string]string{}
+		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(string(source), -1) {
+			found[m[2]] = kebab(m[1])
+		}
+		return found
+	}
+	statuses := consts(`(?m)^\t(\w+)\s+Status = (\d+)`)
+	for value, name := range vectors.Statuses {
+		if value == "0" || value == "7" {
+			continue // ok and requested are no error
+		}
+		if statuses[value] != name {
+			t.Errorf("status %s: %q, not %q", value, statuses[value], name)
+		}
+	}
+	if len(statuses) != len(vectors.Statuses)-2 {
+		t.Errorf("%d Status constants for %d error statuses", len(statuses), len(vectors.Statuses)-2)
+	}
+	reasons := consts(`(?m)^\tReason(\w+)\s+Reason = (\d+)`)
+	delete(reasons, "0") // ReasonNone
+	for value, name := range vectors.Reasons {
+		if reasons[value] != name {
+			t.Errorf("reason %s: %q, not %q", value, reasons[value], name)
+		}
+	}
+	if len(reasons) != len(vectors.Reasons) {
+		t.Errorf("%d Reason constants for %d reasons", len(reasons), len(vectors.Reasons))
 	}
 }

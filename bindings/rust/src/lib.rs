@@ -777,6 +777,49 @@ mod tests {
     use super::*;
 
     /// The crate's bits for the Ctrl+C note and the end-session flag are the header's, and reach the
+    /// Every status and reason in tests/vectors/result-names.json, shared by every package's tests, maps to the
+    /// variant of that name (NoSuchProcess for no-such-process). Skipped in the published crate, which has no tests/.
+    #[test]
+    fn names_every_status_and_reason_as_the_vectors_do() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/result-names.json");
+        let Ok(json) = std::fs::read_to_string(path) else {
+            return;
+        };
+        // One "value": "name" pair per line, in a "statuses" then a "reasons" object.
+        let pairs = |part: &str| -> Vec<(i32, String)> {
+            let start = json.find(&format!("\"{part}\": {{")).expect(part);
+            let block = &json[start..start + json[start..].find('}').unwrap()];
+            block
+                .lines()
+                .filter_map(|l| {
+                    let (k, v) = l.trim().trim_end_matches(',').split_once(": ")?;
+                    Some((k.trim_matches('"').parse().ok()?, v.trim_matches('"').to_string()))
+                })
+                .collect()
+        };
+        let kebab = |name: String| {
+            let mut out = String::new();
+            for (i, c) in name.chars().enumerate() {
+                if c.is_ascii_uppercase() && i > 0 {
+                    out.push('-');
+                }
+                out.push(c.to_ascii_lowercase());
+            }
+            out
+        };
+        let statuses = pairs("statuses");
+        assert_eq!(statuses.len(), 8);
+        for (raw, name) in statuses.into_iter().filter(|(raw, _)| (1..=6).contains(raw)) {
+            assert_eq!(kebab(format!("{:?}", Error::new(raw, 0, 0, 0).kind)), name);
+        }
+        let reasons = pairs("reasons");
+        assert!(!reasons.is_empty());
+        for (raw, name) in reasons {
+            let reason = Error::new(sys::WK_ERR_METHOD_UNAVAILABLE, 0, raw, 0).reason.unwrap();
+            assert_eq!(kebab(format!("{reason:?}")), name, "reason {raw}");
+        }
+    }
+
     /// options and the outcome.
     #[test]
     fn ctrl_c_note_and_end_session_flag_match_the_header() {

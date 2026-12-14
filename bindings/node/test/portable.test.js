@@ -264,3 +264,30 @@ test('stopService checks its arguments first', async () => {
     await assert.rejects(wk.stopService('Spooler'), { code: 'ENOTSUP' });
   }
 });
+
+test('the package names every status and reason as tests/vectors/result-names.json does', () => {
+  const vectors = /** @type {{ statuses: Record<string, string>, reasons: Record<string, string> }} */ (
+    JSON.parse(readFileSync(new URL('../../../tests/vectors/result-names.json', import.meta.url), 'utf8'))
+  );
+  // The built kill.js of the package this suite tests, as above.
+  const source = readFileSync(new URL('kill.js', import.meta.resolve('windows-kill')), 'utf8');
+  /** @param {string} name */
+  const names = (name) => {
+    const match = new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(source);
+    assert.ok(match, name);
+    return [...match[1].matchAll(/null|'([a-z-]+)'/g)].map((m) => m[1] ?? null);
+  };
+  const statuses = names('statusNames');
+  const reasons = names('reasonNames');
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(vectors.statuses).map((v) => [v, statuses[Number(v)]])),
+    vectors.statuses,
+  );
+  assert.equal(statuses.length, Object.keys(vectors.statuses).length + 1); // and 8, buffer too small, as 'system'
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(vectors.reasons).map((v) => [v, reasons[Number(v)]])),
+    vectors.reasons,
+  );
+  assert.deepEqual(reasons.slice(0, 1), [null]);
+  assert.equal(reasons.length, Object.keys(vectors.reasons).length + 1);
+});
