@@ -619,8 +619,10 @@ DWORD service_state(SC_HANDLE service, DWORD* pid = nullptr, bool* own = nullptr
     if (pid != nullptr) {
         *pid = status.dwProcessId;
     }
-    if (own != nullptr) {
-        *own = (status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) == 0;
+    if (own != nullptr) { /* a process of its own: not shared (svchost), not a driver, not in the system process */
+        *own = (status.dwServiceType & SERVICE_WIN32_OWN_PROCESS) != 0 &&
+               (status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) == 0 &&
+               (status.dwServiceFlags & SERVICE_RUNS_IN_SYSTEM_PROCESS) == 0;
     }
     return status.dwCurrentState;
 }
@@ -692,30 +694,32 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid);
     }
     const bool to_force = w.force_ms != WK_NO_FORCE;
-    if (to_force && !own) { /* ending svchost would end every service in it */
+    if (to_force && (!own || pid == 0)) { /* ending svchost would end every service in it; pid 0: no process */
         wk_process_result r = with_status(WK_ERR_INVALID_ARGUMENT, pid);
         r.win32_error = ERROR_INVALID_PARAMETER;
         return r;
     }
-    /* Held from before the stop, so a force never reaches another process given its PID; and checked to be the
-       service's still once held, as the PID may have gone to another process between the read and the open. */
+    /*
+     * Held from before the stop, so a force never reaches another process given its PID. The service is read again
+     * once it is held: the same PID then proves the handle is the service's process (the SCM holds that process
+     * while it reports its PID, and this handle pins the PID from the open on). Otherwise nothing is sent.
+     */
     DWORD error = 0;
-    wk::common::UniqueHandle process{to_force && pid != 0 ? open_held(pid, true, error) : nullptr};
-    if (to_force && !process && state == SERVICE_RUNNING) {
+    const wk::common::UniqueHandle process{to_force ? open_held(pid, true, error) : nullptr};
+    if (to_force && !process) {
         return open_failed(error, pid);
     }
-    DWORD held_pid = 0;
-    bool held_own = false;
     if (process) {
-        /* Its PID counts only in a settled state: while starting or stopping, it may not be valid. */
+        DWORD held_pid = 0;
+        bool held_own = false;
         const DWORD held = service_state(service.handle, &held_pid, &held_own);
-        const bool settled = held == SERVICE_RUNNING || held == SERVICE_PAUSED || held == SERVICE_PAUSE_PENDING ||
-                             held == SERVICE_CONTINUE_PENDING;
-        if (!settled || held_pid != pid) {
-            process.reset(); /* not known to be the service's process: nothing to force */
+        if (held == 0) {
+            return service_failed(GetLastError(), pid);
+        }
+        if (held == SERVICE_STOPPED || held_pid != pid) {
+            return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid); /* stopped or restarted meanwhile */
         }
     }
-    /* A service already stopping may have no process to hold: the stop goes on, and nothing can be forced. */
     SERVICE_STATUS status{};
     if (!ControlService(service.handle, SERVICE_CONTROL_STOP, &status)) {
         error = GetLastError();
