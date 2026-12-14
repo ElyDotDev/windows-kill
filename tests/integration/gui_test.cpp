@@ -272,6 +272,24 @@ int wmain(int argc, wchar_t* argv[]) {
         }
     }
 
+    /* A console event to a GUI program would end it at once (0xC000013A): refused, nothing sent, it keeps running. */
+    for (const wk_signal sig : {WK_SIGINT, WK_SIGBREAK, WK_SIGCLOSE, WK_SIGSHUTDOWN}) {
+        Child child;
+        DWORD pid = 0;
+        std::wstring marker;
+        if (start_gui(gui_exe, dir, true, child, pid, marker)) {
+            wk_result r = send_pid(pid, sig, nullptr);
+            std::printf("console event %d to a GUI program: status=%d reason=%d\n", sig, r.status, r.reason);
+            CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_GUI_PROGRAM);
+            CHECK(alive_after(child.info.hProcess, 1000));
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            ++failures;
+        }
+    }
+
     /* 4. SIGKILL without the opt-in flag: refused, process keeps running. */
     {
         Child child;

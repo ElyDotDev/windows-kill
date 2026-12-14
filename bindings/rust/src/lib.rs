@@ -380,6 +380,8 @@ pub enum Reason {
     /// Other processes share the target's console ([`Options::allow_console_wide`] would signal them all).
     OthersOnConsole,
     RoutineMismatch,
+    /// A console event to a GUI program, which would end it at once: use `Term` or `Kill`. Added in 4.0.0-beta.16.
+    GuiProgram,
     Other(i32),
 }
 
@@ -414,6 +416,7 @@ impl Error {
             6 => Some(Reason::HelperMismatch),
             7 => Some(Reason::OthersOnConsole),
             8 => Some(Reason::RoutineMismatch),
+            9 => Some(Reason::GuiProgram),
             other => Some(Reason::Other(other)),
         };
         Error {
@@ -453,6 +456,7 @@ impl fmt::Display for Error {
                 Reason::HelperMismatch => 6,
                 Reason::OthersOnConsole => 7,
                 Reason::RoutineMismatch => 8,
+                Reason::GuiProgram => 9,
                 Reason::Other(n) => n,
             };
             write!(f, ": {}", text(unsafe { sys::wk_reason_string(raw) }))?;
@@ -925,6 +929,7 @@ mod tests {
             (6, Reason::HelperMismatch),
             (7, Reason::OthersOnConsole),
             (8, Reason::RoutineMismatch),
+            (9, Reason::GuiProgram),
             (99, Reason::Other(99)),
         ];
         for (raw, reason) in reasons {

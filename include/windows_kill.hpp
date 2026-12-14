@@ -65,6 +65,7 @@ enum class reason : int {
     helper_mismatch = WK_REASON_HELPER_MISMATCH,
     others_on_console = WK_REASON_OTHERS_ON_CONSOLE,
     routine_mismatch = WK_REASON_ROUTINE_MISMATCH,
+    gui_program = WK_REASON_GUI_PROGRAM,
 };
 
 /* Delivery methods, combinable with |. See windows_kill.h for what each one does. */

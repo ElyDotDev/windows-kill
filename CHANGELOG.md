@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Console signals to a GUI program are refused
+- `SIGINT`, `SIGBREAK`, `SIGCLOSE` and `SIGSHUTDOWN` to a GUI program now fail with the new reason `WK_REASON_GUI_PROGRAM` (`gui-program`; `Reason::GuiProgram`, `KillReason.GuiProgram`, `ReasonGUIProgram`, `KillReason.GUI_PROGRAM`), and nothing is sent. Before, Ctrl+Break and the close and shutdown events ended such a program at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save, while the result said `ok`; Ctrl+C did nothing, since GUI programs start with it ignored. Use `SIGTERM` to ask it to close, or `SIGKILL` to end it.
+
 ## 4.0.0-beta.15
 
 Still a beta: details may change before 4.0.0.
