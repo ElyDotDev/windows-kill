@@ -15,7 +15,7 @@ const pkg = /** @type {{ version: string }} */ (
 );
 
 test('exports', () => {
-  for (const name of ['kill', 'killSync', 'killTree', 'killTreeSync']) {
+  for (const name of ['kill', 'killSync', 'killTree', 'killTreeSync', 'stopService', 'stopServiceSync']) {
     assert.equal(typeof wk[name], 'function', name);
   }
   assert.equal(typeof wk.WindowsKillError, 'function');
@@ -253,4 +253,13 @@ test("the package's bits for the Ctrl+C note and the end-session flag are the he
     value(source, /const flagBreakIfCtrlCIgnored = (0x[0-9a-f]+);/i),
     value(header, /#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9a-f]+)u/i),
   );
+});
+
+test('stopService checks its arguments first', async () => {
+  assert.throws(() => wk.stopServiceSync(''), { code: 'ERR_INVALID_ARG_TYPE' });
+  assert.throws(() => wk.stopServiceSync('Spooler', { wait: 1, forceAfter: 2 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.stopService('Spooler', { wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
+  if (!isWindows) {
+    await assert.rejects(wk.stopService('Spooler'), { code: 'ENOTSUP' });
+  }
 });

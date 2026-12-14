@@ -13,6 +13,8 @@
  *   tree(pid, signal, methods, flags, treeFlags, waitMs, forceAfterMs, async)
  *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
  *            notes, exited, forced }] }
+ *   stopService(name, flags, waitMs, forceAfterMs, async)
+ *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
  *   version() -> "4.0.0-beta.15"
  *
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
@@ -32,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <string>
 #include <type_traits>
 
 #include "windows_kill.h"
@@ -70,6 +73,15 @@ struct TreeRequest {
     wk_signal sig = 0;
     wk_options opts{};
     uint32_t tree_flags = 0; /* WK_TREE_* */
+    int64_t wait_ms = -1;
+    int64_t force_after_ms = -1;
+    std::shared_ptr<Cancel> cancel;
+};
+
+struct ServiceRequest {
+    uint32_t pid = 0; /* run_safely's: the service's process isn't known before */
+    std::wstring name;
+    wk_options opts{};
     int64_t wait_ms = -1;
     int64_t force_after_ms = -1;
     std::shared_ptr<Cancel> cancel;
@@ -117,6 +129,15 @@ SendOutcome run_send(const SendRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, 0);
     wk_process_result r{};
     wk_send_wait(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr, &r);
+    return from_library(r);
+}
+
+/* wk_stop_service: the SCM stop, the wait for the service to stop, and the force if asked. */
+SendOutcome run_service(const ServiceRequest& request) {
+    const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, 0);
+    wk_process_result r{};
+    wk_stop_service(request.name.c_str(), &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
+                    &r);
     return from_library(r);
 }
 
@@ -445,6 +466,39 @@ napi_value js_send(napi_env env, napi_callback_info info) {
     return outcome_to_js(env, run_safely(run_send, request));
 }
 
+napi_value js_stop_service(napi_env env, napi_callback_info info) {
+    size_t argc = 5;
+    napi_value argv[5];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    ServiceRequest request;
+    bool async = false;
+    size_t length = 0;
+    request.opts.struct_size = sizeof(wk_options);
+    request.opts.methods = WK_METHOD_DEFAULT;
+    if (argc != 5 || napi_get_value_string_utf16(env, argv[0], nullptr, 0, &length) != napi_ok || length == 0 ||
+        !get_uint32(env, argv[1], &request.opts.flags) || !get_wait(env, argv[2], &request.wait_ms) ||
+        !get_wait(env, argv[3], &request.force_after_ms) || !get_bool(env, argv[4], &async)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native stopService");
+    }
+    try {
+        request.name.resize(length + 1);
+    } catch (...) {
+        napi_throw_error(env, nullptr, "windows-kill: out of memory");
+        return nullptr;
+    }
+    WK_NAPI(napi_get_value_string_utf16(env, argv[0], reinterpret_cast<char16_t*>(request.name.data()), length + 1,
+                                        &length));
+    request.name.resize(length);
+    if (async) {
+        if (!make_cancel(env, request)) {
+            return nullptr;
+        }
+        return start_job<ServiceRequest, SendOutcome, run_service, outcome_to_js>(env, request,
+                                                                                    "windows-kill:stopService");
+    }
+    return outcome_to_js(env, run_safely(run_service, request));
+}
+
 napi_value js_tree(napi_env env, napi_callback_info info) {
     size_t argc = 8;
     napi_value argv[8];
@@ -492,6 +546,7 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
     const napi_property_descriptor properties[] = {
         {"send", nullptr, js_send, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"tree", nullptr, js_tree, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"stopService", nullptr, js_stop_service, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {
