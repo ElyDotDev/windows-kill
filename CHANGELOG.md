@@ -7,6 +7,9 @@ Still a beta: details may change before 4.0.0.
 ### Console signals to a GUI program
 - New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
 
+### Helpers that can't start
+- A helper that can't start is reason `helper-missing` whatever the cause, with the launch error in `win32_error`: a bad `wk_set_helper_dir` folder (3), a damaged file (193), a block by AppLocker or Software Restriction Policies (1260) or WDAC (4551), or ACCESS_DENIED (5). Before, only "file not found" was; the rest came back as `not-supported`, and ACCESS_DENIED as `permission`, which blamed the target.
+
 ### .NET
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 

@@ -303,7 +303,7 @@ const char* WK_CALL wk_reason_string(wk_reason reason) {
         case WK_REASON_FLAG_REQUIRED:
             return "an opt-in flag is required (see WK_FLAG_ALLOW_*)";
         case WK_REASON_HELPER_MISSING:
-            return "a helper executable is missing next to the library, or can't start";
+            return "a helper executable is missing next to the library, or can't start (win32_error says why)";
         case WK_REASON_SHARED_CONSOLE:
             return "the caller shares the target's console";
         case WK_REASON_NO_WINDOW:
