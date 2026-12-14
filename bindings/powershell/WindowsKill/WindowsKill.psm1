@@ -118,8 +118,8 @@ function Send-ProcessSignal {
     end-session messages to its hidden windows.
 
     .PARAMETER AllowThreadQuit
-    SIGTERM to a program with no window at all, only a message loop: post WM_QUIT to its threads, so the loop
-    ends and it may exit. Never sent to a program with a window. Added in 4.0.0-beta.15.
+    SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop
+    may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Added in 4.0.0-beta.15.
 
     .PARAMETER BreakIfCtrlCIgnored
     With SIGINT: if the process ignores Ctrl+C, send SIGBREAK instead (SentBreak says so). A process without
@@ -235,7 +235,7 @@ function Send-ServiceStop {
     [OutputType('WindowsKill.ServiceResult')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidatePattern('^[^"\\/]+$')]
+        [ValidatePattern('^[^"\\/\x00]+$')] # a NUL would end the command line there, naming another service
         [string[]]$Name,
         [ValidateRange(0, 3600)]
         [double]$Wait = -1,

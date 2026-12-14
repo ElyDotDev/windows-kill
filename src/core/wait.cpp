@@ -706,8 +706,14 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
     }
     DWORD held_pid = 0;
     bool held_own = false;
-    if (process && (service_state(service.handle, &held_pid, &held_own) == 0 || held_pid != pid)) {
-        process.reset(); /* not the service's process (any more): nothing to force */
+    if (process) {
+        /* Its PID counts only in a settled state: while starting or stopping, it may not be valid. */
+        const DWORD held = service_state(service.handle, &held_pid, &held_own);
+        const bool settled = held == SERVICE_RUNNING || held == SERVICE_PAUSED || held == SERVICE_PAUSE_PENDING ||
+                             held == SERVICE_CONTINUE_PENDING;
+        if (!settled || held_pid != pid) {
+            process.reset(); /* not known to be the service's process: nothing to force */
+        }
     }
     /* A service already stopping may have no process to hold: the stop goes on, and nothing can be forced. */
     SERVICE_STATUS status{};

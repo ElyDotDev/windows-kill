@@ -78,8 +78,8 @@ type Options struct {
 	// ReasonFlagRequired.
 	AllowEndSession bool
 
-	// AllowThreadQuit: SigTerm to a program with no window at all, only a message loop, posts WM_QUIT to its
-	// threads, so the loop ends and it may exit. Never sent to a program with a window. Without it,
+	// AllowThreadQuit: SigTerm to a GUI program with no top-level window, only a message loop, posts WM_QUIT to its
+	// threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it,
 	// such a program gives ReasonNoWindow. Added in 4.0.0-beta.15.
 	AllowThreadQuit bool
 
