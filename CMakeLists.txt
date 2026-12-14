@@ -178,6 +178,23 @@ function(wk_library_warnings target)
 endfunction()
 wk_library_warnings(windows_kill)
 
+# MSVC exploit mitigations for what ships (the library, the helpers, the command line): Control Flow Guard, CET shadow
+# stacks (x86 and x64 only), and imports loaded from System32 alone (DEPENDENTLOADFLAG 0x800 =
+# LOAD_LIBRARY_SEARCH_SYSTEM32: they are all system DLLs, so a planted one next to the binary is never picked up).
+function(wk_harden target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /guard:cf)
+        target_link_options(${target} PRIVATE /guard:cf /DEPENDENTLOADFLAG:0x800)
+        if(NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^ARM")
+            target_link_options(${target} PRIVATE /CETCOMPAT)
+        endif()
+    endif()
+endfunction()
+wk_harden(windows_kill)
+if(TARGET wk-helper)
+    wk_harden(wk-helper)
+endif()
+
 # Command-line tool. Its output file is windows-kill(.exe). It compiles the library in rather than
 # loading windows_kill.dll, and on Windows the helper too (WK_SELF_HELPER): it runs itself as the
 # native helper, so windows-kill.exe needs no other file, except wk-helper-x86.exe in a 64-bit
@@ -193,6 +210,7 @@ if(WIN32)
     endif()
 endif()
 wk_library_warnings(wk-cli)
+wk_harden(wk-cli)
 target_compile_definitions(wk-cli PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
 set_target_properties(wk-cli PROPERTIES OUTPUT_NAME windows-kill)
 wk_add_version_resource(wk-cli "windows-kill command-line tool" "windows-kill.exe" "VFT_APP")
