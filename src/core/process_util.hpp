@@ -35,11 +35,17 @@ bool is_helper_directory_path(const std::wstring& value);
 /*
  * Which helper a method runs.
  *   Native: one for this build's machine. That is wk-helper-x64.exe, wk-helper-x86.exe or
- *           wk-helper-arm64.exe from the module directory; in a build with WK_SELF_HELPER (the
+ *           wk-helper-arm64.exe from the module directory; with g_self_helper set (the
  *           command-line tool), the running executable itself, in its helper mode.
  *   X86:    wk-helper-x86.exe from the module directory, for 32-bit targets of a 64-bit caller.
  */
 enum class HelperProgram { Native, X86 };
+
+/*
+ * Set by a program that is its own native helper (windows-kill.exe, first thing in wmain): Native then runs that
+ * program with --wk-helper, not wk-helper-*.exe. The library never sets it.
+ */
+extern bool g_self_helper;
 
 /* True if the process is a 32-bit process running under WOW64 on 64-bit Windows. */
 bool process_is_wow64(void* process);

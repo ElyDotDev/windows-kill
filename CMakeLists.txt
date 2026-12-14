@@ -93,7 +93,15 @@ set(WK_CORE_SOURCES
     src/core/window_close.cpp
     src/core/terminate.cpp
     src/core/wait.cpp)
-add_library(windows_kill ${WK_CORE_SOURCES})
+# The core, compiled once: the library, the command line and the unit tests all link these objects. In a shared
+# build they export the API (WK_BUILDING), which an executable linking them simply ignores.
+add_library(wk_core OBJECT ${WK_CORE_SOURCES})
+target_include_directories(wk_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(BUILD_SHARED_LIBS)
+    set_target_properties(wk_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_definitions(wk_core PRIVATE WK_SHARED WK_BUILDING)
+endif()
+add_library(windows_kill $<TARGET_OBJECTS:wk_core>)
 add_library(windows_kill::windows_kill ALIAS windows_kill)
 # The system libraries the core calls: user32 (window close, WM_QUIT), advapi32 (services, tokens). Named, not left to
 # the toolchain's defaults; a static library passes them on to whatever links it.
@@ -146,7 +154,7 @@ endif()
 
 if(WIN32)
     # Windows 10 is the 4.0 floor; this enables the matching SDK declarations (e.g. IsWow64Process2).
-    target_compile_definitions(windows_kill PRIVATE _WIN32_WINNT=0x0A00)
+    target_compile_definitions(wk_core PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_definitions(wk-helper PRIVATE _WIN32_WINNT=0x0A00)
 endif()
 
@@ -176,7 +184,7 @@ function(wk_library_warnings target)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic $<$<BOOL:${WK_WERROR}>:-Werror>)
     endif()
 endfunction()
-wk_library_warnings(windows_kill)
+wk_library_warnings(wk_core)
 
 # MSVC exploit mitigations for what ships (the library, the helpers, the command line): Control Flow Guard, CET shadow
 # stacks (x86 and x64 only), and imports loaded from System32 alone (DEPENDENTLOADFLAG 0x800 =
@@ -190,6 +198,7 @@ function(wk_harden target)
         endif()
     endif()
 endfunction()
+wk_harden(wk_core)
 wk_harden(windows_kill)
 if(TARGET wk-helper)
     wk_harden(wk-helper)
@@ -199,7 +208,13 @@ endif()
 # loading windows_kill.dll, and on Windows the helper too (WK_SELF_HELPER): it runs itself as the
 # native helper, so windows-kill.exe needs no other file, except wk-helper-x86.exe in a 64-bit
 # build for 32-bit targets.
-add_executable(wk-cli cli/windows_kill_cli.cpp ${WK_CORE_SOURCES})
+# In a shared build the core's objects export the API, which windows-kill.exe shouldn't: it compiles its own then.
+if(BUILD_SHARED_LIBS)
+    set(WK_CLI_CORE ${WK_CORE_SOURCES})
+else()
+    set(WK_CLI_CORE $<TARGET_OBJECTS:wk_core>)
+endif()
+add_executable(wk-cli cli/windows_kill_cli.cpp ${WK_CLI_CORE})
 target_link_libraries(wk-cli PRIVATE ${WK_CORE_SYSTEM_LIBS})
 target_include_directories(wk-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(WIN32)
@@ -219,7 +234,7 @@ if(WK_BUILD_TESTS)
     enable_testing()
     # The unit tests compile the core sources directly, so they can reach internal functions
     # (the dispatch loop with a fake strategy table) that the DLL does not export.
-    add_executable(wk_unit_tests tests/unit_tests.cpp ${WK_CORE_SOURCES})
+    add_executable(wk_unit_tests tests/unit_tests.cpp $<TARGET_OBJECTS:wk_core>)
     target_link_libraries(wk_unit_tests PRIVATE ${WK_CORE_SYSTEM_LIBS})
     target_include_directories(wk_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
     if(WIN32)
@@ -311,135 +326,61 @@ if(WK_BUILD_TESTS)
         wk_cli_test(cli_no_such_process_tree_json 3 ARGS -SIGINT --tree --json 4294967292
                     EXPECT "^\\{\"ok\":false,\"list_status\":\"no-such-process\",\"pid\":4294967292,.*\"processes\":\\[\\]\\}")
         # Integration tests send real console signals, so they only run on Windows.
-        add_executable(wk_ctrl_child tests/integration/ctrl_child.cpp)
-        target_compile_definitions(wk_ctrl_child PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_ctrl_child PRIVATE -municode)
-        endif()
+        # A test program: wmain (UNICODE, -municode on MinGW); LIBRARY links windows_kill; DEPENDS builds the programs
+        # it runs first.
+        function(wk_test_program name)
+            cmake_parse_arguments(T "LIBRARY;GUI" "" "SOURCES;DEFINES;DEPENDS" ${ARGN})
+            if(T_GUI)
+                add_executable(${name} WIN32 ${T_SOURCES})
+            else()
+                add_executable(${name} ${T_SOURCES})
+            endif()
+            target_compile_definitions(${name} PRIVATE UNICODE _UNICODE ${T_DEFINES})
+            if(T_LIBRARY)
+                target_link_libraries(${name} PRIVATE windows_kill)
+            endif()
+            if(MINGW)
+                target_link_options(${name} PRIVATE -municode)
+            elseif(T_GUI)
+                target_link_options(${name} PRIVATE /ENTRY:wmainCRTStartup) # wmain in a GUI program
+            endif()
+            if(T_DEPENDS)
+                add_dependencies(${name} ${T_DEPENDS})
+            endif()
+        endfunction()
 
-        add_executable(wk_helper_attach_test tests/integration/helper_attach_test.cpp)
-        target_compile_definitions(wk_helper_attach_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_helper_attach_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_helper_attach_test PRIVATE -municode)
-        endif()
+        wk_test_program(wk_ctrl_child SOURCES tests/integration/ctrl_child.cpp)
+        wk_test_program(wk_helper_attach_test LIBRARY SOURCES tests/integration/helper_attach_test.cpp
+                        DEPENDS wk_ctrl_child wk_stuck_helper)
         add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
         # Copied to a folder of its own and run as the helper there: no runtime DLL, like the real one.
         set_property(TARGET wk_stuck_helper PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        add_dependencies(wk_helper_attach_test wk_ctrl_child wk_stuck_helper)
 
         # The helper's CtrlRoutine finder must find the same address as the export, where there is one.
-        add_executable(wk_ctrl_routine_probe tests/integration/ctrl_routine_probe.cpp src/helper/ctrl_routine_finder.cpp)
-        target_compile_definitions(wk_ctrl_routine_probe PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
-        if(MINGW)
-            target_link_options(wk_ctrl_routine_probe PRIVATE -municode)
-        endif()
+        wk_test_program(wk_ctrl_routine_probe DEFINES _WIN32_WINNT=0x0A00
+                        SOURCES tests/integration/ctrl_routine_probe.cpp src/helper/ctrl_routine_finder.cpp)
         add_test(NAME ctrl_routine_probe COMMAND wk_ctrl_routine_probe)
 
-        add_executable(wk_launch_test tests/integration/launch_styles_test.cpp)
-        target_compile_definitions(wk_launch_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_launch_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_launch_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_launch_test wk_ctrl_child)
-
+        wk_test_program(wk_launch_test LIBRARY SOURCES tests/integration/launch_styles_test.cpp DEPENDS wk_ctrl_child)
         # A GUI-subsystem program, as a real window app is (no console: SIGTERM can't fall back to a close event).
-        add_executable(wk_gui_child WIN32 tests/integration/gui_child.cpp)
-        target_compile_definitions(wk_gui_child PRIVATE UNICODE _UNICODE)
+        wk_test_program(wk_gui_child GUI SOURCES tests/integration/gui_child.cpp)
         target_link_libraries(wk_gui_child PRIVATE user32)
-        if(MINGW)
-            target_link_options(wk_gui_child PRIVATE -municode)
-        else()
-            target_link_options(wk_gui_child PRIVATE /ENTRY:wmainCRTStartup) # wmain in a GUI program
-        endif()
-
-        add_executable(wk_gui_test tests/integration/gui_test.cpp)
-        target_compile_definitions(wk_gui_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_gui_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_gui_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_gui_test wk_gui_child wk_ctrl_child)
-
-        add_executable(wk_cli_wait_test tests/integration/cli_wait_test.cpp)
-        target_compile_definitions(wk_cli_wait_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_cli_wait_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_wait_test wk-cli wk_gui_child)
-
-        add_executable(wk_sibling_host tests/integration/sibling_host.cpp)
-        target_compile_definitions(wk_sibling_host PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_sibling_host PRIVATE -municode)
-        endif()
-        add_dependencies(wk_sibling_host wk_ctrl_child)
-
-        add_executable(wk_sibling_test tests/integration/sibling_test.cpp)
-        target_compile_definitions(wk_sibling_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_sibling_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_sibling_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_sibling_test wk_ctrl_child wk-cli wk_sibling_host)
-
-        add_executable(wk_cli_break_test tests/integration/cli_break_test.cpp)
-        target_compile_definitions(wk_cli_break_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_cli_break_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_break_test wk-cli wk_ctrl_child wk_sibling_host)
-
-        add_executable(wk_sibling_break_test tests/integration/sibling_break_test.cpp)
-        target_compile_definitions(wk_sibling_break_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_sibling_break_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_sibling_break_test wk_ctrl_child wk_sibling_host)
-
-        add_executable(wk_cli_single_test tests/integration/cli_single_test.cpp)
-        target_compile_definitions(wk_cli_single_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_cli_single_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_single_test wk-cli wk_ctrl_child)
-
-        add_executable(wk_tree_node tests/integration/tree_node.cpp)
-        target_compile_definitions(wk_tree_node PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_tree_node PRIVATE -municode)
-        endif()
-
-        add_executable(wk_send_wait_test tests/integration/send_wait_test.cpp)
-        target_compile_definitions(wk_send_wait_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_send_wait_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_send_wait_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_send_wait_test wk_gui_child wk_tree_node)
-
-        add_executable(wk_cli_tree_test tests/integration/cli_tree_test.cpp)
-        target_compile_definitions(wk_cli_tree_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_cli_tree_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_cli_tree_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_tree_test wk-cli wk_tree_node)
-
-        add_executable(wk_test_service tests/integration/test_service.cpp)
-        target_compile_definitions(wk_test_service PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_test_service PRIVATE -municode)
-        endif()
-
-        add_executable(wk_service_test tests/integration/service_test.cpp)
-        target_compile_definitions(wk_service_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_service_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_service_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_service_test wk_test_service)
+        wk_test_program(wk_gui_test LIBRARY SOURCES tests/integration/gui_test.cpp DEPENDS wk_gui_child wk_ctrl_child)
+        wk_test_program(wk_cli_wait_test SOURCES tests/integration/cli_wait_test.cpp DEPENDS wk-cli wk_gui_child)
+        wk_test_program(wk_sibling_host SOURCES tests/integration/sibling_host.cpp DEPENDS wk_ctrl_child)
+        wk_test_program(wk_sibling_test LIBRARY SOURCES tests/integration/sibling_test.cpp
+                        DEPENDS wk_ctrl_child wk-cli wk_sibling_host)
+        wk_test_program(wk_cli_break_test SOURCES tests/integration/cli_break_test.cpp
+                        DEPENDS wk-cli wk_ctrl_child wk_sibling_host)
+        wk_test_program(wk_sibling_break_test SOURCES tests/integration/sibling_break_test.cpp
+                        DEPENDS wk_ctrl_child wk_sibling_host)
+        wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp DEPENDS wk-cli wk_ctrl_child)
+        wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
+        wk_test_program(wk_send_wait_test LIBRARY SOURCES tests/integration/send_wait_test.cpp
+                        DEPENDS wk_gui_child wk_tree_node)
+        wk_test_program(wk_cli_tree_test LIBRARY SOURCES tests/integration/cli_tree_test.cpp DEPENDS wk-cli wk_tree_node)
+        wk_test_program(wk_test_service SOURCES tests/integration/test_service.cpp)
+        wk_test_program(wk_service_test LIBRARY SOURCES tests/integration/service_test.cpp DEPENDS wk_test_service)
 
         # Register the integration tests with CTest. They send real console signals, so they run one
         # at a time, and each gets its own scratch directory.
