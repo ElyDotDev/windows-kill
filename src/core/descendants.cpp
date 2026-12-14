@@ -352,7 +352,14 @@ bool wk::core::has_running_child(void* process) {
     const DWORD pid = GetProcessId(static_cast<HANDLE>(process));
     std::uint64_t start = 0;
     std::vector<Entry> list;
-    if (pid == 0 || !wk::core::process_start_time(process, start) || !Snapshot().read(list)) {
+    try {
+        if (!Snapshot().read(list)) {
+            return true;
+        }
+    } catch (...) { /* out of memory: called after a send, so say "running" rather than lose the results */
+        return true;
+    }
+    if (pid == 0 || !wk::core::process_start_time(process, start)) {
         return true;
     }
     for (const Entry& entry : list) {
