@@ -36,6 +36,7 @@ Still a beta: details may change before 4.0.0.
 - A Worker that ends cancels its calls still waiting: the wait ends, and a `forceAfter` it set never comes. Before, the call's thread waited on, and could force the process after the Worker was gone.
 
 ### .NET
+- `Kill` and `KillTree` refuse a negative `processId` (`ArgumentOutOfRangeException`); before, -4 became PID 0xFFFFFFFC. The package is marked `IsAotCompatible`, with the trimming and AOT analyzers on.
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 
 ### C++ wrapper
