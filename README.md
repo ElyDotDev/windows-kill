@@ -36,6 +36,8 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **PowerShell:** the `WindowsKill` module, then `Send-ProcessSignal`, in Windows PowerShell 5.1 and PowerShell 7; on the PowerShell Gallery (`Install-Module WindowsKill -AllowPrerelease`) from the next published beta. See [bindings/powershell](bindings/powershell#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
+Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
+
 4.0.0 is in beta (4.0.0-beta.16), so details may still change before the final release. The published packages and the releases page are at 4.0.0-beta.8 for now: the betas after it are built and tested here, and come out together once the releases are signed.
 
 Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/releases) is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
