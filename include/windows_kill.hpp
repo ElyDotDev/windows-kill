@@ -84,6 +84,7 @@ enum class flag : std::uint32_t {
     allow_terminate = WK_FLAG_ALLOW_TERMINATE,
     allow_console_wide = WK_FLAG_ALLOW_CONSOLE_WIDE,
     allow_end_session = WK_FLAG_ALLOW_END_SESSION,
+    allow_thread_quit = WK_FLAG_ALLOW_THREAD_QUIT,
     break_if_ctrl_c_ignored = WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
 };
 

@@ -232,6 +232,46 @@ int wmain(int argc, wchar_t* argv[]) {
         }
     }
 
+    /*
+     * 3d. SIGTERM to a GUI program with no window, only a message loop: WK_REASON_NO_WINDOW, and with
+     *     WK_FLAG_ALLOW_THREAD_QUIT, WM_QUIT to its thread: the loop ends and it exits on its own.
+     */
+    {
+        Child child;
+        DWORD pid = 0;
+        std::wstring marker;
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"windowless")) {
+            wk_result r = send_pid(pid, WK_SIGTERM, nullptr);
+            CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_NO_WINDOW);
+            CHECK(alive_after(child.info.hProcess, 500));
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_THREAD_QUIT, 0};
+            r = send_pid(pid, WK_SIGTERM, &opts);
+            std::printf("SIGTERM to a windowless app: status=%d method=%u reason=%d\n", r.status, r.method_used,
+                        r.reason);
+            CHECK(r.status == WK_REQUESTED && r.method_used == WK_METHOD_WINDOW_CLOSE);
+            CHECK(WaitForSingleObject(child.info.hProcess, 10000) == WAIT_OBJECT_0);
+            CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            std::fprintf(stderr, "could not start the windowless GUI child\n");
+            ++failures;
+        }
+        /* A window that refuses WM_CLOSE: the flag changes nothing, WM_QUIT is never sent to it. */
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"refuse")) {
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_THREAD_QUIT, 0};
+            const wk_result r = send_pid(pid, WK_SIGTERM, &opts);
+            CHECK(r.status == WK_REQUESTED);
+            CHECK(alive_after(child.info.hProcess, 1000));
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+        } else {
+            std::fprintf(stderr, "could not start the refusing GUI child\n");
+            ++failures;
+        }
+    }
+
     /* 4. SIGKILL without the opt-in flag: refused, process keeps running. */
     {
         Child child;
