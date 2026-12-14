@@ -71,6 +71,14 @@ export interface Native {
     forceAfterMs: number,
     async: true,
   ): Cancelable<NativeTree>;
+  stopService(name: string, flags: number, waitMs: number, forceAfterMs: number, async: false): NativeOutcome;
+  stopService(
+    name: string,
+    flags: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: true,
+  ): Cancelable<NativeOutcome>;
   version(): string;
 }
 

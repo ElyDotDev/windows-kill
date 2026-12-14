@@ -1157,3 +1157,123 @@ export function killTreeSync(
   );
   return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
 }
+
+// ---- Windows services ----------------------------------------------------------------------------
+
+export interface StopServiceOptions {
+  /** Wait up to this many milliseconds for the service to stop. With forceAfter, it defaults to forceAfter + 5000. */
+  wait?: number | undefined;
+  /**
+   * End the service's process if it hasn't stopped this many milliseconds after the stop, through a handle held
+   * from before it. Only for a service with a process of its own: one that shares its process (svchost) is
+   * refused with EINVAL, and nothing is sent.
+   */
+  forceAfter?: number | undefined;
+  /** forceAfter ends the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT) instead of 1. */
+  ctrlCExitCode?: boolean | undefined;
+  /** Promise form only: aborting it ends the wait at once, and the call rejects with an AbortError. */
+  cancelSignal?: AbortSignal | undefined;
+  /** Write what was done to stderr. */
+  trace?: boolean | undefined;
+  /** false: resolve the result even when the stop failed, instead of rejecting; check result.ok. Default true. */
+  reject?: boolean | undefined;
+}
+
+export interface StopServiceResult {
+  /** The stop was asked for. The service decides how to stop, so it may still be running. */
+  ok: boolean;
+  service: string;
+  /** The service's process, 0 if it couldn't be read. */
+  pid: number;
+  /** 'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running. */
+  status: KillStatus;
+  win32Error: number;
+  /** With wait: whether the service reached the stopped state in time; null without wait. */
+  exited: boolean | null;
+  /** With forceAfter: it hadn't stopped by then, and its process was ended. */
+  forced: boolean;
+}
+
+interface ServiceRequest {
+  name: string;
+  flags: number;
+  waitMs: number;
+  forceAfterMs: number;
+  cancelSignal: AbortSignal | undefined;
+}
+
+function prepareService(name: unknown, rawOptions: unknown, sync: boolean): ServiceRequest {
+  if (typeof name !== 'string' || name === '') {
+    throw argError('ERR_INVALID_ARG_TYPE', 'The "name" argument must be a non-empty string');
+  }
+  const options = checkOptions(rawOptions) as StopServiceOptions;
+  const forceAfter = options.forceAfter === undefined ? -1 : checkMs('forceAfter', options.forceAfter, 0, maxWait);
+  let wait = options.wait === undefined ? -1 : checkMs('wait', options.wait, 0, maxWait);
+  if (forceAfter >= 0) {
+    if (wait < 0) {
+      wait = Math.min(forceAfter + 5000, maxWait);
+    } else if (wait < forceAfter) {
+      throw argError('ERR_INVALID_ARG_VALUE', 'The "wait" option must be at least forceAfter');
+    }
+  }
+  const flags =
+    (checkBool('trace', options.trace) || debug.enabled ? flagTrace : 0) |
+    (checkBool('ctrlCExitCode', options.ctrlCExitCode) ? flagCtrlCExitCode : 0);
+  const cancelSignal = checkCancelSignal(options.cancelSignal, sync);
+  if (!isWindows) {
+    throw new WindowsKillError('ENOTSUP', `stopService ENOTSUP: Windows services on ${process.platform}`);
+  }
+  return { name, flags, waitMs: wait, forceAfterMs: forceAfter, cancelSignal };
+}
+
+function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolean): StopServiceResult {
+  const status = statusNames[o.status] ?? 'system';
+  const ok = status === 'ok' || status === 'requested';
+  const result: StopServiceResult = {
+    ok,
+    service: request.name,
+    pid: o.pid,
+    status,
+    win32Error: o.win32Error,
+    exited: o.exited < 0 ? null : o.exited === 1,
+    forced: o.forced,
+  };
+  if (reject && !ok) {
+    const code = errorCodes[status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
+    throw new WindowsKillError(
+      code,
+      `stopService ${code}: service ${request.name}: ${status} (win32 error ${o.win32Error})`,
+      o.pid,
+    );
+  }
+  if (reject && result.exited === false) {
+    throw new WindowsKillError('ETIMEDOUT', `stopService ETIMEDOUT: service ${request.name} has not stopped`, o.pid);
+  }
+  return result;
+}
+
+/**
+ * Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name, as
+ * `sc query` shows. With wait, waits for the service to stop (a service that shares its process stops without the
+ * process exiting); with forceAfter, ends its process if it hasn't stopped by then. Usually needs administrator
+ * rights. Rejects with a WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still
+ * running after the wait) unless options.reject is false. Windows only (added in 4.0.0-beta.15).
+ */
+export async function stopService(name: string, options?: StopServiceOptions): Promise<StopServiceResult> {
+  const reject = rejects(options);
+  const request = prepareService(name, options, false);
+  throwIfAborted(request.cancelSignal);
+  const outcome = await cancelable(
+    loadNative().stopService(request.name, request.flags, request.waitMs, request.forceAfterMs, true),
+    request.cancelSignal,
+  );
+  return serviceResult(request, outcome, reject);
+}
+
+/** stopService(), blocking. */
+export function stopServiceSync(name: string, options?: Omit<StopServiceOptions, 'cancelSignal'>): StopServiceResult {
+  const reject = rejects(options);
+  const request = prepareService(name, options, true);
+  const outcome = loadNative().stopService(request.name, request.flags, request.waitMs, request.forceAfterMs, false);
+  return serviceResult(request, outcome, reject);
+}

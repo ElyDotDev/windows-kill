@@ -121,6 +121,11 @@ async function refused(): Promise<void> {
   killSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
   // @ts-expect-error the Sync forms take no cancelSignal
   killTreeSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
+  const service: wk.StopServiceResult = windowsKill.stopServiceSync('Spooler', { wait: 1000, forceAfter: 500 });
+  const serviceExited: boolean | null = service.exited;
+  use(serviceExited);
+  // @ts-expect-error the Sync forms take no cancelSignal
+  windowsKill.stopServiceSync('Spooler', { cancelSignal: AbortSignal.abort() });
   const failed = killSync(1234, 'SIGINT', { reject: false });
   if (!failed.ok) {
     // @ts-expect-error a failure's status is never 'ok'
