@@ -24,8 +24,9 @@ run() { # run <part> <command...>
 
 for part in "${parts[@]}"; do
     case $part in
-        c) run c bash -c 'cd "$repo" && c_files | xargs bash -c '"'"'clang_format -i "$@"'"'"' _' ;;
-        node) run node bash -c 'cd "$repo/bindings/node" && npm run -s format >/dev/null' ;;
+        c) run c bash -c 'cd "$repo" && c_files | xargs -d "\n" bash -c '"'"'clang_format -i "$@"'"'"' _' ;;
+        node) run node bash -c 'cd "$repo/bindings/node" && { [[ -d node_modules ]] || npm ci --ignore-scripts; } &&
+            npm run -s format >/dev/null' ;;
         python) run python bash -c 'cd "$repo/bindings/python" && uv run -q --locked --group dev ruff format . &&
             uv run -q --locked --group dev ruff check --fix -q .' ;;
         rust) run rust bash -c 'cd "$repo/bindings/rust" && cargo fmt' ;;

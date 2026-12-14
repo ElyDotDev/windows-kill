@@ -1,7 +1,7 @@
 <#
 Checks the repository's PowerShell (the files git tracks) with PSScriptAnalyzer and PSScriptAnalyzerSettings.psd1:
 its rules, then its formatting (Invoke-Formatter). With -Fix, formats the files in place instead of failing on
-formatting. Exit code: the number of problems left.
+formatting. Exit code: 1 when any problem is left (each is printed).
 
 Needs the PSScriptAnalyzer module: Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser
 #>
@@ -13,6 +13,7 @@ $settings = Join-Path $root 'PSScriptAnalyzerSettings.psd1'
 Import-Module PSScriptAnalyzer -MinimumVersion 1.25.0
 
 $files = @(git -C $root ls-files '*.ps1' '*.psm1' '*.psd1' | ForEach-Object { Join-Path $root $_ })
+if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw 'git ls-files found no PowerShell files' }
 $problems = 0
 foreach ($file in $files) {
     $text = [System.IO.File]::ReadAllText($file)
@@ -31,4 +32,4 @@ foreach ($file in $files) {
         $problems++
     }
 }
-exit $problems
+exit [int]($problems -gt 0) # not the count: exit codes wrap at 256
