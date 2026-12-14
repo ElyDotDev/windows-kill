@@ -1292,6 +1292,8 @@ def stop_service(
     unless reject is False. Windows only (added in 4.0.0b15)."""
     if not isinstance(name, str) or not name:
         raise TypeError("The service name must be a non-empty str")
+    if "\0" in name:
+        raise ValueError("The service name must not contain NUL")  # C would read only up to it
     reject = _check_bool("reject", reject)
     wait_ms = -1 if wait is None else _check_ms("wait", wait, _MAX_WAIT_MS)
     force_ms = -1 if force_after is None else _check_ms("force_after", force_after, _MAX_WAIT_MS)

@@ -1206,6 +1206,9 @@ function prepareService(name: unknown, rawOptions: unknown, sync: boolean): Serv
   if (typeof name !== 'string' || name === '') {
     throw argError('ERR_INVALID_ARG_TYPE', 'The "name" argument must be a non-empty string');
   }
+  if (name.includes('\0')) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'The "name" argument must not contain NUL'); // C would read only up to it
+  }
   const options = checkOptions(rawOptions) as StopServiceOptions;
   const forceAfter = options.forceAfter === undefined ? -1 : checkMs('forceAfter', options.forceAfter, 0, maxWait);
   let wait = options.wait === undefined ? -1 : checkMs('wait', options.wait, 0, maxWait);
