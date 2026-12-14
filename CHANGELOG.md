@@ -26,6 +26,9 @@ Still a beta: details may change before 4.0.0.
 - MSVC builds of the library, the helpers and `windows-kill.exe` turn on Control Flow Guard (`/guard:cf`) and CET shadow stacks (`/CETCOMPAT`, x86 and x64), and load their imports from System32 only (`/DEPENDENTLOADFLAG:0x800`).
 - CMake names the system libraries the core calls, `user32` and `advapi32`, on the library and every target built from its sources; a static `windows_kill` passes them on to what links it. The Rust crate names `advapi32` too. Before, the link relied on the toolchain's default libraries.
 
+### Rust
+- A `windows-gnu` build links libstdc++ in, so the program no longer needs `libstdc++-6.dll` next to it. The library's C++ compiles with warnings on again.
+
 ### npm
 - A Worker that ends cancels its calls still waiting: the wait ends, and a `forceAfter` it set never comes. Before, the call's thread waited on, and could force the process after the Worker was gone.
 
