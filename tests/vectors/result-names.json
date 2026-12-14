@@ -18,7 +18,6 @@
     "5": "no-window",
     "6": "helper-mismatch",
     "7": "others-on-console",
-    "8": "routine-mismatch",
-    "9": "gui-program"
+    "8": "routine-mismatch"
   }
 }

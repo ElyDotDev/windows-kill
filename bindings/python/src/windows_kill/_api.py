@@ -76,7 +76,6 @@ KillReason = Literal[
     "helper-mismatch",
     "others-on-console",
     "routine-mismatch",
-    "gui-program",
 ]
 
 WindowsKillErrorCode = Literal[
@@ -293,7 +292,6 @@ _REASON_NAMES: tuple[KillReason | None, ...] = (
     "helper-mismatch",
     "others-on-console",
     "routine-mismatch",
-    "gui-program",
 )
 _ERROR_CODES: dict[KillStatus, WindowsKillErrorCode | None] = {
     "ok": None,
@@ -599,8 +597,6 @@ _REASON_TEXT: dict[KillReason, str] = {
     "others-on-console": "the target can't be signaled alone, and other processes share its console "
     "(allow_console_wide signals all of them)",
     "routine-mismatch": "the Ctrl handler routine is at another address in the target",
-    "gui-program": "the target is a GUI program, which a console event would end at once "
-    "(SIGTERM asks it to close, SIGKILL ends it)",
 }
 
 

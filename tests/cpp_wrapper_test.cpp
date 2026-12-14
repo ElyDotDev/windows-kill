@@ -37,7 +37,6 @@ static_assert(static_cast<std::uint32_t>(wk::flag::allow_terminate | wk::flag::d
 static_assert(std::is_base_of_v<std::runtime_error, wk::error>);
 /* wk::descendants owns handles: it moves, but never copies. */
 static_assert(static_cast<std::uint32_t>(wk::flag::ctrl_c_exit_code) == WK_FLAG_CTRL_C_EXIT_CODE);
-static_assert(static_cast<int>(wk::reason::gui_program) == WK_REASON_GUI_PROGRAM);
 static_assert(!std::is_copy_constructible_v<wk::cancel> && std::is_nothrow_move_constructible_v<wk::cancel>);
 static_assert(std::is_base_of_v<wk::result, wk::process_result>);
 static_assert(!std::is_copy_constructible_v<wk::descendants> && !std::is_copy_assignable_v<wk::descendants>);

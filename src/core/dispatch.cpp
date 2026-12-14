@@ -73,8 +73,6 @@ int reason_rank(wk_reason reason) {
             return 5;
         case WK_REASON_ROUTINE_MISMATCH:
             return 5;
-        case WK_REASON_GUI_PROGRAM:
-            return 5;
         case WK_REASON_SHARED_CONSOLE:
             return 4;
         case WK_REASON_OTHERS_ON_CONSOLE:

@@ -79,8 +79,7 @@ export type KillReason =
   | 'no-window'
   | 'helper-mismatch'
   | 'others-on-console'
-  | 'routine-mismatch'
-  | 'gui-program';
+  | 'routine-mismatch';
 
 export interface KillOptions {
   /**
@@ -371,7 +370,6 @@ const reasonNames: readonly (KillReason | null)[] = [
   'helper-mismatch',
   'others-on-console',
   'routine-mismatch',
-  'gui-program',
 ];
 
 /**
@@ -694,9 +692,6 @@ const reasonText: Readonly<Record<KillReason, string>> = {
     "the target can't be signaled alone, and other processes share its console " +
     '(allowConsoleWide signals all of them)',
   'routine-mismatch': 'the Ctrl handler routine is at another address in the target',
-  'gui-program':
-    'the target is a GUI program, which a console event would end at once ' +
-    '(SIGTERM asks it to close, SIGKILL ends it)',
 };
 
 function describe(result: KillResult): string {

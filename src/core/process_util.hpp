@@ -139,9 +139,6 @@ bool process_start_time(void* process, std::uint64_t& out);
  */
 bool is_console_program(void* process);
 
-/* True only if `process` is known to be a GUI program (IMAGE_SUBSYSTEM_WINDOWS_GUI); false if unreadable. */
-bool is_gui_program(void* process);
-
 /*
  * Whether `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ) ignores
  * Ctrl+C; false when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
