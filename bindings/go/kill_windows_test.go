@@ -178,6 +178,13 @@ func TestErrors(t *testing.T) {
 	if !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("SigKill with ForceAfter: %v", err)
 	}
+	_, err = StopService(context.Background(), "wk-no-such-service-here", nil)
+	if !errors.As(err, &e) || e.Status != NoSuchProcess || e.Win32Error != 1060 {
+		t.Fatalf("a missing service: %v", err)
+	}
+	if _, err = StopService(context.Background(), "", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("an empty name: %v", err)
+	}
 }
 
 // The cache itself, elevated or not (an elevated process doesn't use it).
