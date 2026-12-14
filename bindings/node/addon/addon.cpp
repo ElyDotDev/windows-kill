@@ -136,8 +136,7 @@ SendOutcome run_send(const SendRequest& request) {
 SendOutcome run_service(const ServiceRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, 0);
     wk_process_result r{};
-    wk_stop_service(request.name.c_str(), &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
-                    &r);
+    wk_stop_service(request.name.c_str(), &request.opts, &wait, request.cancel ? request.cancel->native : nullptr, &r);
     return from_library(r);
 }
 
@@ -494,7 +493,7 @@ napi_value js_stop_service(napi_env env, napi_callback_info info) {
             return nullptr;
         }
         return start_job<ServiceRequest, SendOutcome, run_service, outcome_to_js>(env, request,
-                                                                                    "windows-kill:stopService");
+                                                                                  "windows-kill:stopService");
     }
     return outcome_to_js(env, run_safely(run_service, request));
 }
