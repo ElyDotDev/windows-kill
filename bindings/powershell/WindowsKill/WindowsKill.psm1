@@ -32,6 +32,46 @@ function ConvertTo-Result($json, [string]$typeName) {
     [pscustomobject]$properties
 }
 
+# Runs the command line with these arguments (fixed words, numbers, or a quoted name with no quote in it):
+# its stdout, stderr and exit code. It shares this console, so Ctrl+C here ends a long wait too.
+function Invoke-WindowsKill([string]$arguments) {
+    $info = [System.Diagnostics.ProcessStartInfo]::new($script:Exe)
+    $info.Arguments = $arguments
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $run = [System.Diagnostics.Process]::Start($info)
+    try {
+        $stderr = $run.StandardError.ReadToEndAsync()
+        $stdoutTask = $run.StandardOutput.ReadToEndAsync()
+        # Short waits, not one long call: a stop takes effect between statements, so finally runs at once.
+        while (-not $run.WaitForExit(100)) { }
+        $run.WaitForExit() # and the output read to its end
+        [pscustomobject]@{ Stdout = $stdoutTask.Result; Stderr = $stderr.Result; Code = $run.ExitCode }
+    } finally {
+        # The command stopped some other way (a host's stop button, a job stopped): end the wait, and with
+        # it -ForceAfter, as Ctrl+C would.
+        if (-not $run.HasExited) { try { $run.Kill() } catch { } }
+        $run.Dispose()
+    }
+}
+
+# The command line's failure as an ErrorRecord, its category from the exit code.
+function New-WindowsKillError([string]$what, [int]$code, $result, [string]$stderr) {
+    $message = if ($code -eq 3 -and $what -like 'service *') { 'no such service, or it is not running' } else { $script:ExitMessages[$code] }
+    if (-not $message) { $message = "exit code $code" }
+    if ($result -and $result.PSObject.Properties['Reason'] -and $result.Reason) { $message += " ($($result.Reason))" }
+    $detail = $stderr.Trim()
+    if ($detail) { $message += ": $detail" }
+    $category = switch ($code) {
+        { $_ -in 1, 2 } { 'InvalidArgument' } 3 { 'ObjectNotFound' } 4 { 'PermissionDenied' }
+        8 { 'OperationTimeout' } default { 'NotSpecified' }
+    }
+    [System.Management.Automation.ErrorRecord]::new(
+        [System.ComponentModel.Win32Exception]::new("windows-kill: ${what}: $message"),
+        "WindowsKill.Exit$code", [System.Management.Automation.ErrorCategory]::$category, $result)
+}
+
 function Send-ProcessSignal {
     <#
     .SYNOPSIS
@@ -151,27 +191,9 @@ function Send-ProcessSignal {
     process {
         foreach ($processId in $Id) {
             if (-not $PSCmdlet.ShouldProcess("process $processId", $action)) { continue }
-            $info = [System.Diagnostics.ProcessStartInfo]::new($script:Exe)
-            $info.Arguments = (@($options) + "$processId") -join ' ' # only fixed words and numbers
-            $info.UseShellExecute = $false
-            $info.RedirectStandardOutput = $true
-            $info.RedirectStandardError = $true
-            # Shares this console, so Ctrl+C here ends a long wait too (nothing is forced after it).
-            $run = [System.Diagnostics.Process]::Start($info)
-            try {
-                $stderr = $run.StandardError.ReadToEndAsync()
-                $stdoutTask = $run.StandardOutput.ReadToEndAsync()
-                # Short waits, not one long call: a stop takes effect between statements, so finally runs at once.
-                while (-not $run.WaitForExit(100)) { }
-                $run.WaitForExit() # and the output read to its end
-                $stdout = $stdoutTask.Result
-                $code = $run.ExitCode
-            } finally {
-                # The command stopped some other way (a host's stop button, a job stopped): end the wait, and with
-                # it -ForceAfter, as Ctrl+C would.
-                if (-not $run.HasExited) { try { $run.Kill() } catch { } }
-                $run.Dispose()
-            }
+            $run = Invoke-WindowsKill ((@($options) + "$processId") -join ' ')
+            $stdout = $run.Stdout
+            $code = $run.Code
             $result = $null
             if ($stdout.Trim()) {
                 $json = $stdout | ConvertFrom-Json
@@ -188,21 +210,61 @@ function Send-ProcessSignal {
                 $result
                 continue
             }
-            $message = $script:ExitMessages[$code]
-            if (-not $message) { $message = "exit code $code" }
-            if ($result -and $result.PSObject.Properties['Reason'] -and $result.Reason) { $message += " ($($result.Reason))" }
-            $detail = $stderr.Result.Trim()
-            if ($detail) { $message += ": $detail" }
-            $category = switch ($code) {
-                { $_ -in 1, 2 } { 'InvalidArgument' } 3 { 'ObjectNotFound' } 4 { 'PermissionDenied' }
-                8 { 'OperationTimeout' } default { 'NotSpecified' }
-            }
-            $record = [System.Management.Automation.ErrorRecord]::new(
-                [System.ComponentModel.Win32Exception]::new("windows-kill: process ${processId}: $message"),
-                "WindowsKill.Exit$code", [System.Management.Automation.ErrorCategory]::$category, $result)
-            $PSCmdlet.WriteError($record)
+            $PSCmdlet.WriteError((New-WindowsKillError "process $processId" $code $result $run.Stderr))
         }
     }
 }
 
-Export-ModuleMember -Function Send-ProcessSignal
+function Send-ServiceStop {
+    <#
+    .SYNOPSIS
+    Stops a Windows service through the Service Control Manager, waits for it to stop, and ends its process if it
+    has not.
+
+    .DESCRIPTION
+    Asks the service to stop, as Stop-Service and sc stop do, by its service name (as sc query shows it). -Wait waits
+    for it to stop; a service that shares its process (svchost) stops without the process exiting. -ForceAfter ends
+    its process if it has not stopped by then, only for a service with a process of its own. It runs
+    windows-kill.exe --service with --json, and returns its result: Ok, Requested, Service, Pid, Status, Win32Error,
+    Exited, Forced. Usually needs an elevated PowerShell. Added in 4.0.0-beta.15.
+
+    .EXAMPLE
+    Send-ServiceStop MyService -Wait 30 -ForceAfter 20
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType('WindowsKill.ServiceResult')]
+    param(
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [ValidatePattern('^[^"\\/]+$')]
+        [string[]]$Name,
+        [ValidateRange(0, 3600)]
+        [double]$Wait = -1,
+        [ValidateRange(0.001, 3600)]
+        [double]$ForceAfter = -1,
+        [switch]$CtrlCExitCode
+    )
+    begin {
+        if (-not (Test-Path -LiteralPath $script:Exe)) {
+            throw "windows-kill: $($script:Exe) is missing; reinstall the module."
+        }
+        $options = [System.Collections.Generic.List[string]]::new()
+        $options.Add('--json')
+        if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+    }
+    process {
+        foreach ($service in $Name) {
+            if (-not $PSCmdlet.ShouldProcess("service $service", 'stop')) { continue }
+            $run = Invoke-WindowsKill ((@($options) + "`"--service=$service`"") -join ' ') # no quote in it: ValidatePattern
+            $result = if ($run.Stdout.Trim()) { ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.ServiceResult' }
+            if ($run.Code -eq 0) {
+                $result
+                continue
+            }
+            $PSCmdlet.WriteError((New-WindowsKillError "service $service" $run.Code $result $run.Stderr))
+        }
+    }
+}
+
+Export-ModuleMember -Function Send-ProcessSignal, Send-ServiceStop
