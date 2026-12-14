@@ -53,6 +53,22 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
     return code;
 }
 
+/* A file's text, or "" when it can't be read. */
+std::string read_text(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    std::string text;
+    if (file == INVALID_HANDLE_VALUE) {
+        return text;
+    }
+    char buffer[4096];
+    DWORD got = 0;
+    while (ReadFile(file, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+        text.append(buffer, got);
+    }
+    CloseHandle(file);
+    return text;
+}
+
 /* Lines in <name>.signals: how many signals that node got. */
 int signals_of(const std::wstring& name) {
     HANDLE file = CreateFileW((g_dir + L"\\" + name + L".signals").c_str(), GENERIC_READ,
@@ -276,12 +292,19 @@ void batch_case(const std::wstring& cli, Batch mode) {
     }
     Sleep(kSettleMs);
     const wchar_t* extra = mode == Batch::IgnoresForced
-                               ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code --trace"
+                               ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code --json"
                            : mode == Batch::CtrlCExitEndWait   ? L" --end-batch-prompt --wait=10000"
                            : mode == Batch::CtrlCExitEndNoWait ? L" --end-batch-prompt"
                            : mode == Batch::CtrlCExitLeft      ? L"" /* a wait would report it still running */
                                                                : L" --wait=10000";
-    const long code = run_cli(cli, L"-SIGINT --tree " + std::to_wstring(cmd.info.dwProcessId) + extra);
+    const std::wstring args = L"-SIGINT --tree " + std::to_wstring(cmd.info.dwProcessId) + extra;
+    const std::wstring json = g_dir + L"\\batch.json";
+    DeleteFileW(json.c_str());
+    /* IgnoresForced: --json through cmd /c, to check the node was reported as ignoring Ctrl+C (the forced path). */
+    const long code =
+        mode == Batch::IgnoresForced
+            ? run_cli(std::wstring(system) + L"\\cmd.exe", L"/c \"\"" + cli + L"\" " + args + L" > \"" + json + L"\"\"")
+            : run_cli(cli, args);
     const long cmd_exit = wait_for_exit(cmd, 5000);
     const bool went_on = GetFileAttributesW(after.c_str()) != INVALID_FILE_ATTRIBUTES;
     std::printf("--tree on cmd /c wrap.cmd (%ls%ls) exit=%ld node signals=%d cmd exit=0x%lX batch went on=%s\n",
@@ -297,9 +320,19 @@ void batch_case(const std::wstring& cli, Batch mode) {
             break;
         case Batch::CtrlCExitEndWait:
         case Batch::CtrlCExitEndNoWait: /* at the prompt: ended, as a Ctrl+C would have */
-        case Batch::IgnoresForced:
             CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
             break;
+        case Batch::IgnoresForced: {
+            CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
+            const std::string out = read_text(json);
+            const std::string key = "\"pid\":" + std::to_string(node_pid) + ",";
+            const std::size_t at = out.find(key);
+            const std::size_t end = out.find('}', at);
+            std::printf("  json: %s\n", out.c_str());
+            CHECK(at != std::string::npos &&
+                  out.substr(at, end - at).find("\"ctrl_c_ignored\":true") != std::string::npos);
+            break;
+        }
         case Batch::CtrlCExitLeft: /* still at the prompt */
             CHECK(cmd_exit == -1 && !went_on);
             break;
