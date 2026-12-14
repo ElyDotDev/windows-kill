@@ -40,13 +40,13 @@ check_c() {
     step "c: MinGW x86 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw32" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
         cmake --build "$repo/out/check-mingw32" --parallel >/dev/null'
-    step "c: clang-format" bash -c 'cd "$repo" && c_files | xargs bash -c '"'"'clang_format --dry-run --Werror "$@"'"'"' _'
+    step "c: clang-format" bash -c 'cd "$repo" && c_files | xargs -d "\n" bash -c '"'"'clang_format --dry-run --Werror "$@"'"'"' _'
     # .clang-tidy's checks, with the x64 MinGW build's compile commands (the Windows code paths).
     step "c: clang-tidy" bash -c 'cd "$repo" && python3 -c "
 import json, sys
 seen = {e[\"file\"] for e in json.load(open(sys.argv[1])) if \"/_deps/\" not in e[\"file\"]}
 print(\"\\n\".join(sorted(seen)))" out/check-mingw/compile_commands.json |
-        xargs -P "$(nproc)" -n 1 bash -c '"'"'clang_tidy -p "$repo/out/check-mingw" --quiet "$1"'"'"' _'
+        xargs -d "\n" -P "$(nproc)" -n 1 bash -c '"'"'clang_tidy -p "$repo/out/check-mingw" --quiet "$1"'"'"' _'
 }
 
 check_node() {
