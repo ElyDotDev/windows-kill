@@ -52,7 +52,7 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-A Windows service, stopped through the Service Control Manager as `sc stop` does (added in 4.0.0-beta.15). `wait` waits for it to stop; `force_after` ends its process if it hasn't, only for a service with a process of its own. Usually needs administrator rights.
+A Windows service, stopped through the Service Control Manager as `sc stop` does (added in 4.0.0-beta.15). `wait` waits for it to stop; `force_after` ends its process if it hasn't, only for a service with a process of its own. It is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. Usually needs administrator rights.
 
 ```rust,no_run
 use std::time::Duration;

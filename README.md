@@ -101,6 +101,8 @@ For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread insid
 
 When that isn't possible, a helper attaches to the target's console and presses Ctrl+C there. Windows sends that to everyone on the console, so it's only used when the target is alone there, or when you ask for it with `--allow-console-wide`.
 
+Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`.
+
 `SIGTERM` closes the app's windows, and `SIGKILL` ends the process. [include/windows_kill.h](include/windows_kill.h) has every detail and limit.
 
 ## Library
@@ -136,7 +138,7 @@ for (void* child : wk::open_descendants(pid)) {         // deepest first
 }
 ```
 
-The helper programs (on x64 `wk-helper-x64.exe` and `wk-helper-x86.exe`, on x86 `wk-helper-x86.exe`, on ARM64 `wk-helper-arm64.exe`: the ones in your release zip) must sit next to the library: next to `windows_kill.dll`, or next to your program if you link the library statically. If you keep them somewhere else, tell the library where with `wk_set_helper_dir(L"C:\\path\\to\\helpers")`.
+The helper programs (on x64 `wk-helper-x64.exe` and `wk-helper-x86.exe`, on x86 `wk-helper-x86.exe`, on ARM64 `wk-helper-arm64.exe`: the ones in your release zip) must sit next to the library: next to `windows_kill.dll`, or next to your program if you link the library statically. If you keep them somewhere else, tell the library where with `wk_set_helper_dir(L"C:\\path\\to\\helpers")`. The library runs whatever is in that folder, with your program's rights, so choose one only people you trust as much as your program can write to; a UNC share (`\\server\share`) is allowed, and that applies to everyone who can write to the share.
 
 ## Build from source (CMake)
 You need CMake 3.21+ and a C++20 compiler: MinGW-w64 (on Windows or cross-compiling from Linux) or Visual Studio 2022/2026.

@@ -25,6 +25,9 @@ Still a beta: details may change before 4.0.0.
 ### Deprecated
 - `WK_API_VERSION` (removed in 5.0): it only repeated `WK_VERSION_MAJOR`. Use `WK_VERSION_MAJOR`, or `wk_version()` at run time.
 
+### Docs
+- `--method=helper` for machines whose security software blocks starting a thread in another process; the trust a `wk_set_helper_dir` folder (or UNC share) needs; why the Go module's binaries are only in release tags; and, in every package README, the `force_after` refusals for a service (shared process, driver, starting or stopping).
+
 ### Build
 - MSVC builds of the library, the helpers and `windows-kill.exe` turn on Control Flow Guard (`/guard:cf`) and CET shadow stacks (`/CETCOMPAT`, x86 and x64), and load their imports from System32 only (`/DEPENDENTLOADFLAG:0x800`).
 - CMake names the system libraries the core calls, `user32` and `advapi32`, on the library and every target built from its sources; a static `windows_kill` passes them on to what links it. The Rust crate names `advapi32` too. Before, the link relied on the toolchain's default libraries.

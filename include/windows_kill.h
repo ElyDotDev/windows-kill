@@ -441,7 +441,9 @@ WK_API const char* WK_CALL wk_version_string(void);
  * with or without a trailing backslash; NULL or "" goes back to the library's own folder. It applies to the
  * whole process, and to sends that start after it returns. Returns WK_OK, or WK_ERR_INVALID_ARGUMENT for a
  * relative path, a \\?\ or \\.\ device path (since 4.0.0-beta.16), or one of 32767 characters or more (nothing
- * changes then). Off Windows, WK_ERR_INVALID_ARGUMENT.
+ * changes then). Off Windows, WK_ERR_INVALID_ARGUMENT. The helpers in that folder run with the caller's rights, so
+ * it must be one only trusted accounts can write to; a UNC share is allowed, which extends that trust to the share's
+ * writers.
  */
 WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
 
