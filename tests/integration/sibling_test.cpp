@@ -129,7 +129,6 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     if (alone) {
         CHECK(wait_for_exit(host, kExitTimeoutMs) == 0); /* the host leaves; the target is alone on the console */
     }
-    Sleep(kSettleMs);
 
     /* The CLI runs on its own console, so it is not on the shared console. */
     const std::wstring out = dir + L"\\" + tag + L"-out.txt";

@@ -133,7 +133,6 @@ bool start_tree(const std::wstring& name, int depth, Tree& tree, const std::wstr
         tree.handles[i] =
             OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, tree.pids[i]);
     }
-    Sleep(kSettleMs);
     return true;
 }
 

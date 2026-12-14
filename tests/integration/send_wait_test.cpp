@@ -171,7 +171,6 @@ void test_tree() {
     for (int i = 0; i < 3; ++i) {
         CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, pids[i]));
     }
-    Sleep(500);
 
     /* Descendants only, of the leaf: none, so no such process, and nothing sent (it gets one Ctrl+C below). */
     const wk_wait_options leaf_only{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY};
@@ -218,7 +217,6 @@ void test_tree_cancelled() {
         DWORD other = 0;
         CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, other));
     }
-    Sleep(500);
 
     wk_cancel* cancel = wk_cancel_create();
     CHECK(cancel != nullptr);

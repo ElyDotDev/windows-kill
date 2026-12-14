@@ -38,7 +38,6 @@ bool start_gui(const std::wstring& gui_exe, const std::wstring& dir, bool refuse
         release(child);
         return false;
     }
-    Sleep(kSettleMs / 2);
     return true;
 }
 
@@ -109,7 +108,6 @@ int wmain(int argc, wchar_t* argv[]) {
         if (launch(ctrl_exe, L"\"" + marker + L"\" \"" + ready + L"\"", CREATE_NEW_CONSOLE, child)) {
             DWORD pid = 0;
             if (read_pid(ready, kReadyTimeoutMs, pid)) {
-                Sleep(kSettleMs / 2);
                 wk_result r = send_pid(pid, WK_SIGTERM, nullptr);
                 const bool unreachable = is_wow64(GetCurrentProcess()) && !is_wow64(child.info.hProcess);
                 std::printf("SIGTERM to console app%s: status=%d method=%u win32=%u reason=%d\n",

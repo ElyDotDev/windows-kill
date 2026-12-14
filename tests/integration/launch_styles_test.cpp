@@ -210,8 +210,6 @@ void run_case(Style style, const std::wstring& child_exe, const std::wstring& di
         return;
     }
 
-    Sleep(kSettleMs); /* let the child install its handler */
-
     wk_options opts{sizeof(wk_options), method, 0, 0};
     wk_result result = send_pid(pid, sig, &opts);
 

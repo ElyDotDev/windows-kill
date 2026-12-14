@@ -23,7 +23,8 @@ inline int failures = 0;
  */
 inline const bool ctrl_c_enabled = SetConsoleCtrlHandler(nullptr, FALSE) != FALSE;
 
-/* How long to let a freshly started child install its Ctrl handler before signaling it. */
+/* How long to wait where no ready file can tell: a process that writes none (cmd.exe, ping), or a window in which
+   a signal must not arrive. A child of these tests writes its ready file once its handler or window exists. */
 constexpr DWORD kSettleMs = 1000;
 
 /* How long to wait for a child to report its PID through its ready file. */
