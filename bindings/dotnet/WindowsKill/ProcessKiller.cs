@@ -370,7 +370,7 @@ public static class ProcessKiller
             throw new ArgumentException("must not contain a NUL", nameof(name));
         var (opts, wait) = Raw(Signal.Term, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
-        WithCancel(cancellationToken, cancel => Native.wk_stop_service(name, ref opts, ref wait, cancel, ref r));
+        WithCancel(cancellationToken, cancel => _ = Native.wk_stop_service(name, ref opts, ref wait, cancel, ref r));
         return Result(r);
     }
 
