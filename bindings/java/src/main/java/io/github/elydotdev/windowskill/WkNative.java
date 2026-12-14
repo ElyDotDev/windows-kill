@@ -62,6 +62,8 @@ final class WkNative {
                 PointerByReference entries,
                 TreeResult result);
 
+        int wk_stop_service(WString name, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
+
         void wk_free_results(Pointer entries);
 
         Pointer wk_cancel_create();

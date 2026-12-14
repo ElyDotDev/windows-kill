@@ -255,6 +255,16 @@ class ProcessKillerTest {
 
     @Test
     @EnabledOnOs(OS.WINDOWS)
+    void aMissingServiceThrows() {
+        WindowsKillException e =
+                assertThrows(WindowsKillException.class, () -> ProcessKiller.stopService("wk-no-such-service-here"));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, e.status());
+        assertEquals(1060, e.win32Error());
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopService(""));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
     void aTreeAndDescendantsOnly() throws IOException {
         long pid = startTarget();
         WindowsKillException none = assertThrows(

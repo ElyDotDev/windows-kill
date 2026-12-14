@@ -1,6 +1,7 @@
 package io.github.elydotdev.windowskill;
 
 import com.sun.jna.Pointer;
+import com.sun.jna.WString;
 import com.sun.jna.ptr.PointerByReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,6 +59,33 @@ public final class ProcessKiller {
     /** {@link #killTree(long, Signal, KillOptions)} with the default options: no wait. */
     public static TreeOutcome killTree(long pid, Signal signal) {
         return killTree(pid, signal, KillOptions.defaults());
+    }
+
+    /**
+     * Stops a Windows service through the Service Control Manager, as {@code sc stop} does. {@code name} is its
+     * service name, as {@code sc query} shows. {@link KillOptions#waitFor} waits for it to stop ({@link
+     * KillOutcome#exited()}); a service that shares its process (svchost) stops without the process exiting. {@link
+     * KillOptions#forceAfter} ends its process if it hasn't stopped by then, only for a service with a process of its
+     * own. Of the other options only {@code ctrlCExitCode} and {@code trace} apply. {@link KillOutcome#pid()} is the
+     * service's process. Usually needs administrator rights. Added in 4.0.0-beta.15.
+     *
+     * @throws WindowsKillException the stop wasn't sent; status {@code NO_SUCH_PROCESS} for a service that doesn't
+     *     exist or isn't running
+     * @throws IllegalArgumentException an empty name, or a time negative or too long
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static KillOutcome stopService(String name, KillOptions options) {
+        return stopServiceWith(name, options, null);
+    }
+
+    /** {@link #stopService(String, KillOptions)} with the default options: no wait. */
+    public static KillOutcome stopService(String name) {
+        return stopService(name, KillOptions.defaults());
+    }
+
+    /** {@link #stopService(String, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
+    public static CompletableFuture<KillOutcome> stopServiceAsync(String name, KillOptions options) {
+        return Cancelable.run(cancel -> stopServiceWith(name, options, cancel));
     }
 
     /**
@@ -176,6 +204,17 @@ public final class ProcessKiller {
         WkNative.ProcessResult r = new WkNative.ProcessResult();
         lib.wk_send_wait(id, signal.value, o, w, cancel, r);
         r.pid = id;
+        return outcome(r);
+    }
+
+    static KillOutcome stopServiceWith(String name, KillOptions options, Pointer cancel) {
+        if (name == null || name.isEmpty() || name.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("the service name must be non-empty, with no NUL");
+        }
+        WkNative.Options o = options.raw(Signal.TERM);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        WkNative.lib().wk_stop_service(new WString(name), o, w, cancel, r);
         return outcome(r);
     }
 
