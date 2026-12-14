@@ -591,10 +591,12 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * wait (may be NULL): wait_ms waits for the service to reach the stopped state (exited 1), polling the SCM, since a
  * service that shares its process (svchost) stops without the process exiting. force_after_ms ends the service's
  * process (TerminateProcess, with WK_FLAG_CTRL_C_EXIT_CODE's exit code if set) if the service hasn't stopped by
- * then, through a handle held from before the stop (a service already stopping included); only for a service with a
- * process of its own: for one that shares its process, a driver, or one with no process, it is
- * WK_ERR_INVALID_ARGUMENT, and nothing is sent. A service that stops or restarts between its status read and the open
- * of its process is WK_ERR_NO_SUCH_PROCESS, also with nothing sent. tree_flags must be 0. cancel ends the wait.
+ * then, through a handle held from before the stop; only for a service with a process of its own: for one that shares
+ * its process, a driver, or one with no process, it is WK_ERR_INVALID_ARGUMENT, and nothing is sent. Nor for one
+ * already starting or stopping, whose process ID Windows doesn't vouch for then: WK_ERR_METHOD_UNAVAILABLE
+ * (ERROR_SERVICE_CANNOT_ACCEPT_CTRL), nothing sent; leave force_after out, or end its process by its PID yourself. A
+ * service that stops or restarts between its status read and the open of its process is WK_ERR_NO_SUCH_PROCESS, also
+ * with nothing sent. tree_flags must be 0. cancel ends the wait.
  *
  * opts (may be NULL): methods must be WK_METHOD_DEFAULT and close_end_ms 0; of the flags, only WK_FLAG_DEBUG_TRACE
  * and WK_FLAG_CTRL_C_EXIT_CODE are taken. Anything else is WK_ERR_INVALID_ARGUMENT.

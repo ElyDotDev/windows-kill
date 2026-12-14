@@ -111,8 +111,8 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     uninstall(manager, hangs);
 
-    /* The usual reason to force: a service already stuck stopping. A first stop leaves it STOP_PENDING; a second,
-       with force_after, must still force it. */
+    /* A service already stopping: its PID may not be valid (QueryServiceStatusEx), so a force is refused, nothing
+       sent. */
     const std::wstring stuck = L"wk-test-stuck-" + tag; /* a name of its own: hangs may still be marked for deletion */
     if (install(manager, stuck, exe + L" hangs")) {
         const wk_wait_options brief{sizeof(wk_wait_options), 500, WK_NO_FORCE, 0};
@@ -120,8 +120,15 @@ int wmain(int argc, wchar_t* argv[]) {
         CHECK(first == WK_REQUESTED && r.exited == 0);
         const wk_wait_options wait{sizeof(wk_wait_options), 10000, 1000, 0};
         const wk_status second = wk_stop_service(stuck.c_str(), nullptr, &wait, nullptr, &r);
-        std::printf("force a service already stopping: status=%d forced=%u exited=%d\n", second, r.forced, r.exited);
-        CHECK(second == WK_REQUESTED && r.forced == 1 && r.exited == 1);
+        std::printf("force a service already stopping: status=%d win32_error=%u forced=%u\n", second, r.win32_error,
+                    r.forced);
+        CHECK(second == WK_ERR_METHOD_UNAVAILABLE && r.win32_error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL &&
+              r.forced == 0);
+        HANDLE leftover = OpenProcess(PROCESS_TERMINATE, FALSE, r.pid); /* the test's own service: end it by hand */
+        if (leftover != nullptr) {
+            TerminateProcess(leftover, 1);
+            CloseHandle(leftover);
+        }
     } else {
         ++failures;
     }
