@@ -604,7 +604,9 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * starting or stopping (when read, or by the time its process is held), whose process ID Windows doesn't vouch for
  * then: WK_ERR_METHOD_UNAVAILABLE (ERROR_SERVICE_CANNOT_ACCEPT_CTRL), nothing sent; leave force_after out, or end its
  * process by its PID yourself. A service that stops or restarts between its status read and the open of its process is
- * WK_ERR_NO_SUCH_PROCESS, also with nothing sent. tree_flags must be 0. cancel ends the wait.
+ * WK_ERR_NO_SUCH_PROCESS, also with nothing sent. tree_flags must be 0. cancel ends the wait. If the service's status
+ * can't be read during the wait (the service deleted, say), the wait ends there: exited -1, win32_error says why, and
+ * nothing is forced.
  *
  * opts (may be NULL): methods must be WK_METHOD_DEFAULT and close_end_ms 0; of the flags, only WK_FLAG_DEBUG_TRACE
  * and WK_FLAG_CTRL_C_EXIT_CODE are taken. Anything else is WK_ERR_INVALID_ARGUMENT.

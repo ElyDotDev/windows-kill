@@ -10,6 +10,9 @@ Still a beta: details may change before 4.0.0.
 ### Helpers that can't start
 - A helper that can't start is reason `helper-missing` whatever the cause, with the launch error in `win32_error`: a bad `wk_set_helper_dir` folder (3), a damaged file (193), a block by AppLocker or Software Restriction Policies (1260) or WDAC (4551), or ACCESS_DENIED (5). Before, only "file not found" was; the rest came back as `not-supported`, and ACCESS_DENIED as `permission`, which blamed the target.
 
+### Stopping a service
+- A wait whose service status can no longer be read (the service deleted mid-wait, say) ends there, with `exited` unknown and the error in `win32_error`, and nothing is forced. Before, it polled on until the deadline.
+
 ### .NET
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 
