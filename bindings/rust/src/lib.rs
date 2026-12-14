@@ -534,6 +534,28 @@ pub fn kill_handle(
     outcome(&r)
 }
 
+/// Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service
+/// name, as `sc query` shows. [`Options::wait`] waits for it to stop ([`Outcome::exited`]); a service that
+/// shares its process (svchost) stops without the process exiting. [`Options::force_after`] ends its process
+/// if it hasn't stopped by then, only for a service with a process of its own. Of the other options only
+/// [`Options::ctrl_c_exit_code`], [`Options::trace`] and [`Options::cancel`] apply. `Ok` with `requested`
+/// once the stop was asked for, and `pid` the service's process. [`ErrorKind::NoSuchProcess`] for a service
+/// that doesn't exist or isn't running. Usually needs administrator rights. Windows only. Added in
+/// 4.0.0-beta.15.
+pub fn stop_service(name: &str, options: &Options) -> Result<Outcome, Error> {
+    let (opts, wait) = options.raw(Signal::Term)?;
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    if name.is_empty() || wide[..wide.len() - 1].contains(&0) {
+        return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)); // C would read only up to the NUL
+    }
+    let mut r = sys::wk_process_result {
+        struct_size: std::mem::size_of::<sys::wk_process_result>() as u32,
+        ..Default::default()
+    };
+    unsafe { sys::wk_stop_service(wide.as_ptr(), &opts, &wait, options.raw_cancel(), &mut r) };
+    outcome(&r)
+}
+
 /// One process of a tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -933,5 +955,20 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind, ErrorKind::NoSuchProcess);
         assert!(err.to_string().contains("pid 2147483632"), "{err}");
+    }
+    #[test]
+    fn stop_service_checks_the_name() {
+        for name in ["", "a\0b"] {
+            let err = stop_service(name, &Options::new()).unwrap_err();
+            assert_eq!(err.kind, ErrorKind::InvalidArgument);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_service_is_reported() {
+        let err = stop_service("wk-no-such-service-here", &Options::new()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::NoSuchProcess);
+        assert_eq!(err.win32_error, 1060);
     }
 }
