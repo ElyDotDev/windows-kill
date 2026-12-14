@@ -44,7 +44,10 @@ extern "C" {
 #  define WK_CALL
 #endif
 
-/* Public API version. Bumped on breaking changes. */
+/*
+ * Deprecated since 4.0.0-beta.16, removed in 5.0: it only repeats WK_VERSION_MAJOR, which a breaking change bumps too.
+ * Use WK_VERSION_MAJOR (compile time) or wk_version() (run time) instead.
+ */
 #define WK_API_VERSION 4
 
 /*

@@ -14,7 +14,7 @@ windows-kill -SIGINT 4320
 ## Why I wrote it
 I'm a Node.js developer. Node can send signals to other processes by PID, and that works great on Linux and macOS. On Windows, though, sending even `SIGINT` or `SIGBREAK` (which Node says are supported there) kills the process immediately, handlers or not. One of my projects really needed graceful signals, so I went looking.
 
-I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/), a project from 2003 that only did Ctrl+Break and only on 32-bit Windows, and an [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal) that added 64-bit but only did Ctrl+C. So I wrote a library that does both, on both. That library grew into what you see here: windows-kill 4.0, a C library with a command-line tool, an npm package and a Python package on top.
+I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/), a project from 2003 that only did Ctrl+Break and only on 32-bit Windows, and an [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal) that added 64-bit but only did Ctrl+C. So I wrote a library that does both, on both. That library grew into what you see here: windows-kill 4.0, a C library with a command-line tool, and packages on top for npm, Python, Rust, Go, .NET, Java and PowerShell, plus a C++ header.
 
 ## What it can do
 - **Ctrl+C (`SIGINT`) and Ctrl+Break (`SIGBREAK`)** to one process, without touching anything else on its console.
