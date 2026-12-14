@@ -45,12 +45,6 @@ extern "C" {
 #endif
 
 /*
- * Deprecated since 4.0.0-beta.16, removed in 5.0: it only repeats WK_VERSION_MAJOR, which a breaking change bumps too.
- * Use WK_VERSION_MAJOR (compile time) or wk_version() (run time) instead.
- */
-#define WK_API_VERSION 4
-
-/*
  * Library version. The one place it is defined: the build, wk_version() and the version resources
  * are made from these. Compare WK_VERSION at compile time to require a 4.x feature, and
  * wk_version() at run time for the DLL actually loaded.
