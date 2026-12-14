@@ -257,6 +257,7 @@ test("the package's bits for the Ctrl+C note and the end-session flag are the he
 
 test('stopService checks its arguments first', async () => {
   assert.throws(() => wk.stopServiceSync(''), { code: 'ERR_INVALID_ARG_TYPE' });
+  assert.throws(() => wk.stopServiceSync('Spooler\0other'), { code: 'ERR_INVALID_ARG_VALUE' });
   assert.throws(() => wk.stopServiceSync('Spooler', { wait: 1, forceAfter: 2 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.stopService('Spooler', { wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
   if (!isWindows) {

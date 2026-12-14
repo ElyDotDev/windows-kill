@@ -725,6 +725,8 @@ def test_the_break_fallback_flag_and_note_match_the_header() -> None:
 def test_stop_service_checks_its_arguments_first() -> None:
     with pytest.raises(TypeError):
         wk.stop_service("")
+    with pytest.raises(ValueError, match="NUL"):
+        wk.stop_service("Spooler\0other")
     with pytest.raises(ValueError, match="less than force_after"):
         wk.stop_service("Spooler", wait=1, force_after=2)
     with pytest.raises(TypeError):

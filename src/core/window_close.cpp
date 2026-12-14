@@ -262,6 +262,17 @@ Outcome thread_quit(const Request& request) {
         if (entry.th32OwnerProcessID != request.pid) {
             continue;
         }
+        /* Held while posting, so its ID can't go to a thread of another process; checked to be the target's. */
+        const wk::common::UniqueHandle thread{OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ThreadID)};
+        if (!thread) {
+            if (GetLastError() != ERROR_INVALID_PARAMETER) { /* that one: the thread has exited */
+                error = GetLastError();
+            }
+            continue;
+        }
+        if (GetProcessIdOfThread(thread.get()) != request.pid) {
+            continue; /* exited, and its ID reused before it was opened */
+        }
         if (PostThreadMessageW(entry.th32ThreadID, WM_QUIT, 0, 0)) {
             ++posted;
         } else if (GetLastError() != ERROR_INVALID_THREAD_ID) { /* that one: no message queue */
