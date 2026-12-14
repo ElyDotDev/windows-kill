@@ -353,6 +353,33 @@ public static class ProcessKiller
         return new TreeOutcome { Processes = processes, Unopened = (int)t.Unopened };
     }
 
+    /// <summary>Stops a Windows service through the Service Control Manager, as <c>sc stop</c> does.
+    /// <paramref name="name"/> is its service name, as <c>sc query</c> shows. <see cref="KillOptions.Wait"/> waits
+    /// for it to stop (<see cref="KillOutcome.Exited"/>); a service that shares its process (svchost) stops without
+    /// the process exiting. <see cref="KillOptions.ForceAfter"/> ends its process if it hasn't stopped by then,
+    /// only for a service with a process of its own. Of the other options only <see cref="KillOptions.CtrlCExitCode"/>
+    /// and <see cref="KillOptions.Trace"/> apply. <see cref="KillOutcome.ProcessId"/> is the service's process.
+    /// Usually needs administrator rights. Added in 4.0.0-beta.15.</summary>
+    /// <exception cref="WindowsKillException">The stop wasn't sent; <see cref="KillStatus.NoSuchProcess"/> for a
+    /// service that doesn't exist or isn't running.</exception>
+    public static KillOutcome StopService(string name, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        if (name.Contains('\0'))
+            throw new ArgumentException("must not contain a NUL", nameof(name));
+        var (opts, wait) = Raw(Signal.Term, options);
+        var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
+        WithCancel(cancellationToken, cancel => Native.wk_stop_service(name, ref opts, ref wait, cancel, ref r));
+        return Result(r);
+    }
+
+    /// <summary><see cref="StopService"/> on a thread of its own.</summary>
+    public static Task<KillOutcome> StopServiceAsync(string name, KillOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Factory.StartNew(() => StopService(name, options, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillOutcome> KillAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>

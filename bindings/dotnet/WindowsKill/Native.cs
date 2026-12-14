@@ -66,6 +66,10 @@ internal static class Native
         ref ProcessResult result);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int wk_stop_service([MarshalAs(UnmanagedType.LPWStr)] string name, ref Options opts,
+        ref WaitOptions wait, IntPtr cancel, ref ProcessResult result);
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int wk_send_wait_handle(SafeProcessHandle process, int sig, ref Options opts, ref WaitOptions wait,
         IntPtr cancel, ref ProcessResult result);
 

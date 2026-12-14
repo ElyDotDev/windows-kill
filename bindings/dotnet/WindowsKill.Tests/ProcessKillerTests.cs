@@ -161,4 +161,12 @@ public sealed class ProcessKillerTests
         Assert.Equal(KillStatus.InvalidArgument, forced.Status);
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(1234, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(-1) }));
     }
+
+    [Fact]
+    public void StopServiceOfAMissingService()
+    {
+        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.StopService("wk-no-such-service-here"));
+        Assert.Equal((KillStatus.NoSuchProcess, 1060), (e.Status, e.Win32Error));
+        Assert.Throws<ArgumentException>(() => ProcessKiller.StopService(""));
+    }
 }
