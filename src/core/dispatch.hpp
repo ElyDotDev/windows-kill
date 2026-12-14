@@ -86,7 +86,7 @@ bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32
  * switch that misses a new reason; a unit test walks 1..kLastReason instead and checks each has a
  * rank and a string. Update it when adding a reason.
  */
-constexpr wk_reason kLastReason = WK_REASON_ROUTINE_MISMATCH;
+constexpr wk_reason kLastReason = WK_REASON_GUI_PROGRAM;
 
 /*
  * How specific a reason is: higher wins when several methods report one, so the most specific

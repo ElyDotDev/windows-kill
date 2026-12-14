@@ -83,6 +83,8 @@ public enum KillReason
     OthersOnConsole = 7,
     /// <summary>The Ctrl handler routine is not at the same address in the target.</summary>
     RoutineMismatch = 8,
+    /// <summary>A console event to a GUI program, which would end it at once: use Term or Kill. Added in 4.0.0-beta.16.</summary>
+    GuiProgram = 9,
 }
 
 /// <summary>How to send, and what to do after. The defaults send with the default methods and don't wait.</summary>

@@ -63,7 +63,8 @@ static_assert(WK_OK == 0 && WK_ERR_INVALID_ARGUMENT == 1 && WK_ERR_NO_SUCH_PROCE
               "wk_status values are ABI");
 static_assert(WK_REASON_NONE == 0 && WK_REASON_NOT_SUPPORTED == 1 && WK_REASON_FLAG_REQUIRED == 2 &&
                   WK_REASON_HELPER_MISSING == 3 && WK_REASON_SHARED_CONSOLE == 4 && WK_REASON_NO_WINDOW == 5 &&
-                  WK_REASON_HELPER_MISMATCH == 6 && WK_REASON_OTHERS_ON_CONSOLE == 7 && WK_REASON_ROUTINE_MISMATCH == 8,
+                  WK_REASON_HELPER_MISMATCH == 6 && WK_REASON_OTHERS_ON_CONSOLE == 7 &&
+                  WK_REASON_ROUTINE_MISMATCH == 8 && WK_REASON_GUI_PROGRAM == 9,
               "wk_reason values are ABI");
 
 /* struct_size of the first wk_options layout: struct_size, methods, flags. */
@@ -317,6 +318,9 @@ const char* WK_CALL wk_reason_string(wk_reason reason) {
         case WK_REASON_ROUTINE_MISMATCH:
             return "the Ctrl handler routine is at a different address in the target (another kernelbase.dll, such as "
                    "in a container)";
+        case WK_REASON_GUI_PROGRAM:
+            return "the target is a GUI program, which a console event would end at once; use SIGTERM to ask it to "
+                   "close, or SIGKILL to end it";
     }
     return "unknown reason";
 }

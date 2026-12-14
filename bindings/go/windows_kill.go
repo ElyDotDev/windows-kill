@@ -171,6 +171,7 @@ const (
 	ReasonHelperMismatch  Reason = 6
 	ReasonOthersOnConsole Reason = 7 // other processes share the target's console (see AllowConsoleWide)
 	ReasonRoutineMismatch Reason = 8
+	ReasonGUIProgram      Reason = 9 // a console event to a GUI program, which would end it at once (4.0.0-beta.16)
 )
 
 // Error is a signal that wasn't sent, or a tree that couldn't be listed.

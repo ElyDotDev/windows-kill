@@ -26,6 +26,9 @@ Outcome helper_attach(const Request& request) {
         /* Only Ctrl+C and Ctrl+Break may use this path. Any other signal sent here would become Ctrl+C. */
         return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
     }
+    if (request.process != nullptr && is_gui_program(request.process)) {
+        return {Attempt::NotAttempted, 0, WK_REASON_GUI_PROGRAM};
+    }
 
     /* "console" refuses when other processes share the target's console; "console-wide" allows it. */
     const wchar_t* mode = (request.flags & WK_FLAG_ALLOW_CONSOLE_WIDE) != 0 ? L"console-wide " : L"console ";
