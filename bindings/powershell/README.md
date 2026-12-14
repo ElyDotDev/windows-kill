@@ -38,7 +38,7 @@ It supports `-WhatIf` and `-Confirm`.
 
 Each process gives a result object (`WindowsKill.Result`, or `WindowsKill.TreeResult` with `-Tree` and `-ChildrenOnly`, whose `Processes` lists each one): `Ok`, `Pid`, `Signal`, `Method`, `Exited`, `Forced` and more, the same fields as the npm and Python packages' results. A failure is a non-terminating error whose `TargetObject` is that result; add `-ErrorAction Stop` to stop on it. The error category says what went wrong: `ObjectNotFound` (no such process), `PermissionDenied`, `OperationTimeout` (still running after `-Wait`), `InvalidArgument`.
 
-A process started in a new process group without a console of its own (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens: the result's `CtrlCIgnored` is true and a warning says so (when it can be read). `SIGBREAK` reaches it; `-BreakIfCtrlCIgnored` sends it in that case, and `SentBreak` says so.
+A process started in a new process group without a console of its own (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens: the result's `CtrlCIgnored` is true and a warning says so (when it can be read). `SIGBREAK` reaches it; `-BreakIfCtrlCIgnored` sends it in that case, and `SentBreak` says so. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GuiProgram` tells you the target was a GUI program; `SIGTERM` asks it to close instead.
 
 ## Send-ServiceStop
 

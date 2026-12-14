@@ -70,7 +70,7 @@ println!("pid {}, stopped: {:?}", outcome.pid, outcome.exited);
 | `Signal::Shutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. |
 | `Signal::Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, add `break_if_ctrl_c_ignored(true)` to have it sent for you (`sent_break` tells), or add `force_after`.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, add `break_if_ctrl_c_ignored(true)` to have it sent for you (`sent_break` tells), or add `force_after`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `gui_program` tells you the target was a GUI program; `Signal::Term` asks it to close instead.
 
 ### Options
 

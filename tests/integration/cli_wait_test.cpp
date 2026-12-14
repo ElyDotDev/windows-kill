@@ -143,11 +143,12 @@ int wmain(int argc, wchar_t* argv[]) {
             while (!json.empty() && (json.back() == '\n' || json.back() == '\r')) {
                 json.pop_back(); /* one line; stdout in text mode ends it with \r\n */
             }
-            const std::string expected = "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
-                                         ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
-                                         "\"reason\":null,\"win32_error\":0,\"others_may_have_received\":false,"
-                                         "\"process_not_ended\":false,\"ctrl_c_ignored\":false,\"sent_break\":false,"
-                                         "\"exited\":true,\"forced\":false}";
+            const std::string expected =
+                "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
+                ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
+                "\"reason\":null,\"win32_error\":0,\"others_may_have_received\":false,"
+                "\"process_not_ended\":false,\"ctrl_c_ignored\":false,\"sent_break\":false,\"gui_program\":false,"
+                "\"exited\":true,\"forced\":false}";
             CHECK(cli_code == 0);
             CHECK(json == expected);
             std::printf("json: cli exit=%ld, output %s\n", cli_code, json.c_str());

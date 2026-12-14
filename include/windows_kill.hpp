@@ -145,6 +145,9 @@ struct result {
     [[nodiscard]] constexpr bool ctrl_c_ignored() const noexcept { return (notes & WK_NOTE_CTRL_C_IGNORED) != 0; }
     /* flag::break_if_ctrl_c_ignored: sigbreak went out instead (WK_NOTE_SENT_BREAK). */
     [[nodiscard]] constexpr bool sent_break() const noexcept { return (notes & WK_NOTE_SENT_BREAK) != 0; }
+    /* A console event went to a GUI program: its own Ctrl handler ran, or without one it was ended
+     * (WK_NOTE_GUI_PROGRAM). */
+    [[nodiscard]] constexpr bool gui_program() const noexcept { return (notes & WK_NOTE_GUI_PROGRAM) != 0; }
 };
 
 [[nodiscard]] inline const char* to_string(status s) noexcept {

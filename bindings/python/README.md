@@ -120,6 +120,7 @@ Frozen dataclasses. `kill` returns a `KillResult` when the signal was delivered 
 | `process_not_ended` | `SIGCLOSE` with `close_ends_process`: the process was still running afterwards and couldn't be ended. |
 | `ctrl_c_ignored` | `SIGINT` was sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. `SIGBREAK` reaches it. |
 | `sent_break` | `break_if_ctrl_c_ignored`: the process ignores Ctrl+C, so `SIGBREAK` was sent instead. |
+| `gui_program` | a console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it at once (exit code 0xC000013A). `SIGTERM` asks it to close (added in 4.0.0b16) |
 | `exited` | With `wait`: whether the process exited in time; `None` without `wait`. |
 | `forced` | With `force_after`: it was still running then, and `SIGKILL` was sent. |
 

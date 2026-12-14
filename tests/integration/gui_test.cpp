@@ -272,6 +272,32 @@ int wmain(int argc, wchar_t* argv[]) {
         }
     }
 
+    /*
+     * A console event to a GUI program is delivered, with WK_NOTE_GUI_PROGRAM. With a Ctrl handler of its own, as
+     * Electron or a Python signal handler has, the handler runs and it exits cleanly; without one, Windows ends it at
+     * once (0xC000013A), with no WM_CLOSE: its window refuses that here, so the end can't come from one.
+     */
+    for (const bool handler : {true, false}) {
+        Child child;
+        DWORD pid = 0;
+        std::wstring marker;
+        if (start_gui(gui_exe, dir, !handler, child, pid, marker, handler ? L"ctrl-handler" : nullptr)) {
+            wk_result r = send_pid(pid, WK_SIGBREAK, nullptr);
+            CHECK(WaitForSingleObject(child.info.hProcess, 10000) == WAIT_OBJECT_0);
+            DWORD code = 99;
+            GetExitCodeProcess(child.info.hProcess, &code);
+            const bool marked = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
+            std::printf("SIGBREAK to a GUI program %s a Ctrl handler: status=%d notes=0x%x exit=0x%lX marker=%d\n",
+                        handler ? "with" : "without", r.status, r.notes, code, marked ? 1 : 0);
+            CHECK(r.status == WK_OK && (r.notes & WK_NOTE_GUI_PROGRAM) != 0);
+            CHECK(handler ? code == 0 && marked : code == 0xC000013A && !marked);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            ++failures;
+        }
+    }
+
     /* 4. SIGKILL without the opt-in flag: refused, process keeps running. */
     {
         Child child;

@@ -1,13 +1,16 @@
 /*
  * GUI test child. Creates a top-level window and runs a message loop.
  *
- * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse | hidden | hidden-refuse | hidden-slow | windowless]
+ * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse | hidden | hidden-refuse | hidden-slow | windowless |
+ *        ctrl-handler]
  *   On WM_CLOSE it writes "close" to the marker and destroys its window, so it exits with 0.
  *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt.
  *   With "hidden" its window is never shown, like a tray app's: it agrees to WM_QUERYENDSESSION and on
  *   WM_ENDSESSION (TRUE) writes "endsession" and exits. "hidden-refuse" answers FALSE and stays.
  *   "hidden-slow" has two hidden windows: one agrees, the other answers only after 6 s (too late).
  *   "windowless" has no window, only a message loop: when the loop ends (WM_QUIT) it writes "quit" and exits.
+ *   "ctrl-handler" registers a Ctrl handler, as Electron or a Python signal handler does: on a console event it
+ *   writes "ctrl <event>" and exits with 0. Without it, a console event ends this GUI program at once.
  *   The ready file gets this process's PID once its window (or, windowless, its message queue) exists.
  */
 #include <windows.h>
@@ -31,6 +34,13 @@ void write_text(const wchar_t* path, const char* text) {
     DWORD written = 0;
     WriteFile(file, text, static_cast<DWORD>(std::strlen(text)), &written, nullptr);
     CloseHandle(file);
+}
+
+BOOL WINAPI ctrl_handler(DWORD event) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "ctrl %lu", event);
+    write_text(g_marker, text);
+    ExitProcess(0);
 }
 
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -72,6 +82,9 @@ int wmain(int argc, wchar_t* argv[]) {
     g_refuse = lstrcmpW(mode, L"refuse") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
     g_slow = lstrcmpW(mode, L"hidden-slow") == 0;
     g_hidden = g_slow || lstrcmpW(mode, L"hidden") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
+    if (lstrcmpW(mode, L"ctrl-handler") == 0) {
+        SetConsoleCtrlHandler(ctrl_handler, TRUE);
+    }
     if (lstrcmpW(mode, L"windowless") == 0) {
         MSG message;
         PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE); /* the thread's message queue, before the PID is out */

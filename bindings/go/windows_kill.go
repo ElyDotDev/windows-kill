@@ -144,6 +144,11 @@ type Outcome struct {
 
 	// SentBreak: BreakIfCtrlCIgnored, and the process ignores Ctrl+C, so SigBreak was sent instead.
 	SentBreak bool
+
+	// GUIProgram: a console signal went to a GUI program. Its own Ctrl handler ran if it set one up; if not,
+	// Windows ended it at once (exit code 0xC000013A), with no chance to save. SigTerm asks it to close.
+	// Added in 4.0.0-beta.16.
+	GUIProgram bool
 }
 
 // Status is why a signal wasn't sent.
@@ -293,6 +298,7 @@ const (
 	noteProcessNotEnded  = 0x02
 	noteCtrlCIgnored     = 0x04
 	noteSentBreak        = 0x08
+	noteGUIProgram       = 0x10
 	noWait               = 0xFFFFFFFF
 	maxWait              = 0xFFFFFFFE
 	treeDescendantsOnly  = 0x01
@@ -376,6 +382,7 @@ func (r *processResult) result() (Outcome, error) {
 		ProcessNotEnded:       r.notes&noteProcessNotEnded != 0,
 		CtrlCIgnored:          r.notes&noteCtrlCIgnored != 0,
 		SentBreak:             r.notes&noteSentBreak != 0,
+		GUIProgram:            r.notes&noteGUIProgram != 0,
 	}, nil
 }
 

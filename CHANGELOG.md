@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Console signals to a GUI program
+- New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
+
 ### .NET
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 

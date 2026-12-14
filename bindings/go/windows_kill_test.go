@@ -84,6 +84,9 @@ func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 	if err != nil || !out.CtrlCIgnored || out.ProcessNotEnded || out.OthersMayHaveReceived {
 		t.Fatalf("note: %+v %v", out, err)
 	}
+	if noteGUIProgram != value("WK_NOTE_GUI_PROGRAM") {
+		t.Fatalf("note %#x: not the header's", noteGUIProgram)
+	}
 	if noteSentBreak != value("WK_NOTE_SENT_BREAK") || flagBreakIfIgnored != value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED") {
 		t.Fatalf("note %#x, flag %#x: not the header's", noteSentBreak, flagBreakIfIgnored)
 	}

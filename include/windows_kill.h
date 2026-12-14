@@ -354,6 +354,14 @@ enum {
  *       instead (WK_NOTE_CTRL_C_IGNORED is set too). Added in 4.0.0-beta.12.
  */
 #define WK_NOTE_SENT_BREAK 0x00000008u
+/*
+ *   WK_NOTE_GUI_PROGRAM  A console event (Ctrl+C, Ctrl+Break, close, shutdown) was delivered to a GUI program.
+ *       A GUI program has no console handler of its own: if it registered one (SetConsoleCtrlHandler, as
+ *       Electron, Node.js or a Python signal handler do), it ran; if not, Windows ended the program at once
+ *       (exit code 0xC000013A), with no WM_CLOSE and no chance to save. Ctrl+C is usually ignored by a GUI
+ *       program too (WK_NOTE_CTRL_C_IGNORED). WK_SIGTERM asks it to close instead. Added in 4.0.0-beta.16.
+ */
+#define WK_NOTE_GUI_PROGRAM 0x00000010u
 
 /* sizeof(wk_result) in 4.0, the layout struct_size 0 asks for. */
 #define WK_RESULT_SIZE_4_0 24u

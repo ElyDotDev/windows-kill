@@ -11,6 +11,7 @@ public final class KillOutcome {
     private final boolean processNotEnded;
     private final boolean ctrlCIgnored;
     private final boolean sentBreak;
+    private final boolean guiProgram;
 
     KillOutcome(WkNative.ProcessResult r) {
         pid = r.pid & 0xFFFFFFFFL;
@@ -22,6 +23,7 @@ public final class KillOutcome {
         processNotEnded = (r.notes & WkNative.NOTE_PROCESS_NOT_ENDED) != 0;
         ctrlCIgnored = (r.notes & WkNative.NOTE_CTRL_C_IGNORED) != 0;
         sentBreak = (r.notes & WkNative.NOTE_SENT_BREAK) != 0;
+        guiProgram = (r.notes & WkNative.NOTE_GUI_PROGRAM) != 0;
     }
 
     static Boolean exited(WkNative.ProcessResult r) {
@@ -76,10 +78,20 @@ public final class KillOutcome {
         return sentBreak;
     }
 
+    /**
+     * A console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it at
+     * once (exit code 0xC000013A), with no chance to save. {@link Signal#TERM} asks it to close. Added in
+     * 4.0.0-beta.16.
+     */
+    public boolean guiProgram() {
+        return guiProgram;
+    }
+
     @Override
     public String toString() {
         return "KillOutcome{pid=" + pid + ", method=" + method + ", requested=" + requested + ", exited=" + exited
                 + ", forced=" + forced + ", othersMayHaveReceived=" + othersMayHaveReceived + ", processNotEnded="
-                + processNotEnded + ", ctrlCIgnored=" + ctrlCIgnored + ", sentBreak=" + sentBreak + "}";
+                + processNotEnded + ", ctrlCIgnored=" + ctrlCIgnored + ", sentBreak=" + sentBreak + ", guiProgram="
+                + guiProgram + "}";
     }
 }
