@@ -684,6 +684,8 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
     if (service.handle == nullptr) {
         return service_failed(GetLastError());
     }
+    FILETIME read_at{}; /* before the read: a process started later can't be the one it names */
+    GetSystemTimeAsFileTime(&read_at);
     DWORD pid = 0;
     bool own = false;
     const DWORD state = service_state(service.handle, &pid, &own);
@@ -700,9 +702,10 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         return r;
     }
     /*
-     * Held from before the stop, so a force never reaches another process given its PID. The service is read again
-     * once it is held: the same PID then proves the handle is the service's process (the SCM holds that process
-     * while it reports its PID, and this handle pins the PID from the open on). Otherwise nothing is sent.
+     * Held from before the stop, so a force never reaches another process given its PID. The held process must have
+     * started before the service was read, so it is the process that read named (two live processes never share a
+     * PID), not one that took the PID since; and the service, read again, must still name it. Otherwise nothing is
+     * sent.
      */
     DWORD error = 0;
     const wk::common::UniqueHandle process{to_force ? open_held(pid, true, error) : nullptr};
@@ -716,7 +719,10 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         if (held == 0) {
             return service_failed(GetLastError(), pid);
         }
-        if (held == SERVICE_STOPPED || held_pid != pid) {
+        std::uint64_t started = 0;
+        const std::uint64_t read = (static_cast<std::uint64_t>(read_at.dwHighDateTime) << 32) | read_at.dwLowDateTime;
+        if (held == SERVICE_STOPPED || held_pid != pid || !wk::core::process_start_time(process.get(), started) ||
+            started >= read) {
             return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid); /* stopped or restarted meanwhile */
         }
     }
