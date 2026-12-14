@@ -544,6 +544,40 @@ test('a Worker that alone loaded the addon ends while a call waits', options, as
   assert.equal(status, 0, `exit ${status} (0xC0000005 is 3221225477): ${stderr}`);
 });
 
+// Ending the Worker cancels its calls: a wait under way ends, and its forceAfter never comes.
+test('a Worker ending cancels its calls', options, async (t) => {
+  const { Worker } = await import('node:worker_threads');
+  const {
+    pids: [pid],
+  } = await startReady(
+    process.execPath,
+    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"],
+    1,
+  );
+  t.after(() => {
+    cleanup([pid]);
+  });
+  const url = new URL('../dist/index.js', import.meta.url).href;
+  const worker = new Worker(
+    `
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.url).then((wk) => {
+      wk.kill(workerData.pid, 'SIGINT', { wait: 6000, forceAfter: 1500, reject: false }).catch(() => {});
+      parentPort.postMessage('waiting');
+    });
+  `,
+    { eval: true, workerData: { url, pid } },
+  );
+  await new Promise((resolve, reject) => {
+    worker.once('message', resolve);
+    worker.once('error', reject);
+  });
+  await worker.terminate();
+  await new Promise((resolve) => setTimeout(resolve, 3000)); // past forceAfter
+  const after = await wk.kill(pid, 0, { reject: false });
+  assert.equal(after.ok, true, 'still running: the call was cancelled, not forced');
+});
+
 // OpenProcess ignores a PID's two low bits: 1233 would open 1232. Every path refuses such a PID, the
 // ones that open the process themselves (wait, killTree) too, and the process with the PID's low bits
 // cleared gets nothing.
