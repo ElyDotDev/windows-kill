@@ -265,6 +265,8 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_service_empty 1 ARGS --service= EXPECT "--service needs a service name")
     if(WIN32)
         wk_cli_test(cli_service_missing 3 ARGS --service=wk-no-such-service-here EXPECT "could not stop service wk-no-such-service-here: no such process \\(win32 error 1060\\)")
+        # Caller text in --json is escaped: a backslash (an invalid name, win32 error 123) prints as \u005c.
+        wk_cli_test(cli_service_json_escaped 2 ARGS --service=wk\\\\no --json EXPECT "\"service\":\"wk\\\\u005cno\"")
     endif()
     wk_cli_test(cli_bad_force_after 1 ARGS -SIGINT 1236 --force-after=soon EXPECT "Invalid --force-after=soon")
     wk_cli_test(cli_close_end_too_long 1 ARGS -SIGCLOSE 1236 --close-ends-process=3600001 EXPECT "Invalid --close-ends-process=3600001")

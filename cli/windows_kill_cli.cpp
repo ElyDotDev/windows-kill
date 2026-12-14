@@ -39,6 +39,7 @@
  * the command-line tool (see run_as_helper). Only a 64-bit build's 32-bit targets still need a
  * helper file, wk-helper-x86.exe, next to it.
  */
+#include <cstdint>
 #include <cstdio>
 #include <cerrno>
 #include <cstdlib>
@@ -411,6 +412,21 @@ void print_json_text(const char* text) {
     }
 }
 
+#if defined(_WIN32)
+/* Caller text as a JSON string: printable ASCII as it is, but " and \, and every other UTF-16 unit as \uXXXX. */
+void print_json_wide(const std::wstring& text) {
+    std::putchar('"');
+    for (const wchar_t c : text) {
+        if (c >= 0x20 && c < 0x7F && c != L'"' && c != L'\\') {
+            std::putchar(static_cast<char>(c));
+        } else {
+            std::printf("\\u%04x", static_cast<unsigned>(static_cast<std::uint16_t>(c)));
+        }
+    }
+    std::putchar('"');
+}
+#endif
+
 const char* json_bool(bool value) {
     return value ? "true" : "false";
 }
@@ -480,7 +496,7 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
     if (g_json) {
         std::printf("{\"ok\":%s,\"requested\":%s,\"service\":", json_bool(wk_succeeded(r.status)),
                     json_bool(r.status == WK_REQUESTED));
-        print_json_text(name);
+        print_json_wide(std::wstring(wide.c_str())); /* caller text: escaped */
         std::printf(",\"pid\":%lu,\"status\":\"%s\",\"win32_error\":%lu,\"exited\":%s,\"forced\":%s}\n",
                     static_cast<unsigned long>(r.pid), status_key(r.status), static_cast<unsigned long>(r.win32_error),
                     r.exited < 0 ? "null" : json_bool(r.exited == 1), json_bool(r.forced != 0));
