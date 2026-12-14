@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Documentation
+- The C header, the command line's `--help` and the migration guide say what the package READMEs already did: PowerShell doesn't end on the Ctrl+Break that `--break-if-ignored` sends, but stops in its debugger; `SIGCLOSE` or `SIGTERM` end it.
+
 ## 4.0.0-beta.14
 
 Still a beta: details may change before 4.0.0.
