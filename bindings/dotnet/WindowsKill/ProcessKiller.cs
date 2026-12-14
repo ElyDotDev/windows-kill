@@ -295,11 +295,13 @@ public static class ProcessKiller
     /// running after the wait is no error: <see cref="KillOutcome.Exited"/> is false. Cancelling ends the wait at
     /// once, and nothing is forced after it; a token already cancelled sends nothing.</summary>
     /// <exception cref="WindowsKillException">The signal wasn't sent.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">A time is negative or too long.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is
+    /// negative or too long.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled before anything was sent.</exception>
     public static KillOutcome Kill(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(processId);
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
         WithCancel(cancellationToken, cancel => Native.wk_send_wait((uint)processId, (int)signal, ref opts, ref wait, cancel, ref r));
@@ -325,9 +327,11 @@ public static class ProcessKiller
     /// the first send. For <see cref="Signal.Int"/> and <see cref="Signal.Break"/> a cmd.exe with children is
     /// skipped (see <see cref="TreeProcess.Skipped"/>).</summary>
     /// <exception cref="WindowsKillException">The tree couldn't be listed; nothing was sent.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative.</exception>
     public static TreeOutcome KillTree(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(processId);
         var (opts, wait) = Raw(signal, options);
         var t = new Native.TreeResult
         {

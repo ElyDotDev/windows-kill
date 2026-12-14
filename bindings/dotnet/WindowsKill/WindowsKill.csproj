@@ -7,6 +7,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Trimming and Native AOT: the analyzers check it, so a warning fails the build. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- Debug symbols inside the DLL: line numbers in stack traces, and CI's coverage can read the packed DLL. -->
     <DebugType>embedded</DebugType>

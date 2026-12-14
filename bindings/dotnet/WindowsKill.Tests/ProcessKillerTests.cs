@@ -204,6 +204,8 @@ public sealed class ProcessKillerTests
         var forced = Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(0x7FFFFFF0, Signal.Kill, new KillOptions { ForceAfter = TimeSpan.FromSeconds(1) }));
         Assert.Equal(KillStatus.InvalidArgument, forced.Status);
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(1234, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(-1) }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(-4, Signal.Int)); // not 0xFFFFFFFC
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(-4, Signal.Int));
     }
 
     [Fact]
