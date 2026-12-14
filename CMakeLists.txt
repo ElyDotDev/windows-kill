@@ -95,6 +95,12 @@ set(WK_CORE_SOURCES
     src/core/wait.cpp)
 add_library(windows_kill ${WK_CORE_SOURCES})
 add_library(windows_kill::windows_kill ALIAS windows_kill)
+# The system libraries the core calls: user32 (window close, WM_QUIT), advapi32 (services, tokens). Named, not left to
+# the toolchain's defaults; a static library passes them on to whatever links it.
+if(WIN32)
+    set(WK_CORE_SYSTEM_LIBS user32 advapi32)
+    target_link_libraries(windows_kill PRIVATE ${WK_CORE_SYSTEM_LIBS})
+endif()
 
 # Path to a 32-bit wk-helper-x86.exe, copied next to the 64-bit library. Needed so a 64-bit caller
 # can use the 32-bit helper for 32-bit (WOW64) targets. Build it with the i686 toolchain.
@@ -177,6 +183,7 @@ wk_library_warnings(windows_kill)
 # native helper, so windows-kill.exe needs no other file, except wk-helper-x86.exe in a 64-bit
 # build for 32-bit targets.
 add_executable(wk-cli cli/windows_kill_cli.cpp ${WK_CORE_SOURCES})
+target_link_libraries(wk-cli PRIVATE ${WK_CORE_SYSTEM_LIBS})
 target_include_directories(wk-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(WIN32)
     target_sources(wk-cli PRIVATE src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
@@ -195,6 +202,7 @@ if(WK_BUILD_TESTS)
     # The unit tests compile the core sources directly, so they can reach internal functions
     # (the dispatch loop with a fake strategy table) that the DLL does not export.
     add_executable(wk_unit_tests tests/unit_tests.cpp ${WK_CORE_SOURCES})
+    target_link_libraries(wk_unit_tests PRIVATE ${WK_CORE_SYSTEM_LIBS})
     target_include_directories(wk_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
     if(WIN32)
         target_compile_definitions(wk_unit_tests PRIVATE _WIN32_WINNT=0x0A00)
@@ -491,7 +499,7 @@ if(WK_BUILD_NODE)
     # Node-API version 8: everything the addon needs, and the widest support. Raise it on purpose only.
     target_compile_definitions(wk-node PRIVATE NAPI_VERSION=8 _WIN32_WINNT=0x0A00)
     wk_library_warnings(wk-node)
-    target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp)
+    target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp ${WK_CORE_SYSTEM_LIBS})
     target_link_options(wk-node PRIVATE /DELAYLOAD:node.exe)
     add_dependencies(wk-node wk-node-implib wk-helper)
     # The addon exports its Node-API entry point, so the linker also writes an import library,

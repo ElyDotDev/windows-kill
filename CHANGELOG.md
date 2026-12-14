@@ -22,6 +22,9 @@ Still a beta: details may change before 4.0.0.
 ### Command line
 - `windows-kill.exe` reads its arguments as typed (UTF-16, through `wmain`). Before, they went through the code page, whose best-fit mapping could turn a fullwidth `－` or `＝` into `-` or `=` and so into an option, and a character it lacked into another. `--service` already read the wide name; every argument does now.
 
+### Build
+- CMake names the system libraries the core calls, `user32` and `advapi32`, on the library and every target built from its sources; a static `windows_kill` passes them on to what links it. The Rust crate names `advapi32` too. Before, the link relied on the toolchain's default libraries.
+
 ### npm
 - A Worker that ends cancels its calls still waiting: the wait ends, and a `forceAfter` it set never comes. Before, the call's thread waited on, and could force the process after the Worker was gone.
 
