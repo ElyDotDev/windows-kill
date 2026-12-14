@@ -346,7 +346,7 @@ void test_break_if_ctrl_c_ignored() {
         DeleteFileW(ready.c_str());
         DeleteFileW(signals.c_str());
         Child child;
-        if (!launch(g_node, L"\"" + g_dir + L"\" " + name + L" 0", CREATE_NEW_PROCESS_GROUP, child)) {
+        if (!launch(g_node, L"\"" + g_dir + L"\" " + name + L" 0 ignore-ctrl-c", CREATE_NEW_PROCESS_GROUP, child)) {
             std::fprintf(stderr, "could not start tree_node\n");
             ++failures;
             return;
