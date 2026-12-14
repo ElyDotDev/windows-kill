@@ -390,6 +390,20 @@ if(WK_BUILD_TESTS)
         endif()
         add_dependencies(wk_cli_tree_test wk-cli wk_tree_node)
 
+        add_executable(wk_test_service tests/integration/test_service.cpp)
+        target_compile_definitions(wk_test_service PRIVATE UNICODE _UNICODE)
+        if(MINGW)
+            target_link_options(wk_test_service PRIVATE -municode)
+        endif()
+
+        add_executable(wk_service_test tests/integration/service_test.cpp)
+        target_compile_definitions(wk_service_test PRIVATE UNICODE _UNICODE)
+        target_link_libraries(wk_service_test PRIVATE windows_kill)
+        if(MINGW)
+            target_link_options(wk_service_test PRIVATE -municode)
+        endif()
+        add_dependencies(wk_service_test wk_test_service)
+
         # Register the integration tests with CTest. They send real console signals, so they run one
         # at a time, and each gets its own scratch directory.
         set(WK_TEST_SCRATCH "${CMAKE_BINARY_DIR}/test-scratch")
@@ -415,13 +429,14 @@ if(WK_BUILD_TESTS)
         endif()
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
+        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service>)
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
                              PROPERTIES LABELS integration)
     endif()
 endif()

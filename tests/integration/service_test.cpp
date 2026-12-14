@@ -1,0 +1,121 @@
+/*
+ * wk_stop_service, with a test service installed for the run (wk_test_service.exe) and removed after:
+ *   - a service that doesn't exist: WK_ERR_NO_SUCH_PROCESS; bad arguments: WK_ERR_INVALID_ARGUMENT.
+ *   - one that stops: WK_REQUESTED with its pid, and with a wait, exited 1; stopping it again:
+ *     WK_ERR_NO_SUCH_PROCESS (ERROR_SERVICE_NOT_ACTIVE).
+ *   - one that never stops: force_after ends its process, and the SCM then reports it stopped.
+ * Installing a service needs administrator rights: without them the test says so and passes (CI runs it elevated).
+ *
+ * Usage: wk_service_test.exe <wk_test_service.exe>
+ */
+#include <windows.h>
+
+#include <cstdio>
+#include <string>
+
+#include "test_support.hpp"
+#include "windows_kill.h"
+
+using namespace wk_test;
+
+namespace {
+
+/* Installs and starts the service `name` running `command`; false if that fails. */
+bool install(SC_HANDLE manager, const std::wstring& name, const std::wstring& command) {
+    SC_HANDLE service = CreateServiceW(manager, name.c_str(), name.c_str(), SERVICE_ALL_ACCESS,
+                                       SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE,
+                                       command.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr);
+    if (service == nullptr) {
+        std::fprintf(stderr, "CreateService %ls: %lu\n", name.c_str(), GetLastError());
+        return false;
+    }
+    const bool started = StartServiceW(service, 0, nullptr) != 0;
+    if (!started) {
+        std::fprintf(stderr, "StartService %ls: %lu\n", name.c_str(), GetLastError());
+    }
+    for (int i = 0; started && i < 100; ++i) { /* up to 10 s to report running */
+        SERVICE_STATUS status{};
+        if (QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_RUNNING) {
+            break;
+        }
+        Sleep(100);
+    }
+    CloseServiceHandle(service);
+    return started;
+}
+
+/* Stops what's left (ending its process if it hangs) and deletes the service. */
+void uninstall(SC_HANDLE manager, const std::wstring& name) {
+    SC_HANDLE service = OpenServiceW(manager, name.c_str(), SERVICE_ALL_ACCESS);
+    if (service == nullptr) {
+        return;
+    }
+    SERVICE_STATUS_PROCESS status{};
+    DWORD needed = 0;
+    if (QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status),
+                             &needed) &&
+        status.dwProcessId != 0) {
+        if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, status.dwProcessId)) {
+            TerminateProcess(p, 1);
+            CloseHandle(p);
+        }
+    }
+    DeleteService(service);
+    CloseServiceHandle(service);
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc != 2) {
+        std::fprintf(stderr, "usage: wk_service_test <wk_test_service.exe>\n");
+        return 2;
+    }
+    wk_process_result r{sizeof(wk_process_result)};
+    CHECK(wk_stop_service(L"wk-no-such-service-here", nullptr, nullptr, nullptr, &r) == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(r.win32_error == ERROR_SERVICE_DOES_NOT_EXIST);
+    CHECK(wk_stop_service(nullptr, nullptr, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const wk_options terminate{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+    CHECK(wk_stop_service(L"wk-no-such-service-here", &terminate, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+
+    SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
+    if (manager == nullptr) {
+        std::printf("not elevated (OpenSCManager: %lu): the install cases are skipped\n", GetLastError());
+        return failures == 0 ? 0 : 1;
+    }
+    const std::wstring tag = std::to_wstring(GetCurrentProcessId());
+    const std::wstring stops = L"wk-test-stops-" + tag;
+    const std::wstring hangs = L"wk-test-hangs-" + tag;
+    const std::wstring exe = L"\"" + std::wstring(argv[1]) + L"\"";
+
+    if (install(manager, stops, exe + L" stops")) {
+        const wk_wait_options wait{sizeof(wk_wait_options), 10000, WK_NO_FORCE, 0};
+        const wk_status status = wk_stop_service(stops.c_str(), nullptr, &wait, nullptr, &r);
+        std::printf("stop a service: status=%d pid=%u method=%u exited=%d\n", status, r.pid, r.method_used, r.exited);
+        CHECK(status == WK_REQUESTED && r.pid != 0 && r.method_used == WK_METHOD_SERVICE_CONTROL && r.exited == 1);
+        CHECK(wk_stop_service(stops.c_str(), nullptr, nullptr, nullptr, &r) == WK_ERR_NO_SUCH_PROCESS);
+        CHECK(r.win32_error == ERROR_SERVICE_NOT_ACTIVE);
+    } else {
+        ++failures;
+    }
+    uninstall(manager, stops);
+
+    if (install(manager, hangs, exe + L" hangs")) {
+        const wk_wait_options wait{sizeof(wk_wait_options), 10000, 1000, 0};
+        const wk_status status = wk_stop_service(hangs.c_str(), nullptr, &wait, nullptr, &r);
+        std::printf("stop a service that hangs, force_after 1000: status=%d forced=%u exited=%d\n", status, r.forced,
+                    r.exited);
+        CHECK(status == WK_REQUESTED && r.forced == 1 && r.exited == 1);
+    } else {
+        ++failures;
+    }
+    uninstall(manager, hangs);
+    CloseServiceHandle(manager);
+
+    if (failures != 0) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all passed\n");
+    return 0;
+}
