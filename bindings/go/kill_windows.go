@@ -63,6 +63,35 @@ func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *O
 	return r.result()
 }
 
+// StopService stops a Windows service through the Service Control Manager, as sc stop does. name is its
+// service name, as sc query shows. Options.Wait waits for it to stop (Outcome.Exited); a service that shares
+// its process (svchost) stops without the process exiting. Options.ForceAfter ends its process if it hasn't
+// stopped by then, only for a service with a process of its own. Of the other options only CtrlCExitCode and
+// Trace apply. Outcome.PID is the service's process. The *Error's Status is NoSuchProcess for a service that
+// doesn't exist or isn't running. Usually needs administrator rights. Added in 4.0.0-beta.15.
+func StopService(ctx context.Context, name string, opts *Options) (Outcome, error) {
+	o, w, ok := opts.raw(SigTerm)
+	if !ok {
+		return Outcome{}, &Error{Status: InvalidArgument}
+	}
+	wide, err := syscall.UTF16PtrFromString(name)
+	if err != nil || name == "" {
+		return Outcome{}, &Error{Status: InvalidArgument}
+	}
+	if err := load(); err != nil {
+		return Outcome{}, err
+	}
+	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
+	err = withCancel(ctx, func(cancel uintptr) {
+		procStopService.Call(uintptr(unsafe.Pointer(wide)), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+			uintptr(unsafe.Pointer(r)))
+	})
+	if err != nil {
+		return Outcome{}, err
+	}
+	return r.result()
+}
+
 // KillTree sends sig to process pid and all its descendants, the way the command line's --tree does: deepest
 // first, each one alone, through handles held from before the first send. For SigInt and SigBreak a cmd.exe
 // with children is skipped (see TreeProcess.Skipped). The error is an *Error only when the tree couldn't be
@@ -141,6 +170,7 @@ var (
 	procSendWait       *syscall.Proc
 	procSendWaitHandle *syscall.Proc
 	procSendTree       *syscall.Proc
+	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
 	procCancelCreate   *syscall.Proc
 	procCancelSet      *syscall.Proc
@@ -201,6 +231,7 @@ func open(path string) error {
 		"wk_send_wait":        &procSendWait,
 		"wk_send_wait_handle": &procSendWaitHandle,
 		"wk_send_tree":        &procSendTree,
+		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
 		"wk_cancel_create":    &procCancelCreate,
 		"wk_cancel_set":       &procCancelSet,

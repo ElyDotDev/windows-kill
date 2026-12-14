@@ -20,6 +20,11 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree,
 	return Tree{}, errNotWindows
 }
 
+// StopService stops a Windows service; off Windows it returns an error.
+func StopService(ctx context.Context, name string, opts *Options) (Outcome, error) {
+	return Outcome{}, errNotWindows
+}
+
 // LibraryVersion returns the library's version; off Windows it returns an error.
 func LibraryVersion() (string, error) {
 	return "", errNotWindows
