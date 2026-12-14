@@ -505,6 +505,24 @@ std::wstring wide_service_name() {
     return name;
 }
 
+/*
+ * The service name for the text reports, in the console's code page. No best fit: a character the code page lacks
+ * shows as '?', never as another letter that would name another service.
+ */
+std::string shown_name(const std::wstring& wide) {
+    const UINT page = GetConsoleOutputCP() != 0 ? GetConsoleOutputCP() : CP_ACP;
+    const DWORD no_best_fit = page == CP_UTF8 ? 0 : WC_NO_BEST_FIT_CHARS;
+    const char* fallback = page == CP_UTF8 ? nullptr : "?";
+    const int length = WideCharToMultiByte(page, no_best_fit, wide.c_str(), -1, nullptr, 0, fallback, nullptr);
+    if (length <= 0) {
+        return "?";
+    }
+    std::string out(static_cast<std::size_t>(length), '\0');
+    WideCharToMultiByte(page, no_best_fit, wide.c_str(), -1, out.data(), length, fallback, nullptr);
+    out.resize(static_cast<std::size_t>(length - 1));
+    return out;
+}
+
 /* --service=NAME: wk_stop_service, then the reports. */
 int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned long wait_ms, long force_after_ms) {
     const std::wstring wide = wide_service_name();
@@ -512,6 +530,7 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         std::fprintf(stderr, "Invalid service name: %s\n", name);
         return kUsage;
     }
+    const std::string shown = shown_name(wide);
     const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flags, 0};
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
                                force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
@@ -531,19 +550,19 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         return code;
     }
     if (!wk_succeeded(r.status)) {
-        std::fprintf(stderr, "Error: could not stop service %s: %s (win32 error %lu).\n", name,
+        std::fprintf(stderr, "Error: could not stop service %s: %s (win32 error %lu).\n", shown.c_str(),
                      wk_status_string(r.status), static_cast<unsigned long>(r.win32_error));
         return code;
     }
-    std::printf("Stop requested. service: %s | pid: %lu\n", name, static_cast<unsigned long>(r.pid));
+    std::printf("Stop requested. service: %s | pid: %lu\n", shown.c_str(), static_cast<unsigned long>(r.pid));
     if (r.forced != 0) {
-        std::printf("Service %s had not stopped after %ld ms: its process was ended.\n", name, force_after_ms);
+        std::printf("Service %s had not stopped after %ld ms: its process was ended.\n", shown.c_str(), force_after_ms);
     }
     if (wait_requested) {
         if (r.exited == 1) {
-            std::printf("Service %s stopped.\n", name);
+            std::printf("Service %s stopped.\n", shown.c_str());
         } else {
-            std::fprintf(stderr, "Service %s has not stopped after %lu ms.\n", name, wait_ms);
+            std::fprintf(stderr, "Service %s has not stopped after %lu ms.\n", shown.c_str(), wait_ms);
         }
     }
     return code;
