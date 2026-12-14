@@ -622,7 +622,7 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
     })
 }
 
-/// The library's version, as written in its header: "4.0.0-beta.14".
+/// The library's version, as written in its header: "4.0.0-beta.15".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
 }

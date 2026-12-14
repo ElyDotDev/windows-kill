@@ -16,7 +16,7 @@ import (
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
-const Version = "4.0.0-beta.14"
+const Version = "4.0.0-beta.15"
 
 // Signal is what to send.
 type Signal int32
