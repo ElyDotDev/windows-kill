@@ -110,6 +110,22 @@ int wmain(int argc, wchar_t* argv[]) {
         ++failures;
     }
     uninstall(manager, hangs);
+
+    /* The usual reason to force: a service already stuck stopping. A first stop leaves it STOP_PENDING; a second,
+       with force_after, must still force it. */
+    const std::wstring stuck = L"wk-test-stuck-" + tag; /* a name of its own: hangs may still be marked for deletion */
+    if (install(manager, stuck, exe + L" hangs")) {
+        const wk_wait_options brief{sizeof(wk_wait_options), 500, WK_NO_FORCE, 0};
+        const wk_status first = wk_stop_service(stuck.c_str(), nullptr, &brief, nullptr, &r);
+        CHECK(first == WK_REQUESTED && r.exited == 0);
+        const wk_wait_options wait{sizeof(wk_wait_options), 10000, 1000, 0};
+        const wk_status second = wk_stop_service(stuck.c_str(), nullptr, &wait, nullptr, &r);
+        std::printf("force a service already stopping: status=%d forced=%u exited=%d\n", second, r.forced, r.exited);
+        CHECK(second == WK_REQUESTED && r.forced == 1 && r.exited == 1);
+    } else {
+        ++failures;
+    }
+    uninstall(manager, stuck);
     CloseServiceHandle(manager);
 
     if (failures != 0) {
