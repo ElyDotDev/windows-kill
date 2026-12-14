@@ -148,6 +148,7 @@ Describe 'Send-ProcessSignal' {
                 $result.Exited | Should -BeTrue
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2000 --force-after=1000 "--service=My Svc"'
                 { Send-ServiceStop 'a"b' } | Should -Throw
+                { Send-ServiceStop "a`0b" } | Should -Throw
             } finally {
                 $script:Exe = $saved
             }

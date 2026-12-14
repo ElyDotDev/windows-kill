@@ -17,7 +17,7 @@
  *   --allow-terminate  allow the terminate method (SIGKILL)
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
  *   --allow-end-session  let SIGTERM ask an app with no visible window to close, as installers do
- *   --allow-thread-quit  let SIGTERM post WM_QUIT to a program with no window at all (a message loop only)
+ *   --allow-thread-quit  let SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only)
  *   --break-if-ignored  with SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit
  *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
@@ -222,8 +222,8 @@ void print_help() {
                 "                     when the target can't be signaled alone\n"
                 "  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)\n"
                 "                     to close, as an installer does: the end-session messages\n"
-                "  --allow-thread-quit  let -SIGTERM post WM_QUIT to a program with no window at all\n"
-                "                     (a message loop only): its loop ends and it may exit\n"
+                "  --allow-thread-quit  let -SIGTERM post WM_QUIT to a GUI program with no top-level\n"
+                "                     window (a message loop only): its loop may end and it exit\n"
                 "  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that\n"
                 "                     ignores Ctrl+C. One without a Ctrl+Break handler is ended\n"
                 "                     at once, with no cleanup; PowerShell stops in its debugger\n"
@@ -378,8 +378,9 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
                 std::fprintf(stderr, "Error: the app has no visible window. --allow-end-session asks it to close "
                                      "the way an installer does.\n");
             } else if (result.reason == WK_REASON_NO_WINDOW && sig == WK_SIGTERM) {
-                std::fprintf(stderr, "Error: the target has no top-level window. --allow-thread-quit posts WM_QUIT "
-                                     "to one that runs a message loop.\n");
+                std::fprintf(stderr, "Error: the target has no window that SIGTERM can close. If it has no "
+                                     "top-level window at all and runs a message loop, --allow-thread-quit posts "
+                                     "WM_QUIT to it (no help for a window that ignores WM_CLOSE).\n");
             } else {
                 std::fprintf(stderr, "Error: no delivery method succeeded: %s (try --trace).\n",
                              wk_reason_string(result.reason));
