@@ -190,6 +190,12 @@ def _report(result: KillResult) -> None:
                 "so nothing happens. -SIGBREAK or --break-if-ignored reaches it.",
                 file=sys.stderr,
             )
+        if result.gui_program and (result.sent_break or not result.ctrl_c_ignored):
+            print(
+                "Note: the target is a GUI program. Unless it set up a Ctrl handler of its own, Windows ended it at "
+                "once (0xC000013A), without asking it to save. -SIGTERM asks it to close.",
+                file=sys.stderr,
+            )
     elif result.reason == "flag-required" and result.signal == "SIGKILL":
         print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
     elif result.reason == "flag-required" and result.signal == "SIGTERM":
@@ -236,6 +242,7 @@ def _not_allowed(pid: int) -> KillResult:
         process_not_ended=False,
         ctrl_c_ignored=False,
         sent_break=False,
+        gui_program=False,
         exited=None,
         forced=False,
     )

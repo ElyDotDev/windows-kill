@@ -125,6 +125,9 @@ class KillResult:
     nothing happens: SIGBREAK reaches it. False when that couldn't be read (added in 4.0.0b11)."""
     sent_break: bool
     """break_if_ctrl_c_ignored: the process ignores Ctrl+C, so SIGBREAK was sent instead (added in 4.0.0b12)."""
+    gui_program: bool
+    """A console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it at
+    once (exit code 0xC000013A), with no chance to save. SIGTERM asks it to close instead (added in 4.0.0b16)."""
     exited: bool | None
     """With wait: whether the process exited in time; None without wait."""
     forced: bool
@@ -268,6 +271,7 @@ _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
 _NOTE_PROCESS_NOT_ENDED = 0x02
 _NOTE_CTRL_C_IGNORED = 0x04
 _NOTE_SENT_BREAK = 0x08
+_NOTE_GUI_PROGRAM = 0x10
 _MAX_WAIT_MS = 0xFFFFFFFE
 _MAX_CLOSE_END_MS = 3_600_000
 
@@ -503,6 +507,7 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
         process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
         ctrl_c_ignored=o.notes & _NOTE_CTRL_C_IGNORED != 0,
         sent_break=o.notes & _NOTE_SENT_BREAK != 0,
+        gui_program=o.notes & _NOTE_GUI_PROGRAM != 0,
         exited=None if o.exited < 0 else o.exited == 1,
         forced=o.forced,
     )
@@ -529,6 +534,7 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
         r.process_not_ended,
         r.ctrl_c_ignored,
         r.sent_break,
+        r.gui_program,
         r.exited,
         r.forced,
         o.skipped,
@@ -560,6 +566,7 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
         process_not_ended=False,
         ctrl_c_ignored=False,
         sent_break=False,
+        gui_program=False,
         exited=None,
         forced=False,
     )

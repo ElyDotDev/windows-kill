@@ -181,6 +181,9 @@ interface KillResultCommon {
   ctrlCIgnored: boolean;
   /** breakIfCtrlCIgnored: the process ignores Ctrl+C, so SIGBREAK was sent instead (added in 4.0.0-beta.12). */
   sentBreak: boolean;
+  /** A console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it
+   *  at once (exit code 0xC000013A), with no chance to save. SIGTERM asks it to close (added in 4.0.0-beta.16). */
+  guiProgram: boolean;
   /** With wait: whether the process exited in time; undefined without wait. */
   exited: boolean | undefined;
   /** With forceAfter: it was still running then, and SIGKILL was sent. */
@@ -345,6 +348,7 @@ const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
 const noteCtrlCIgnored = 0x04;
 const noteSentBreak = 0x08;
+const noteGuiProgram = 0x10;
 const maxWait = 0xfffffffe;
 const maxTimerMs = 0x7fffffff;
 const maxCloseEnd = 3600000;
@@ -609,6 +613,7 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
     processNotEnded: (o.notes & noteProcessNotEnded) !== 0,
     ctrlCIgnored: (o.notes & noteCtrlCIgnored) !== 0,
     sentBreak: (o.notes & noteSentBreak) !== 0,
+    guiProgram: (o.notes & noteGuiProgram) !== 0,
     exited: o.exited < 0 ? undefined : o.exited === 1,
     forced: o.forced,
   } as KillResult;
@@ -657,6 +662,7 @@ function posixResult(request: Request, status: KillStatus): KillResult {
     processNotEnded: false,
     ctrlCIgnored: false,
     sentBreak: false,
+    guiProgram: false,
     exited: undefined,
     forced: false,
   } as KillResult;

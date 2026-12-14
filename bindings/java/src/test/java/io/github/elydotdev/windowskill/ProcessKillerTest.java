@@ -50,6 +50,7 @@ class ProcessKillerTest {
         String header =
                 new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
         assertEquals(headerValue(header, "WK_NOTE_CTRL_C_IGNORED"), WkNative.NOTE_CTRL_C_IGNORED);
+        assertEquals(headerValue(header, "WK_NOTE_GUI_PROGRAM"), WkNative.NOTE_GUI_PROGRAM);
         assertEquals(headerValue(header, "WK_FLAG_ALLOW_END_SESSION"), WkNative.FLAG_ALLOW_END_SESSION);
         assertTrue((KillOptions.defaults().allowEndSession().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION)
                 != 0);

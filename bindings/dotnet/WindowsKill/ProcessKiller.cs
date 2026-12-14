@@ -180,6 +180,11 @@ public sealed record KillOutcome
     /// <summary><see cref="KillOptions.BreakIfCtrlCIgnored"/>: the process ignores Ctrl+C, so
     /// <see cref="Signal.Break"/> was sent instead.</summary>
     public bool SentBreak { get; init; }
+
+    /// <summary>A console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows
+    /// ended it at once (exit code 0xC000013A), with no chance to save. <see cref="Signal.Term"/> asks it to close.
+    /// Added in 4.0.0-beta.16.</summary>
+    public bool GuiProgram { get; init; }
 }
 
 /// <summary>A signal that wasn't sent, or a tree that couldn't be listed.</summary>
@@ -479,6 +484,7 @@ public static class ProcessKiller
             ProcessNotEnded = (r.Notes & Native.NoteProcessNotEnded) != 0,
             CtrlCIgnored = (r.Notes & Native.NoteCtrlCIgnored) != 0,
             SentBreak = (r.Notes & Native.NoteSentBreak) != 0,
+            GuiProgram = (r.Notes & Native.NoteGuiProgram) != 0,
         };
     }
 }

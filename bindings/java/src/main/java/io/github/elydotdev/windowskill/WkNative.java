@@ -41,6 +41,7 @@ final class WkNative {
     static final int NOTE_PROCESS_NOT_ENDED = 0x02;
     static final int NOTE_CTRL_C_IGNORED = 0x04;
     static final int NOTE_SENT_BREAK = 0x08;
+    static final int NOTE_GUI_PROGRAM = 0x10;
     static final int TREE_DESCENDANTS_ONLY = 0x01;
     static final int TREE_END_BATCH_PROMPT = 0x02;
     static final int NO_WAIT = 0xFFFFFFFF;

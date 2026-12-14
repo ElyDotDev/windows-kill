@@ -140,6 +140,11 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
             result.win32_error = outcome.win32_error;
             result.reason = WK_REASON_NONE;
             result.notes = outcome.notes | ctrl_c_note;
+            /* Only KERNEL32_LOOKUP delivers a console event to a program without a console. */
+            if (strategy.method == WK_METHOD_KERNEL32_LOOKUP && request.process != nullptr &&
+                is_gui_program(request.process)) {
+                result.notes |= WK_NOTE_GUI_PROGRAM;
+            }
             return result;
         }
         if (reason_rank(outcome.reason) > reason_rank(best)) {

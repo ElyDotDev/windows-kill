@@ -347,6 +347,10 @@ pub struct Outcome {
     pub ctrl_c_ignored: bool,
     /// [`Options::break_if_ctrl_c_ignored`]: the process ignores Ctrl+C, so [`Signal::Break`] was sent instead.
     pub sent_break: bool,
+    /// A console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it
+    /// at once (exit code 0xC000013A), with no chance to save. [`Signal::Term`] asks it to close. Added in
+    /// 4.0.0-beta.16.
+    pub gui_program: bool,
 }
 
 /// Why a signal wasn't sent.
@@ -480,6 +484,7 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
         process_not_ended: r.notes & sys::WK_NOTE_PROCESS_NOT_ENDED != 0,
         ctrl_c_ignored: r.notes & sys::WK_NOTE_CTRL_C_IGNORED != 0,
         sent_break: r.notes & sys::WK_NOTE_SENT_BREAK != 0,
+        gui_program: r.notes & sys::WK_NOTE_GUI_PROGRAM != 0,
     })
 }
 
@@ -639,6 +644,7 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
                     process_not_ended: false,
                     ctrl_c_ignored: false,
                     sent_break: false,
+                    gui_program: false,
                 })
             } else {
                 outcome(r)
@@ -853,6 +859,7 @@ mod tests {
         assert!(out.ctrl_c_ignored && !out.process_not_ended && !out.others_may_have_received);
         assert!(!out.sent_break);
         assert_eq!(sys::WK_NOTE_SENT_BREAK, value("WK_NOTE_SENT_BREAK"));
+        assert_eq!(sys::WK_NOTE_GUI_PROGRAM, value("WK_NOTE_GUI_PROGRAM"));
         assert_eq!(
             sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
             value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED")

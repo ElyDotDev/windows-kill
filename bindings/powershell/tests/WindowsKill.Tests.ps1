@@ -101,7 +101,7 @@ Describe 'Send-ProcessSignal' {
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
             '"reason":null,"win32_error":0,"others_may_have_received":false,"process_not_ended":false,' +
-            '"ctrl_c_ignored":false,"sent_break":false,"exited":null,"forced":false}')
+            '"ctrl_c_ignored":false,"sent_break":false,"gui_program":false,"exited":null,"forced":false}')
         InModuleScope WindowsKill -Parameters @{ stub = $stub } {
             $saved = $script:Exe
             $script:Exe = $stub

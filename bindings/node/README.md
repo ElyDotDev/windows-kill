@@ -124,6 +124,7 @@ Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There
 | `processNotEnded` | `SIGCLOSE` with `closeEndsProcess`: the process was still running afterwards and couldn't be ended. |
 | `ctrlCIgnored` | `SIGINT` was sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. `SIGBREAK` reaches it. |
 | `sentBreak` | `breakIfCtrlCIgnored`: the process ignores Ctrl+C, so `SIGBREAK` was sent instead. |
+| `guiProgram` | a console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it at once (exit code 0xC000013A). `SIGTERM` asks it to close (added in 4.0.0-beta.16) |
 | `exited` | With `wait`: whether the process exited in time; `undefined` without `wait`. |
 | `forced` | With `forceAfter`: it was still running then, and `SIGKILL` was sent. |
 

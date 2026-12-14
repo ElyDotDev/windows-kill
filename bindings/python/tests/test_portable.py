@@ -123,7 +123,9 @@ def test_windows_kill_error() -> None:
 
 
 def test_results_are_frozen() -> None:
-    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, None, False)
+    result = wk.KillResult(
+        True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, False, None, False
+    )
     with pytest.raises(AttributeError):
         result.ok = False  # type: ignore[misc]
     assert pickle.loads(pickle.dumps(result)) == result
@@ -307,6 +309,7 @@ def test_the_command_json(pids: list[int]) -> None:
         "process_not_ended": False,
         "ctrl_c_ignored": False,
         "sent_break": False,
+        "gui_program": False,
         "exited": None,
         "forced": False,
     }
@@ -447,6 +450,7 @@ def test_the_command_reports_the_ctrl_break_fallback(
             False,
             notes["ctrl_c_ignored"],
             notes["sent_break"],
+            False,
             None,
             False,
         )
@@ -470,7 +474,9 @@ def test_the_command_reports_the_ctrl_break_fallback(
 
 
 def a_result(**changes: Any) -> wk.KillResult:
-    base = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, None, False)
+    base = wk.KillResult(
+        True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, False, None, False
+    )
     return dataclasses.replace(base, **changes)
 
 
@@ -692,6 +698,9 @@ def _header_value(name: str) -> int:
 
 def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
     assert _header_value("WK_NOTE_CTRL_C_IGNORED") == _api._NOTE_CTRL_C_IGNORED
+    assert _header_value("WK_NOTE_GUI_PROGRAM") == _api._NOTE_GUI_PROGRAM
+    gui = _api._prepare(4, "SIGBREAK", wait=None, methods=None, trace=False, tree=False)
+    assert _api._from_native(gui, _native.Outcome(pid=4, notes=_api._NOTE_GUI_PROGRAM)).gui_program
     assert _header_value("WK_FLAG_ALLOW_END_SESSION") == _api._FLAG_ALLOW_END_SESSION
     request = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_end_session=True, tree=False)
     assert request.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
