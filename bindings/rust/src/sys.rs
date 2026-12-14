@@ -124,6 +124,13 @@ extern "C" {
         entries: *mut *mut wk_process_result,
         result: *mut wk_tree_result,
     ) -> wk_status;
+    pub fn wk_stop_service(
+        name: *const u16,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        cancel: *mut wk_cancel,
+        result: *mut wk_process_result,
+    ) -> wk_status;
     pub fn wk_free_results(entries: *mut wk_process_result);
     pub fn wk_cancel_create() -> *mut wk_cancel;
     pub fn wk_cancel_set(cancel: *mut wk_cancel);
