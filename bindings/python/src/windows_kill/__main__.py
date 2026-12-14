@@ -21,6 +21,7 @@ from ._api import (
     _tree,
     kill,
     kill_tree,
+    stop_service,
 )
 from ._native import NativeLoadError
 from ._version import LIBRARY_VERSION
@@ -57,6 +58,7 @@ _MAX_CLOSE_END_MS = 3_600_000
 
 _HELP = """You should give the signal type and the pid to send the signal.
 Example: windows-kill -SIGINT 1236
+Or stop a Windows service, as `sc stop` does: windows-kill --service=NAME
 Options:
   -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)
   -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)
@@ -107,6 +109,10 @@ Options:
   --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code
                      0xC000013A, as Ctrl+C does, instead of 1: its parent sees it
                      as interrupted
+  --service=NAME     instead of a signal and pid: stop the Windows service NAME (its
+                     service name, as `sc query` shows) through the Service Control
+                     Manager. --wait waits for it to stop; --force-after ends its
+                     process, if it has one of its own. Usually needs admin rights
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
@@ -345,6 +351,61 @@ def _run_tree(
     return code
 
 
+def _run_service(
+    name: str, wait_ms: int | None, force_after_ms: int | None, options: dict[str, object], as_json: bool
+) -> int:
+    if sys.platform != "win32":
+        print("--service is supported on Windows only.", file=sys.stderr)
+        return _USAGE
+    try:
+        r = stop_service(
+            name,
+            wait=None if wait_ms is None else wait_ms / 1000,
+            force_after=None if force_after_ms is None else force_after_ms / 1000,
+            reject=False,
+            ctrl_c_exit_code=bool(options.get("ctrl_c_exit_code")),
+            trace=bool(options.get("trace")),
+        )
+    except NativeLoadError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return _EXIT_CODES["system"]
+    code = _EXIT_CODES.get(r.status, 0) if not r.ok else 0
+    if r.ok and wait_ms is not None:
+        code = 0 if r.exited else _STILL_RUNNING
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "ok": r.ok,
+                    "requested": r.status == "requested",
+                    "service": name,
+                    "pid": r.pid,
+                    "status": r.status,
+                    "win32_error": r.win32_error,
+                    "exited": r.exited,
+                    "forced": r.forced,
+                },
+                separators=(",", ":"),
+            )
+        )
+        return code
+    if not r.ok:
+        print(
+            f"Error: could not stop service {name}: {r.status.replace('-', ' ')} (win32 error {r.win32_error}).",
+            file=sys.stderr,
+        )
+        return code
+    print(f"Stop requested. service: {name} | pid: {r.pid}")
+    if r.forced:
+        print(f"Service {name} had not stopped after {force_after_ms} ms: its process was ended.")
+    if wait_ms is not None:
+        if r.exited:
+            print(f"Service {name} stopped.")
+        else:
+            print(f"Service {name} has not stopped after {wait_ms} ms.", file=sys.stderr)
+    return code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the command with argv (sys.argv[1:] by default) and returns its exit code."""
     args = sys.argv[1:] if argv is None else list(argv)
@@ -357,6 +418,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     force_after_ms: int | None = None
     close_end_ms = 0
     tree = children = as_json = False
+    service: str | None = None
     options: dict[str, object] = {"allow_terminate": False}
     for arg in args:
         if arg == "-h":
@@ -401,6 +463,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if value is None:
                 return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds).")
             close_end_ms = value
+        elif arg.startswith("--service="):
+            service = arg[len("--service=") :]
+            if not service:
+                return _usage("--service needs a service name.")
         elif arg == "--tree":
             tree = True
         elif arg == "--children":
@@ -422,6 +488,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             pid_text = arg
 
+    if service is not None:
+        allowed = {"allow_terminate", "trace", "ctrl_c_exit_code"}
+        if sig or pid_text or tree or children or close_end_ms or set(options) - allowed or options["allow_terminate"]:
+            return _usage(
+                "--service takes no signal or pid, and of the options only --wait, --force-after, "
+                "--ctrl-c-exit-code, --trace and --json."
+            )
+        if force_after_ms is not None:
+            if wait_ms is None:
+                wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
+            elif wait_ms < force_after_ms:
+                return _usage("--wait can't be less than --force-after.")
+        return _run_service(service, wait_ms, force_after_ms, options, as_json)
     if sig is None or pid_text is None:
         print("Not enough argument. Use -h for help.", file=sys.stderr)
         return _USAGE

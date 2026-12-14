@@ -439,3 +439,12 @@ def test_the_command_forces_a_process_that_stays(pids: list[int]) -> None:
     assert done.returncode == 0, done.stderr
     result = json.loads(done.stdout)
     assert (result["ok"], result["forced"], result["exited"]) == (True, True, True)
+
+
+def test_stop_service_of_a_missing_service() -> None:
+    with pytest.raises(ProcessLookupError):
+        wk.stop_service("wk-no-such-service-here")
+    result = wk.stop_service("wk-no-such-service-here", reject=False)
+    assert not result.ok
+    assert result.status == "no-such-process"
+    assert result.win32_error == 1060

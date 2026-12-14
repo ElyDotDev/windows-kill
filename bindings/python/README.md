@@ -61,6 +61,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | --- | --- |
 | `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillResult` |
 | `kill_tree(target, signal="SIGTERM", *, include_root=True, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillTreeResult` |
+| `stop_service(name, *, wait=None, force_after=None, reject=True, ctrl_c_exit_code=False, trace=False)` | Stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name (as `sc query` shows). `wait` waits for it to stop; `force_after` ends its process if it hasn't by then (only a service with a process of its own). Returns a `ServiceStopResult` (`ok`, `service`, `pid`, `status`, `win32_error`, `exited`, `forced`). Usually needs administrator rights. Windows only; added in 4.0.0b15. |
 | `kill_async(...)`, `kill_tree_async(...)` | The same, awaitable. |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
 

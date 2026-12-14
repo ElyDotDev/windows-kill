@@ -720,3 +720,27 @@ def test_the_break_fallback_flag_and_note_match_the_header() -> None:
     assert sent.sent_break
     assert sent.ctrl_c_ignored
     assert not _api._from_native(flagged, _native.Outcome(pid=4)).sent_break
+
+
+def test_stop_service_checks_its_arguments_first() -> None:
+    with pytest.raises(TypeError):
+        wk.stop_service("")
+    with pytest.raises(ValueError, match="less than force_after"):
+        wk.stop_service("Spooler", wait=1, force_after=2)
+    with pytest.raises(TypeError):
+        wk.stop_service("Spooler", trace=1)  # type: ignore[arg-type]
+    if sys.platform != "win32":
+        with pytest.raises(wk.WindowsKillError) as raised:
+            wk.stop_service("Spooler")
+        assert raised.value.code == "ENOTSUP"
+
+
+def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--service=x", "-SIGINT"]) == 1
+    assert main(["--service=x", "--tree"]) == 1
+    assert main(["--service="]) == 1
+    assert main(["--service=x", "--wait=10", "--force-after=20"]) == 1
+    _, err = capsys.readouterr()
+    assert "--service takes no signal or pid" in err
+    assert "--service needs a service name" in err
+    assert "--wait can't be less than --force-after" in err
