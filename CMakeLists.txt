@@ -181,6 +181,9 @@ target_include_directories(wk-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${
 if(WIN32)
     target_sources(wk-cli PRIVATE src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
     target_compile_definitions(wk-cli PRIVATE WK_SELF_HELPER _WIN32_WINNT=0x0A00)
+    if(MINGW)
+        target_link_options(wk-cli PRIVATE -municode) # wmain: the arguments as typed
+    endif()
 endif()
 wk_library_warnings(wk-cli)
 target_compile_definitions(wk-cli PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
