@@ -26,6 +26,8 @@ bool is_helper_directory_path(const std::wstring& value) {
     return (drive || unc) && value.size() < 32767;
 }
 
+bool g_self_helper = false;
+
 } // namespace wk::core
 
 #if defined(_WIN32)
@@ -539,8 +541,7 @@ TargetRoute route_to_target(void* process) {
 HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
     std::wstring path;
     std::wstring mode_argument;
-#  if defined(WK_SELF_HELPER)
-    if (program == HelperProgram::Native) {
+    if (g_self_helper && program == HelperProgram::Native) {
         /*
          * The command-line tool is its own native helper: the same build, so the protocol always
          * matches, and nothing else needs to sit next to it. Looked up once, like the module directory.
@@ -552,7 +553,6 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
         path = self.path;
         mode_argument = std::wstring(wk::common::kHelperModeArgument) + L" ";
     }
-#  endif
     if (path.empty()) {
         std::wstring directory;
         if (const std::uint32_t error = helper_directory(directory); error != 0) {

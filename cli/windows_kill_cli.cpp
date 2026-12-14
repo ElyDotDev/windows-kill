@@ -61,6 +61,7 @@
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
 #  include "common/helper_codes.hpp"
+#  include "core/process_util.hpp"
 #  include "helper/wk_helper.hpp"
 
 #  include <string>
@@ -959,6 +960,7 @@ int wmain(int argc, wchar_t* argv[]) {
     if (argc >= 2 && std::wcscmp(argv[1], wk::common::kHelperModeArgument) == 0) {
         return wk::helper::helper_main(argc - 1, argv + 1);
     }
+    wk::core::g_self_helper = true;
 #  endif
     std::vector<std::string> utf8;
     std::vector<char*> pointers;
