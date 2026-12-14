@@ -335,29 +335,16 @@ NtQueryInformationProcessFn query_process_fn() {
 
 } // namespace
 
-namespace {
-
-/* The subsystem of the image `process` was started from, as loaded; 0 if it can't be read. */
-ULONG image_subsystem(void* process) {
+bool is_console_program(void* process) {
     const NtQueryInformationProcessFn query = query_process_fn();
     if (query == nullptr) {
         return false;
     }
     SectionImageInformation info{};
     if (query(static_cast<HANDLE>(process), kProcessImageInformation, &info, sizeof(info), nullptr) < 0) {
-        return 0;
+        return false;
     }
-    return info.subsystem_type;
-}
-
-} // namespace
-
-bool is_console_program(void* process) {
-    return image_subsystem(process) == IMAGE_SUBSYSTEM_WINDOWS_CUI;
-}
-
-bool is_gui_program(void* process) {
-    return image_subsystem(process) == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    return info.subsystem_type == IMAGE_SUBSYSTEM_WINDOWS_CUI;
 }
 
 namespace {
@@ -648,9 +635,6 @@ bool process_start_time(void*, std::uint64_t&) {
     return false;
 }
 bool is_console_program(void*) {
-    return false;
-}
-bool is_gui_program(void*) {
     return false;
 }
 bool ignores_ctrl_c(void*) {

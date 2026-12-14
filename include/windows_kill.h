@@ -163,11 +163,6 @@ static inline int wk_succeeded(wk_status status) {
  *                             from the target and compared with the caller's. A target that loads
  *                             kernelbase.dll elsewhere (a process-isolated container, for example)
  *                             is skipped with WK_REASON_ROUTINE_MISMATCH rather than crashed.
- *                             A GUI program (the Windows subsystem) is refused with WK_REASON_GUI_PROGRAM
- *                             and nothing is sent: it has no console handler, so Ctrl+Break, the close
- *                             and the shutdown events would end it at once (0xC000013A) with no chance
- *                             to save, and Ctrl+C is ignored. Use WK_SIGTERM (WM_CLOSE) to ask it, or
- *                             WK_SIGKILL to end it. The same refusal applies to WK_METHOD_HELPER_ATTACH.
  *
  *   WK_METHOD_HELPER_ATTACH   (Ctrl+C, Ctrl+Break) Fallback. A helper process attaches to the target's
  *                             console and generates the event with documented APIs. Windows delivers it
@@ -329,8 +324,7 @@ enum {
     WK_REASON_NO_WINDOW = 5,         /* the target has no top-level window to close */
     WK_REASON_HELPER_MISMATCH = 6,   /* a helper next to the library is from another version */
     WK_REASON_OTHERS_ON_CONSOLE = 7, /* other processes share the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE) */
-    WK_REASON_ROUTINE_MISMATCH = 8,  /* the Ctrl handler routine is not at the same address in the target */
-    WK_REASON_GUI_PROGRAM = 9        /* a console event to a GUI program, which would end it at once (4.0.0-beta.16) */
+    WK_REASON_ROUTINE_MISMATCH = 8   /* the Ctrl handler routine is not at the same address in the target */
 };
 
 /*

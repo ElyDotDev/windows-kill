@@ -102,7 +102,7 @@ func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 }
 
 // Every status and reason in tests/vectors/result-names.json, shared by every package's tests, has the constant of
-// that name and value (NoSuchProcess for no-such-process, ReasonGUIProgram for gui-program).
+// that name and value (NoSuchProcess for no-such-process, ReasonOthersOnConsole for others-on-console).
 func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "vectors", "result-names.json"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -120,7 +120,7 @@ func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {
 		t.Fatal(err)
 	}
 	kebab := func(name string) string {
-		// GUIProgram is gui-program: an acronym ends at the capital that starts the next word.
+		// An acronym (GUIWindow, say) ends at the capital that starts the next word.
 		name = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`).ReplaceAllString(name, "${1}_$2")
 		name = regexp.MustCompile(`([a-z])([A-Z])`).ReplaceAllString(name, "${1}_$2")
 		return strings.ToLower(strings.ReplaceAll(name, "_", "-"))

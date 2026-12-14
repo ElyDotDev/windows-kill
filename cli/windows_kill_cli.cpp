@@ -405,10 +405,10 @@ const char* status_key(int32_t status) {
 }
 
 const char* reason_key(int32_t reason) {
-    static const char* const kKeys[] = {
-        nullptr,     "not-supported",   "flag-required",     "helper-missing",   "shared-console",
-        "no-window", "helper-mismatch", "others-on-console", "routine-mismatch", "gui-program"};
-    return reason > 0 && reason < 10 ? kKeys[reason] : nullptr;
+    static const char* const kKeys[] = {nullptr,           "not-supported",     "flag-required",
+                                        "helper-missing",  "shared-console",    "no-window",
+                                        "helper-mismatch", "others-on-console", "routine-mismatch"};
+    return reason > 0 && reason < 9 ? kKeys[reason] : nullptr;
 }
 
 void print_json_text(const char* text) {

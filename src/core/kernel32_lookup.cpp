@@ -178,9 +178,6 @@ Outcome kernel32_lookup(const Request& request) {
     if (!is_ctrl_signal(request.sig) && request.sig != WK_SIGCLOSE && request.sig != WK_SIGSHUTDOWN) {
         return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
     }
-    if (request.process != nullptr && is_gui_program(request.process)) {
-        return {Attempt::NotAttempted, 0, WK_REASON_GUI_PROGRAM}; /* no console handler: it would end at once */
-    }
 
     /* CtrlRoutine takes the event type as its parameter. */
     const DWORD event = ctrl_event_for(request.sig);
