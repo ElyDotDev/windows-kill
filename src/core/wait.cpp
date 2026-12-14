@@ -701,11 +701,15 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         r.win32_error = ERROR_INVALID_PARAMETER;
         return r;
     }
+    /* QueryServiceStatusEx: the PID may not be valid while the service is starting or stopping. */
+    if (to_force && (state == SERVICE_START_PENDING || state == SERVICE_STOP_PENDING)) {
+        return service_failed(ERROR_SERVICE_CANNOT_ACCEPT_CTRL, pid);
+    }
     /*
      * Held from before the stop, so a force never reaches another process given its PID. The held process must have
-     * started before the service was read, so it is the process that read named (two live processes never share a
-     * PID), not one that took the PID since; and the service, read again, must still name it. Otherwise nothing is
-     * sent.
+     * started before the service was read, so it is the process that read named, in a state where its PID is valid
+     * (two live processes never share a PID), not one that took the PID since; and the service, read again, must
+     * still name it. Otherwise nothing is sent.
      */
     DWORD error = 0;
     const wk::common::UniqueHandle process{to_force ? open_held(pid, true, error) : nullptr};
