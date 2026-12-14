@@ -285,6 +285,7 @@ struct Link {
     std::mutex mutex;
     bool alive = true;
     napi_threadsafe_function tsfn = nullptr;
+    std::shared_ptr<Cancel> cancel; /* set as the environment goes: a wait under way ends instead of running on */
 };
 
 /* The cleanup hook's argument: its own reference to the link. */
@@ -294,6 +295,9 @@ void link_closing(void* arg) {
     std::unique_ptr<LinkRef> ref(static_cast<LinkRef*>(arg));
     const std::lock_guard<std::mutex> lock((*ref)->mutex);
     (*ref)->alive = false;
+    if ((*ref)->cancel) {
+        wk_cancel_set((*ref)->cancel->native);
+    }
 }
 
 template <typename Request, typename Outcome> struct Job {
@@ -337,6 +341,7 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
     try {
         job.reset(new JobT());
         job->link = std::make_shared<Link>();
+        job->link->cancel = request.cancel;
         job->hook_arg = new LinkRef(job->link);
         job->request = request; /* a ServiceRequest's name allocates */
     } catch (...) {

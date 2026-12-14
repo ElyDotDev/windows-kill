@@ -19,6 +19,9 @@ Still a beta: details may change before 4.0.0.
 ### Helper folder
 - `wk_set_helper_dir` (and each package's helper-folder call) refuses a `\\?\` or `\\.\` device path as an invalid argument. Before, it took the `?` or `.` for a server name.
 
+### npm
+- A Worker that ends cancels its calls still waiting: the wait ends, and a `forceAfter` it set never comes. Before, the call's thread waited on, and could force the process after the Worker was gone.
+
 ### .NET
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 
