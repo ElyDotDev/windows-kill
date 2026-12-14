@@ -16,6 +16,10 @@
  *     and (watched for 5 s) without.
  *   - A node that ignores Ctrl+C, ended by --force-after with --ctrl-c-exit-code: its cmd.exe asks the same, and
  *     --end-batch-prompt ends it (the force counts as this call's doing, though the Ctrl+C was ignored).
+ *   - Two batch files side by side, started by a third: `cmd /c outer.cmd` runs `start /b cmd /c a.cmd` and then
+ *     `cmd /c b.cmd`. Node a exits 0, so a.cmd goes on; node b exits with STATUS_CONTROL_C_EXIT, so b.cmd asks.
+ *     --end-batch-prompt --wait ends b's cmd.exe and then outer's (which asks once b's cmd.exe exits), and leaves
+ *     a's alone: one shell's watch never holds up or ends a sibling's.
  *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool, and
  *     -SIGSHUTDOWN to a 32-bit node, whose handler must get CTRL_SHUTDOWN_EVENT (the helper's event 4).
  *
@@ -382,6 +386,79 @@ void x86_case(const std::wstring& cli, const std::wstring& node_x86) {
     end_tree(shut);
 }
 
+/* Writes ASCII text (the paths are) to a file. */
+bool write_ascii(const std::wstring& path, const std::wstring& wide) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    std::string text;
+    for (const wchar_t c : wide) {
+        text.push_back(static_cast<char>(c));
+    }
+    DWORD written = 0;
+    const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) != 0;
+    CloseHandle(file);
+    return ok && written == text.size();
+}
+
+/* outer.cmd starts a.cmd in the background and runs b.cmd: two batch shells side by side, under a third. */
+void side_by_side_case(const std::wstring& cli) {
+    const std::wstring names[] = {L"a", L"b", L"outer"};
+    for (const std::wstring& name : names) {
+        DeleteFileW((g_dir + L"\\" + name + L".after").c_str());
+        DeleteFileW((g_dir + L"\\side" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\side" + name + L".signals").c_str());
+    }
+    const auto batch = [](const std::wstring& name, const wchar_t* mode) {
+        return L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir + L"\" side" + name + L" 0" + mode +
+               L"\r\necho done> \"" + g_dir + L"\\" + name + L".after\"\r\n";
+    };
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring shell = std::wstring(system) + L"\\cmd.exe";
+    const bool written =
+        write_ascii(g_dir + L"\\a.cmd", batch(L"a", L"")) &&
+        write_ascii(g_dir + L"\\b.cmd", batch(L"b", L" ctrl-c-exit")) &&
+        write_ascii(g_dir + L"\\outer.cmd", L"@echo off\r\nstart \"\" /b \"" + shell + L"\" /c \"" + g_dir +
+                                                L"\\a.cmd\"\r\n\"" + shell + L"\" /c \"" + g_dir +
+                                                L"\\b.cmd\"\r\necho done> \"" + g_dir + L"\\outer.after\"\r\n");
+    Child outer;
+    if (!written || !launch(shell, L"/c \"" + g_dir + L"\\outer.cmd\"", CREATE_NEW_CONSOLE, outer)) {
+        std::fprintf(stderr, "could not write the batch files or start cmd.exe\n");
+        ++failures;
+        return;
+    }
+    DWORD pid = 0;
+    if (!read_pid(g_dir + L"\\sidea.ready", kReadyTimeoutMs, pid) ||
+        !read_pid(g_dir + L"\\sideb.ready", kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "the side-by-side batch files' nodes did not start\n");
+        TerminateProcess(outer.info.hProcess, 1);
+        release(outer);
+        ++failures;
+        return;
+    }
+    Sleep(kSettleMs);
+    const long code = run_cli(cli, L"-SIGINT --tree " + std::to_wstring(outer.info.dwProcessId) +
+                                       L" --end-batch-prompt --wait=10000");
+    const long outer_exit = wait_for_exit(outer, 5000);
+    const auto went_on = [](const wchar_t* name) {
+        return GetFileAttributesW((g_dir + L"\\" + name + L".after").c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    std::printf("--tree on two batch files side by side exit=%ld signals a=%d b=%d outer exit=0x%lX went on a=%s "
+                "b=%s outer=%s\n",
+                code, signals_of(L"sidea"), signals_of(L"sideb"), static_cast<unsigned long>(outer_exit),
+                went_on(L"a") ? "yes" : "no", went_on(L"b") ? "yes" : "no", went_on(L"outer") ? "yes" : "no");
+    CHECK(code == 0);
+    CHECK(signals_of(L"sidea") == 1 && signals_of(L"sideb") == 1);
+    CHECK(went_on(L"a") && !went_on(L"b") && !went_on(L"outer"));
+    CHECK(outer_exit == static_cast<long>(STATUS_CONTROL_C_EXIT));
+    if (outer_exit == -1) {
+        TerminateProcess(outer.info.hProcess, 1);
+    }
+    release(outer);
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
@@ -408,6 +485,7 @@ int wmain(int argc, wchar_t* argv[]) {
                              Batch::IgnoresForced}) {
         batch_case(cli, mode);
     }
+    side_by_side_case(cli);
     if (argc == 5) {
         x86_case(cli, argv[4]);
     } else {
