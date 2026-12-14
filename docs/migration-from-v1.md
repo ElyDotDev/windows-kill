@@ -68,6 +68,7 @@ New in 4.0:
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
 | `--allow-console-wide` | Let Ctrl+C / Ctrl+Break reach every process on the target's console (see above) |
 | `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
+| `--allow-thread-quit` | Let -SIGTERM post WM_QUIT to a program with no window at all (a message loop only), so it exits on its own |
 | `--break-if-ignored` | With -SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C (one without a Ctrl+Break handler is ended at once; PowerShell stops in its debugger instead: send -SIGCLOSE or -SIGTERM to end it) |
 | `--close-ends-process[=MS]` | With `-SIGCLOSE`, end the process after its handler, as a real console close does |
 | `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running |

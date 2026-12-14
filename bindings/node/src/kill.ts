@@ -99,6 +99,12 @@ export interface KillOptions {
    */
   allowEndSession?: boolean | undefined;
   /**
+   * SIGTERM to a program with no window at all, only a message loop: post WM_QUIT to its threads, so the loop
+   * ends and it exits on its own. Never sent to a program with a window. Without it, such a program gives
+   * reason 'no-window'. Windows only (added in 4.0.0-beta.15).
+   */
+  allowThreadQuit?: boolean | undefined;
+  /**
    * SIGINT only: if the process ignores Ctrl+C (see ctrlCIgnored), send SIGBREAK instead, in the same call;
    * the result's sentBreak says so. A process without a Ctrl+Break handler is ended at once, with no cleanup,
    * which is why it's opt-in. Windows only (added in 4.0.0-beta.12).
@@ -334,6 +340,7 @@ const flagAllowConsoleWide = 0x10;
 const flagAllowEndSession = 0x20;
 const flagBreakIfCtrlCIgnored = 0x40;
 const flagCtrlCExitCode = 0x80;
+const flagAllowThreadQuit = 0x100;
 const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
 const noteCtrlCIgnored = 0x04;
@@ -528,6 +535,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   if (checkBool('trace', options.trace)) request.flags |= flagTrace;
   if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
   if (checkBool('allowEndSession', options.allowEndSession)) request.flags |= flagAllowEndSession;
+  if (checkBool('allowThreadQuit', options.allowThreadQuit)) request.flags |= flagAllowThreadQuit;
   if (checkBool('breakIfCtrlCIgnored', options.breakIfCtrlCIgnored)) request.flags |= flagBreakIfCtrlCIgnored;
   if (checkBool('ctrlCExitCode', options.ctrlCExitCode)) request.flags |= flagCtrlCExitCode;
   if (options.methods !== undefined) {

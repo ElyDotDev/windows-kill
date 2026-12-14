@@ -54,6 +54,10 @@ class ProcessKillerTest {
         assertTrue((KillOptions.defaults().allowEndSession().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION)
                 != 0);
         assertEquals(0, KillOptions.defaults().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION);
+        assertEquals(headerValue(header, "WK_FLAG_ALLOW_THREAD_QUIT"), WkNative.FLAG_ALLOW_THREAD_QUIT);
+        assertEquals(
+                WkNative.FLAG_ALLOW_THREAD_QUIT,
+                KillOptions.defaults().allowThreadQuit().raw(Signal.TERM).flags);
         WkNative.ProcessResult r = new WkNative.ProcessResult();
         r.notes = WkNative.NOTE_CTRL_C_IGNORED;
         KillOutcome o = new KillOutcome(r);

@@ -34,6 +34,7 @@ final class WkNative {
     static final int FLAG_ALLOW_TERMINATE = 0x08;
     static final int FLAG_ALLOW_CONSOLE_WIDE = 0x10;
     static final int FLAG_ALLOW_END_SESSION = 0x20;
+    static final int FLAG_ALLOW_THREAD_QUIT = 0x100;
     static final int FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40;
     static final int FLAG_CTRL_C_EXIT_CODE = 0x80;
     static final int NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01;

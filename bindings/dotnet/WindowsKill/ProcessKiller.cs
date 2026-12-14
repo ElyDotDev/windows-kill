@@ -109,6 +109,11 @@ public sealed record KillOptions
     /// <see cref="KillReason.FlagRequired"/>.</summary>
     public bool AllowEndSession { get; init; }
 
+    /// <summary><see cref="Signal.Term"/> to a program with no window at all, only a message loop: post WM_QUIT to
+    /// its threads, so the loop ends and it exits on its own. Never sent to a program with a window. Without it,
+    /// such a program gives <see cref="KillReason.NoWindow"/>. Added in 4.0.0-beta.15.</summary>
+    public bool AllowThreadQuit { get; init; }
+
     /// <summary><see cref="Signal.Int"/> only: if the process ignores Ctrl+C, send <see cref="Signal.Break"/> instead,
     /// in the same call; <see cref="KillOutcome.SentBreak"/> says so. A process without a Ctrl+Break handler is ended
     /// at once, with no cleanup, which is why it's opt-in.</summary>
@@ -399,6 +404,7 @@ public static class ProcessKiller
             Methods = o.Methods is { } m ? (uint)m : Native.MethodDefault,
             Flags = (o.Trace ? Native.FlagDebugTrace : 0) | (o.AllowConsoleWide ? Native.FlagAllowConsoleWide : 0) |
                     (o.AllowEndSession ? Native.FlagAllowEndSession : 0) |
+                    (o.AllowThreadQuit ? Native.FlagAllowThreadQuit : 0) |
                     (o.BreakIfCtrlCIgnored ? Native.FlagBreakIfCtrlCIgnored : 0) |
                     (o.CtrlCExitCode ? Native.FlagCtrlCExitCode : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in

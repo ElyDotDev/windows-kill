@@ -103,6 +103,7 @@ pub struct Options {
     force_after: Option<Duration>,
     allow_console_wide: bool,
     allow_end_session: bool,
+    allow_thread_quit: bool,
     break_if_ctrl_c_ignored: bool,
     ctrl_c_exit_code: bool,
     close_ends_process: Option<Duration>,
@@ -148,6 +149,14 @@ impl Options {
     /// [`Reason::FlagRequired`].
     pub fn allow_end_session(mut self, allow: bool) -> Self {
         self.allow_end_session = allow;
+        self
+    }
+
+    /// [`Signal::Term`] to a program with no window at all, only a message loop: post WM_QUIT to its threads,
+    /// so the loop ends and it exits on its own. Never sent to a program with a window. Without it, such a
+    /// program gives [`Reason::NoWindow`]. Added in 4.0.0-beta.15.
+    pub fn allow_thread_quit(mut self, allow: bool) -> Self {
+        self.allow_thread_quit = allow;
         self
     }
 
@@ -217,6 +226,9 @@ impl Options {
         }
         if self.allow_end_session {
             flags |= sys::WK_FLAG_ALLOW_END_SESSION;
+        }
+        if self.allow_thread_quit {
+            flags |= sys::WK_FLAG_ALLOW_THREAD_QUIT;
         }
         if self.break_if_ctrl_c_ignored {
             flags |= sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
@@ -764,6 +776,9 @@ mod tests {
         assert_ne!(opts.flags & sys::WK_FLAG_ALLOW_END_SESSION, 0);
         let (plain, _) = Options::new().raw(Signal::Term).unwrap();
         assert_eq!(plain.flags & sys::WK_FLAG_ALLOW_END_SESSION, 0);
+        assert_eq!(sys::WK_FLAG_ALLOW_THREAD_QUIT, value("WK_FLAG_ALLOW_THREAD_QUIT"));
+        let (quit, _) = Options::new().allow_thread_quit(true).raw(Signal::Term).unwrap();
+        assert_eq!(quit.flags, sys::WK_FLAG_ALLOW_THREAD_QUIT);
         let r = sys::wk_process_result {
             status: sys::WK_OK,
             notes: sys::WK_NOTE_CTRL_C_IGNORED,

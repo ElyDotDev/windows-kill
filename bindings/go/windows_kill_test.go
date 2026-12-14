@@ -73,6 +73,10 @@ func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 	if !ok || o.flags&value("WK_FLAG_ALLOW_END_SESSION") == 0 {
 		t.Fatalf("AllowEndSession: flags %#x", o.flags)
 	}
+	if q, _, ok := (&Options{AllowThreadQuit: true}).raw(SigTerm); !ok || flagAllowThreadQuit != value("WK_FLAG_ALLOW_THREAD_QUIT") ||
+		q.flags != flagAllowThreadQuit {
+		t.Fatalf("AllowThreadQuit: flags %#x", q.flags)
+	}
 	r := processResult{status: statusOK, notes: value("WK_NOTE_CTRL_C_IGNORED")}
 	out, err := r.result()
 	if err != nil || !out.CtrlCIgnored || out.ProcessNotEnded || out.OthersMayHaveReceived {

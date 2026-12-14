@@ -261,6 +261,7 @@ _FLAG_TRACE = 0x01
 _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
 _FLAG_ALLOW_END_SESSION = 0x20
+_FLAG_ALLOW_THREAD_QUIT = 0x100
 _FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40
 _FLAG_CTRL_C_EXIT_CODE = 0x80
 _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
@@ -391,6 +392,7 @@ def _prepare(
     trace: object,
     allow_console_wide: object = False,
     allow_end_session: object = False,
+    allow_thread_quit: object = False,
     break_if_ctrl_c_ignored: object = False,
     ctrl_c_exit_code: object = False,
     close_ends_process: object = None,
@@ -433,6 +435,8 @@ def _prepare(
         request.flags |= _FLAG_ALLOW_CONSOLE_WIDE
     if _check_bool("allow_end_session", allow_end_session):
         request.flags |= _FLAG_ALLOW_END_SESSION
+    if _check_bool("allow_thread_quit", allow_thread_quit):
+        request.flags |= _FLAG_ALLOW_THREAD_QUIT
     if _check_bool("break_if_ctrl_c_ignored", break_if_ctrl_c_ignored):
         request.flags |= _FLAG_BREAK_IF_CTRL_C_IGNORED
     if _check_bool("ctrl_c_exit_code", ctrl_c_exit_code):
@@ -975,6 +979,7 @@ def kill(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
 ) -> KillResult:
@@ -998,6 +1003,7 @@ def kill(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
@@ -1070,6 +1076,7 @@ def kill_tree(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
     end_batch_prompt: bool = False,
@@ -1092,6 +1099,7 @@ def kill_tree(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         include_root=include_root,
@@ -1183,6 +1191,7 @@ async def kill_async(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
 ) -> KillResult:
@@ -1197,6 +1206,7 @@ async def kill_async(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
@@ -1218,6 +1228,7 @@ async def kill_tree_async(
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
     allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
     end_batch_prompt: bool = False,
@@ -1232,6 +1243,7 @@ async def kill_tree_async(
         methods=methods,
         trace=trace,
         allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         include_root=include_root,
