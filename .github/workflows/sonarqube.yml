@@ -75,3 +75,28 @@ jobs:
         with:
           args: >
             --define sonar.cfamily.compile-commands=${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json
+
+  # C# needs SonarScanner for .NET, which analyzes during a build: a second project on sonarcloud.io,
+  # ElyDotDev_windows-kill-dotnet (the main project leaves out **/*.cs).
+  sonarqube-dotnet:
+    name: SonarQube Cloud (C#)
+    runs-on: windows-latest
+    env:
+      HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAVE_TOKEN == 'true'
+        with:
+          fetch-depth: 0 # blame data, for new-code detection
+      - name: Scan
+        if: env.HAVE_TOKEN == 'true'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          dotnet tool install dotnet-sonarscanner --version 12.1.0 --tool-path "$env:RUNNER_TEMP\sonar"
+          $scanner = "$env:RUNNER_TEMP\sonar\dotnet-sonarscanner.exe"
+          & $scanner begin /k:ElyDotDev_windows-kill-dotnet /o:elydotdev /n:"windows-kill (.NET)" /d:sonar.host.url=https://sonarcloud.io /d:sonar.token="$env:SONAR_TOKEN" /d:sonar.coverage.exclusions=**
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build bindings/dotnet/WindowsKill/WindowsKill.csproj -c Release --no-incremental
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $scanner end /d:sonar.token="$env:SONAR_TOKEN"
