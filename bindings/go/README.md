@@ -71,7 +71,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 
 `KillTree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. If a child of it ends by Ctrl+C, it asks all the same, and waits; `EndBatchPrompt: true` ends it then (watched for within the wait, or for 5 s without one; reported as forced). It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt. An error means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.Processes`, and `tree.OK()` tells whether all of them got it (and, with a wait, exited).
 
-`StopService(ctx, name, opts)` stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. It usually needs administrator rights; added in 4.0.0-beta.15.
+`StopService(ctx, name, opts)` stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. It is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. It usually needs administrator rights; added in 4.0.0-beta.15.
 
 ## Where the DLL comes from
 
@@ -79,7 +79,7 @@ The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe
 
 A `windows_kill.dll` next to your program is used instead, with its helpers beside it, as a release zip lays them out: for programs that ship their own files and write nothing at run time. It must be the version this package is for, `windowskill.Version`; another is refused.
 
-Building from a clone of the repository, put the DLL and helpers in `bin/<GOARCH>/` (from a release zip or your own build): the folders are empty in git.
+Building from a clone of the repository, put the DLL and helpers in `bin/<GOARCH>/` (from a release zip or your own build): the folders are empty in git. The signed binaries are only in the release tags (`bindings/go/v<version>`, on a commit of their own), so a fork, a branch or a pseudo-version has empty folders too. That is deliberate: no cgo and no download step, so `go get` of a tag is all it takes.
 
 ## License
 
