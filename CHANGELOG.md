@@ -13,6 +13,9 @@ Still a beta: details may change before 4.0.0.
 ### C++ wrapper
 - `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `reason::gui_program`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`.
 
+### Tests
+- `tests/vectors/result-names.json` lists every status and reason with its name. Every package's tests (Python, npm, Rust, .NET, Go, Java) and the command line's `--json` names (which PowerShell reads) are checked against it, and the Python tests check it against the C header, so a status or reason added to the library and missed in a package fails its tests.
+
 ## 4.0.0-beta.15
 
 Still a beta: details may change before 4.0.0.

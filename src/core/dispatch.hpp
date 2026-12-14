@@ -84,7 +84,8 @@ bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32
 /*
  * The last WK_REASON_* value. wk_reason is an integer, not an enum, so no compiler warns about a
  * switch that misses a new reason; a unit test walks 1..kLastReason instead and checks each has a
- * rank and a string. Update it when adding a reason.
+ * rank and a string. Update it when adding a reason, and tests/vectors/result-names.json, which every
+ * package's tests check their names against.
  */
 constexpr wk_reason kLastReason = WK_REASON_GUI_PROGRAM;
 

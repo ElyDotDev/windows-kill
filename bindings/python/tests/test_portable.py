@@ -746,3 +746,48 @@ def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]
     assert "--service takes no signal or pid" in err
     assert "--service needs a service name" in err
     assert "--wait can't be less than --force-after" in err
+
+
+# ---- Result names: tests/vectors/result-names.json, shared by every package's tests ----
+
+_REPO = pathlib.Path(__file__).resolve().parents[3]
+
+
+def _vectors() -> dict[str, dict[int, str]]:
+    raw = json.loads((_REPO / "tests" / "vectors" / "result-names.json").read_text(encoding="utf-8"))
+    return {part: {int(k): v for k, v in raw[part].items()} for part in ("statuses", "reasons")}
+
+
+def _kebab(c_name: str) -> str:
+    return c_name.lower().replace("_", "-")
+
+
+def test_the_vectors_are_the_headers_values() -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    block = header[header.index("WK_OK = 0") : header.index("WK_ERR_BUFFER_TOO_SMALL")]
+    statuses = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_(?:ERR_)?([A-Z_]+) = (\d+)", block)}
+    reasons = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_REASON_([A-Z_]+) = (\d+)", header)}
+    assert _vectors() == {"statuses": statuses, "reasons": {v: n for v, n in reasons.items() if v != 0}}
+
+
+def test_the_package_names_every_status_and_reason_as_the_vectors_do() -> None:
+    vectors = _vectors()
+    assert {v: _api._STATUS_NAMES[v] for v in vectors["statuses"]} == vectors["statuses"]
+    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 1  # and 8, buffer too small, as "system"
+    assert {v: _api._REASON_NAMES[v] for v in vectors["reasons"]} == vectors["reasons"]
+    assert len(_api._REASON_NAMES) == len(vectors["reasons"]) + 1  # and 0, none
+
+
+def test_the_command_line_json_names_are_the_vectors() -> None:
+    """The CLI's --json keys, which the PowerShell module reads."""
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+
+    def keys(function: str) -> list[str]:
+        body = source[source.index(f"const char* {function}(int32_t") :]
+        return re.findall(r'"([a-z-]+)"', body[: body.index("};")])
+
+    vectors = _vectors()
+    assert keys("status_key")[: len(vectors["statuses"])] == [
+        vectors["statuses"][v] for v in sorted(vectors["statuses"])
+    ]
+    assert keys("reason_key") == [vectors["reasons"][v] for v in sorted(vectors["reasons"])]

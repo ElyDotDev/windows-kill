@@ -77,6 +77,35 @@ class ProcessKillerTest {
         assertTrue(new KillOutcome(r).sentBreak());
     }
 
+    /**
+     * Every status and reason in tests/vectors/result-names.json, shared by every package's tests, maps to the
+     * constant of that name (NO_SUCH_PROCESS for no-such-process).
+     */
+    @Test
+    void namesEveryStatusAndReasonAsTheVectorsDo() throws IOException {
+        String json = new String(
+                Files.readAllBytes(Paths.get("../../tests/vectors/result-names.json")), StandardCharsets.UTF_8);
+        int checked = 0;
+        for (String part : new String[] {"statuses", "reasons"}) {
+            int start = json.indexOf("\"" + part + "\": {");
+            assertTrue(start >= 0, part);
+            Matcher m = Pattern.compile("\"(\\d+)\": \"([a-z-]+)\"")
+                    .matcher(json.substring(start, json.indexOf('}', start)));
+            while (m.find()) {
+                int value = Integer.parseInt(m.group(1));
+                String name = m.group(2).toUpperCase(java.util.Locale.ROOT).replace('-', '_');
+                if (part.equals("reasons")) {
+                    assertEquals(name, KillReason.of(value).name(), "reason " + value);
+                } else if (value >= 1 && value <= 6) { // ok and requested are no error
+                    assertEquals(name, KillStatus.of(value).name(), "status " + value);
+                }
+                checked++;
+            }
+        }
+        assertEquals(KillReason.values().length - 1 + 8, checked); // every reason but NONE, and the 8 statuses
+        assertEquals(6, KillStatus.values().length);
+    }
+
     private static int headerValue(String header, String name) {
         Matcher m = Pattern.compile("#define " + name + " 0x([0-9A-Fa-f]+)u").matcher(header);
         assertTrue(m.find(), name);
