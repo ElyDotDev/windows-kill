@@ -210,7 +210,11 @@ void test_helper_decoder() {
     const Outcome missing = helper_run_outcome(HelperResult{false, 2, 0});
     CHECK(missing.attempt == Attempt::NotAttempted);
     CHECK(missing.reason == WK_REASON_HELPER_MISSING);
-    CHECK(helper_run_outcome(HelperResult{false, 5, 0}).attempt == Attempt::Failed);
+    for (const std::uint32_t error : {3u, 5u, 193u, 1260u, 4551u}) { /* can't start: blocked, denied, damaged */
+        const Outcome blocked = helper_run_outcome(HelperResult{false, error, 0});
+        CHECK(blocked.attempt == Attempt::NotAttempted && blocked.reason == WK_REASON_HELPER_MISSING);
+        CHECK(blocked.win32_error == error);
+    }
 
     /* The helper's own codes come first, although their high bits are set. */
     const Outcome unknown = helper_run_outcome(HelperResult{true, kWinErrorTimeout, kHelperOutcomeUnknown});
@@ -583,6 +587,26 @@ void test_every_reason_is_handled() {
 }
 
 /* A method's ROUTINE_MISMATCH survives the chain: it is reported, not replaced by NOT_SUPPORTED. */
+/* A helper that can't start with ACCESS_DENIED says so (HELPER_MISSING), not WK_ERR_PERMISSION: the target was never
+   touched. */
+void test_helper_launch_denied_is_not_permission() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_HELPER_ATTACH, "denied",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 5, WK_REASON_HELPER_MISSING};
+         }},
+    };
+#if defined(_WIN32)
+    const std::uint32_t pid = GetCurrentProcessId();
+#else
+    const std::uint32_t pid = 1234;
+#endif
+    const wk_result r = dispatch_send_with(Request{pid, WK_SIGINT, 0}, WK_METHOD_HELPER_ATTACH, table, 1);
+    CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(r.reason == WK_REASON_HELPER_MISSING && r.win32_error == 5);
+}
+
 void test_routine_mismatch_is_reported() {
     using namespace wk::core;
     const Strategy table[] = {
@@ -951,6 +975,7 @@ int main(int argc, char** argv) {
     test_helper_directory_path();
     test_wait_arguments();
     test_routine_mismatch_is_reported();
+    test_helper_launch_denied_is_not_permission();
     test_sigkill_without_flag();
     test_send_handle_uses_its_access();
     test_held_handle_access();

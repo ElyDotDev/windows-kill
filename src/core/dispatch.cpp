@@ -102,6 +102,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     result.reason = WK_REASON_NOT_SUPPORTED;
     wk_reason best = WK_REASON_NONE;
     bool saw_no_console = false;
+    bool helper_error = false; /* result.win32_error is a helper's launch error, not the target's */
     std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
     if (ctrl_c_note != 0 && (request.flags & WK_FLAG_BREAK_IF_CTRL_C_IGNORED) != 0) {
         request.sig = WK_SIGBREAK; /* Ctrl+C would do nothing; the caller asked for Ctrl+Break then */
@@ -152,6 +153,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
         }
         if (outcome.win32_error != 0) {
             result.win32_error = outcome.win32_error;
+            helper_error = outcome.reason == WK_REASON_HELPER_MISSING;
         }
         if (outcome.not_attached) {
             saw_no_console = true;
@@ -161,7 +163,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     /* Nothing succeeded. Say why, as far as the attempts can tell. */
     if (request.process != nullptr ? target_exited(request.process) : !process_exists(request.pid)) {
         result.status = WK_ERR_NO_SUCH_PROCESS;
-    } else if (result.win32_error == wk::common::kWinErrorAccessDenied) {
+    } else if (result.win32_error == wk::common::kWinErrorAccessDenied && !helper_error) {
         result.status = WK_ERR_PERMISSION;
     } else if (saw_no_console) {
         result.status = WK_ERR_NOT_ATTACHED;
