@@ -81,9 +81,12 @@ Options:
                      when the target can't be signaled alone
   --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)
                      to close, as an installer does: the end-session messages
+  --allow-thread-quit  let -SIGTERM post WM_QUIT to a program with no window at all
+                     (a message loop only): its loop ends and it exits on its own
   --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that
                      ignores Ctrl+C. One without a Ctrl+Break handler is ended
-                     at once, with no cleanup
+                     at once, with no cleanup; PowerShell stops in its debugger
+                     instead (end it with -SIGCLOSE or -SIGTERM)
   --wait=MS          after a successful send or request, wait up to MS (at most 3600000)
                      for the process to exit; exit 8 if it is still running
   --tree             signal the process and all its descendants (children, their
@@ -183,6 +186,12 @@ def _report(result: KillResult) -> None:
     elif result.reason == "flag-required" and result.signal == "SIGTERM":
         print(
             "Error: the app has no visible window. --allow-end-session asks it to close the way an installer does.",
+            file=sys.stderr,
+        )
+    elif result.reason == "no-window" and result.signal == "SIGTERM":
+        print(
+            "Error: the target has no top-level window. --allow-thread-quit posts WM_QUIT to one that runs a message"
+            " loop.",
             file=sys.stderr,
         )
     else:
@@ -369,6 +378,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             options["allow_console_wide"] = True
         elif arg == "--allow-end-session":
             options["allow_end_session"] = True
+        elif arg == "--allow-thread-quit":
+            options["allow_thread_quit"] = True
         elif arg == "--break-if-ignored":
             options["break_if_ctrl_c_ignored"] = True
         elif arg == "--ctrl-c-exit-code":

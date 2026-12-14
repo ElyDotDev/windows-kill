@@ -494,6 +494,11 @@ def an_entry(**changes: Any) -> wk.KillTreeEntry:
             "",
             "--allow-end-session",
         ),
+        (
+            {"ok": False, "status": "method-unavailable", "reason": "no-window", "signal": "SIGTERM"},
+            "",
+            "--allow-thread-quit",
+        ),
         ({"ok": False, "status": "no-such-process", "method": None}, "", "Error: "),
     ],
 )
@@ -692,6 +697,9 @@ def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
     assert request.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
     plain = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, tree=False)
     assert not plain.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
+    assert _header_value("WK_FLAG_ALLOW_THREAD_QUIT") == _api._FLAG_ALLOW_THREAD_QUIT
+    quit_request = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_thread_quit=True, tree=False)
+    assert quit_request.flags == _header_value("WK_FLAG_ALLOW_THREAD_QUIT")
     noted = _api._from_native(request, _native.Outcome(pid=4, notes=_header_value("WK_NOTE_CTRL_C_IGNORED")))
     assert noted.ctrl_c_ignored
     assert not noted.process_not_ended

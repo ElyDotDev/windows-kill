@@ -15,7 +15,7 @@ import java.util.Set;
  */
 public final class KillOptions {
     private static final KillOptions DEFAULTS =
-            new KillOptions(null, null, false, null, null, false, false, false, false, false, false);
+            new KillOptions(null, null, false, null, null, false, false, false, false, false, false, false);
 
     private final Duration wait;
     private final Duration forceAfter;
@@ -28,6 +28,7 @@ public final class KillOptions {
     private final boolean breakIfCtrlCIgnored;
     private final boolean endBatchPrompt;
     private final boolean ctrlCExitCode;
+    private final boolean allowThreadQuit;
 
     private KillOptions(
             Duration wait,
@@ -40,7 +41,8 @@ public final class KillOptions {
             boolean allowEndSession,
             boolean breakIfCtrlCIgnored,
             boolean endBatchPrompt,
-            boolean ctrlCExitCode) {
+            boolean ctrlCExitCode,
+            boolean allowThreadQuit) {
         this.wait = wait;
         this.forceAfter = forceAfter;
         this.allowConsoleWide = allowConsoleWide;
@@ -52,6 +54,7 @@ public final class KillOptions {
         this.breakIfCtrlCIgnored = breakIfCtrlCIgnored;
         this.endBatchPrompt = endBatchPrompt;
         this.ctrlCExitCode = ctrlCExitCode;
+        this.allowThreadQuit = allowThreadQuit;
     }
 
     /** No wait, the default methods. */
@@ -76,7 +79,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /**
@@ -98,7 +102,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /**
@@ -117,7 +122,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /**
@@ -137,7 +143,29 @@ public final class KillOptions {
                 true,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
+    }
+
+    /**
+     * {@link Signal#TERM} to a program with no window at all, only a message loop: post WM_QUIT to its threads, so the
+     * loop ends and it exits on its own. Never sent to a program with a window. Without it, such a program gives
+     * {@link KillReason#NO_WINDOW}. Added in 4.0.0-beta.15.
+     */
+    public KillOptions allowThreadQuit() {
+        return new KillOptions(
+                wait,
+                forceAfter,
+                allowConsoleWide,
+                closeEndsProcess,
+                methods,
+                trace,
+                descendantsOnly,
+                allowEndSession,
+                breakIfCtrlCIgnored,
+                endBatchPrompt,
+                ctrlCExitCode,
+                true);
     }
 
     /**
@@ -157,7 +185,8 @@ public final class KillOptions {
                 allowEndSession,
                 true,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /**
@@ -176,7 +205,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /** The delivery methods to try, in the library's order, instead of the default list. */
@@ -193,7 +223,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /** Write each delivery attempt to stderr. */
@@ -209,7 +240,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /**
@@ -228,7 +260,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /**
@@ -248,7 +281,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 true,
-                ctrlCExitCode);
+                ctrlCExitCode,
+                allowThreadQuit);
     }
 
     /**
@@ -267,7 +301,8 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                true);
+                true,
+                allowThreadQuit);
     }
 
     WkNative.Options raw(Signal signal) {
@@ -278,6 +313,7 @@ public final class KillOptions {
                 | (allowEndSession ? WkNative.FLAG_ALLOW_END_SESSION : 0)
                 | (breakIfCtrlCIgnored ? WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED : 0)
                 | (ctrlCExitCode ? WkNative.FLAG_CTRL_C_EXIT_CODE : 0)
+                | (allowThreadQuit ? WkNative.FLAG_ALLOW_THREAD_QUIT : 0)
                 | (signal == Signal.KILL ? WkNative.FLAG_ALLOW_TERMINATE : 0); // naming KILL is the opt-in
         o.closeEndMs = closeEndsProcess == null
                 ? 0

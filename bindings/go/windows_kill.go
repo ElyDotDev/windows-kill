@@ -78,6 +78,11 @@ type Options struct {
 	// ReasonFlagRequired.
 	AllowEndSession bool
 
+	// AllowThreadQuit: SigTerm to a program with no window at all, only a message loop, posts WM_QUIT to its
+	// threads, so the loop ends and it exits on its own. Never sent to a program with a window. Without it,
+	// such a program gives ReasonNoWindow. Added in 4.0.0-beta.15.
+	AllowThreadQuit bool
+
 	// BreakIfCtrlCIgnored (SigInt only): if the process ignores Ctrl+C, send SigBreak instead, in the same
 	// call; Result.SentBreak says so. A process without a Ctrl+Break handler is ended at once, with no
 	// cleanup, which is why it's opt-in.
@@ -283,6 +288,7 @@ const (
 	flagAllowEndSession  = 0x20
 	flagBreakIfIgnored   = 0x40
 	flagCtrlCExitCode    = 0x80
+	flagAllowThreadQuit  = 0x100
 	noteOthersMayHave    = 0x01
 	noteProcessNotEnded  = 0x02
 	noteCtrlCIgnored     = 0x04
@@ -321,6 +327,9 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	}
 	if o.AllowEndSession {
 		opts.flags |= flagAllowEndSession
+	}
+	if o.AllowThreadQuit {
+		opts.flags |= flagAllowThreadQuit
 	}
 	if o.BreakIfCtrlCIgnored {
 		opts.flags |= flagBreakIfIgnored

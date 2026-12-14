@@ -77,6 +77,10 @@ function Send-ProcessSignal {
     SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the
     end-session messages to its hidden windows.
 
+    .PARAMETER AllowThreadQuit
+    SIGTERM to a program with no window at all, only a message loop: post WM_QUIT to its threads, so the loop
+    ends and it exits on its own. Never sent to a program with a window. Added in 4.0.0-beta.15.
+
     .PARAMETER BreakIfCtrlCIgnored
     With SIGINT: if the process ignores Ctrl+C, send SIGBREAK instead (SentBreak says so). A process without
     a Ctrl+Break handler is ended at once, with no cleanup.
@@ -111,6 +115,7 @@ function Send-ProcessSignal {
         [double]$ForceAfter = -1,
         [switch]$AllowConsoleWide,
         [switch]$AllowEndSession,
+        [switch]$AllowThreadQuit,
         [switch]$BreakIfCtrlCIgnored,
         [switch]$CtrlCExitCode,
         [switch]$CloseEndsProcess
@@ -128,6 +133,7 @@ function Send-ProcessSignal {
         if ($EndBatchPrompt) { $options.Add('--end-batch-prompt') }
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
+        if ($AllowThreadQuit) { $options.Add('--allow-thread-quit') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ignored') }
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         $action = "send $Signal"

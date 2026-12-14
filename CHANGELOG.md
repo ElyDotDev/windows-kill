@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### SIGTERM to a program with no window
+- New opt-in `WK_FLAG_ALLOW_THREAD_QUIT` (`--allow-thread-quit`, `allow_thread_quit`, `allowThreadQuit`, `AllowThreadQuit`, `-AllowThreadQuit`): `SIGTERM` to a GUI program with no window at all, only a message loop, posts WM_QUIT to its threads, as NSSM does. Its loop ends and it runs its own exit path; the status is "requested". Before, and still without the flag, such a program gives reason `no-window`. It is never sent to a program with a window, since WM_QUIT would end it without asking.
+
 ### Documentation
 - The C header, the command line's `--help` and the migration guide say what the package READMEs already did: PowerShell doesn't end on the Ctrl+Break that `--break-if-ignored` sends, but stops in its debugger; `SIGCLOSE` or `SIGTERM` end it.
 
