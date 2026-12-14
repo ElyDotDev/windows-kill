@@ -128,7 +128,7 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree,
 	return tree, nil
 }
 
-// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.15".
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.16".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
 		return "", err
