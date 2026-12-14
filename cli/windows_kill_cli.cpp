@@ -2,6 +2,7 @@
  * windows-kill - send a POSIX-style signal to a process by PID.
  *
  * Usage: windows-kill [options] -SIGNAL PID
+ *        windows-kill [--wait=MS] [--force-after=MS] --service=NAME   (stop a Windows service, as `sc stop`)
  *   -SIGINT | -2       Ctrl+C
  *   -SIGBREAK | -1     Ctrl+Break
  *   -SIGCLOSE | -3     console close event, to the target only
@@ -53,6 +54,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <string>
 #include <vector>
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
@@ -190,6 +192,7 @@ void print_version() {
 void print_help() {
     std::printf("You should give the signal type and the pid to send the signal.\n"
                 "Example: windows-kill -SIGINT 1236\n"
+                "Or stop a Windows service, as `sc stop` does: windows-kill --service=NAME\n"
                 "Options:\n"
                 "  -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)\n"
                 "  -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)\n"
@@ -241,6 +244,10 @@ void print_help() {
                 "                     ends by Ctrl+C, that cmd.exe asks \"Terminate batch job (Y/N)?\";\n"
                 "                     end it then (watched for --wait, or 5000 ms without it). Not for\n"
                 "                     an interactive cmd.exe, which it would close\n"
+                "  --service=NAME     instead of a signal and pid: stop the Windows service NAME (its\n"
+                "                     service name, as `sc query` shows) through the Service Control\n"
+                "                     Manager. --wait waits for it to stop; --force-after ends its\n"
+                "                     process, if it has one of its own. Usually needs admin rights\n"
                 "  --trace            print each delivery attempt to stderr\n"
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
                 "                     code is the same\n"
@@ -453,6 +460,51 @@ int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal si
     return code;
 }
 
+/* --service=NAME: wk_stop_service, then the reports. */
+int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned long wait_ms, long force_after_ms) {
+    const int length = MultiByteToWideChar(CP_ACP, 0, name, -1, nullptr, 0);
+    std::wstring wide(length > 0 ? static_cast<std::size_t>(length) : 1, L'\0');
+    if (length <= 0 || MultiByteToWideChar(CP_ACP, 0, name, -1, wide.data(), length) != length) {
+        std::fprintf(stderr, "Invalid service name: %s\n", name);
+        return kUsage;
+    }
+    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flags, 0};
+    const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
+                               force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
+    wk_process_result r{};
+    wk_stop_service(wide.c_str(), &opts, &wait, nullptr, &r);
+    int code = exit_for(r.status);
+    if (wk_succeeded(r.status) && wait_requested) {
+        code = r.exited == 1 ? kOk : kStillRunning;
+    }
+    if (g_json) {
+        std::printf("{\"ok\":%s,\"requested\":%s,\"service\":", json_bool(wk_succeeded(r.status)),
+                    json_bool(r.status == WK_REQUESTED));
+        print_json_text(name);
+        std::printf(",\"pid\":%lu,\"status\":\"%s\",\"win32_error\":%lu,\"exited\":%s,\"forced\":%s}\n",
+                    static_cast<unsigned long>(r.pid), status_key(r.status), static_cast<unsigned long>(r.win32_error),
+                    r.exited < 0 ? "null" : json_bool(r.exited == 1), json_bool(r.forced != 0));
+        return code;
+    }
+    if (!wk_succeeded(r.status)) {
+        std::fprintf(stderr, "Error: could not stop service %s: %s (win32 error %lu).\n", name,
+                     wk_status_string(r.status), static_cast<unsigned long>(r.win32_error));
+        return code;
+    }
+    std::printf("Stop requested. service: %s | pid: %lu\n", name, static_cast<unsigned long>(r.pid));
+    if (r.forced != 0) {
+        std::printf("Service %s had not stopped after %ld ms: its process was ended.\n", name, force_after_ms);
+    }
+    if (wait_requested) {
+        if (r.exited == 1) {
+            std::printf("Service %s stopped.\n", name);
+        } else {
+            std::fprintf(stderr, "Service %s has not stopped after %lu ms.\n", name, wait_ms);
+        }
+    }
+    return code;
+}
+
 /*
  * --tree and --children: wk_send_tree, which signals the descendants deepest first, then (with --tree) the
  * target, each through a handle held from before the sends; then the reports. A process that has exited by
@@ -604,9 +656,10 @@ int main(int argc, char* argv[]) {
     bool wait_requested = false; /* --wait=0 is a request too: check at once whether it has exited */
     long force_after_ms = -1;    /* --force-after; -1: never */
     uint32_t close_end_ms = 0;
-    bool tree = false;       /* --tree */
-    bool children = false;   /* --children */
-    bool end_prompt = false; /* --end-batch-prompt */
+    bool tree = false;             /* --tree */
+    bool children = false;         /* --children */
+    bool end_prompt = false;       /* --end-batch-prompt */
+    const char* service = nullptr; /* --service=NAME */
 
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
@@ -686,6 +739,14 @@ int main(int argc, char* argv[]) {
             close_end_ms = static_cast<uint32_t>(value);
             continue;
         }
+        if (std::strncmp(arg, "--service=", 10) == 0) {
+            service = arg + 10;
+            if (*service == '\0') {
+                std::fprintf(stderr, "--service needs a service name. Use -h for help.\n");
+                return kUsage;
+            }
+            continue;
+        }
         if (std::strcmp(arg, "--tree") == 0) {
             tree = true;
             continue;
@@ -726,6 +787,31 @@ int main(int argc, char* argv[]) {
         pid_text = arg;
     }
 
+    if (service != nullptr) {
+        if (signal != nullptr || pid_text != nullptr || tree || children || end_prompt || close_end_ms != 0 ||
+            methods != WK_METHOD_DEFAULT || (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0) {
+            std::fprintf(stderr, "--service takes no signal or pid, and of the options only --wait, --force-after, "
+                                 "--ctrl-c-exit-code, --trace and --json. Use -h for help.\n");
+            return kUsage;
+        }
+        if (force_after_ms >= 0) {
+            if (!wait_requested) {
+                wait_ms = static_cast<unsigned long>(force_after_ms) + 5000 > kMaxWaitMs
+                              ? kMaxWaitMs
+                              : static_cast<unsigned long>(force_after_ms) + 5000;
+                wait_requested = true;
+            } else if (wait_ms < static_cast<unsigned long>(force_after_ms)) {
+                std::fprintf(stderr, "--wait can't be less than --force-after. Use -h for help.\n");
+                return kUsage;
+            }
+        }
+#if defined(_WIN32)
+        return run_service(service, flags, wait_requested, wait_ms, force_after_ms);
+#else
+        std::fprintf(stderr, "--service is supported on Windows only.\n");
+        return kUsage;
+#endif
+    }
     if (signal == nullptr || pid_text == nullptr) {
         std::fprintf(stderr, "Not enough argument. Use -h for help.\n");
         return kUsage;
