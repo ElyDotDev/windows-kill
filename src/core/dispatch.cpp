@@ -177,6 +177,8 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     } else {
         result.reason = WK_REASON_NONE;
     }
+    /* Why Ctrl+Break was tried (WK_FLAG_BREAK_IF_CTRL_C_IGNORED), though it couldn't be sent. */
+    result.notes = ctrl_c_note & WK_NOTE_CTRL_C_IGNORED;
     return result;
 }
 

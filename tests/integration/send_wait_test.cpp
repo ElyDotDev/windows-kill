@@ -338,9 +338,9 @@ void test_shutdown() {
 }
 
 void test_break_if_ctrl_c_ignored() {
-    enum class Case { Flagged, NoFlag };
-    for (const Case c : {Case::Flagged, Case::NoFlag}) {
-        const wchar_t* name = c == Case::Flagged ? L"brk" : L"nobrk";
+    enum class Case { Flagged, NoFlag, Unsendable }; /* Unsendable: only the helper, which can't send it alone */
+    for (const Case c : {Case::Flagged, Case::NoFlag, Case::Unsendable}) {
+        const wchar_t* name = c == Case::Flagged ? L"brk" : c == Case::NoFlag ? L"nobrk" : L"unsent";
         const std::wstring ready = g_dir + L"\\" + name + L".ready";
         const std::wstring signals = g_dir + L"\\" + name + L".signals";
         DeleteFileW(ready.c_str());
@@ -353,8 +353,9 @@ void test_break_if_ctrl_c_ignored() {
         }
         DWORD pid = 0;
         CHECK(read_pid(ready, kReadyTimeoutMs, pid)); /* written once its handler is installed */
-        const std::uint32_t flags = c == Case::Flagged ? WK_FLAG_BREAK_IF_CTRL_C_IGNORED : 0u;
-        const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flags, 0};
+        const std::uint32_t flags = c != Case::NoFlag ? WK_FLAG_BREAK_IF_CTRL_C_IGNORED : 0u;
+        const wk_options opts{sizeof(wk_options), c == Case::Unsendable ? WK_METHOD_HELPER_ATTACH : WK_METHOD_DEFAULT,
+                              flags, 0};
         const wk_wait_options w = waiting(c == Case::Flagged ? 5000 : 1500);
         wk_process_result r{};
         const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGINT, &opts, &w, nullptr, &r);
@@ -362,6 +363,9 @@ void test_break_if_ctrl_c_ignored() {
         if (c == Case::Flagged) {
             CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0);
             CHECK((r.notes & WK_NOTE_SENT_BREAK) != 0 && r.exited == 1 && handled);
+        } else if (c == Case::Unsendable) {
+            /* Nothing sent, but the note says why Ctrl+Break was tried. */
+            CHECK(status == WK_ERR_METHOD_UNAVAILABLE && r.notes == WK_NOTE_CTRL_C_IGNORED && !handled);
         } else {
             CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0);
             CHECK((r.notes & WK_NOTE_SENT_BREAK) == 0 && r.exited == 0 && !handled);
