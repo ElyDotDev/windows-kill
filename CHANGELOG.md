@@ -26,6 +26,7 @@ Still a beta: details may change before 4.0.0.
 - `WK_API_VERSION`: it only repeated `WK_VERSION_MAJOR`. Use `WK_VERSION_MAJOR`, or `wk_version()` at run time.
 
 ### Docs
+- The README says every package is equally supported: no official and community tiers.
 - `--method=helper` for machines whose security software blocks starting a thread in another process; the trust a `wk_set_helper_dir` folder (or UNC share) needs; why the Go module's binaries are only in release tags; and, in every package README, the `force_after` refusals for a service (shared process, driver, starting or stopping).
 
 ### Build
