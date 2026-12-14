@@ -145,7 +145,6 @@ int wmain(int argc, wchar_t* argv[]) {
         release(child);
         return 1;
     }
-    Sleep(kSettleMs);
     const long helper_exit = run_cli(cli, L"-SIGINT " + std::to_wstring(child_pid) + L" --method=helper");
     const long child_exit = wait_for_exit(child, kExitTimeoutMs);
     const bool child_got = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;

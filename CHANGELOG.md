@@ -46,6 +46,7 @@ Still a beta: details may change before 4.0.0.
 - `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`.
 
 ### Tests
+- The integration tests wait for a child's ready file, written once its handler or window exists, and no longer add a fixed second after it. Fixed waits remain only for processes that can't write one (cmd.exe, ping) and for windows in which a signal must not arrive.
 - `tests/vectors/result-names.json` lists every status and reason with its name. Every package's tests (Python, npm, Rust, .NET, Go, Java) and the command line's `--json` names (which PowerShell reads) are checked against it, and the Python tests check it against the C header, so a status or reason added to the library and missed in a package fails its tests.
 
 ## 4.0.0-beta.15

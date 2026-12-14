@@ -70,7 +70,6 @@ int wmain(int argc, wchar_t* argv[]) {
         release(host);
         return 1;
     }
-    Sleep(kSettleMs);
 
     Child cli;
     const std::wstring cli_args =
