@@ -64,7 +64,8 @@ int wmain(int argc, wchar_t* argv[]) {
     g_signals_file = dir + L"\\" + name + L".signals";
 
     const bool ignore_ctrl_c = argc == 5 && std::wcscmp(argv[4], L"ignore-ctrl-c") == 0;
-    if (!SetConsoleCtrlHandler(on_ctrl, TRUE) || (ignore_ctrl_c && !SetConsoleCtrlHandler(nullptr, TRUE))) {
+    /* Ctrl+C on even when started with it off (`start /b`), unless asked to ignore it. */
+    if (!SetConsoleCtrlHandler(on_ctrl, TRUE) || !SetConsoleCtrlHandler(nullptr, ignore_ctrl_c ? TRUE : FALSE)) {
         return 4;
     }
 
