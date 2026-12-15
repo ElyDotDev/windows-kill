@@ -95,11 +95,11 @@ function Send-ProcessSignal {
     .PARAMETER Tree
     Signal the process and all its descendants, deepest first, each alone.
 
-    .PARAMETER ChildrenOnly
+    .PARAMETER DescendantsOnly
     Signal only its descendants.
 
     .PARAMETER EndBatchPrompt
-    With -Tree or -ChildrenOnly: a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by
+    With -Tree or -DescendantsOnly: a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by
     Ctrl+C, and waits. This ends it then (watched for within -Wait, or for 5 s without it). Not for an
     interactive cmd.exe, which it would close.
 
@@ -147,7 +147,7 @@ function Send-ProcessSignal {
         [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
         [string]$Signal = 'SIGTERM',
         [switch]$Tree,
-        [switch]$ChildrenOnly,
+        [switch]$DescendantsOnly,
         [switch]$EndBatchPrompt,
         [ValidateRange(0, 3600)]
         [double]$Wait = -1,
@@ -169,7 +169,7 @@ function Send-ProcessSignal {
         $options.Add('--json')
         if ($Signal -eq 'SIGKILL') { $options.Add('--allow-terminate') } # naming SIGKILL is the opt-in
         if ($Tree) { $options.Add('--tree') }
-        if ($ChildrenOnly) { $options.Add('--children') }
+        if ($DescendantsOnly) { $options.Add('--descendants-only') }
         if ($EndBatchPrompt) { $options.Add('--end-batch-prompt') }
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
@@ -180,7 +180,7 @@ function Send-ProcessSignal {
         if ($BreakIfCtrlCIgnored -and $Signal -eq 'SIGINT') {
             $action += ' (SIGBREAK instead if it ignores Ctrl+C; one without a Ctrl+Break handler ends without cleanup)'
         }
-        if ($EndBatchPrompt -and ($Tree -or $ChildrenOnly) -and $Signal -in 'SIGINT', 'SIGBREAK') {
+        if ($EndBatchPrompt -and ($Tree -or $DescendantsOnly) -and $Signal -in 'SIGINT', 'SIGBREAK') {
             $action += ', and end a cmd.exe left at "Terminate batch job (Y/N)?"'
         }
         if ($CloseEndsProcess) { $options.Add('--close-ends-process') }
@@ -197,7 +197,7 @@ function Send-ProcessSignal {
             $result = $null
             if ($stdout.Trim()) {
                 $json = $stdout | ConvertFrom-Json
-                $result = ConvertTo-Result $json $(if ($Tree -or $ChildrenOnly) { 'WindowsKill.TreeResult' } else { 'WindowsKill.Result' })
+                $result = ConvertTo-Result $json $(if ($Tree -or $DescendantsOnly) { 'WindowsKill.TreeResult' } else { 'WindowsKill.Result' })
             }
             # Before the exit code: one that ignores Ctrl+C often outlasts -Wait, and the timeout alone wouldn't say why.
             if ($result) {

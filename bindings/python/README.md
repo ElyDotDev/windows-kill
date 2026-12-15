@@ -60,7 +60,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | Function | Returns |
 | --- | --- |
 | `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillResult` |
-| `kill_tree(target, signal="SIGTERM", *, include_root=True, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillTreeResult` |
+| `kill_tree(target, signal="SIGTERM", *, descendants_only=False, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillTreeResult` |
 | `stop_service(name, *, wait=None, force_after=None, reject=True, ctrl_c_exit_code=False, trace=False)` | Stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name (as `sc query` shows). `wait` waits for it to stop; `force_after` ends its process if it hasn't by then (only a service with a process of its own; refused, with nothing sent, for a shared `svchost` process, a driver, or a service already starting or stopping). Returns a `ServiceStopResult` (`ok`, `service`, `pid`, `status`, `win32_error`, `exited`, `forced`). Usually needs administrator rights. Windows only; added in 4.0.0b15. |
 | `kill_async(...)`, `kill_tree_async(...)` | The same, awaitable. |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
@@ -99,7 +99,7 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
 | `methods` | `Sequence[KillMethod]` | Delivery methods to allow: `"kernel32"`, `"helper"`, `"window"`, `"terminate"`. The default is right for nearly everyone. |
 | `trace` | `bool` | Write each delivery attempt to stderr. |
-| `include_root` | `bool` | Trees only: `False` signals the descendants alone; with none, `ESRCH` (`list_status` `"no-such-process"`). Default `True`. |
+| `descendants_only` | `bool` | Trees only: `True` signals the descendants alone, not the process itself; with none, `ESRCH` (`list_status` `"no-such-process"`). Default `False`. Renamed from `include_root` (its opposite) in 4.0.0b16. |
 
 Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited for with its own `wait()`, and forced with its own `send_signal()`. On Linux, a call with `wait` or `force_after` signals, waits for and forces any other process through a pidfd opened before the signal, so a PID reused after that is never hit (an `asyncio` subprocess already reaped by its child watcher, but not yet marked as exited, is the gap before it); a call without them signals by PID, as `os.kill` does. Where no pidfd can be opened (a kernel before 5.3, or a sandbox that blocks it), and on macOS, it goes by PID: polling and `os.kill`.
 

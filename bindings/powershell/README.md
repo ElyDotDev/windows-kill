@@ -24,7 +24,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | `-Id` | The process ID. Objects from `Get-Process` bind from the pipeline. |
 | `-Signal` | `SIGINT` (Ctrl+C), `SIGBREAK` (Ctrl+Break), `SIGCLOSE` (the console close), `SIGSHUTDOWN` (the shutdown event, as when Windows shuts down: .NET apps on the Generic Host stop gracefully on it), `SIGTERM` (the default: asks the app to close, as clicking X would) or `SIGKILL` (ends it at once). |
 | `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?"; if a child of it ends by Ctrl+C it asks all the same, and `-EndBatchPrompt` ends it then (not for an interactive `cmd.exe`, which it would close). |
-| `-ChildrenOnly` | Signals only its descendants. |
+| `-DescendantsOnly` | Signals only its descendants. |
 | `-Wait` | Seconds to wait for it to exit. Still running then is an error. |
 | `-ForceAfter` | Seconds after which a process still running is ended. Nothing is forced if the signal itself didn't get through. |
 | `-AllowConsoleWide` | Lets Ctrl+C and Ctrl+Break reach the whole console when the target can't be signaled alone. |
@@ -36,7 +36,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 
 It supports `-WhatIf` and `-Confirm`.
 
-Each process gives a result object (`WindowsKill.Result`, or `WindowsKill.TreeResult` with `-Tree` and `-ChildrenOnly`, whose `Processes` lists each one): `Ok`, `Pid`, `Signal`, `Method`, `Exited`, `Forced` and more, the same fields as the npm and Python packages' results. A failure is a non-terminating error whose `TargetObject` is that result; add `-ErrorAction Stop` to stop on it. The error category says what went wrong: `ObjectNotFound` (no such process), `PermissionDenied`, `OperationTimeout` (still running after `-Wait`), `InvalidArgument`.
+Each process gives a result object (`WindowsKill.Result`, or `WindowsKill.TreeResult` with `-Tree` and `-DescendantsOnly`, whose `Processes` lists each one): `Ok`, `Pid`, `Signal`, `Method`, `Exited`, `Forced` and more, the same fields as the npm and Python packages' results. A failure is a non-terminating error whose `TargetObject` is that result; add `-ErrorAction Stop` to stop on it. The error category says what went wrong: `ObjectNotFound` (no such process), `PermissionDenied`, `OperationTimeout` (still running after `-Wait`), `InvalidArgument`.
 
 A process started in a new process group without a console of its own (and anything it starts) ignores Ctrl+C: it is delivered and reported sent, but nothing happens: the result's `CtrlCIgnored` is true and a warning says so (when it can be read). `SIGBREAK` reaches it; `-BreakIfCtrlCIgnored` sends it in that case, and `SentBreak` says so. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GuiProgram` tells you the target was a GUI program; `SIGTERM` asks it to close instead.
 

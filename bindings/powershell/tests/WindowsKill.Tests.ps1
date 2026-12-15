@@ -167,7 +167,7 @@ Describe 'Send-ProcessSignal' {
         }
     }
 
-    It 'signals a tree, and -ChildrenOnly with no children is no such process' {
+    It 'signals a tree, and -DescendantsOnly with no children is no such process' {
         $target = Start-Target
         $tree = Send-ProcessSignal $target.Id SIGINT -Tree -Wait 10
         $tree.Ok | Should -BeTrue
@@ -176,7 +176,7 @@ Describe 'Send-ProcessSignal' {
         $tree.Processes[0].Exited | Should -BeTrue
 
         $lone = Start-Target
-        { Send-ProcessSignal $lone.Id SIGINT -ChildrenOnly -ErrorAction Stop } | Should -Throw '*no such process*'
+        { Send-ProcessSignal $lone.Id SIGINT -DescendantsOnly -ErrorAction Stop } | Should -Throw '*no such process*'
         Stop-Process -Id $lone.Id -Force
     }
 

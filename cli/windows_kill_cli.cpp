@@ -23,16 +23,16 @@
  *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
  *   --ctrl-c-exit-code  end a process (SIGKILL, --force-after) with exit code 0xC000013A, not 1
  *   --tree             the process and all its descendants, deepest first, each on its own
- *   --children         its descendants only
- *   --end-batch-prompt  with --tree or --children, end a skipped cmd.exe left at its batch prompt
+ *   --descendants-only         its descendants only
+ *   --end-batch-prompt  with --tree or --descendants-only, end a skipped cmd.exe left at its batch prompt
  *   --trace            print each delivery attempt to stderr
  *   --json             print the result as one JSON object on stdout, and nothing else
  *
  * Exit codes: 0 success; 1 usage; 2 invalid argument; 3 no such process; 4 permission denied;
  * 5 target not attached to a console; 6 no delivery method succeeded; 7 system error;
  * 8 still running (after --wait, or -SIGCLOSE --close-ends-process could not end it). With --tree or
- * --children: 0 only if every process got the signal (one that exited meanwhile counts), otherwise the
- * first failure's code; --children with no child processes is 3.
+ * --descendants-only: 0 only if every process got the signal (one that exited meanwhile counts), otherwise the
+ * first failure's code; --descendants-only with no child processes is 3.
  *
  * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
  * is also the library's native helper: run with --wk-helper first, it is wk-helper-*.exe instead of
@@ -245,8 +245,8 @@ void print_help() {
                 "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
                 "                     and Ctrl+Break (it goes on when they exit). Not with\n"
                 "                     --allow-console-wide or --close-ends-process\n"
-                "  --children         signal its descendants only; exit 3 if it has none\n"
-                "  --end-batch-prompt  with --tree or --children: if a child of a skipped cmd.exe\n"
+                "  --descendants-only signal its descendants only; exit 3 if it has none\n"
+                "  --end-batch-prompt  with --tree or --descendants-only: if a child of a skipped cmd.exe\n"
                 "                     ends by Ctrl+C, that cmd.exe asks \"Terminate batch job (Y/N)?\";\n"
                 "                     end it then (watched for --wait, or 5000 ms without it). Not for\n"
                 "                     an interactive cmd.exe, which it would close\n"
@@ -467,7 +467,7 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
 }
 
 #if defined(_WIN32)
-/* --json for --tree and --children; returns code. list_status is about listing the tree, as in the packages. */
+/* --json for --tree and --descendants-only; returns code. list_status is about listing the tree, as in the packages. */
 int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened,
                 std::span<const wk_process_result> entries) {
     if (!g_json) {
@@ -565,7 +565,7 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
 }
 
 /*
- * --tree and --children: wk_send_tree, which signals the descendants deepest first, then (with --tree) the
+ * --tree and --descendants-only: wk_send_tree, which signals the descendants deepest first, then (with --tree) the
  * target, each through a handle held from before the sends; then the reports. A process that has exited by
  * its turn counts as done.
  */
@@ -686,7 +686,7 @@ int run(int argc, char* argv[]) {
     long force_after_ms = -1;    /* --force-after; -1: never */
     uint32_t close_end_ms = 0;
     bool tree = false;             /* --tree */
-    bool children = false;         /* --children */
+    bool children = false;         /* --descendants-only */
     bool end_prompt = false;       /* --end-batch-prompt */
     const char* service = nullptr; /* --service=NAME */
 
@@ -780,7 +780,7 @@ int run(int argc, char* argv[]) {
             tree = true;
             continue;
         }
-        if (std::strcmp(arg, "--children") == 0) {
+        if (std::strcmp(arg, "--descendants-only") == 0) {
             children = true;
             continue;
         }
@@ -865,21 +865,22 @@ int run(int argc, char* argv[]) {
     }
 
     if (tree && children) {
-        std::fprintf(stderr, "--tree and --children can't be used together. Use -h for help.\n");
+        std::fprintf(stderr, "--tree and --descendants-only can't be used together. Use -h for help.\n");
         return kUsage;
     }
     if (end_prompt && !tree && !children) {
-        std::fprintf(stderr, "--end-batch-prompt is for --tree and --children. Use -h for help.\n");
+        std::fprintf(stderr, "--end-batch-prompt is for --tree and --descendants-only. Use -h for help.\n");
         return kUsage;
     }
     if ((tree || children) && close_end_ms != 0) {
         /* It would wait for each process's handler in turn; a real console close reaches them all at once. */
-        std::fprintf(stderr, "--close-ends-process can't be used with --tree or --children. Use -h for help.\n");
+        std::fprintf(stderr,
+                     "--close-ends-process can't be used with --tree or --descendants-only. Use -h for help.\n");
         return kUsage;
     }
     if ((tree || children) && (flags & WK_FLAG_ALLOW_CONSOLE_WIDE) != 0) {
         /* A console-wide send reaches every process on the console, so a tree on one console would get it twice. */
-        std::fprintf(stderr, "--tree and --children signal each process alone: not with --allow-console-wide. "
+        std::fprintf(stderr, "--tree and --descendants-only signal each process alone: not with --allow-console-wide. "
                              "Use -h for help.\n");
         return kUsage;
     }
@@ -906,7 +907,7 @@ int run(int argc, char* argv[]) {
 #if defined(_WIN32)
         return run_tree(pid, signal->sig, opts, tree, end_prompt, wait_requested, wait_ms, force_after_ms);
 #else
-        std::fprintf(stderr, "--tree and --children are supported on Windows only.\n");
+        std::fprintf(stderr, "--tree and --descendants-only are supported on Windows only.\n");
         return kUsage;
 #endif
     }

@@ -174,7 +174,7 @@ def test_kill_tree_deepest_first_each_process_once(pids: list[int]) -> None:
 def test_kill_tree_without_the_root(pids: list[int]) -> None:
     _, started, log = start_child(depth=1)
     pids.extend(started)
-    result = wk.kill_tree(started[1], "SIGINT", include_root=False, wait=15)
+    result = wk.kill_tree(started[1], "SIGINT", descendants_only=True, wait=15)
     assert [p.pid for p in result.processes] == [started[0]]
     assert logged(log) == [f"{started[0]} SIGINT"]
     assert is_running(started[1]), "the root still runs"

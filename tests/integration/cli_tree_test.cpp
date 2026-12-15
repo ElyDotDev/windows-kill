@@ -1,13 +1,13 @@
 /*
- * Process tree test: wk_open_descendants and the CLI's --tree and --children. Windows only.
+ * Process tree test: wk_open_descendants and the CLI's --tree and --descendants-only. Windows only.
  *
  * Each case starts a tree of wk_tree_node.exe (root -> child -> grandchild, on one new console):
  *
  *   - wk_open_descendants: the count query, a capacity too small, and the handles, grandchild first;
  *     wk_open_descendants_handle finds the same; wk_close_handles clears the array.
  *   - --tree --wait: all three get exactly one Ctrl+C and exit; the CLI exits 0.
- *   - --children --wait: the child and grandchild get one each, the root none; the CLI exits 0.
- *   - --children on a process without children: exit 3, nothing sent.
+ *   - --descendants-only --wait: the child and grandchild get one each, the root none; the CLI exits 0.
+ *   - --descendants-only on a process without children: exit 3, nothing sent.
  *   - --tree on `cmd /c wrap.cmd`, whose batch file runs a node and then a line more: the node gets
  *     Ctrl+C, cmd.exe is skipped (sent Ctrl+C, it would ask "Terminate batch job (Y/N)?" and hang),
  *     and the batch file goes on to its last line and ends.
@@ -224,8 +224,8 @@ void children_case(const std::wstring& cli) {
         ++failures;
         return;
     }
-    const long code = run_cli(cli, L"-SIGINT --children " + std::to_wstring(tree.pids[0]) + L" --wait=10000");
-    std::printf("--children exit=%ld signals root=%d child=%d grandchild=%d\n", code, signals_of(tree.names[0]),
+    const long code = run_cli(cli, L"-SIGINT --descendants-only " + std::to_wstring(tree.pids[0]) + L" --wait=10000");
+    std::printf("--descendants-only exit=%ld signals root=%d child=%d grandchild=%d\n", code, signals_of(tree.names[0]),
                 signals_of(tree.names[1]), signals_of(tree.names[2]));
     CHECK(code == 0);
     CHECK(signals_of(tree.names[0]) == 0);
@@ -241,8 +241,8 @@ void leaf_case(const std::wstring& cli) {
         ++failures;
         return;
     }
-    const long code = run_cli(cli, L"-SIGINT --children " + std::to_wstring(tree.pids[0]));
-    std::printf("--children on a leaf exit=%ld signals=%d\n", code, signals_of(tree.names[0]));
+    const long code = run_cli(cli, L"-SIGINT --descendants-only " + std::to_wstring(tree.pids[0]));
+    std::printf("--descendants-only on a leaf exit=%ld signals=%d\n", code, signals_of(tree.names[0]));
     CHECK(code == 3);
     CHECK(signals_of(tree.names[0]) == 0);
     CHECK(alive_after(tree.handles[0], 0));

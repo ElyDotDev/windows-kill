@@ -155,7 +155,7 @@ class KillTreeResult:
     unopened: int
     """Descendants this process can't open (an elevated process, say): not signaled."""
     processes: tuple[KillTreeEntry, ...]
-    """Deepest first; the process itself last (unless include_root is False)."""
+    """Deepest first; the process itself last (unless descendants_only)."""
 
 
 _ERRNOS: dict[str, int] = {
@@ -400,7 +400,7 @@ def _prepare(
     break_if_ctrl_c_ignored: object = False,
     ctrl_c_exit_code: object = False,
     close_ends_process: object = None,
-    include_root: object = True,
+    descendants_only: object = False,
     end_batch_prompt: object = False,
     tree: bool,
 ) -> _Request:
@@ -424,7 +424,7 @@ def _prepare(
         close_end_ms=0,
         wait_ms=wait_ms,
         force_after_ms=force_ms,
-        include_root=_check_bool("include_root", include_root),
+        include_root=not _check_bool("descendants_only", descendants_only),
         end_batch_prompt=_check_bool("end_batch_prompt", end_batch_prompt),
         exists_check=False,
         unsupported=False,
@@ -1076,7 +1076,7 @@ def kill_tree(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
     *,
-    include_root: bool = True,
+    descendants_only: bool = False,
     wait: float | None = None,
     force_after: float | None = None,
     reject: bool = True,
@@ -1109,7 +1109,7 @@ def kill_tree(
         allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
-        include_root=include_root,
+        descendants_only=descendants_only,
         end_batch_prompt=end_batch_prompt,
         tree=True,
     )
@@ -1228,7 +1228,7 @@ async def kill_tree_async(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
     *,
-    include_root: bool = True,
+    descendants_only: bool = False,
     wait: float | None = None,
     force_after: float | None = None,
     reject: bool = True,
@@ -1253,7 +1253,7 @@ async def kill_tree_async(
         allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
-        include_root=include_root,
+        descendants_only=descendants_only,
         end_batch_prompt=end_batch_prompt,
         tree=True,
     )
