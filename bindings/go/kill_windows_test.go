@@ -19,9 +19,14 @@ import (
 
 const createNewConsole = 0x10
 
+// system32 is the full path of a Windows program, so PATH can't put another in its place.
+func system32(name string) string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", name)
+}
+
 func ping(t *testing.T) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command("ping", "-n", "30", "127.0.0.1")
+	cmd := exec.Command(system32("ping.exe"), "-n", "30", "127.0.0.1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -130,7 +135,7 @@ func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
 }
 
 func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
-	cmd := exec.Command("cmd", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
+	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "ping -n 30 127.0.0.1 >nul")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -181,7 +186,7 @@ func TestExists(t *testing.T) {
 }
 
 func TestKillTreeProcessRefusesAWaitedProcess(t *testing.T) {
-	cmd := exec.Command("cmd", "/d", "/c", "exit 0")
+	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "exit 0")
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
