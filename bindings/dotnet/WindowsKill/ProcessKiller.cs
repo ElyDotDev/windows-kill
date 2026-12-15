@@ -324,7 +324,7 @@ public static class ProcessKiller
         ArgumentOutOfRangeException.ThrowIfNegative(processId);
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
-        WithCancel(cancellationToken, cancel => Native.wk_send_wait((uint)processId, (int)signal, ref opts, ref wait, cancel, ref r));
+        WithCancel(cancel => Native.wk_send_wait((uint)processId, (int)signal, ref opts, ref wait, cancel, ref r), cancellationToken);
         r.Pid = (uint)processId;
         return Result(r);
     }
@@ -358,7 +358,7 @@ public static class ProcessKiller
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
         var handle = process.SafeHandle;
-        WithCancel(cancellationToken, cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r));
+        WithCancel(cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
     }
 
@@ -385,7 +385,7 @@ public static class ProcessKiller
             EntrySize = (uint)Marshal.SizeOf<Native.ProcessResult>(),
         };
         var entries = IntPtr.Zero;
-        WithCancel(cancellationToken, cancel => Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t));
+        WithCancel(cancel => Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t), cancellationToken);
         var list = new List<Native.ProcessResult>();
         if (entries != IntPtr.Zero)
         {
@@ -445,7 +445,7 @@ public static class ProcessKiller
             throw new ArgumentException("must not contain a NUL", nameof(name));
         var (opts, wait) = Raw(Signal.Term, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
-        WithCancel(cancellationToken, cancel => _ = Native.wk_stop_service(name, ref opts, ref wait, cancel, ref r));
+        WithCancel(cancel => _ = Native.wk_stop_service(name, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
     }
 
@@ -505,7 +505,7 @@ public static class ProcessKiller
             throw new InvalidOperationException(problem);
     }
 
-    private static void WithCancel(CancellationToken token, Action<IntPtr> send)
+    private static void WithCancel(Action<IntPtr> send, CancellationToken token)
     {
         ThrowIfVersionProblem();
         token.ThrowIfCancellationRequested();
