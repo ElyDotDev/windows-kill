@@ -337,7 +337,7 @@ namespace {
 ULONG image_subsystem(void* process) {
     const NtQueryInformationProcessFn query = query_process_fn();
     if (query == nullptr) {
-        return false;
+        return 0;
     }
     SectionImageInformation info{};
     if (query(static_cast<HANDLE>(process), kProcessImageInformation, &info, sizeof(info), nullptr) < 0) {
