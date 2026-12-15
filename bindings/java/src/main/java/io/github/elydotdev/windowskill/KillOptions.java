@@ -110,11 +110,11 @@ public final class KillOptions {
      * When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed
      * in it would. This process is never signaled. Not for trees.
      */
-    public KillOptions allowConsoleWide() {
+    public KillOptions allowConsoleWide(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
-                true,
+                on,
                 closeEndsProcess,
                 methods,
                 trace,
@@ -124,6 +124,11 @@ public final class KillOptions {
                 endBatchPrompt,
                 ctrlCExitCode,
                 allowThreadQuit);
+    }
+
+    /** {@link #allowConsoleWide(boolean) allowConsoleWide(true)}. */
+    public KillOptions allowConsoleWide() {
+        return allowConsoleWide(true);
     }
 
     /**
@@ -131,7 +136,7 @@ public final class KillOptions {
      * with the end-session messages to its hidden windows. Without it, such an app gives {@link
      * KillReason#FLAG_REQUIRED}.
      */
-    public KillOptions allowEndSession() {
+    public KillOptions allowEndSession(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
@@ -140,11 +145,16 @@ public final class KillOptions {
                 methods,
                 trace,
                 descendantsOnly,
-                true,
+                on,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
                 allowThreadQuit);
+    }
+
+    /** {@link #allowEndSession(boolean) allowEndSession(true)}. */
+    public KillOptions allowEndSession() {
+        return allowEndSession(true);
     }
 
     /**
@@ -152,7 +162,7 @@ public final class KillOptions {
      * loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program gives
      * {@link KillReason#NO_WINDOW}. Added in 4.0.0-beta.15.
      */
-    public KillOptions allowThreadQuit() {
+    public KillOptions allowThreadQuit(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
@@ -165,7 +175,12 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                true);
+                on);
+    }
+
+    /** {@link #allowThreadQuit(boolean) allowThreadQuit(true)}. */
+    public KillOptions allowThreadQuit() {
+        return allowThreadQuit(true);
     }
 
     /**
@@ -173,7 +188,7 @@ public final class KillOptions {
      * {@link KillResult#sentBreak()} says so. A process without a Ctrl+Break handler is ended at once, with no
      * cleanup, which is why it's opt-in.
      */
-    public KillOptions breakIfCtrlCIgnored() {
+    public KillOptions breakIfCtrlCIgnored(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
@@ -183,10 +198,15 @@ public final class KillOptions {
                 trace,
                 descendantsOnly,
                 allowEndSession,
-                true,
+                on,
                 endBatchPrompt,
                 ctrlCExitCode,
                 allowThreadQuit);
+    }
+
+    /** {@link #breakIfCtrlCIgnored(boolean) breakIfCtrlCIgnored(true)}. */
+    public KillOptions breakIfCtrlCIgnored() {
+        return breakIfCtrlCIgnored(true);
     }
 
     /**
@@ -228,14 +248,14 @@ public final class KillOptions {
     }
 
     /** Write each delivery attempt to stderr. */
-    public KillOptions trace() {
+    public KillOptions trace(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
                 allowConsoleWide,
                 closeEndsProcess,
                 methods,
-                true,
+                on,
                 descendantsOnly,
                 allowEndSession,
                 breakIfCtrlCIgnored,
@@ -244,11 +264,16 @@ public final class KillOptions {
                 allowThreadQuit);
     }
 
+    /** {@link #trace(boolean) trace(true)}. */
+    public KillOptions trace() {
+        return trace(true);
+    }
+
     /**
      * Trees only: signal the descendants, not the process itself. With none, the tree fails with {@link
      * KillStatus#NO_SUCH_PROCESS}, as for a missing process.
      */
-    public KillOptions descendantsOnly() {
+    public KillOptions descendantsOnly(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
@@ -256,12 +281,17 @@ public final class KillOptions {
                 closeEndsProcess,
                 methods,
                 trace,
-                true,
+                on,
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
                 allowThreadQuit);
+    }
+
+    /** {@link #descendantsOnly(boolean) descendantsOnly(true)}. */
+    public KillOptions descendantsOnly() {
+        return descendantsOnly(true);
     }
 
     /**
@@ -269,7 +299,7 @@ public final class KillOptions {
      * This ends it then (watched for within the wait, or for 5 s without one). Not for an interactive cmd.exe, which
      * it would close. Added in 4.0.0-beta.14.
      */
-    public KillOptions endBatchPrompt() {
+    public KillOptions endBatchPrompt(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
@@ -280,16 +310,21 @@ public final class KillOptions {
                 descendantsOnly,
                 allowEndSession,
                 breakIfCtrlCIgnored,
-                true,
+                on,
                 ctrlCExitCode,
                 allowThreadQuit);
+    }
+
+    /** {@link #endBatchPrompt(boolean) endBatchPrompt(true)}. */
+    public KillOptions endBatchPrompt() {
+        return endBatchPrompt(true);
     }
 
     /**
      * {@link Signal#KILL} and {@link #forceAfter} end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT, as
      * Ctrl+C does) instead of 1, so its parent sees it as interrupted. Added in 4.0.0-beta.14.
      */
-    public KillOptions ctrlCExitCode() {
+    public KillOptions ctrlCExitCode(boolean on) {
         return new KillOptions(
                 wait,
                 forceAfter,
@@ -301,8 +336,13 @@ public final class KillOptions {
                 allowEndSession,
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
-                true,
+                on,
                 allowThreadQuit);
+    }
+
+    /** {@link #ctrlCExitCode(boolean) ctrlCExitCode(true)}. */
+    public KillOptions ctrlCExitCode() {
+        return ctrlCExitCode(true);
     }
 
     WkNative.Options raw(Signal signal) {

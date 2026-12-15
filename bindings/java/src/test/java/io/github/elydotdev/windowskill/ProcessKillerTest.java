@@ -78,6 +78,43 @@ class ProcessKillerTest {
         assertTrue(new KillResult(r).sentBreak());
     }
 
+    @Test
+    void booleanOptionsTurnOnAndOff() {
+        KillOptions on = KillOptions.defaults()
+                .allowConsoleWide(true)
+                .allowEndSession(true)
+                .allowThreadQuit(true)
+                .breakIfCtrlCIgnored(true)
+                .trace(true)
+                .ctrlCExitCode(true);
+        int flags = on.raw(Signal.INT).flags;
+        int all = WkNative.FLAG_ALLOW_CONSOLE_WIDE
+                | WkNative.FLAG_ALLOW_END_SESSION
+                | WkNative.FLAG_ALLOW_THREAD_QUIT
+                | WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED
+                | WkNative.FLAG_DEBUG_TRACE
+                | WkNative.FLAG_CTRL_C_EXIT_CODE;
+        assertEquals(all, flags & all);
+        KillOptions off = on.allowConsoleWide(false)
+                .allowEndSession(false)
+                .allowThreadQuit(false)
+                .breakIfCtrlCIgnored(false)
+                .trace(false)
+                .ctrlCExitCode(false);
+        assertEquals(0, off.raw(Signal.INT).flags & all);
+        assertEquals(
+                flags,
+                KillOptions.defaults()
+                        .allowConsoleWide()
+                        .allowEndSession()
+                        .allowThreadQuit()
+                        .breakIfCtrlCIgnored()
+                        .trace()
+                        .ctrlCExitCode()
+                        .raw(Signal.INT)
+                        .flags);
+    }
+
     /**
      * Every status and reason in tests/vectors/result-names.json, shared by every package's tests, maps to the
      * constant of that name (NO_SUCH_PROCESS for no-such-process).
