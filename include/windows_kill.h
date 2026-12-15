@@ -358,7 +358,9 @@ enum {
  *       A GUI program has no console handler of its own: if it registered one (SetConsoleCtrlHandler, as
  *       Electron, Node.js or a Python signal handler do), it ran; if not, Windows ended the program at once
  *       (exit code 0xC000013A), with no WM_CLOSE and no chance to save. Ctrl+C is usually ignored by a GUI
- *       program too (WK_NOTE_CTRL_C_IGNORED). WK_SIGTERM asks it to close instead. Added in 4.0.0-beta.16.
+ *       program too (WK_NOTE_CTRL_C_IGNORED). WK_SIGTERM asks it to close instead. A 32-bit caller reaches a
+ *       64-bit GUI program only through HELPER_ATTACH: Ctrl+C or Ctrl+Break, and only if it has a console
+ *       (WK_ERR_NOT_ATTACHED otherwise); a close or shutdown is WK_ERR_METHOD_UNAVAILABLE. Added in 4.0.0-beta.16.
  */
 #define WK_NOTE_GUI_PROGRAM 0x00000010u
 
