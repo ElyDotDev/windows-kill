@@ -77,10 +77,11 @@ Options:
   -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)
   -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it
                      exists but this account can't open it. Only --json goes with it
-  --method=LIST      methods to try: helper, kernel32, window, terminate
+  --method=LIST      methods to try: helper, kernel32, window, terminate.
+                     The list is used as given; --allow-* adds a method only without it
   --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows
                      does) for the handler, then end the process if it is still running
-  --allow-terminate  allow -SIGKILL
+  --allow-terminate  allow the terminate method (for -SIGKILL)
   --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's
                      console, as typing Ctrl+C there would (its children too). Used only
                      when the target can't be signaled alone
@@ -97,6 +98,14 @@ Options:
                      debugger instead (end it with -SIGCLOSE or -SIGTERM)
   --wait=MS          after a successful send or request, wait up to MS (at most 3600000)
                      for the process to exit; exit 8 if it is still running
+  --force-after=MS   if the process is still running MS after the signal, end it
+                     (TerminateProcess), then wait for it to exit. --wait defaults
+                     to MS + 5000. With --tree, MS counts from the last send, and
+                     it ends each process the signal reached, except a skipped
+                     cmd.exe
+  --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code
+                     0xC000013A, as Ctrl+C does, instead of 1: its parent sees it
+                     as interrupted
   --tree             signal the process and all its descendants (children, their
                      children...), deepest first, each to it alone. Exit 0 only if all
                      got it. A cmd.exe with child processes is skipped for Ctrl+C
@@ -107,14 +116,6 @@ Options:
                      ends by Ctrl+C, that cmd.exe asks "Terminate batch job (Y/N)?";
                      end it then (watched for --wait, or 5000 ms without it). Not for
                      an interactive cmd.exe, which it would close
-  --force-after=MS   if the process is still running MS after the signal, end it
-                     (TerminateProcess), then wait for it to exit. --wait defaults
-                     to MS + 5000. With --tree, MS counts from the last send, and
-                     it ends each process the signal reached, except a skipped
-                     cmd.exe
-  --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code
-                     0xC000013A, as Ctrl+C does, instead of 1: its parent sees it
-                     as interrupted
   --service=NAME     instead of a signal and pid: stop the Windows service NAME (its
                      service name, as `sc query` shows) through the Service Control
                      Manager. --wait waits for it to stop; --force-after ends its
@@ -440,8 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Runs the command with argv (sys.argv[1:] by default) and returns its exit code."""
     args = sys.argv[1:] if argv is None else list(argv)
     if not args:
-        print("Not enough argument. Use -h for help.", file=sys.stderr)
-        return _USAGE
+        return _usage("Not enough argument.")
     sig: str | None = None
     pid_text: str | None = None
     wait_ms: int | None = None
@@ -532,8 +532,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _usage("--wait can't be less than --force-after.")
         return _run_service(service, wait_ms, force_after_ms, options, as_json)
     if sig is None or pid_text is None:
-        print("Not enough argument. Use -h for help.", file=sys.stderr)
-        return _USAGE
+        return _usage("Not enough argument.")
     digits = pid_text.lstrip("0") if pid_text.isascii() and pid_text.isdigit() else ""
     pid = int(digits) if 0 < len(digits) <= 10 else 0  # longer can't be a PID (and int() may refuse it)
     if not 0 < pid <= (0xFFFFFFFF if sys.platform == "win32" else 0x7FFFFFFF):  # as os.kill takes them
