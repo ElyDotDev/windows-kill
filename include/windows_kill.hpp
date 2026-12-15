@@ -213,7 +213,8 @@ inline wk_result empty_c_result() noexcept {
 [[nodiscard]] inline result try_send(std::uint32_t pid, signal sig, const options& opts = {}) noexcept {
     const wk_options c_opts = detail::to_c(opts);
     wk_result r = detail::empty_c_result();
-    wk_send(pid, static_cast<wk_signal>(sig), &c_opts, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_send(pid, static_cast<wk_signal>(sig), &c_opts, &r));
     return detail::from_c(r);
 }
 
@@ -234,7 +235,8 @@ inline result send(std::uint32_t pid, signal sig, const options& opts = {}) {
 [[nodiscard]] inline result try_send_handle(void* process, signal sig, const options& opts = {}) noexcept {
     const wk_options c_opts = detail::to_c(opts);
     wk_result r = detail::empty_c_result();
-    wk_send_handle(process, static_cast<wk_signal>(sig), &c_opts, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_send_handle(process, static_cast<wk_signal>(sig), &c_opts, &r));
     return detail::from_c(r);
 }
 
@@ -250,7 +252,8 @@ inline result send_handle(void* process, signal sig, const options& opts = {}) {
 /* Whether process pid exists, as wk_process_exists tells (ok, no_such_process, permission, ...). Never throws. */
 [[nodiscard]] inline result try_process_exists(std::uint32_t pid) noexcept {
     wk_result r = detail::empty_c_result();
-    wk_process_exists(pid, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_process_exists(pid, &r));
     return detail::from_c(r);
 }
 
@@ -387,7 +390,8 @@ inline process_result checked(const process_result& r) {
     const wk_options c_opts = detail::to_c(opts);
     const wk_wait_options c_wait = detail::to_c(wait);
     wk_process_result r = detail::empty_c_process_result();
-    wk_send_wait(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_send_wait(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &r));
     return detail::from_c(r);
 }
 
@@ -404,7 +408,9 @@ inline process_result send_wait(std::uint32_t pid, signal sig, const options& op
     const wk_options c_opts = detail::to_c(opts);
     const wk_wait_options c_wait = detail::to_c(wait);
     wk_process_result r = detail::empty_c_process_result();
-    wk_send_wait_handle(process, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(
+        wk_send_wait_handle(process, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &r));
     return detail::from_c(r);
 }
 
@@ -426,7 +432,9 @@ inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts 
     c_tree.struct_size = static_cast<std::uint32_t>(sizeof(wk_tree_result));
     c_tree.entry_size = static_cast<std::uint32_t>(sizeof(wk_process_result));
     wk_process_result* c_entries = nullptr;
-    wk_send_tree(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &c_entries, &c_tree);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(
+        wk_send_tree(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &c_entries, &c_tree));
     /* Freed however this ends, a bad_alloc below included. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(c_entries, wk_free_results);
     if (c_tree.status != WK_OK) {
@@ -451,7 +459,8 @@ inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts 
     const wk_options c_opts = detail::to_c(opts);
     const wk_wait_options c_wait = detail::to_c(wait);
     wk_process_result r = detail::empty_c_process_result();
-    wk_stop_service(name, &c_opts, &c_wait, detail::to_c(cancel_by), &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_stop_service(name, &c_opts, &c_wait, detail::to_c(cancel_by), &r));
     return detail::from_c(r);
 }
 
