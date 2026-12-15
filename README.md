@@ -102,7 +102,7 @@ Each language runtime turns these events into its own signals, and acts on them 
 ## How it works
 For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread inside the target at Windows' own Ctrl handler, so the program reacts exactly as it would to the real key press, and nothing else on its console notices. A 64-bit windows-kill reaches 32-bit programs through a small helper, `wk-helper-x86.exe`. This needs permission to create a thread in the target, so a program running as administrator can't be reached from one that isn't.
 
-When that isn't possible, a helper attaches to the target's console and presses Ctrl+C there. Windows sends that to everyone on the console, so it's only used when the target is alone there, or when you ask for it with `--allow-console-wide`.
+When that isn't possible, a helper attaches to the target's console and presses Ctrl+C there. Windows sends that to everyone on the console, so it's only used when the target is alone there, or when you ask for it with `--allow-console-wide`. A 32-bit windows-kill can't start a thread in a 64-bit program, so this is its only way there: Ctrl+C and Ctrl+Break reach a 64-bit program that has a console, and the close and shutdown events are not supported (`method-unavailable`). A 64-bit GUI program without a console can't be reached at all (`not-attached`).
 
 Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`.
 
