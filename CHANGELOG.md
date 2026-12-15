@@ -31,7 +31,7 @@ Still a beta: details may change before 4.0.0.
 - Every package has it: `windows-kill -0 PID` (exit 0, 3 if not, 4 if it can't be opened; `--json` too), Rust `exists(pid)`, .NET `ProcessKiller.Exists(pid)`, Go `Exists(pid)`, Java `ProcessKiller.exists(pid)` and PowerShell `Test-Process -Id`, which are true also for a process that can't be opened. npm `kill(pid, 0)` and Python `kill(pid, 0)` call it on Windows, so the answer is the library's in every package.
 
 ### Console signals to a GUI program
-- New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program, through either console method. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
+- New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program, through either console method. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent. A 32-bit caller can't reach a 64-bit GUI program this way (it has no console to attach to, and the kernel32 method can't cross architectures): the result is `not-attached`, and nothing is sent.
 
 ### Helpers that can't start
 - A helper that can't start is reason `helper-missing` whatever the cause, with the launch error in `win32_error`: a bad `wk_set_helper_dir` folder (3), a damaged file (193), a block by AppLocker or Software Restriction Policies (1260) or WDAC (4551), or ACCESS_DENIED (5). Before, only "file not found" was; the rest came back as `not-supported`, and ACCESS_DENIED as `permission`, which blamed the target.
@@ -62,6 +62,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Rust
 - A `windows-gnu` build links libstdc++ in, so the program no longer needs `libstdc++-6.dll` next to it. The library's C++ compiles with warnings on again.
+- The crate is published through crates.io trusted publishing (OpenID Connect from the release workflow), with no stored token.
 
 ### npm
 - A Worker that ends cancels its calls still waiting: the wait ends, and a `forceAfter` it set never comes. Before, the call's thread waited on, and could force the process after the Worker was gone.
