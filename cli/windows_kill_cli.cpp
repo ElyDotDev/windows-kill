@@ -889,7 +889,7 @@ int run(int argc, char* argv[]) {
 
     if (signal->sig == 0) {
         if (tree || children || end_prompt || close_end_ms != 0 || wait_requested || force_after_ms >= 0 ||
-            methods != WK_METHOD_DEFAULT || (flags & ~WK_FLAG_DEBUG_TRACE) != 0) {
+            methods != WK_METHOD_DEFAULT || flags != 0) {
             std::fprintf(stderr, "-0 only checks that the process exists: no option but --json goes with it. "
                                  "Use -h for help.\n");
             return kUsage;
@@ -1007,10 +1007,17 @@ int wmain(int argc, wchar_t* argv[]) {
         utf8.resize(static_cast<std::size_t>(argc));
         pointers.assign(static_cast<std::size_t>(argc) + 1, nullptr);
         for (int i = 0; i < argc; ++i) {
-            const int length = WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, nullptr, 0, nullptr, nullptr);
+            /* Strict: an unpaired surrogate would become U+FFFD, and so could name another service. */
+            const int length =
+                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i], -1, nullptr, 0, nullptr, nullptr);
+            if (length == 0 && argv[i][0] != L'\0') {
+                std::fprintf(stderr, "Argument %d is not valid UTF-16. Use -h for help.\n", i);
+                return kUsage;
+            }
             if (length > 1) {
                 utf8[i].resize(static_cast<std::size_t>(length));
-                WideCharToMultiByte(CP_UTF8, 0, argv[i], -1, utf8[i].data(), length, nullptr, nullptr);
+                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i], -1, utf8[i].data(), length, nullptr,
+                                    nullptr);
                 utf8[i].resize(static_cast<std::size_t>(length - 1));
             }
             pointers[i] = utf8[i].data();

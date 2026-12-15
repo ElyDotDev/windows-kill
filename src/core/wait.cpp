@@ -760,8 +760,9 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
     if (to_force) {
         const Waited first = wait_stopped(service.handle, cancel, w.force_ms);
         if (first == Waited::Failed) {
-            r.win32_error = GetLastError(); /* not known whether it stopped: nothing is forced */
-            r.exited = -1;
+            /* Not known whether it stopped: nothing is forced, and the asked-for wait failed. */
+            r.win32_error = GetLastError();
+            r.status = WK_ERR_SYSTEM;
             return r;
         }
         if (first != Waited::Timeout) {
@@ -777,8 +778,10 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
     const Waited waited = wait_stopped(service.handle, cancel, left);
     if (waited == Waited::Failed) {
         r.win32_error = GetLastError();
+        r.status = WK_ERR_SYSTEM; /* forced stays set if its process was already ended */
+        return r;
     }
-    r.exited = waited == Waited::Exited ? 1 : waited == Waited::Failed ? -1 : 0;
+    r.exited = waited == Waited::Exited ? 1 : 0;
     return r;
 }
 

@@ -542,18 +542,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sys.platform == "win32" and pid & 3:
         print(f"Invalid pid: {pid_text} (a Windows process ID never has its two low bits set)", file=sys.stderr)
         return _USAGE
-    if sig == "0":
-        if (
-            tree
-            or children
-            or close_end_ms
-            or wait_ms is not None
-            or force_after_ms is not None
-            or set(options) - {"allow_terminate", "trace"}
-            or options["allow_terminate"]
-        ):
-            return _usage("-0 only checks that the process exists: no option but --json goes with it.")
-        return _run_exists(pid, as_json)
+    if sig == "0" and (
+        tree
+        or children
+        or close_end_ms
+        or wait_ms is not None
+        or force_after_ms is not None
+        or set(options) - {"allow_terminate"}
+        or options["allow_terminate"]
+    ):
+        return _usage("-0 only checks that the process exists: no option but --json goes with it.")
     if close_end_ms and sig != "SIGCLOSE":
         return _usage("--close-ends-process applies to -SIGCLOSE only.")
     if tree and children:
@@ -575,6 +573,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000
     try:
+        if sig == "0":
+            return _run_exists(pid, as_json)
         if tree or children:
             return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
         return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)

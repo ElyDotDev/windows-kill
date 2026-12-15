@@ -169,7 +169,7 @@ export type KillTreeSyncOptions = Omit<KillTreeOptions, 'cancelSignal'>;
 interface KillResultCommon {
   pid: number;
   signal: string | number;
-  /** How it was delivered: a Windows method, 'process.kill' (off Windows, and signal 0), or null. */
+  /** How it was delivered: a Windows method, 'process.kill' (off Windows), or null (nothing delivered, and signal 0 on Windows). */
   method: KillMethod | 'process.kill' | null;
   /** The Windows error of the failing step, 0 if none. */
   win32Error: number;

@@ -116,7 +116,7 @@ Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There
 | `ok` | The signal was delivered, or the close request was posted. |
 | `requested` | `SIGTERM`: the close request was posted; the program may still refuse it. |
 | `pid`, `signal` | As given. |
-| `method` | How it was delivered: a `KillMethod`, `'process.kill'` (off Windows, and signal `0`), or `null`. |
+| `method` | How it was delivered: a `KillMethod`, `'process.kill'` (off Windows), or `null` (nothing delivered, and signal `0` on Windows). |
 | `status` | `'ok'`, `'requested'`, or why not: `'no-such-process'`, `'permission'`, `'invalid-argument'`, `'not-attached'`, `'method-unavailable'`, `'system'`. |
 | `reason` | Why no method could deliver it (status `'method-unavailable'`), else `null`. |
 | `win32Error` | The Windows error of the failing step, `0` if none. |

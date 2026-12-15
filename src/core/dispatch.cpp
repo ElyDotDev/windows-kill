@@ -141,9 +141,9 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
             result.win32_error = outcome.win32_error;
             result.reason = WK_REASON_NONE;
             result.notes = outcome.notes | ctrl_c_note;
-            /* Only KERNEL32_LOOKUP delivers a console event to a program without a console. */
-            if (strategy.method == WK_METHOD_KERNEL32_LOOKUP && request.process != nullptr &&
-                is_gui_program(request.process)) {
+            /* The console methods: a GUI program with a console of its own gets the helper's event too. */
+            if ((strategy.method == WK_METHOD_KERNEL32_LOOKUP || strategy.method == WK_METHOD_HELPER_ATTACH) &&
+                request.process != nullptr && is_gui_program(request.process)) {
                 result.notes |= WK_NOTE_GUI_PROGRAM;
             }
             return result;

@@ -453,6 +453,15 @@ def test_the_command_checks_that_a_process_exists(
     assert (data["signal"], data["method"], data["status"], data["ok"]) == ("0", None, "permission", False)
     assert main(["-0", "--wait=100", "4"]) == 1
     assert "-0 only checks that the process exists" in capsys.readouterr().err
+    assert main(["-0", "--trace", "4"]) == 1
+    assert "-0 only checks that the process exists" in capsys.readouterr().err
+
+    def no_library(pid: int, sig: object, **options: object) -> wk.KillResult:
+        raise NativeLoadError("ERR_WINDOWS_KILL_NO_LIBRARY", "no library")
+
+    monkeypatch.setattr(cli, "kill", no_library)
+    assert main(["-0", "4"]) == 7
+    assert capsys.readouterr().err == "Error: no library\n"
 
 
 def test_the_command_reports_the_ctrl_break_fallback(

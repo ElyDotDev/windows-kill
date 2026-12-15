@@ -186,6 +186,18 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
+    public async System.Threading.Tasks.Task ATreeOfAnExitedProcessIsNoSuchProcess()
+    {
+        // Its handle, still open, keeps the PID from going to another process: the library finds it exited.
+        var p = Start("cmd", "/d /c exit 0");
+        p.WaitForExit();
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.Throws<WindowsKillException>(() => ProcessKiller.KillTree(p, Signal.Int)).Status);
+        var e = await Assert.ThrowsAsync<WindowsKillException>(() => ProcessKiller.KillTreeAsync(p, Signal.Int));
+        Assert.Equal(KillStatus.NoSuchProcess, e.Status);
+        p.Dispose();
+    }
+
+    [Fact]
     public void TheCarriedHelperRuns()
     {
         var p = Ping();

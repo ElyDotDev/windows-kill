@@ -15,20 +15,20 @@ Still a beta: details may change before 4.0.0.
   - PowerShell: the result objects' type names are `WindowsKill.KillResult`, `WindowsKill.KillTreeResult` and `WindowsKill.StopServiceResult`.
 
 ### A tree from a process you started
-- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)`, as npm, Python and Java already had: the object holds the process's handle, so its PID can't go to another process meanwhile.
+- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)`, as npm, Python and Java already had: the process's handle is kept open for the whole call, so its PID can't go to another process meanwhile. .NET refuses a process on another machine; Go refuses one that no longer holds its handle (waited for, or released).
 
 ### Whether a process exists
 - New `wk_process_exists(pid, &result)`: POSIX `kill(pid, 0)` for Windows; nothing is sent. `WK_OK` if it runs, `WK_ERR_NO_SUCH_PROCESS` if not (or it has exited), `WK_ERR_PERMISSION` if it exists but can't be opened, `WK_ERR_INVALID_ARGUMENT` for a PID with its low bits set. C++ `wk::process_exists` (and `try_process_exists`).
 - Every package has it: `windows-kill -0 PID` (exit 0, 3 if not, 4 if it can't be opened; `--json` too), Rust `exists(pid)`, .NET `ProcessKiller.Exists(pid)`, Go `Exists(pid)`, Java `ProcessKiller.exists(pid)` and PowerShell `Test-Process -Id`, which are true also for a process that can't be opened. npm `kill(pid, 0)` and Python `kill(pid, 0)` call it on Windows, so the answer is the library's in every package.
 
 ### Console signals to a GUI program
-- New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
+- New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program, through either console method. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
 
 ### Helpers that can't start
 - A helper that can't start is reason `helper-missing` whatever the cause, with the launch error in `win32_error`: a bad `wk_set_helper_dir` folder (3), a damaged file (193), a block by AppLocker or Software Restriction Policies (1260) or WDAC (4551), or ACCESS_DENIED (5). Before, only "file not found" was; the rest came back as `not-supported`, and ACCESS_DENIED as `permission`, which blamed the target.
 
 ### Stopping a service
-- A wait whose service status can no longer be read (the service deleted mid-wait, say) ends there, with `exited` unknown and the error in `win32_error`, and nothing is forced. Before, it polled on until the deadline.
+- A wait whose service status can no longer be read (the service deleted mid-wait, say) ends there with `WK_ERR_SYSTEM` (a system error in every package, exit code 7 from the command lines) and the error in `win32_error`, and nothing is forced from then on. Before, it polled on until the deadline and reported a timeout.
 
 ### Ctrl+C fallback
 - When `WK_FLAG_BREAK_IF_CTRL_C_IGNORED` tries Ctrl+Break and nothing can be sent, the failed result keeps `WK_NOTE_CTRL_C_IGNORED`, so the caller learns why Ctrl+Break was tried. Before, a failure dropped every note.
@@ -37,7 +37,7 @@ Still a beta: details may change before 4.0.0.
 - `wk_set_helper_dir` (and each package's helper-folder call) refuses a `\\?\` or `\\.\` device path as an invalid argument. Before, it took the `?` or `.` for a server name.
 
 ### Command line
-- `windows-kill.exe` reads its arguments as typed (UTF-16, through `wmain`). Before, they went through the code page, whose best-fit mapping could turn a fullwidth `－` or `＝` into `-` or `=` and so into an option, and a character it lacked into another. `--service` already read the wide name; every argument does now.
+- `windows-kill.exe` reads its arguments as typed (UTF-16, through `wmain`), and refuses one that isn't valid UTF-16 (an unpaired surrogate) as a usage error. Before, they went through the code page, whose best-fit mapping could turn a fullwidth `－` or `＝` into `-` or `=` and so into an option, and a character it lacked into another. `--service` already read the wide name; every argument does now.
 
 ### Removed
 - `WK_API_VERSION`: it only repeated `WK_VERSION_MAJOR`. Use `WK_VERSION_MAJOR`, or `wk_version()` at run time.
@@ -48,7 +48,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Build
 - The core compiles once, as an OBJECT library the library, the unit tests and (in a static build) the command line link; the CLI being its own helper is a runtime flag, not a compile definition. The integration test programs are declared with one CMake function.
-- MSVC builds of the library, the helpers and `windows-kill.exe` turn on Control Flow Guard (`/guard:cf`) and CET shadow stacks (`/CETCOMPAT`, x86 and x64), and load their imports from System32 only (`/DEPENDENTLOADFLAG:0x800`).
+- MSVC builds of the library, the helpers and `windows-kill.exe` turn on Control Flow Guard (`/guard:cf`) and CET shadow stacks (`/CETCOMPAT`, x86 and x64), and load their imports from System32 only (`/DEPENDENTLOADFLAG:0x800`), except in a build with the DLL runtime (`CMAKE_MSVC_RUNTIME_LIBRARY`), which may ship that runtime next to the binary.
 - CMake names the system libraries the core calls, `user32` and `advapi32`, on the library and every target built from its sources; a static `windows_kill` passes them on to what links it. The Rust crate names `advapi32` too. Before, the link relied on the toolchain's default libraries.
 
 ### Rust
@@ -62,7 +62,7 @@ Still a beta: details may change before 4.0.0.
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 
 ### C++ wrapper
-- `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`.
+- `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`. `method::service_control` names a service stop's method.
 
 ### Tests
 - The integration tests wait for a child's ready file, written once its handler or window exists, and no longer add a fixed second after it. Fixed waits remain only for processes that can't write one (cmd.exe, ping) and for windows in which a signal must not arrive.

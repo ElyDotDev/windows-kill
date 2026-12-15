@@ -79,6 +79,7 @@ enum class method : std::uint32_t {
     kernel32_lookup = WK_METHOD_KERNEL32_LOOKUP,
     window_close = WK_METHOD_WINDOW_CLOSE,
     terminate = WK_METHOD_TERMINATE,
+    service_control = WK_METHOD_SERVICE_CONTROL, /* process_result::method_used of a service stop only */
     defaults = WK_METHOD_DEFAULT,
 };
 
