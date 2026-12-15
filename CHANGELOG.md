@@ -11,7 +11,10 @@ Still a beta: details may change before 4.0.0.
 - `windows-kill.exe` takes a PID of digits only, as Python's `windows-kill` does. Before, it also took leading spaces and a `+`, and wrapped a large negative number: `" -18446744073709550616"` became PID 1000.
 
 ### Release
-- The release workflow's build jobs check out the repository without keeping its token in `.git/config`, so no build step (a Maven plugin, a package's build script) can read it. Only the Go module job, which pushes its tag, keeps it.
+- Every workflow job checks out the repository without keeping its token in `.git/config`, so no build step (a Maven plugin, a package's build script) can read it. Only the Go module job, which pushes its tag, keeps it.
+- The release workflow's Node.js setup never restores a cache, which another branch could have written.
+- [zizmor](https://docs.zizmor.sh) lints the workflows on every change, with its findings in code scanning.
+- [Harden-Runner](https://github.com/step-security/harden-runner) records every job's outbound network calls (audit mode: nothing is blocked yet).
 
 ## 4.0.0-beta.16
 

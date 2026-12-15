@@ -25,11 +25,16 @@ jobs:
       run:
         shell: pwsh
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - name: Token
         if: env.HAVE_TOKEN != 'true'
         run: |
           echo "::notice::COVERITY_SCAN_TOKEN or COVERITY_SCAN_EMAIL is not set: no scan."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
         if: env.HAVE_TOKEN == 'true'
       - name: Download the Coverity tools
         if: env.HAVE_TOKEN == 'true'

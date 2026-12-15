@@ -1,0 +1,6 @@
+# zizmor (the workflow security lint, .github/workflows/zizmor.yml).
+rules:
+  adhoc-packages:
+    ignore:
+      # CI's npm test app installs the package this run built, and Electron at exact versions; nothing it makes is shipped.
+      - ci.yml
