@@ -161,7 +161,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     }
 
     /* Nothing succeeded. Say why, as far as the attempts can tell. */
-    if (request.process != nullptr ? target_exited(request.process) : !process_exists(request.pid)) {
+    if (request.process != nullptr && target_exited(request.process)) { /* api.cpp always holds one on Windows */
         result.status = WK_ERR_NO_SUCH_PROCESS;
     } else if (result.win32_error == wk::common::kWinErrorAccessDenied && !helper_error) {
         result.status = WK_ERR_PERMISSION;

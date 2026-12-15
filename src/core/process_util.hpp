@@ -98,9 +98,6 @@ constexpr bool machines_match(unsigned short self, unsigned short target, unsign
 enum class TargetRoute { SameMachine, ViaX86Helper, Unsupported };
 TargetRoute route_to_target(void* process);
 
-/* False only when the PID is known not to exist (OpenProcess reports an invalid parameter). */
-bool process_exists(std::uint32_t pid);
-
 /*
  * The handle a call holds on its target from start to end. While any handle to a process is open,
  * Windows doesn't give its PID to another process, so every later open by PID in the same call

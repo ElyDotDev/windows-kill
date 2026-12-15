@@ -231,14 +231,6 @@ bool process_is_wow64(void* process) {
 
 using wk::common::UniqueHandle;
 
-bool process_exists(std::uint32_t pid) {
-    if (const UniqueHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)}) {
-        return true;
-    }
-    /* Access denied still means the process exists. */
-    return GetLastError() != ERROR_INVALID_PARAMETER;
-}
-
 void* open_target(std::uint32_t pid, std::uint32_t& error) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
     if (process == nullptr && GetLastError() == ERROR_ACCESS_DENIED) {
@@ -624,9 +616,6 @@ unsigned short self_machine() {
 }
 TargetRoute route_to_target(void*) {
     return TargetRoute::Unsupported;
-}
-bool process_exists(std::uint32_t) {
-    return true;
 }
 void* open_target(std::uint32_t, std::uint32_t& error) {
     error = 0;
