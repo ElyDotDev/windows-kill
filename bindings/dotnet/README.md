@@ -34,7 +34,7 @@ foreach (var p in tree.Processes)
     Console.WriteLine($"{p.ProcessId}: {p.Result?.Exited} {p.Error?.Message}");
 ```
 
-`ProcessKiller.StopService(name, options)` (and `StopServiceAsync`) stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. It is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. It usually needs administrator rights; added in 4.0.0-beta.15.
+`ProcessKiller.StopService(name, options)` (and `StopServiceAsync`) stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. With `ForceAfter`, the call is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. It usually needs administrator rights; added in 4.0.0-beta.15.
 
 `ProcessKiller.Exists(pid)` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything: true also for one this account can't open (another user's, or an elevated one). Added in 4.0.0-beta.16.
 

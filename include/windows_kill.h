@@ -418,7 +418,9 @@ WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_o
  * WK_ERR_PERMISSION: it exists, but this process may not open it (another user's, or an elevated one from an
  * unelevated caller); the Win32 error is in win32_error. WK_ERR_INVALID_ARGUMENT: 0, or a PID with either of its
  * two low bits set (see wk_send). WK_ERR_SYSTEM: the open failed otherwise. The answer can be out of date as soon as
- * it is given: a process may exit, and its PID be reused, right after. `result` may be NULL. Off Windows,
+ * it is given: a process may exit, and its PID be reused, right after. A process that grants query access but not
+ * SYNCHRONIZE, and that exited with code 259 (STILL_ACTIVE) while something still holds it open, counts as running:
+ * its exit code can't be told from a running one's (wk_send has the same limit). `result` may be NULL. Off Windows,
  * WK_ERR_METHOD_UNAVAILABLE with WK_REASON_NOT_SUPPORTED. Added in 4.0.0-beta.16.
  */
 WK_API wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result);
@@ -618,8 +620,9 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * then: WK_ERR_METHOD_UNAVAILABLE (ERROR_SERVICE_CANNOT_ACCEPT_CTRL), nothing sent; leave force_after out, or end its
  * process by its PID yourself. A service that stops or restarts between its status read and the open of its process is
  * WK_ERR_NO_SUCH_PROCESS, also with nothing sent. tree_flags must be 0. cancel ends the wait. If the service's status
- * can't be read during the wait (the service deleted, say), the wait ends there: exited -1, win32_error says why, and
- * nothing is forced.
+ * can't be read during the wait (the service deleted, say), the wait ends there with WK_ERR_SYSTEM, though the stop
+ * was asked for: exited -1, win32_error says why, and nothing is forced from then on (forced is 1 if its process was
+ * ended before that read failed).
  *
  * opts (may be NULL): methods must be WK_METHOD_DEFAULT and close_end_ms 0; of the flags, only WK_FLAG_DEBUG_TRACE
  * and WK_FLAG_CTRL_C_EXIT_CODE are taken. Anything else is WK_ERR_INVALID_ARGUMENT.

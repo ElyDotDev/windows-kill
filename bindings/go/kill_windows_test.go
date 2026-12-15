@@ -180,6 +180,17 @@ func TestExists(t *testing.T) {
 	}
 }
 
+func TestKillTreeProcessRefusesAWaitedProcess(t *testing.T) {
+	cmd := exec.Command("cmd", "/d", "/c", "exit 0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	var e *Error
+	if _, err := KillTreeProcess(context.Background(), cmd.Process, SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	var e *Error
 	if _, err := KillTree(context.Background(), 0x7FFFFFF0, SigInt, nil); !errors.As(err, &e) || e.Status != NoSuchProcess {

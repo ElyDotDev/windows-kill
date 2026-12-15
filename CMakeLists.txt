@@ -189,10 +189,15 @@ wk_library_warnings(wk_core)
 # MSVC exploit mitigations for what ships (the library, the helpers, the command line): Control Flow Guard, CET shadow
 # stacks (x86 and x64 only), and imports loaded from System32 alone (DEPENDENTLOADFLAG 0x800 =
 # LOAD_LIBRARY_SEARCH_SYSTEM32: they are all system DLLs, so a planted one next to the binary is never picked up).
+# Not with the DLL runtime, which an app may ship next to the binary, where System32 alone wouldn't find it.
 function(wk_harden target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /guard:cf)
-        target_link_options(${target} PRIVATE /guard:cf /DEPENDENTLOADFLAG:0x800)
+        target_link_options(${target} PRIVATE /guard:cf)
+        get_target_property(runtime ${target} MSVC_RUNTIME_LIBRARY)
+        if(NOT runtime MATCHES "DLL")
+            target_link_options(${target} PRIVATE /DEPENDENTLOADFLAG:0x800)
+        endif()
         if(NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^ARM")
             target_link_options(${target} PRIVATE /CETCOMPAT)
         endif()
@@ -317,6 +322,7 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_force_after_sigkill 1 ARGS -SIGKILL --allow-terminate --force-after=100 1236 EXPECT "--force-after doesn't apply to -SIGKILL")
     wk_cli_test(cli_wait_below_force_after 1 ARGS -SIGINT --force-after=200 --wait=100 1236 EXPECT "--wait can't be less than --force-after")
     wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_exists_with_trace 1 ARGS -0 --trace 1236 EXPECT "-0 only checks that the process exists")
 
     if(WIN32)
         # A PID no process has (the largest one with its low bits clear): reported, and --wait isn't applied.
