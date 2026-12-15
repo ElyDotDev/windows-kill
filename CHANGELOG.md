@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Release
+- The release workflow's build jobs check out the repository without keeping its token in `.git/config`, so no build step (a Maven plugin, a package's build script) can read it. Only the Go module job, which pushes its tag, keeps it.
+
 ## 4.0.0-beta.16
 
 Still a beta: details may change before 4.0.0.
