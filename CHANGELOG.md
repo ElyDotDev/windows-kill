@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Waiting for a process that is gone
+- `wk_send_wait`, `wk_send_tree` and a forced `wk_stop_service` report a PID that doesn't exist as `WK_ERR_NO_SUCH_PROCESS` with `win32_error` 0, as `wk_send` does. Before, they gave 87 (`ERROR_INVALID_PARAMETER`), so the same answer looked different with a wait.
+
 ### Release
 - The release workflow's build jobs check out the repository without keeping its token in `.git/config`, so no build step (a Maven plugin, a package's build script) can read it. Only the Go module job, which pushes its tag, keeps it.
 

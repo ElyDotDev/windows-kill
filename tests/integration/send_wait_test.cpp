@@ -196,6 +196,20 @@ void test_tree() {
     wk_free_results(entries);
     CHECK(wait_for_exit(root, 5000) == 0);
     release(root);
+
+    /*
+     * The leaf has exited and nothing holds it: a gone PID gets one answer, no such process and no error code, from
+     * the send as from the wait. SIGKILL without its flag, so nothing is sent should the PID be reused meanwhile.
+     */
+    wk_result gone{};
+    wk_process_result gone_waited{};
+    const wk_wait_options brief = waiting(100);
+    const wk_status sent = wk_send(pids[2], WK_SIGKILL, nullptr, &gone);
+    const wk_status waited = wk_send_wait(pids[2], WK_SIGKILL, nullptr, &brief, nullptr, &gone_waited);
+    std::printf("gone pid: send status=%d win32=%u, wait status=%d win32=%u\n", sent, gone.win32_error, waited,
+                gone_waited.win32_error);
+    CHECK(sent == WK_ERR_NO_SUCH_PROCESS && waited == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(gone.win32_error == 0 && gone_waited.win32_error == 0);
 }
 
 /* A cancel set before the wait: every process still says whether it exited, none is left "not waited for". */

@@ -279,10 +279,10 @@ HANDLE open_held(std::uint32_t pid, bool to_force, DWORD& error) {
     return h;
 }
 
-/* As wk_send reports a target it can't open. */
+/* As wk_send reports a target it can't open: no error for one that doesn't exist. */
 wk_process_result open_failed(DWORD error, std::uint32_t pid) {
     wk_process_result r = with_status(wk::core::open_error_status(error), pid);
-    r.win32_error = error;
+    r.win32_error = r.status == WK_ERR_NO_SUCH_PROCESS ? 0 : error;
     return r;
 }
 
