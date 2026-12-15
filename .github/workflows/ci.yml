@@ -93,7 +93,8 @@ jobs:
         run: |
           node --enable-source-maps --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' \
             --test-coverage-include='dist/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov \
-            "--test-reporter-destination=$RUNNER_TEMP/node.lcov" test/*.test.js
+            "--test-reporter-destination=$RUNNER_TEMP/node.lcov" --test-reporter=junit \
+            "--test-reporter-destination=$RUNNER_TEMP/node-junit.xml" test/*.test.js
           sed -i.bak -E 's#^SF:(.*/)?src/#SF:bindings/node/src/#' "$RUNNER_TEMP/node.lcov"
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.node == 24 && !cancelled()
@@ -101,6 +102,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ runner.temp }}/node.lcov
           flags: node
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.node == 24 && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/node-junit.xml
+          flags: node
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
           disable_search: true
           fail_ci_if_error: false
       - name: Type tests
@@ -161,7 +171,7 @@ jobs:
         if: matrix.python == '3.10' # coverage needs 3.11 or later
       # The off-Windows paths (os.kill, pidfd, kqueue), as installed; Codecov merges them with the Windows run's.
       - run: |
-          python -m coverage run --source=windows_kill -m pytest
+          python -m coverage run --source=windows_kill -m pytest "--junitxml=$RUNNER_TEMP/python-junit.xml"
           python -m coverage xml -o "$RUNNER_TEMP/python-coverage.xml"
         if: matrix.python != '3.10'
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -170,6 +180,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ runner.temp }}/python-coverage.xml
           flags: python
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.python != '3.10' && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/python-junit.xml
+          flags: python
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
           disable_search: true
           fail_ci_if_error: false
 
@@ -245,11 +264,11 @@ jobs:
       # back on for the processes they start (test_support.hpp), so they must pass here too.
       - name: Test
         shell: msys2 {0}
-        run: ctest --test-dir build -LE integration --output-on-failure
+        run: ctest --test-dir build -LE integration --output-on-failure --output-junit junit-unit.xml
       # The integration tests start real console and GUI processes, one at a time.
       - name: Integration tests
         shell: msys2 {0}
-        run: ctest --test-dir build -L integration --output-on-failure
+        run: ctest --test-dir build -L integration --output-on-failure --output-junit junit-integration.xml
       # Line coverage of the library, the CLI and the helper from every test above, on the run's summary page.
       - name: Coverage
         if: matrix.coverage
@@ -263,6 +282,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: build/coverage.xml
           flags: c
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: build/junit-unit.xml,build/junit-integration.xml
+          flags: c
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
           disable_search: true
           fail_ci_if_error: false
 
@@ -412,7 +440,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ('${{ matrix.coverage }}' -ne 'true') { python -m pytest; exit $LASTEXITCODE }
           # Coverage of the installed package, on the run's summary page.
-          python -m coverage run --source=windows_kill -m pytest
+          python -m coverage run --source=windows_kill -m pytest "--junitxml=$env:RUNNER_TEMP/python-junit.xml"
           $code = $LASTEXITCODE
           '### Python package: coverage (Windows x64)' >> $env:GITHUB_STEP_SUMMARY
           python -m coverage report --format=markdown >> $env:GITHUB_STEP_SUMMARY
@@ -428,6 +456,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ runner.temp }}/python-coverage.xml
           flags: python
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/python-junit.xml
+          flags: python
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
           disable_search: true
           fail_ci_if_error: false
 
@@ -488,7 +525,8 @@ jobs:
         shell: pwsh
         run: |
           node --enable-source-maps --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='dist/**' `
-            --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov "--test-reporter-destination=$env:RUNNER_TEMP/node.lcov" (Get-Item test/*.test.js).FullName |
+            --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov "--test-reporter-destination=$env:RUNNER_TEMP/node.lcov" `
+            --test-reporter=junit "--test-reporter-destination=$env:RUNNER_TEMP/node-junit.xml" (Get-Item test/*.test.js).FullName |
             Tee-Object -FilePath "$env:RUNNER_TEMP/node-test.txt"
           $code = $LASTEXITCODE
           (Get-Content "$env:RUNNER_TEMP/node.lcov") -replace '^SF:src[\\/]', 'SF:bindings/node/src/' | Set-Content "$env:RUNNER_TEMP/node.lcov"
@@ -509,6 +547,15 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ runner.temp }}/node.lcov
           flags: node
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/node-junit.xml
+          flags: node
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
           disable_search: true
           fail_ci_if_error: false
 

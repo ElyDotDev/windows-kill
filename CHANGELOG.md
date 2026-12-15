@@ -15,6 +15,7 @@ Still a beta: details may change before 4.0.0.
 - The release workflow's Node.js setup never restores a cache, which another branch could have written.
 - [zizmor](https://docs.zizmor.sh) lints the workflows on every change, with its findings in code scanning.
 - [Harden-Runner](https://github.com/step-security/harden-runner) records every job's outbound network calls (audit mode: nothing is blocked yet).
+- The C, Python and npm tests send their results to [Codecov Test Analytics](https://docs.codecov.com/docs/test-analytics), which tracks failed, flaky and slow tests across runs. Rust, Go and .NET would each need an extra tool to write JUnit results, so they don't yet.
 
 ## 4.0.0-beta.16
 
