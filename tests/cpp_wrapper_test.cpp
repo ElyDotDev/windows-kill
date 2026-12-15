@@ -176,8 +176,9 @@ void test_wait_tree_service() {
     bool threw = false;
     try {
         (void)wk::send_wait(0, wk::signal::sigint, {}, {1000, WK_NO_FORCE, 0});
-    } catch (const wk::error& e) {
-        threw = e.status() == wk::status::invalid_argument;
+    } catch (const wk::process_error& e) {
+        threw =
+            e.status() == wk::status::invalid_argument && e.process_result().exited == -1 && !e.process_result().forced;
     }
     CHECK(threw);
 

@@ -186,14 +186,15 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
-    public async System.Threading.Tasks.Task ATreeOfAnExitedProcessIsNoSuchProcess()
+    public async System.Threading.Tasks.Task ATreeOfAnExitedProcessHasItsRootGone()
     {
-        // Its handle, still open, keeps the PID from going to another process: the library finds it exited.
+        // Its handle, still open, keeps the PID from going to another process: the library finds the root, exited.
         var p = Start("cmd", "/d /c exit 0");
         p.WaitForExit();
-        Assert.Equal(KillStatus.NoSuchProcess, Assert.Throws<WindowsKillException>(() => ProcessKiller.KillTree(p, Signal.Int)).Status);
-        var e = await Assert.ThrowsAsync<WindowsKillException>(() => ProcessKiller.KillTreeAsync(p, Signal.Int));
-        Assert.Equal(KillStatus.NoSuchProcess, e.Status);
+        var tree = ProcessKiller.KillTree(p, Signal.Int);
+        Assert.Equal((p.Id, KillStatus.NoSuchProcess), (Assert.Single(tree.Processes).ProcessId, tree.Processes[0].Error?.Status));
+        tree = await ProcessKiller.KillTreeAsync(p, Signal.Int);
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.Single(tree.Processes).Error?.Status);
         p.Dispose();
     }
 

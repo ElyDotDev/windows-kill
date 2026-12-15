@@ -15,7 +15,7 @@ Still a beta: details may change before 4.0.0.
   - PowerShell: the result objects' type names are `WindowsKill.KillResult`, `WindowsKill.KillTreeResult` and `WindowsKill.StopServiceResult`.
 
 ### A tree from a process you started
-- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)`, as npm, Python and Java already had: the process's handle is kept open for the whole call, so its PID can't go to another process meanwhile. .NET refuses a process on another machine; Go refuses one that no longer holds its handle (waited for, or released).
+- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)`, as npm, Python and Java already had: the process's handle is kept open for the whole call, so its PID can't go to another process meanwhile, as long as the caller doesn't dispose, wait for or release it during the call. .NET refuses a process on another machine; Go refuses one that no longer holds its handle (waited for, or released).
 
 ### Whether a process exists
 - New `wk_process_exists(pid, &result)`: POSIX `kill(pid, 0)` for Windows; nothing is sent. `WK_OK` if it runs, `WK_ERR_NO_SUCH_PROCESS` if not (or it has exited), `WK_ERR_PERMISSION` if it exists but can't be opened, `WK_ERR_INVALID_ARGUMENT` for a PID with its low bits set. C++ `wk::process_exists` (and `try_process_exists`).
@@ -62,7 +62,7 @@ Still a beta: details may change before 4.0.0.
 - The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
 
 ### C++ wrapper
-- `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`. `method::service_control` names a service stop's method.
+- `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`. `method::service_control` names a service stop's method. `send_wait`, `send_wait_handle` and `stop_service` throw `wk::process_error`, a `wk::error` that keeps the whole `process_result` (`pid`, `exited`, `forced`).
 
 ### Tests
 - The integration tests wait for a child's ready file, written once its handler or window exists, and no longer add a fixed second after it. Fixed waits remain only for processes that can't write one (cmd.exe, ping) and for windows in which a signal must not arrive.

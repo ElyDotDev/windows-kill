@@ -284,6 +284,20 @@ struct process_result : result {
     bool skipped = false; /* send_tree: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break */
 };
 
+/*
+ * Thrown by send_wait(), send_wait_handle() and stop_service(): a wk::error that keeps the whole process_result, so a
+ * caller still learns its pid, exited and forced (a service whose process was ended before its status read failed).
+ */
+class process_error : public error {
+public:
+    explicit process_error(const wk::process_result& r) : error(r), process_result_(r) {}
+
+    [[nodiscard]] const wk::process_result& process_result() const noexcept { return process_result_; }
+
+private:
+    wk::process_result process_result_;
+};
+
 /* What send_tree did: one entry per process, deepest first, the root last. */
 struct tree_result {
     std::vector<process_result> entries;
@@ -357,9 +371,9 @@ inline wk_cancel* to_c(const cancel* c) noexcept {
     return c != nullptr ? c->get() : nullptr;
 }
 
-template <typename R> R checked(R r) {
+inline process_result checked(const process_result& r) {
     if (!r.succeeded()) {
-        throw error(r);
+        throw process_error(r);
     }
     return r;
 }
@@ -377,7 +391,7 @@ template <typename R> R checked(R r) {
     return detail::from_c(r);
 }
 
-/* Like try_send_wait, but throws wk::error unless the send was ok or requested. */
+/* Like try_send_wait, but throws wk::process_error unless the send was ok or requested. */
 inline process_result send_wait(std::uint32_t pid, signal sig, const options& opts = {}, const wait_options& wait = {},
                                 const cancel* cancel_by = nullptr) {
     return detail::checked(try_send_wait(pid, sig, opts, wait, cancel_by));
@@ -394,7 +408,7 @@ inline process_result send_wait(std::uint32_t pid, signal sig, const options& op
     return detail::from_c(r);
 }
 
-/* Like try_send_wait_handle, but throws wk::error unless the send was ok or requested. */
+/* Like try_send_wait_handle, but throws wk::process_error unless the send was ok or requested. */
 inline process_result send_wait_handle(void* process, signal sig, const options& opts = {},
                                        const wait_options& wait = {}, const cancel* cancel_by = nullptr) {
     return detail::checked(try_send_wait_handle(process, sig, opts, wait, cancel_by));
@@ -441,7 +455,7 @@ inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts 
     return detail::from_c(r);
 }
 
-/* Like try_stop_service, but throws wk::error unless the stop was requested. */
+/* Like try_stop_service, but throws wk::process_error unless the stop was requested. */
 inline process_result stop_service(const wchar_t* name, const options& opts = {}, const wait_options& wait = {},
                                    const cancel* cancel_by = nullptr) {
     return detail::checked(try_stop_service(name, opts, wait, cancel_by));

@@ -449,13 +449,14 @@ public static class ProcessKiller
         Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    /// <summary><see cref="KillTree(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.
-    /// Added in 4.0.0-beta.16.</summary>
+    /// <summary><see cref="KillTree(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own. Don't
+    /// dispose <paramref name="process"/> before the task completes: its handle is what keeps the PID. Added in
+    /// 4.0.0-beta.16.</summary>
     public static Task<KillTreeResult> KillTreeAsync(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
-        var handle = process.SafeHandle; // read here, so a remote process throws at once, and held until the send ends
+        var handle = process.SafeHandle; // read here, so a remote process throws at once; referenced until the send ends
         var processId = process.Id;
         return Task.Factory.StartNew(() =>
         {
