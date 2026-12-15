@@ -7,6 +7,13 @@ Still a beta: details may change before 4.0.0.
 ### Breaking: one name for a tree without its root
 - Signalling a process's descendants alone is `descendantsOnly` everywhere, as in Rust, .NET, Go, Java and C already: npm `{ descendantsOnly: true }` (was `includeRoot: false`), Python `descendants_only=True` (was `include_root=False`), PowerShell `-DescendantsOnly` (was `-ChildrenOnly`), and both command lines `--descendants-only` (was `--children`). npm throws `ERR_INVALID_ARG_VALUE` for `includeRoot`, which it would otherwise ignore and so signal the root, until 5.0.0; the others reject the old name as unknown.
 
+### Breaking: one name for each result type
+- Every package names its results as npm and Python do: `KillResult` (one process, and a stopped service), `KillTreeResult` (a tree) and `KillTreeEntry` (one process of a tree).
+  - .NET and Java: `KillOutcome`, `TreeOutcome` and `TreeProcess` are renamed; a tree entry's `Outcome` / `outcome()` is `Result` / `result()`.
+  - Rust and Go: `Outcome`, `Tree` and `TreeProcess` are renamed; Go's `KillTreeEntry.Outcome` field is `Result`, as Rust's `result`.
+  - Python: `ServiceStopResult` is `StopServiceResult`, as in npm.
+  - PowerShell: the result objects' type names are `WindowsKill.KillResult`, `WindowsKill.KillTreeResult` and `WindowsKill.StopServiceResult`.
+
 ### Console signals to a GUI program
 - New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
 

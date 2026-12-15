@@ -31,7 +31,7 @@ outcome = await ProcessKiller.KillAsync(pid, Signal.Int, new KillOptions { Force
 // The process and everything under it, deepest first.
 var tree = ProcessKiller.KillTree(pid, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
 foreach (var p in tree.Processes)
-    Console.WriteLine($"{p.ProcessId}: {p.Outcome?.Exited} {p.Error?.Message}");
+    Console.WriteLine($"{p.ProcessId}: {p.Result?.Exited} {p.Error?.Message}");
 ```
 
 `ProcessKiller.StopService(name, options)` (and `StopServiceAsync`) stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. It is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. It usually needs administrator rights; added in 4.0.0-beta.15.

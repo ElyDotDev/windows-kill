@@ -63,7 +63,7 @@ public final class KillOptions {
     }
 
     /**
-     * Wait up to this long (at most an hour) for the process to exit; {@link KillOutcome#exited()} tells whether it
+     * Wait up to this long (at most an hour) for the process to exit; {@link KillResult#exited()} tells whether it
      * did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile is never
      * mistaken for it.
      */
@@ -86,7 +86,7 @@ public final class KillOptions {
     /**
      * If the process is still running this long after the signal, try to end it (TerminateProcess) through the
      * handle held since before the signal, then wait at least a second more for it to exit. {@link
-     * KillOutcome#forced()} tells whether ending it was accepted. Only once the signal was delivered. The wait
+     * KillResult#forced()} tells whether ending it was accepted. Only once the signal was delivered. The wait
      * defaults to this plus 5 s and can't be less. Trees: counted from the last send; a skipped cmd.exe is never
      * forced. Not with {@link Signal#KILL}.
      */
@@ -170,7 +170,7 @@ public final class KillOptions {
 
     /**
      * {@link Signal#INT} only: if the process ignores Ctrl+C, send {@link Signal#BREAK} instead, in the same call;
-     * {@link KillOutcome#sentBreak()} says so. A process without a Ctrl+Break handler is ended at once, with no
+     * {@link KillResult#sentBreak()} says so. A process without a Ctrl+Break handler is ended at once, with no
      * cleanup, which is why it's opt-in.
      */
     public KillOptions breakIfCtrlCIgnored() {

@@ -11,18 +11,18 @@ import (
 var errNotWindows = errors.New("windows-kill: only on Windows")
 
 // Kill sends sig to process pid; off Windows it returns an error.
-func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, error) {
-	return Outcome{}, errNotWindows
+func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillResult, error) {
+	return KillResult{}, errNotWindows
 }
 
 // KillTree sends sig to process pid and all its descendants; off Windows it returns an error.
-func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree, error) {
-	return Tree{}, errNotWindows
+func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
+	return KillTreeResult{}, errNotWindows
 }
 
 // StopService stops a Windows service; off Windows it returns an error.
-func StopService(ctx context.Context, name string, opts *Options) (Outcome, error) {
-	return Outcome{}, errNotWindows
+func StopService(ctx context.Context, name string, opts *Options) (KillResult, error) {
+	return KillResult{}, errNotWindows
 }
 
 // LibraryVersion returns the library's version; off Windows it returns an error.

@@ -12,7 +12,7 @@ import java.util.function.Function;
  * Sends signals to Windows processes through windows_kill.dll, which this package carries for x64, x86 and ARM64.
  *
  * <pre>{@code
- * KillOutcome o = ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+ * KillResult o = ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
  * }</pre>
  */
 public final class ProcessKiller {
@@ -29,44 +29,44 @@ public final class ProcessKiller {
     /**
      * Sends {@code signal} to process {@code pid}, then (with {@link KillOptions#waitFor} or {@link
      * KillOptions#forceAfter}) waits for it. A process still running after the wait is no error: {@link
-     * KillOutcome#exited()} is false. For a {@code Process} you started, see {@link #kill(Process, Signal, KillOptions)}.
+     * KillResult#exited()} is false. For a {@code Process} you started, see {@link #kill(Process, Signal, KillOptions)}.
      *
      * @throws WindowsKillException the signal wasn't sent; or, with status {@code SYSTEM}, a helper ran but its
      *     outcome is unknown, and the signal may have been sent
      * @throws IllegalArgumentException a time is negative or too long
      * @throws UnsupportedOperationException not on Windows
      */
-    public static KillOutcome kill(long pid, Signal signal, KillOptions options) {
+    public static KillResult kill(long pid, Signal signal, KillOptions options) {
         return killWith(pid, signal, options, null);
     }
 
     /** {@link #kill(long, Signal, KillOptions)} with the default options: no wait. */
-    public static KillOutcome kill(long pid, Signal signal) {
+    public static KillResult kill(long pid, Signal signal) {
         return kill(pid, signal, KillOptions.defaults());
     }
 
     /**
      * Sends {@code signal} to process {@code pid} and all its descendants, the way the command line's --tree does:
      * deepest first, each one alone, through handles held from before the first send. For {@link Signal#INT} and
-     * {@link Signal#BREAK} a cmd.exe with children is skipped (see {@link TreeProcess#skipped()}).
+     * {@link Signal#BREAK} a cmd.exe with children is skipped (see {@link KillTreeEntry#skipped()}).
      *
      * @throws WindowsKillException the tree couldn't be listed; nothing was sent
      */
-    public static TreeOutcome killTree(long pid, Signal signal, KillOptions options) {
+    public static KillTreeResult killTree(long pid, Signal signal, KillOptions options) {
         return killTreeWith(pid, signal, options, null);
     }
 
     /** {@link #killTree(long, Signal, KillOptions)} with the default options: no wait. */
-    public static TreeOutcome killTree(long pid, Signal signal) {
+    public static KillTreeResult killTree(long pid, Signal signal) {
         return killTree(pid, signal, KillOptions.defaults());
     }
 
     /**
      * Stops a Windows service through the Service Control Manager, as {@code sc stop} does. {@code name} is its
      * service name, as {@code sc query} shows. {@link KillOptions#waitFor} waits for it to stop ({@link
-     * KillOutcome#exited()}); a service that shares its process (svchost) stops without the process exiting. {@link
+     * KillResult#exited()}); a service that shares its process (svchost) stops without the process exiting. {@link
      * KillOptions#forceAfter} ends its process if it hasn't stopped by then, only for a service with a process of its
-     * own. Of the other options only {@code ctrlCExitCode} and {@code trace} apply. {@link KillOutcome#pid()} is the
+     * own. Of the other options only {@code ctrlCExitCode} and {@code trace} apply. {@link KillResult#pid()} is the
      * service's process. Usually needs administrator rights. Added in 4.0.0-beta.15.
      *
      * @throws WindowsKillException the stop wasn't sent; status {@code NO_SUCH_PROCESS} for a service that doesn't
@@ -74,17 +74,17 @@ public final class ProcessKiller {
      * @throws IllegalArgumentException an empty name, or a time negative or too long
      * @throws UnsupportedOperationException not on Windows
      */
-    public static KillOutcome stopService(String name, KillOptions options) {
+    public static KillResult stopService(String name, KillOptions options) {
         return stopServiceWith(name, options, null);
     }
 
     /** {@link #stopService(String, KillOptions)} with the default options: no wait. */
-    public static KillOutcome stopService(String name) {
+    public static KillResult stopService(String name) {
         return stopService(name, KillOptions.defaults());
     }
 
     /** {@link #stopService(String, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
-    public static CompletableFuture<KillOutcome> stopServiceAsync(String name, KillOptions options) {
+    public static CompletableFuture<KillResult> stopServiceAsync(String name, KillOptions options) {
         return Cancelable.run(cancel -> stopServiceWith(name, options, cancel));
     }
 
@@ -95,12 +95,12 @@ public final class ProcessKiller {
      * was and its outcome is dropped. A signal already sent can't be taken
      * back: that includes {@link KillOptions#closeEndsProcess}'s end after the close handler.
      */
-    public static CompletableFuture<KillOutcome> killAsync(long pid, Signal signal, KillOptions options) {
+    public static CompletableFuture<KillResult> killAsync(long pid, Signal signal, KillOptions options) {
         return Cancelable.run(cancel -> killWith(pid, signal, options, cancel));
     }
 
     /** {@link #killTree(long, Signal, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
-    public static CompletableFuture<TreeOutcome> killTreeAsync(long pid, Signal signal, KillOptions options) {
+    public static CompletableFuture<KillTreeResult> killTreeAsync(long pid, Signal signal, KillOptions options) {
         return Cancelable.run(cancel -> killTreeWith(pid, signal, options, cancel));
     }
 
@@ -111,7 +111,7 @@ public final class ProcessKiller {
      *
      * @throws IllegalArgumentException not a process the JVM started (its PID can't be read)
      */
-    public static KillOutcome kill(Process process, Signal signal, KillOptions options) {
+    public static KillResult kill(Process process, Signal signal, KillOptions options) {
         long pid = pidOf(process);
         try {
             return killWith(pid, signal, options, null);
@@ -121,12 +121,12 @@ public final class ProcessKiller {
     }
 
     /** {@link #kill(Process, Signal, KillOptions)} with the default options: no wait. */
-    public static KillOutcome kill(Process process, Signal signal) {
+    public static KillResult kill(Process process, Signal signal) {
         return kill(process, signal, KillOptions.defaults());
     }
 
     /** {@link #killTree(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
-    public static TreeOutcome killTree(Process process, Signal signal, KillOptions options) {
+    public static KillTreeResult killTree(Process process, Signal signal, KillOptions options) {
         long pid = pidOf(process);
         try {
             return killTreeWith(pid, signal, options, null);
@@ -136,12 +136,12 @@ public final class ProcessKiller {
     }
 
     /** {@link #killTree(Process, Signal, KillOptions)} with the default options: no wait. */
-    public static TreeOutcome killTree(Process process, Signal signal) {
+    public static KillTreeResult killTree(Process process, Signal signal) {
         return killTree(process, signal, KillOptions.defaults());
     }
 
     /** {@link #killAsync(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
-    public static CompletableFuture<KillOutcome> killAsync(Process process, Signal signal, KillOptions options) {
+    public static CompletableFuture<KillResult> killAsync(Process process, Signal signal, KillOptions options) {
         long pid = pidOf(process);
         return Cancelable.run(cancel -> {
             try {
@@ -153,7 +153,7 @@ public final class ProcessKiller {
     }
 
     /** {@link #killTreeAsync(long, Signal, KillOptions)} for a {@code Process}. */
-    public static CompletableFuture<TreeOutcome> killTreeAsync(Process process, Signal signal, KillOptions options) {
+    public static CompletableFuture<KillTreeResult> killTreeAsync(Process process, Signal signal, KillOptions options) {
         long pid = pidOf(process);
         return Cancelable.run(cancel -> {
             try {
@@ -196,7 +196,7 @@ public final class ProcessKiller {
         return (int) pid;
     }
 
-    static KillOutcome killWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+    static KillResult killWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
         int id = pid32(pid);
         WkNative.Options o = options.raw(signal);
         WkNative.WaitOptions w = options.rawWait();
@@ -207,7 +207,7 @@ public final class ProcessKiller {
         return outcome(r);
     }
 
-    static KillOutcome stopServiceWith(String name, KillOptions options, Pointer cancel) {
+    static KillResult stopServiceWith(String name, KillOptions options, Pointer cancel) {
         if (name == null || name.isEmpty() || name.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("the service name must be non-empty, with no NUL");
         }
@@ -218,7 +218,7 @@ public final class ProcessKiller {
         return outcome(r);
     }
 
-    static TreeOutcome killTreeWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+    static KillTreeResult killTreeWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
         int id = pid32(pid);
         WkNative.Options o = options.raw(signal);
         WkNative.WaitOptions w = options.rawWait();
@@ -240,27 +240,27 @@ public final class ProcessKiller {
         if (t.status != WkNative.STATUS_OK) {
             throw new WindowsKillException(t.status, pid, 0, t.win32Error);
         }
-        List<TreeProcess> processes = new ArrayList<>();
+        List<KillTreeEntry> processes = new ArrayList<>();
         for (WkNative.ProcessResult r : list) {
             long p = r.pid & 0xFFFFFFFFL;
             if (r.skipped != 0) {
-                processes.add(new TreeProcess(p, true, new KillOutcome(r), null));
+                processes.add(new KillTreeEntry(p, true, new KillResult(r), null));
                 continue;
             }
             try {
-                processes.add(new TreeProcess(p, false, outcome(r), null));
+                processes.add(new KillTreeEntry(p, false, outcome(r), null));
             } catch (WindowsKillException e) {
-                processes.add(new TreeProcess(p, false, null, e));
+                processes.add(new KillTreeEntry(p, false, null, e));
             }
         }
-        return new TreeOutcome(processes, t.unopened);
+        return new KillTreeResult(processes, t.unopened);
     }
 
-    private static KillOutcome outcome(WkNative.ProcessResult r) {
+    private static KillResult outcome(WkNative.ProcessResult r) {
         if (r.status != WkNative.STATUS_OK && r.status != WkNative.STATUS_REQUESTED) {
             throw new WindowsKillException(r.status, r.pid & 0xFFFFFFFFL, r.reason, r.win32Error);
         }
-        return new KillOutcome(r);
+        return new KillResult(r);
     }
 
     /**

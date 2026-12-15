@@ -42,7 +42,7 @@ pub enum Signal {
     /// for it is ended. Added in 4.0.0-beta.14.
     Shutdown,
     /// Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program
-    /// without one. It may refuse: the outcome is then [`Outcome::requested`].
+    /// without one. It may refuse: the outcome is then [`KillResult::requested`].
     Term,
     /// Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running.
     Kill,
@@ -119,7 +119,7 @@ impl Options {
         Self::default()
     }
 
-    /// Wait up to this long for the process to exit; [`Outcome::exited`] tells whether it did. Waits are
+    /// Wait up to this long for the process to exit; [`KillResult::exited`] tells whether it did. Waits are
     /// on a handle held from before the signal, so a process given the same PID meanwhile is never mistaken
     /// for it.
     pub fn wait(mut self, wait: Duration) -> Self {
@@ -161,7 +161,7 @@ impl Options {
     }
 
     /// [`Signal::Int`] only: if the process ignores Ctrl+C, send [`Signal::Break`] instead, in the same call;
-    /// [`Outcome::sent_break`] says so. A process without a Ctrl+Break handler is ended at once, with no
+    /// [`KillResult::sent_break`] says so. A process without a Ctrl+Break handler is ended at once, with no
     /// cleanup, which is why it's opt-in.
     pub fn break_if_ctrl_c_ignored(mut self, allow: bool) -> Self {
         self.break_if_ctrl_c_ignored = allow;
@@ -327,7 +327,7 @@ impl fmt::Debug for Cancel {
 /// What happened to a process the signal reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Outcome {
+pub struct KillResult {
     pub pid: u32,
     /// How it was delivered; `None` when a tree's process was skipped.
     pub method: Option<Method>,
@@ -470,11 +470,11 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
+fn outcome(r: &sys::wk_process_result) -> Result<KillResult, Error> {
     if r.status != sys::WK_OK && r.status != sys::WK_REQUESTED {
         return Err(Error::new(r.status, r.pid, r.reason, r.win32_error));
     }
-    Ok(Outcome {
+    Ok(KillResult {
         pid: r.pid,
         method: Method::from_bit(r.method_used),
         requested: r.status == sys::WK_REQUESTED,
@@ -492,7 +492,7 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
 /// `Err` when no method reported the signal sent; with [`ErrorKind::System`] from the helper method, it may
 /// have arrived all the same (the helper ended before it could say). A process still running after the wait
 /// is `Ok` with `exited: Some(false)`.
-pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<Outcome, Error> {
+pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<KillResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
     if options.descendants_only || options.end_batch_prompt {
         return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, pid, 0, 0));
@@ -515,7 +515,7 @@ pub fn kill_handle(
     process: std::os::windows::io::BorrowedHandle<'_>,
     signal: Signal,
     options: &Options,
-) -> Result<Outcome, Error> {
+) -> Result<KillResult, Error> {
     use std::os::windows::io::AsRawHandle;
     let (opts, wait) = options.raw(signal)?;
     if options.descendants_only || options.end_batch_prompt {
@@ -540,14 +540,14 @@ pub fn kill_handle(
 }
 
 /// Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service
-/// name, as `sc query` shows. [`Options::wait`] waits for it to stop ([`Outcome::exited`]); a service that
+/// name, as `sc query` shows. [`Options::wait`] waits for it to stop ([`KillResult::exited`]); a service that
 /// shares its process (svchost) stops without the process exiting. [`Options::force_after`] ends its process
 /// if it hasn't stopped by then, only for a service with a process of its own. Of the other options only
 /// [`Options::ctrl_c_exit_code`], [`Options::trace`] and [`Options::cancel`] apply. `Ok` with `requested`
 /// once the stop was asked for, and `pid` the service's process. [`ErrorKind::NoSuchProcess`] for a service
 /// that doesn't exist or isn't running. Usually needs administrator rights. Windows only. Added in
 /// 4.0.0-beta.15.
-pub fn stop_service(name: &str, options: &Options) -> Result<Outcome, Error> {
+pub fn stop_service(name: &str, options: &Options) -> Result<KillResult, Error> {
     let (opts, wait) = options.raw(Signal::Term)?;
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
     if name.is_empty() || wide[..wide.len() - 1].contains(&0) {
@@ -564,7 +564,7 @@ pub fn stop_service(name: &str, options: &Options) -> Result<Outcome, Error> {
 /// One process of a tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct TreeProcess {
+pub struct KillTreeEntry {
     pub pid: u32,
     /// A `cmd.exe` with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate
     /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at
@@ -572,19 +572,19 @@ pub struct TreeProcess {
     /// [`Options::end_batch_prompt`] is then ended (`forced`).
     pub skipped: bool,
     /// The signal's outcome; for a skipped process, only `exited` and `forced` are meaningful.
-    pub result: Result<Outcome, Error>,
+    pub result: Result<KillResult, Error>,
 }
 
 /// A tree's outcome, deepest process first, the process itself last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Tree {
-    pub processes: Vec<TreeProcess>,
+pub struct KillTreeResult {
+    pub processes: Vec<KillTreeEntry>,
     /// Descendants found but not openable by this process (an elevated one, say): not signaled.
     pub unopened: u32,
 }
 
-impl Tree {
+impl KillTreeResult {
     /// Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited.
     pub fn ok(&self) -> bool {
         self.unopened == 0
@@ -597,9 +597,9 @@ impl Tree {
 
 /// Sends `signal` to process `pid` and all its descendants, the way the command line's `--tree` does:
 /// deepest first, each one alone, through handles held from before the first send. For [`Signal::Int`] and
-/// [`Signal::Break`] a `cmd.exe` with children is skipped (see [`TreeProcess::skipped`]). `Err` only when
-/// the tree couldn't be listed, with nothing sent; each process's own result is in [`Tree::processes`].
-pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Error> {
+/// [`Signal::Break`] a `cmd.exe` with children is skipped (see [`KillTreeEntry::skipped`]). `Err` only when
+/// the tree couldn't be listed, with nothing sent; each process's own result is in [`KillTreeResult::processes`].
+pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
     ensure_helpers();
     let mut entries: *mut sys::wk_process_result = ptr::null_mut();
@@ -634,7 +634,7 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
         .map(|r| {
             let skipped = r.skipped != 0;
             let result = if skipped {
-                Ok(Outcome {
+                Ok(KillResult {
                     pid: r.pid,
                     method: None,
                     requested: false,
@@ -649,14 +649,14 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
             } else {
                 outcome(r)
             };
-            TreeProcess {
+            KillTreeEntry {
                 pid: r.pid,
                 skipped,
                 result,
             }
         })
         .collect();
-    Ok(Tree {
+    Ok(KillTreeResult {
         processes,
         unopened: t.unopened,
     })

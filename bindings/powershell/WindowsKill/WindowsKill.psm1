@@ -26,7 +26,7 @@ function ConvertTo-Result($json, [string]$typeName) {
     $properties = [ordered]@{ PSTypeName = $typeName }
     foreach ($p in $json.PSObject.Properties) {
         $value = $p.Value
-        if ($p.Name -eq 'processes') { $value = @($value | ForEach-Object { ConvertTo-Result $_ 'WindowsKill.Result' }) }
+        if ($p.Name -eq 'processes') { $value = @($value | ForEach-Object { ConvertTo-Result $_ 'WindowsKill.KillResult' }) }
         $properties[(ConvertTo-PascalCase $p.Name)] = $value
     }
     [pscustomobject]$properties
@@ -139,7 +139,7 @@ function Send-ProcessSignal {
     Get-Process node | Send-ProcessSignal -Signal SIGINT -Tree -ForceAfter 5
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
-    [OutputType('WindowsKill.Result', 'WindowsKill.TreeResult')]
+    [OutputType('WindowsKill.KillResult', 'WindowsKill.KillTreeResult')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
         [int[]]$Id,
@@ -197,7 +197,7 @@ function Send-ProcessSignal {
             $result = $null
             if ($stdout.Trim()) {
                 $json = $stdout | ConvertFrom-Json
-                $result = ConvertTo-Result $json $(if ($Tree -or $DescendantsOnly) { 'WindowsKill.TreeResult' } else { 'WindowsKill.Result' })
+                $result = ConvertTo-Result $json $(if ($Tree -or $DescendantsOnly) { 'WindowsKill.KillTreeResult' } else { 'WindowsKill.KillResult' })
             }
             # Before the exit code: one that ignores Ctrl+C often outlasts -Wait, and the timeout alone wouldn't say why.
             if ($result) {
@@ -232,7 +232,7 @@ function Send-ServiceStop {
     Send-ServiceStop MyService -Wait 30 -ForceAfter 20
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
-    [OutputType('WindowsKill.ServiceResult')]
+    [OutputType('WindowsKill.StopServiceResult')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
         [ValidatePattern('^[^"\\/\x00]+$')] # a NUL would end the command line there, naming another service
@@ -257,7 +257,7 @@ function Send-ServiceStop {
         foreach ($service in $Name) {
             if (-not $PSCmdlet.ShouldProcess("service $service", 'stop')) { continue }
             $run = Invoke-WindowsKill ((@($options) + "`"--service=$service`"") -join ' ') # no quote in it: ValidatePattern
-            $result = if ($run.Stdout.Trim()) { ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.ServiceResult' }
+            $result = if ($run.Stdout.Trim()) { ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.StopServiceResult' }
             if ($run.Code -eq 0) {
                 $result
                 continue

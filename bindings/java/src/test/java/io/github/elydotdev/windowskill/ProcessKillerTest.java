@@ -61,7 +61,7 @@ class ProcessKillerTest {
                 KillOptions.defaults().allowThreadQuit().raw(Signal.TERM).flags);
         WkNative.ProcessResult r = new WkNative.ProcessResult();
         r.notes = WkNative.NOTE_CTRL_C_IGNORED;
-        KillOutcome o = new KillOutcome(r);
+        KillResult o = new KillResult(r);
         assertTrue(o.ctrlCIgnored());
         assertFalse(o.processNotEnded());
         assertFalse(o.othersMayHaveReceived());
@@ -75,7 +75,7 @@ class ProcessKillerTest {
         assertTrue(
                 (KillOptions.defaults().ctrlCExitCode().raw(Signal.KILL).flags & WkNative.FLAG_CTRL_C_EXIT_CODE) != 0);
         r.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK;
-        assertTrue(new KillOutcome(r).sentBreak());
+        assertTrue(new KillResult(r).sentBreak());
     }
 
     /**
@@ -212,7 +212,7 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void ctrlCAndTheWait() throws IOException {
         long pid = startTarget();
-        KillOutcome o =
+        KillResult o =
                 ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertEquals(pid, o.pid());
         assertEquals(Boolean.TRUE, o.exited(), o.toString());
@@ -225,7 +225,7 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void shutdownThroughKernel32() throws IOException {
         long pid = startTarget();
-        KillOutcome o =
+        KillResult o =
                 ProcessKiller.kill(pid, Signal.SHUTDOWN, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertEquals(Method.KERNEL32, o.method(), o.toString());
         assertEquals(Boolean.TRUE, o.exited(), o.toString());
@@ -236,7 +236,7 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void killTakesAProcess() throws IOException {
         long pid = startTarget();
-        KillOutcome o =
+        KillResult o =
                 ProcessKiller.kill(target, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertEquals(pid, o.pid());
         assertEquals(Boolean.TRUE, o.exited(), o.toString());
@@ -247,7 +247,7 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void forceAfterEndsOneThatIgnoresIt() throws IOException {
         long pid = startTarget();
-        KillOutcome o =
+        KillResult o =
                 ProcessKiller.kill(pid, Signal.BREAK, KillOptions.defaults().forceAfter(Duration.ofMillis(300)));
         assertTrue(o.forced(), o.toString());
         assertEquals(Boolean.TRUE, o.exited());
@@ -259,7 +259,7 @@ class ProcessKillerTest {
         long pid = startTarget();
         KillOptions options =
                 KillOptions.defaults().forceAfter(Duration.ofMillis(300)).ctrlCExitCode();
-        KillOutcome o = ProcessKiller.kill(pid, Signal.BREAK, options);
+        KillResult o = ProcessKiller.kill(pid, Signal.BREAK, options);
         assertTrue(o.forced(), o.toString());
         assertEquals(0xC000013A, target.waitFor());
     }
@@ -268,7 +268,7 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void killEndsItWithNoFlag() throws IOException {
         long pid = startTarget();
-        KillOutcome o =
+        KillResult o =
                 ProcessKiller.kill(pid, Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(5)));
         assertEquals(Boolean.TRUE, o.exited());
         assertEquals(Method.TERMINATE, o.method());
@@ -302,7 +302,7 @@ class ProcessKillerTest {
                 () -> ProcessKiller.killTree(
                         pid, Signal.INT, KillOptions.defaults().descendantsOnly()));
         assertEquals(KillStatus.NO_SUCH_PROCESS, none.status());
-        TreeOutcome t =
+        KillTreeResult t =
                 ProcessKiller.killTree(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
         assertTrue(t.ok(), t.toString());
         assertEquals(1, t.processes().size());
@@ -313,7 +313,7 @@ class ProcessKillerTest {
     @EnabledOnOs(OS.WINDOWS)
     void cancellingTheFutureEndsTheWaitAndNothingIsForced() throws Exception {
         long pid = startTarget();
-        CompletableFuture<KillOutcome> f = ProcessKiller.killAsync(
+        CompletableFuture<KillResult> f = ProcessKiller.killAsync(
                 pid,
                 Signal.BREAK,
                 KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(20)));

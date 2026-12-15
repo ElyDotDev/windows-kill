@@ -4,17 +4,17 @@ import java.util.Collections;
 import java.util.List;
 
 /** A tree's outcome. */
-public final class TreeOutcome {
-    private final List<TreeProcess> processes;
+public final class KillTreeResult {
+    private final List<KillTreeEntry> processes;
     private final int unopened;
 
-    TreeOutcome(List<TreeProcess> processes, int unopened) {
+    KillTreeResult(List<KillTreeEntry> processes, int unopened) {
         this.processes = Collections.unmodifiableList(processes);
         this.unopened = unopened;
     }
 
     /** Deepest process first, the process itself last. */
-    public List<TreeProcess> processes() {
+    public List<KillTreeEntry> processes() {
         return processes;
     }
 
@@ -28,11 +28,11 @@ public final class TreeOutcome {
         if (unopened != 0) {
             return false;
         }
-        for (TreeProcess p : processes) {
+        for (KillTreeEntry p : processes) {
             if (p.error() != null && p.error().status() == KillStatus.NO_SUCH_PROCESS) {
                 continue; // exited before its turn
             }
-            if (p.error() != null || Boolean.FALSE.equals(p.outcome().exited())) {
+            if (p.error() != null || Boolean.FALSE.equals(p.result().exited())) {
                 return false;
             }
         }
@@ -41,6 +41,6 @@ public final class TreeOutcome {
 
     @Override
     public String toString() {
-        return "TreeOutcome{processes=" + processes + ", unopened=" + unopened + "}";
+        return "KillTreeResult{processes=" + processes + ", unopened=" + unopened + "}";
     }
 }

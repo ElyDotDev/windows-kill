@@ -35,15 +35,15 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 }
 
 func TestATreeIsOKOnlyIfEveryProcessGotIt(t *testing.T) {
-	exited := Outcome{Waited: true, Exited: true}
+	exited := KillResult{Waited: true, Exited: true}
 	gone := &Error{Status: NoSuchProcess}
-	if tree := (Tree{Processes: []TreeProcess{{Outcome: exited}, {Err: gone}}}); !tree.OK() {
+	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: exited}, {Err: gone}}}); !tree.OK() {
 		t.Error("a process that exited before its turn")
 	}
-	if tree := (Tree{Processes: []TreeProcess{{Outcome: Outcome{Waited: true}}}}); tree.OK() {
+	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: KillResult{Waited: true}}}}); tree.OK() {
 		t.Error("still running after the wait")
 	}
-	if tree := (Tree{Unopened: 1}); tree.OK() {
+	if tree := (KillTreeResult{Unopened: 1}); tree.OK() {
 		t.Error("an unopened descendant")
 	}
 }
