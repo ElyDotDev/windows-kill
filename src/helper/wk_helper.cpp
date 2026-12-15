@@ -38,10 +38,8 @@
 
 #include "../../include/windows_kill.h" /* WK_CLOSE_END_MS_MAX only; the helper doesn't link the library */
 #include "../common/helper_codes.hpp"
-#include "../common/close_wait.hpp"
+#include "../common/ctrl_thread.hpp"
 #include "../common/console_join.hpp"
-#include "../common/function_cast.hpp"
-#include "../common/routine_check.hpp"
 #include "../common/unique_handle.hpp"
 #include "ctrl_routine_finder.hpp"
 
@@ -102,27 +100,17 @@ DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event,
         return error_exit(GetLastError());
     }
 
-    DWORD read_error = 0;
-    switch (wk::common::check_routine_in_target(process.get(), routine, &read_error)) {
-        case wk::common::RoutineCheck::Same:
-            break;
-        case wk::common::RoutineCheck::Different:
+    DWORD error = 0;
+    switch (wk::common::start_ctrl_thread(process.get(), routine, event, end_after_ms, error)) {
+        case wk::common::CtrlThread::Mismatch:
             return wk::common::kHelperRoutineMismatch;
-        case wk::common::RoutineCheck::Unreadable:
-            return error_exit(read_error);
+        case wk::common::CtrlThread::Failed:
+            return error_exit(error);
+        case wk::common::CtrlThread::Started:
+            break;
     }
-
-    const auto start = wk::common::function_cast<LPTHREAD_START_ROUTINE>(routine);
-    const wk::common::UniqueHandle thread{CreateRemoteThread(
-        process.get(), nullptr, 0, start, reinterpret_cast<LPVOID>(static_cast<uintptr_t>(event)), 0, nullptr)};
-    if (!thread) {
-        return error_exit(GetLastError());
-    }
-
     /* The event is delivered either way; a failure to end the process is still reported. */
-    const DWORD end_error =
-        end_after_ms != 0 ? wk::common::wait_for_close_handler_then_end(process.get(), thread.get(), end_after_ms) : 0;
-    return end_error == 0 ? wk::common::kHelperSent : wk::common::helper_end_failure_code(end_error);
+    return error == 0 ? wk::common::kHelperSent : wk::common::helper_end_failure_code(error);
 }
 
 /*
@@ -134,16 +122,8 @@ DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event,
  * console (see ctrl_routine_finder.hpp); the library starts the helper with a console of its own.
  */
 DWORD run_kernel32(DWORD target_pid, DWORD event, DWORD end_after_ms) {
-    HMODULE dll = GetModuleHandleA("kernelbase.dll");
-    FARPROC routine = dll ? GetProcAddress(dll, "CtrlRoutine") : nullptr;
-    if (routine == nullptr) {
-        dll = GetModuleHandleA("kernel32.dll");
-        routine = dll ? GetProcAddress(dll, "CtrlRoutine") : nullptr;
-    }
-    std::uintptr_t address = 0;
-    if (routine != nullptr) {
-        address = wk::common::function_cast<std::uintptr_t>(routine);
-    } else {
+    std::uintptr_t address = wk::common::exported_ctrl_routine();
+    if (address == 0) {
         const DWORD error = wk::helper::find_ctrl_routine(address, kSharedConsole);
         if (error == kSharedConsole) {
             return error;
