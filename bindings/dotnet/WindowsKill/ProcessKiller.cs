@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -243,6 +244,25 @@ public sealed record KillTreeEntry
     public WindowsKillException? Error { get; init; }
 }
 
+/// <summary>Thrown by <see cref="ProcessKiller.KillTree(int, Signal, KillOptions?, CancellationToken)"/> when the tree was
+/// listed but not every process in it could be signaled, as <see cref="Process.Kill(bool)"/> throws an
+/// <see cref="AggregateException"/> when not every process in the tree could be ended. <see cref="AggregateException.InnerExceptions"/>
+/// holds each failed process's <see cref="WindowsKillException"/>, and one with <see cref="KillStatus.Permission"/> for the
+/// descendants that couldn't be opened. <see cref="Result"/> is the whole tree's: the processes that did get the signal
+/// got it. Added in 4.0.0-beta.16.</summary>
+public sealed class KillTreeException : AggregateException
+{
+    internal KillTreeException(int processId, KillTreeResult result, IEnumerable<WindowsKillException> errors)
+        : base($"windows-kill: not every process in the tree of {processId} could be signaled.", errors)
+    {
+        Result = result;
+    }
+
+    /// <summary>Every process's outcome, as <see cref="ProcessKiller.KillTree(int, Signal, KillOptions?, CancellationToken)"/>
+    /// would have returned it.</summary>
+    public KillTreeResult Result { get; }
+}
+
 /// <summary>A tree's outcome.</summary>
 public sealed record KillTreeResult
 {
@@ -347,6 +367,10 @@ public static class ProcessKiller
     /// the first send. For <see cref="Signal.Int"/> and <see cref="Signal.Break"/> a cmd.exe with children is
     /// skipped (see <see cref="KillTreeEntry.Skipped"/>).</summary>
     /// <exception cref="WindowsKillException">The tree couldn't be listed; nothing was sent.</exception>
+    /// <exception cref="KillTreeException">Not every process could be signaled (a process that exited before its turn
+    /// counts as done); its <see cref="KillTreeException.Result"/> has every process's outcome. A process still running
+    /// after the wait is no error, as for <see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/>:
+    /// <see cref="KillTreeResult.Ok"/> is false.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative.</exception>
     public static KillTreeResult KillTree(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -392,7 +416,14 @@ public static class ProcessKiller
                 processes.Add(new KillTreeEntry { ProcessId = (int)r.Pid, Error = e });
             }
         }
-        return new KillTreeResult { Processes = processes, Unopened = (int)t.Unopened };
+        var tree = new KillTreeResult { Processes = processes, Unopened = (int)t.Unopened };
+        var errors = processes.Select(p => p.Error).OfType<WindowsKillException>()
+            .Where(e => e.Status != KillStatus.NoSuchProcess).ToList(); // exited before its turn: done
+        if (tree.Unopened != 0)
+            errors.Add(new WindowsKillException(KillStatus.Permission, processId, KillReason.None, 0));
+        if (errors.Count != 0)
+            throw new KillTreeException(processId, tree, errors);
+        return tree;
     }
 
     /// <summary>Stops a Windows service through the Service Control Manager, as <c>sc stop</c> does.
