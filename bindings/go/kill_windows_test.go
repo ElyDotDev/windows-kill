@@ -140,7 +140,7 @@ func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
 		cmd.Wait()
 	}()
 	time.Sleep(time.Second)
-	tree, err := KillTree(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Wait: 10 * time.Second})
+	tree, err := KillTreeProcess(context.Background(), cmd.Process, SigInt, &Options{Wait: 10 * time.Second})
 	if err != nil || len(tree.Processes) != 2 || !tree.OK() {
 		t.Fatalf("%+v %v", tree, err)
 	}

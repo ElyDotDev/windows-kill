@@ -11,7 +11,9 @@
 package windowskill
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"time"
 )
 
@@ -394,4 +396,13 @@ func (r *processResult) treeProcess() KillTreeEntry {
 		p.Result, p.Err = r.result()
 	}
 	return p
+}
+
+// KillTreeProcess is KillTree for a process you started: while p holds its handle (until Wait or Release),
+// its PID can't go to another process. A nil p is an *Error with InvalidArgument. Added in 4.0.0-beta.16.
+func KillTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (KillTreeResult, error) {
+	if p == nil || p.Pid <= 0 {
+		return KillTreeResult{}, &Error{Status: InvalidArgument}
+	}
+	return KillTree(ctx, uint32(p.Pid), sig, opts)
 }

@@ -177,7 +177,7 @@ public sealed class ProcessKillerTests
     public void ATreeSkipsItsCmdAndEndsWithItsChild()
     {
         var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
-        var tree = ProcessKiller.KillTree(p.Id, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        var tree = ProcessKiller.KillTree(p, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
         Assert.Equal(2, tree.Processes.Count);
         Assert.True(tree.Ok);
         Assert.Equal((p.Id, true), (tree.Processes[1].ProcessId, tree.Processes[1].Skipped));
@@ -206,6 +206,7 @@ public sealed class ProcessKillerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(1234, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(-1) }));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(-4, Signal.Int)); // not 0xFFFFFFFC
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(-4, Signal.Int));
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillTree((Process)null!, Signal.Int));
     }
 
     [Fact]
