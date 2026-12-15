@@ -165,6 +165,21 @@ func TestTheCarriedHelperRuns(t *testing.T) {
 	}
 }
 
+func TestExists(t *testing.T) {
+	for _, c := range []struct {
+		pid  uint32
+		want bool
+	}{{uint32(os.Getpid()), true}, {4, true}, {0x7FFFFFF0, false}} { // 4: System, which this may not open
+		if got, err := Exists(c.pid); got != c.want || err != nil {
+			t.Fatalf("Exists(%d) = %v, %v", c.pid, got, err)
+		}
+	}
+	var e *Error
+	if _, err := Exists(1233); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	var e *Error
 	if _, err := KillTree(context.Background(), 0x7FFFFFF0, SigInt, nil); !errors.As(err, &e) || e.Status != NoSuchProcess {

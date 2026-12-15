@@ -897,6 +897,32 @@ void test_helper_directory_path() {
 }
 
 /* wk_send_wait and wk_send_tree refuse bad wait options before anything is sent. */
+/* wk_process_exists: refused PIDs, a missing one, this process and an exited child that is still held. */
+void test_process_exists() {
+    wk_result r{};
+    CHECK(wk_process_exists(0, &r) == WK_ERR_INVALID_ARGUMENT && r.struct_size == sizeof(wk_result));
+    CHECK(wk_process_exists(1234 + 1, nullptr) == WK_ERR_INVALID_ARGUMENT);
+#if defined(_WIN32)
+    CHECK(wk_process_exists(0x7FFFFFF0u, &r) == WK_ERR_NO_SUCH_PROCESS && r.win32_error == 0);
+    CHECK(wk_process_exists(GetCurrentProcessId(), &r) == WK_OK);
+    const wk_status system = wk_process_exists(4, &r); /* System: OK elevated, PERMISSION otherwise */
+    CHECK(system == WK_OK || (system == WK_ERR_PERMISSION && r.win32_error == ERROR_ACCESS_DENIED));
+    /* A child that exited, while this test still holds its handle (so the PID isn't reused): gone. */
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    wchar_t command[] = L"cmd.exe /c exit 0";
+    if (CreateProcessW(nullptr, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 10000);
+        CHECK(wk_process_exists(pi.dwProcessId, &r) == WK_ERR_NO_SUCH_PROCESS);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+#else
+    CHECK(wk_process_exists(1236, &r) == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_NOT_SUPPORTED);
+#endif
+}
+
 void test_wait_arguments() {
     const uint32_t pid = 0x7FFFFFF0u; /* no such process, and a valid PID */
     wk_process_result r{};
@@ -979,6 +1005,7 @@ int main(int argc, char** argv) {
     test_set_helper_dir();
     test_helper_directory_path();
     test_wait_arguments();
+    test_process_exists();
     test_routine_mismatch_is_reported();
     test_helper_launch_denied_is_not_permission();
     test_sigkill_without_flag();

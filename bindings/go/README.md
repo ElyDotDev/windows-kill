@@ -40,6 +40,8 @@ Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go han
 
 For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while the handle is open, its PID can't go to another process.
 
+`Exists(pid)` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything: true also for one this account can't open (another user's, or an elevated one). It takes no `ctx`: it only opens the process. Added in 4.0.0-beta.16.
+
 | Signal | On Windows |
 | --- | --- |
 | `SigInt` | Ctrl+C. |

@@ -210,6 +210,16 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
+    public void Exists()
+    {
+        Assert.True(ProcessKiller.Exists(Environment.ProcessId));
+        Assert.True(ProcessKiller.Exists(4)); // System: exists, though this process may not open it
+        Assert.False(ProcessKiller.Exists(0x7FFFFFF0));
+        Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.Exists(1233)).Status);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Exists(-4));
+    }
+
+    [Fact]
     public void StopServiceOfAMissingService()
     {
         var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.StopService("wk-no-such-service-here"));

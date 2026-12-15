@@ -429,6 +429,32 @@ def test_ctrl_c_in_thread_start_sends_nothing(monkeypatch: pytest.MonkeyPatch) -
     assert calls == []
 
 
+def test_the_command_checks_that_a_process_exists(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status: dict[str, wk.KillStatus] = {"value": "ok"}
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        assert sig == 0
+        assert options == {"reject": False}
+        ok = status["value"] == "ok"
+        return dataclasses.replace(
+            a_result(), ok=ok, pid=pid, signal=0, status=status["value"], win32_error=0 if ok else 5
+        )
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    assert main(["-0", "4"]) == 0
+    assert capsys.readouterr().out == "Process 4 exists.\n"
+    status["value"] = "permission"
+    assert main(["-0", "4"]) == 4
+    assert "exists, but this account can't open it (win32 error 5)" in capsys.readouterr().err
+    assert main(["-0", "--json", "4"]) == 4
+    data = json.loads(capsys.readouterr().out)
+    assert (data["signal"], data["method"], data["status"], data["ok"]) == ("0", None, "permission", False)
+    assert main(["-0", "--wait=100", "4"]) == 1
+    assert "-0 only checks that the process exists" in capsys.readouterr().err
+
+
 def test_the_command_reports_the_ctrl_break_fallback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

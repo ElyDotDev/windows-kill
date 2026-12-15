@@ -496,6 +496,8 @@ interface Request {
   endBatchPrompt: boolean;
   /** Windows: a signal it doesn't send (SIGHUP, say); the result is 'invalid-argument'. */
   unsupported: boolean;
+  /** Windows: signal 0, the library's wk_process_exists. */
+  exists: boolean;
 }
 
 function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree: boolean, sync: boolean): Request {
@@ -527,6 +529,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     includeRoot: !checkBool('descendantsOnly', options.descendantsOnly),
     endBatchPrompt: checkBool('endBatchPrompt', options.endBatchPrompt),
     unsupported: false,
+    exists: false,
   };
   // Removed in 5.0.0: a beta's includeRoot, else ignored as unknown, would signal the root it meant to spare.
   if (tree && 'includeRoot' in options) {
@@ -584,17 +587,12 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   }
   if (isWindows) {
     if (given === 0) {
-      request.wkSignal = undefined; // existence check: process.kill(pid, 0)
+      request.exists = true; // nothing is sent: wk_process_exists, which refuses a PID with its low bits set
       if (wait >= 0) {
         throw argError('ERR_INVALID_ARG_VALUE', 'wait does not apply to signal 0');
       }
       if (tree) {
         throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
-      }
-      if (pid % 4 !== 0) {
-        // OpenProcess ignores a PID's two low bits: process.kill would answer for pid & ~3. EINVAL, as the
-        // library gives for any other signal.
-        request.unsupported = true;
       }
     } else if (request.wkSignal === undefined) {
       request.unsupported = true;
@@ -943,6 +941,9 @@ async function sendAsync(
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
   }
+  if (request.exists) {
+    return fromNative(request, loadNative().exists(request.pid));
+  }
   if (request.wkSignal === undefined) {
     const result = viaProcessKill(request);
     if (result.ok && request.waitMs >= 0) {
@@ -973,6 +974,9 @@ function sendBlocking(target: KillTarget, signal: KillSignal, options: KillSyncO
   }
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
+  }
+  if (request.exists) {
+    return fromNative(request, loadNative().exists(request.pid));
   }
   if (request.wkSignal === undefined) {
     if (request.waitMs >= 0) {

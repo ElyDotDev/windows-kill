@@ -65,6 +65,8 @@ final class WkNative {
 
         int wk_stop_service(WString name, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
 
+        int wk_process_exists(int pid, Result result);
+
         void wk_free_results(Pointer entries);
 
         Pointer wk_cancel_create();
@@ -137,6 +139,20 @@ final class WkNative {
         public ProcessResult(Pointer p) {
             super(p);
             read();
+        }
+    }
+
+    @Structure.FieldOrder({"structSize", "status", "methodUsed", "win32Error", "reason", "notes"})
+    public static final class Result extends Structure {
+        public int structSize;
+        public int status;
+        public int methodUsed;
+        public int win32Error;
+        public int reason;
+        public int notes;
+
+        public Result() {
+            structSize = size();
         }
     }
 

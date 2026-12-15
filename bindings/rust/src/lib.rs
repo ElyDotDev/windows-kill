@@ -507,6 +507,21 @@ pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<KillResult, E
     outcome(&r)
 }
 
+/// Whether process `pid` exists, as POSIX `kill(pid, 0)` tells; nothing is sent. `Ok(true)` also for a process
+/// this account may not open (another user's, or an elevated one). `Err` for a PID with either of its two low
+/// bits set, a failed open, and off Windows. The answer can be out of date at once: the process may exit.
+pub fn exists(pid: u32) -> Result<bool, Error> {
+    let mut r = sys::wk_result {
+        struct_size: std::mem::size_of::<sys::wk_result>() as u32,
+        ..Default::default()
+    };
+    match unsafe { sys::wk_process_exists(pid, &mut r) } {
+        sys::WK_OK | sys::WK_ERR_PERMISSION => Ok(true),
+        sys::WK_ERR_NO_SUCH_PROCESS => Ok(false),
+        status => Err(Error::new(status, pid, r.reason, r.win32_error)),
+    }
+}
+
 /// [`kill`] for a process you hold a handle to, such as a [`std::process::Child`] (`child.as_handle()`):
 /// while the handle is open, its PID can't go to another process. The handle needs `SYNCHRONIZE` to wait and
 /// `PROCESS_TERMINATE` to force; a `Child`'s has both. It is not closed.

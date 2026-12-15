@@ -160,6 +160,16 @@ Describe 'Send-ProcessSignal' {
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
     }
 
+    It 'Test-Process tells whether a process exists, and refuses a PID with its low bits set' {
+        $p = Start-Target
+        Test-Process $p.Id | Should -BeTrue
+        Test-Process 4 | Should -BeTrue # System: exists, though this account may not open it
+        Test-Process 0x7FFFFFF0 | Should -BeFalse
+        Test-Process 1233 -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].CategoryInfo.Category | Should -Be 'InvalidArgument'
+        @($p.Id, 0x7FFFFFF0) | Test-Process | Should -Be @($true, $false)
+    }
+
     It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {
         $json = '{"pid":4,"ok":true,"ctrl_c_ignored":true}' | ConvertFrom-Json
         InModuleScope WindowsKill -Parameters @{ json = $json } {

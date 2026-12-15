@@ -15,6 +15,11 @@ func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillResul
 	return KillResult{}, errNotWindows
 }
 
+// Exists tells whether process pid exists; off Windows it returns an error.
+func Exists(pid uint32) (bool, error) {
+	return false, errNotWindows
+}
+
 // KillTree sends sig to process pid and all its descendants; off Windows it returns an error.
 func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
 	return KillTreeResult{}, errNotWindows

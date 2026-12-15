@@ -274,7 +274,11 @@ test('ESRCH and signal 0', options, async () => {
   assert.throws(() => wk.killSync(gone, 'SIGINT', { wait: 100 }), { code: 'ESRCH' });
   assert.equal((await wk.kill(gone, 'SIGBREAK', { reject: false })).status, 'no-such-process');
   await assert.rejects(wk.kill(gone, 0), { code: 'ESRCH' });
-  assert.equal((await wk.kill(process.pid, 0)).ok, true);
+  const self = await wk.kill(process.pid, 0);
+  assert.deepEqual([self.ok, self.method, self.signal], [true, null, 0], 'nothing sent: the library checked');
+  // System: it exists, though an unelevated process can't open it.
+  const system = wk.killSync(4, 0, { reject: false });
+  assert.ok(system.status === 'ok' || (system.status === 'permission' && system.win32Error === 5), system.status);
   await assert.rejects(wk.kill(gone, 'SIGHUP'), { code: 'EINVAL', message: /not supported on Windows/ });
   assert.equal((await wk.kill(gone, 'SIGHUP', { reject: false })).status, 'invalid-argument');
   await assert.rejects(wk.killTree(gone, 'SIGHUP'), { code: 'EINVAL' });

@@ -309,6 +309,25 @@ public static class ProcessKiller
         return Result(r);
     }
 
+    /// <summary>Whether process <paramref name="processId"/> exists, as POSIX kill(pid, 0) tells; nothing is sent.
+    /// True also for a process this account may not open (another user's, or an elevated one). The answer can be
+    /// out of date at once: the process may exit.</summary>
+    /// <exception cref="WindowsKillException">A PID with either of its two low bits set, or the open failed
+    /// otherwise.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative.</exception>
+    public static bool Exists(int processId)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(processId);
+        var r = new Native.Result { StructSize = (uint)Marshal.SizeOf<Native.Result>() };
+        var status = Native.wk_process_exists((uint)processId, ref r);
+        return status switch
+        {
+            Native.StatusOk or (int)KillStatus.Permission => true,
+            (int)KillStatus.NoSuchProcess => false,
+            _ => throw new WindowsKillException((KillStatus)status, processId, (KillReason)r.Reason, (int)r.Win32Error),
+        };
+    }
+
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the process's handle:
     /// while it is open, its PID can't go to another process.</summary>
     public static KillResult Kill(Process process, Signal signal, KillOptions? options = null,

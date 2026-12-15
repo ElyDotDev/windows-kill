@@ -97,6 +97,7 @@ struct SignalName {
 };
 
 constexpr SignalName kSignals[] = {
+    {"-0", "-0", 0, "check that the process exists; nothing is sent"},
     {"-SIGBREAK", "-1", WK_SIGBREAK, "CTRL + Break"},
     {"-SIGINT", "-2", WK_SIGINT, "CTRL + C"},
     {"-SIGCLOSE", "-3", WK_SIGCLOSE, "console close event, to the target only"},
@@ -211,6 +212,8 @@ void print_help() {
                 "  -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or for a console\n"
                 "                     app, its close event (to the target only). The app may refuse\n"
                 "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
+                "  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it\n"
+                "                     exists but this account can't open it. Only --json goes with it\n"
                 "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
                 "                     The list is used as given; --allow-* adds a method only without it\n"
                 "  --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows\n"
@@ -464,6 +467,31 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
                 json_bool((result.notes & WK_NOTE_SENT_BREAK) != 0),
                 json_bool((result.notes & WK_NOTE_GUI_PROGRAM) != 0), exited < 0 ? "null" : json_bool(exited == 1),
                 json_bool(forced));
+}
+
+/* -0: whether the process exists (wk_process_exists); nothing is sent. Returns the exit code. */
+int run_exists(uint32_t pid) {
+    wk_result r{};
+    wk_process_exists(pid, &r);
+    wk_process_result p{};
+    p.status = r.status;
+    p.win32_error = r.win32_error;
+    p.reason = r.reason;
+    p.pid = pid;
+    p.exited = -1;
+    if (g_json) {
+        std::printf("{");
+        print_json_fields(p, 0);
+        std::printf("}\n");
+    } else if (r.status == WK_OK) {
+        std::printf("Process %lu exists.\n", static_cast<unsigned long>(pid));
+    } else if (r.status == WK_ERR_PERMISSION) {
+        std::fprintf(stderr, "Process %lu exists, but this account can't open it (win32 error %lu).\n",
+                     static_cast<unsigned long>(pid), static_cast<unsigned long>(r.win32_error));
+    } else {
+        print_result(p, 0, pid);
+    }
+    return exit_for(r.status);
 }
 
 #if defined(_WIN32)
@@ -857,6 +885,16 @@ int run(int argc, char* argv[]) {
         /* Windows ignores these bits when opening a process, so the library refuses such a PID. */
         std::fprintf(stderr, "Invalid pid: %s (a Windows process ID never has its two low bits set)\n", pid_text);
         return kUsage;
+    }
+
+    if (signal->sig == 0) {
+        if (tree || children || end_prompt || close_end_ms != 0 || wait_requested || force_after_ms >= 0 ||
+            methods != WK_METHOD_DEFAULT || (flags & ~WK_FLAG_DEBUG_TRACE) != 0) {
+            std::fprintf(stderr, "-0 only checks that the process exists: no option but --json goes with it. "
+                                 "Use -h for help.\n");
+            return kUsage;
+        }
+        return run_exists(static_cast<uint32_t>(parsed));
     }
 
     if (close_end_ms != 0 && signal->sig != WK_SIGCLOSE) {

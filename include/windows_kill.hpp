@@ -246,6 +246,28 @@ inline result send_handle(void* process, signal sig, const options& opts = {}) {
     return r;
 }
 
+/* Whether process pid exists, as wk_process_exists tells (ok, no_such_process, permission, ...). Never throws. */
+[[nodiscard]] inline result try_process_exists(std::uint32_t pid) noexcept {
+    wk_result r = detail::empty_c_result();
+    wk_process_exists(pid, &r);
+    return detail::from_c(r);
+}
+
+/*
+ * Whether process pid exists: true when it does, even one this process may not open (permission); false when no
+ * process has that PID. Throws wk::error otherwise (a PID with its low bits set, a failed open).
+ */
+inline bool process_exists(std::uint32_t pid) {
+    const result r = try_process_exists(pid);
+    if (r.status == status::ok || r.status == status::permission) {
+        return true;
+    }
+    if (r.status == status::no_such_process) {
+        return false;
+    }
+    throw error(r);
+}
+
 /* What to wait for after a send (wk_wait_options). The defaults: no wait, no force. */
 struct wait_options {
     std::uint32_t wait_ms = WK_NO_WAIT;         /* how long to wait for the exit; WK_NO_WAIT: not at all */

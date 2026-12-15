@@ -473,6 +473,20 @@ napi_value js_send(napi_env env, napi_callback_info info) {
     return outcome_to_js(env, run_safely(run_send, request));
 }
 
+/* wk_process_exists, for signal 0: blocking, as it only opens the process. */
+napi_value js_exists(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    SendOutcome o;
+    if (argc != 1 || !get_uint32(env, argv[0], &o.pid)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native exists");
+    }
+    o.result.struct_size = sizeof(wk_result);
+    wk_process_exists(o.pid, &o.result);
+    return outcome_to_js(env, o);
+}
+
 napi_value js_stop_service(napi_env env, napi_callback_info info) {
     size_t argc = 5;
     napi_value argv[5];
@@ -554,6 +568,7 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
         {"send", nullptr, js_send, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"tree", nullptr, js_tree, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"stopService", nullptr, js_stop_service, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"exists", nullptr, js_exists, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {

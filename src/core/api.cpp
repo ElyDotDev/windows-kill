@@ -233,6 +233,26 @@ wk_result send_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
     return wk::core::dispatch_send(request, methods);
 }
 
+/* wk_process_exists: open the process as a send would, and see that it hasn't exited. Nothing is sent. */
+wk_result exists_by_pid(uint32_t pid) {
+    if (!wk::core::valid_pid(pid)) {
+        return invalid();
+    }
+#if defined(_WIN32)
+    std::uint32_t open_error = 0;
+    void* process = wk::core::open_target(pid, open_error);
+    if (process == nullptr) {
+        return open_failed(open_error); /* ACCESS_DENIED: it exists, but can't be opened (WK_ERR_PERMISSION) */
+    }
+    const HeldTarget held(process);
+    return wk::core::target_exited(process) ? no_such_process() : with_status(WK_OK);
+#else
+    wk_result r = with_status(WK_ERR_METHOD_UNAVAILABLE);
+    r.reason = WK_REASON_NOT_SUPPORTED;
+    return r;
+#endif
+}
+
 wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
     if (process == nullptr || !valid_signal(sig)) {
         return invalid();
@@ -281,6 +301,13 @@ wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, w
     } catch (...) {
         return deliver(out_of_memory(), result);
     }
+}
+
+wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result) {
+    if (!result_size_ok(result)) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    return deliver(exists_by_pid(pid), result);
 }
 
 wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result) {

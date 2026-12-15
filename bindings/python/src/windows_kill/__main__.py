@@ -27,6 +27,7 @@ from ._native import NativeLoadError
 from ._version import LIBRARY_VERSION
 
 _SIGNALS = {
+    "-0": "0",
     "-SIGBREAK": "SIGBREAK",
     "-1": "SIGBREAK",
     "-SIGINT": "SIGINT",
@@ -74,6 +75,8 @@ Options:
   -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or for a console
                      app, its close event (to the target only). The app may refuse
   -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)
+  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it
+                     exists but this account can't open it. Only --json goes with it
   --method=LIST      methods to try: helper, kernel32, window, terminate
   --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows
                      does) for the handler, then end the process if it is still running
@@ -124,6 +127,7 @@ anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
 nothing happens. -SIGBREAK (or --break-if-ignored) reaches such a process."""
 
 _LIST = """Available signal types
+\t(0) (0) : check that the process exists; nothing is sent
 \t(1) (SIGBREAK) : CTRL + Break
 \t(2) (SIGINT) : CTRL + C
 \t(3) (SIGCLOSE) : console close event, to the target only
@@ -246,6 +250,22 @@ def _not_allowed(pid: int) -> KillResult:
         exited=None,
         forced=False,
     )
+
+
+def _run_exists(pid: int, as_json: bool) -> int:
+    """-0: whether the process exists; nothing is sent."""
+    result = dataclasses.replace(kill(pid, 0, reject=False), signal="0", method=None)
+    if as_json:
+        print(_json(result, result.ok))
+    elif result.ok:
+        print(f"Process {pid} exists.")
+    elif result.status == "permission":
+        print(
+            f"Process {pid} exists, but this account can't open it (win32 error {result.win32_error}).", file=sys.stderr
+        )
+    else:
+        _report(result)
+    return _EXIT_CODES[result.status]
 
 
 def _run_one(
@@ -522,6 +542,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sys.platform == "win32" and pid & 3:
         print(f"Invalid pid: {pid_text} (a Windows process ID never has its two low bits set)", file=sys.stderr)
         return _USAGE
+    if sig == "0":
+        if (
+            tree
+            or children
+            or close_end_ms
+            or wait_ms is not None
+            or force_after_ms is not None
+            or set(options) - {"allow_terminate", "trace"}
+            or options["allow_terminate"]
+        ):
+            return _usage("-0 only checks that the process exists: no option but --json goes with it.")
+        return _run_exists(pid, as_json)
     if close_end_ms and sig != "SIGCLOSE":
         return _usage("--close-ends-process applies to -SIGCLOSE only.")
     if tree and children:
