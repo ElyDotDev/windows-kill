@@ -35,7 +35,7 @@ async function accepted(): Promise<void> {
   await kill(1234, 'SIGKILL', { ctrlCExitCode: true });
   const f: KillResult = await kill(1234, 'SIGHUP'); // off Windows, any Node signal
   const g: KillResult = await kill(1234); // SIGTERM by default
-  const t: KillTreeResult = await killTree(1234, 'SIGINT', { includeRoot: false, wait: 1000 });
+  const t: KillTreeResult = await killTree(1234, 'SIGINT', { descendantsOnly: true, wait: 1000 });
   const u: KillTreeResult = killTreeSync(child, 'SIGTERM', { reject: false });
   const fromNode: KillSignal = child.signalCode ?? 'SIGINT'; // NodeJS.Signals values are accepted
   const s: string = version;
@@ -147,9 +147,9 @@ async function refused(): Promise<void> {
   // send was replaced by { reject: false }: the module no longer exports it.
   const noSend: 'send' extends keyof typeof wk ? true : false = false;
   const options: KillOptions = {};
-  // @ts-expect-error includeRoot is a tree option
-  options.includeRoot = true;
-  const treeOptions: KillTreeOptions = { includeRoot: true, endBatchPrompt: true };
+  // @ts-expect-error descendantsOnly is a tree option
+  options.descendantsOnly = true;
+  const treeOptions: KillTreeOptions = { descendantsOnly: true, endBatchPrompt: true };
   use(status, code, treeOptions, noSend, treeStatus, treeResultStatus);
 }
 

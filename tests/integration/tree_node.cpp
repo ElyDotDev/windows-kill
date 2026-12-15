@@ -1,5 +1,5 @@
 /*
- * Test process tree for the --tree / --children tests: each node starts the next one on the same
+ * Test process tree for the --tree / --descendants-only tests: each node starts the next one on the same
  * console, so a tree of depth 2 is root -> child -> grandchild, all sharing one console.
  *
  * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit | ignore-ctrl-c]

@@ -357,7 +357,7 @@ def tree(
     end_batch_prompt: bool = False,
 ) -> TreeOutcome:
     """wk_send_tree: the process's descendants, deepest first, then (include_root) the process, each signaled
-    on its own through a handle held from before the sends. Mirrors the CLI's --tree and --children."""
+    on its own through a handle held from before the sends. Mirrors the CLI's --tree and --descendants-only."""
     lib = library()
     opts = _options(methods, flags, 0)
     tree_flags = (0 if include_root else _TREE_DESCENDANTS_ONLY) | (_TREE_END_BATCH_PROMPT if end_batch_prompt else 0)

@@ -52,6 +52,16 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 'SIGCLOSE', { closeEndsProcess: 0 }), { code: 'ERR_OUT_OF_RANGE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { allowConsoleWide: true }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
+  // The beta name, which would otherwise be ignored and signal the root it meant to spare (removed in 5.0.0).
+  const renamed = /** @type {import('windows-kill').KillTreeOptions} */ (
+    /** @type {unknown} */ ({ includeRoot: false })
+  );
+  await assert.rejects(wk.killTree(4, 'SIGINT', renamed), {
+    code: 'ERR_INVALID_ARG_VALUE',
+    message: /descendantsOnly/,
+  });
+  assert.throws(() => wk.killTreeSync(4, 'SIGINT', renamed), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.killTree(4, 'SIGINT', { descendantsOnly: 'yes' }), { code: 'ERR_INVALID_ARG_TYPE' });
   assert.throws(() => wk.killSync('4'), { code: 'ERR_INVALID_ARG_TYPE' });
   assert.throws(() => wk.killSync(4, 'SIGINT', { methods: 'helper' }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { reject: 'no' }), { code: 'ERR_INVALID_ARG_TYPE' });

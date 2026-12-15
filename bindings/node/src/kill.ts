@@ -149,8 +149,9 @@ export interface KillOptions {
 }
 
 export interface KillTreeOptions extends Omit<KillOptions, 'allowConsoleWide' | 'closeEndsProcess'> {
-  /** Signal the process itself too, after its descendants. Default true; false signals its descendants only. */
-  includeRoot?: boolean | undefined;
+  /** Signal the process's descendants only, not the process itself. Default false. Renamed from includeRoot (its
+   *  opposite) in 4.0.0-beta.16. */
+  descendantsOnly?: boolean | undefined;
   /**
    * A skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C, and waits. true:
    * end it then (watched for within wait, or for 5 s without one). Not for an interactive cmd.exe, which it
@@ -223,7 +224,7 @@ export type KillTreeEntry = KillResult & {
 interface KillTreeResultCommon {
   pid: number;
   signal: string | number;
-  /** Deepest first; the process itself last (unless includeRoot is false). */
+  /** Deepest first; the process itself last (unless descendantsOnly). */
   processes: KillTreeEntry[];
 }
 
@@ -523,10 +524,17 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     waitMs: wait,
     forceAfterMs: forceAfter,
     cancelSignal: checkCancelSignal(options.cancelSignal, sync),
-    includeRoot: options.includeRoot === undefined ? true : checkBool('includeRoot', options.includeRoot),
+    includeRoot: !checkBool('descendantsOnly', options.descendantsOnly),
     endBatchPrompt: checkBool('endBatchPrompt', options.endBatchPrompt),
     unsupported: false,
   };
+  // Removed in 5.0.0: a beta's includeRoot, else ignored as unknown, would signal the root it meant to spare.
+  if (tree && 'includeRoot' in options) {
+    throw argError(
+      'ERR_INVALID_ARG_VALUE',
+      'The "includeRoot" option was renamed in 4.0.0-beta.16: use descendantsOnly: true for includeRoot: false',
+    );
+  }
   if (tree && options.allowConsoleWide !== undefined) {
     throw argError(
       'ERR_INVALID_ARG_VALUE',

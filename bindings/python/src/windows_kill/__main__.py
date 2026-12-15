@@ -99,8 +99,8 @@ Options:
                      got it. A cmd.exe with child processes is skipped for Ctrl+C
                      and Ctrl+Break (it goes on when they exit). Not with
                      --allow-console-wide or --close-ends-process
-  --children         signal its descendants only; exit 3 if it has none
-  --end-batch-prompt  with --tree or --children: if a child of a skipped cmd.exe
+  --descendants-only signal its descendants only; exit 3 if it has none
+  --end-batch-prompt  with --tree or --descendants-only: if a child of a skipped cmd.exe
                      ends by Ctrl+C, that cmd.exe asks "Terminate batch job (Y/N)?";
                      end it then (watched for --wait, or 5000 ms without it). Not for
                      an interactive cmd.exe, which it would close
@@ -292,7 +292,7 @@ def _run_tree(
                 pid,
                 sig,
                 wait=wait,
-                include_root=include_root,
+                descendants_only=not include_root,
                 end_batch_prompt=end_prompt,
                 tree=True,
                 methods=options.pop("methods", None),
@@ -305,7 +305,7 @@ def _run_tree(
             result = kill_tree(
                 pid,
                 sig,
-                include_root=include_root,
+                descendants_only=not include_root,
                 end_batch_prompt=end_prompt,
                 wait=wait,
                 reject=False,
@@ -479,7 +479,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _usage("--service needs a service name.")
         elif arg == "--tree":
             tree = True
-        elif arg == "--children":
+        elif arg == "--descendants-only":
             children = True
         elif arg == "--end-batch-prompt":
             options["end_batch_prompt"] = True
@@ -525,13 +525,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if close_end_ms and sig != "SIGCLOSE":
         return _usage("--close-ends-process applies to -SIGCLOSE only.")
     if tree and children:
-        return _usage("--tree and --children can't be used together.")
+        return _usage("--tree and --descendants-only can't be used together.")
     if options.get("end_batch_prompt") and not (tree or children):
-        return _usage("--end-batch-prompt is for --tree and --children.")
+        return _usage("--end-batch-prompt is for --tree and --descendants-only.")
     if (tree or children) and close_end_ms:
-        return _usage("--close-ends-process can't be used with --tree or --children.")
+        return _usage("--close-ends-process can't be used with --tree or --descendants-only.")
     if (tree or children) and options.get("allow_console_wide"):
-        return _usage("--tree and --children signal each process alone: not with --allow-console-wide.")
+        return _usage("--tree and --descendants-only signal each process alone: not with --allow-console-wide.")
     if force_after_ms is not None:
         if sig == "SIGKILL":
             return _usage("--force-after doesn't apply to -SIGKILL.")

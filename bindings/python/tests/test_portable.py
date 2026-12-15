@@ -95,7 +95,7 @@ def test_tree_argument_checks() -> None:
     with pytest.raises(TypeError):
         wk.kill_tree(NO_SUCH_PID, "SIGINT", close_ends_process=True)  # type: ignore[call-arg]
     with pytest.raises(TypeError):
-        wk.kill_tree(NO_SUCH_PID, "SIGINT", include_root=1)  # type: ignore[arg-type]
+        wk.kill_tree(NO_SUCH_PID, "SIGINT", descendants_only=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         wk.kill_tree(NO_SUCH_PID, "SIGINT", end_batch_prompt=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError):
@@ -282,7 +282,7 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT", "--wait=3600001", "1234"],
         ["-SIGINT", "--method=bogus", "1234"],
         ["-SIGINT", "--close-ends-process", "1234"],
-        ["-SIGINT", "--tree", "--children", "1234"],
+        ["-SIGINT", "--tree", "--descendants-only", "1234"],
         ["-SIGCLOSE", "--tree", "--close-ends-process", "1234"],
         ["-SIGINT", "--tree", "--allow-console-wide", "1234"],
         ["-SIGINT", "--force-after=x", "1234"],
@@ -575,7 +575,7 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
     ("args", "tree", "code", "out", "err"),
     [
         (["--tree"], a_tree("ok", 0, an_entry(pid=5)), 0, "pid: 5", ""),
-        (["--children"], a_tree("no-such-process"), 3, "", "has no child processes, or doesn't exist"),
+        (["--descendants-only"], a_tree("no-such-process"), 3, "", "has no child processes, or doesn't exist"),
         (["--tree"], a_tree("permission"), 4, "", "can't signal the tree of 4 (permission)"),
         (["--tree"], a_tree("ok", 2, an_entry(pid=5)), 4, "pid: 5", "2 child process(es) can't be opened"),
         (["--tree"], a_tree("ok", 0), 3, "", ""),

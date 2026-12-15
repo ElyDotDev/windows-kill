@@ -298,13 +298,13 @@ test('killTree: deepest first, each process once', options, async (t) => {
   assert.deepEqual(logged(log).sort(), pids.map((pid) => `${pid} SIGINT`).sort());
 });
 
-test('killTree with includeRoot: false, blocking', options, async (t) => {
+test('killTree with descendantsOnly, blocking', options, async (t) => {
   const log = join(scratch(), 'log.txt');
   const { pids } = await startReady(process.execPath, [childScript, 'SIGINT', '1', log], 2);
   t.after(() => {
     cleanup(pids);
   });
-  const result = wk.killTreeSync(pids[1], 'SIGINT', { includeRoot: false, wait: 15000 });
+  const result = wk.killTreeSync(pids[1], 'SIGINT', { descendantsOnly: true, wait: 15000 });
   assert.deepEqual(
     result.processes.map((p) => p.pid),
     [pids[0]],
