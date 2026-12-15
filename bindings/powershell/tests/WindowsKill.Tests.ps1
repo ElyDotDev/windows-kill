@@ -113,9 +113,9 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-thread-quit'
                 Send-ProcessSignal 4 SIGTERM -AllowThreadQuit | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-thread-quit'
-                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ignored'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ctrl-c-ignored'
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored | Out-Null
-                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ignored'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ctrl-c-ignored'
                 Send-ProcessSignal 4 SIGINT -Tree -EndBatchPrompt | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--tree --end-batch-prompt'
                 Send-ProcessSignal 4 SIGKILL -CtrlCExitCode | Out-Null

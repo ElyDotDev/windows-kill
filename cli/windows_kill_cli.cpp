@@ -18,7 +18,7 @@
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
  *   --allow-end-session  let SIGTERM ask an app with no visible window to close, as installers do
  *   --allow-thread-quit  let SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only)
- *   --break-if-ignored  with SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C
+ *   --break-if-ctrl-c-ignored  with SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit
  *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
  *   --ctrl-c-exit-code  end a process (SIGKILL, --force-after) with exit code 0xC000013A, not 1
@@ -229,10 +229,10 @@ void print_help() {
                 "                     Message-only windows don't count; a console program gets its\n"
                 "                     close event instead. Without it, such a program is refused\n"
                 "                     (no-window)\n"
-                "  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that\n"
-                "                     ignores Ctrl+C. One without a Ctrl+Break handler is ended\n"
-                "                     at once, with no cleanup; PowerShell stops in its debugger\n"
-                "                     instead (end it with -SIGCLOSE or -SIGTERM)\n"
+                "  --break-if-ctrl-c-ignored  with -SIGINT, send Ctrl+Break instead to a\n"
+                "                     process that ignores Ctrl+C. One without a Ctrl+Break handler\n"
+                "                     is ended at once, with no cleanup; PowerShell stops in its\n"
+                "                     debugger instead (end it with -SIGCLOSE or -SIGTERM)\n"
                 "  --wait=MS          after a successful send or request, wait up to MS (at most 3600000)\n"
                 "                     for the process to exit; exit 8 if it is still running\n"
                 "  --force-after=MS   if the process is still running MS after the signal, end it\n"
@@ -262,7 +262,7 @@ void print_help() {
                 "                     code is the same\n"
                 "A process started in a new process group without a console of its own (and\n"
                 "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
-                "nothing happens. -SIGBREAK (or --break-if-ignored) reaches such a process.\n");
+                "nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process.\n");
 }
 
 void print_list() {
@@ -328,7 +328,7 @@ bool close_end_failed(const wk_process_result& result) {
     return result.status == WK_OK && (result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0;
 }
 
-/* The signal that went out: SIGBREAK instead of SIGINT with --break-if-ignored (WK_NOTE_SENT_BREAK). */
+/* The signal that went out: SIGBREAK instead of SIGINT with --break-if-ctrl-c-ignored (WK_NOTE_SENT_BREAK). */
 wk_signal sent_signal(const wk_process_result& result, wk_signal sig) {
     return (result.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : sig;
 }
@@ -356,10 +356,11 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
         }
         if ((result.notes & WK_NOTE_SENT_BREAK) != 0) {
             std::fprintf(stderr, "Note: the process ignores Ctrl+C, so Ctrl+Break was sent instead "
-                                 "(--break-if-ignored).\n");
+                                 "(--break-if-ctrl-c-ignored).\n");
         } else if ((result.notes & WK_NOTE_CTRL_C_IGNORED) != 0) {
-            std::fprintf(stderr, "Warning: the process ignores Ctrl+C (started in a new process group, or it turned "
-                                 "Ctrl+C off), so nothing happens. -SIGBREAK or --break-if-ignored reaches it.\n");
+            std::fprintf(stderr,
+                         "Warning: the process ignores Ctrl+C (started in a new process group, or it turned "
+                         "Ctrl+C off), so nothing happens. -SIGBREAK or --break-if-ctrl-c-ignored reaches it.\n");
         }
         const bool acted = (result.notes & WK_NOTE_CTRL_C_IGNORED) == 0 || (result.notes & WK_NOTE_SENT_BREAK) != 0;
         if ((result.notes & WK_NOTE_GUI_PROGRAM) != 0 && acted) {
@@ -753,7 +754,7 @@ int run(int argc, char* argv[]) {
             flags |= WK_FLAG_ALLOW_THREAD_QUIT;
             continue;
         }
-        if (std::strcmp(arg, "--break-if-ignored") == 0) {
+        if (std::strcmp(arg, "--break-if-ctrl-c-ignored") == 0) {
             flags |= WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
             continue;
         }

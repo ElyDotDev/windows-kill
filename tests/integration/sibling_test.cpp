@@ -25,12 +25,12 @@ namespace {
 /*
  * The cases. Plain: SIGINT with the default methods reaches the target alone. In the others both children
  * ignore Ctrl+C and don't lead a group:
- *   Wide: --break-if-ignored --allow-console-wide through the helper would need a console-wide Ctrl+Break,
+ *   Wide: --break-if-ctrl-c-ignored --allow-console-wide through the helper would need a console-wide Ctrl+Break,
  *         which would end the sibling too, so it is refused and nothing is sent.
- *   Fallback: --break-if-ignored with the default methods reaches the target alone; the CLI's line names
+ *   Fallback: --break-if-ctrl-c-ignored with the default methods reaches the target alone; the CLI's line names
  *         SIGBREAK, and a note says why.
- *   Ignored: no flag; the Ctrl+C reaches no handler, and the warning names --break-if-ignored.
- *   Alone: the target only, alone on its console, ignoring Ctrl+C. --break-if-ignored --method=helper: the
+ *   Ignored: no flag; the Ctrl+C reaches no handler, and the warning names --break-if-ctrl-c-ignored.
+ *   Alone: the target only, alone on its console, ignoring Ctrl+C. --break-if-ctrl-c-ignored --method=helper: the
  *         helper would send the Ctrl+Break console-wide, so a process joining at that moment could get it.
  *         The substituted Ctrl+Break uses only methods that address the target, so nothing is sent (exit 6).
  */
@@ -133,9 +133,9 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     /* The CLI runs on its own console, so it is not on the shared console. */
     const std::wstring out = dir + L"\\" + tag + L"-out.txt";
     const std::wstring err = dir + L"\\" + tag + L"-err.txt";
-    const wchar_t* options[] = {L"-SIGINT ", L"-SIGINT --break-if-ignored --allow-console-wide --method=helper ",
-                                L"-SIGINT --break-if-ignored ", L"-SIGINT ",
-                                L"-SIGINT --break-if-ignored --method=helper "};
+    const wchar_t* options[] = {L"-SIGINT ", L"-SIGINT --break-if-ctrl-c-ignored --allow-console-wide --method=helper ",
+                                L"-SIGINT --break-if-ctrl-c-ignored ", L"-SIGINT ",
+                                L"-SIGINT --break-if-ctrl-c-ignored --method=helper "};
     const std::wstring args = options[static_cast<int>(mode)] + std::to_wstring(target_pid);
     HANDLE out_file = create_capture(out);
     HANDLE err_file = create_capture(err);
@@ -182,7 +182,7 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
         case Mode::Ignored:
             CHECK(sender_exit == 0 && !target_got);
             CHECK(said.find("type: SIGINT") != std::string::npos);
-            CHECK(warned.find("--break-if-ignored reaches it") != std::string::npos);
+            CHECK(warned.find("--break-if-ctrl-c-ignored reaches it") != std::string::npos);
             break;
         case Mode::Alone: /* the helper is the only method given, and the fallback can't use it */
             CHECK(sender_exit == 6 && !target_got);

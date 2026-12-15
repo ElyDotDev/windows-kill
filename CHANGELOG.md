@@ -7,6 +7,9 @@ Still a beta: details may change before 4.0.0.
 ### Breaking: one name for a tree without its root
 - Signalling a process's descendants alone is `descendantsOnly` everywhere, as in Rust, .NET, Go, Java and C already: npm `{ descendantsOnly: true }` (was `includeRoot: false`), Python `descendants_only=True` (was `include_root=False`), PowerShell `-DescendantsOnly` (was `-ChildrenOnly`), and both command lines `--descendants-only` (was `--children`). npm throws `ERR_INVALID_ARG_VALUE` for `includeRoot`, which it would otherwise ignore and so signal the root, until 5.0.0; the others reject the old name as unknown.
 
+### Breaking: the command line's --break-if-ctrl-c-ignored
+- Both command lines (`windows-kill.exe` and Python's `windows-kill`) spell `--break-if-ignored` out as `--break-if-ctrl-c-ignored`, as the C flag and every package name it (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `breakIfCtrlCIgnored`, `BreakIfCtrlCIgnored`). The old name is refused as an unknown option. PowerShell's `-BreakIfCtrlCIgnored` passes the new one.
+
 ### Breaking: one name for each result type
 - Every package names its results as npm and Python do: `KillResult` (one process, and a stopped service), `KillTreeResult` (a tree) and `KillTreeEntry` (one process of a tree).
   - .NET and Java: `KillOutcome`, `TreeOutcome` and `TreeProcess` are renamed; a tree entry's `Outcome` / `outcome()` is `Result` / `result()`.

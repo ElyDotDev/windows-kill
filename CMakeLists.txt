@@ -323,6 +323,7 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_wait_below_force_after 1 ARGS -SIGINT --force-after=200 --wait=100 1236 EXPECT "--wait can't be less than --force-after")
     wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_exists_with_trace 1 ARGS -0 --trace 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_old_break_flag 1 ARGS -SIGINT --break-if-ignored 1236 EXPECT "--break-if-ignored not supported")
 
     if(WIN32)
         # A PID no process has (the largest one with its low bits clear): reported, and --wait isn't applied.

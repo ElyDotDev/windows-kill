@@ -491,7 +491,7 @@ def test_the_command_reports_the_ctrl_break_fallback(
         )
 
     monkeypatch.setattr(cli, "kill", stand_in)
-    assert main(["-SIGINT", "--break-if-ignored", "4"]) == 0
+    assert main(["-SIGINT", "--break-if-ctrl-c-ignored", "4"]) == 0
     assert calls[-1]["break_if_ctrl_c_ignored"] is True
     out, err = capsys.readouterr()
     assert "type: SIGBREAK" in out
@@ -502,7 +502,9 @@ def test_the_command_reports_the_ctrl_break_fallback(
     assert "break_if_ctrl_c_ignored" not in calls[-1]
     out, err = capsys.readouterr()
     assert "type: SIGINT" in out
-    assert "--break-if-ignored reaches it" in err
+    assert "--break-if-ctrl-c-ignored reaches it" in err
+    assert main(["-SIGINT", "--break-if-ignored", "4"]) == 1  # renamed in 4.0.0-beta.16
+    assert "--break-if-ignored not supported" in capsys.readouterr().err
 
 
 # ---- The command's text and exit codes, from made-up results (any platform) ---------------------------

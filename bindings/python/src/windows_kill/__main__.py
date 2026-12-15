@@ -91,10 +91,10 @@ Options:
                      Message-only windows don't count; a console program gets its
                      close event instead. Without it, such a program is refused
                      (no-window)
-  --break-if-ignored  with -SIGINT, send Ctrl+Break instead to a process that
-                     ignores Ctrl+C. One without a Ctrl+Break handler is ended
-                     at once, with no cleanup; PowerShell stops in its debugger
-                     instead (end it with -SIGCLOSE or -SIGTERM)
+  --break-if-ctrl-c-ignored  with -SIGINT, send Ctrl+Break instead to a
+                     process that ignores Ctrl+C. One without a Ctrl+Break handler
+                     is ended at once, with no cleanup; PowerShell stops in its
+                     debugger instead (end it with -SIGCLOSE or -SIGTERM)
   --wait=MS          after a successful send or request, wait up to MS (at most 3600000)
                      for the process to exit; exit 8 if it is still running
   --tree             signal the process and all its descendants (children, their
@@ -124,7 +124,7 @@ Options:
                      code is the same
 A process started in a new process group without a console of its own (and
 anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
-nothing happens. -SIGBREAK (or --break-if-ignored) reaches such a process."""
+nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process."""
 
 _LIST = """Available signal types
 \t(0) (0) : check that the process exists; nothing is sent
@@ -185,13 +185,13 @@ def _report(result: KillResult) -> None:
             )
         if result.sent_break:
             print(
-                "Note: the process ignores Ctrl+C, so Ctrl+Break was sent instead (--break-if-ignored).",
+                "Note: the process ignores Ctrl+C, so Ctrl+Break was sent instead (--break-if-ctrl-c-ignored).",
                 file=sys.stderr,
             )
         elif result.ctrl_c_ignored:
             print(
                 "Warning: the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), "
-                "so nothing happens. -SIGBREAK or --break-if-ignored reaches it.",
+                "so nothing happens. -SIGBREAK or --break-if-ctrl-c-ignored reaches it.",
                 file=sys.stderr,
             )
         if result.gui_program and (result.sent_break or not result.ctrl_c_ignored):
@@ -472,7 +472,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             options["allow_end_session"] = True
         elif arg == "--allow-thread-quit":
             options["allow_thread_quit"] = True
-        elif arg == "--break-if-ignored":
+        elif arg == "--break-if-ctrl-c-ignored":
             options["break_if_ctrl_c_ignored"] = True
         elif arg == "--ctrl-c-exit-code":
             options["ctrl_c_exit_code"] = True
