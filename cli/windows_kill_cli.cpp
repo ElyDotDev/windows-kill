@@ -875,10 +875,12 @@ int run(int argc, char* argv[]) {
         return kUsage;
     }
 
+    /* Digits only, as in the Python CLI: strtoull would also take spaces and a sign, and wrap a large negative. */
+    const bool digits = pid_text[0] != '\0' && std::strspn(pid_text, "0123456789") == std::strlen(pid_text);
     char* end = nullptr;
     errno = 0;
-    const unsigned long long parsed = std::strtoull(pid_text, &end, 10);
-    if (end == pid_text || *end != '\0' || errno == ERANGE || parsed == 0 || parsed > 0xFFFFFFFFull) {
+    const unsigned long long parsed = digits ? std::strtoull(pid_text, &end, 10) : 0;
+    if (!digits || errno == ERANGE || parsed == 0 || parsed > 0xFFFFFFFFull) {
         std::fprintf(stderr, "Invalid pid: %s\n", pid_text);
         return kUsage;
     }

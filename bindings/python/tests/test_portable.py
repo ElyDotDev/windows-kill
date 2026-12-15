@@ -277,6 +277,8 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT", "0"],
         ["-SIGINT", "x"],
         ["-SIGINT", "4294967296"],
+        ["-SIGINT", "+1236"],  # digits only, as the C command line takes it
+        ["-SIGINT", " 1236"],
         ["-SIGINT", "9" * 5000],
         ["-SIGINT", "--wait=-1", "1234"],
         ["-SIGINT", "--wait=3600001", "1234"],
