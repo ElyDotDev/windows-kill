@@ -273,7 +273,9 @@ int wmain(int argc, wchar_t* argv[]) {
     /*
      * A console event to a GUI program is delivered, with WK_NOTE_GUI_PROGRAM. With a Ctrl handler of its own, as
      * Electron or a Python signal handler has, the handler runs and it exits cleanly; without one, Windows ends it at
-     * once (0xC000013A), with no WM_CLOSE: its window refuses that here, so the end can't come from one.
+     * once (0xC000013A), with no WM_CLOSE: its window refuses that here, so the end can't come from one. Only
+     * KERNEL32_LOOKUP reaches a program without a console, and a 32-bit caller can't start a thread in a 64-bit one:
+     * there the helper finds no console to attach to, WK_ERR_NOT_ATTACHED, and nothing is sent.
      */
     for (const bool handler : {true, false}) {
         Child child;
@@ -281,6 +283,18 @@ int wmain(int argc, wchar_t* argv[]) {
         std::wstring marker;
         if (start_gui(gui_exe, dir, !handler, child, pid, marker, handler ? L"ctrl-handler" : nullptr)) {
             wk_result r = send_pid(pid, WK_SIGBREAK, nullptr);
+            const bool unreachable = is_wow64(GetCurrentProcess()) && !is_wow64(child.info.hProcess);
+            if (unreachable) {
+                std::printf("SIGBREAK to a GUI program %s a Ctrl handler (32-bit caller, 64-bit target): status=%d "
+                            "notes=0x%x\n",
+                            handler ? "with" : "without", r.status, r.notes);
+                CHECK(r.status == WK_ERR_NOT_ATTACHED && r.notes == 0);
+                CHECK(alive_after(child.info.hProcess, 1000));
+                TerminateProcess(child.info.hProcess, 1);
+                release(child);
+                DeleteFileW(marker.c_str());
+                continue;
+            }
             CHECK(WaitForSingleObject(child.info.hProcess, 10000) == WAIT_OBJECT_0);
             DWORD code = 99;
             GetExitCodeProcess(child.info.hProcess, &code);
