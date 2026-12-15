@@ -1,0 +1,32 @@
+# zizmor: a security lint of the workflows (template injection, token permissions, credentials kept in
+# checkouts, cache poisoning in releases). Findings go to code scanning; deliberate ones are marked inline
+# (# zizmor: ignore[...]) or in .github/zizmor.yml.
+name: Workflow lint (zizmor)
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload the findings to code scanning
+      actions: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1 # pinned: a newer zizmor (new audits) is taken on purpose, by changing this

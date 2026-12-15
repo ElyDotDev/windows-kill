@@ -24,6 +24,9 @@ jobs:
       BUILD_WRAPPER_OUT_DIR: build-wrapper-out
       HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - name: Token
         if: env.HAVE_TOKEN != 'true'
         run: |
@@ -31,6 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.HAVE_TOKEN == 'true'
         with:
+          persist-credentials: false
           fetch-depth: 0 # blame data, for new-code detection
       # Sonar's install-build-wrapper action needs unzip, which Windows runners lack: the same file, by hand.
       - name: Install the build wrapper
@@ -85,9 +89,13 @@ jobs:
     env:
       HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.HAVE_TOKEN == 'true'
         with:
+          persist-credentials: false
           fetch-depth: 0 # blame data, for new-code detection
       - name: Scan
         if: env.HAVE_TOKEN == 'true'
