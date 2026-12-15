@@ -17,6 +17,9 @@ Still a beta: details may change before 4.0.0.
 ### Breaking: .NET KillTree throws when not every process was signaled
 - `KillTree` (and `KillTreeAsync`) throws `KillTreeException` when the tree was listed but a process in it couldn't be signaled or opened, as .NET's own `Process.Kill(entireProcessTree: true)` throws when not every process could be ended. It is an `AggregateException` with each failed process's `WindowsKillException`, and `Result` has the whole tree's outcome. Before, it returned with `Ok` false. A process that exited before its turn still counts as done, and one still running after the wait is still no error. The other packages are unchanged.
 
+### Java options from a variable
+- Each on/off `KillOptions` method (`allowConsoleWide`, `allowEndSession`, `allowThreadQuit`, `breakIfCtrlCIgnored`, `trace`, `descendantsOnly`, `endBatchPrompt`, `ctrlCExitCode`) also takes a boolean, so `.trace(verbose)` works as Rust's `.trace(verbose)` does. The form without one still means `true`.
+
 ### A tree from a process you started
 - .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)` take the process object, as npm, Python and Java already did. These three keep its handle open for the whole call, so its PID can't go to another process meanwhile, as long as the caller doesn't dispose, wait for or release it during the call. npm, Python and Java still pass its PID: a process that exits during the call could have its PID reused before the library opens it. .NET refuses a process on another machine; Go refuses one that no longer holds its handle (waited for, or released).
 
