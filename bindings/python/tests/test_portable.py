@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import _thread
+import ast
 import asyncio
 import ctypes
 import dataclasses
@@ -839,3 +840,35 @@ def test_the_command_line_json_names_are_the_vectors() -> None:
         vectors["statuses"][v] for v in sorted(vectors["statuses"])
     ]
     assert keys("reason_key") == [vectors["reasons"][v] for v in sorted(vectors["reasons"])]
+
+
+# ---- The two command lines: windows-kill.exe (cli/windows_kill_cli.cpp) and python -m windows_kill ----
+
+
+def _c_text(source: str, start: int, end: int) -> str:
+    """The C string literals between two offsets, joined as the compiler joins them."""
+    return "".join(ast.literal_eval(f'"{s}"') for s in re.findall(r'"((?:[^"\\]|\\.)*)"', source[start:end]))
+
+
+def test_the_command_lines_print_the_same_help() -> None:
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+    start = source.index("void print_help() {")
+    assert _c_text(source, start, source.index("\n}\n", start)) == cli._HELP + "\n"
+
+
+def test_the_command_lines_report_the_same_usage_errors() -> None:
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+    placeholder = re.compile(r"%l?l?[sdu]")
+    in_c = set()
+    for call in re.finditer(r"fprintf\(stderr,((?:\s*\"(?:[^\"\\]|\\.)*\")+)", source):
+        text = _c_text(call.group(1), 0, len(call.group(1)))
+        if text.endswith(" Use -h for help.\n") and "UTF-16" not in text:  # UTF-16: Windows arguments only
+            in_c.add(placeholder.sub("{}", text.removesuffix(" Use -h for help.\n")))
+    tree = ast.parse(pathlib.Path(cli.__file__).read_text(encoding="utf-8"))
+    in_python = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_usage":
+            message = node.args[0]
+            parts = message.values if isinstance(message, ast.JoinedStr) else [message]
+            in_python.add("".join(str(p.value) if isinstance(p, ast.Constant) else "{}" for p in parts))
+    assert in_c == in_python

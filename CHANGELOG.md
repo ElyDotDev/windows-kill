@@ -9,6 +9,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Command line
 - `windows-kill.exe` takes a PID of digits only, as Python's `windows-kill` does. Before, it also took leading spaces and a `+`, and wrapped a large negative number: `" -18446744073709550616"` became PID 1000.
+- `python -m windows_kill -h` prints the same help as `windows-kill.exe -h`: it had a shorter `--method` and `--allow-terminate`, and two options in another place. A test now compares the two help texts and their usage errors.
 
 ### Release
 - Every workflow job checks out the repository without keeping its token in `.git/config`, so no build step (a Maven plugin, a package's build script) can read it. Only the Go module job, which pushes its tag, keeps it.
