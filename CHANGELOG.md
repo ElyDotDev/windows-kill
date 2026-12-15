@@ -15,7 +15,7 @@ Still a beta: details may change before 4.0.0.
   - PowerShell: the result objects' type names are `WindowsKill.KillResult`, `WindowsKill.KillTreeResult` and `WindowsKill.StopServiceResult`.
 
 ### A tree from a process you started
-- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)`, as npm, Python and Java already had: the process's handle is kept open for the whole call, so its PID can't go to another process meanwhile, as long as the caller doesn't dispose, wait for or release it during the call. .NET refuses a process on another machine; Go refuses one that no longer holds its handle (waited for, or released).
+- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)` take the process object, as npm, Python and Java already did. These three keep its handle open for the whole call, so its PID can't go to another process meanwhile, as long as the caller doesn't dispose, wait for or release it during the call. npm, Python and Java still pass its PID: a process that exits during the call could have its PID reused before the library opens it. .NET refuses a process on another machine; Go refuses one that no longer holds its handle (waited for, or released).
 
 ### Whether a process exists
 - New `wk_process_exists(pid, &result)`: POSIX `kill(pid, 0)` for Windows; nothing is sent. `WK_OK` if it runs, `WK_ERR_NO_SUCH_PROCESS` if not (or it has exited), `WK_ERR_PERMISSION` if it exists but can't be opened, `WK_ERR_INVALID_ARGUMENT` for a PID with its low bits set. C++ `wk::process_exists` (and `try_process_exists`).
