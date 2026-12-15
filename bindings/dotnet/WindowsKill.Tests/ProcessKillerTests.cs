@@ -186,6 +186,20 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
+    public void ATreeWithAProcessNotSignaledThrows()
+    {
+        // The window method doesn't send Ctrl+C: the ping fails, the cmd.exe above it is skipped.
+        var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
+        var e = Assert.Throws<KillTreeException>(() => ProcessKiller.KillTree(p, Signal.Int, new KillOptions { Methods = Methods.Window }));
+        var failed = Assert.IsType<WindowsKillException>(Assert.Single(e.InnerExceptions));
+        Assert.Equal(KillStatus.MethodUnavailable, failed.Status);
+        Assert.Equal(2, e.Result.Processes.Count);
+        Assert.False(e.Result.Ok);
+        Assert.True(e.Result.Processes[1].Skipped);
+        End(p);
+    }
+
+    [Fact]
     public async System.Threading.Tasks.Task ATreeOfAnExitedProcessHasItsRootGone()
     {
         // Its handle, still open, keeps the PID from going to another process: the library finds the root, exited.
