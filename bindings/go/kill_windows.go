@@ -22,13 +22,13 @@ import (
 // error. Cancelling ctx ends the wait at once, and nothing is forced after that; a ctx already done sends
 // nothing and returns its error. The cancel reaches the library from another goroutine (context.AfterFunc),
 // so one made at the very moment ForceAfter runs out may come too late to stop the force.
-func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, error) {
+func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
-		return Outcome{}, &Error{Status: InvalidArgument, PID: pid}
+		return KillResult{}, &Error{Status: InvalidArgument, PID: pid}
 	}
 	if err := load(); err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
 	err := withCancel(ctx, func(cancel uintptr) {
@@ -36,7 +36,7 @@ func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, 
 			uintptr(unsafe.Pointer(r)))
 	})
 	if err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	r.pid = pid
 	return r.result()
@@ -44,13 +44,13 @@ func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, 
 
 // KillHandle is Kill for a process you hold a handle to: while the handle is open, its PID can't go to
 // another process. The handle needs SYNCHRONIZE to wait and PROCESS_TERMINATE to force. It is not closed.
-func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (Outcome, error) {
+func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (KillResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
-		return Outcome{}, &Error{Status: InvalidArgument}
+		return KillResult{}, &Error{Status: InvalidArgument}
 	}
 	if err := load(); err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
 	err := withCancel(ctx, func(cancel uintptr) {
@@ -58,28 +58,28 @@ func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *O
 			cancel, uintptr(unsafe.Pointer(r)))
 	})
 	if err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	return r.result()
 }
 
 // StopService stops a Windows service through the Service Control Manager, as sc stop does. name is its
-// service name, as sc query shows. Options.Wait waits for it to stop (Outcome.Exited); a service that shares
+// service name, as sc query shows. Options.Wait waits for it to stop (KillResult.Exited); a service that shares
 // its process (svchost) stops without the process exiting. Options.ForceAfter ends its process if it hasn't
 // stopped by then, only for a service with a process of its own. Of the other options only CtrlCExitCode and
-// Trace apply. Outcome.PID is the service's process. The *Error's Status is NoSuchProcess for a service that
+// Trace apply. KillResult.PID is the service's process. The *Error's Status is NoSuchProcess for a service that
 // doesn't exist or isn't running. Usually needs administrator rights. Added in 4.0.0-beta.15.
-func StopService(ctx context.Context, name string, opts *Options) (Outcome, error) {
+func StopService(ctx context.Context, name string, opts *Options) (KillResult, error) {
 	o, w, ok := opts.raw(SigTerm)
 	if !ok {
-		return Outcome{}, &Error{Status: InvalidArgument}
+		return KillResult{}, &Error{Status: InvalidArgument}
 	}
 	wide, err := syscall.UTF16PtrFromString(name)
 	if err != nil || name == "" {
-		return Outcome{}, &Error{Status: InvalidArgument}
+		return KillResult{}, &Error{Status: InvalidArgument}
 	}
 	if err := load(); err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
 	err = withCancel(ctx, func(cancel uintptr) {
@@ -87,22 +87,22 @@ func StopService(ctx context.Context, name string, opts *Options) (Outcome, erro
 			uintptr(unsafe.Pointer(r)))
 	})
 	if err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	return r.result()
 }
 
 // KillTree sends sig to process pid and all its descendants, the way the command line's --tree does: deepest
 // first, each one alone, through handles held from before the first send. For SigInt and SigBreak a cmd.exe
-// with children is skipped (see TreeProcess.Skipped). The error is an *Error only when the tree couldn't be
-// listed, with nothing sent; each process's own result is in Tree.Processes.
-func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree, error) {
+// with children is skipped (see KillTreeEntry.Skipped). The error is an *Error only when the tree couldn't be
+// listed, with nothing sent; each process's own result is in KillTreeResult.Processes.
+func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
-		return Tree{}, &Error{Status: InvalidArgument, PID: pid}
+		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: pid}
 	}
 	if err := load(); err != nil {
-		return Tree{}, err
+		return KillTreeResult{}, err
 	}
 	var entries *processResult
 	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
@@ -111,7 +111,7 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree,
 			uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
 	})
 	if err != nil {
-		return Tree{}, err
+		return KillTreeResult{}, err
 	}
 	var list []processResult
 	if entries != nil {
@@ -119,9 +119,9 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree,
 		procFreeResults.Call(uintptr(unsafe.Pointer(entries)))
 	}
 	if t.status != statusOK {
-		return Tree{}, &Error{Status: Status(t.status), PID: pid, Win32Error: t.win32Error}
+		return KillTreeResult{}, &Error{Status: Status(t.status), PID: pid, Win32Error: t.win32Error}
 	}
-	tree := Tree{Unopened: t.unopened}
+	tree := KillTreeResult{Unopened: t.unopened}
 	for i := range list {
 		tree.Processes = append(tree.Processes, list[i].treeProcess())
 	}

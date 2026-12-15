@@ -57,7 +57,7 @@ const (
 // Options says how to send, and what to do after. A nil *Options sends with the default methods and
 // doesn't wait.
 type Options struct {
-	// Wait is how long to wait for the process to exit; Outcome.Exited tells whether it did. Waits are on a
+	// Wait is how long to wait for the process to exit; KillResult.Exited tells whether it did. Waits are on a
 	// handle held from before the signal, so a process given the same PID meanwhile is never mistaken for it.
 	Wait time.Duration
 
@@ -113,8 +113,8 @@ type Options struct {
 	EndBatchPrompt bool
 }
 
-// Outcome is what happened to a process the signal reached.
-type Outcome struct {
+// KillResult is what happened to a process the signal reached.
+type KillResult struct {
 	PID uint32
 
 	// Method is how it was delivered; 0 for a skipped process of a tree.
@@ -202,25 +202,25 @@ func (e *Error) Error() string {
 	return s
 }
 
-// TreeProcess is one process of a tree.
-type TreeProcess struct {
+// KillTreeEntry is one process of a tree.
+type KillTreeEntry struct {
 	PID uint32
 
 	// Skipped: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at
 	// "Terminate batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at
 	// ForceAfter; but if a child of it ends by Ctrl+C it asks all the same, and with Options.EndBatchPrompt is
-	// then ended (Outcome.Forced). Only Outcome.Waited, Exited and Forced are meaningful.
+	// then ended (Result.Forced). Only Result.Waited, Exited and Forced are meaningful.
 	Skipped bool
 
-	Outcome Outcome
+	Result KillResult
 
-	// Err is why the signal wasn't sent to it (then Outcome is zero).
+	// Err is why the signal wasn't sent to it (then Result is zero).
 	Err error
 }
 
-// Tree is a tree's outcome, deepest process first, the process itself last.
-type Tree struct {
-	Processes []TreeProcess
+// KillTreeResult is a tree's outcome, deepest process first, the process itself last.
+type KillTreeResult struct {
+	Processes []KillTreeEntry
 
 	// Unopened is how many descendants were found but not openable by this process (an elevated one, say):
 	// not signaled.
@@ -229,7 +229,7 @@ type Tree struct {
 
 // OK tells whether every process got the signal (or was skipped), none was left unopened, and with a wait,
 // all exited.
-func (t *Tree) OK() bool {
+func (t *KillTreeResult) OK() bool {
 	if t.Unopened != 0 {
 		return false
 	}
@@ -237,7 +237,7 @@ func (t *Tree) OK() bool {
 		if e, ok := p.Err.(*Error); ok && e.Status == NoSuchProcess {
 			continue // exited before its turn
 		}
-		if p.Err != nil || (p.Outcome.Waited && !p.Outcome.Exited) {
+		if p.Err != nil || (p.Result.Waited && !p.Result.Exited) {
 			return false
 		}
 	}
@@ -367,11 +367,11 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	return opts, wait, ok
 }
 
-func (r *processResult) result() (Outcome, error) {
+func (r *processResult) result() (KillResult, error) {
 	if r.status != statusOK && r.status != statusRequested {
-		return Outcome{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
+		return KillResult{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
 	}
-	return Outcome{
+	return KillResult{
 		PID:                   r.pid,
 		Method:                Method(r.methodUsed),
 		Requested:             r.status == statusRequested,
@@ -386,12 +386,12 @@ func (r *processResult) result() (Outcome, error) {
 	}, nil
 }
 
-func (r *processResult) treeProcess() TreeProcess {
-	p := TreeProcess{PID: r.pid, Skipped: r.skipped != 0}
+func (r *processResult) treeProcess() KillTreeEntry {
+	p := KillTreeEntry{PID: r.pid, Skipped: r.skipped != 0}
 	if p.Skipped {
-		p.Outcome = Outcome{PID: r.pid, Waited: r.exited >= 0, Exited: r.exited == 1, Forced: r.forced != 0}
+		p.Result = KillResult{PID: r.pid, Waited: r.exited >= 0, Exited: r.exited == 1, Forced: r.forced != 0}
 	} else {
-		p.Outcome, p.Err = r.result()
+		p.Result, p.Err = r.result()
 	}
 	return p
 }

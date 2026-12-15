@@ -1,16 +1,16 @@
 package io.github.elydotdev.windowskill;
 
 /** One process of a tree. */
-public final class TreeProcess {
+public final class KillTreeEntry {
     private final long pid;
     private final boolean skipped;
-    private final KillOutcome outcome;
+    private final KillResult result;
     private final WindowsKillException error;
 
-    TreeProcess(long pid, boolean skipped, KillOutcome outcome, WindowsKillException error) {
+    KillTreeEntry(long pid, boolean skipped, KillResult result, WindowsKillException error) {
         this.pid = pid;
         this.skipped = skipped;
-        this.outcome = outcome;
+        this.result = result;
         this.error = error;
     }
 
@@ -23,15 +23,15 @@ public final class TreeProcess {
      * A cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate batch job
      * (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at forceAfter; but if a child of
      * it ends by Ctrl+C it asks all the same, and with {@link KillOptions#endBatchPrompt()} is then ended ({@link
-     * KillOutcome#forced()}). Only {@link KillOutcome#exited()} and forced are meaningful.
+     * KillResult#forced()}). Only {@link KillResult#exited()} and forced are meaningful.
      */
     public boolean skipped() {
         return skipped;
     }
 
     /** The signal's outcome; null when it wasn't sent (see {@link #error()}). */
-    public KillOutcome outcome() {
-        return outcome;
+    public KillResult result() {
+        return result;
     }
 
     /** Why the signal wasn't sent to it; null when it was. */
@@ -41,6 +41,6 @@ public final class TreeProcess {
 
     @Override
     public String toString() {
-        return "TreeProcess{pid=" + pid + ", skipped=" + skipped + ", outcome=" + outcome + ", error=" + error + "}";
+        return "KillTreeEntry{pid=" + pid + ", skipped=" + skipped + ", result=" + result + ", error=" + error + "}";
     }
 }

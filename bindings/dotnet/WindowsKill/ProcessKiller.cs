@@ -26,7 +26,7 @@ public enum Signal
     /// <summary>Ends the process at once (TerminateProcess), with no cleanup. Its children keep running.</summary>
     Kill = 9,
     /// <summary>Asks the program to close: WM_CLOSE to its windows, or the close event for a console program
-    /// without one. It may refuse: the outcome is then <see cref="KillOutcome.Requested"/>.</summary>
+    /// without one. It may refuse: the outcome is then <see cref="KillResult.Requested"/>.</summary>
     Term = 15,
 }
 
@@ -89,7 +89,7 @@ public enum KillReason
 /// <summary>How to send, and what to do after. The defaults send with the default methods and don't wait.</summary>
 public sealed record KillOptions
 {
-    /// <summary>Wait up to this long for the process to exit; <see cref="KillOutcome.Exited"/> tells whether it
+    /// <summary>Wait up to this long for the process to exit; <see cref="KillResult.Exited"/> tells whether it
     /// did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile is
     /// never mistaken for it.</summary>
     public TimeSpan? Wait { get; init; }
@@ -116,7 +116,7 @@ public sealed record KillOptions
     public bool AllowThreadQuit { get; init; }
 
     /// <summary><see cref="Signal.Int"/> only: if the process ignores Ctrl+C, send <see cref="Signal.Break"/> instead,
-    /// in the same call; <see cref="KillOutcome.SentBreak"/> says so. A process without a Ctrl+Break handler is ended
+    /// in the same call; <see cref="KillResult.SentBreak"/> says so. A process without a Ctrl+Break handler is ended
     /// at once, with no cleanup, which is why it's opt-in.</summary>
     public bool BreakIfCtrlCIgnored { get; init; }
 
@@ -147,7 +147,7 @@ public sealed record KillOptions
 }
 
 /// <summary>What happened to a process the signal reached.</summary>
-public sealed record KillOutcome
+public sealed record KillResult
 {
     /// <summary>The process.</summary>
     public int ProcessId { get; init; }
@@ -162,7 +162,7 @@ public sealed record KillOutcome
     public bool? Exited { get; init; }
 
     /// <summary>With <see cref="KillOptions.ForceAfter"/>: it was still running then, and ending it was accepted;
-    /// <see cref="KillOutcome.Exited"/> tells whether it did.</summary>
+    /// <see cref="KillResult.Exited"/> tells whether it did.</summary>
     public bool Forced { get; init; }
 
     /// <summary>Another process joined the target's console during the send and may have received the signal too.</summary>
@@ -225,7 +225,7 @@ public sealed class WindowsKillException : Exception
 }
 
 /// <summary>One process of a tree.</summary>
-public sealed record TreeProcess
+public sealed record KillTreeEntry
 {
     /// <summary>The process.</summary>
     public int ProcessId { get; init; }
@@ -233,21 +233,21 @@ public sealed record TreeProcess
     /// <summary>A cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate
     /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at ForceAfter;
     /// but if a child of it ends by Ctrl+C it asks all the same, and with <see cref="KillOptions.EndBatchPrompt"/>
-    /// is then ended (<see cref="KillOutcome.Forced"/>). Only Exited and Forced are meaningful.</summary>
+    /// is then ended (<see cref="KillResult.Forced"/>). Only Exited and Forced are meaningful.</summary>
     public bool Skipped { get; init; }
 
     /// <summary>The signal's outcome; null when it wasn't sent (see <see cref="Error"/>).</summary>
-    public KillOutcome? Outcome { get; init; }
+    public KillResult? Result { get; init; }
 
     /// <summary>Why the signal wasn't sent to it.</summary>
     public WindowsKillException? Error { get; init; }
 }
 
 /// <summary>A tree's outcome.</summary>
-public sealed record TreeOutcome
+public sealed record KillTreeResult
 {
     /// <summary>Deepest process first, the process itself last.</summary>
-    public IReadOnlyList<TreeProcess> Processes { get; init; } = Array.Empty<TreeProcess>();
+    public IReadOnlyList<KillTreeEntry> Processes { get; init; } = Array.Empty<KillTreeEntry>();
 
     /// <summary>Descendants found but not openable by this process (an elevated one, say): not signaled.</summary>
     public int Unopened { get; init; }
@@ -263,7 +263,7 @@ public sealed record TreeOutcome
             {
                 if (p.Error is { Status: KillStatus.NoSuchProcess })
                     continue; // exited before its turn
-                if (p.Error != null || p.Outcome?.Exited == false)
+                if (p.Error != null || p.Result?.Exited == false)
                     return false;
             }
             return true;
@@ -292,13 +292,13 @@ public static class ProcessKiller
 
     /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/>, then (with
     /// <see cref="KillOptions.Wait"/> or <see cref="KillOptions.ForceAfter"/>) waits for it. A process still
-    /// running after the wait is no error: <see cref="KillOutcome.Exited"/> is false. Cancelling ends the wait at
+    /// running after the wait is no error: <see cref="KillResult.Exited"/> is false. Cancelling ends the wait at
     /// once, and nothing is forced after it; a token already cancelled sends nothing.</summary>
     /// <exception cref="WindowsKillException">The signal wasn't sent.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is
     /// negative or too long.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled before anything was sent.</exception>
-    public static KillOutcome Kill(int processId, Signal signal, KillOptions? options = null,
+    public static KillResult Kill(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(processId);
@@ -311,7 +311,7 @@ public static class ProcessKiller
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the process's handle:
     /// while it is open, its PID can't go to another process.</summary>
-    public static KillOutcome Kill(Process process, Signal signal, KillOptions? options = null,
+    public static KillResult Kill(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
@@ -325,10 +325,10 @@ public static class ProcessKiller
     /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/> and all its descendants,
     /// the way the command line's --tree does: deepest first, each one alone, through handles held from before
     /// the first send. For <see cref="Signal.Int"/> and <see cref="Signal.Break"/> a cmd.exe with children is
-    /// skipped (see <see cref="TreeProcess.Skipped"/>).</summary>
+    /// skipped (see <see cref="KillTreeEntry.Skipped"/>).</summary>
     /// <exception cref="WindowsKillException">The tree couldn't be listed; nothing was sent.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative.</exception>
-    public static TreeOutcome KillTree(int processId, Signal signal, KillOptions? options = null,
+    public static KillTreeResult KillTree(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(processId);
@@ -355,36 +355,36 @@ public static class ProcessKiller
         }
         if (t.Status != Native.StatusOk)
             throw new WindowsKillException((KillStatus)t.Status, processId, KillReason.None, (int)t.Win32Error);
-        var processes = new List<TreeProcess>();
+        var processes = new List<KillTreeEntry>();
         foreach (var r in list)
         {
             if (r.Skipped != 0)
             {
-                processes.Add(new TreeProcess { ProcessId = (int)r.Pid, Skipped = true, Outcome = new KillOutcome { ProcessId = (int)r.Pid, Exited = Exited(r), Forced = r.Forced != 0 } });
+                processes.Add(new KillTreeEntry { ProcessId = (int)r.Pid, Skipped = true, Result = new KillResult { ProcessId = (int)r.Pid, Exited = Exited(r), Forced = r.Forced != 0 } });
                 continue;
             }
             try
             {
-                processes.Add(new TreeProcess { ProcessId = (int)r.Pid, Outcome = Result(r) });
+                processes.Add(new KillTreeEntry { ProcessId = (int)r.Pid, Result = Result(r) });
             }
             catch (WindowsKillException e)
             {
-                processes.Add(new TreeProcess { ProcessId = (int)r.Pid, Error = e });
+                processes.Add(new KillTreeEntry { ProcessId = (int)r.Pid, Error = e });
             }
         }
-        return new TreeOutcome { Processes = processes, Unopened = (int)t.Unopened };
+        return new KillTreeResult { Processes = processes, Unopened = (int)t.Unopened };
     }
 
     /// <summary>Stops a Windows service through the Service Control Manager, as <c>sc stop</c> does.
     /// <paramref name="name"/> is its service name, as <c>sc query</c> shows. <see cref="KillOptions.Wait"/> waits
-    /// for it to stop (<see cref="KillOutcome.Exited"/>); a service that shares its process (svchost) stops without
+    /// for it to stop (<see cref="KillResult.Exited"/>); a service that shares its process (svchost) stops without
     /// the process exiting. <see cref="KillOptions.ForceAfter"/> ends its process if it hasn't stopped by then,
     /// only for a service with a process of its own. Of the other options only <see cref="KillOptions.CtrlCExitCode"/>
-    /// and <see cref="KillOptions.Trace"/> apply. <see cref="KillOutcome.ProcessId"/> is the service's process.
+    /// and <see cref="KillOptions.Trace"/> apply. <see cref="KillResult.ProcessId"/> is the service's process.
     /// Usually needs administrator rights. Added in 4.0.0-beta.15.</summary>
     /// <exception cref="WindowsKillException">The stop wasn't sent; <see cref="KillStatus.NoSuchProcess"/> for a
     /// service that doesn't exist or isn't running.</exception>
-    public static KillOutcome StopService(string name, KillOptions? options = null,
+    public static KillResult StopService(string name, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -397,19 +397,19 @@ public static class ProcessKiller
     }
 
     /// <summary><see cref="StopService"/> on a thread of its own.</summary>
-    public static Task<KillOutcome> StopServiceAsync(string name, KillOptions? options = null,
+    public static Task<KillResult> StopServiceAsync(string name, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
         Task.Factory.StartNew(() => StopService(name, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
-    public static Task<KillOutcome> KillAsync(int processId, Signal signal, KillOptions? options = null,
+    public static Task<KillResult> KillAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
         Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary><see cref="KillTree"/> on a thread of its own.</summary>
-    public static Task<TreeOutcome> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,
+    public static Task<KillTreeResult> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
         Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -473,11 +473,11 @@ public static class ProcessKiller
 
     private static bool? Exited(Native.ProcessResult r) => r.Exited < 0 ? null : r.Exited == 1;
 
-    private static KillOutcome Result(Native.ProcessResult r)
+    private static KillResult Result(Native.ProcessResult r)
     {
         if (r.Status != Native.StatusOk && r.Status != Native.StatusRequested)
             throw new WindowsKillException((KillStatus)r.Status, (int)r.Pid, (KillReason)r.Reason, (int)r.Win32Error);
-        return new KillOutcome
+        return new KillResult
         {
             ProcessId = (int)r.Pid,
             Method = (Methods)r.MethodUsed,

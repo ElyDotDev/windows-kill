@@ -32,7 +32,7 @@ out, err = windowskill.Kill(ctx, pid, windowskill.SigInt, &windowskill.Options{F
 // The process and everything under it, deepest first.
 tree, err := windowskill.KillTree(ctx, pid, windowskill.SigInt, &windowskill.Options{Wait: 10 * time.Second})
 for _, p := range tree.Processes {
-	fmt.Println(p.PID, p.Skipped, p.Outcome, p.Err)
+	fmt.Println(p.PID, p.Skipped, p.Result, p.Err)
 }
 ```
 

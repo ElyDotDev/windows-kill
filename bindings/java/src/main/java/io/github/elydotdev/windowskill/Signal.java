@@ -18,7 +18,7 @@ public enum Signal {
     KILL(9),
     /**
      * Asks the program to close: WM_CLOSE to its windows, or the close event for a console program without one. It
-     * may refuse: the outcome is then {@link KillOutcome#requested()}.
+     * may refuse: the outcome is then {@link KillResult#requested()}.
      */
     TERM(15);
 

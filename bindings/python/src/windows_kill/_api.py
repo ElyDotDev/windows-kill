@@ -176,7 +176,7 @@ class WindowsKillError(OSError):
 
     code: WindowsKillErrorCode
     pid: int | None
-    result: KillResult | KillTreeResult | ServiceStopResult | None
+    result: KillResult | KillTreeResult | StopServiceResult | None
     reason: KillReason | None
     win32_error: int
 
@@ -185,7 +185,7 @@ class WindowsKillError(OSError):
         code: WindowsKillErrorCode,
         message: str,
         pid: int | None = None,
-        result: KillResult | KillTreeResult | ServiceStopResult | None = None,
+        result: KillResult | KillTreeResult | StopServiceResult | None = None,
     ) -> None:
         super().__init__(message)
         self.errno = _ERRNOS.get(code)
@@ -194,7 +194,7 @@ class WindowsKillError(OSError):
         self.pid = pid
         self.result = result
         self.reason = result.reason if isinstance(result, KillResult) else None
-        self.win32_error = result.win32_error if isinstance(result, (KillResult, ServiceStopResult)) else 0
+        self.win32_error = result.win32_error if isinstance(result, (KillResult, StopServiceResult)) else 0
 
     def __str__(self) -> str:
         return self.strerror or ""
@@ -226,7 +226,7 @@ def _error(
     code: WindowsKillErrorCode,
     message: str,
     pid: int | None = None,
-    result: KillResult | KillTreeResult | ServiceStopResult | None = None,
+    result: KillResult | KillTreeResult | StopServiceResult | None = None,
 ) -> WindowsKillError:
     return _ERROR_CLASSES.get(code, WindowsKillError)(code, message, pid, result)
 
@@ -235,7 +235,7 @@ def _rebuild_error(
     code: WindowsKillErrorCode,
     message: str,
     pid: int | None,
-    result: KillResult | KillTreeResult | ServiceStopResult | None,
+    result: KillResult | KillTreeResult | StopServiceResult | None,
 ) -> WindowsKillError:
     return _error(code, message, pid, result)
 
@@ -1265,7 +1265,7 @@ async def kill_tree_async(
 
 
 @dataclass(frozen=True, slots=True)
-class ServiceStopResult:
+class StopServiceResult:
     """What stop_service did (added in 4.0.0b15)."""
 
     ok: bool
@@ -1290,7 +1290,7 @@ def stop_service(
     reject: bool = True,
     ctrl_c_exit_code: bool = False,
     trace: bool = False,
-) -> ServiceStopResult:
+) -> StopServiceResult:
     """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
     as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
     (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
@@ -1316,7 +1316,7 @@ def stop_service(
         raise _error("ENOTSUP", f"stop_service ENOTSUP: Windows services on {sys.platform}")
     o = _interruptible(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel), wait_ms >= 0)
     status = _status_name(o.status)
-    result = ServiceStopResult(
+    result = StopServiceResult(
         ok=status in ("ok", "requested"),
         service=name,
         pid=o.pid,

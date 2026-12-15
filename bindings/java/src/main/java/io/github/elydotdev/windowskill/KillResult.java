@@ -1,7 +1,7 @@
 package io.github.elydotdev.windowskill;
 
 /** What happened to a process the signal reached. */
-public final class KillOutcome {
+public final class KillResult {
     private final long pid;
     private final Method method;
     private final boolean requested;
@@ -13,7 +13,7 @@ public final class KillOutcome {
     private final boolean sentBreak;
     private final boolean guiProgram;
 
-    KillOutcome(WkNative.ProcessResult r) {
+    KillResult(WkNative.ProcessResult r) {
         pid = r.pid & 0xFFFFFFFFL;
         method = Method.of(r.methodUsed);
         requested = r.status == WkNative.STATUS_REQUESTED;
@@ -89,7 +89,7 @@ public final class KillOutcome {
 
     @Override
     public String toString() {
-        return "KillOutcome{pid=" + pid + ", method=" + method + ", requested=" + requested + ", exited=" + exited
+        return "KillResult{pid=" + pid + ", method=" + method + ", requested=" + requested + ", exited=" + exited
                 + ", forced=" + forced + ", othersMayHaveReceived=" + othersMayHaveReceived + ", processNotEnded="
                 + processNotEnded + ", ctrlCIgnored=" + ctrlCIgnored + ", sentBreak=" + sentBreak + ", guiProgram="
                 + guiProgram + "}";

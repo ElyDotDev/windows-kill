@@ -53,7 +53,7 @@ Describe 'Send-ProcessSignal' {
         $result.Signal | Should -Be 'SIGINT'
         $result.Exited | Should -BeTrue
         $result.Forced | Should -BeFalse
-        $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.Result'
+        $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.KillResult'
     }
 
     It 'takes the signal name in any case' {
@@ -144,7 +144,7 @@ Describe 'Send-ProcessSignal' {
             $script:Exe = $stub
             try {
                 $result = Send-ServiceStop 'My Svc' -Wait 2 -ForceAfter 1
-                $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.ServiceResult'
+                $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.StopServiceResult'
                 $result.Exited | Should -BeTrue
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2000 --force-after=1000 "--service=My Svc"'
                 { Send-ServiceStop 'a"b' } | Should -Throw
@@ -163,7 +163,7 @@ Describe 'Send-ProcessSignal' {
     It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {
         $json = '{"pid":4,"ok":true,"ctrl_c_ignored":true}' | ConvertFrom-Json
         InModuleScope WindowsKill -Parameters @{ json = $json } {
-            (ConvertTo-Result $json 'WindowsKill.Result').CtrlCIgnored | Should -BeTrue
+            (ConvertTo-Result $json 'WindowsKill.KillResult').CtrlCIgnored | Should -BeTrue
         }
     }
 
@@ -171,7 +171,7 @@ Describe 'Send-ProcessSignal' {
         $target = Start-Target
         $tree = Send-ProcessSignal $target.Id SIGINT -Tree -Wait 10
         $tree.Ok | Should -BeTrue
-        $tree.PSObject.TypeNames[0] | Should -Be 'WindowsKill.TreeResult'
+        $tree.PSObject.TypeNames[0] | Should -Be 'WindowsKill.KillTreeResult'
         @($tree.Processes).Count | Should -Be 1
         $tree.Processes[0].Exited | Should -BeTrue
 
