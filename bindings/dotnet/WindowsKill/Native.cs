@@ -56,6 +56,16 @@ internal static partial class Native
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct Result
+    {
+        public uint StructSize;
+        public int Status;
+        public uint MethodUsed, Win32Error;
+        public int Reason;
+        public uint Notes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct TreeResult
     {
         public uint StructSize;
@@ -82,6 +92,10 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int wk_send_tree(uint pid, int sig, ref Options opts, ref WaitOptions wait, IntPtr cancel,
         out IntPtr entries, ref TreeResult result);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_process_exists(uint pid, ref Result result);
 
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]

@@ -48,6 +48,14 @@ Stops a Windows service through the Service Control Manager, as `Stop-Service` a
 Send-ServiceStop MyService -Wait 30 -ForceAfter 20
 ```
 
+## Test-Process
+
+Tells whether a process exists, as POSIX `kill(pid, 0)` does; nothing is sent. `$true` also for a process this account can't open (another user's, or an elevated one), `$false` when no process has that ID. `-Id` takes several, and from the pipeline. Added in 4.0.0-beta.16.
+
+```powershell
+if (Test-Process 1236) { Send-ProcessSignal 1236 SIGINT -Wait 10 }
+```
+
 ## How it works
 
 The module carries the signed `windows-kill.exe` for each architecture and runs the one for your machine, with `--json`. In a 64-bit PowerShell, `wk-helper-x86.exe` next to it reaches 32-bit programs. See the [main README](https://github.com/ElyDotDev/windows-kill#readme) for what each signal does.

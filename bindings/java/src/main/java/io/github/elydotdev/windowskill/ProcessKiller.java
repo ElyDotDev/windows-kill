@@ -46,6 +46,29 @@ public final class ProcessKiller {
     }
 
     /**
+     * Whether process {@code pid} exists, as POSIX kill(pid, 0) tells; nothing is sent. True also for a process this
+     * account may not open (another user's, or an elevated one). The answer can be out of date at once: the process
+     * may exit.
+     *
+     * @throws WindowsKillException a PID with either of its two low bits set, or the open failed otherwise
+     * @throws IllegalArgumentException {@code pid} is not a process ID (0, negative, or over 32 bits)
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static boolean exists(long pid) {
+        int id = pid32(pid);
+        WkNative.Result r = new WkNative.Result();
+        int status = WkNative.lib().wk_process_exists(id, r);
+        KillStatus known = KillStatus.of(status);
+        if (status == WkNative.STATUS_OK || known == KillStatus.PERMISSION) {
+            return true;
+        }
+        if (known == KillStatus.NO_SUCH_PROCESS) {
+            return false;
+        }
+        throw new WindowsKillException(status, pid, r.reason, r.win32Error);
+    }
+
+    /**
      * Sends {@code signal} to process {@code pid} and all its descendants, the way the command line's --tree does:
      * deepest first, each one alone, through handles held from before the first send. For {@link Signal#INT} and
      * {@link Signal#BREAK} a cmd.exe with children is skipped (see {@link KillTreeEntry#skipped()}).

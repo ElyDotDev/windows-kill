@@ -90,6 +90,23 @@ void test_invalid_pid() {
     CHECK(thrown);
 }
 
+/* process_exists: a PID with its low bits set throws; a missing process is false; this one is true. */
+void test_process_exists() {
+    bool threw = false;
+    try {
+        static_cast<void>(wk::process_exists(5));
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+#if defined(_WIN32)
+    CHECK(!wk::process_exists(0x7FFFFFF0u)); /* the largest valid PID: no process has it */
+    CHECK(wk::process_exists(4));            /* System: exists, though this process may not open it */
+#else
+    CHECK(wk::try_process_exists(4).status == wk::status::method_unavailable);
+#endif
+}
+
 /* A null handle is an invalid argument, on every platform. */
 void test_null_handle() {
     CHECK(wk::try_send_handle(nullptr, wk::signal::sigint).status == wk::status::invalid_argument);
@@ -200,6 +217,7 @@ void test_wait_tree_service() {
 int main() {
     try {
         test_wait_tree_service();
+        test_process_exists();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++failures;

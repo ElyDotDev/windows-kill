@@ -285,6 +285,17 @@ class ProcessKillerTest {
 
     @Test
     @EnabledOnOs(OS.WINDOWS)
+    void existsTellsWhetherAProcessExists() throws IOException {
+        assertTrue(ProcessKiller.exists(startTarget()));
+        assertTrue(ProcessKiller.exists(4), "System exists, though this process may not open it");
+        assertFalse(ProcessKiller.exists(0x7FFFFFF0L));
+        WindowsKillException e = assertThrows(WindowsKillException.class, () -> ProcessKiller.exists(1233));
+        assertEquals(KillStatus.INVALID_ARGUMENT, e.status());
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.exists(0));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
     void aMissingServiceThrows() {
         WindowsKillException e =
                 assertThrows(WindowsKillException.class, () -> ProcessKiller.stopService("wk-no-such-service-here"));

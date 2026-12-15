@@ -79,6 +79,8 @@ export interface Native {
     forceAfterMs: number,
     async: true,
   ): Cancelable<NativeOutcome>;
+  /** wk_process_exists: signal 0. Nothing is sent. */
+  exists(pid: number): NativeOutcome;
   version(): string;
 }
 

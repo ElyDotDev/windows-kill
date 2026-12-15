@@ -81,7 +81,7 @@ The Promise forms run each call on a thread of its own, so a slow send or a long
 | `'SIGCLOSE'` | | The console close event, as when its console window is closed. With `closeEndsProcess`, the program is ended if it is still running after its handler, as Windows does. |
 | `'SIGSHUTDOWN'` | | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host (ASP.NET Core, worker services) run their graceful stop on it; on .NET 10, `SIGCLOSE` and `SIGTERM` don't. A program without a handler for it is ended. Added in 4.0.0-beta.14. |
 | `'SIGKILL'` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
-| `0` | 0 | Checks that the process exists, as `process.kill(pid, 0)` does. |
+| `0` | 0 | Checks that the process exists, as `process.kill(pid, 0)` does; nothing is sent. On Windows the library checks (`wk_process_exists`): a process this account can't open is `permission` (EPERM), as elsewhere. |
 
 Off Windows, every signal `process.kill` accepts.
 

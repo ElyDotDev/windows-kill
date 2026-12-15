@@ -57,6 +57,7 @@ windows-kill -SIGSHUTDOWN 4320  # shutdown event (or -6)
 windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
+windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill -l                 # list the signals
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
@@ -123,6 +124,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 
 - `wk_send` signals a process by PID.
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
+- `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
 - `wk_version_string()` returns the version, such as `4.0.0-beta.16`.
 

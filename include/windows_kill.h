@@ -412,6 +412,17 @@ WK_API wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* 
  */
 WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result);
 
+/*
+ * Whether process `pid` exists, as POSIX kill(pid, 0) tells; nothing is sent. WK_OK: it is running.
+ * WK_ERR_NO_SUCH_PROCESS: no process has that PID, or it has exited (and something still holds it open).
+ * WK_ERR_PERMISSION: it exists, but this process may not open it (another user's, or an elevated one from an
+ * unelevated caller); the Win32 error is in win32_error. WK_ERR_INVALID_ARGUMENT: 0, or a PID with either of its
+ * two low bits set (see wk_send). WK_ERR_SYSTEM: the open failed otherwise. The answer can be out of date as soon as
+ * it is given: a process may exit, and its PID be reused, right after. `result` may be NULL. Off Windows,
+ * WK_ERR_METHOD_UNAVAILABLE with WK_REASON_NOT_SUPPORTED. Added in 4.0.0-beta.16.
+ */
+WK_API wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result);
+
 /* Human-readable name for a status. Never returns NULL. */
 WK_API const char* WK_CALL wk_status_string(wk_status status);
 

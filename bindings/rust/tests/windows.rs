@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use windows_kill::{kill, kill_handle, kill_tree, kill_tree_child, Cancel, ErrorKind, Options, Signal};
+use windows_kill::{exists, kill, kill_handle, kill_tree, kill_tree_child, Cancel, ErrorKind, Options, Signal};
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -146,6 +146,14 @@ fn sigkill_ends_it() {
     let outcome = kill(child.id(), Signal::Kill, &Options::new().wait(Duration::from_secs(5))).unwrap();
     assert_eq!(outcome.exited, Some(true));
     assert!(child.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn exists_tells_whether_a_process_exists() {
+    assert!(exists(std::process::id()).unwrap());
+    assert!(exists(4).unwrap(), "System exists, though this process may not open it");
+    assert!(!exists(0x7FFF_FFF0).unwrap());
+    assert_eq!(exists(1233).unwrap_err().kind, ErrorKind::InvalidArgument);
 }
 
 #[test]

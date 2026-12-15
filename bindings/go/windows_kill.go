@@ -262,6 +262,15 @@ type waitOptions struct {
 	treeFlags    uint32
 }
 
+type result struct {
+	structSize uint32
+	status     int32
+	methodUsed uint32
+	win32Error uint32
+	reason     int32
+	notes      uint32
+}
+
 type processResult struct {
 	structSize uint32
 	pid        uint32

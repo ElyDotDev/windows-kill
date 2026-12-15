@@ -42,6 +42,25 @@ func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillResul
 	return r.result()
 }
 
+// Exists tells whether process pid exists, as POSIX kill(pid, 0) does; nothing is sent. It is true also for
+// a process this account may not open (another user's, or an elevated one). The error is an *Error for a
+// PID with either of its two low bits set, or an open that failed otherwise. It takes no context: it only
+// opens the process. The answer can be out of date at once: the process may exit.
+func Exists(pid uint32) (bool, error) {
+	if err := load(); err != nil {
+		return false, err
+	}
+	r := &result{structSize: uint32(unsafe.Sizeof(result{}))}
+	procProcessExists.Call(uintptr(pid), uintptr(unsafe.Pointer(r)))
+	switch Status(r.status) {
+	case 0, Permission:
+		return true, nil
+	case NoSuchProcess:
+		return false, nil
+	}
+	return false, &Error{Status: Status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
+}
+
 // KillHandle is Kill for a process you hold a handle to: while the handle is open, its PID can't go to
 // another process. The handle needs SYNCHRONIZE to wait and PROCESS_TERMINATE to force. It is not closed.
 func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (KillResult, error) {
@@ -172,6 +191,7 @@ var (
 	procSendTree       *syscall.Proc
 	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
+	procProcessExists  *syscall.Proc
 	procCancelCreate   *syscall.Proc
 	procCancelSet      *syscall.Proc
 	procCancelFree     *syscall.Proc
@@ -233,6 +253,7 @@ func open(path string) error {
 		"wk_send_tree":        &procSendTree,
 		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
+		"wk_process_exists":   &procProcessExists,
 		"wk_cancel_create":    &procCancelCreate,
 		"wk_cancel_set":       &procCancelSet,
 		"wk_cancel_free":      &procCancelFree,

@@ -267,4 +267,45 @@ function Send-ServiceStop {
     }
 }
 
-Export-ModuleMember -Function Send-ProcessSignal, Send-ServiceStop
+function Test-Process {
+    <#
+    .SYNOPSIS
+    Tells whether a process exists, as POSIX kill(pid, 0) does. Nothing is sent.
+
+    .DESCRIPTION
+    True for a running process, also one this account may not open (another user's, or an elevated one); false when
+    no process has that ID. A PID Windows never gives out (one of its two low bits set) or a failed open is an error.
+    It runs windows-kill.exe -0 --json. The answer can be out of date at once: the process may exit. Added in
+    4.0.0-beta.16.
+
+    .EXAMPLE
+    if (Test-Process 1236) { Send-ProcessSignal 1236 SIGINT -Wait 10 }
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [ValidateRange(1, [int]::MaxValue)]
+        [int[]]$Id
+    )
+    begin {
+        if (-not (Test-Path -LiteralPath $script:Exe)) {
+            throw "windows-kill: $($script:Exe) is missing; reinstall the module."
+        }
+    }
+    process {
+        foreach ($processId in $Id) {
+            $run = Invoke-WindowsKill "-0 --json $processId"
+            switch ($run.Code) {
+                { $_ -in 0, 4 } { $true; break } # 4: it exists, but this account can't open it
+                3 { $false; break }
+                default {
+                    $result = if ($run.Stdout.Trim()) { ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.KillResult' }
+                    $PSCmdlet.WriteError((New-WindowsKillError "process $processId" $run.Code $result $run.Stderr))
+                }
+            }
+        }
+    }
+}
+
+Export-ModuleMember -Function Send-ProcessSignal, Send-ServiceStop, Test-Process

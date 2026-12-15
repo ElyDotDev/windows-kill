@@ -79,7 +79,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `"SIGCLOSE"` | | The console close event, as when its console window is closed. With `close_ends_process`, the program is ended if it is still running after its handler, as Windows does. |
 | `"SIGSHUTDOWN"` | | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. Added in 4.0.0b14. |
 | `"SIGKILL"` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
-| `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX. |
+| `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX; nothing is sent. On Windows the library checks (`wk_process_exists`): a process this account can't open is `permission`. |
 
 A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are Node's and POSIX's, not Windows' own signal numbers. Off Windows, every signal `os.kill` accepts.
 
@@ -184,6 +184,7 @@ windows-kill -SIGINT 4320
 windows-kill -SIGINT --tree --wait=5000 4320   # Windows only
 windows-kill -SIGINT --force-after=5000 4320   # end it if it's still running 5 s later
 windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
+windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
 ```
 
 `windows-kill -h` lists every option.

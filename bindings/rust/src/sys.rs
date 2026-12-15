@@ -68,6 +68,17 @@ pub struct wk_wait_options {
 }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct wk_result {
+    pub struct_size: u32,
+    pub status: wk_status,
+    pub method_used: u32,
+    pub win32_error: u32,
+    pub reason: wk_reason,
+    pub notes: u32,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct wk_process_result {
     pub struct_size: u32,
@@ -132,6 +143,7 @@ extern "C" {
         cancel: *mut wk_cancel,
         result: *mut wk_process_result,
     ) -> wk_status;
+    pub fn wk_process_exists(pid: u32, result: *mut wk_result) -> wk_status;
     pub fn wk_free_results(entries: *mut wk_process_result);
     pub fn wk_cancel_create() -> *mut wk_cancel;
     pub fn wk_cancel_set(cancel: *mut wk_cancel);

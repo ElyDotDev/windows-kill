@@ -316,11 +316,15 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_close_end_too_long 1 ARGS -SIGCLOSE 1236 --close-ends-process=3600001 EXPECT "Invalid --close-ends-process=3600001")
     wk_cli_test(cli_force_after_sigkill 1 ARGS -SIGKILL --allow-terminate --force-after=100 1236 EXPECT "--force-after doesn't apply to -SIGKILL")
     wk_cli_test(cli_wait_below_force_after 1 ARGS -SIGINT --force-after=200 --wait=100 1236 EXPECT "--wait can't be less than --force-after")
+    wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
 
     if(WIN32)
         # A PID no process has (the largest one with its low bits clear): reported, and --wait isn't applied.
         wk_cli_test(cli_no_such_process 3 ARGS -SIGINT --wait=100 4294967292
                     EXPECT "Error: Pid doesn't exist" "--wait not applied: the signal was not sent")
+        wk_cli_test(cli_exists_missing 3 ARGS -0 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_exists_missing_json 3 ARGS -0 --json 4294967292
+                    EXPECT "^\\{\"ok\":false,\"requested\":false,\"pid\":4294967292,\"signal\":\"0\",\"method\":null,\"status\":\"no-such-process\"")
         wk_cli_test(cli_no_such_process_tree 3 ARGS -SIGINT --tree 4294967292
                     EXPECT "can't signal the tree of 4294967292: no such process")
         wk_cli_test(cli_no_such_process_tree_json 3 ARGS -SIGINT --tree --json 4294967292

@@ -17,6 +17,10 @@ Still a beta: details may change before 4.0.0.
 ### A tree from a process you started
 - .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)`, as npm, Python and Java already had: the object holds the process's handle, so its PID can't go to another process meanwhile.
 
+### Whether a process exists
+- New `wk_process_exists(pid, &result)`: POSIX `kill(pid, 0)` for Windows; nothing is sent. `WK_OK` if it runs, `WK_ERR_NO_SUCH_PROCESS` if not (or it has exited), `WK_ERR_PERMISSION` if it exists but can't be opened, `WK_ERR_INVALID_ARGUMENT` for a PID with its low bits set. C++ `wk::process_exists` (and `try_process_exists`).
+- Every package has it: `windows-kill -0 PID` (exit 0, 3 if not, 4 if it can't be opened; `--json` too), Rust `exists(pid)`, .NET `ProcessKiller.Exists(pid)`, Go `Exists(pid)`, Java `ProcessKiller.exists(pid)` and PowerShell `Test-Process -Id`, which are true also for a process that can't be opened. npm `kill(pid, 0)` and Python `kill(pid, 0)` call it on Windows, so the answer is the library's in every package.
+
 ### Console signals to a GUI program
 - New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
 
