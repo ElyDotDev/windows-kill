@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use windows_kill::{kill, kill_handle, kill_tree, Cancel, ErrorKind, Options, Signal};
+use windows_kill::{kill, kill_handle, kill_tree, kill_tree_child, Cancel, ErrorKind, Options, Signal};
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -126,7 +126,7 @@ fn a_tree_skips_its_cmd_and_ends_with_its_child() {
         .spawn()
         .expect("start cmd");
     std::thread::sleep(Duration::from_millis(1000));
-    let tree = kill_tree(child.id(), Signal::Int, &Options::new().wait(Duration::from_secs(10))).unwrap();
+    let tree = kill_tree_child(&child, Signal::Int, &Options::new().wait(Duration::from_secs(10))).unwrap();
     assert_eq!(tree.processes.len(), 2, "{tree:?}");
     let (ping, cmd) = (&tree.processes[0], &tree.processes[1]);
     assert_eq!((cmd.pid, cmd.skipped), (child.id(), true));

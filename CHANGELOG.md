@@ -14,6 +14,9 @@ Still a beta: details may change before 4.0.0.
   - Python: `ServiceStopResult` is `StopServiceResult`, as in npm.
   - PowerShell: the result objects' type names are `WindowsKill.KillResult`, `WindowsKill.KillTreeResult` and `WindowsKill.StopServiceResult`.
 
+### A tree from a process you started
+- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)`, as npm, Python and Java already had: the object holds the process's handle, so its PID can't go to another process meanwhile.
+
 ### Console signals to a GUI program
 - New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent.
 

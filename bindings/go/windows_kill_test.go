@@ -1,6 +1,7 @@
 package windowskill
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -156,5 +157,12 @@ func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {
 	}
 	if len(reasons) != len(vectors.Reasons) {
 		t.Errorf("%d Reason constants for %d reasons", len(reasons), len(vectors.Reasons))
+	}
+}
+
+func TestKillTreeProcessRefusesNil(t *testing.T) {
+	var e *Error
+	if _, err := KillTreeProcess(context.Background(), nil, SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("nil process: %v", err)
 	}
 }

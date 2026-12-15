@@ -402,17 +402,35 @@ public static class ProcessKiller
         Task.Factory.StartNew(() => StopService(name, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
+    /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> for a process you started: while
+    /// <paramref name="process"/> holds its handle, its PID can't go to another process. Added in 4.0.0-beta.16.</summary>
+    public static KillTreeResult KillTree(Process process, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        return KillTree(process.Id, signal, options, cancellationToken);
+    }
+
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillResult> KillAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
         Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    /// <summary><see cref="KillTree"/> on a thread of its own.</summary>
+    /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillTreeResult> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
         Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary><see cref="KillTree(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.
+    /// Added in 4.0.0-beta.16.</summary>
+    public static Task<KillTreeResult> KillTreeAsync(Process process, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        return KillTreeAsync(process.Id, signal, options, cancellationToken);
+    }
 
     private static void WithCancel(CancellationToken token, Action<IntPtr> send)
     {

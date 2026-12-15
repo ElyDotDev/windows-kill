@@ -600,6 +600,20 @@ impl KillTreeResult {
 /// [`Signal::Break`] a `cmd.exe` with children is skipped (see [`KillTreeEntry::skipped`]). `Err` only when
 /// the tree couldn't be listed, with nothing sent; each process's own result is in [`KillTreeResult::processes`].
 pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
+    kill_tree_pid(pid, signal, options)
+}
+
+/// [`kill_tree`] for a process you started: while `child` holds its handle (until it is dropped or waited for),
+/// its PID can't go to another process. Added in 4.0.0-beta.16.
+pub fn kill_tree_child(
+    child: &std::process::Child,
+    signal: Signal,
+    options: &Options,
+) -> Result<KillTreeResult, Error> {
+    kill_tree_pid(child.id(), signal, options)
+}
+
+fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
     ensure_helpers();
     let mut entries: *mut sys::wk_process_result = ptr::null_mut();
