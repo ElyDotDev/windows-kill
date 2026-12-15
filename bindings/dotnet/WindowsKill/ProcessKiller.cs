@@ -368,7 +368,9 @@ public static class ProcessKiller
     /// skipped (see <see cref="KillTreeEntry.Skipped"/>).</summary>
     /// <exception cref="WindowsKillException">The tree couldn't be listed; nothing was sent.</exception>
     /// <exception cref="KillTreeException">Not every process could be signaled (a process that exited before its turn
-    /// counts as done); its <see cref="KillTreeException.Result"/> has every process's outcome. A process still running
+    /// counts as done); its <see cref="KillTreeException.Result"/> has every process's outcome. Processes that couldn't
+    /// be opened add one <see cref="KillStatus.Permission"/> exception, with the root's ID; how many is
+    /// <see cref="KillTreeResult.Unopened"/>. A process still running
     /// after the wait is no error, as for <see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/>:
     /// <see cref="KillTreeResult.Ok"/> is false.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative.</exception>
