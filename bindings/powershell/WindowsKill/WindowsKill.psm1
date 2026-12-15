@@ -174,7 +174,7 @@ function Send-ProcessSignal {
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($AllowThreadQuit) { $options.Add('--allow-thread-quit') }
-        if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ignored') }
+        if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ctrl-c-ignored') }
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         $action = "send $Signal"
         if ($BreakIfCtrlCIgnored -and $Signal -eq 'SIGINT') {
