@@ -273,6 +273,14 @@ jobs:
       - name: Integration tests
         shell: msys2 {0}
         run: ctest --test-dir build -L integration --output-on-failure --output-junit junit-integration.xml
+      # A service that fails to start says why only to the Service Control Manager: its events, and what the
+      # test service loads.
+      - name: Service failures
+        if: failure()
+        shell: msys2 {0}
+        run: |
+          objdump -p build/wk_test_service.exe | grep 'DLL Name' || true
+          powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue | Where-Object Message -match 'wk-test' | Format-List TimeCreated, Id, Message"
       # Line and branch coverage of the library, the CLI and the helper from every test above, on the run's
       # summary page. Branches the compiler adds for exceptions and unreachable code are left out: only the
       # source's own conditions count.
