@@ -11,6 +11,9 @@ Still a beta: details may change before 4.0.0.
 - `windows-kill.exe` takes a PID of digits only, as Python's `windows-kill` does. Before, it also took leading spaces and a `+`, and wrapped a large negative number: `" -18446744073709550616"` became PID 1000.
 - `python -m windows_kill -h` prints the same help as `windows-kill.exe -h`: it had a shorter `--method` and `--allow-terminate`, and two options in another place. A test now compares the two help texts and their usage errors.
 
+### Docs
+- The migration guide lists the options added since beta.10, every `--tree` exit code and what exit 0 leaves out, the limits of `--force-after` and `--end-batch-prompt`, and npm's upgrade from 0.3.
+
 ### Release
 - Every workflow job checks out the repository without keeping its token in `.git/config`, where any later step (a Maven plugin, a package's build script) could read it. Only the Go module job, which pushes its tag, keeps it there. The package jobs that call `gh` still pass the token to their steps, as `GH_TOKEN`.
 - The release workflow's Node.js setup never restores a cache, which another branch could have written.
