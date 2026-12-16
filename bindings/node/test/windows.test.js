@@ -16,6 +16,7 @@ import {
   rejection,
   startInOwnConsole,
   startReady,
+  targetEnv,
 } from './helpers.js';
 
 const skip = process.platform !== 'win32';
@@ -624,7 +625,11 @@ test('a detached child ignores Ctrl+C, and the result says so', options, async (
   // detached: a new process group with no console of its own, which Windows starts with Ctrl+C off.
   // Node itself, so the child has the caller's architecture: an x64 Node emulated on ARM64 can't reach a
   // native ARM64 one (ping, say) without a console.
-  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+    detached: true,
+    stdio: 'ignore',
+    env: targetEnv(),
+  });
   t.after(() => {
     child.kill();
   });
@@ -642,7 +647,7 @@ test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs
   const ready = join(scratch(), 'break.ready');
   const script =
     "process.on('SIGBREAK', () => process.exit(42)); require('fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 30000)";
-  const child = spawn(process.execPath, ['-e', script, ready], { detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', script, ready], { detached: true, stdio: 'ignore', env: targetEnv() });
   const exitCode = new Promise((resolve) => {
     child.on('exit', (code) => {
       resolve(code);

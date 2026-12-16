@@ -5,6 +5,19 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WindowsKillError } from 'windows-kill';
 
+/**
+ * The environment for a process a test signals or ends: without NODE_V8_COVERAGE, since one ended while writing its
+ * coverage leaves an empty file, which fails `node --test` though every test passed. Processes that run the package
+ * itself and exit on their own keep it, so their coverage counts.
+ * @param {NodeJS.ProcessEnv} [extra]
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function targetEnv(extra = {}) {
+  const env = { ...process.env, ...extra };
+  delete env.NODE_V8_COVERAGE;
+  return env;
+}
+
 export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', import.meta.url));
 
 export function scratch() {
@@ -30,7 +43,12 @@ export function logged(log) {
  * @returns {Promise<{ child: import('node:child_process').ChildProcess, pids: number[] }>}
  */
 export function startReady(command, args, count, options = {}) {
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, ...options });
+  const child = spawn(command, args, {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
+    ...options,
+    env: targetEnv(options.env),
+  });
   return new Promise((resolve, reject) => {
     let text = '';
     const timer = setTimeout(() => {
@@ -108,7 +126,7 @@ export async function startInOwnConsole(signals, log) {
   const starter = spawn('cmd.exe', [line], {
     windowsVerbatimArguments: true,
     stdio: 'ignore',
-    env: { ...process.env, WK_READY_FILE: ready },
+    env: targetEnv({ WK_READY_FILE: ready }),
   });
   await new Promise((resolve) => starter.once('exit', resolve));
   const deadline = Date.now() + 30000;
