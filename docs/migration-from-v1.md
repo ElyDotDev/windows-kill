@@ -28,7 +28,7 @@ In the library, set `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk
 | 7 | System error, or a send whose outcome is unknown |
 | 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` could not end it |
 
-With `--tree` or `--descendants-only`, the exit code is 0 only if every process got the signal, otherwise the first failure's code. Scripts that checked the printed text should check the exit code instead, or read `--json`. Errors now go to stderr.
+With `--tree` or `--descendants-only`, the exit code is 0 when every process got the signal, except those it leaves out on purpose: a process that exited before its turn, and a `cmd.exe` skipped for Ctrl+C or Ctrl+Break, which got nothing. Otherwise it's 4 if a child couldn't be opened, or else the first failure's code. Scripts that checked the printed text should check the exit code instead, or read `--json`. Errors now go to stderr.
 
 **Windows 10 / Server 2016 or newer.** v1 ran on Windows 7. 4.0 needs Windows 10, Windows Server 2016, or newer.
 

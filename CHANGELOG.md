@@ -12,7 +12,7 @@ Still a beta: details may change before 4.0.0.
 - `python -m windows_kill -h` prints the same help as `windows-kill.exe -h`: it had a shorter `--method` and `--allow-terminate`, and two options in another place. A test now compares the two help texts and their usage errors.
 
 ### Release
-- Every workflow job checks out the repository without keeping its token in `.git/config`, so no build step (a Maven plugin, a package's build script) can read it. Only the Go module job, which pushes its tag, keeps it.
+- Every workflow job checks out the repository without keeping its token in `.git/config`, where any later step (a Maven plugin, a package's build script) could read it. Only the Go module job, which pushes its tag, keeps it there. The package jobs that call `gh` still pass the token to their steps, as `GH_TOKEN`.
 - The release workflow's Node.js setup never restores a cache, which another branch could have written.
 - [zizmor](https://docs.zizmor.sh) lints the workflows on every change, with its findings in code scanning.
 - [Harden-Runner](https://github.com/step-security/harden-runner) records every job's outbound network calls (audit mode: nothing is blocked yet).
