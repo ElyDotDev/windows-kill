@@ -28,7 +28,7 @@ In the library, set `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk
 | 7 | System error, or a send whose outcome is unknown |
 | 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` could not end it |
 
-With `--tree` or `--descendants-only`, the exit code is 0 when every process got the signal, except those it leaves out on purpose: a process that exited before its turn, and a `cmd.exe` skipped for Ctrl+C or Ctrl+Break, which got nothing. Otherwise it's 4 if a child couldn't be opened, or else the first failure's code; with `--wait`, 8 if a process got the signal but is still running. `--descendants-only` with no descendants is 3. Scripts that checked the printed text should check the exit code instead, or read `--json`. Errors now go to stderr.
+With `--tree` or `--descendants-only`, the exit code is 0 when every process got the signal, except those it leaves out on purpose: a process that exited before its turn, and a `cmd.exe` skipped for Ctrl+C or Ctrl+Break, which got nothing. Otherwise it's 4 if a child couldn't be opened, or else the first failure's code; with `--wait`, 8 if a process is still running, a skipped `cmd.exe` included (it is waited for too). `--descendants-only` with no descendants is 3. Scripts that checked the printed text should check the exit code instead, or read `--json`. Errors now go to stderr.
 
 **Windows 10 / Server 2016 or newer.** v1 ran on Windows 7. 4.0 needs Windows 10, Windows Server 2016, or newer.
 
@@ -77,7 +77,7 @@ New in 4.0:
 | `--force-after=MS` | End the process (TerminateProcess) if it's still running MS after the signal; only if the signal got through, so it's no fallback for a signal that couldn't be sent |
 | `--ctrl-c-exit-code` | End a process with exit code 0xC000013A, as Ctrl+C does, instead of 1 |
 | `--tree`, `--descendants-only` | Signal the process and all its descendants, deepest first, each on its own; or the descendants only |
-| `--end-batch-prompt` | With a tree: end a `cmd.exe` that asks "Terminate batch job (Y/N)?". It can't see the prompt, so it also ends an interactive `cmd.exe` whose child ended by Ctrl+C |
+| `--end-batch-prompt` | With a tree: end a `cmd.exe` that asks "Terminate batch job (Y/N)?". It watches within `--wait` (which `--force-after` sets), or for 5 seconds without one; a child that ends later leaves its shell at the prompt. It can't see the prompt, so it also ends an interactive `cmd.exe` whose child ended by Ctrl+C |
 | `--service=NAME` | Stop a Windows service, as `sc stop` does, instead of signaling a PID |
 | `--json` | Print the result as one JSON object on stdout |
 | `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |
