@@ -971,6 +971,165 @@ void test_wait_arguments() {
     wk_cancel_free(nullptr);
 }
 
+/* Every status has its own text, and so does "no reason". */
+void test_every_status_has_text() {
+    const wk_status all[] = {WK_OK,
+                             WK_ERR_INVALID_ARGUMENT,
+                             WK_ERR_NO_SUCH_PROCESS,
+                             WK_ERR_PERMISSION,
+                             WK_ERR_NOT_ATTACHED,
+                             WK_ERR_METHOD_UNAVAILABLE,
+                             WK_ERR_SYSTEM,
+                             WK_REQUESTED,
+                             WK_ERR_BUFFER_TOO_SMALL};
+    std::vector<std::string> seen;
+    for (const wk_status status : all) {
+        const std::string text = wk_status_string(status);
+        CHECK(text != "unknown status");
+        for (const std::string& other : seen) {
+            CHECK(text != other);
+        }
+        seen.push_back(text);
+    }
+    CHECK(std::strcmp(wk_reason_string(WK_REASON_NONE), "none") == 0);
+}
+
+/*
+ * The struct sizes the wait functions take: 0 or at least this library's, in whole fields, with an unknown tail of
+ * zeros. A result struct they refuse is left as the caller had it; a larger one is filled as far as this library knows.
+ */
+void test_wait_struct_sizes() {
+    const uint32_t pid = kNoSuchPid;
+    wk_process_result small{};
+    small.struct_size = 4;
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, nullptr, &small) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(small.struct_size == 4 && small.pid == 0);
+    CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, nullptr, nullptr, &small) == WK_ERR_INVALID_ARGUMENT);
+    wk_process_result odd{};
+    odd.struct_size = sizeof(wk_process_result) + 2;
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, nullptr, &odd) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(odd.pid == 0);
+
+    struct {
+        wk_process_result r;
+        uint32_t extra;
+    } big{};
+    big.r.struct_size = sizeof(big);
+    big.extra = 0xABCDu;
+    CHECK(wk_send_wait(0, WK_SIGINT, nullptr, nullptr, nullptr, &big.r) == WK_ERR_INVALID_ARGUMENT); /* pid 0 */
+    CHECK(big.r.struct_size == sizeof(wk_process_result) && big.r.status == WK_ERR_INVALID_ARGUMENT);
+    CHECK(big.extra == 0xABCDu);
+
+    const wk_wait_options tiny{4, WK_NO_WAIT, WK_NO_FORCE, 0};
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &tiny, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    struct {
+        wk_wait_options w;
+        uint32_t extra;
+    } longer{{sizeof(longer), WK_NO_WAIT, WK_NO_FORCE, 0}, 1};
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &longer.w, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    longer.extra = 0;
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &longer.w, nullptr, nullptr) != WK_ERR_INVALID_ARGUMENT);
+
+    /* force_after alone sets a wait past it, up to the longest wait; nothing here waits, as the PID is gone. */
+    const wk_wait_options force_only{sizeof(wk_wait_options), WK_NO_WAIT, 100, 0};
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &force_only, nullptr, nullptr) != WK_ERR_INVALID_ARGUMENT);
+    const wk_wait_options force_longest{sizeof(wk_wait_options), WK_NO_WAIT, WK_MAX_WAIT, 0};
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &force_longest, nullptr, nullptr) != WK_ERR_INVALID_ARGUMENT);
+
+    /* Options a send would refuse are refused before a wait opens anything. */
+    const wk_options no_methods{sizeof(wk_options), 0, 0, 0};
+    wk_process_result r{};
+    CHECK(wk_send_wait(pid, WK_SIGINT, &no_methods, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(r.pid == pid && r.exited == -1);
+    const wk_wait_options waiting{sizeof(wk_wait_options), 100, WK_NO_FORCE, 0};
+    CHECK(wk_send_wait(pid | 1u, WK_SIGINT, nullptr, &waiting, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_wait(pid, static_cast<wk_signal>(99), nullptr, &waiting, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* wk_send_tree's own sizes: its result, and each entry's (entry_size), as the caller's layout. */
+void test_tree_struct_sizes() {
+    const uint32_t pid = kNoSuchPid;
+    wk_process_result* entries = nullptr;
+    wk_tree_result small{};
+    small.struct_size = 4;
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &small) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(small.struct_size == 4 && entries == nullptr);
+
+    wk_tree_result t{};
+    t.entry_size = sizeof(wk_process_result) + 2; /* not whole fields */
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
+    t = wk_tree_result{};
+    t.entry_size = 4100; /* over the largest struct the ABI allows */
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    t = wk_tree_result{};
+    CHECK(wk_send_tree(pid | 2u, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    t = wk_tree_result{};
+    CHECK(wk_send_tree(pid, static_cast<wk_signal>(99), nullptr, nullptr, nullptr, &entries, &t) ==
+          WK_ERR_INVALID_ARGUMENT);
+
+    struct {
+        wk_tree_result t;
+        uint32_t extra;
+    } big{};
+    big.t.struct_size = sizeof(big);
+    big.extra = 0xABCDu;
+    CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &big.t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(big.t.struct_size == sizeof(wk_tree_result) && big.extra == 0xABCDu);
+    CHECK(entries == nullptr);
+}
+
+/* wk_stop_service takes a name, a wait and the trace and Ctrl+C-exit-code flags; anything else is refused. */
+void test_stop_service_arguments() {
+    wk_process_result r{};
+    CHECK(wk_stop_service(nullptr, nullptr, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(r.exited == -1 && r.pid == 0);
+    CHECK(wk_stop_service(L"", nullptr, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const wchar_t* name = L"wk-unit-no-such-service";
+    wk_process_result small{};
+    small.struct_size = 4;
+    CHECK(wk_stop_service(name, nullptr, nullptr, nullptr, &small) == WK_ERR_INVALID_ARGUMENT && small.pid == 0);
+    const wk_wait_options tree{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY};
+    CHECK(wk_stop_service(name, nullptr, &tree, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const wk_wait_options short_wait{sizeof(wk_wait_options), 100, 200, 0};
+    CHECK(wk_stop_service(name, nullptr, &short_wait, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const wk_options no_methods{sizeof(wk_options), 0, 0, 0};
+    CHECK(wk_stop_service(name, &no_methods, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const wk_options methods{sizeof(wk_options), WK_METHOD_KERNEL32_LOOKUP, 0, 0};
+    CHECK(wk_stop_service(name, &methods, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const wk_options close_end{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 1000};
+    CHECK(wk_stop_service(name, &close_end, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const wk_options console_wide{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_CONSOLE_WIDE, 0};
+    CHECK(wk_stop_service(name, &console_wide, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+
+    const wk_options allowed{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_CTRL_C_EXIT_CODE, 0};
+#if defined(_WIN32)
+    CHECK(wk_stop_service(name, &allowed, nullptr, nullptr, &r) == WK_ERR_NO_SUCH_PROCESS);
+#else
+    CHECK(wk_stop_service(name, &allowed, nullptr, nullptr, &r) == WK_ERR_SYSTEM);
+#endif
+}
+
+/* The result sizes and the handle checks of wk_process_exists and wk_send_handle, before anything is sent. */
+void test_handle_and_exists_arguments() {
+    wk_result small{};
+    small.struct_size = 4;
+    CHECK(wk_process_exists(kNoSuchPid, &small) == WK_ERR_INVALID_ARGUMENT && small.status == WK_OK);
+    CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, &small) == WK_ERR_INVALID_ARGUMENT && small.status == WK_OK);
+    wk_result r{};
+    CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+#if defined(_WIN32)
+    /* Checked before the handle is used: the caller is never signaled by a bad call. */
+    const wk_options no_methods{sizeof(wk_options), 0, 0, 0};
+    CHECK(wk_send_handle(GetCurrentProcess(), WK_SIGINT, &no_methods, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_handle(GetCurrentProcess(), static_cast<wk_signal>(99), nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr); /* a handle, but not a process's */
+    CHECK(event != nullptr);
+    CHECK(wk_send_handle(event, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CloseHandle(event);
+#endif
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -1018,6 +1177,11 @@ int main(int argc, char** argv) {
     test_resolve_options_expands_defaults();
     test_options_unknown_tail();
     test_open_descendants_arguments();
+    test_every_status_has_text();
+    test_wait_struct_sizes();
+    test_tree_struct_sizes();
+    test_stop_service_arguments();
+    test_handle_and_exists_arguments();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
