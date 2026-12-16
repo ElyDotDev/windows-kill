@@ -1000,11 +1000,11 @@ void test_every_status_has_text() {
  */
 void test_wait_struct_sizes() {
     const uint32_t pid = kNoSuchPid;
-    wk_process_result small{};
-    small.struct_size = 4;
-    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, nullptr, &small) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(small.struct_size == 4 && small.pid == 0);
-    CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, nullptr, nullptr, &small) == WK_ERR_INVALID_ARGUMENT);
+    wk_process_result short_struct{};
+    short_struct.struct_size = 4;
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, nullptr, &short_struct) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(short_struct.struct_size == 4 && short_struct.pid == 0);
+    CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, nullptr, nullptr, &short_struct) == WK_ERR_INVALID_ARGUMENT);
     wk_process_result odd{};
     odd.struct_size = sizeof(wk_process_result) + 2;
     CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, nullptr, &odd) == WK_ERR_INVALID_ARGUMENT);
@@ -1050,10 +1050,10 @@ void test_wait_struct_sizes() {
 void test_tree_struct_sizes() {
     const uint32_t pid = kNoSuchPid;
     wk_process_result* entries = nullptr;
-    wk_tree_result small{};
-    small.struct_size = 4;
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &small) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(small.struct_size == 4 && entries == nullptr);
+    wk_tree_result short_struct{};
+    short_struct.struct_size = 4;
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &short_struct) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(short_struct.struct_size == 4 && entries == nullptr);
 
     wk_tree_result t{};
     t.entry_size = sizeof(wk_process_result) + 2; /* not whole fields */
@@ -1086,9 +1086,10 @@ void test_stop_service_arguments() {
     CHECK(r.exited == -1 && r.pid == 0);
     CHECK(wk_stop_service(L"", nullptr, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
     const wchar_t* name = L"wk-unit-no-such-service";
-    wk_process_result small{};
-    small.struct_size = 4;
-    CHECK(wk_stop_service(name, nullptr, nullptr, nullptr, &small) == WK_ERR_INVALID_ARGUMENT && small.pid == 0);
+    wk_process_result short_struct{};
+    short_struct.struct_size = 4;
+    CHECK(wk_stop_service(name, nullptr, nullptr, nullptr, &short_struct) == WK_ERR_INVALID_ARGUMENT &&
+          short_struct.pid == 0);
     const wk_wait_options tree{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY};
     CHECK(wk_stop_service(name, nullptr, &tree, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
     const wk_wait_options short_wait{sizeof(wk_wait_options), 100, 200, 0};
@@ -1112,10 +1113,11 @@ void test_stop_service_arguments() {
 
 /* The result sizes and the handle checks of wk_process_exists and wk_send_handle, before anything is sent. */
 void test_handle_and_exists_arguments() {
-    wk_result small{};
-    small.struct_size = 4;
-    CHECK(wk_process_exists(kNoSuchPid, &small) == WK_ERR_INVALID_ARGUMENT && small.status == WK_OK);
-    CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, &small) == WK_ERR_INVALID_ARGUMENT && small.status == WK_OK);
+    wk_result short_struct{};
+    short_struct.struct_size = 4;
+    CHECK(wk_process_exists(kNoSuchPid, &short_struct) == WK_ERR_INVALID_ARGUMENT && short_struct.status == WK_OK);
+    CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, &short_struct) == WK_ERR_INVALID_ARGUMENT &&
+          short_struct.status == WK_OK);
     wk_result r{};
     CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
 #if defined(_WIN32)
