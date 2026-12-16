@@ -325,12 +325,25 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_exists_with_trace 1 ARGS -0 --trace 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_old_break_flag 1 ARGS -SIGINT --break-if-ignored 1236 EXPECT "--break-if-ignored not supported")
+    wk_cli_test(cli_service_wait_below_force_after 1 ARGS --service=wk-x --force-after=200 --wait=100 EXPECT "--wait can't be less than --force-after")
+    wk_cli_test(cli_service_with_method 1 ARGS --service=wk-x --method=kernel32 EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_service_with_terminate 1 ARGS --service=wk-x --allow-terminate EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_exists_with_tree 1 ARGS -0 --tree 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_exists_with_method 1 ARGS -0 --method=helper 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_wait_ten_digits 1 ARGS -SIGINT 1236 --wait=0000000001 EXPECT "Invalid --wait=0000000001")
 
     if(WIN32)
         # A PID no process has (the largest one with its low bits clear): reported, and --wait isn't applied.
         wk_cli_test(cli_no_such_process 3 ARGS -SIGINT --wait=100 4294967292
                     EXPECT "Error: Pid doesn't exist" "--wait not applied: the signal was not sent")
         wk_cli_test(cli_exists_missing 3 ARGS -0 4294967292 EXPECT "Error: Pid doesn't exist")
+        # Options that parse and go on to the send, which finds no process: each by its number or full name.
+        wk_cli_test(cli_signal_by_number 3 ARGS -2 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_sigterm_flags 3 ARGS -SIGTERM --allow-end-session --allow-thread-quit 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_close_end_value 3 ARGS -SIGCLOSE --close-ends-process=1000 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_method_list 3 ARGS --method=kernel32,helper,window -SIGINT 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_service_force_after_missing 3 ARGS --service=wk-no-such-service-here --force-after=100
+                    EXPECT "could not stop service wk-no-such-service-here: no such process")
         wk_cli_test(cli_exists_missing_json 3 ARGS -0 --json 4294967292
                     EXPECT "^\\{\"ok\":false,\"requested\":false,\"pid\":4294967292,\"signal\":\"0\",\"method\":null,\"status\":\"no-such-process\"")
         wk_cli_test(cli_no_such_process_tree 3 ARGS -SIGINT --tree 4294967292
