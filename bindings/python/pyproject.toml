@@ -84,3 +84,6 @@ addopts = "-ra"
 [tool.uv]
 # Like Dependabot's cooldown: a release is used only once it has been out a week.
 exclude-newer = "7 days"
+
+[tool.coverage.run]
+branch = true  # a condition counts once each way has run (coverage-plan: branches wherever the tool can)
