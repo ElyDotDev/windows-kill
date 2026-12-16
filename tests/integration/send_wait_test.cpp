@@ -208,6 +208,12 @@ void test_tree() {
     const wk_status waited = wk_send_wait(pids[2], WK_SIGKILL, nullptr, &brief, nullptr, &gone_waited);
     std::printf("gone pid: send status=%d win32=%u, wait status=%d win32=%u\n", sent, gone.win32_error, waited,
                 gone_waited.win32_error);
+    wk_result now{};
+    if ((sent != WK_ERR_NO_SUCH_PROCESS || waited != WK_ERR_NO_SUCH_PROCESS) &&
+        wk_process_exists(pids[2], &now) != WK_ERR_NO_SUCH_PROCESS) {
+        std::printf("pid %u went to another process: gone pid check skipped\n", pids[2]);
+        return;
+    }
     CHECK(sent == WK_ERR_NO_SUCH_PROCESS && waited == WK_ERR_NO_SUCH_PROCESS);
     CHECK(gone.win32_error == 0 && gone_waited.win32_error == 0);
 }
