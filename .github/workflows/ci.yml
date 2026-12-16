@@ -237,6 +237,9 @@ jobs:
         msystem: [UCRT64, MINGW32]
         include:
           - { msystem: UCRT64, coverage: true }
+          # Coverage of the 32-bit paths (a 32-bit caller, the x86 helper); MSYS2 has no 32-bit gcovr, so the
+          # UCRT64 one runs, reading this build with MINGW32's own gcov (first on the shell's PATH).
+          - { msystem: MINGW32, coverage: true, gcovr: mingw-w64-ucrt-x86_64-gcovr }
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -249,7 +252,8 @@ jobs:
           msystem: ${{ matrix.msystem }}
           update: false
           suppress-deprecation-warnings: ${{ matrix.msystem == 'MINGW32' && 'msystem-mingw32' || '' }}
-          pacboy: gcc:p cmake:p ninja:p ${{ matrix.coverage && 'gcovr:p' || '' }}
+          pacboy: gcc:p cmake:p ninja:p ${{ matrix.coverage && !matrix.gcovr && 'gcovr:p' || '' }}
+          install: ${{ matrix.gcovr || '' }}
       - name: Build
         shell: msys2 {0}
         env:
@@ -269,13 +273,19 @@ jobs:
       - name: Integration tests
         shell: msys2 {0}
         run: ctest --test-dir build -L integration --output-on-failure --output-junit junit-integration.xml
-      # Line coverage of the library, the CLI and the helper from every test above, on the run's summary page.
+      # Line and branch coverage of the library, the CLI and the helper from every test above, on the run's
+      # summary page. Branches the compiler adds for exceptions and unreachable code are left out: only the
+      # source's own conditions count.
       - name: Coverage
         if: matrix.coverage
         shell: msys2 {0}
+        env:
+          MSYSTEM_NAME: ${{ matrix.msystem }}
         run: |
-          gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --print-summary --txt build/coverage.txt --cobertura build/coverage.xml build
-          { echo '### C library, CLI and helper: coverage (MinGW-w64 on Windows)'; echo '```'; cat build/coverage.txt; echo '```'; } >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+          gcovr=gcovr; [ -x /ucrt64/bin/python ] && [ "$MSYSTEM_NAME" != UCRT64 ] && gcovr="/ucrt64/bin/python -m gcovr"
+          $gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --exclude-throw-branches --exclude-unreachable-branches \
+            --print-summary --txt build/coverage.txt --cobertura build/coverage.xml build
+          { echo "### C library, CLI and helper: coverage (MinGW-w64 $MSYSTEM_NAME on Windows)"; echo '```'; cat build/coverage.txt; echo '```'; } >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.coverage && !cancelled()
         with:

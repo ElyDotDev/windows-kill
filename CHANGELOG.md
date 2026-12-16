@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Tests
+- Coverage counts branches wherever the tool can: C (gcovr, without the branches the compiler adds for exceptions), npm, Python (now `branch = true`) and .NET; Rust and Go by line. The 32-bit MinGW build uploads its coverage too, so a 32-bit caller's paths count.
+
 ## 4.0.0-beta.17
 
 Still a beta: details may change before 4.0.0.
