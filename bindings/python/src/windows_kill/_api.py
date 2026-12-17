@@ -354,10 +354,12 @@ def _check_ms(name: str, seconds: object, max_ms: int, *, min_ms: int = 0) -> in
         return _MAX_WAIT_MS
     if math.isnan(seconds) or seconds < 0:
         raise ValueError(f"The {name} option must be a number of seconds from 0. Received {seconds}")
-    ms = math.ceil(round(seconds * 1000, 6))  # 2.007 s is 2007 ms, not 2008: float error is not rounded up
+    # Checked before rounding too: a time near the float maximum is infinite in milliseconds, which ceil can't take.
+    in_range = seconds * 1000 <= max_ms + 1
+    ms = math.ceil(round(seconds * 1000, 6)) if in_range else 0  # 2.007 s is 2007 ms, not 2008
     if seconds > 0:
         ms = max(ms, 1)  # rounding never turns a positive time into 0
-    if ms < min_ms or ms > max_ms:
+    if not in_range or ms < min_ms or ms > max_ms:
         raise ValueError(
             f"The {name} option must be from {min_ms / 1000} to {max_ms / 1000} seconds. Received {seconds}"
         )
