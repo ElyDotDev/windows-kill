@@ -196,6 +196,39 @@ int wmain(int argc, wchar_t* argv[]) {
             std::fprintf(stderr, "could not start the hidden GUI child\n");
             ++failures;
         }
+        /* A message-only window isn't a window: as with none, no-window, and --allow-thread-quit posts WM_QUIT. */
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"message-only")) {
+            wk_result r = send_pid(pid, WK_SIGTERM, nullptr);
+            CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_NO_WINDOW);
+            CHECK(alive_after(child.info.hProcess, 500));
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_THREAD_QUIT, 0};
+            r = send_pid(pid, WK_SIGTERM, &opts);
+            std::printf("SIGTERM to an app with only a message-only window: status=%d reason=%d\n", r.status, r.reason);
+            CHECK(r.status == WK_REQUESTED && r.method_used == WK_METHOD_WINDOW_CLOSE);
+            CHECK(WaitForSingleObject(child.info.hProcess, 10000) == WAIT_OBJECT_0);
+            CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            std::fprintf(stderr, "could not start the message-only GUI child\n");
+            ++failures;
+        }
+        /* --allow-thread-quit is never used on an app with windows: a hidden-window app still needs end-session. */
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"hidden")) {
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_THREAD_QUIT, 0};
+            const wk_result r = send_pid(pid, WK_SIGTERM, &opts);
+            std::printf("SIGTERM --allow-thread-quit to a hidden-window app: status=%d reason=%d\n", r.status,
+                        r.reason);
+            CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_FLAG_REQUIRED);
+            CHECK(alive_after(child.info.hProcess, 500));
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            std::fprintf(stderr, "could not start the hidden GUI child\n");
+            ++failures;
+        }
         /* Only an owned window visible (a lone dialog): WM_CLOSE skips owned windows, and end-session is for apps with
            only hidden ones, so nothing is asked, even with the flag. */
         if (start_gui(gui_exe, dir, false, child, pid, marker, L"owned")) {
