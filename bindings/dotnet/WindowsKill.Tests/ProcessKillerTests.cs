@@ -252,5 +252,26 @@ public sealed class ProcessKillerTests
         var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.StopService("wk-no-such-service-here"));
         Assert.Equal((KillStatus.NoSuchProcess, 1060), (e.Status, e.Win32Error));
         Assert.Throws<ArgumentException>(() => ProcessKiller.StopService(""));
+        Assert.Throws<ArgumentException>(() => ProcessKiller.StopService("wk\0x"));
+        var later = Assert.Throws<AggregateException>(() => ProcessKiller.StopServiceAsync("wk-no-such-service-here").Wait());
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.IsType<WindowsKillException>(later.InnerException).Status);
+    }
+
+    [Fact]
+    public void AnErrorCarriesItsProcessAndReason()
+    {
+        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(0x7FFFFFF0, Signal.Int));
+        Assert.Equal((0x7FFFFFF0, KillReason.None), (e.ProcessId, e.Reason));
+        var later = Assert.Throws<AggregateException>(() => ProcessKiller.KillTreeAsync(0x7FFFFFF0, Signal.Int).Wait());
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.IsType<WindowsKillException>(later.InnerException).Status);
+    }
+
+    [Fact]
+    public void OptionsCompareByValue()
+    {
+        var wait = new KillOptions { Wait = TimeSpan.FromSeconds(1), Trace = true };
+        Assert.Equal(wait, new KillOptions { Wait = TimeSpan.FromSeconds(1), Trace = true });
+        Assert.NotEqual(wait, wait with { Trace = false });
+        Assert.Contains("Wait = 00:00:01", wait.ToString());
     }
 }
