@@ -245,6 +245,17 @@ class ProcessKillerTest {
         assertEquals(dir, WkNative.unpack(), "the same folder again, nothing rewritten");
     }
 
+    /** A helper in the folder that isn't this build's (an older version's, or one put there) is replaced before use. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void unpackReplacesAChangedHelper() throws IOException {
+        java.nio.file.Path helper = WkNative.unpack().resolve("wk-helper-" + WkNative.architecture() + ".exe");
+        byte[] carried = Files.readAllBytes(helper);
+        Files.write(helper, "an older helper".getBytes(StandardCharsets.US_ASCII));
+        WkNative.unpack();
+        assertTrue(java.util.Arrays.equals(carried, Files.readAllBytes(helper)), "replaced");
+    }
+
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void ctrlCAndTheWait() throws IOException {

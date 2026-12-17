@@ -236,6 +236,35 @@ func TestUnpackWritesTheEmbeddedFiles(t *testing.T) {
 	}
 }
 
+// A file in the folder that isn't this build's (an older version's helper, or one put there) is replaced on the
+// next unpack. Not the DLL: this test process has it loaded, and Windows won't let it change.
+func TestUnpackReplacesAChangedFile(t *testing.T) {
+	dir, err := unpack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := embedded.ReadDir(embeddedDir)
+	for _, e := range entries {
+		name := e.Name()
+		if name == ".keep" || name == "windows_kill.dll" {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("an older helper"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := unpack(); err != nil {
+			t.Fatal(err)
+		}
+		want, _ := embedded.ReadFile(embeddedDir + "/" + name)
+		if got, _ := os.ReadFile(path); !bytes.Equal(got, want) {
+			t.Fatalf("%s was not replaced", name)
+		}
+		return
+	}
+	t.Skip("this build carries no helper")
+}
+
 // Options out of range, and a name or PID the library refuses, are an InvalidArgument *Error with nothing sent.
 func TestBadArgumentsSendNothing(t *testing.T) {
 	ctx := context.Background()
