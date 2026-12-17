@@ -183,6 +183,12 @@ test('off Windows: wait: Infinity really waits (past the longest timer Node hold
   assert.equal(result.exited, true);
 });
 
+// No signal given is SIGTERM, as for process.kill (a missing process names it in its result).
+test('the signal defaults to SIGTERM', async () => {
+  assert.equal((await wk.kill(noSuchPid, undefined, { reject: false })).signal, 'SIGTERM');
+  assert.equal(wk.killSync(noSuchPid, undefined, { reject: false }).signal, 'SIGTERM');
+});
+
 // A PID number has no 'exit' event to watch: the wait polls it.
 test('off Windows: a PID number is waited for by polling', { skip: isWindows }, async (t) => {
   const stubborn = [
