@@ -385,6 +385,8 @@ if(WK_BUILD_TESTS)
         endfunction()
 
         wk_test_program(wk_ctrl_child SOURCES tests/integration/ctrl_child.cpp)
+        # For the standard-user VM pass (e2e 1.14): sends with a handle an elevated broker gave it.
+        wk_test_program(wk_handle_caller LIBRARY SOURCES tests/integration/handle_caller.cpp)
         wk_test_program(wk_helper_attach_test LIBRARY SOURCES tests/integration/helper_attach_test.cpp
                         DEPENDS wk_ctrl_child wk_stuck_helper wk_old_helper)
         add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
