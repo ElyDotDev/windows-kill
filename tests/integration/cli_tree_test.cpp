@@ -73,22 +73,9 @@ std::string read_text(const std::wstring& path) {
     return text;
 }
 
-/* Lines in <name>.signals: how many signals that node got. */
+/* How many signals that node got. */
 int signals_of(const std::wstring& name) {
-    HANDLE file = CreateFileW((g_dir + L"\\" + name + L".signals").c_str(), GENERIC_READ,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return 0;
-    }
-    char buffer[256] = {0};
-    DWORD read = 0;
-    ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
-    CloseHandle(file);
-    int lines = 0;
-    for (DWORD i = 0; i < read; ++i) {
-        lines += buffer[i] == '\n' ? 1 : 0;
-    }
-    return lines;
+    return lines_in(g_dir + L"\\" + name + L".signals");
 }
 
 /* A started tree: the PIDs of its nodes, root first, and a handle on each. */

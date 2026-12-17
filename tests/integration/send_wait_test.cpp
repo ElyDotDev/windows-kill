@@ -439,6 +439,57 @@ void test_tree_break_per_process() {
     end(root);
 }
 
+/*
+ * A tree of more than 64 processes (a chain of 70 on one console; WaitForMultipleObjects takes 64 at most): every one
+ * gets exactly one Ctrl+C, deepest first, and all exit. Listed and signaled within a generous time.
+ */
+void test_big_tree() {
+    constexpr int kDepth = 69; /* 70 processes */
+    std::wstring name = L"big";
+    std::wstring names[kDepth + 1];
+    for (int i = 0; i <= kDepth; ++i) {
+        names[i] = name;
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\" + name + L".signals").c_str());
+        name += L'c';
+    }
+    Child root;
+    if (!launch(g_node, L"\"" + g_dir + L"\" big " + std::to_wstring(kDepth), CREATE_NEW_CONSOLE, root)) {
+        std::fprintf(stderr, "could not start the big tree\n");
+        ++failures;
+        return;
+    }
+    DWORD leaf = 0;
+    if (!read_pid(g_dir + L"\\" + names[kDepth] + L".ready", 60000, leaf)) {
+        std::fprintf(stderr, "the big tree did not start\n");
+        ++failures;
+        end(root);
+        return;
+    }
+    const wk_wait_options w = waiting(30000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    const ULONGLONG started = GetTickCount64();
+    const wk_status status = wk_send_tree(root.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t);
+    const ULONGLONG took = GetTickCount64() - started;
+    std::printf("big tree: status=%d count=%u took=%llu ms\n", status, t.count, took);
+    CHECK(status == WK_OK && t.count == kDepth + 1 && entries != nullptr);
+    if (entries != nullptr && t.count == kDepth + 1) {
+        CHECK(entries[0].pid == leaf && entries[kDepth].pid == root.info.dwProcessId); /* deepest first */
+        for (uint32_t i = 0; i < t.count; ++i) {
+            CHECK(entries[i].status == WK_OK && entries[i].exited == 1);
+        }
+    }
+    wk_free_results(entries);
+    int once = 0;
+    for (const std::wstring& n : names) {
+        once += lines_in(g_dir + L"\\" + n + L".signals") == 1 ? 1 : 0;
+    }
+    CHECK(once == kDepth + 1);
+    CHECK(took < 30000); /* each node exits 1.5 s after its signal; the walk and sends must not add much */
+    end(root);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
@@ -457,6 +508,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_ctrl_c_ignored();
     test_break_if_ctrl_c_ignored();
     test_tree_break_per_process();
+    test_big_tree();
     test_shutdown();
 
     if (failures != 0) {
