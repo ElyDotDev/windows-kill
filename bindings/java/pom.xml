@@ -159,5 +159,36 @@
         </plugins>
       </build>
     </profile>
+    <!-- Mutation testing (PIT), run weekly in CI: mvn -P mutation test-compile org.pitest:pitest-maven:mutationCoverage -->
+    <profile>
+      <id>mutation</id>
+      <properties>
+        <windowskill.dir />
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-maven</artifactId>
+            <version>1.31.0</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-junit5-plugin</artifactId>
+                <version>1.2.3</version>
+              </dependency>
+            </dependencies>
+            <configuration>
+              <targetClasses><param>io.github.elydotdev.windowskill.*</param></targetClasses>
+              <outputFormats><param>HTML</param><param>CSV</param></outputFormats>
+              <timestampedReports>false</timestampedReports>
+              <threads>1</threads>
+              <!-- PIT's own test JVM doesn't get Maven's -D properties as Surefire's does: pass the native folder on. -->
+              <argLine>-Dwindowskill.dir=${windowskill.dir}</argLine>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
   </profiles>
 </project>

@@ -1456,3 +1456,167 @@ jobs:
         run: |
           conan create packaging/conan --build=missing -o "&:shared=${{ matrix.shared && 'True' || 'False' }}"
           exit $LASTEXITCODE
+
+  # Weekly and on demand: mutation testing. Each tool changes the code one small way at a time and reruns the
+  # tests; a change no test notices (a surviving mutant) shows a missing test. Reports only: surviving mutants
+  # don't fail the run. The full report is the job's artifact; the summary page has the counts.
+  mutation-node:
+    name: Mutation testing, npm (Stryker, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: bindings/node
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      # The portable and property tests (stryker.config.json): the off-Windows paths and the argument checks.
+      - name: Stryker
+        run: |
+          npx stryker run | tee "$RUNNER_TEMP/stryker.txt"
+          { echo '### npm: mutation testing (Stryker)'; echo '```'; grep -E '^(File|All files|[ |]*[a-z]+\.ts|-+\|)' "$RUNNER_TEMP/stryker.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-node
+          path: bindings/node/reports/mutation/
+
+  mutation-dotnet:
+    name: Mutation testing, NuGet (Stryker.NET, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: bindings/dotnet
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      # Mutation=true (WindowsKill.Tests.csproj): the tests use the project, with the x64 native files beside them.
+      - name: Stryker.NET
+        env:
+          Mutation: 'true'
+        run: |
+          New-Item -ItemType Directory -Force WindowsKill/runtimes/win-x64/native | Out-Null
+          Copy-Item ../../python-bins/win_amd64/* WindowsKill/runtimes/win-x64/native
+          Copy-Item ../../README.md, ../../LICENSE WindowsKill
+          dotnet tool install dotnet-stryker --version 5.2.0 --tool-path "$env:RUNNER_TEMP/stryker"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location WindowsKill.Tests
+          & "$env:RUNNER_TEMP/stryker/dotnet-stryker" --reporter cleartext --reporter html --reporter json --output "$env:RUNNER_TEMP/stryker-net" | Tee-Object "$env:RUNNER_TEMP/stryker.txt"
+          '### NuGet: mutation testing (Stryker.NET)', '```' >> $env:GITHUB_STEP_SUMMARY
+          Select-String -Path "$env:RUNNER_TEMP/stryker.txt" -Pattern 'All files|\.cs\s*\||Final mutation score' | ForEach-Object Line >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-dotnet
+          path: ${{ runner.temp }}/stryker-net/
+
+  mutation-java:
+    name: Mutation testing, Java (PIT, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          architecture: x64
+      - name: Stage the binaries
+        run: ./bindings/java/stage.ps1 -From python-bins
+      - name: PIT
+        working-directory: bindings/java
+        run: |
+          mvn -B -ntp -P mutation test-compile org.pitest:pitest-maven:mutationCoverage "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\x64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rows = Import-Csv target/pit-reports/mutations.csv -Header File, Class, Mutator, Method, Line, Status, Test
+          '### Java: mutation testing (PIT)', '```' >> $env:GITHUB_STEP_SUMMARY
+          $rows | Group-Object Status | ForEach-Object { "$($_.Name): $($_.Count)" } >> $env:GITHUB_STEP_SUMMARY
+          $rows | Where-Object Status -eq SURVIVED | ForEach-Object { "survived: $($_.File):$($_.Line) $($_.Method) $($_.Mutator.Split('.')[-1])" } >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-java
+          path: bindings/java/target/pit-reports/
+
+  mutation-rust:
+    name: Mutation testing, Rust (cargo-mutants, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc
+    runs-on: windows-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: bindings/rust
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # In place: build.rs compiles the C library from two folders up, which a copy of the crate wouldn't have.
+      - name: cargo-mutants
+        env:
+          WINDOWS_KILL_HELPERS: ${{ github.workspace }}/python-bins/win_amd64
+          RUST_TEST_THREADS: '1'
+        run: |
+          cargo install cargo-mutants --locked --version 27.1.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo mutants --in-place
+          $code = $LASTEXITCODE # 0: all caught; 2: some missed; 3: some timed out
+          '### Rust: mutation testing (cargo-mutants)', '```' >> $env:GITHUB_STEP_SUMMARY
+          foreach ($f in 'caught', 'missed', 'timeout', 'unviable') {
+            $n = (Get-Content "mutants.out/$f.txt" -ErrorAction SilentlyContinue | Measure-Object).Count
+            "${f}: $n" >> $env:GITHUB_STEP_SUMMARY
+          }
+          Get-Content mutants.out/missed.txt -ErrorAction SilentlyContinue | ForEach-Object { "missed: $_" } >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+          if ($code -notin 0, 2, 3) { exit $code }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-rust
+          path: bindings/rust/mutants.out/

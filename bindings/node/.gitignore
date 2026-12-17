@@ -2,3 +2,5 @@ node_modules/
 dist/
 prebuilds/
 *.tgz
+.stryker-tmp/
+reports/

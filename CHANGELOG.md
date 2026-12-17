@@ -15,6 +15,7 @@ Still a beta: details may change before 4.0.0.
 - The 4.x ABI is frozen in a test: every struct's size and field offsets, every constant, and every export's name.
 - Leaks and threads: thousands of calls to every function leave the handle, thread and memory counts where they were; 16 threads sending, waiting and cancelling at once all get a right answer.
 - Property tests with Hypothesis (Python) and fast-check (npm) for times, waits, signals and method lists; Hypothesis found the `OverflowError` above. The C API's argument rules are fuzzed against the header's statement of them, and a helper planted in the current folder or on PATH is shown never to run.
+- Weekly mutation testing (Stryker for npm, Stryker.NET, PIT for Java, cargo-mutants for Rust) and a link check of the docs (lychee), weekly and on pull requests that change them.
 - Coverage is now a gate: a pull request fails below 80% overall or below 80% of its own changed lines (it was 75% before this release).
 
 ## 4.0.0-beta.17
