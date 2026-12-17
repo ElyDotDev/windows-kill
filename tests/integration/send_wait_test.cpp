@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "windows_kill.h"
 #include "test_support.hpp"
@@ -444,7 +445,7 @@ void test_tree_break_per_process() {
  * gets exactly one Ctrl+C, deepest first, and all exit. Listed and signaled within a generous time.
  */
 void test_big_tree() {
-    constexpr int kDepth = 69; /* 70 processes */
+    constexpr int kDepth = 149; /* 150 processes: each name is its parent's plus a letter, and the paths stay short */
     std::wstring name = L"big";
     std::wstring names[kDepth + 1];
     for (int i = 0; i <= kDepth; ++i) {
@@ -460,13 +461,26 @@ void test_big_tree() {
         return;
     }
     DWORD leaf = 0;
-    if (!read_pid(g_dir + L"\\" + names[kDepth] + L".ready", 60000, leaf)) {
+    if (!read_pid(g_dir + L"\\" + names[kDepth] + L".ready", 120000, leaf)) {
         std::fprintf(stderr, "the big tree did not start\n");
         ++failures;
         end(root);
         return;
     }
-    const wk_wait_options w = waiting(30000);
+    /* The walk alone: 150 processes found and opened (beta.11 made trees fast; this keeps them so). */
+    std::vector<void*> handles(kDepth + 8, nullptr);
+    uint32_t found = 0;
+    uint32_t unopened = 0;
+    const ULONGLONG walk_began = GetTickCount64();
+    const wk_status listed = wk_open_descendants(root.info.dwProcessId, handles.data(),
+                                                 static_cast<uint32_t>(handles.size()), &found, &unopened);
+    const ULONGLONG walk = GetTickCount64() - walk_began;
+    wk_close_handles(handles.data(), found);
+    std::printf("big tree walk: status=%d found=%u unopened=%u took=%llu ms\n", listed, found, unopened, walk);
+    CHECK(listed == WK_OK && found == kDepth && unopened == 0);
+    CHECK(walk < 5000);
+
+    const wk_wait_options w = waiting(60000);
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
     const ULONGLONG started = GetTickCount64();
@@ -486,7 +500,7 @@ void test_big_tree() {
         once += lines_in(g_dir + L"\\" + n + L".signals") == 1 ? 1 : 0;
     }
     CHECK(once == kDepth + 1);
-    CHECK(took < 30000); /* each node exits 1.5 s after its signal; the walk and sends must not add much */
+    CHECK(took < 60000); /* each node exits 1.5 s after its signal; the walk and sends must not add much */
     end(root);
 }
 
