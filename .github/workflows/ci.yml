@@ -698,7 +698,17 @@ jobs:
           build-msvc/x86/Release/wk_helper_attach_test.exe "$x64\wk_ctrl_child.exe" $scratch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           build-msvc/x86/Release/wk_gui_test.exe "$x64\wk_gui_child.exe" "$x64\wk_ctrl_child.exe" $scratch
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The CLI's exit 5: a 32-bit caller can't reach a 64-bit GUI program (no console to attach to); nothing sent.
+          $gui = Start-Process "$x64\wk_gui_child.exe" -ArgumentList "$scratch\x5.marker", "$scratch\x5.ready" -PassThru
+          while (-not (Test-Path "$scratch\x5.ready")) { Start-Sleep -Milliseconds 100 }
+          build-msvc/x86/Release/windows-kill.exe -SIGBREAK $gui.Id
+          $code = $LASTEXITCODE
+          Start-Sleep 1
+          $alive = -not $gui.HasExited
+          Stop-Process -Id $gui.Id -Force -ErrorAction SilentlyContinue
+          "exit $code, target still running: $alive"
+          if ($code -ne 5 -or -not $alive) { exit 1 }
 
   # Weekly and on demand: every test built with MSVC's AddressSanitizer (x64). Its runtime DLL goes into System32 on
   # this throwaway runner: the programs load their imports from System32 alone (DEPENDENTLOADFLAG), and the service
