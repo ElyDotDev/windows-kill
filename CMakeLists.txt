@@ -264,6 +264,12 @@ if(WK_BUILD_TESTS)
     endif()
     add_test(NAME c_header COMMAND wk_c_header_test)
 
+    # The frozen 4.x ABI: struct layouts and constants at compile time, export names at run time.
+    add_executable(wk_abi_test tests/abi_test.c)
+    target_link_libraries(wk_abi_test PRIVATE windows_kill)
+    set_target_properties(wk_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME abi COMMAND wk_abi_test)
+
     # CLI tests that never send a signal, so they're safe on any platform.
     add_test(NAME cli_help COMMAND wk-cli -h)
     add_test(NAME cli_list COMMAND wk-cli -l)
