@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import windowsKill, * as wk from 'windows-kill';
 import { createLegacy } from '../dist/legacy.js';
+import './helpers.js'; // names this process in coverage runs
 
 /**
  * A fake host that records what the factory does. killSync throws `throws` when given.
