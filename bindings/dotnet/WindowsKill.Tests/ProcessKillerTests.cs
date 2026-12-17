@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Xunit;
@@ -97,6 +98,14 @@ public sealed class ProcessKillerTests
     {
         var version = typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         Assert.Equal(version.Split('+')[0], ProcessKiller.LibraryVersion);
+    }
+
+    [Fact]
+    public void TheLibraryIsNeverLookedForInTheCurrentFolderOrPath()
+    {
+        var paths = typeof(ProcessKiller).Assembly.GetCustomAttribute<DefaultDllImportSearchPathsAttribute>();
+        Assert.NotNull(paths);
+        Assert.Equal(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories, paths.Paths);
     }
 
     [Fact]

@@ -3,6 +3,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
+// windows_kill.dll from the package (or this assembly's folder), the app's folder or System32: never the current
+// folder or PATH, where another program could have put one.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+
 namespace WindowsKill;
 
 /// <summary>The C API (include/windows_kill.h). Every function is __cdecl (WK_CALL).</summary>
