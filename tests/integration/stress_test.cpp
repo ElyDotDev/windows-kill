@@ -181,9 +181,9 @@ void test_threads() {
                  * event ends it before it can ignore events (reported as may-have-sent, see wk_helper.cpp). Never
                  * sent to a process that wasn't asked for. kernel32 attaches nothing: always sent.
                  */
-                const bool helper_race = t % 2 == 0 && ((status == WK_ERR_METHOD_UNAVAILABLE &&
-                                                         r.reason == WK_REASON_OTHERS_ON_CONSOLE) ||
-                                                        (status == WK_ERR_SYSTEM && r.win32_error == 0xC000013Au));
+                const bool helper_race =
+                    t % 2 == 0 && ((status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_OTHERS_ON_CONSOLE) ||
+                                   (status == WK_ERR_SYSTEM && r.win32_error == 0xC000013Au));
                 wrong += status == WK_OK || helper_race ? 0 : 1;
             }
         });
