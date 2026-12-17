@@ -108,7 +108,9 @@ void sends_to(uint32_t pid, int times) {
     const wk_wait_options wait{sizeof(wk_wait_options), 1, WK_NO_FORCE, 0};
     for (int i = 0; i < times; ++i) {
         wk_result r{};
+        const ULONGLONG began = GetTickCount64();
         CHECK(wk_send(pid, WK_SIGBREAK, i % 2 == 0 ? &helper : &kernel32, &r) == WK_OK);
+        CHECK(GetTickCount64() - began < 5000); /* one send's latency: tens of ms; the limit catches a hang */
         wk_process_result pr{};
         CHECK(wk_send_wait(pid, WK_SIGBREAK, &kernel32, &wait, nullptr, &pr) == WK_OK && pr.exited == 0);
     }
