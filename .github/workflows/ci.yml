@@ -48,11 +48,12 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -DWK_FUZZ=ON -DWK_BUILD_TESTS=OFF -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
-          cmake --build build --parallel --target cli_args_fuzz helper_dir_fuzz
+          cmake --build build --parallel --target cli_args_fuzz helper_dir_fuzz api_args_fuzz
       - name: Fuzz
         run: |
           build/cli_args_fuzz -max_total_time=60 -close_fd_mask=3 -print_final_stats=1
           build/helper_dir_fuzz -max_total_time=60 -print_final_stats=1
+          build/api_args_fuzz -max_total_time=60 -print_final_stats=1
 
   # The npm package (bindings/node) off Windows: its shape (publint, Are The Types Wrong), its types,
   # the version matching include/windows_kill.h, and the tests that run everywhere (kill is
