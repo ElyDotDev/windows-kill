@@ -950,6 +950,44 @@ mod tests {
         );
     }
 
+    /// Each option becomes its bit or field in the library's structs; each method's bit maps back to it.
+    #[test]
+    fn options_become_the_library_structs() {
+        let all = [Method::Helper, Method::Kernel32, Method::Window, Method::Terminate];
+        let options = Options::new()
+            .trace(true)
+            .allow_console_wide(true)
+            .allow_end_session(true)
+            .allow_thread_quit(true)
+            .ctrl_c_exit_code(true)
+            .methods(&all)
+            .descendants_only(true)
+            .end_batch_prompt(true)
+            .wait(Duration::from_millis(1500));
+        let (opts, wait) = options.raw(Signal::Term).unwrap();
+        let flags = sys::WK_FLAG_DEBUG_TRACE
+            | sys::WK_FLAG_ALLOW_CONSOLE_WIDE
+            | sys::WK_FLAG_ALLOW_END_SESSION
+            | sys::WK_FLAG_ALLOW_THREAD_QUIT
+            | sys::WK_FLAG_CTRL_C_EXIT_CODE;
+        assert_eq!(opts.flags, flags);
+        assert_eq!(opts.methods, all.iter().fold(0, |bits, m| bits | m.bit()));
+        assert_eq!(
+            (opts.close_end_ms, wait.wait_ms, wait.force_after_ms),
+            (0, 1500, sys::WK_NO_FORCE)
+        );
+        assert_eq!(
+            wait.tree_flags,
+            sys::WK_TREE_DESCENDANTS_ONLY | sys::WK_TREE_END_BATCH_PROMPT
+        );
+        assert_eq!(Signal::Term.raw(), sys::WK_SIGTERM);
+        for method in all {
+            assert_eq!(Method::from_bit(method.bit()), Some(method));
+        }
+        assert_eq!(Method::from_bit(0), None);
+        assert_eq!(format!("{:?}", Cancel::new().unwrap()), "Cancel");
+    }
+
     #[test]
     fn cancel_can_be_set_from_anywhere() {
         let cancel = Cancel::new().unwrap();
