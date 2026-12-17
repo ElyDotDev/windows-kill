@@ -4,10 +4,14 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Fixed
+- NuGet: `windows_kill.dll` is looked for only in the package's folders, the app's folder and System32. Before, if none had it, Windows' default search went on to the current folder and PATH, where another program could have put one.
+
 ### Tests
 - Coverage counts branches wherever the tool can: C (gcovr, without the branches the compiler adds for exceptions), npm, Python (now `branch = true`) and .NET; Rust and Go by line. The 32-bit MinGW build uploads its coverage too, so a 32-bit caller's paths count.
 - npm: the processes the tests signal or end start without `NODE_V8_COVERAGE`, so one ended while writing its coverage can't fail a run in which every test passed.
 - New tests for the input checks of the wait, tree, service and handle calls; command-line usage errors and `--service` against real test services; SIGTERM to an app whose only visible window is an owned dialog; and each package's option, error and off-Windows wait paths.
+- The 4.x ABI is frozen in a test: every struct's size and field offsets, every constant, and every export's name.
 - Coverage is now a gate: a pull request fails below 80% overall or below 80% of its own changed lines (it was 75% before this release).
 
 ## 4.0.0-beta.17
