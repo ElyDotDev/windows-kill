@@ -707,6 +707,7 @@ jobs:
     name: MSVC AddressSanitizer (weekly)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -726,11 +727,12 @@ jobs:
       - name: Test
         shell: pwsh
         run: |
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $asan = Get-ChildItem -Recurse "$vs\VC\Tools\MSVC" -Filter clang_rt.asan_dynamic-x86_64.dll |
-            Where-Object FullName -like '*\bin\Hostx64\x64\*' | Select-Object -First 1
-          Copy-Item $asan.FullName "$env:SystemRoot\System32"
-          ctest --test-dir build-asan -C Release --output-on-failure --timeout 900
+          # The runtime of the compiler that built the tests, beside its cl.exe: another toolset's hangs every program.
+          $found = Select-String -Path build-asan/CMakeFiles/*/CMakeCXXCompiler.cmake -Pattern '^set\(CMAKE_CXX_COMPILER "(.*)"\)$'
+          $cl = $found.Matches[0].Groups[1].Value
+          Write-Output "compiler: $cl"
+          Copy-Item (Join-Path (Split-Path $cl) clang_rt.asan_dynamic-x86_64.dll) "$env:SystemRoot\System32"
+          ctest --test-dir build-asan -C Release --output-on-failure --timeout 600
 
   msvc-arm64:
     name: MSVC ARM64 on ARM64
