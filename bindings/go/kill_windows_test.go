@@ -218,6 +218,20 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// Only an unelevated process uses the cache in the user's profile; CI runs elevated, so there it's refused.
+func TestOnlyAnUnelevatedProcessUsesTheCache(t *testing.T) {
+	dir, err := cacheDir()
+	if elevated() {
+		if err == nil || !strings.Contains(err.Error(), "runs elevated") {
+			t.Fatalf("elevated: %q %v", dir, err)
+		}
+		return
+	}
+	if want, wantErr := unpack(); dir != want || (err == nil) != (wantErr == nil) {
+		t.Fatalf("not elevated: %q %v, unpack gives %q %v", dir, err, want, wantErr)
+	}
+}
+
 // The cache itself, elevated or not (an elevated process doesn't use it).
 func TestUnpackWritesTheEmbeddedFiles(t *testing.T) {
 	dir, err := unpack()

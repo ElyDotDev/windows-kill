@@ -214,17 +214,21 @@ func loadLibrary() error {
 			return open(next)
 		}
 	}
-	// The cache is in the user's own profile, where their unelevated programs could swap the DLL for one that
-	// would then run elevated.
-	if elevated() {
-		return errors.New("windows-kill: this process runs elevated, so it won't load windows_kill.dll from the " +
-			"user's cache folder; put the DLL and its helpers next to the program")
-	}
-	dir, err := unpack()
+	dir, err := cacheDir()
 	if err != nil {
 		return err
 	}
 	return open(filepath.Join(dir, "windows_kill.dll"))
+}
+
+// cacheDir unpacks the embedded files to the cache folder, unless this process runs elevated: the cache is in the
+// user's own profile, where their unelevated programs could swap the DLL for one that would then run elevated.
+func cacheDir() (string, error) {
+	if elevated() {
+		return "", errors.New("windows-kill: this process runs elevated, so it won't load windows_kill.dll from " +
+			"the user's cache folder; put the DLL and its helpers next to the program")
+	}
+	return unpack()
 }
 
 // elevated tells whether this process runs elevated (or that can't be told: then as if it did, the safe side).

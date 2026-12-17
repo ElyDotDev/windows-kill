@@ -182,6 +182,19 @@ final class WkNative {
 
     private static Wk lib;
 
+    /**
+     * The carried files, unpacked to the cache folder; refused in an elevated process: the cache is in the user's
+     * own profile, where their unelevated programs could swap the DLL for one that would then run elevated.
+     */
+    static Path cacheFolder() {
+        if (Elevation.elevated()) {
+            throw new IllegalStateException("windows-kill: this process runs elevated, so it won't load "
+                    + "windows_kill.dll from the user's cache folder; set -D" + DIR_PROPERTY
+                    + " to a folder only administrators can write, holding the DLL and its helpers");
+        }
+        return unpack();
+    }
+
     /** The loaded library: from the folder in -Dwindowskill.dir, else the copy this JAR carries, unpacked. */
     static synchronized Wk lib() {
         if (lib != null) {
@@ -195,14 +208,7 @@ final class WkNative {
         if (dir != null && !dir.isEmpty()) {
             folder = Paths.get(dir);
         } else {
-            // The cache is in the user's own profile, where their unelevated programs could swap the DLL for one
-            // that would then run elevated.
-            if (Elevation.elevated()) {
-                throw new IllegalStateException("windows-kill: this process runs elevated, so it won't load "
-                        + "windows_kill.dll from the user's cache folder; set -D" + DIR_PROPERTY
-                        + " to a folder only administrators can write, holding the DLL and its helpers");
-            }
-            folder = unpack();
+            folder = cacheFolder();
         }
         Wk loaded =
                 Native.load(folder.resolve("windows_kill.dll").toAbsolutePath().toString(), Wk.class);

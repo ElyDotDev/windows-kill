@@ -222,6 +222,17 @@ class ProcessKillerTest {
         assertEquals(ProcessKiller.VERSION, ProcessKiller.libraryVersion());
     }
 
+    /** Only an unelevated process uses the cache in the user's profile; CI runs elevated, so there it's refused. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void onlyAnUnelevatedProcessUsesTheCache() {
+        if (WkNative.Elevation.elevated()) {
+            assertThrows(IllegalStateException.class, WkNative::cacheFolder);
+        } else {
+            assertEquals(WkNative.unpack(), WkNative.cacheFolder());
+        }
+    }
+
     /** The cache folder the package uses when not elevated (CI runs elevated, so the tests load from -Dwindowskill.dir). */
     @Test
     @EnabledOnOs(OS.WINDOWS)
