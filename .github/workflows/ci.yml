@@ -726,12 +726,13 @@ jobs:
               for ($i = 0; $i -lt 600 -and -not (Test-Path $ready); $i++) { Start-Sleep -Milliseconds 100 }
               Start-Sleep 1
               & $wk -SIGBREAK $p.Id
+              $breakCode = $LASTEXITCODE
               Start-Sleep 3
               $afterBreak = -not $p.HasExited
               & $wk $end $p.Id --wait=10000
               $code = $LASTEXITCODE
-              "${exe} ${end}: running after Ctrl+Break $afterBreak, $end exit $code, ended $($p.HasExited)"
-              if (-not $afterBreak -or $code -ne 0 -or -not $p.HasExited) { $bad++ }
+              "${exe} ${end}: Ctrl+Break exit $breakCode, running after it $afterBreak, $end exit $code, ended $($p.HasExited)"
+              if ($breakCode -ne 0 -or -not $afterBreak -or $code -ne 0 -or -not $p.HasExited) { $bad++ }
               if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
             }
           }
