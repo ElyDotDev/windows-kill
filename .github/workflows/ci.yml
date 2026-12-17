@@ -1,5 +1,6 @@
 # Builds and tests every push to develop or master, and every pull request: the library, the command
-# line tool, the npm package (bindings/node) and the Python package (bindings/python).
+# line tool, the npm package (bindings/node) and the Python package (bindings/python). Also weekly on develop, so a
+# new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
 name: CI
 
 on:
@@ -7,12 +8,14 @@ on:
     branches: [develop, master]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * 2'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }} # the weekly run never cancels a push's
   cancel-in-progress: true
 
 jobs:
