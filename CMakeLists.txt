@@ -413,6 +413,9 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk_ctrl_child wk_sibling_host)
         wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp DEPENDS wk-cli wk_ctrl_child)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
+        # Leaks (handles, threads, memory over thousands of calls) and many threads at once.
+        wk_test_program(wk_stress_test LIBRARY SOURCES tests/integration/stress_test.cpp DEPENDS wk_ctrl_child)
+        target_link_libraries(wk_stress_test PRIVATE psapi)
         wk_test_program(wk_send_wait_test LIBRARY SOURCES tests/integration/send_wait_test.cpp
                         DEPENDS wk_gui_child wk_tree_node)
         wk_test_program(wk_cli_tree_test LIBRARY SOURCES tests/integration/cli_tree_test.cpp DEPENDS wk-cli wk_tree_node)
@@ -443,6 +446,7 @@ if(WK_BUILD_TESTS)
             set(WK_TREE_NODE_X86_ARG "${WK_TEST_TREE_NODE_X86}")
         endif()
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
+        add_test(NAME stress COMMAND wk_stress_test ${WK_CHILD} ${WK_TEST_SCRATCH})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI})
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
