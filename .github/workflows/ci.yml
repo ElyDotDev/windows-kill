@@ -700,6 +700,38 @@ jobs:
           build-msvc/x86/Release/wk_gui_test.exe "$x64\wk_gui_child.exe" "$x64\wk_ctrl_child.exe" $scratch
           exit $LASTEXITCODE
 
+  # Weekly and on demand: every test built with MSVC's AddressSanitizer (x64). Its runtime DLL goes into System32 on
+  # this throwaway runner: the programs load their imports from System32 alone (DEPENDENTLOADFLAG), and the service
+  # manager starts the test service with the system PATH.
+  msvc-asan:
+    name: MSVC AddressSanitizer (weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build-asan -A x64 -DBUILD_SHARED_LIBS=ON `
+            "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /GR /EHsc /fsanitize=address /Zi" `
+            "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /fsanitize=address /Zi" `
+            "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG" "-DCMAKE_SHARED_LINKER_FLAGS=/DEBUG"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-asan --config Release --parallel
+      - name: Test
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $asan = Get-ChildItem -Recurse "$vs\VC\Tools\MSVC" -Filter clang_rt.asan_dynamic-x86_64.dll |
+            Where-Object FullName -like '*\bin\Hostx64\x64\*' | Select-Object -First 1
+          Copy-Item $asan.FullName "$env:SystemRoot\System32"
+          ctest --test-dir build-asan -C Release --output-on-failure --timeout 900
+
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
