@@ -445,7 +445,14 @@ void test_tree_break_per_process() {
  * gets exactly one Ctrl+C, deepest first, and all exit. Listed and signaled within a generous time.
  */
 void test_big_tree() {
-    constexpr int kDepth = 149; /* 150 processes: each name is its parent's plus a letter, and the paths stay short */
+    constexpr int kDepth = 149; /* 150 processes: each name is its parent's plus a letter */
+    /* The leaf's "<dir>\\big<149 c>.signals" must fit in MAX_PATH, or its node can't write it and the tree never
+       looks started. */
+    if (g_dir.size() + 1 + 3 + kDepth + 8 >= MAX_PATH) {
+        std::fprintf(stderr, "the scratch folder's path is too long for the big tree (%zu characters)\n", g_dir.size());
+        ++failures;
+        return;
+    }
     std::wstring name = L"big";
     std::wstring names[kDepth + 1];
     for (int i = 0; i <= kDepth; ++i) {
