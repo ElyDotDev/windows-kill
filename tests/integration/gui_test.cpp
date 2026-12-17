@@ -196,6 +196,21 @@ int wmain(int argc, wchar_t* argv[]) {
             std::fprintf(stderr, "could not start the hidden GUI child\n");
             ++failures;
         }
+        /* Only an owned window visible (a lone dialog): WM_CLOSE skips owned windows, and end-session is for apps with
+           only hidden ones, so nothing is asked, even with the flag. */
+        if (start_gui(gui_exe, dir, false, child, pid, marker, L"owned")) {
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_END_SESSION, 0};
+            const wk_result r = send_pid(pid, WK_SIGTERM, &opts);
+            std::printf("SIGTERM to an app with only an owned window: status=%d reason=%d\n", r.status, r.reason);
+            CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_NO_WINDOW);
+            CHECK(alive_after(child.info.hProcess, 500));
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+            DeleteFileW(marker.c_str());
+        } else {
+            std::fprintf(stderr, "could not start the owned-window GUI child\n");
+            ++failures;
+        }
         if (start_gui(gui_exe, dir, false, child, pid, marker, L"hidden-refuse")) {
             const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_END_SESSION, 0};
             const wk_result r = send_pid(pid, WK_SIGTERM, &opts);
