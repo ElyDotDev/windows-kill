@@ -59,6 +59,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
+    "@stryker-mutator/core": "10.1.1",
     "@types/node": "22.20.7",
     "fast-check": "5.0.1",
     "node-api-headers": "1.9.0",
@@ -70,5 +71,13 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "overrides": {
+    "@stryker-mutator/core": {
+      "minimatch": "11.0.15",
+      "typed-rest-client": {
+        "qs": "6.17.2"
+      }
+    }
   }
 }
