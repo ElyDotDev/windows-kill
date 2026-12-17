@@ -149,7 +149,9 @@ void test_no_leaks() {
        caches memory by the 100 KB (the same with OpenSCManagerW alone, measured): leaks of 1 KB a round show. */
     CHECK(after.handles <= before.handles + 8);
     CHECK(after.threads <= before.threads + 4);
+#if !defined(__SANITIZE_ADDRESS__) /* AddressSanitizer keeps freed memory aside (its quarantine): not a leak */
     CHECK(after.private_bytes <= before.private_bytes + SIZE_T{1024} * 1024);
+#endif
 }
 
 void test_threads() {
