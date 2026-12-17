@@ -183,6 +183,31 @@ test('off Windows: wait: Infinity really waits (past the longest timer Node hold
   assert.equal(result.exited, true);
 });
 
+// A PID number has no 'exit' event to watch: the wait polls it.
+test('off Windows: a PID number is waited for by polling', { skip: isWindows }, async (t) => {
+  const stubborn = [
+    '-e',
+    "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)",
+  ];
+  const pids = [];
+  t.after(() => {
+    cleanup(pids);
+  });
+  const {
+    pids: [pid],
+  } = await startReady(process.execPath, stubborn, 1);
+  pids.push(pid);
+  const ran = await wk.kill(pid, 'SIGTERM', { wait: 200, reject: false });
+  assert.equal(ran.ok, true);
+  assert.equal(ran.exited, false);
+  await assert.rejects(wk.kill(pid, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(200) }), {
+    name: 'AbortError',
+  });
+  const forced = await wk.kill(pid, 'SIGTERM', { forceAfter: 200 });
+  assert.equal(forced.forced, true);
+  assert.equal(forced.exited, true);
+});
+
 test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   const dir = scratch();
   const log = join(dir, 'log.txt');
