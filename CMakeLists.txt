@@ -380,10 +380,12 @@ if(WK_BUILD_TESTS)
 
         wk_test_program(wk_ctrl_child SOURCES tests/integration/ctrl_child.cpp)
         wk_test_program(wk_helper_attach_test LIBRARY SOURCES tests/integration/helper_attach_test.cpp
-                        DEPENDS wk_ctrl_child wk_stuck_helper)
+                        DEPENDS wk_ctrl_child wk_stuck_helper wk_old_helper)
         add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
+        add_executable(wk_old_helper tests/integration/old_helper.cpp)
         # Copied to a folder of its own and run as the helper there: no runtime DLL, like the real one.
-        set_property(TARGET wk_stuck_helper PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        set_property(TARGET wk_stuck_helper wk_old_helper
+                     PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
         # The helper's CtrlRoutine finder must find the same address as the export, where there is one.
         wk_test_program(wk_ctrl_routine_probe DEFINES _WIN32_WINNT=0x0A00
