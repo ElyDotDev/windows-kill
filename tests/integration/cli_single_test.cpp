@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "../../src/common/helper_codes.hpp"
@@ -41,6 +42,38 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
     }
     release(cli);
     return code;
+}
+
+/* Runs the CLI with its stdout in `out` (a file), with no console; returns its exit code (-1 on a timeout). */
+long run_cli_to_file(const std::wstring& exe, const std::wstring& args, const std::wstring& out) {
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    const HANDLE file = CreateFileW(out.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return -2;
+    }
+    std::wstring command = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdOutput = file;
+    startup.hStdError = file;
+    PROCESS_INFORMATION info{};
+    const BOOL started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                        nullptr, &startup, &info);
+    CloseHandle(file);
+    if (!started) {
+        return -2;
+    }
+    DWORD code = 0;
+    const bool exited = WaitForSingleObject(info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0;
+    if (!exited) {
+        TerminateProcess(info.hProcess, 1);
+    }
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return exited ? static_cast<long>(code) : -1;
 }
 
 #if defined(_M_X64) || defined(__x86_64__)
@@ -114,6 +147,24 @@ int wmain(int argc, wchar_t* argv[]) {
     const long surrogate = run_cli(cli, std::wstring(L"--service=wk") + static_cast<wchar_t>(0xD800));
     std::printf("unpaired surrogate exit=%ld\n", surrogate);
     CHECK(surrogate == 1);
+
+    /* --json escapes the caller's text: a service named wk"\é (a name the service manager refuses: invalid, error 123)
+     * comes back as wk\u0022\u005c\u00e9. */
+    const std::wstring json_out = dir + L"\\cli-json-escaped.txt";
+    const long escaped = run_cli_to_file(cli, L"--json \"--service=wk\\\"\\\u00e9\"", json_out);
+    const HANDLE json_file =
+        CreateFileW(json_out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    char json[512] = {0};
+    DWORD json_read = 0;
+    if (json_file != INVALID_HANDLE_VALUE) {
+        ReadFile(json_file, json, sizeof(json) - 1, &json_read, nullptr);
+        CloseHandle(json_file);
+    }
+    DeleteFileW(json_out.c_str());
+    std::printf("--json with an odd service name: exit=%ld %s", escaped, json);
+    CHECK(escaped == 2);
+    CHECK(std::strstr(json, "{\"ok\":false,\"requested\":false,\"service\":\"wk\\u0022\\u005c\\u00e9\",") == json);
+    CHECK(std::strstr(json, "\"status\":\"invalid-argument\",\"win32_error\":123,") != nullptr);
 
     /* The app icon is built in: icon group 1, the one Explorer shows. Read as data, so any bitness loads. */
     bool has_icon = false;
