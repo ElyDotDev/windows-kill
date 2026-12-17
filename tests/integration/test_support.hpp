@@ -99,7 +99,6 @@ inline bool alive_after(HANDLE process, DWORD ms) {
     return WaitForSingleObject(process, ms) == WAIT_TIMEOUT;
 }
 
-/* Exit code of a child, or -1 if it didn't exit within `timeout_ms`. */
 /* Lines in a file (a tree node's .signals: how many signals it got); 0 if it doesn't exist. */
 inline int lines_in(const std::wstring& path) {
     HANDLE file =
@@ -118,6 +117,7 @@ inline int lines_in(const std::wstring& path) {
     return lines;
 }
 
+/* Exit code of a child, or -1 if it didn't exit within `timeout_ms`. */
 inline long wait_for_exit(Child& child, DWORD timeout_ms) {
     if (WaitForSingleObject(child.info.hProcess, timeout_ms) != WAIT_OBJECT_0) {
         return -1;
