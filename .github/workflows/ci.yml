@@ -710,6 +710,28 @@ jobs:
           "exit $code, target still running: $alive"
           if ($code -ne 5 -or -not $alive) { exit 1 }
           exit 0 # the 5 above was expected; the step would end with it
+      # PowerShell 5.1 and 7 stop in their debugger on Ctrl+Break (they keep running, as the README says);
+      # a close request (SIGCLOSE, or SIGTERM through the console window) still ends them.
+      - name: PowerShell on Ctrl+Break
+        shell: pwsh
+        run: |
+          $wk = Resolve-Path build-msvc/x64/Release/windows-kill.exe
+          $bad = 0
+          foreach ($exe in 'powershell.exe', 'pwsh.exe') {
+            foreach ($end in '-SIGCLOSE', '-SIGTERM') {
+              $p = Start-Process $exe -ArgumentList '-NoProfile', '-NoExit', '-Command', 'Start-Sleep 600' -PassThru
+              Start-Sleep 5
+              & $wk -SIGBREAK $p.Id
+              Start-Sleep 3
+              $afterBreak = -not $p.HasExited
+              & $wk $end $p.Id --wait=10000
+              $code = $LASTEXITCODE
+              "${exe} ${end}: running after Ctrl+Break $afterBreak, $end exit $code, ended $($p.HasExited)"
+              if (-not $afterBreak -or $code -ne 0 -or -not $p.HasExited) { $bad++ }
+              if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            }
+          }
+          exit $bad
 
   # Weekly and on demand: every test built with MSVC's AddressSanitizer (x64). Its runtime DLL goes into System32 on
   # this throwaway runner: the programs load their imports from System32 alone (DEPENDENTLOADFLAG), and the service
