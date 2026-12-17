@@ -1517,6 +1517,7 @@ jobs:
           Mutation: 'true'
         run: |
           New-Item -ItemType Directory -Force WindowsKill/runtimes/win-x64/native | Out-Null
+          New-Item -ItemType Directory -Force artifacts | Out-Null # the test project's package source, unused here
           Copy-Item ../../python-bins/win_amd64/* WindowsKill/runtimes/win-x64/native
           Copy-Item ../../README.md, ../../LICENSE WindowsKill
           dotnet tool install dotnet-stryker --version 5.2.0 --tool-path "$env:RUNNER_TEMP/stryker"

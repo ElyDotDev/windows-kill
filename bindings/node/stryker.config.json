@@ -6,7 +6,7 @@
   ],
   "testRunner": "command",
   "commandRunner": {
-    "command": "npm run build && node --test --test-concurrency=1 --test-skip-pattern=\"result-names.json\" test/portable.test.js test/properties.test.js"
+    "command": "setsid --wait sh -c 'npm run build && node --test --test-concurrency=1 --test-skip-pattern=result-names.json test/portable.test.js test/properties.test.js'"
   },
   "reporters": [
     "clear-text",
