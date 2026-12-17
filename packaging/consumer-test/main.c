@@ -25,7 +25,12 @@ int main(void) {
     wk_options options = {sizeof(options), WK_METHOD_HELPER_ATTACH, 0, 0};
     wk_wait_options wait = {sizeof(wait), 10000, WK_NO_FORCE, 0};
     wk_process_result result = {sizeof(result)};
-    const wk_status status = wk_send_wait(pi.dwProcessId, WK_SIGINT, &options, &wait, NULL, &result);
+    wk_status status = wk_send_wait(pi.dwProcessId, WK_SIGINT, &options, &wait, NULL, &result);
+    /* A busy machine may not have ping's console ready yet: not attached means nothing was sent, so try again. */
+    for (int tries = 0; status == WK_ERR_NOT_ATTACHED && tries < 10; ++tries) {
+        Sleep(1000);
+        status = wk_send_wait(pi.dwProcessId, WK_SIGINT, &options, &wait, NULL, &result);
+    }
     printf("Ctrl+C through the helper: %s, exited %d\n", wk_status_string(status), (int)result.exited);
     const int ok = status == WK_OK && result.exited == 1;
     if (!ok) {
