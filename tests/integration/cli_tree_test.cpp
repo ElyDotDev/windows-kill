@@ -28,6 +28,7 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -447,6 +448,55 @@ void side_by_side_case(const std::wstring& cli) {
 
 } // namespace
 
+/*
+ * --tree --force-after counts from the last send: a 40-process chain whose nodes stay 1.5 s after their signal, forced
+ * at 500 ms. Every node, the last one signaled too, gets its 500 ms: the CLI ends at least that long after the last
+ * signal. (The sends take 30-60 ms, so this checks that promise, not which clock the library starts.)
+ */
+void force_after_last_send_case(const std::wstring& cli) {
+    constexpr int kDepth = 39;
+    std::wstring names[kDepth + 1];
+    std::wstring name = L"late";
+    for (std::wstring& n : names) {
+        n = name;
+        for (const wchar_t* end : {L".ready", L".signals", L".at"}) {
+            DeleteFileW((g_dir + L"\\" + name + end).c_str());
+        }
+        name += L'c';
+    }
+    Child root;
+    DWORD pid = 0;
+    if (!launch(g_node_exe, L"\"" + g_dir + L"\" late " + std::to_wstring(kDepth), CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\" + names[kDepth] + L".ready", 60000, pid)) {
+        std::fprintf(stderr, "the late tree did not start\n");
+        ++failures;
+        if (root.info.hProcess != nullptr) {
+            TerminateProcess(root.info.hProcess, 1);
+            release(root);
+        }
+        return;
+    }
+    const long code = run_cli(cli, L"-SIGINT --tree --force-after=500 " + std::to_wstring(root.info.dwProcessId));
+    const ULONGLONG ended = GetTickCount64();
+    ULONGLONG first = ~0ULL;
+    ULONGLONG last = 0;
+    int once = 0;
+    for (const std::wstring& n : names) {
+        const ULONGLONG at = std::strtoull(read_text(g_dir + L"\\" + n + L".at").c_str(), nullptr, 10);
+        first = at != 0 && at < first ? at : first;
+        last = at > last ? at : last;
+        once += signals_of(n) == 1 ? 1 : 0;
+    }
+    std::printf("--tree --force-after=500: exit=%ld signaled=%d sends took %llu ms, ended %lld ms after the last\n",
+                code, once, last - first, static_cast<long long>(ended - last));
+    CHECK(code == 0);
+    CHECK(once == kDepth + 1);
+    CHECK(last != 0 && ended >= last + 450); /* the tick counts in steps of up to 16 ms */
+    CHECK(WaitForSingleObject(root.info.hProcess, 5000) == WAIT_OBJECT_0);
+    TerminateProcess(root.info.hProcess, 1);
+    release(root);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4 && argc != 5) {
         std::fprintf(stderr, "usage: wk_cli_tree_test <windows-kill.exe> <wk_tree_node.exe> <scratch dir> "
@@ -472,6 +522,7 @@ int wmain(int argc, wchar_t* argv[]) {
         batch_case(cli, mode);
     }
     side_by_side_case(cli);
+    force_after_last_send_case(cli);
     if (argc == 5) {
         x86_case(cli, argv[4]);
     } else {
