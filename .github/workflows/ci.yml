@@ -719,8 +719,12 @@ jobs:
           $bad = 0
           foreach ($exe in 'powershell.exe', 'pwsh.exe') {
             foreach ($end in '-SIGCLOSE', '-SIGTERM') {
-              $p = Start-Process $exe -ArgumentList '-NoProfile', '-NoExit', '-Command', 'Start-Sleep 600' -PassThru
-              Start-Sleep 5
+              # Ready once its command runs: a first start on a fresh runner takes a while, and Ctrl+Break before
+              # PowerShell's own handler is in place ends it (Windows' default).
+              $ready = Join-Path $env:RUNNER_TEMP "ps-ready-$exe$end"
+              $p = Start-Process $exe -ArgumentList '-NoProfile', '-NoExit', '-Command', "Set-Content '$ready' 1; Start-Sleep 600" -PassThru
+              for ($i = 0; $i -lt 600 -and -not (Test-Path $ready); $i++) { Start-Sleep -Milliseconds 100 }
+              Start-Sleep 1
               & $wk -SIGBREAK $p.Id
               Start-Sleep 3
               $afterBreak = -not $p.HasExited
