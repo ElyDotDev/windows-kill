@@ -843,6 +843,22 @@ jobs:
           cp -r ../../src/core ../../src/common native/src/
           cargo package --allow-dirty
           tar -tzf target/package/windows-kill-*.crate | grep -E 'native/(include/windows_kill.h|src/core/wait.cpp|src/common/)' | head -3
+      # windows-gnu links libstdc++ in (4.0.0-beta.16): its programs import no MinGW runtime DLL, which a machine
+      # without MinGW doesn't have. Cross-built here; the tests run in the Windows job.
+      - name: windows-gnu needs no MinGW DLL
+        if: success() || failure()
+        run: |
+          sudo apt-get update && sudo apt-get install -y mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+          cargo test --no-run --target x86_64-pc-windows-gnu
+          found=0
+          for exe in $(find target/x86_64-pc-windows-gnu/debug/build -path '*/out/*.exe'); do
+            dlls=$(x86_64-w64-mingw32-objdump -p "$exe" | awk '/DLL Name/ {print $3}' | sort -u | tr '\n' ' ')
+            echo "$(basename "$exe"): $dlls"
+            found=$((found + 1))
+            if echo "$dlls" | grep -qiE 'libstdc\+\+|libgcc|libwinpthread'; then exit 1; fi
+          done
+          [ "$found" -gt 0 ]
 
   # The Rust crate on Windows, built with the msvc job's helpers embedded, as a published crate carries
   # them: real processes, waits, force_after, cancel, trees, and a send through the helper.
