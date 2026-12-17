@@ -2,7 +2,7 @@
  * GUI test child. Creates a top-level window and runs a message loop.
  *
  * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse | hidden | hidden-refuse | hidden-slow | windowless |
- *        ctrl-handler]
+ *        ctrl-handler | owned]
  *   On WM_CLOSE it writes "close" to the marker and destroys its window, so it exits with 0.
  *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt.
  *   With "hidden" its window is never shown, like a tray app's: it agrees to WM_QUERYENDSESSION and on
@@ -11,6 +11,7 @@
  *   "windowless" has no window, only a message loop: when the loop ends (WM_QUIT) it writes "quit" and exits.
  *   "ctrl-handler" registers a Ctrl handler, as Electron or a Python signal handler does: on a console event it
  *   writes "ctrl <event>" and exits with 0. Without it, a console event ends this GUI program at once.
+ *   "owned" keeps its main window hidden and shows only a window that main window owns, like a lone dialog.
  *   The ready file gets this process's PID once its window (or, windowless, its message queue) exists.
  */
 #include <windows.h>
@@ -81,7 +82,8 @@ int wmain(int argc, wchar_t* argv[]) {
     const wchar_t* mode = argc >= 4 ? argv[3] : L"";
     g_refuse = lstrcmpW(mode, L"refuse") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
     g_slow = lstrcmpW(mode, L"hidden-slow") == 0;
-    g_hidden = g_slow || lstrcmpW(mode, L"hidden") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
+    const bool owned = lstrcmpW(mode, L"owned") == 0;
+    g_hidden = g_slow || owned || lstrcmpW(mode, L"hidden") == 0 || lstrcmpW(mode, L"hidden-refuse") == 0;
     if (lstrcmpW(mode, L"ctrl-handler") == 0) {
         SetConsoleCtrlHandler(ctrl_handler, TRUE);
     }
@@ -114,6 +116,14 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     if (!g_hidden) {
         ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+    if (owned) {
+        HWND dialog = CreateWindowExW(0, kClassName, L"wk-gui-child-dialog", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                                      CW_USEDEFAULT, 200, 100, window, nullptr, cls.hInstance, nullptr);
+        if (dialog == nullptr) {
+            return 4;
+        }
+        ShowWindow(dialog, SW_SHOWNOACTIVATE);
     }
     if (g_slow) {
         HWND slow = CreateWindowExW(0, kClassName, L"wk-gui-child-slow", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
