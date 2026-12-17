@@ -150,7 +150,7 @@ void test_allow_flag_alone(const std::wstring& child_exe, const std::wstring& di
  * handler returns TRUE and the child keeps running (--stay), so:
  *   - by default the close is delivered and the child is still running afterwards;
  *   - with close_end_ms it is ended after the handler, with STATUS_CONTROL_C_EXIT.
- * A caller that can't reach the target this way (32-bit caller, 64-bit target) gets no method.
+ * A caller that can't reach the target this way (32-bit caller, 64-bit target) gets no method, nor for SIGSHUTDOWN.
  */
 void test_close_event(const std::wstring& child_exe, const std::wstring& dir) {
     for (const bool end_process : {false, true}) {
@@ -172,6 +172,8 @@ void test_close_event(const std::wstring& child_exe, const std::wstring& dir) {
 
         if (!kernel32_supported(child.info.hProcess)) {
             CHECK(result.status == WK_ERR_METHOD_UNAVAILABLE);
+            /* SIGSHUTDOWN is kernel32's alone too: refused the same way. */
+            CHECK(send_pid(pid, WK_SIGSHUTDOWN, nullptr).status == WK_ERR_METHOD_UNAVAILABLE);
             CHECK(WaitForSingleObject(child.info.hProcess, 1000) == WAIT_TIMEOUT);
         } else {
             CHECK(result.status == WK_OK);

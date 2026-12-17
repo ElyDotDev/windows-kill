@@ -682,6 +682,18 @@ jobs:
             ctest --test-dir "build-msvc/$arch" -C Release --output-on-failure
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      # A 32-bit caller and 64-bit targets: Ctrl+C and Ctrl+Break through the helper; kernel32's signals (SIGCLOSE,
+      # SIGSHUTDOWN, SIGTERM's close event) method-unavailable and the target left running; a GUI program without a
+      # console not attached.
+      - name: x86 caller, x64 targets
+        shell: pwsh
+        run: |
+          $x64 = Resolve-Path build-msvc/x64/Release
+          $scratch = (New-Item -ItemType Directory -Force build-msvc/cross).FullName
+          build-msvc/x86/Release/wk_helper_attach_test.exe "$x64\wk_ctrl_child.exe" $scratch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          build-msvc/x86/Release/wk_gui_test.exe "$x64\wk_gui_child.exe" "$x64\wk_ctrl_child.exe" $scratch
+          exit $LASTEXITCODE
 
   msvc-arm64:
     name: MSVC ARM64 on ARM64
