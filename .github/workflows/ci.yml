@@ -1482,7 +1482,7 @@ jobs:
       # The portable and property tests (stryker.config.json): the off-Windows paths and the argument checks.
       - name: Stryker
         run: |
-          npx stryker run | tee "$RUNNER_TEMP/stryker.txt"
+          ./node_modules/.bin/stryker run | tee "$RUNNER_TEMP/stryker.txt"
           { echo '### npm: mutation testing (Stryker)'; echo '```'; grep -E '^(File|All files|[ |]*[a-z]+\.ts|-+\|)' "$RUNNER_TEMP/stryker.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
