@@ -1,7 +1,8 @@
 # Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language; Python's also from
 # its Linux and macOS jobs.
 codecov:
-  require_ci_to_pass: false
+  # Its statuses wait for CI to pass: judged before every upload has come in, the total is too low.
+  require_ci_to_pass: true
 coverage:
   status:
     # Fails below 82% overall, or below 80% of a pull request's own changed lines (4.0.0-beta.18).
