@@ -417,7 +417,8 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
     /*
      * A helper that can't start is missing, with the reason in win32_error: a folder that doesn't exist (3), a damaged
      * file (216 on current Windows, 193 on some: both "not a valid program"). A helper of another version answers with
-     * the mismatch code: helper-mismatch. Nothing is sent.
+     * the mismatch code: helper-mismatch. Nothing is sent. Then that helper, planted where a search would find it,
+     * isn't run.
      */
     const std::wstring damaged = dir + L"\\helper-dir-damaged";
     const std::wstring old = dir + L"\\helper-dir-old";
@@ -457,6 +458,21 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
         }
         CHECK(wk_set_helper_dir(nullptr) == WK_OK);
         CHECK(WaitForSingleObject(target.info.hProcess, 500) == WAIT_TIMEOUT); /* never signaled */
+
+        /* A planted helper (the old one) in the current folder and first on PATH is never run: the library's is. */
+        wchar_t cwd[MAX_PATH] = {0};
+        GetCurrentDirectoryW(MAX_PATH, cwd);
+        std::wstring path(32767, L'\0');
+        path.resize(GetEnvironmentVariableW(L"PATH", path.data(), static_cast<DWORD>(path.size())));
+        CHECK(SetCurrentDirectoryW(old.c_str()));
+        CHECK(SetEnvironmentVariableW(L"PATH", (old + L";" + path).c_str()));
+        const wk_result planted = send_pid(target_pid, WK_SIGINT, &opts);
+        SetCurrentDirectoryW(cwd);
+        SetEnvironmentVariableW(L"PATH", path.c_str());
+        std::printf("planted helper in the current folder and PATH: status=%d method=%u\n", planted.status,
+                    planted.method_used);
+        CHECK(planted.status == WK_OK && planted.method_used == WK_METHOD_HELPER_ATTACH);
+        CHECK(wait_for_exit(target, 10000) == 0);
         TerminateProcess(target.info.hProcess, 1);
         release(target);
         DeleteFileW(marker.c_str());
