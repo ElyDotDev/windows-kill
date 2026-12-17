@@ -25,9 +25,12 @@ jobs:
           persist-credentials: false
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          # 429: a site's rate limit, not a broken link.
+          # 429: a site's rate limit, not a broken link. Excluded: npmjs.com refuses checkers (403); about.signpath.io
+          # answers them malformed; the PowerShell Gallery page exists once 4.0.0 is published (drop it then).
           args: >-
             --no-progress --max-retries 3 --accept 200..=299,429 --exclude-path node_modules
+            --exclude '^https://www\.npmjs\.com/' --exclude '^https://about\.signpath\.io/'
+            --exclude '^https://www\.powershellgallery\.com/packages/WindowsKill'
             --root-dir ${{ github.workspace }} './**/*.md'
           fail: true
         env:
