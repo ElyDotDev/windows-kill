@@ -730,13 +730,18 @@ fn set_library_helper_dir(_dir: &Path) -> Result<(), Error> {
 /// profile, where their unelevated programs could swap a helper for one that would then run elevated.
 fn ensure_helpers() {
     HELPERS_READY.get_or_init(|| {
-        if HELPERS.is_empty() || elevated() {
-            return;
-        }
-        if let Some(dir) = write_helpers() {
+        if let Some(dir) = helper_cache() {
             let _ = set_library_helper_dir(&dir);
         }
     });
+}
+
+/// The cache folder with the carried helpers written to it, or None: none carried, elevated, or not writable.
+fn helper_cache() -> Option<std::path::PathBuf> {
+    if HELPERS.is_empty() || elevated() {
+        return None;
+    }
+    write_helpers()
 }
 
 /// Whether this process runs elevated (or that can't be told: then as if it did, the safe side).
@@ -1021,6 +1026,15 @@ mod tests {
         std::fs::write(dir.join(name), b"an older helper").unwrap();
         assert_eq!(write_helpers(), Some(dir.clone()));
         assert_eq!(std::fs::read(dir.join(name)).unwrap(), *bytes, "{name}");
+    }
+
+    /// Only an unelevated process uses the cache in the user's profile; CI runs elevated, so there it's refused.
+    #[cfg(windows)]
+    #[test]
+    fn only_an_unelevated_process_uses_the_helper_cache() {
+        if !HELPERS.is_empty() {
+            assert_eq!(helper_cache().is_none(), elevated());
+        }
     }
 
     #[cfg(windows)]
