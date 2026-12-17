@@ -4,7 +4,7 @@
  * Copies windows-kill.exe alone into an empty folder (no windows_kill.dll, no wk-helper-*.exe) and
  * checks that it runs there and is its own native helper:
  *
- *   - --version runs: the library is built in.
+ *   - --version runs: the library is built in. An argument with an unpaired surrogate is a usage error (1).
  *   - It carries the app icon (icon group 1), as Explorer shows it.
  *   - The helper mode refuses a missing or wrong protocol version (kHelperProtocolMismatch).
  *   - -SIGINT --method=helper reaches a child alone on its console: only the helper mode can do that.
@@ -108,6 +108,12 @@ int wmain(int argc, wchar_t* argv[]) {
     const long version_exit = run_cli(cli, L"--version");
     std::printf("--version exit=%ld\n", version_exit);
     CHECK(version_exit == 0);
+
+    /* An argument that isn't valid UTF-16 (an unpaired surrogate) is a usage error: converted, it would be U+FFFD and
+       could name another service. */
+    const long surrogate = run_cli(cli, std::wstring(L"--service=wk") + static_cast<wchar_t>(0xD800));
+    std::printf("unpaired surrogate exit=%ld\n", surrogate);
+    CHECK(surrogate == 1);
 
     /* The app icon is built in: icon group 1, the one Explorer shows. Read as data, so any bitness loads. */
     bool has_icon = false;
