@@ -1010,6 +1010,19 @@ mod tests {
         assert_eq!(write_helpers(), Some(dir), "a second write finds them in place");
     }
 
+    /// A helper in the folder that isn't this build's (an older version's, or one put there) is replaced before use.
+    #[cfg(windows)]
+    #[test]
+    fn a_changed_helper_is_replaced() {
+        let Some((name, bytes)) = HELPERS.first() else {
+            return;
+        };
+        let dir = write_helpers().expect("written");
+        std::fs::write(dir.join(name), b"an older helper").unwrap();
+        assert_eq!(write_helpers(), Some(dir.clone()));
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), *bytes, "{name}");
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_helper_folder_with_a_nul_is_refused() {
