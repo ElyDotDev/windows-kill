@@ -395,6 +395,50 @@ void test_break_if_ctrl_c_ignored() {
     }
 }
 
+/*
+ * A tree decides the Ctrl+Break fallback for each process: the root ignores Ctrl+C (ignore-ctrl-c), its child turns it
+ * back on. With WK_FLAG_BREAK_IF_CTRL_C_IGNORED the child gets Ctrl+C and the root Ctrl+Break; both handle it and exit.
+ */
+void test_tree_break_per_process() {
+    const std::wstring names[2] = {L"tbrk", L"tbrkc"};
+    for (const std::wstring& name : names) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\" + name + L".signals").c_str());
+    }
+    Child root;
+    if (!launch(g_node, L"\"" + g_dir + L"\" tbrk 1 ignore-ctrl-c", CREATE_NEW_PROCESS_GROUP, root)) {
+        std::fprintf(stderr, "could not start the tree\n");
+        ++failures;
+        return;
+    }
+    DWORD pids[2] = {0, 0};
+    for (int i = 0; i < 2; ++i) {
+        CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, pids[i]));
+    }
+    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_BREAK_IF_CTRL_C_IGNORED, 0};
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(pids[0], WK_SIGINT, &opts, &w, nullptr, &entries, &t) == WK_OK);
+    CHECK(t.count == 2 && entries != nullptr);
+    if (entries != nullptr && t.count == 2) {
+        const wk_process_result& child = entries[0];
+        const wk_process_result& top = entries[1];
+        std::printf("tree fallback: child notes=0x%x exited=%d, root notes=0x%x exited=%d\n", child.notes, child.exited,
+                    top.notes, top.exited);
+        CHECK(child.pid == pids[1] && top.pid == pids[0]);
+        CHECK(child.status == WK_OK && (child.notes & (WK_NOTE_CTRL_C_IGNORED | WK_NOTE_SENT_BREAK)) == 0);
+        CHECK(top.status == WK_OK && (top.notes & WK_NOTE_CTRL_C_IGNORED) != 0 &&
+              (top.notes & WK_NOTE_SENT_BREAK) != 0);
+        CHECK(child.exited == 1 && top.exited == 1);
+    }
+    wk_free_results(entries);
+    for (const std::wstring& name : names) {
+        CHECK(GetFileAttributesW((g_dir + L"\\" + name + L".signals").c_str()) != INVALID_FILE_ATTRIBUTES);
+    }
+    end(root);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
@@ -412,6 +456,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_tree_cancelled();
     test_ctrl_c_ignored();
     test_break_if_ctrl_c_ignored();
+    test_tree_break_per_process();
     test_shutdown();
 
     if (failures != 0) {
