@@ -14,7 +14,7 @@ Still a beta: details may change before 4.0.0.
 - New tests for the input checks of the wait, tree, service and handle calls; command-line usage errors and `--service` against real test services; SIGTERM to an app whose only visible window is an owned dialog; and each package's option, error and off-Windows wait paths.
 - The 4.x ABI is frozen in a test: every struct's size and field offsets, every constant, and every export's name.
 - Leaks and threads: thousands of calls to every function leave the handle, thread and memory counts where they were; 16 threads sending, waiting and cancelling at once all get a right answer.
-- Property tests with Hypothesis (Python) for times, waits and method lists; it found the `OverflowError` above. The C API's argument rules are fuzzed against the header's statement of them, and a helper planted in the current folder or on PATH is shown never to run.
+- Property tests with Hypothesis (Python) and fast-check (npm) for times, waits, signals and method lists; Hypothesis found the `OverflowError` above. The C API's argument rules are fuzzed against the header's statement of them, and a helper planted in the current folder or on PATH is shown never to run.
 - Coverage is now a gate: a pull request fails below 80% overall or below 80% of its own changed lines (it was 75% before this release).
 
 ## 4.0.0-beta.17
