@@ -416,7 +416,7 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
 
     /*
      * A helper that can't start is missing, with the reason in win32_error: a folder that doesn't exist (3), a damaged
-     * file (216 on current Windows, 193 on some: both "not a valid program"). A helper of another version answers with
+     * file (193, "not a valid Win32 application"). A helper of another version answers with
      * the mismatch code: helper-mismatch. Nothing is sent. Then that helper, planted where a search would find it,
      * isn't run.
      */
@@ -424,15 +424,11 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
     const std::wstring old = dir + L"\\helper-dir-old";
     CreateDirectoryW(damaged.c_str(), nullptr);
     CreateDirectoryW(old.c_str(), nullptr);
-    const HANDLE junk = CreateFileW((damaged + L"\\" + helper).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                                    FILE_ATTRIBUTE_NORMAL, nullptr);
-    CHECK(junk != INVALID_HANDLE_VALUE);
-    if (junk != INVALID_HANDLE_VALUE) {
-        const char truncated[64] = {'M', 'Z'}; /* a program's header and nothing after it */
-        DWORD written = 0;
-        WriteFile(junk, truncated, sizeof(truncated), &written, nullptr);
-        CloseHandle(junk);
-    }
+    /* A file that isn't a program: a DLL. Not a made-up one: Windows takes a file without a valid PE header for a
+       16-bit program, and may wait on an error box no one can close (Server 2025 did). */
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    CHECK(CopyFileW((std::wstring(system) + L"\\kernel32.dll").c_str(), (damaged + L"\\" + helper).c_str(), FALSE));
     CHECK(CopyFileW((own + L"wk_old_helper.exe").c_str(), (old + L"\\" + helper).c_str(), FALSE));
     Child target;
     if (start_child(child_exe, marker, target)) {
@@ -451,10 +447,7 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
             std::printf("helper in %ls: status=%d reason=%d win32=%u\n", c.folder.c_str(), r.status, r.reason,
                         r.win32_error);
             CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == c.reason);
-            const bool not_a_program =
-                c.win32_error == ERROR_BAD_EXE_FORMAT &&
-                (r.win32_error == ERROR_BAD_EXE_FORMAT || r.win32_error == ERROR_EXE_MACHINE_TYPE_MISMATCH);
-            CHECK(c.reason != WK_REASON_HELPER_MISSING || r.win32_error == c.win32_error || not_a_program);
+            CHECK(c.reason != WK_REASON_HELPER_MISSING || r.win32_error == c.win32_error);
         }
         CHECK(wk_set_helper_dir(nullptr) == WK_OK);
         CHECK(WaitForSingleObject(target.info.hProcess, 500) == WAIT_TIMEOUT); /* never signaled */
@@ -515,6 +508,7 @@ int wmain(int argc, wchar_t* argv[]) {
         std::fprintf(stderr, "usage: helper_attach_test <ctrl_child.exe> <scratch dir>\n");
         return 2;
     }
+    std::setvbuf(stdout, nullptr, _IONBF, 0); /* a test that times out still shows how far it got */
 
     const std::wstring child_exe = argv[1];
     const std::wstring dir = argv[2];
