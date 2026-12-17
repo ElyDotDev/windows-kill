@@ -100,6 +100,15 @@ int wmain(int argc, wchar_t* argv[]) {
         std::printf("not elevated (OpenSCManager: %lu): the install cases are skipped\n", GetLastError());
         return failures == 0 ? 0 : 1;
     }
+    /* A force on a shared process (svchost: ending it would end every service in it) or a driver (no process) is
+       refused before any stop is sent. RpcSs also rejects stop requests, so even a broken check stops nothing. */
+    const wk_wait_options force{sizeof(wk_wait_options), 10000, 1000, 0};
+    for (const wchar_t* name : {L"RpcSs", L"Null"}) {
+        const wk_status status = wk_stop_service(name, nullptr, &force, nullptr, &r);
+        std::printf("force %ls: status=%d win32_error=%u forced=%u\n", name, status, r.win32_error, r.forced);
+        CHECK(status == WK_ERR_INVALID_ARGUMENT && r.win32_error == ERROR_INVALID_PARAMETER && r.forced == 0);
+    }
+
     const std::wstring tag = std::to_wstring(GetCurrentProcessId());
     const std::wstring stops = L"wk-test-stops-" + tag;
     const std::wstring hangs = L"wk-test-hangs-" + tag;
@@ -184,6 +193,9 @@ int wmain(int argc, wchar_t* argv[]) {
             ++failures;
         }
         uninstall(manager, cli_forced);
+        const long shared = run_cli(cli, L"--service=RpcSs --force-after=1000");
+        std::printf("--service --force-after on a shared service: exit=%ld\n", shared);
+        CHECK(shared == 2);
     }
     CloseServiceHandle(manager);
 
