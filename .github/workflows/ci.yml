@@ -257,7 +257,8 @@ jobs:
       - name: Build
         shell: msys2 {0}
         env:
-          COVERAGE: ${{ matrix.coverage && '--coverage' || '' }}
+          # Atomic counters: the stress test's threads run the same lines at once, and plain ones can go negative.
+          COVERAGE: ${{ matrix.coverage && '--coverage -fprofile-update=prefer-atomic' || '' }}
           # Coverage's runtime needs libwinpthread-1.dll; -static builds it in, as the services the tests start run
           # with the system PATH, which has no MSYS2 folder.
           COVERAGE_LINK: ${{ matrix.coverage && '--coverage -static' || '' }}
