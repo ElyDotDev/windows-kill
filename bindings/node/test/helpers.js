@@ -5,6 +5,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WindowsKillError } from 'windows-kill';
 
+// Coverage runs: each test file's process names itself, so an empty coverage-<pid>-*.json (the run fails on one,
+// though every test passed) can be traced to its process, or shown to be a child's.
+if (process.env.NODE_V8_COVERAGE) {
+  console.log(`coverage process ${process.pid}: ${process.argv[1] ?? ''}`);
+}
+
 /**
  * The environment for a process a test signals or ends: without NODE_V8_COVERAGE, since one ended while writing its
  * coverage leaves an empty file, which fails `node --test` though every test passed. Processes that run the package
