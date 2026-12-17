@@ -545,7 +545,12 @@ test('a Worker that alone loaded the addon ends while a call waits', options, as
     const worker = new Worker(${JSON.stringify(workerCode)},
                               { eval: true, workerData: { url: ${JSON.stringify(url)}, pid: ${pid} } });
     worker.once('message', () => worker.terminate().then(() => setTimeout(() => {}, 2500)));`;
-  const { status, stderr } = spawnSync(process.execPath, ['-e', main], { encoding: 'utf8', timeout: 60000 });
+  // Without NODE_V8_COVERAGE: a process that unloads an addon under a waiting thread may leave its coverage file empty.
+  const { status, stderr } = spawnSync(process.execPath, ['-e', main], {
+    encoding: 'utf8',
+    timeout: 60000,
+    env: targetEnv(),
+  });
   assert.equal(status, 0, `exit ${status} (0xC0000005 is 3221225477): ${stderr}`);
 });
 
