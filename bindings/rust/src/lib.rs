@@ -939,6 +939,8 @@ mod tests {
         let too_long = Options::new().close_ends_process(Duration::from_secs(3601));
         let err = kill(pid, Signal::Close, &too_long).unwrap_err();
         assert_eq!((err.kind, err.pid), (ErrorKind::InvalidArgument, pid));
+        let err = kill_tree(pid, Signal::Int, &too_long).unwrap_err();
+        assert_eq!((err.kind, err.pid), (ErrorKind::InvalidArgument, pid));
         assert_eq!(
             kill(0, Signal::Int, &Options::new()).unwrap_err().kind,
             ErrorKind::InvalidArgument
@@ -993,6 +995,73 @@ mod tests {
         assert_eq!(format!("{:?}", Cancel::new().unwrap()), "Cancel");
     }
 
+    /// A method named twice is still that method (bits are joined, not toggled).
+    #[test]
+    fn a_method_named_twice_is_kept() {
+        let twice = Options::new().methods(&[Method::Kernel32, Method::Kernel32]);
+        assert_eq!(twice.raw(Signal::Int).unwrap().0.methods, Method::Kernel32.bit());
+    }
+
+    fn raw_result(status: sys::wk_status, notes: u32, exited: i32) -> sys::wk_process_result {
+        sys::wk_process_result {
+            status,
+            pid: 8,
+            notes,
+            exited,
+            ..Default::default()
+        }
+    }
+
+    /// `requested` is WK_REQUESTED alone, and each note bit sets its own field only.
+    #[test]
+    fn a_result_maps_requested_and_each_note() {
+        assert!(!outcome(&raw_result(sys::WK_OK, 0, -1)).unwrap().requested);
+        assert!(outcome(&raw_result(sys::WK_REQUESTED, 0, -1)).unwrap().requested);
+        let bits = [
+            sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED,
+            sys::WK_NOTE_PROCESS_NOT_ENDED,
+            sys::WK_NOTE_CTRL_C_IGNORED,
+            sys::WK_NOTE_SENT_BREAK,
+            sys::WK_NOTE_GUI_PROGRAM,
+        ];
+        for notes in std::iter::once(0).chain(bits) {
+            let r = outcome(&raw_result(sys::WK_OK, notes, -1)).unwrap();
+            let fields = [
+                r.others_may_have_received,
+                r.process_not_ended,
+                r.ctrl_c_ignored,
+                r.sent_break,
+                r.gui_program,
+            ];
+            for (bit, field) in bits.iter().zip(fields) {
+                assert_eq!(field, notes == *bit, "notes {notes:#x}, bit {bit:#x}");
+            }
+        }
+    }
+
+    /// A tree is ok when nothing was unopened and each process got the signal (or had exited) and, waited
+    /// for, exited.
+    #[test]
+    fn a_tree_is_ok_only_when_every_process_is() {
+        let entry = |result| KillTreeEntry {
+            pid: 8,
+            skipped: false,
+            result,
+        };
+        let tree = |unopened, results: Vec<Result<KillResult, Error>>| KillTreeResult {
+            processes: results.into_iter().map(entry).collect(),
+            unopened,
+        };
+        let sent = |exited| outcome(&raw_result(sys::WK_OK, 0, exited));
+        let gone = || Err(Error::new(sys::WK_ERR_NO_SUCH_PROCESS, 8, 0, 0));
+        let refused = || Err(Error::new(sys::WK_ERR_PERMISSION, 8, 0, 5));
+        assert!(tree(0, vec![]).ok());
+        assert!(tree(0, vec![sent(-1), sent(1), gone()]).ok());
+        assert!(!tree(0, vec![sent(1), sent(0)]).ok()); // still running after the wait
+        assert!(!tree(0, vec![sent(1), refused()]).ok());
+        assert!(!tree(1, vec![sent(1)]).ok());
+    }
+
     #[test]
     fn cancel_can_be_set_from_anywhere() {
         let cancel = Cancel::new().unwrap();
@@ -1041,6 +1110,9 @@ mod tests {
     #[test]
     fn a_helper_folder_with_a_nul_is_refused() {
         let err = set_helper_dir(Path::new("C:\\helpers\0\\other")).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidArgument);
+        // The library's own refusal comes back too: a device path is never a helper folder.
+        let err = set_helper_dir(Path::new("\\\\?\\C:\\helpers")).unwrap_err();
         assert_eq!(err.kind, ErrorKind::InvalidArgument);
     }
 
