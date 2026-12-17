@@ -4,9 +4,11 @@
  *   - one that stops: WK_REQUESTED with its pid, and with a wait, exited 1; stopping it again:
  *     WK_ERR_NO_SUCH_PROCESS (ERROR_SERVICE_NOT_ACTIVE).
  *   - one that never stops: force_after ends its process, and the SCM then reports it stopped.
+ *   - with windows-kill.exe given: its --service on a service that stops (--wait: exit 0), one that hangs
+ *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended).
  * Installing a service needs administrator rights: without them the test says so and passes (CI runs it elevated).
  *
- * Usage: wk_service_test.exe <wk_test_service.exe>
+ * Usage: wk_service_test.exe <wk_test_service.exe> [windows-kill.exe]
  */
 #include <windows.h>
 
@@ -45,6 +47,21 @@ bool install(SC_HANDLE manager, const std::wstring& name, const std::wstring& co
 }
 
 /* Stops what's left (ending its process if it hangs) and deletes the service. */
+/* Runs the CLI with `args` and returns its exit code (-1 on a timeout). */
+long run_cli(const std::wstring& exe, const std::wstring& args) {
+    Child cli;
+    if (!launch(exe, args, CREATE_NO_WINDOW, cli)) {
+        std::fprintf(stderr, "could not start %ls\n", exe.c_str());
+        return -2;
+    }
+    const long code = wait_for_exit(cli, 30000);
+    if (code == -1) {
+        TerminateProcess(cli.info.hProcess, 1);
+    }
+    release(cli);
+    return code;
+}
+
 void uninstall(SC_HANDLE manager, const std::wstring& name) {
     SC_HANDLE service = OpenServiceW(manager, name.c_str(), SERVICE_ALL_ACCESS);
     if (service == nullptr) {
@@ -67,8 +84,8 @@ void uninstall(SC_HANDLE manager, const std::wstring& name) {
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
-    if (argc != 2) {
-        std::fprintf(stderr, "usage: wk_service_test <wk_test_service.exe>\n");
+    if (argc != 2 && argc != 3) {
+        std::fprintf(stderr, "usage: wk_service_test <wk_test_service.exe> [windows-kill.exe]\n");
         return 2;
     }
     wk_process_result r{sizeof(wk_process_result)};
@@ -133,6 +150,41 @@ int wmain(int argc, wchar_t* argv[]) {
         ++failures;
     }
     uninstall(manager, stuck);
+
+    if (argc == 3) { /* the command line's --service, on services of its own names */
+        const std::wstring cli = argv[2];
+        const std::wstring cli_stops = L"wk-test-cli-stops-" + tag;
+        if (install(manager, cli_stops, exe + L" stops")) {
+            const long code = run_cli(cli, L"--service=" + cli_stops + L" --wait=10000");
+            std::printf("--service --wait on a service that stops: exit=%ld\n", code);
+            CHECK(code == 0);
+        } else {
+            ++failures;
+        }
+        uninstall(manager, cli_stops);
+        const std::wstring cli_hangs = L"wk-test-cli-hangs-" + tag;
+        if (install(manager, cli_hangs, exe + L" hangs")) {
+            const long waited = run_cli(cli, L"--service=" + cli_hangs + L" --wait=500");
+            /* Now stopping: its PID may not be valid, so a force is refused (exit 6). */
+            const long forced = run_cli(cli, L"--service=" + cli_hangs + L" --force-after=1000 --json");
+            std::printf("--service on a service that hangs: --wait exit=%ld, then --force-after exit=%ld\n", waited,
+                        forced);
+            CHECK(waited == 8);
+            CHECK(forced == 6);
+        } else {
+            ++failures;
+        }
+        uninstall(manager, cli_hangs);
+        const std::wstring cli_forced = L"wk-test-cli-forced-" + tag;
+        if (install(manager, cli_forced, exe + L" hangs")) {
+            const long code = run_cli(cli, L"--service=" + cli_forced + L" --force-after=1000");
+            std::printf("--service --force-after on a service that hangs: exit=%ld\n", code);
+            CHECK(code == 0);
+        } else {
+            ++failures;
+        }
+        uninstall(manager, cli_forced);
+    }
     CloseServiceHandle(manager);
 
     if (failures != 0) {

@@ -405,7 +405,7 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk_gui_child wk_tree_node)
         wk_test_program(wk_cli_tree_test LIBRARY SOURCES tests/integration/cli_tree_test.cpp DEPENDS wk-cli wk_tree_node)
         wk_test_program(wk_test_service SOURCES tests/integration/test_service.cpp)
-        wk_test_program(wk_service_test LIBRARY SOURCES tests/integration/service_test.cpp DEPENDS wk_test_service)
+        wk_test_program(wk_service_test LIBRARY SOURCES tests/integration/service_test.cpp DEPENDS wk_test_service wk-cli)
 
         # Register the integration tests with CTest. They send real console signals, so they run one
         # at a time, and each gets its own scratch directory.
@@ -432,7 +432,7 @@ if(WK_BUILD_TESTS)
         endif()
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
-        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service>)
+        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI})
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
                              sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
