@@ -235,3 +235,47 @@ func TestUnpackWritesTheEmbeddedFiles(t *testing.T) {
 		t.Fatalf("a second unpack: %q %v", again, err)
 	}
 }
+
+// Options out of range, and a name or PID the library refuses, are an InvalidArgument *Error with nothing sent.
+func TestBadArgumentsSendNothing(t *testing.T) {
+	ctx := context.Background()
+	bad := []*Options{
+		{Wait: -time.Millisecond},
+		{ForceAfter: -time.Millisecond},
+		{CloseEndsProcess: 3600001 * time.Millisecond},
+		{Wait: 50 * 24 * time.Hour},
+	}
+	for _, o := range bad {
+		var e *Error
+		if _, err := Kill(ctx, 0x7FFFFFF0, SigInt, o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("Kill %+v: %v", o, err)
+		}
+		if _, err := KillHandle(ctx, syscall.Handle(0), SigInt, o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("KillHandle %+v: %v", o, err)
+		}
+		if _, err := KillTree(ctx, 0x7FFFFFF0, SigInt, o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("KillTree %+v: %v", o, err)
+		}
+		if _, err := StopService(ctx, "wk-x", o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("StopService %+v: %v", o, err)
+		}
+	}
+	var e *Error
+	if _, err := StopService(ctx, "wk\x00x", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("a name with a NUL: %v", err)
+	}
+	if _, err := Exists(0x7FFFFFF1); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("Exists with a low bit set: %v", err)
+	}
+	if _, err := KillHandle(ctx, syscall.Handle(0), SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("KillHandle without a handle: %v", err)
+	}
+}
+
+// An *Error names its reason in the library's words.
+func TestErrorTextNamesTheReason(t *testing.T) {
+	text := (&Error{Status: MethodUnavailable, Reason: ReasonNoWindow}).Error()
+	if !strings.Contains(text, ": ") || strings.Contains(text, "reason 5") {
+		t.Fatalf("%q", text)
+	}
+}
