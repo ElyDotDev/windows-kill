@@ -6,10 +6,11 @@
  *
  * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
  * then writes its PID to <dir>\<name>.ready. Every Ctrl+C, Ctrl+Break or close event it gets adds a
- * line to <dir>\<name>.signals (a shutdown event too), so a test can check that it got exactly one. After the first, it
- * stays a moment longer (to record a second one, if sent) and exits with 0, or with ctrl-c-exit, with
- * STATUS_CONTROL_C_EXIT, as a program ended by Ctrl+C does. Without a signal, it exits with 3 after 30 seconds.
- * With ignore-ctrl-c it ignores Ctrl+C (SetConsoleCtrlHandler(NULL, TRUE)), as a detached process does.
+ * line to <dir>\<name>.signals (a shutdown event too), so a test can check that it got exactly one; the first also
+ * writes GetTickCount64() to <dir>\<name>.at, so a test can see when it came. After the first, it stays a moment longer
+ * (to record a second one, if sent) and exits with 0, or with ctrl-c-exit, with STATUS_CONTROL_C_EXIT, as a program
+ * ended by Ctrl+C does. Without a signal, it exits with 3 after 30 seconds. With ignore-ctrl-c it ignores Ctrl+C
+ * (SetConsoleCtrlHandler(NULL, TRUE)), as a detached process does.
  */
 #include <windows.h>
 
@@ -22,6 +23,7 @@ namespace {
 
 volatile LONG g_signals = 0;
 std::wstring g_signals_file;
+std::wstring g_at_file;
 
 BOOL WINAPI on_ctrl(DWORD ctrl_type) {
     if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT ||
@@ -35,7 +37,17 @@ BOOL WINAPI on_ctrl(DWORD ctrl_type) {
             WriteFile(file, line, static_cast<DWORD>(std::strlen(line)), &written, nullptr);
             CloseHandle(file);
         }
-        InterlockedIncrement(&g_signals);
+        if (InterlockedIncrement(&g_signals) == 1) {
+            const HANDLE at = CreateFileW(g_at_file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                          FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (at != INVALID_HANDLE_VALUE) {
+                char text[32];
+                const int length = std::snprintf(text, sizeof(text), "%llu", GetTickCount64());
+                DWORD written = 0;
+                WriteFile(at, text, static_cast<DWORD>(length), &written, nullptr);
+                CloseHandle(at);
+            }
+        }
         return TRUE;
     }
     return FALSE;
@@ -62,6 +74,7 @@ int wmain(int argc, wchar_t* argv[]) {
     const std::wstring name = argv[2];
     const int depth = _wtoi(argv[3]);
     g_signals_file = dir + L"\\" + name + L".signals";
+    g_at_file = dir + L"\\" + name + L".at";
 
     const bool ignore_ctrl_c = argc == 5 && std::wcscmp(argv[4], L"ignore-ctrl-c") == 0;
     /* Ctrl+C on even when started with it off (`start /b`), unless asked to ignore it. */
