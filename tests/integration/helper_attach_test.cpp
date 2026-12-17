@@ -413,6 +413,57 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
     CHECK(wk_set_helper_dir(nullptr) == WK_OK);
 
     /*
+     * A helper that can't start is missing, with the reason in win32_error: a folder that doesn't exist (3), a damaged
+     * file (216 on current Windows, 193 on some: both "not a valid program"). A helper of another version answers with
+     * the mismatch code: helper-mismatch. Nothing is sent.
+     */
+    const std::wstring damaged = dir + L"\\helper-dir-damaged";
+    const std::wstring old = dir + L"\\helper-dir-old";
+    CreateDirectoryW(damaged.c_str(), nullptr);
+    CreateDirectoryW(old.c_str(), nullptr);
+    const HANDLE junk = CreateFileW((damaged + L"\\" + helper).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(junk != INVALID_HANDLE_VALUE);
+    if (junk != INVALID_HANDLE_VALUE) {
+        const char truncated[64] = {'M', 'Z'}; /* a program's header and nothing after it */
+        DWORD written = 0;
+        WriteFile(junk, truncated, sizeof(truncated), &written, nullptr);
+        CloseHandle(junk);
+    }
+    CHECK(CopyFileW((own + L"wk_old_helper.exe").c_str(), (old + L"\\" + helper).c_str(), FALSE));
+    Child target;
+    if (start_child(child_exe, marker, target)) {
+        const uint32_t target_pid = static_cast<uint32_t>(target.info.dwProcessId);
+        struct Case {
+            std::wstring folder;
+            wk_reason reason;
+            uint32_t win32_error;
+        };
+        const Case cases[] = {{dir + L"\\helper-dir-none", WK_REASON_HELPER_MISSING, ERROR_PATH_NOT_FOUND},
+                              {damaged, WK_REASON_HELPER_MISSING, ERROR_BAD_EXE_FORMAT},
+                              {old, WK_REASON_HELPER_MISMATCH, 0}};
+        for (const Case& c : cases) {
+            CHECK(wk_set_helper_dir(c.folder.c_str()) == WK_OK);
+            const wk_result r = send_pid(target_pid, WK_SIGINT, &opts);
+            std::printf("helper in %ls: status=%d reason=%d win32=%u\n", c.folder.c_str(), r.status, r.reason,
+                        r.win32_error);
+            CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE && r.reason == c.reason);
+            const bool not_a_program =
+                c.win32_error == ERROR_BAD_EXE_FORMAT &&
+                (r.win32_error == ERROR_BAD_EXE_FORMAT || r.win32_error == ERROR_EXE_MACHINE_TYPE_MISMATCH);
+            CHECK(c.reason != WK_REASON_HELPER_MISSING || r.win32_error == c.win32_error || not_a_program);
+        }
+        CHECK(wk_set_helper_dir(nullptr) == WK_OK);
+        CHECK(WaitForSingleObject(target.info.hProcess, 500) == WAIT_TIMEOUT); /* never signaled */
+        TerminateProcess(target.info.hProcess, 1);
+        release(target);
+        DeleteFileW(marker.c_str());
+    } else {
+        std::fprintf(stderr, "could not start child for the helper start tests\n");
+        ++failures;
+    }
+
+    /*
      * A helper that never finishes is ended after the helper timeout (10 s), and the call reports a system
      * error with ERROR_TIMEOUT: it may have sent the signal, so no other method runs. This one sent nothing.
      */
