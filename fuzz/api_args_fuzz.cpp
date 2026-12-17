@@ -97,17 +97,20 @@ void check(bool ok) {
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     FuzzedDataProvider in(data, size);
     /* Mostly valid values, so the checks after the first one are reached too. */
-    const std::uint32_t pid = in.ConsumeBool() ? in.ConsumeIntegral<std::uint32_t>() : 4 * (1 + in.ConsumeIntegral<std::uint16_t>());
-    static constexpr wk_signal kSignals[] = {WK_SIGBREAK, WK_SIGINT, WK_SIGCLOSE, WK_SIGSHUTDOWN, WK_SIGKILL, WK_SIGTERM};
-    const wk_signal sig = in.ConsumeBool() ? static_cast<wk_signal>(in.ConsumeIntegral<std::int32_t>())
-                                           : in.PickValueInArray(kSignals);
+    const std::uint32_t pid =
+        in.ConsumeBool() ? in.ConsumeIntegral<std::uint32_t>() : 4 * (1 + in.ConsumeIntegral<std::uint16_t>());
+    static constexpr wk_signal kSignals[] = {WK_SIGBREAK,    WK_SIGINT,  WK_SIGCLOSE,
+                                             WK_SIGSHUTDOWN, WK_SIGKILL, WK_SIGTERM};
+    const wk_signal sig =
+        in.ConsumeBool() ? static_cast<wk_signal>(in.ConsumeIntegral<std::int32_t>()) : in.PickValueInArray(kSignals);
     const bool pid_ok = pid != 0 && pid % 4 == 0;
     bool sig_ok = false;
     for (const wk_signal s : kSignals) {
         sig_ok = sig_ok || s == sig;
     }
     auto struct_size = [&in](std::uint32_t own) {
-        return in.ConsumeBool() ? in.ConsumeIntegral<std::uint32_t>() : in.ConsumeIntegralInRange<std::uint32_t>(0, own + 16);
+        return in.ConsumeBool() ? in.ConsumeIntegral<std::uint32_t>()
+                                : in.ConsumeIntegralInRange<std::uint32_t>(0, own + 16);
     };
 
     std::vector<std::uint8_t> opts_buffer;
@@ -141,12 +144,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         }
         std::vector<std::uint8_t> result =
             make_struct(in, struct_size(sizeof(wk_process_result)), sizeof(wk_process_result));
-        const wk_status status =
-            wk_send_wait(pid, sig, opts_ptr, with_wait ? reinterpret_cast<const wk_wait_options*>(wait_buffer.data()) : nullptr,
-                         nullptr, reinterpret_cast<wk_process_result*>(result.data()));
+        const wk_status status = wk_send_wait(
+            pid, sig, opts_ptr, with_wait ? reinterpret_cast<const wk_wait_options*>(wait_buffer.data()) : nullptr,
+            nullptr, reinterpret_cast<wk_process_result*>(result.data()));
         const std::uint32_t asked = field(result, 0); /* an output: no upper bound, its tail is the caller's */
-        const bool valid = (asked == 0 || (asked >= sizeof(wk_process_result) && asked % 4 == 0)) && pid_ok && sig_ok && options_valid(opts) &&
-                           wait_valid(with_wait ? &wait_buffer : nullptr, sig);
+        const bool valid = (asked == 0 || (asked >= sizeof(wk_process_result) && asked % 4 == 0)) && pid_ok && sig_ok &&
+                           options_valid(opts) && wait_valid(with_wait ? &wait_buffer : nullptr, sig);
         check((status == WK_ERR_INVALID_ARGUMENT) == !valid);
     }
     return 0;
