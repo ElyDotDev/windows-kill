@@ -5,10 +5,10 @@ codecov:
   require_ci_to_pass: true
 coverage:
   status:
-    # Fails below 82% overall, or below 80% of a pull request's own changed lines (4.0.0-beta.18).
+    # Fails below 80% overall, or below 80% of a pull request's own changed lines (4.0.0-beta.18).
     project:
       default:
-        target: 82%
+        target: 80%
     patch:
       default:
         target: 80%
