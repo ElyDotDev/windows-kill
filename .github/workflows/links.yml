@@ -1,0 +1,34 @@
+# Checks every link in the Markdown files (lychee): on pull requests that change one, and weekly, since an
+# outside page can move without any change here.
+name: Links
+
+on:
+  pull_request:
+    paths: ['**.md', '.github/workflows/links.yml']
+  schedule:
+    - cron: '23 6 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: Links in the docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          # 429: a site's rate limit, not a broken link.
+          args: >-
+            --no-progress --max-retries 3 --accept 200..=299,429 --exclude-path node_modules
+            --root-dir ${{ github.workspace }} './**/*.md'
+          fail: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # api.github.com's higher limit for github.com links
