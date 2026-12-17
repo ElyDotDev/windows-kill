@@ -60,6 +60,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
     "@types/node": "22.20.7",
+    "fast-check": "5.0.1",
     "node-api-headers": "1.9.0",
     "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
