@@ -1,6 +1,6 @@
 # Roadmap
 
-What windows-kill plans for the next year or so, and what it won't do. Plans change; [GOVERNANCE.md](GOVERNANCE.md) says how they're decided, and the [CHANGELOG](CHANGELOG.md) says what shipped.
+What windows-kill plans for the next year or so, and what it won't do. Plans change; the maintainers decide them in issues and pull requests, and the [CHANGELOG](CHANGELOG.md) says what shipped.
 
 ## 4.0.0
 
