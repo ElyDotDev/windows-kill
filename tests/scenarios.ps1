@@ -5,7 +5,7 @@ param([Parameter(Mandatory)] [string] $Cli, [Parameter(Mandatory)] [string] $Tar
 
 # Stop on a missing or broken file (only here: script-wide, 5.1 would also stop on the CLI's stderr lines).
 $vectors = Get-Content (Join-Path $PSScriptRoot 'vectors/scenarios.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-$scenarios = @($vectors.scenarios | Where-Object { $null -ne $_ }) # @($null) counts 1
+$scenarios = @($vectors.scenarios) # a null entry, or no "scenarios" key (@($null) counts 1), fails the name check
 if ($scenarios.Count -eq 0 -or @($scenarios | Where-Object { -not $_.name }).Count) {
     'tests/vectors/scenarios.json has no scenarios, or one without a name'; exit 1
 }
@@ -24,8 +24,9 @@ foreach ($s in $scenarios) {
     if ($s.break_if_ctrl_c_ignored) { $arguments += '--break-if-ctrl-c-ignored' }
     $json = (& $Cli @arguments $tpid 2>$null) -join ''
     $code = $LASTEXITCODE
-    $r = $json | ConvertFrom-Json
     $wrong = @()
+    try { $r = $json | ConvertFrom-Json -ErrorAction Stop } catch { $r = $null }
+    if ($null -eq $r) { $wrong += "no JSON result: '$json'" }
     if ($s.PSObject.Properties.Name -contains 'cli_exit' -and $code -ne $s.cli_exit) { $wrong += "exit $code, not $($s.cli_exit)" }
     $actual = @{
         ok = $r.ok; status = $r.status; method = $r.method; exited = $r.exited; forced = $r.forced
