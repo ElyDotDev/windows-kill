@@ -105,7 +105,8 @@ public sealed class ProcessKillerTests
     {
         var paths = typeof(ProcessKiller).Assembly.GetCustomAttribute<DefaultDllImportSearchPathsAttribute>();
         Assert.NotNull(paths);
-        Assert.Equal(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories, paths.Paths);
+        Assert.Equal(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32,
+            paths.Paths);
     }
 
     [Fact]
