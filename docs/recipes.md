@@ -63,19 +63,32 @@ This fits apps that start tool servers with `npx` (MCP clients, for example): cl
 The MCP specification's stdio transport says how a client stops a server: close the server's stdin, wait for it to exit, and only then end it by force. On Windows the force step usually hits the wrong process: a server started through `npx` or `uvx` runs as `cmd.exe`, then `node` or `python`, and ending `cmd.exe` leaves the real server running. Signal the tree instead, while its root is still there:
 
 ```js
-import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
 import { killTree } from 'windows-kill';
 
+// True once the child has exited, false after `ms`; no timer is left running either way.
+const exits = (child, ms) =>
+  new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve(true);
+    const timer = setTimeout(() => resolve(false), ms);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+
 child.stdin.end(); // 1. the spec's own stop signal
-const exited = await Promise.race([once(child, 'exit').then(() => true), delay(2000).then(() => false)]);
-if (!exited) {
-  // 2. Ctrl+C to each process, deepest first; 3. end whatever is left after 3 s
-  await killTree(child.pid, 'SIGINT', { forceAfter: 3000, endBatchPrompt: true });
+if (!(await exits(child, 2000))) {
+  try {
+    // 2. Ctrl+C to each process, deepest first; 3. end the ones it reached that are left after 3 s
+    await killTree(child, 'SIGINT', { forceAfter: 3000, endBatchPrompt: true });
+  } catch {
+    // Some process couldn't get the Ctrl+C, or a skipped cmd.exe is still running: end what's left.
+    await killTree(child, 'SIGKILL', { reject: false });
+  }
 }
 ```
 
-In Python, the same last step is `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`. Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", reject=False)` if that raises. Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
 
 ## Test a shutdown handler on Windows CI
 
