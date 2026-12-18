@@ -13,7 +13,7 @@ On Windows, `Process.destroy()` and `ProcessHandle.destroy()` end a process on t
 <dependency>
   <groupId>io.github.elydotdev</groupId>
   <artifactId>windows-kill</artifactId>
-  <version>4.0.0-beta.18</version>
+  <version>4.0.0-beta.19</version>
 </dependency>
 ```
 
