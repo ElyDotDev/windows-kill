@@ -159,6 +159,30 @@
         </plugins>
       </build>
     </profile>
+    <!-- Line and branch coverage (JaCoCo), in CI for Codecov: mvn -P coverage verify, then target/site/jacoco/jacoco.xml -->
+    <profile>
+      <id>coverage</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.16</version>
+            <executions>
+              <execution>
+                <id>agent</id>
+                <goals><goal>prepare-agent</goal></goals>
+              </execution>
+              <execution>
+                <id>report</id>
+                <phase>verify</phase>
+                <goals><goal>report</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <!-- Mutation testing (PIT), run weekly in CI: mvn -P mutation test-compile org.pitest:pitest-maven:mutationCoverage -->
     <profile>
       <id>mutation</id>

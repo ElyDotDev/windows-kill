@@ -1212,7 +1212,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, os: windows-latest }
+          - { arch: x64, os: windows-latest, coverage: true }
           - { arch: arm64, os: windows-11-arm }
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -1232,12 +1232,21 @@ jobs:
         with:
           name: powershell-bins
           path: bindings/powershell/WindowsKill/bin
+      # On x64, with the module's line coverage from both, for Codecov.
       - name: Windows PowerShell 5.1
         shell: powershell
-        run: ./bindings/powershell/test.ps1
+        run: ./bindings/powershell/test.ps1 -CoverageFile '${{ matrix.coverage && format('{0}/powershell51-coverage.xml', runner.temp) || '' }}'
       - name: PowerShell 7
         shell: pwsh
-        run: ./bindings/powershell/test.ps1
+        run: ./bindings/powershell/test.ps1 -CoverageFile '${{ matrix.coverage && format('{0}/powershell7-coverage.xml', runner.temp) || '' }}'
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/powershell51-coverage.xml,${{ runner.temp }}/powershell7-coverage.xml
+          flags: powershell
+          disable_search: true
+          fail_ci_if_error: false
       # PSScriptAnalyzer (PSScriptAnalyzerSettings.psd1): every script's rules, 5.1 and 7 syntax, and formatting.
       - name: PSScriptAnalyzer
         if: matrix.arch == 'x64'
@@ -1256,7 +1265,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, os: windows-latest, jdk: x64, jdkfiles: x64, java8: x64 }
+          - { arch: x64, os: windows-latest, jdk: x64, jdkfiles: x64, java8: x64, coverage: true }
           - { arch: x86, os: windows-latest, jdk: x64, jdkfiles: x64, java8: x86 }
           - { arch: arm64, os: windows-11-arm, jdk: aarch64, jdkfiles: arm64 }
     defaults:
@@ -1299,16 +1308,24 @@ jobs:
       - name: Stage the binaries
         run: ./bindings/java/stage.ps1 -From python-bins
       # The runners run elevated, where the package never uses the user's cache folder: the tests name the
-      # staged files' folder for the JVM's architecture instead.
+      # staged files' folder for the JVM's architecture instead. On x64, with JaCoCo's coverage for Codecov.
       - name: Build and test (JDK 21)
         working-directory: bindings/java
-        run: mvn -B -ntp verify "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.jdkfiles }}"
+        run: mvn -B -ntp ${{ matrix.coverage && '-P coverage' || '' }} verify "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.jdkfiles }}"
       - name: Test on Java 8
         if: matrix.java8
         working-directory: bindings/java
         env:
           JAVA8: ${{ steps.java8.outputs.path }}
         run: mvn -B -ntp surefire:test "-Djvm=$env:JAVA8\bin\java.exe" "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.java8 }}"
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: bindings/java/target/site/jacoco/jacoco.xml
+          flags: java
+          disable_search: true
+          fail_ci_if_error: false
 
   # The MSYS2 recipe (packaging/msys2/PKGBUILD) built by makepkg from this commit (git archive standing in for
   # the release's tarball), installed by pacman, and used by packaging/consumer-test: find_package, then a

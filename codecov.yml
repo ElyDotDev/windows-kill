@@ -35,6 +35,10 @@ flag_management:
       paths: [bindings/go/]
     - name: dotnet
       paths: [bindings/dotnet/WindowsKill/]
+    - name: java
+      paths: [bindings/java/src/main/java/]
+    - name: powershell
+      paths: [bindings/powershell/WindowsKill/]
 ignore:
   - tests/
   - fuzz/
