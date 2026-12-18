@@ -8,7 +8,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md). This page says wha
 - **Only the process you named.** A send reaches that process, never the caller, and never another process on its console, unless you allow it (`--allow-console-wide`). When something else may have got it anyway, the result says so (`others_may_have_received`).
 - **No PID mix-ups after the call starts.** The process is opened once and held for the whole call, so the wait and any forced end reach the same process even if it exits. A tree's descendants are opened before anything is sent, and a process that started before its supposed parent is not taken as its child.
 - **Nothing ended by surprise.** windows-kill itself ends a process only when you ask: `SIGKILL` with `--allow-terminate`, `--force-after`, `--close-ends-process` after `SIGCLOSE`, or `--end-batch-prompt` for a skipped `cmd.exe` at its prompt; and never if the signal didn't go through. A signal can still end a program that doesn't handle it, as the real key or close would: Ctrl+C, Ctrl+Break, the close event or `SIGTERM` to a console program without a handler.
-- **Signed binaries** from 4.0.0-beta.9 on (SignPath), with build provenance attestations on every release file.
+- **Signed binaries** from 4.0.0-beta.9 on (SignPath), with build provenance attestations on the release zips, the npm package, the wheels, the NuGet package and `SHA256SUMS.txt`.
 
 ## What it doesn't promise
 
