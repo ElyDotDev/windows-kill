@@ -402,11 +402,20 @@ jobs:
           name: powershell-bins
           path: bindings/powershell/WindowsKill/bin/
           if-no-files-found: error
-      # The shared scenarios' target (tests/vectors/scenarios.json), for every package's tests.
+      # The shared scenarios' target (tests/vectors/scenarios.json) per architecture, for every package's tests:
+      # each picks its own, since a caller of another architecture takes other paths (the cross-architecture
+      # tests cover those).
+      - name: Collect the shared scenarios' targets
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'x86', 'arm64') {
+            New-Item -ItemType Directory -Force "scenario-targets/$arch" | Out-Null
+            Copy-Item "build-msvc/$arch/Release/wk_scenario_target.exe" "scenario-targets/$arch/"
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scenario-target
-          path: build-msvc/x64/Release/wk_scenario_target.exe
+          name: scenario-targets
+          path: scenario-targets/
           if-no-files-found: error
 
   # The Python package's wheel with the binaries above, built and tested on Windows: x64 on the oldest
@@ -435,11 +444,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scenario-target
-          path: ${{ github.workspace }}/scenario-target
-      - name: The shared scenarios' target
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGET=$env:GITHUB_WORKSPACE\scenario-target\wk_scenario_target.exe"
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: matrix.arch == 'x64'
         with:
@@ -531,11 +540,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scenario-target
-          path: ${{ github.workspace }}/scenario-target
-      - name: The shared scenarios' target
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGET=$env:GITHUB_WORKSPACE\scenario-target\wk_scenario_target.exe"
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.arch == 'x64'
         with:
@@ -994,11 +1003,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scenario-target
-          path: ${{ github.workspace }}/scenario-target
-      - name: The shared scenarios' target
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGET=$env:GITHUB_WORKSPACE\scenario-target\wk_scenario_target.exe"
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-bins
@@ -1086,11 +1095,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scenario-target
-          path: ${{ github.workspace }}/scenario-target
-      - name: The shared scenarios' target
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGET=$env:GITHUB_WORKSPACE\scenario-target\wk_scenario_target.exe"
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-bins
@@ -1149,11 +1158,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scenario-target
-          path: ${{ github.workspace }}/scenario-target
-      - name: The shared scenarios' target
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGET=$env:GITHUB_WORKSPACE\scenario-target\wk_scenario_target.exe"
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-bins
@@ -1214,11 +1223,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scenario-target
-          path: ${{ github.workspace }}/scenario-target
-      - name: The shared scenarios' target
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGET=$env:GITHUB_WORKSPACE\scenario-target\wk_scenario_target.exe"
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: powershell-bins
@@ -1262,11 +1271,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: scenario-target
-          path: ${{ github.workspace }}/scenario-target
-      - name: The shared scenarios' target
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
         shell: pwsh
-        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGET=$env:GITHUB_WORKSPACE\scenario-target\wk_scenario_target.exe"
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-bins
