@@ -24,10 +24,17 @@ BOOL WINAPI stay(DWORD) {
 /* Starts this program as `run <mode> <ready event name>` and waits for the event. 0 if it didn't get ready. Nothing
    is inherited: a caller reading this program's output through a pipe would otherwise wait for the target too. */
 DWORD start(const std::wstring& mode, DWORD flags) {
-    static int count = 0;
-    const std::wstring name =
-        L"Local\\wk-scenario-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++count);
+    /* A name no other event has: a launcher may get the PID of one before it, whose target still holds its event
+       (signaled). Opening that one would return before this target is ready. */
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    const std::wstring name = L"Local\\wk-scenario-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                              std::to_wstring(now.QuadPart) + L"-" + mode;
     const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, name.c_str());
+    if (ready != nullptr && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(ready);
+        return 0;
+    }
     wchar_t self[MAX_PATH] = {0};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     std::wstring command = L"\"" + std::wstring(self) + L"\" run " + mode + L" " + name;
@@ -81,7 +88,10 @@ int wmain(int argc, wchar_t* argv[]) {
     if (mode == L"tree" && start(L"exit-on-ctrl", 0) == 0) {
         return 4;
     }
-    SetEvent(ready);
+    if (ready != nullptr) {
+        SetEvent(ready);
+        CloseHandle(ready);
+    }
     Sleep(60000);
     return 3;
 }
