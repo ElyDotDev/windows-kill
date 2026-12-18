@@ -17,7 +17,6 @@ The first stable release of the rewrite: the C library, the command line, and th
 - A tree send that takes the root's handle (`wk_send_tree_handle`), so no package has to pass a PID for a process it holds.
 - A tracing callback, in place of today's trace to stderr.
 - Proposed, not yet decided: a dry run that reports what would be sent and why (the console, the process group, Ctrl+C ignored, the architecture, the method), sending nothing; and choosing targets by port or name, or reading PIDs from stdin.
-- `WM_QUIT` to a program's threads, only if a test shows a program it reaches that the window close doesn't.
 
 ## 4.2: process lifetime
 
@@ -33,5 +32,5 @@ Removes what 4.x keeps only for old users: the npm package's 0.3 interface (depr
 
 - **Work around Windows security.** It acts only on processes the caller can already open; it won't elevate, inject drivers, or take privileges it wasn't given.
 - **Signals Windows doesn't have.** It sends Ctrl+C, Ctrl+Break, the console close and shutdown events, a window close, and a forced end. There's no `SIGUSR1` or `SIGHUP` of its own on Windows.
-- **Replace the OS elsewhere.** On Linux and macOS the packages call the system's own `kill`; the library is for Windows.
+- **Replace the OS elsewhere.** The library is for Windows. On Linux and macOS the npm and Python packages call the system's own `kill`; the others report that they work on Windows only.
 - **Support Windows before 10 / Server 2016**, or the 0.3 and 1.x versions.
