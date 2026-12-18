@@ -1,6 +1,7 @@
 //! The shared scenarios (tests/vectors/scenarios.json), each a real send through this crate's API. They run where
-//! WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere, and in the published crate (no
-//! tests/), they're skipped.
+//! WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere,
+//! and in the published crate (no tests/), they're skipped. Each runs the target of its own architecture: a caller
+//! of another one takes other paths.
 #![cfg(windows)]
 
 use std::collections::HashMap;
@@ -39,9 +40,21 @@ fn kebab(debug: String) -> String {
 
 #[test]
 fn every_shared_scenario() {
-    let Ok(target) = std::env::var("WK_SCENARIO_TARGET") else {
+    let Ok(targets) = std::env::var("WK_SCENARIO_TARGETS") else {
         return;
     };
+    let arch = if cfg!(target_arch = "x86") {
+        "x86"
+    } else if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let target = std::path::Path::new(&targets).join(arch).join("wk_scenario_target.exe");
+    // Elevated (CI), the crate doesn't unpack its helpers: name the folder they were carried from.
+    if let Some(helpers) = option_env!("WINDOWS_KILL_CARRIES_HELPERS") {
+        windows_kill::set_helper_dir(std::path::Path::new(helpers)).unwrap();
+    }
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/scenarios.json");
     let all = scenarios(&std::fs::read_to_string(path).expect("read scenarios.json"));
     assert!(all.len() >= 10, "{} scenarios read", all.len());

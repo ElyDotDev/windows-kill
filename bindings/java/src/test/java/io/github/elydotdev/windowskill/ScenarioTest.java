@@ -25,7 +25,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
  * The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
- * WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere they're skipped.
+ * WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
+ * they're skipped. Each runs the target of its own architecture: a caller of another one takes other paths.
  */
 class ScenarioTest {
     private static final Pattern PAIR = Pattern.compile("\"(\\w+)\": (\"[^\"]*\"|[^,}]+)");
@@ -75,9 +76,12 @@ class ScenarioTest {
 
     // No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
     @TestFactory
-    @EnabledIfEnvironmentVariable(named = "WK_SCENARIO_TARGET", matches = ".+")
+    @EnabledIfEnvironmentVariable(named = "WK_SCENARIO_TARGETS", matches = ".+")
     List<DynamicTest> everySharedScenario() throws IOException {
-        String target = System.getenv("WK_SCENARIO_TARGET");
+        String arch = System.getProperty("os.arch");
+        arch = arch.equals("amd64") ? "x64" : arch.equals("aarch64") ? "arm64" : "x86";
+        String target = Paths.get(System.getenv("WK_SCENARIO_TARGETS"), arch, "wk_scenario_target.exe")
+                .toString();
         String json =
                 new String(Files.readAllBytes(Paths.get("../../tests/vectors/scenarios.json")), StandardCharsets.UTF_8);
         List<DynamicTest> tests = new ArrayList<>();

@@ -1,11 +1,13 @@
 """The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
-WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere they're skipped."""
+WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
+they're skipped. Each runs the target of its own architecture: a caller of another one takes other paths."""
 
 from __future__ import annotations
 
 import json
 import os
 import subprocess
+import sysconfig
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +15,13 @@ import pytest
 
 import windows_kill as wk
 
-TARGET = os.environ.get("WK_SCENARIO_TARGET")
+ARCH = {"win-amd64": "x64", "win32": "x86", "win-arm64": "arm64"}.get(sysconfig.get_platform(), "x64")
+TARGETS = os.environ.get("WK_SCENARIO_TARGETS")
+TARGET = os.path.join(TARGETS, ARCH, "wk_scenario_target.exe") if TARGETS else None
 VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors" / "scenarios.json"
 SCENARIOS = json.loads(VECTORS.read_text(encoding="utf-8"))["scenarios"]
 
-pytestmark = pytest.mark.skipif(not TARGET, reason="WK_SCENARIO_TARGET is not set")
+pytestmark = pytest.mark.skipif(not TARGET, reason="WK_SCENARIO_TARGETS is not set")
 
 
 def start(mode: str) -> int:

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,12 +16,18 @@ import (
 )
 
 // The shared scenarios (tests/vectors/scenarios.json), each a real send through this module's API. They run where
-// WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere they're skipped.
+// WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
+// they're skipped. Each runs the target of its own architecture: a caller of another one takes other paths.
 func TestSharedScenarios(t *testing.T) {
-	target := os.Getenv("WK_SCENARIO_TARGET")
-	if target == "" {
-		t.Skip("WK_SCENARIO_TARGET is not set")
+	targets := os.Getenv("WK_SCENARIO_TARGETS")
+	if targets == "" {
+		t.Skip("WK_SCENARIO_TARGETS is not set")
 	}
+	arch := map[string]string{"386": "x86", "arm64": "arm64"}[runtime.GOARCH]
+	if arch == "" {
+		arch = "x64"
+	}
+	target := filepath.Join(targets, arch, "wk_scenario_target.exe")
 	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "vectors", "scenarios.json"))
 	if err != nil {
 		t.Fatal(err)
