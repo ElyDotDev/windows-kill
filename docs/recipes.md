@@ -58,6 +58,25 @@ await killTree(child.pid, 'SIGINT', { forceAfter: 5000, endBatchPrompt: true });
 
 This fits apps that start tool servers with `npx` (MCP clients, for example): closing their stdin isn't always enough, and the servers otherwise stay behind as orphans.
 
+## Stop an MCP server, or any child that talks over stdin
+
+The MCP specification's stdio transport says how a client stops a server: close the server's stdin, wait for it to exit, and only then end it by force. On Windows the force step usually hits the wrong process: a server started through `npx` or `uvx` runs as `cmd.exe`, then `node` or `python`, and ending `cmd.exe` leaves the real server running. Signal the tree instead, while its root is still there:
+
+```js
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { killTree } from 'windows-kill';
+
+child.stdin.end(); // 1. the spec's own stop signal
+const exited = await Promise.race([once(child, 'exit').then(() => true), delay(2000).then(() => false)]);
+if (!exited) {
+  // 2. Ctrl+C to each process, deepest first; 3. end whatever is left after 3 s
+  await killTree(child.pid, 'SIGINT', { forceAfter: 3000, endBatchPrompt: true });
+}
+```
+
+In Python, the same last step is `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`. Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+
 ## Test a shutdown handler on Windows CI
 
 Node's `child.kill('SIGINT')` ends the child on Windows without running its handlers, so a test of your Ctrl+C handling can't use it. windows-kill delivers a real Ctrl+C:

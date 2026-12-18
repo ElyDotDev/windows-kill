@@ -4,6 +4,12 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Documentation
+- README: which architecture mixes get the direct thread (the same architecture, or x64 to 32-bit) and what the others lose: the close and shutdown events, `SIGTERM` to console programs, and Ctrl+C-ignored detection.
+- Which handler each signal reaches: programs without a console (Windows 11 24H2's `consoleAllocationPolicy`, used by PowerShell 7) still get every signal; only `--method=helper` can't reach them. Tested on Server 2025.
+- Recipes: stopping an MCP server (or any stdio child) in the order the MCP specification gives, with the tree send as the last step.
+- The alternatives: .NET 11's `Process.Signal` and Go's `Process.Signal` (only a kill on Windows), CliWrap, dotnet-stop and process-terminator.
+
 ## 4.0.0-beta.18
 
 Still a beta: details may change before 4.0.0.

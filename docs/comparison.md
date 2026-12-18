@@ -11,6 +11,8 @@ You want a program on Windows to shut down the way Ctrl+C would: run its cleanup
 | Python `os.kill` | no: the whole console | yes for `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` when the event can be sent; other values kill | your own console only | no | no |
 | Node.js `process.kill` | no | no: ends it at once | yes, by killing | no | no |
 | `tree-kill` (npm) | no | no: `taskkill /T /F` | yes, by killing | yes | no |
+| .NET 11 `Process.Signal` | no | no: only `SIGKILL` on Windows | yes, by killing | no | yes (by handle) |
+| Go `os.Process.Signal` | no | no: only `os.Kill` on Windows | yes, by killing | no | yes (by handle) |
 
 ## taskkill and Stop-Process
 
@@ -44,6 +46,19 @@ The windows-kill npm package's `kill(pid, 'SIGINT')` sends the real Ctrl+C, and 
 `tree-kill` is popular for ending a process with its children. On Windows it runs `taskkill /PID <pid> /T /F`, so whatever signal you pass, the whole tree is killed outright.
 
 windows-kill's `killTree` / `kill_tree` / `--tree` sends the signal you choose to each process, deepest first, so every one gets its chance to clean up. Add `forceAfter` (or `--force-after`) to end any the signal reached that are still running a few seconds later. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped, since it can go on to run the rest of its batch file once its children exit; it's never forced.
+
+## .NET and Go
+
+.NET 11's `Process.Signal` (and `SafeProcessHandle.Signal`) sends POSIX signals on Linux and macOS; on Windows it supports only `SIGKILL`, which is TerminateProcess, and throws `PlatformNotSupportedException` for the rest. Go's `os.Process.Signal` is the same: on Windows, sending `os.Interrupt` "is not implemented", and only `os.Kill` works. The windows-kill .NET and Go packages fill that gap (`ProcessKiller.Kill(process, Signal.Int)`, `windowskill.Kill(ctx, uint32(cmd.Process.Pid), windowskill.SigInt, nil)`).
+
+CliWrap's graceful cancellation sends Ctrl+C on Windows, but it starts every command in a new process group, and Windows turns Ctrl+C off in a new group, so the command never sees it.
+
+## Tools that do the same job
+
+- **dotnet-stop** (a .NET tool): one process, or PIDs piped in; tries `WM_CLOSE`, then Ctrl+C through a helper; `--kill` ends the tree after a timeout. Ctrl+C only, no other signals, no per-process tree send.
+- **process-terminator** (a Rust crate): Ctrl+C, Ctrl+Break or a window close to one process, through the caller's own console or a helper (the caller's own exe, started again); can also write to the process's stdin. One architecture: the caller's.
+
+windows-kill adds Ctrl+Break, the close and shutdown events, sends across architectures (x64 to 32-bit), whole trees one process at a time, the batch-prompt and Ctrl+C-ignored cases, and the same API in eight languages and a command line.
 
 ## PID reuse
 
