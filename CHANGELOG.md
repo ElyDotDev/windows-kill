@@ -16,6 +16,7 @@ Still a beta: details may change before 4.0.0.
 - Leaks and threads: thousands of calls to every function leave the handle, thread and memory counts where they were; 16 threads sending, waiting and cancelling at once all get a right answer.
 - Property tests with Hypothesis (Python) and fast-check (npm) for times, waits, signals and method lists; Hypothesis found the `OverflowError` above. The C API's argument rules are fuzzed against the header's statement of them, and a helper planted in the current folder or on PATH is shown never to run.
 - Weekly mutation testing (Stryker for npm, Stryker.NET, PIT for Java, cargo-mutants for Rust) and a link check of the docs (lychee), weekly and on pull requests that change them.
+- Shared scenarios (`tests/vectors/scenarios.json`): 15 real sends (each signal, waits, Ctrl+C ignored, the Ctrl+Break fallback, force, a gone process, helper only, trees, exists) that the CLI and every package run through their own API, against one test program started in a console of its own, so each package must give the same result.
 - Coverage is now a gate: a pull request fails below 80% overall or below 80% of its own changed lines (it was 75% before this release).
 
 ## 4.0.0-beta.17

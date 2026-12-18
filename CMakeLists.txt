@@ -415,6 +415,7 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk_ctrl_child wk_sibling_host)
         wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp DEPENDS wk-cli wk_ctrl_child)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
+        wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
         # Leaks (handles, threads, memory over thousands of calls) and many threads at once.
         wk_test_program(wk_stress_test LIBRARY SOURCES tests/integration/stress_test.cpp DEPENDS wk_ctrl_child)
         target_link_libraries(wk_stress_test PRIVATE psapi)
@@ -451,6 +452,14 @@ if(WK_BUILD_TESTS)
         add_test(NAME stress COMMAND wk_stress_test ${WK_CHILD} ${WK_TEST_SCRATCH})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI})
+        # The shared scenarios (tests/vectors/scenarios.json) through the CLI; every package runs them too.
+        # Not where there's no PowerShell to run it: a cross-build on Linux, which runs no integration test.
+        find_program(WK_POWERSHELL NAMES powershell pwsh HINTS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")
+        if(WK_POWERSHELL)
+            add_test(NAME scenarios COMMAND ${WK_POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios.ps1 ${WK_CLI} $<TARGET_FILE:wk_scenario_target>)
+            set_tests_properties(scenarios PROPERTIES RUN_SERIAL TRUE TIMEOUT 600 LABELS integration)
+        endif()
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
                              sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
