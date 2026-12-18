@@ -691,7 +691,7 @@ fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTree
     })
 }
 
-/// The library's version, as written in its header: "4.0.0-beta.18".
+/// The library's version, as written in its header: "4.0.0-beta.19".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
 }

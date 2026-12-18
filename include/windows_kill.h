@@ -54,11 +54,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.18" makes this 4.0.0-beta.18; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.19" makes this 4.0.0-beta.19; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.18"
+#define WK_VERSION_PRERELEASE "beta.19"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -437,7 +437,7 @@ WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.18", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.19", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */

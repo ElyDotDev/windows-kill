@@ -16,12 +16,12 @@ import java.util.function.Function;
  * }</pre>
  */
 public final class ProcessKiller {
-    /** This package's version, which the library it loads must have: "4.0.0-beta.18". */
-    public static final String VERSION = "4.0.0-beta.18";
+    /** This package's version, which the library it loads must have: "4.0.0-beta.19". */
+    public static final String VERSION = "4.0.0-beta.19";
 
     private ProcessKiller() {}
 
-    /** The loaded library's version, as written in its header: "4.0.0-beta.18". */
+    /** The loaded library's version, as written in its header: "4.0.0-beta.19". */
     public static String libraryVersion() {
         return WkNative.lib().wk_version_string();
     }
