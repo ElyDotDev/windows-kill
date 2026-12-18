@@ -8,6 +8,9 @@ using System.Text.RegularExpressions;
 using WindowsKill;
 using Xunit;
 
+// The tests start and signal real processes: one at a time, not this class beside ProcessKillerTests.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace WindowsKill.Tests;
 
 // The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
