@@ -3,10 +3,13 @@
 # Usage: scenarios.ps1 <windows-kill.exe> <wk_scenario_target.exe>
 param([Parameter(Mandatory)] [string] $Cli, [Parameter(Mandatory)] [string] $Target)
 
-$vectors = Get-Content (Join-Path $PSScriptRoot 'vectors/scenarios.json') -Raw | ConvertFrom-Json
+# Stop on a missing or broken file (only here: script-wide, 5.1 would also stop on the CLI's stderr lines).
+$vectors = Get-Content (Join-Path $PSScriptRoot 'vectors/scenarios.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+$scenarios = @($vectors.scenarios | Where-Object { $_ -and $_.name }) # @($null) counts 1
+if ($scenarios.Count -eq 0) { 'no scenarios in tests/vectors/scenarios.json'; exit 1 }
 $failures = 0
 $started = @()
-foreach ($s in $vectors.scenarios) {
+foreach ($s in $scenarios) {
     $tpid = [int]((& $Target $s.target) | Select-Object -First 1)
     $started += $tpid
     $arguments = @('--json')
@@ -44,5 +47,5 @@ foreach ($s in $vectors.scenarios) {
 Get-CimInstance Win32_Process -Filter "Name='wk_scenario_target.exe'" |
     Where-Object { $started -contains $_.ProcessId -or $started -contains $_.ParentProcessId } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-"$failures of $(@($vectors.scenarios).Count) scenarios failed"
+"$failures of $($scenarios.Count) scenarios failed"
 exit $failures
