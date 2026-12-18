@@ -1,0 +1,125 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using WindowsKill;
+using Xunit;
+
+namespace WindowsKill.Tests;
+
+// The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
+// WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere they pass without sending anything.
+public class ScenarioTests
+{
+    static readonly string? Target = Environment.GetEnvironmentVariable("WK_SCENARIO_TARGET");
+
+    static JsonElement[] Load()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "tests", "vectors", "scenarios.json")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir!.FullName, "tests", "vectors", "scenarios.json")));
+        return json.RootElement.GetProperty("scenarios").EnumerateArray().Select(s => s.Clone()).ToArray();
+    }
+
+    public static IEnumerable<object[]> Names() => Load().Select(s => new object[] { s.GetProperty("name").GetString()! });
+
+    static string Kebab(string name) => Regex.Replace(name, "(?<=[a-z0-9])([A-Z])", "-$1").ToLowerInvariant();
+
+    static int Start(string mode)
+    {
+        using var p = Process.Start(new ProcessStartInfo(Target!, mode) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        string output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        Assert.Equal(0, p.ExitCode);
+        return int.Parse(output.Trim());
+    }
+
+    // No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void Scenario(string name)
+    {
+        if (Target == null)
+        {
+            return;
+        }
+        var s = Load().Single(x => x.GetProperty("name").GetString() == name);
+        string Text(string key) => s.GetProperty(key).ToString();
+        bool Has(string key) => s.TryGetProperty(key, out _);
+        int pid = Start(Text("target"));
+        var actual = new Dictionary<string, string>();
+        if (Text("call") == "exists")
+        {
+            actual["exists"] = ProcessKiller.Exists(pid).ToString().ToLowerInvariant();
+        }
+        else
+        {
+            var signal = Text("signal") switch
+            {
+                "SIGINT" => Signal.Int,
+                "SIGBREAK" => Signal.Break,
+                "SIGCLOSE" => Signal.Close,
+                "SIGTERM" => Signal.Term,
+                "SIGKILL" => Signal.Kill,
+                var other => throw new ArgumentException(other),
+            };
+            var options = new KillOptions
+            {
+                Wait = Has("wait_ms") ? TimeSpan.FromMilliseconds(s.GetProperty("wait_ms").GetInt32()) : null,
+                ForceAfter = Has("force_after_ms") ? TimeSpan.FromMilliseconds(s.GetProperty("force_after_ms").GetInt32()) : null,
+                Methods = Has("methods")
+                    ? Text("methods").Split(',').Aggregate(Methods.None, (all, m) => all | Enum.Parse<Methods>(m, ignoreCase: true))
+                    : null,
+                BreakIfCtrlCIgnored = Has("break_if_ctrl_c_ignored") && s.GetProperty("break_if_ctrl_c_ignored").GetBoolean(),
+                DescendantsOnly = Has("descendants_only") && s.GetProperty("descendants_only").GetBoolean(),
+            };
+            if (Text("call") == "tree")
+            {
+                var tree = ProcessKiller.KillTree(pid, signal, options);
+                actual["ok"] = tree.Ok.ToString().ToLowerInvariant();
+                actual["count"] = tree.Processes.Count.ToString();
+                Assert.All(tree.Processes, p => Assert.True(p.Result?.Exited == true, $"{p}"));
+            }
+            else
+            {
+                try
+                {
+                    var r = ProcessKiller.Kill(pid, signal, options);
+                    actual["ok"] = "true";
+                    actual["status"] = r.Requested ? "requested" : "ok";
+                    actual["method"] = r.Method == Methods.None ? "" : Kebab(r.Method.ToString());
+                    actual["exited"] = r.Exited?.ToString().ToLowerInvariant() ?? "";
+                    actual["forced"] = r.Forced.ToString().ToLowerInvariant();
+                    actual["ctrl_c_ignored"] = r.CtrlCIgnored.ToString().ToLowerInvariant();
+                    actual["sent_break"] = r.SentBreak.ToString().ToLowerInvariant();
+                }
+                catch (WindowsKillException e)
+                {
+                    actual["ok"] = "false";
+                    actual["status"] = Kebab(e.Status.ToString());
+                }
+            }
+        }
+        foreach (var key in new[] { "ok", "status", "method", "exited", "forced", "ctrl_c_ignored", "sent_break", "count", "exists" })
+        {
+            if (Has(key))
+            {
+                // JsonElement.ToString() gives True/False for booleans and "" for null.
+                string want = s.GetProperty(key).ValueKind switch
+                {
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    _ => Text(key),
+                };
+                Assert.True(actual.TryGetValue(key, out var got) && got == want, $"{name}: {key} {got}, not {want}");
+            }
+        }
+    }
+}
