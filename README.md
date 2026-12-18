@@ -106,7 +106,7 @@ When that isn't possible, a helper attaches to the target's console and presses 
 
 Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`.
 
-`SIGTERM` closes the app's windows, and `SIGKILL` ends the process. [include/windows_kill.h](include/windows_kill.h) has every detail and limit.
+`SIGTERM` closes the app's windows, and `SIGKILL` ends the process. [include/windows_kill.h](include/windows_kill.h) has every detail and limit. [Architecture](docs/architecture.md) walks through the pieces and a send step by step.
 
 ## Library
 The C API is in [include/windows_kill.h](include/windows_kill.h): plain C11, `__cdecl`, fixed-width types and plain structs, so you can call it from almost any language (from C#, use `CallingConvention.Cdecl`).
@@ -189,6 +189,8 @@ This program will not transfer any information to other networked systems unless
 
 ## Contributing
 Contributions of every size are welcome. The [contributing guide](CONTRIBUTING.md) shows how to build, test and send a change.
+
+Also: the [architecture](docs/architecture.md), [security: what to expect and why](docs/security.md), the [roadmap](ROADMAP.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 [MIT](LICENSE). Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev).
