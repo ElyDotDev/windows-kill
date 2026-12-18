@@ -1,0 +1,54 @@
+# The shared scenarios (tests/vectors/scenarios.json), each a real send through this module. They run where
+# WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere they're skipped. The module has no
+# method choice, so a scenario with methods is skipped too.
+
+BeforeDiscovery {
+    $vectors = Get-Content (Join-Path $PSScriptRoot '..\..\..\tests\vectors\scenarios.json') -Raw | ConvertFrom-Json
+    $script:scenarios = @($vectors.scenarios | ForEach-Object { @{ S = $_; Name = $_.name } })
+    $script:noTarget = -not $env:WK_SCENARIO_TARGET
+}
+
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1') -Force
+}
+
+# No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
+Describe 'Shared scenarios' {
+    It '<Name>' -ForEach $script:scenarios -Skip:($script:noTarget) {
+        if ($S.PSObject.Properties['methods']) {
+            Set-ItResult -Skipped -Because 'the module has no method choice'
+            return
+        }
+        $tpid = [int]((& $env:WK_SCENARIO_TARGET $S.target) | Select-Object -First 1)
+        $LASTEXITCODE | Should -Be 0
+        $actual = @{}
+        if ($S.call -eq 'exists') {
+            $actual.exists = Test-Process $tpid
+        } else {
+            $params = @{ Id = $tpid; Signal = $S.signal; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'failed' }
+            if ($null -ne $S.wait_ms) { $params.Wait = $S.wait_ms / 1000 }
+            if ($null -ne $S.force_after_ms) { $params.ForceAfter = $S.force_after_ms / 1000 }
+            if ($S.break_if_ctrl_c_ignored) { $params.BreakIfCtrlCIgnored = $true }
+            if ($S.call -eq 'tree') { if ($S.descendants_only) { $params.DescendantsOnly = $true } else { $params.Tree = $true } }
+            $r = Send-ProcessSignal @params 3>$null
+            # A failure is an error whose target is the result, and whose ID names the CLI's exit code.
+            $code = 0
+            if ($failed) {
+                $r = $failed[0].TargetObject
+                $code = [int]($failed[0].FullyQualifiedErrorId -replace '^WindowsKill\.Exit(\d+).*', '$1')
+            }
+            $code | Should -Be $S.cli_exit
+            $actual = @{
+                ok = $r.Ok; status = $r.Status; method = $r.Method; exited = $r.Exited; forced = $r.Forced
+                ctrl_c_ignored = $r.CtrlCIgnored; sent_break = $r.SentBreak
+            }
+            if ($S.call -eq 'tree') {
+                $actual.count = @($r.Processes).Count
+                foreach ($p in $r.Processes) { "$($p.Pid) $($p.Ok) $($p.Exited)" | Should -Be "$($p.Pid) True True" }
+            }
+        }
+        foreach ($key in 'ok', 'status', 'method', 'exited', 'forced', 'ctrl_c_ignored', 'sent_break', 'count', 'exists') {
+            if ($S.PSObject.Properties[$key]) { "${key}: $($actual[$key])" | Should -Be "${key}: $($S.$key)" }
+        }
+    }
+}
