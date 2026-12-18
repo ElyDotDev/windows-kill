@@ -1,0 +1,20 @@
+{
+  "comment": "Real sends that the CLI and every package run, each through its own API, against wk_scenario_target.exe (tests/integration/scenario_target.cpp), which starts the target in a console of its own and prints its PID. One scenario per line, flat, so a test can read it without a JSON library. Inputs: target (the target's mode), call (kill, tree or exists), signal, wait_ms, force_after_ms, methods (comma-separated), break_if_ctrl_c_ignored, descendants_only. Expected: ok, status (as in result-names.json), method, exited (null: not waited for), forced, ctrl_c_ignored, sent_break, count (a tree's processes, each ok and exited), exists, and cli_exit (the CLI's exit code). A key that's absent isn't checked. method is checked only where it's forced: a 32-bit or ARM64 caller reaches this x64 target through the helper, not kernel32.",
+  "scenarios": [
+    {"name": "sigint-ends", "target": "exit-on-ctrl", "call": "kill", "signal": "SIGINT", "wait_ms": 10000, "ok": true, "status": "ok", "exited": true, "forced": false, "ctrl_c_ignored": false, "cli_exit": 0},
+    {"name": "sigbreak-ends", "target": "exit-on-ctrl", "call": "kill", "signal": "SIGBREAK", "wait_ms": 10000, "ok": true, "status": "ok", "exited": true, "forced": false, "cli_exit": 0},
+    {"name": "sigclose-ends", "target": "exit-on-ctrl", "call": "kill", "signal": "SIGCLOSE", "wait_ms": 10000, "ok": true, "status": "ok", "exited": true, "cli_exit": 0},
+    {"name": "sigterm-closes-the-console-window", "target": "exit-on-ctrl", "call": "kill", "signal": "SIGTERM", "wait_ms": 10000, "ok": true, "status": "requested", "method": "window", "exited": true, "cli_exit": 0},
+    {"name": "sigkill-ends-a-process-that-ignores-everything", "target": "ignore-all", "call": "kill", "signal": "SIGKILL", "wait_ms": 10000, "ok": true, "status": "ok", "method": "terminate", "exited": true, "forced": false, "cli_exit": 0},
+    {"name": "ctrl-c-ignored-still-running", "target": "ignore-ctrl-c", "call": "kill", "signal": "SIGINT", "wait_ms": 1500, "ok": true, "status": "ok", "exited": false, "forced": false, "ctrl_c_ignored": true, "sent_break": false, "cli_exit": 8},
+    {"name": "ctrl-c-ignored-break-instead", "target": "ignore-ctrl-c", "call": "kill", "signal": "SIGINT", "wait_ms": 10000, "break_if_ctrl_c_ignored": true, "ok": true, "status": "ok", "exited": true, "ctrl_c_ignored": true, "sent_break": true, "cli_exit": 0},
+    {"name": "force-after", "target": "ignore-all", "call": "kill", "signal": "SIGINT", "wait_ms": 10000, "force_after_ms": 1000, "ok": true, "status": "ok", "exited": true, "forced": true, "cli_exit": 0},
+    {"name": "not-waited-for", "target": "exit-on-ctrl", "call": "kill", "signal": "SIGINT", "ok": true, "status": "ok", "exited": null, "forced": false, "cli_exit": 0},
+    {"name": "no-such-process", "target": "gone", "call": "kill", "signal": "SIGINT", "ok": false, "status": "no-such-process", "cli_exit": 3},
+    {"name": "helper-only", "target": "exit-on-ctrl", "call": "kill", "signal": "SIGINT", "wait_ms": 10000, "methods": "helper", "ok": true, "status": "ok", "method": "helper", "exited": true, "cli_exit": 0},
+    {"name": "tree", "target": "tree", "call": "tree", "signal": "SIGINT", "wait_ms": 10000, "ok": true, "count": 2, "cli_exit": 0},
+    {"name": "descendants-only", "target": "tree", "call": "tree", "signal": "SIGINT", "wait_ms": 10000, "descendants_only": true, "ok": true, "count": 1, "cli_exit": 0},
+    {"name": "exists", "target": "exit-on-ctrl", "call": "exists", "exists": true, "cli_exit": 0},
+    {"name": "exists-gone", "target": "gone", "call": "exists", "exists": false, "cli_exit": 3}
+  ]
+}
