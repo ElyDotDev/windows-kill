@@ -1,15 +1,19 @@
 # The shared scenarios (tests/vectors/scenarios.json), each a real send through this module. They run where
-# WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere they're skipped. The module has no
+# WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
+# they're skipped. The target is the machine's architecture, as the module's windows-kill.exe is. The module has no
 # method choice, so a scenario with methods is skipped too.
 
 BeforeDiscovery {
     $vectors = Get-Content (Join-Path $PSScriptRoot '..\..\..\tests\vectors\scenarios.json') -Raw | ConvertFrom-Json
     $script:scenarios = @($vectors.scenarios | ForEach-Object { @{ S = $_; Name = $_.name } })
-    $script:noTarget = -not $env:WK_SCENARIO_TARGET
+    $script:noTarget = -not $env:WK_SCENARIO_TARGETS
 }
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1') -Force
+    $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+    $arch = switch ($native) { 'ARM64' { 'arm64' } 'AMD64' { 'x64' } default { 'x86' } }
+    $script:target = Join-Path $env:WK_SCENARIO_TARGETS "$arch\wk_scenario_target.exe"
 }
 
 # No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
@@ -19,7 +23,7 @@ Describe 'Shared scenarios' {
             Set-ItResult -Skipped -Because 'the module has no method choice'
             return
         }
-        $tpid = [int]((& $env:WK_SCENARIO_TARGET $S.target) | Select-Object -First 1)
+        $tpid = [int]((& $script:target $S.target) | Select-Object -First 1)
         $LASTEXITCODE | Should -Be 0
         $actual = @{}
         if ($S.call -eq 'exists') {

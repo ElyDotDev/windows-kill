@@ -11,10 +11,16 @@ using Xunit;
 namespace WindowsKill.Tests;
 
 // The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
-// WK_SCENARIO_TARGET names wk_scenario_target.exe (CI's Windows jobs); elsewhere they pass without sending anything.
+// WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere they
+// pass without sending anything. Each runs the target of its own architecture: a caller of another one takes other paths.
 public class ScenarioTests
 {
-    static readonly string? Target = Environment.GetEnvironmentVariable("WK_SCENARIO_TARGET");
+    static readonly string? Targets = Environment.GetEnvironmentVariable("WK_SCENARIO_TARGETS");
+
+    static readonly string? Target = Targets == null
+        ? null
+        : Path.Combine(Targets, System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+            "wk_scenario_target.exe");
 
     static JsonElement[] Load()
     {
