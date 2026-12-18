@@ -9,6 +9,7 @@ Still a beta: details may change before 4.0.0.
 - Which handler each signal reaches: programs without a console (Windows 11 24H2's `consoleAllocationPolicy`, used by PowerShell 7) still get every signal; only `--method=helper` can't reach them. Tested on Server 2025.
 - Recipes: stopping an MCP server (or any stdio child) in the order the MCP specification gives, with the tree send as the last step.
 - The alternatives: .NET 11's `Process.Signal` and Go's `Process.Signal` (only a kill on Windows), CliWrap, dotnet-stop and process-terminator.
+- New: the architecture (docs/architecture.md), security (docs/security.md: what to expect, the threat model and why the design meets it), and the roadmap (ROADMAP.md). The code of conduct moved from CONTRIBUTING.md to CODE_OF_CONDUCT.md.
 
 ## 4.0.0-beta.18
 
