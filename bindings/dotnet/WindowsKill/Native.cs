@@ -4,8 +4,10 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 // windows_kill.dll from the package (or this assembly's folder), the app's folder or System32: never the current
-// folder or PATH, where another program could have put one.
-[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+// folder, PATH or a folder the host added with AddDllDirectory (SafeDirectories would include those).
+[assembly: DefaultDllImportSearchPaths(
+    DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32
+)]
 
 namespace WindowsKill;
 
