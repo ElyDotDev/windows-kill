@@ -32,7 +32,9 @@
       "Bash(git push * --delete*)",
       "Bash(git push * :*)",
       "PowerShell(git push * --delete*)",
-      "PowerShell(git push * :*)"
+      "PowerShell(git push * :*)",
+      "Bash(git push --delete*)",
+      "PowerShell(git push --delete*)"
     ],
     "deny": [
       "Bash(git push --force*)",
@@ -46,7 +48,9 @@
       "PowerShell(git push * --force*)",
       "PowerShell(git push * -f*)",
       "PowerShell(git push * +*)",
-      "PowerShell(git push * --mirror*)"
+      "PowerShell(git push * --mirror*)",
+      "Bash(git push --mirror*)",
+      "PowerShell(git push --mirror*)"
     ]
   }
 }
