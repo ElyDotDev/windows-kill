@@ -28,14 +28,25 @@
       "PowerShell(*Stop-Process*)",
       "Edit(.signpath/**)",
       "Edit(scripts/signing.ps1)",
-      "Edit(.github/workflows/release.yml)"
+      "Edit(.github/workflows/release.yml)",
+      "Bash(git push * --delete*)",
+      "Bash(git push * :*)",
+      "PowerShell(git push * --delete*)",
+      "PowerShell(git push * :*)"
     ],
     "deny": [
       "Bash(git push --force*)",
       "Bash(git push -f*)",
       "Bash(git push * --force*)",
       "Bash(git push * -f*)",
-      "Bash(git push * +*)"
+      "Bash(git push * +*)",
+      "Bash(git push * --mirror*)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
+      "PowerShell(git push * --force*)",
+      "PowerShell(git push * -f*)",
+      "PowerShell(git push * +*)",
+      "PowerShell(git push * --mirror*)"
     ]
   }
 }
