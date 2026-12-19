@@ -40,5 +40,5 @@ Read the source of truth rather than this summary:
 
 A statement about what a runtime or Windows version does goes in the "Tested" table only after a real run
 on Windows, with the windows-kill version, the Windows build and the target. Otherwise it goes under "From
-the documentation", or is reported as not tested. Agent-driven runs follow `CLAUDE.md`'s process rules and
+the documentation", or is reported as not tested. Agent-driven runs follow `AGENTS.md`'s process rules and
 the `windows-test-debug` skill.

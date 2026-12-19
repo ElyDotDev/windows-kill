@@ -23,7 +23,7 @@ description: Find, run and read windows-kill's Windows tests (CTest integration 
   tests send real Ctrl events: run them from a desktop session, not over SSH or as a service.
 - On the test VMs: the `vm-tests` skill (a fixed subset, after approval).
 - Only processes the test launched are signaled. Don't point a test or the CLI at another PID; follow the
-  process rules in `CLAUDE.md`. Don't run downloaded binaries; builds from this repository are fine.
+  process rules in `AGENTS.md`. Don't run downloaded binaries; builds from this repository are fine.
 
 ## Reading a failure
 

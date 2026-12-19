@@ -55,8 +55,8 @@ such as no hosts file or no binaries). Quote each VM's overview line, and classi
   result within about an hour). Its task may still be running on the VM.
 - **not run:** a VM not in the hosts file, the x86 tests without an x86 tree, and everything outside the
   fixed subset in `scripts/run-vm-tests.ps1`. CTest (`CMakeLists.txt`) also has `stress`, `service`,
-  `scenarios`, `abi`, `c_header` and most of the `cli_*` usage tests (the VM script has 11 of them);
-  every binding's tests are outside it too.
+  `scenarios`, `abi`, `c_header` and `cli_*` usage tests that the VM script lacks (compare its
+  `Invoke-Test` lines); every binding's tests are outside it too.
 
 Never describe a passing run as "all Windows tests passed": it is the VM subset, on those VMs, for that
 build.

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(scripts/check.sh *)",
+      "Bash(scripts/format.sh *)",
+      "Bash(scripts/check-commit-msg.sh *)"
+    ],
+    "ask": [
+      "Bash(*run-vm-tests.sh*)",
+      "Bash(*run-vm-tests.ps1*)",
+      "Bash(ctest*)",
+      "Bash(windows-kill *)",
+      "Bash(*windows-kill.exe*)",
+      "Bash(*taskkill*)",
+      "Bash(*Stop-Process*)",
+      "Bash(kill *)",
+      "Bash(pkill *)",
+      "Bash(killall *)",
+      "PowerShell(*run-vm-tests*)",
+      "PowerShell(ctest*)",
+      "PowerShell(windows-kill *)",
+      "PowerShell(*windows-kill.exe*)",
+      "PowerShell(*taskkill*)",
+      "PowerShell(*Stop-Process*)"
+    ]
+  }
+}
