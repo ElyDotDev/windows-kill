@@ -270,3 +270,4 @@ scripts/vm-hosts.txt
 # Claude Code: personal notes and settings
 CLAUDE.local.md
 .claude/settings.local.json
+.claude/scheduled_tasks.lock
