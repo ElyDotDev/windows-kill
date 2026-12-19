@@ -22,7 +22,14 @@
       "PowerShell(windows-kill *)",
       "PowerShell(*windows-kill.exe*)",
       "PowerShell(*taskkill*)",
-      "PowerShell(*Stop-Process*)"
+      "PowerShell(*Stop-Process*)",
+      "Edit(.signpath/**)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)"
     ]
   }
 }
