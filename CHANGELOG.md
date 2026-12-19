@@ -5,7 +5,7 @@
 Still a beta: details may change before 4.0.0.
 
 ### Contributing
-- Guidance for AI coding agents: `AGENTS.md` (which `CLAUDE.md` imports), rules for the native code and the bindings, and skills for Windows signaling, API and ABI changes, binding impact, Windows test debugging and the VM tests (`.claude/`). Shared Claude Code settings (`.claude/settings.json`) ask before VM runs, `ctest` and commands that signal or end processes, ask before edits to `.signpath/`, refuse force pushes, and allow `scripts/check.sh` and `scripts/format.sh`.
+- Guidance for AI coding agents: `AGENTS.md` (which `CLAUDE.md` imports), rules for the native code and the bindings, and skills for Windows signaling, API and ABI changes, binding impact, Windows test debugging and the VM tests (`.claude/`). Shared Claude Code settings (`.claude/settings.json`) ask before VM runs, `ctest` and commands that signal or end processes, ask before edits to `.signpath/`, `scripts/signing.ps1` and the release workflow, refuse force pushes (`+` refspecs included), and allow `scripts/check.sh` and `scripts/format.sh`.
 
 ## 4.0.0-beta.19
 

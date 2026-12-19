@@ -4,7 +4,10 @@
     "allow": [
       "Bash(scripts/check.sh *)",
       "Bash(scripts/format.sh *)",
-      "Bash(scripts/check-commit-msg.sh *)"
+      "Bash(scripts/check-commit-msg.sh *)",
+      "Bash(./scripts/check.sh *)",
+      "Bash(./scripts/format.sh *)",
+      "Bash(./scripts/check-commit-msg.sh *)"
     ],
     "ask": [
       "Bash(*run-vm-tests.sh*)",
@@ -23,13 +26,16 @@
       "PowerShell(*windows-kill.exe*)",
       "PowerShell(*taskkill*)",
       "PowerShell(*Stop-Process*)",
-      "Edit(.signpath/**)"
+      "Edit(.signpath/**)",
+      "Edit(scripts/signing.ps1)",
+      "Edit(.github/workflows/release.yml)"
     ],
     "deny": [
       "Bash(git push --force*)",
       "Bash(git push -f*)",
       "Bash(git push * --force*)",
-      "Bash(git push * -f*)"
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)"
     ]
   }
 }
