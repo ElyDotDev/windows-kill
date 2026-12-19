@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Contributing
+- Guidance for Claude Code: `CLAUDE.md`, rules for the native code and the bindings, and skills for Windows signaling, API and ABI changes, binding impact, Windows test debugging and the VM tests (`.claude/`).
+
 ## 4.0.0-beta.19
 
 Still a beta: details may change before 4.0.0.

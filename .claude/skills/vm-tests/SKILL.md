@@ -1,0 +1,62 @@
+---
+name: vm-tests
+description: Run windows-kill's existing Windows VM test workflow (scripts/run-vm-tests.sh with scripts/run-vm-tests.ps1) and report its outcome per VM as passed, failed, unavailable, interrupted or not run. Use when asked to test a build on the Windows VMs, or to read a VM test run's output. Always ask the maintainer before starting a run.
+---
+
+# VM tests
+
+Use the existing scripts as they are. There is no option to pick VMs or tests: don't invent one, and don't
+edit `scripts/vm-hosts.txt`, SSH settings, keys or the VMs' setup.
+
+## Before a run: ask
+
+State what will happen, then wait for an explicit yes. A run, on every VM listed in
+`scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`):
+
+- creates `C:\wk` (and `C:\wk\x86`, `C:\wk\test-scratch`);
+- ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`;
+- copies the binaries and `run-vm-tests.ps1` there, overwriting the old ones, and deletes the old
+  `C:\wk\test-results.txt`;
+- creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
+  session (`/IT`). The tests start their own child programs and send them real Ctrl events and window
+  closes.
+- leaves the binaries, the outputs (`C:\wk\test-out-<name>.txt`) and the task in place afterwards.
+
+## The run
+
+1. Build the trees (local, no processes signaled): `scripts/check.sh c` makes `out/check-mingw` (x64) and
+   `out/check-mingw32` (x86). The script takes the top-level `*.exe` and `*.dll` of a flat MinGW tree;
+   Visual Studio trees (`Release\` subfolders) don't fit.
+2. Run, after the yes:
+   `WK_KEY='<Windows path of the VM key>' scripts/run-vm-tests.sh out/check-mingw out/check-mingw32`
+   - `WK_KEY` comes from the maintainer or their environment. Never read, print or copy the key itself.
+   - `WK_SSH_DIR` (where `ssh.exe` and `scp.exe` are) and `WK_VM_JOBS` (how many VMs at once) are optional.
+   - Without the x86 tree, the x86 tests are skipped: report them as not run.
+3. It takes several minutes. Run it in the background and wait for it to exit; don't poll it.
+
+Print VM names and outcomes, not addresses or account details, unless the maintainer asks.
+
+## Reading the result
+
+Each VM's block has `MACHINE:` and `BUILD:` lines, one line per test (`PASS`, `FAIL` or `TIMEOUT`, with exit
+code and time), skipped checks, and for a failure its `FAILED` lines and last output lines; then `SUMMARY:`.
+The `== overview` section has one line per VM.
+
+The exit code alone can't be trusted: 1 means a test failed **or** a VM didn't finish (2 is a setup error,
+such as no hosts file or no binaries). Quote each VM's overview line, and classify each VM:
+
+- **passed:** `SUMMARY: N passed, 0 failed, 0 timed out, of N; K with skipped checks`. Say "passed the VM
+  subset (N tests)", and list the skipped checks.
+- **failed:** a `SUMMARY` with failures or timeouts; name each `FAIL` or `TIMEOUT` test and quote its
+  `FAILED` lines.
+- **unavailable:** `cannot reach`, `<user> is not logged on`, or `copy failed`, shown as `did not finish`
+  in the overview. Not a test failure.
+- **interrupted:** the run stopped (exit 130 or 143, or no overview), or a VM printed `not-finished` (no
+  result within about an hour). Its task may still be running on the VM.
+- **not run:** a VM not in the hosts file, the x86 tests without an x86 tree, and everything outside the
+  fixed subset in `scripts/run-vm-tests.ps1`. CTest (`CMakeLists.txt`) also has `stress`, `service`,
+  `scenarios`, `abi`, `c_header` and most of the `cli_*` usage tests (the VM script has 11 of them);
+  every binding's tests are outside it too.
+
+Never describe a passing run as "all Windows tests passed": it is the VM subset, on those VMs, for that
+build.
