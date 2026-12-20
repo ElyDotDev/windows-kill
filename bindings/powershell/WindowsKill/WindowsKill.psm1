@@ -130,7 +130,8 @@ function Send-ProcessSignal {
     parent sees it as interrupted.
 
     .PARAMETER CloseEndsProcess
-    With SIGCLOSE: end the process after its close handler returns, as a real console close does.
+    With SIGCLOSE: seconds to wait for the close handler to return, then end the process if it's still running, as a
+    real console close does (Windows gives it 5).
 
     .EXAMPLE
     Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10
@@ -158,7 +159,8 @@ function Send-ProcessSignal {
         [switch]$AllowThreadQuit,
         [switch]$BreakIfCtrlCIgnored,
         [switch]$CtrlCExitCode,
-        [switch]$CloseEndsProcess
+        [ValidateRange(0.001, 3600)]
+        [double]$CloseEndsProcess = -1
     )
     begin {
         if (-not (Test-Path -LiteralPath $script:Exe)) {
@@ -183,10 +185,12 @@ function Send-ProcessSignal {
         if ($EndBatchPrompt -and ($Tree -or $DescendantsOnly) -and $Signal -in 'SIGINT', 'SIGBREAK') {
             $action += ', and end a cmd.exe left at "Terminate batch job (Y/N)?"'
         }
-        if ($CloseEndsProcess) { $options.Add('--close-ends-process') }
         # Whole milliseconds, a positive time never 0, as the other packages round.
         if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
         if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+        if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
+            $options.Add("--close-ends-process=$([math]::Ceiling($CloseEndsProcess * 1000))")
+        }
     }
     process {
         foreach ($processId in $Id) {

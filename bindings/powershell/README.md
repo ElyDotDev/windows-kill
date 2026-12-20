@@ -32,7 +32,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | `-AllowThreadQuit` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `no-window`. Added in 4.0.0-beta.15. |
 | `-BreakIfCtrlCIgnored` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send SIGCLOSE or SIGTERM to end it. |
 | `-CtrlCExitCode` | `SIGKILL` and `-ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
-| `-CloseEndsProcess` | With `SIGCLOSE`, ends the process after its handler, as a real console close does. |
+| `-CloseEndsProcess` | With `SIGCLOSE`, seconds to wait for its close handler to return, then end the process if it's still running, as a real console close does (Windows gives it 5). Not for trees. Before 4.0.0-beta.20, a switch that always waited 5 seconds. |
 
 It supports `-WhatIf` and `-Confirm`.
 
