@@ -977,6 +977,12 @@ jobs:
             if echo "$dlls" | grep -qiE 'libstdc\+\+|libgcc|libwinpthread'; then exit 1; fi
           done
           [ "$found" -gt 0 ]
+      # The oldest Rust that Cargo.toml's rust-version promises, for the Windows code too.
+      - name: rust-version (1.74) builds
+        if: success() || failure()
+        run: |
+          rustup toolchain install 1.74 --profile minimal --target x86_64-pc-windows-gnu
+          cargo +1.74 check --all-targets --target x86_64-pc-windows-gnu
 
   # The Rust crate on Windows, built with the msvc job's helpers embedded, as a published crate carries
   # them: real processes, waits, force_after, cancel, trees, and a send through the helper.
