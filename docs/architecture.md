@@ -26,7 +26,7 @@ windows-kill is one C library with a C API ([include/windows_kill.h](../include/
 
 ## Trees
 
-`wk_send_tree` takes one snapshot of the processes, finds the descendants from a parent-to-children map, and opens each one before sending anything. A process is a child only if it started after its parent, so a PID that Windows gave to a new process isn't mistaken for a child. Then it signals each one alone, deepest first, the root last. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped (it would go on with its batch file), and `WK_TREE_END_BATCH_PROMPT` ends one left at "Terminate batch job (Y/N)?".
+`wk_send_tree` takes a snapshot of the processes, finds the descendants from a parent-to-children map, and opens each one before sending anything. A process is a child only if it started after its parent, so a PID that Windows gave to a new process isn't mistaken for a child. A second snapshot, once all are held, drops any whose PID was reused between the first snapshot and its open, with everything under it. Then it signals each one alone, deepest first, the root last. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped (it would go on with its batch file), and `WK_TREE_END_BATCH_PROMPT` ends one left at "Terminate batch job (Y/N)?".
 
 ## The helpers
 
@@ -34,7 +34,7 @@ A helper is started with no window and no inherited handles; its command line ca
 
 ## Tests
 
-- `tests/unit`, `tests/integration`: the library and the CLI against real processes (CTest).
-- `tests/vectors/`: shared data every package's tests read: result names, CLI cases, and `scenarios.json`, the same 15 sends run through the CLI and each package on every architecture.
+- `tests/unit_tests.cpp`, `tests/integration/`: the library and the CLI against real processes (CTest); the CLI's cases are `wk_cli_test` lines in `CMakeLists.txt`.
+- `tests/vectors/`: shared data every package's tests read: `result-names.json`, and `scenarios.json`, the same 15 sends run through the CLI and each package on every architecture.
 - Each package's own tests, under `bindings/*/test*`.
 - Fuzzing (`fuzz/`): the command-line parser, the C API's argument and struct-size rules, and the helper folder; mutation testing weekly, and the VM runner (`scripts/run-vm-tests.sh`) on Windows 10 and Server 2016 to 2025.

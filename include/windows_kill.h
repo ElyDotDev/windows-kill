@@ -71,7 +71,7 @@ extern "C" {
  *   - wk_options and wk_result grow at the end, versioned by struct_size (see each).
  *   - Values never change meaning or get reused, removed ones included.
  * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
- * send can take up to the helper timeout (10 s), or close_end_ms for WK_SIGCLOSE. They start and
+ * send can take up to the helper timeout (10 s), plus close_end_ms for WK_SIGCLOSE. They start and
  * wait for processes, so never call them from DllMain or with the loader lock held.
  */
 
@@ -186,7 +186,7 @@ static inline int wk_succeeded(wk_status status) {
  *                             process with no cleanup; its children keep running.
  */
 /*
- * Delivery methods. Bit values; the library decides the order it tries them. They are unsigned
+ * Delivery methods. Bit values; the library tries them in the order above, whatever the bits. They are unsigned
  * macros, not an enum, so they fit the uint32_t fields of wk_options and wk_result without a
  * narrowing conversion in C++ brace initializers.
  */
