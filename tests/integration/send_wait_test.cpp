@@ -213,7 +213,7 @@ void test_tree() {
     const bool reused = (sent != WK_ERR_NO_SUCH_PROCESS || waited != WK_ERR_NO_SUCH_PROCESS) &&
                         (wk_process_exists(pids[2], &now) == WK_OK || now.status == WK_ERR_PERMISSION);
     if (reused) { /* the PID is running again; any other answer is checked below */
-        std::printf("pid %u went to another process: gone pid check skipped\n", pids[2]);
+        std::printf("pid %lu went to another process: gone pid check skipped\n", pids[2]);
         return;
     }
     CHECK(sent == WK_ERR_NO_SUCH_PROCESS && waited == WK_ERR_NO_SUCH_PROCESS);

@@ -52,10 +52,12 @@ int wmain(int argc, wchar_t* argv[]) {
     HANDLE process = reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(value));
     const DWORD pid = GetProcessId(process);
 
-    wk_result by_pid{sizeof(wk_result)};
+    wk_result by_pid{};
+    by_pid.struct_size = sizeof(by_pid);
     wk_send(pid, WK_SIGBREAK, nullptr, &by_pid);
     std::printf("by PID %lu: status=%d win32_error=%u\n", pid, by_pid.status, by_pid.win32_error);
-    wk_result by_handle{sizeof(wk_result)};
+    wk_result by_handle{};
+    by_handle.struct_size = sizeof(by_handle);
     wk_send_handle(process, WK_SIGBREAK, nullptr, &by_handle);
     std::printf("by the broker's handle: status=%d method=%u win32_error=%u notes=0x%x\n", by_handle.status,
                 by_handle.method_used, by_handle.win32_error, by_handle.notes);
