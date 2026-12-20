@@ -363,7 +363,7 @@ const statusNames: readonly KillStatus[] = [
   'method-unavailable',
   'system',
   'requested',
-  'system' /* 8, buffer too small: only from listing, and the addon retries it */,
+  'system' /* 8, buffer too small: only wk_open_descendants returns it, which the addon doesn't call */,
 ];
 const reasonNames: readonly (KillReason | null)[] = [
   null,

@@ -13,6 +13,9 @@ Still a beta: details may change before 4.0.0.
 ### PowerShell module
 - `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
 
+### Documentation
+- docs/architecture.md: the tree walk's second snapshot, which drops a reused PID, and the test files as they are. SECURITY.md names every package.
+
 ### Contributing
 - Eight more test programs build with the project's warnings (errors in CI).
 - CI builds the Rust crate with its `rust-version`, 1.74, too.
