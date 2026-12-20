@@ -388,7 +388,8 @@ if(WK_BUILD_TESTS)
 
         wk_test_program(wk_ctrl_child SOURCES tests/integration/ctrl_child.cpp)
         # For the standard-user VM pass (e2e 1.14): sends with a handle an elevated broker gave it.
-        wk_test_program(wk_handle_caller LIBRARY SOURCES tests/integration/handle_caller.cpp)
+        wk_test_program(wk_handle_caller LIBRARY SOURCES tests/integration/handle_caller.cpp
+                        DEFINES _CRT_SECURE_NO_WARNINGS) # _wfopen: _wfopen_s shares nothing, and the broker writes the file
         wk_test_program(wk_helper_attach_test LIBRARY SOURCES tests/integration/helper_attach_test.cpp
                         DEPENDS wk_ctrl_child wk_stuck_helper wk_old_helper)
         add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
@@ -562,7 +563,9 @@ if(WK_FUZZ)
     endforeach()
 endif()
 
-foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test)
+foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
+        wk_handle_caller wk_stuck_helper wk_old_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
+        wk_scenario_target)
     if(TARGET ${t})
         wk_apply_warnings(${t})
     endif()

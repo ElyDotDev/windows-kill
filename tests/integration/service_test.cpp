@@ -88,7 +88,8 @@ int wmain(int argc, wchar_t* argv[]) {
         std::fprintf(stderr, "usage: wk_service_test <wk_test_service.exe> [windows-kill.exe]\n");
         return 2;
     }
-    wk_process_result r{sizeof(wk_process_result)};
+    wk_process_result r{};
+    r.struct_size = sizeof(r);
     CHECK(wk_stop_service(L"wk-no-such-service-here", nullptr, nullptr, nullptr, &r) == WK_ERR_NO_SUCH_PROCESS);
     CHECK(r.win32_error == ERROR_SERVICE_DOES_NOT_EXIST);
     CHECK(wk_stop_service(nullptr, nullptr, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);

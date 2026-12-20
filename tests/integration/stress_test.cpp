@@ -31,7 +31,7 @@ std::wstring g_dir;
 struct Usage {
     DWORD handles = 0;
     DWORD threads = 0;
-    SIZE_T private_bytes = 0;
+    std::size_t private_bytes = 0; /* SIZE_T is unsigned long on 32-bit MinGW, which %zu doesn't take */
 };
 
 Usage usage() {
@@ -150,7 +150,7 @@ void test_no_leaks() {
     CHECK(after.handles <= before.handles + 8);
     CHECK(after.threads <= before.threads + 4);
 #if !defined(__SANITIZE_ADDRESS__) /* AddressSanitizer keeps freed memory aside (its quarantine): not a leak */
-    CHECK(after.private_bytes <= before.private_bytes + SIZE_T{1024} * 1024);
+    CHECK(after.private_bytes <= before.private_bytes + std::size_t{1024} * 1024);
 #endif
 }
 
