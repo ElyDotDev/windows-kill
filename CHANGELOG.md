@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### npm package
+- The addon (`windows_kill.node`) gets the same MSVC hardening as the library, the helpers and `windows-kill.exe`: Control Flow Guard, CET shadow stacks (x86 and x64), and imports from System32 only.
+
 ### Command line
 - `--descendants-only` on a PID that doesn't exist said "has no child processes"; it now says "has no child processes, or doesn't exist", as the npm and Python packages do: the library reports both the same way. The exit code and `--json` are unchanged.
 

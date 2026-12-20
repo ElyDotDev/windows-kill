@@ -514,6 +514,7 @@ if(WK_BUILD_NODE)
     wk_library_warnings(wk-node)
     target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp ${WK_CORE_SYSTEM_LIBS})
     target_link_options(wk-node PRIVATE /DELAYLOAD:node.exe)
+    wk_harden(wk-node) # node.exe is never searched for: delay_load_hook.cpp hands back the host module
     add_dependencies(wk-node wk-node-implib wk-helper)
     # The addon exports its Node-API entry point, so the linker also writes an import library,
     # windows_kill.lib: kept out of the output folder, where it would replace the DLL's own.
