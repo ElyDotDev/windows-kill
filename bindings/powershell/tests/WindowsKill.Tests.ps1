@@ -96,7 +96,7 @@ Describe 'Send-ProcessSignal' {
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
     }
 
-    It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt and -CtrlCExitCode to the command line' {
+    It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode and -CloseEndsProcess to the command line' {
         # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
@@ -120,6 +120,8 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--tree --end-batch-prompt'
                 Send-ProcessSignal 4 SIGKILL -CtrlCExitCode | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--ctrl-c-exit-code'
+                Send-ProcessSignal 4 SIGCLOSE -CloseEndsProcess 2.5 | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--close-ends-process=2500'
                 # The confirmation text names the possible Ctrl+Break (-Verbose shows it; -WhatIf's goes to the host).
                 $said = Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -Verbose 4>&1 | Out-String
                 $said | Should -Match 'SIGBREAK instead'

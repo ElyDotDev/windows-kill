@@ -10,6 +10,9 @@ Still a beta: details may change before 4.0.0.
 ### Command line
 - `--descendants-only` on a PID that doesn't exist said "has no child processes"; it now says "has no child processes, or doesn't exist", as the npm and Python packages do: the library reports both the same way. The exit code and `--json` are unchanged.
 
+### PowerShell module
+- `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
+
 ### Contributing
 - Eight more test programs build with the project's warnings (errors in CI).
 - CI builds the Rust crate with its `rust-version`, 1.74, too.
