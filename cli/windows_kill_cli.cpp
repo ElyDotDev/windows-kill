@@ -410,14 +410,14 @@ const char* status_key(int32_t status) {
     static const char* const kKeys[] = {"ok",         "invalid-argument", "no-such-process",
                                         "permission", "not-attached",     "method-unavailable",
                                         "system",     "requested",        "system"};
-    return status >= 0 && status < 9 ? kKeys[status] : "system";
+    return status >= 0 && status < static_cast<int32_t>(std::size(kKeys)) ? kKeys[status] : "system";
 }
 
 const char* reason_key(int32_t reason) {
     static const char* const kKeys[] = {nullptr,           "not-supported",     "flag-required",
                                         "helper-missing",  "shared-console",    "no-window",
                                         "helper-mismatch", "others-on-console", "routine-mismatch"};
-    return reason > 0 && reason < 9 ? kKeys[reason] : nullptr;
+    return reason > 0 && reason < static_cast<int32_t>(std::size(kKeys)) ? kKeys[reason] : nullptr;
 }
 
 void print_json_text(const char* text) {
@@ -610,9 +610,11 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     /* The library's array as it is: a copy could fail to allocate after the tree was signaled. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(array, wk_free_results);
     const std::span<const wk_process_result> entries(array, array != nullptr ? tree.count : 0);
-    if (tree.status == WK_ERR_NO_SUCH_PROCESS && !include_target && tree.win32_error == 0) {
+    /* The library can't tell a target with no children from one that doesn't exist (win32_error 0 for both). */
+    if (tree.status == WK_ERR_NO_SUCH_PROCESS && !include_target) {
         if (!g_json) {
-            std::fprintf(stderr, "Error: process %lu has no child processes.\n", static_cast<unsigned long>(pid));
+            std::fprintf(stderr, "Error: process %lu has no child processes, or doesn't exist.\n",
+                         static_cast<unsigned long>(pid));
         }
         return finish_tree(kNoSuchProcess, tree.status, pid, sig, tree.unopened, {});
     }
