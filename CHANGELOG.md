@@ -12,6 +12,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Contributing
 - Eight more test programs build with the project's warnings (errors in CI).
+- CI builds the Rust crate with its `rust-version`, 1.74, too.
 - Guidance for AI coding agents: `AGENTS.md` (which `CLAUDE.md` imports), rules for the native code and the bindings, and skills for Windows signaling, API and ABI changes, binding impact, Windows test debugging and the VM tests (`.claude/`). Shared Claude Code settings (`.claude/settings.json`) ask before VM runs, `ctest` and commands that signal or end processes, ask before edits to `.signpath/`, `scripts/signing.ps1` and the release workflow, ask before pushes that delete a remote branch, refuse force and mirror pushes (`+` refspecs included, in Bash and PowerShell), and allow `scripts/check.sh` and `scripts/format.sh`.
 
 ## 4.0.0-beta.19
