@@ -358,6 +358,8 @@ if(WK_BUILD_TESTS)
                     EXPECT "^\\{\"ok\":false,\"requested\":false,\"pid\":4294967292,\"signal\":\"0\",\"method\":null,\"status\":\"no-such-process\"")
         wk_cli_test(cli_no_such_process_tree 3 ARGS -SIGINT --tree 4294967292
                     EXPECT "can't signal the tree of 4294967292: no such process")
+        wk_cli_test(cli_no_such_process_descendants 3 ARGS -SIGINT --descendants-only 4294967292
+                    EXPECT "process 4294967292 has no child processes, or doesn't exist")
         wk_cli_test(cli_no_such_process_tree_json 3 ARGS -SIGINT --tree --json 4294967292
                     EXPECT "^\\{\"ok\":false,\"list_status\":\"no-such-process\",\"pid\":4294967292,.*\"processes\":\\[\\]\\}")
         # Integration tests send real console signals, so they only run on Windows.
