@@ -320,8 +320,12 @@ const (
 	closeEndMsMax        = 3600000
 )
 
+// ms is d in whole milliseconds, rounded up as the other packages do, so a positive time is never 0.
 func ms(d time.Duration, limit uint32) (uint32, bool) {
 	v := d.Milliseconds()
+	if d%time.Millisecond > 0 {
+		v++
+	}
 	if d < 0 || v > int64(limit) {
 		return 0, false
 	}

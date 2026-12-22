@@ -110,6 +110,18 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
+    public void TimesRoundUpToWholeMilliseconds()
+    {
+        var ms = typeof(ProcessKiller).GetMethod("Ms", BindingFlags.NonPublic | BindingFlags.Static)!;
+        uint Ms(TimeSpan t) => (uint)ms.Invoke(null, new object[] { t, 10u, "t" })!;
+        Assert.Equal(2u, Ms(TimeSpan.FromTicks(15_000))); // 1.5 ms
+        Assert.Equal(1u, Ms(TimeSpan.FromTicks(5_000)));
+        Assert.Equal(2u, Ms(TimeSpan.FromMilliseconds(2)));
+        var e = Assert.Throws<TargetInvocationException>(() => Ms(TimeSpan.FromTicks(100_001)));
+        Assert.IsType<ArgumentOutOfRangeException>(e.InnerException);
+    }
+
+    [Fact]
     public void AnotherVersionsLibraryIsRefused()
     {
         var mismatch = typeof(ProcessKiller).GetMethod("Mismatch", BindingFlags.NonPublic | BindingFlags.Static)!;

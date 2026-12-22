@@ -277,8 +277,9 @@ impl Options {
     }
 }
 
+/// Whole milliseconds, rounded up as the other packages do, so a positive time is never 0.
 fn ms(d: Duration, max: u32) -> Result<u32, Error> {
-    u32::try_from(d.as_millis())
+    u32::try_from(d.as_millis() + u128::from(d.subsec_nanos() % 1_000_000 != 0))
         .ok()
         .filter(|&v| v <= max)
         .ok_or_else(|| Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0))
@@ -812,7 +813,6 @@ fn write_helpers() -> Option<std::path::PathBuf> {
 mod tests {
     use super::*;
 
-    /// The crate's bits for the Ctrl+C note and the end-session flag are the header's, and reach the
     /// Every status and reason in tests/vectors/result-names.json, shared by every package's tests, maps to the
     /// variant of that name (NoSuchProcess for no-such-process). Skipped in the published crate, which has no tests/.
     #[test]
@@ -856,6 +856,7 @@ mod tests {
         }
     }
 
+    /// The crate's bits for the Ctrl+C note and the end-session flag are the header's, and reach the
     /// options and the outcome.
     #[test]
     fn ctrl_c_note_and_end_session_flag_match_the_header() {
@@ -1000,6 +1001,15 @@ mod tests {
     fn a_method_named_twice_is_kept() {
         let twice = Options::new().methods(&[Method::Kernel32, Method::Kernel32]);
         assert_eq!(twice.raw(Signal::Int).unwrap().0.methods, Method::Kernel32.bit());
+    }
+
+    /// Times round up to whole milliseconds, as in the other packages: a positive time is never 0.
+    #[test]
+    fn times_round_up_to_whole_milliseconds() {
+        assert_eq!(ms(Duration::from_micros(1500), 10).unwrap(), 2);
+        assert_eq!(ms(Duration::from_micros(500), 10).unwrap(), 1);
+        assert_eq!(ms(Duration::from_millis(2), 10).unwrap(), 2);
+        assert!(ms(Duration::from_micros(10_001), 10).is_err());
     }
 
     fn raw_result(status: sys::wk_status, notes: u32, exited: i32) -> sys::wk_process_result {

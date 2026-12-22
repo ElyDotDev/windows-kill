@@ -35,6 +35,23 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 	}
 }
 
+func TestTimesRoundUpToWholeMilliseconds(t *testing.T) {
+	for _, c := range []struct {
+		d    time.Duration
+		want uint32
+		ok   bool
+	}{
+		{1500 * time.Microsecond, 2, true},
+		{500 * time.Microsecond, 1, true},
+		{2 * time.Millisecond, 2, true},
+		{10001 * time.Microsecond, 0, false},
+	} {
+		if got, ok := ms(c.d, 10); got != c.want || ok != c.ok {
+			t.Errorf("ms(%v) = %d, %v; want %d, %v", c.d, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 func TestATreeIsOKOnlyIfEveryProcessGotIt(t *testing.T) {
 	exited := KillResult{Waited: true, Exited: true}
 	gone := &Error{Status: NoSuchProcess}
