@@ -5,7 +5,9 @@
 #   -Build  the -Out folder of build-msvc.ps1 (built with -Node)
 #   -Collect  copies each architecture's files to <Out>\<arch>\, in the layout
 #             .signpath\artifact-configuration.xml names. The Node.js addon goes as windows_kill.node.dll:
-#             SignPath signs PE files by their extension, and .node is not one it lists.
+#             SignPath signs PE files by their extension, and .node is not one it lists. The .NET package's
+#             own WindowsKill.dll, the same for every architecture, goes to <Out>\dotnet\: build it first
+#             (dotnet build -c Release), and pack it after -Apply with --no-build.
 #   -Apply    copies the signed files from <From>\<arch>\ back over the build, checks every one has a
 #             valid Authenticode signature, and refreshes the copies made from them: the helpers in
 #             node-prebuild\, and x64's wk-helper-x86.exe (the x86 build's).
@@ -33,6 +35,7 @@ $release = @{
 }
 $addon = 'windows_kill.node'
 $addonToSign = 'windows_kill.node.dll'
+$managed = Join-Path $PSScriptRoot '..\bindings\dotnet\WindowsKill\bin\Release\net8.0\WindowsKill.dll'
 
 if ($Collect) {
     if (-not $Out) { throw '-Collect needs -Out' }
@@ -42,6 +45,8 @@ if ($Collect) {
         foreach ($f in $release[$arch]) { Copy-Item (Join-Path $Build "$arch\Release\$f") $to }
         Copy-Item (Join-Path $Build "$arch\node-prebuild\$addon") (Join-Path $to $addonToSign)
     }
+    New-Item -ItemType Directory -Force (Join-Path $Out 'dotnet') | Out-Null
+    Copy-Item $managed (Join-Path $Out 'dotnet')
     Get-ChildItem -Recurse -File $Out | ForEach-Object FullName
     return
 }
@@ -62,7 +67,12 @@ foreach ($arch in 'x86', 'x64', 'arm64') {
         if ($status) { $bad += "$arch\$f`: $status" }
     }
 }
+$signedManaged = Join-Path $From 'dotnet\WindowsKill.dll'
+$status = Test-Signed $signedManaged
+if ($status) { $bad += "dotnet\WindowsKill.dll: $status" }
 if ($bad.Count -gt 0) { throw "not validly signed:`n$($bad -join "`n")" }
+Copy-Item -Force $signedManaged $managed
+"signed: dotnet\WindowsKill.dll"
 foreach ($arch in 'x86', 'x64', 'arm64') {
     $signed = Join-Path $From $arch
     $rel = Join-Path $Build "$arch\Release"
