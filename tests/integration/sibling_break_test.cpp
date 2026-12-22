@@ -4,7 +4,7 @@
  * A host runs a target and a sibling on one console. The target is started in its own process group
  * when mode is "group". This test sends CTRL_BREAK_EVENT from outside the console, either to the whole
  * console (group id 0) or only to the target's group (group id = target PID), and reports which
- * children received it.
+ * children received it. It fails unless only the target got it in "group" mode, and both did otherwise.
  *
  * Usage: wk_sibling_break_test.exe <wk_sibling_host.exe> <wk_ctrl_child.exe> <scratch dir> <all|group>
  */
@@ -101,6 +101,10 @@ int wmain(int argc, wchar_t* argv[]) {
                      target_got ? "yes" : "no", sibling_got ? "yes" : "no");
         std::fclose(out);
     }
+    /* As cli_break_test: a target in its own group gets it alone; group 0, or a non-leader's ID, reaches both. */
+    CHECK(sent);
+    CHECK(target_got);
+    CHECK(sibling_got == !own_group);
 
     for (DWORD pid : {target_pid, sibling_pid}) {
         HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
@@ -111,5 +115,5 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     TerminateProcess(host.info.hProcess, 1);
     release(host);
-    return 0;
+    return failures == 0 ? 0 : 1;
 }
