@@ -1206,8 +1206,8 @@ export interface StopServiceResult {
   /** 'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running. */
   status: KillStatus;
   win32Error: number;
-  /** With wait: whether the service reached the stopped state in time; null without wait. */
-  exited: boolean | null;
+  /** With wait: whether the service reached the stopped state in time; undefined without wait. */
+  exited: boolean | undefined;
   /** With forceAfter: it hadn't stopped by then, and its process was ended. */
   forced: boolean;
 }
@@ -1256,7 +1256,7 @@ function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolea
     pid: o.pid,
     status,
     win32Error: o.win32Error,
-    exited: o.exited < 0 ? null : o.exited === 1,
+    exited: o.exited < 0 ? undefined : o.exited === 1,
     forced: o.forced,
   };
   if (reject && !ok) {
