@@ -13,14 +13,18 @@ edit `scripts/vm-hosts.txt`, SSH settings, keys or the VMs' setup.
 State what will happen, then wait for an explicit yes. A run, on every VM listed in
 `scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`):
 
-- creates `C:\wk` (and `C:\wk\x86`, `C:\wk\test-scratch`);
-- ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`;
-- copies the binaries and `run-vm-tests.ps1` there, overwriting the old ones, and deletes the old
-  `C:\wk\test-results.txt`;
+- creates `C:\wk\<branch>`, the current branch's own folder (`feat/x` is `feat-x`), or empties the one an
+  earlier run left;
+- ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`, any branch's;
+- copies the binaries and `run-vm-tests.ps1` there;
 - creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
   session (`/IT`). The tests start their own child programs and send them real Ctrl events and window
   closes.
-- leaves the binaries, the outputs (`C:\wk\test-out-<name>.txt`) and the task in place afterwards.
+- leaves the binaries, the outputs (`test-out-<name>.txt` in that folder) and the task in place afterwards.
+
+One run at a time: a run started from another worktree waits for the first ("another VM run is going on"). A
+branch without this lock doesn't wait and would end the other run, so merge `release/<version>` or `develop`
+into it first.
 
 ## The run
 
@@ -31,8 +35,7 @@ State what will happen, then wait for an explicit yes. A run, on every VM listed
    `WK_KEY='<Windows path of the VM key>' scripts/run-vm-tests.sh out/check-mingw out/check-mingw32`
    - `WK_KEY` comes from the maintainer or their environment. Never read, print or copy the key itself.
    - `WK_SSH_DIR` (where `ssh.exe` and `scp.exe` are) and `WK_VM_JOBS` (how many VMs at once) are optional.
-   - Without the x86 tree, no x86 files are copied, but those an earlier run left in `C:\wk\` still run: go by
-     the output, and say that such x86 tests ran an older build.
+   - Without the x86 tree, no x86 test runs: say so.
 3. It takes several minutes. Run it in the background and wait for it to exit; don't poll it.
 
 Print VM names and outcomes, not addresses or account details, unless the maintainer asks.
@@ -50,7 +53,7 @@ such as no hosts file or no binaries). Quote each VM's overview line, and classi
   subset (N tests)", and list the skipped checks.
 - **failed:** a `SUMMARY` with failures or timeouts; name each `FAIL` or `TIMEOUT` test and quote its
   `FAILED` lines.
-- **unavailable:** `cannot reach`, `<user> is not logged on`, or `copy failed`, shown as `did not finish`
+- **unavailable:** `cannot reach`, `<user> is not logged on`, `could not empty` or `copy failed`, shown as `did not finish`
   in the overview. Not a test failure.
 - **interrupted:** the run stopped (exit 130 or 143, or no overview), or a VM printed `not-finished` (no
   result within about an hour). Its task may still be running on the VM.
