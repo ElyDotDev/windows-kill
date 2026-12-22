@@ -77,11 +77,11 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 
 ## Where the DLL comes from
 
-The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), for amd64, 386 and arm64 (signed, from 4.0.0-beta.9 on). On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: it needs the DLL next to the program, and otherwise returns an error. Without `LOCALAPPDATA` (a service with a stripped environment, say) it also writes nothing and returns an error: it never uses the temp folder, where other users may be able to swap the files.
+The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), for amd64, 386 and arm64. On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: it needs the DLL next to the program, and otherwise returns an error. Without `LOCALAPPDATA` (a service with a stripped environment, say) it also writes nothing and returns an error: it never uses the temp folder, where other users may be able to swap the files.
 
 A `windows_kill.dll` next to your program is used instead, with its helpers beside it, as a release zip lays them out: for programs that ship their own files and write nothing at run time. It must be the version this package is for, `windowskill.Version`; another is refused.
 
-Building from a clone of the repository, put the DLL and helpers in `bin/<GOARCH>/` (from a release zip or your own build): the folders are empty in git. The signed binaries are only in the release tags (`bindings/go/v<version>`, on a commit of their own), so a fork, a branch or a pseudo-version has empty folders too. That is deliberate: no cgo and no download step, so `go get` of a tag is all it takes.
+Building from a clone of the repository, put the DLL and helpers in `bin/<GOARCH>/` (from a release zip or your own build): the folders are empty in git. The binaries are only in the release tags (`bindings/go/v<version>`, on a commit of their own), so a fork, a branch or a pseudo-version has empty folders too. That is deliberate: no cgo and no download step, so `go get` of a tag is all it takes.
 
 ## License
 

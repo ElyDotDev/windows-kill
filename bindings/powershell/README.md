@@ -58,11 +58,11 @@ if (Test-Process 1236) { Send-ProcessSignal 1236 SIGINT -Wait 10 }
 
 ## How it works
 
-The module carries the signed `windows-kill.exe` for each architecture and runs the one for your machine, with `--json`. In a 64-bit PowerShell, `wk-helper-x86.exe` next to it reaches 32-bit programs. See the [main README](https://github.com/ElyDotDev/windows-kill#readme) for what each signal does.
+The module carries `windows-kill.exe` for each architecture and runs the one for your machine, with `--json`. In a 64-bit PowerShell, `wk-helper-x86.exe` next to it reaches 32-bit programs. See the [main README](https://github.com/ElyDotDev/windows-kill#readme) for what each signal does.
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). The files in this module are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so releases are not signed yet. The files in this module are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
 
 ## License
 

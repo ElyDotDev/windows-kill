@@ -9,7 +9,7 @@
 
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 
-Windows has no `kill -INT`, and .NET's `Process.Kill` can only end a process outright. windows-kill reaches one process on any console and asks it to stop, the way Ctrl+C typed in its window would. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work; the package carries it, signed, for x64, x86 and ARM64. .NET 8 or later.
+Windows has no `kill -INT`, and .NET's `Process.Kill` can only end a process outright. windows-kill reaches one process on any console and asks it to stop, the way Ctrl+C typed in its window would. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work; the package carries it for x64, x86 and ARM64. .NET 8 or later.
 
 ```sh
 dotnet add package WindowsKill --prerelease

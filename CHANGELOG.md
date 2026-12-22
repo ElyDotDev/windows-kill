@@ -29,6 +29,7 @@ Still a beta: details may change before 4.0.0.
 - `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
 
 ### Documentation
+- Releases are not signed yet, and the documentation says so again. Since beta.9 it said that releases from beta.9 on are signed, but beta.9 to beta.19 were never published.
 - docs/architecture.md: the tree walk's second snapshot, which drops a reused PID, and the test files as they are. SECURITY.md names every package.
 
 ### Contributing

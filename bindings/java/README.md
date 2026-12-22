@@ -42,13 +42,13 @@ A process started in a new process group without a console of its own (and anyth
 
 ## The library and its helpers
 
-The JAR carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`) for each architecture, signed, and loads them through [JNA](https://github.com/java-native-access/jna). On first use it writes the ones for your JVM's architecture to `%LOCALAPPDATA%\windows-kill\java-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: give it a folder only administrators can write, holding the DLL and helpers, with `-Dwindowskill.dir=<folder>`. That property also works for anyone who keeps the files elsewhere.
+The JAR carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`) for each architecture, and loads them through [JNA](https://github.com/java-native-access/jna). On first use it writes the ones for your JVM's architecture to `%LOCALAPPDATA%\windows-kill\java-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: give it a folder only administrators can write, holding the DLL and helpers, with `-Dwindowskill.dir=<folder>`. That property also works for anyone who keeps the files elsewhere.
 
 On Java 24 and later, JNA's native access prints a warning unless the JVM runs with `--enable-native-access=ALL-UNNAMED`.
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so releases are not signed yet. The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
 
 ## License
 

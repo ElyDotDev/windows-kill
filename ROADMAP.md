@@ -4,7 +4,7 @@ What windows-kill plans for the next year or so, and what it won't do. Plans cha
 
 ## 4.0.0
 
-The first stable release of the rewrite: the C library, the command line, and the npm, Python, Rust, Go, .NET, Java and PowerShell packages, all released together and equally supported. It ships once the binaries are signed through SignPath. After 4.0.0 the API follows semantic versioning: no breaking change before 5.0.0.
+The first stable release of the rewrite: the C library, the command line, and the npm, Python, Rust, Go, .NET, Java and PowerShell packages, all released together and equally supported. After 4.0.0 the API follows semantic versioning: no breaking change before 5.0.0.
 
 ## 4.0.x: fixes and docs
 
