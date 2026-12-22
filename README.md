@@ -40,6 +40,8 @@ Every one of these is maintained here and equally supported: built and tested on
 
 4.0.0 is in beta (4.0.0-beta.20), so details may still change before the final release.
 
+**Why the releases go from beta.8 to beta.20:** we had said that releases from beta.9 on would be code-signed. Signing isn't ready yet, so we didn't publish beta.9 to beta.19. Beta.20 includes everything in them, and it isn't signed either; see the [code signing policy](#code-signing-policy).
+
 Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/releases) is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
 
 Wondering how it differs from `taskkill`, `os.kill`, `process.kill` or `tree-kill`? See [docs/comparison.md](docs/comparison.md).

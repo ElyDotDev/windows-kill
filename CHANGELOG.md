@@ -4,6 +4,8 @@
 
 Still a beta: details may change before 4.0.0.
 
+**Why beta.9 to beta.19 were not published:** we said that releases from beta.9 on would be code-signed. Signing through SignPath isn't ready yet, so we couldn't keep that promise and didn't publish those betas. We no longer hold releases back for it: this one isn't signed, and it includes everything from the betas in between. We'll say so when a release is signed.
+
 ### Library
 - When the direct thread was refused access to the target and the helper tried next was missing, the result was `WK_ERR_METHOD_UNAVAILABLE` with `helper-missing`, which hid the permission problem. It is now `WK_ERR_PERMISSION` with `win32_error` 5.
 - Breaking: a `wk_cancel` set before the signal is sent now stops the send. `wk_send_wait`, `wk_send_wait_handle`, `wk_send_tree` and `wk_stop_service` return the new `WK_ERR_CANCELLED` (9), with nothing sent; before, they sent the signal and only skipped the wait. A tree is checked once, before its first send: a cancel after that ends the wait, not the remaining sends. In C++ it is `wk::status::cancelled`, in Rust `ErrorKind::Cancelled`. The other packages already sent nothing for a call cancelled before it began; now they also send nothing when the cancel comes after the call began but before its signal is sent.
@@ -29,7 +31,6 @@ Still a beta: details may change before 4.0.0.
 - Breaking: `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
 
 ### Documentation
-- Releases are not signed yet, and the documentation says so again. Since beta.9 it said that releases from beta.9 on are signed, but beta.9 to beta.19 were never published.
 - docs/architecture.md: the tree walk's second snapshot, which drops a reused PID, and the test files as they are. SECURITY.md names every package.
 
 ### Contributing
