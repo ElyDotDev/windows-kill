@@ -20,6 +20,7 @@ Still a beta: details may change before 4.0.0.
 - `--descendants-only` on a PID that doesn't exist said "has no child processes"; it now says "has no child processes, or doesn't exist", as the npm and Python packages do: the library reports both the same way. The exit code and `--json` are unchanged.
 
 ### PowerShell module
+- `Send-ProcessSignal -Id` takes 1 and up, as `Test-Process` does. A negative ID reached the command line as a signal flag (`-2` is `-SIGINT`), which gave a confusing "Only one signal type can be given".
 - `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
 
 ### Documentation
