@@ -586,7 +586,6 @@ void test_every_reason_is_handled() {
     CHECK(std::strcmp(wk_reason_string(kLastReason + 1), "unknown reason") == 0);
 }
 
-/* A method's ROUTINE_MISMATCH survives the chain: it is reported, not replaced by NOT_SUPPORTED. */
 /* A helper that can't start with ACCESS_DENIED says so (HELPER_MISSING), not WK_ERR_PERMISSION: the target was never
    touched. */
 void test_helper_launch_denied_is_not_permission() {
@@ -607,6 +606,31 @@ void test_helper_launch_denied_is_not_permission() {
     CHECK(r.reason == WK_REASON_HELPER_MISSING && r.win32_error == 5);
 }
 
+/* The target refusing kernel32's thread is WK_ERR_PERMISSION, though the helper tried next is missing. */
+void test_target_denied_outlasts_helper_missing() {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "denied",
+         [](const Request&) {
+             return Outcome{Attempt::Failed, 5, WK_REASON_NONE};
+         }},
+        {WK_METHOD_HELPER_ATTACH, "missing",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 2, WK_REASON_HELPER_MISSING};
+         }},
+    };
+#if defined(_WIN32)
+    const std::uint32_t pid = GetCurrentProcessId();
+#else
+    const std::uint32_t pid = 1234;
+#endif
+    const wk_result r =
+        dispatch_send_with(Request{pid, WK_SIGINT, 0}, WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_HELPER_ATTACH, table, 2);
+    CHECK(r.status == WK_ERR_PERMISSION);
+    CHECK(r.reason == WK_REASON_NONE && r.win32_error == 5);
+}
+
+/* A method's ROUTINE_MISMATCH survives the chain: it is reported, not replaced by NOT_SUPPORTED. */
 void test_routine_mismatch_is_reported() {
     using namespace wk::core;
     const Strategy table[] = {
@@ -1169,6 +1193,7 @@ int main(int argc, char** argv) {
     test_process_exists();
     test_routine_mismatch_is_reported();
     test_helper_launch_denied_is_not_permission();
+    test_target_denied_outlasts_helper_missing();
     test_sigkill_without_flag();
     test_send_handle_uses_its_access();
     test_held_handle_access();

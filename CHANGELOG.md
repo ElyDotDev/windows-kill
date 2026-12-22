@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- When the direct thread was refused access to the target and the helper tried next was missing, the result was `WK_ERR_METHOD_UNAVAILABLE` with `helper-missing`, which hid the permission problem. It is now `WK_ERR_PERMISSION` with `win32_error` 5.
+
 ### npm package
 - The addon (`windows_kill.node`) gets the same MSVC hardening as the library, the helpers and `windows-kill.exe`: Control Flow Guard, CET shadow stacks (x86 and x64), and imports from System32 only.
 
