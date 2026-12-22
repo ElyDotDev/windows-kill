@@ -695,4 +695,17 @@ test('stopService of a missing service', options, async () => {
   assert.equal(result.status, 'no-such-process');
   assert.equal(result.win32Error, 1060);
   assert.equal(result.exited, undefined, 'not waited for: undefined, as in kill');
+
+  // Aborted while the call runs: before or after the library found no such service, whichever came first.
+  const controller = new AbortController();
+  const aborted = wk.stopService('wk-no-such-service-here', { cancelSignal: controller.signal });
+  controller.abort();
+  await assert.rejects(
+    aborted,
+    (/** @type {Error & { result?: import('windows-kill').StopServiceResult }} */ error) => {
+      assert.equal(error.name, 'AbortError');
+      assert.ok(error.result === undefined || error.result.status === 'no-such-process');
+      return true;
+    },
+  );
 });
