@@ -151,7 +151,9 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
         if (reason_rank(outcome.reason) > reason_rank(best)) {
             best = outcome.reason;
         }
-        if (outcome.win32_error != 0) {
+        /* A target that refused access stays the answer: a later helper's launch error doesn't hide it. */
+        const bool target_denied = result.win32_error == wk::common::kWinErrorAccessDenied && !helper_error;
+        if (outcome.win32_error != 0 && !target_denied) {
             result.win32_error = outcome.win32_error;
             helper_error = outcome.reason == WK_REASON_HELPER_MISSING;
         }
