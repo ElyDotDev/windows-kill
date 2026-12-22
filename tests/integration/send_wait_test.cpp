@@ -128,6 +128,15 @@ DWORD WINAPI cancel_later(void* cancel) {
     return 0;
 }
 
+/* Sets the cancel once test_tree_cancelled's root, signaled last, has its signal: sooner would send nothing. */
+DWORD WINAPI cancel_once_signaled(void* cancel) {
+    for (DWORD waited = 0; waited < kReadyTimeoutMs && lines_in(g_dir + L"\\swx.signals") == 0; waited += 10) {
+        Sleep(10);
+    }
+    wk_cancel_set(static_cast<wk_cancel*>(cancel));
+    return 0;
+}
+
 /* Cancelling ends the wait at once, and nothing is forced after it. */
 void test_cancel() {
     Child child;
@@ -156,6 +165,7 @@ void test_cancel() {
     CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
     CHECK(r.pid == pid && r.method_used == 0 && r.exited == -1 && r.forced == 0);
     CHECK(wk_send_wait_handle(child.info.hProcess, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
+    CHECK(r.pid == pid && r.method_used == 0 && r.exited == -1 && r.forced == 0);
     wk_cancel_free(cancel);
     end(child);
 }
@@ -261,7 +271,7 @@ void test_tree_cancelled() {
 
     cancel = wk_cancel_create();
     CHECK(cancel != nullptr);
-    const HANDLE thread = CreateThread(nullptr, 0, cancel_later, cancel, 0, nullptr);
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_once_signaled, cancel, 0, nullptr);
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
     CHECK(t.count == 3 && entries != nullptr);
     bool any_running = false; /* the fixture exits ~1.5 s after Ctrl+C: a wait the cancel didn't end sees it exit */
