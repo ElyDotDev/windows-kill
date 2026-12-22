@@ -38,7 +38,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
 
-4.0.0 is in beta (4.0.0-beta.20), so details may still change before the final release. The published packages and the releases page are at 4.0.0-beta.8 for now: the betas after it are built and tested here, but not published.
+4.0.0 is in beta (4.0.0-beta.20), so details may still change before the final release.
 
 Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/releases) is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
 
