@@ -529,11 +529,13 @@ public static class ProcessKiller
         }
     }
 
+    // Whole milliseconds, rounded up as the other packages do, so a positive time is never 0.
     private static uint Ms(TimeSpan t, uint max, string name)
     {
-        if (t < TimeSpan.Zero || t.TotalMilliseconds > max)
+        var ms = t.Ticks / TimeSpan.TicksPerMillisecond + (t.Ticks % TimeSpan.TicksPerMillisecond > 0 ? 1 : 0);
+        if (t < TimeSpan.Zero || ms > max)
             throw new ArgumentOutOfRangeException(name, t, $"must be 0 to {max} ms");
-        return (uint)t.TotalMilliseconds;
+        return (uint)ms;
     }
 
     private static (Native.Options, Native.WaitOptions) Raw(Signal signal, KillOptions? o)
