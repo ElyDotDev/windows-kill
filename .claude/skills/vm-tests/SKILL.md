@@ -31,7 +31,8 @@ State what will happen, then wait for an explicit yes. A run, on every VM listed
    `WK_KEY='<Windows path of the VM key>' scripts/run-vm-tests.sh out/check-mingw out/check-mingw32`
    - `WK_KEY` comes from the maintainer or their environment. Never read, print or copy the key itself.
    - `WK_SSH_DIR` (where `ssh.exe` and `scp.exe` are) and `WK_VM_JOBS` (how many VMs at once) are optional.
-   - Without the x86 tree, the x86 tests are skipped: report them as not run.
+   - Without the x86 tree, no x86 files are copied, but those an earlier run left in `C:\wk\` still run: go by
+     the output, and say that such x86 tests ran an older build.
 3. It takes several minutes. Run it in the background and wait for it to exit; don't poll it.
 
 Print VM names and outcomes, not addresses or account details, unless the maintainer asks.
@@ -53,7 +54,7 @@ such as no hosts file or no binaries). Quote each VM's overview line, and classi
   in the overview. Not a test failure.
 - **interrupted:** the run stopped (exit 130 or 143, or no overview), or a VM printed `not-finished` (no
   result within about an hour). Its task may still be running on the VM.
-- **not run:** a VM not in the hosts file, the x86 tests without an x86 tree, and everything outside the
+- **not run:** a VM not in the hosts file, x86 tests with no line in the output, and everything outside the
   fixed subset in `scripts/run-vm-tests.ps1`. CTest (`CMakeLists.txt`) also has `stress`, `service`,
   `scenarios`, `abi`, `c_header` and `cli_*` usage tests that the VM script lacks (compare its
   `Invoke-Test` lines); every binding's tests are outside it too.
