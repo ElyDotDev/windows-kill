@@ -1,33 +1,28 @@
-# Keeps the pinned GitHub Actions and every package's tools and dependencies current: weekly, one grouped pull request
-# per ecosystem, and only versions out for at least a week (cooldown), so a hijacked release has time to
+# Keeps the pinned GitHub Actions and every package's tools and dependencies current: weekly, one pull request
+# for all of them, and only versions out for at least a week (cooldown), so a hijacked release has time to
 # be caught before it is proposed here. Actions stay pinned to commits; Dependabot updates the commit
 # and its version comment together.
 version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    commit-message:
-      prefix: ci
-      include: scope
+multi-ecosystem-groups:
+  dependencies:
     schedule:
       interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      actions:
-        patterns: ["*"]
-  - package-ecosystem: npm
-    directory: /bindings/node
     commit-message:
       prefix: build
       include: scope
-    schedule:
-      interval: weekly
+updates:
+  - package-ecosystem: github-actions
+    directory: /
     cooldown:
       default-days: 7
-    groups:
-      npm:
-        patterns: ["*"]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+  - package-ecosystem: npm
+    directory: /bindings/node
+    cooldown:
+      default-days: 7
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     # @types/node follows the oldest Node.js the package supports (engines in package.json): newer types
     # would let code use APIs that Node doesn't have. Raised by hand with the minimum.
     ignore:
@@ -36,70 +31,40 @@ updates:
   # Conan, for CI's Conan job: packaging/conan/requirements.txt, pinned with hashes.
   - package-ecosystem: pip
     directory: /packaging/conan
-    commit-message:
-      prefix: build
-      include: scope
-    schedule:
-      interval: weekly
     cooldown:
       default-days: 7
-    groups:
-      conan:
-        patterns: ["*"]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
   # uv: the Python tools are pinned in pyproject.toml and locked with hashes in uv.lock; uv updates both.
   - package-ecosystem: uv
     directory: /bindings/python
-    commit-message:
-      prefix: build
-      include: scope
-    schedule:
-      interval: weekly
     cooldown:
       default-days: 7
-    groups:
-      python:
-        patterns: ["*"]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
   - package-ecosystem: cargo
     directory: /bindings/rust
-    commit-message:
-      prefix: build
-      include: scope
-    schedule:
-      interval: weekly
     cooldown:
       default-days: 7
-    groups:
-      cargo:
-        patterns: ["*"]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
   # The Go module has no dependencies, so it has no entry.
   - package-ecosystem: maven
     directory: /bindings/java
-    commit-message:
-      prefix: build
-      include: scope
-    schedule:
-      interval: weekly
     cooldown:
       default-days: 7
     ignore:
       # JUnit 6 needs Java 17; the package's tests run on Java 8.
       - dependency-name: org.junit.jupiter:junit-jupiter
         versions: [">= 6"]
-    groups:
-      maven:
-        patterns: ["*"]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
   - package-ecosystem: nuget
     directories: [/bindings/dotnet/WindowsKill, /bindings/dotnet/WindowsKill.Tests]
-    commit-message:
-      prefix: build
-      include: scope
-    schedule:
-      interval: weekly
     cooldown:
       default-days: 7
-    groups:
-      nuget:
-        patterns: ["*"]
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     # The tests install the WindowsKill package just packed, at this version: never one from nuget.org.
     ignore:
       - dependency-name: WindowsKill

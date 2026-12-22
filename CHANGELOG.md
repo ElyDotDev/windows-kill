@@ -33,6 +33,7 @@ Still a beta: details may change before 4.0.0.
 - docs/architecture.md: the tree walk's second snapshot, which drops a reused PID, and the test files as they are. SECURITY.md names every package.
 
 ### Contributing
+- Dependabot opens one weekly pull request for every ecosystem's updates, not one each.
 - `scripts/check.sh` refuses to run on Windows, where it would run the tests that signal real processes. `AGENTS.md` says that it needs no approval elsewhere: its tests signal only processes they start.
 - The release workflow no longer waits for code signing: a real release goes out unsigned unless the repository variable `SIGNPATH_SIGN_RELEASES` is `true`. Dry runs are still signed with the test certificate.
 - Signing covers the NuGet package's `WindowsKill.dll` too. It now has the product name `windows-kill` and exactly the release's version (no commit hash after it), which SignPath requires.
