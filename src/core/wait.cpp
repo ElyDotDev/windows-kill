@@ -98,6 +98,11 @@ bool single_args_ok(const wk_process_result* result, const wk_wait_options* wait
            w.tree_flags == 0 && check_options(opts, false, flags);
 }
 
+/* Checked last before a send: a cancel set by then sends nothing (WK_ERR_CANCELLED). */
+bool is_set(const wk_cancel* cancel) {
+    return cancel != nullptr && cancel->set;
+}
+
 wk_process_result with_status(wk_status status, std::uint32_t pid = 0) {
     wk_process_result r{};
     r.pid = pid;
@@ -361,6 +366,9 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         results[i] = with_status(WK_OK, GetProcessId(targets[i]));
         results[i].skipped = (sig == WK_SIGINT || sig == WK_SIGBREAK) && shells[i] ? 1 : 0;
     }
+    if (is_set(cancel)) { /* once, not per process: half a tree signaled would be worse than all of it */
+        return t.status = WK_ERR_CANCELLED;
+    }
     for (std::size_t i = 0; i < n; ++i) {
         if (results[i].skipped != 0) {
             waited.push_back(i);
@@ -535,7 +543,7 @@ void WK_CALL wk_cancel_free(wk_cancel* cancel) {
 }
 
 wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
-                               [[maybe_unused]] wk_cancel* cancel, wk_process_result* result) {
+                               wk_cancel* cancel, wk_process_result* result) {
     try {
         Wait w;
         std::uint32_t flags = 0;
@@ -555,6 +563,9 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
                 held.handles.clear();
                 return deliver(open_failed(error, pid), result);
             }
+            if (is_set(cancel)) {
+                return deliver(with_status(WK_ERR_CANCELLED, pid), result);
+            }
             wk_result sent{};
             wk_send_handle(held.handles[0], sig, opts, &sent);
             wk_process_result r = from_send(sent, pid);
@@ -562,6 +573,9 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
             return deliver(r, result);
         }
 #endif
+        if (is_set(cancel)) {
+            return deliver(with_status(WK_ERR_CANCELLED, pid), result);
+        }
         wk_result sent{};
         wk_send(pid, sig, opts, &sent);
         return deliver(from_send(sent, pid), result);
@@ -573,11 +587,14 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
 }
 
 wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
-                                      [[maybe_unused]] wk_cancel* cancel, wk_process_result* result) {
+                                      wk_cancel* cancel, wk_process_result* result) {
     Wait w;
     std::uint32_t flags = 0;
     if (!single_args_ok(result, wait, sig, opts, w, flags)) {
         return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
+    }
+    if (is_set(cancel)) {
+        return deliver(with_status(WK_ERR_CANCELLED), result);
     }
     wk_result sent{};
     wk_send_handle(process, sig, opts, &sent);
@@ -736,6 +753,9 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         if (!pid_valid(held)) {
             return service_failed(ERROR_SERVICE_CANNOT_ACCEPT_CTRL, pid); /* began stopping meanwhile */
         }
+    }
+    if (is_set(cancel)) {
+        return with_status(WK_ERR_CANCELLED, pid);
     }
     SERVICE_STATUS status{};
     if (!ControlService(service.handle, SERVICE_CONTROL_STOP, &status)) {

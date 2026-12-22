@@ -299,6 +299,7 @@ type treeResult struct {
 const (
 	statusOK        = 0
 	statusRequested = 7
+	statusCancelled = 9
 
 	methodDefault        = 0x80000000
 	flagDebugTrace       = 0x01

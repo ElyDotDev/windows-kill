@@ -36,6 +36,7 @@ internal static partial class Native
     internal const uint CloseEndMsMax = 3600000;
     internal const int StatusOk = 0;
     internal const int StatusRequested = 7;
+    internal const int StatusCancelled = 9;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Options

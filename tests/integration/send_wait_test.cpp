@@ -151,6 +151,11 @@ void test_cancel() {
     std::printf("cancel: exited=%d forced=%u took=%llums\n", r.exited, r.forced, took);
     WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
+
+    /* Still set: the next calls send nothing. */
+    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
+    CHECK(r.pid == pid && r.method_used == 0 && r.exited == -1 && r.forced == 0);
+    CHECK(wk_send_wait_handle(child.info.hProcess, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
     wk_cancel_free(cancel);
     end(child);
 }
@@ -220,7 +225,10 @@ void test_tree() {
     CHECK(gone.win32_error == 0 && gone_waited.win32_error == 0);
 }
 
-/* A cancel set before the wait: every process still says whether it exited, none is left "not waited for". */
+/*
+ * A cancel set before the call: no process gets the signal. One set during the wait: every process still says
+ * whether it exited, none is left "not waited for".
+ */
 void test_tree_cancelled() {
     const std::wstring names[3] = {L"swx", L"swxc", L"swxcc"};
     for (const std::wstring& name : names) {
@@ -246,6 +254,14 @@ void test_tree_cancelled() {
     const wk_wait_options w = waiting(10000);
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_ERR_CANCELLED);
+    CHECK(t.status == WK_ERR_CANCELLED && t.count == 0 && entries == nullptr);
+    CHECK(alive_after(root.info.hProcess, 2500)); /* the fixture exits ~1.5 s after a Ctrl+C: it got none */
+    wk_cancel_free(cancel);
+
+    cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_later, cancel, 0, nullptr);
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
     CHECK(t.count == 3 && entries != nullptr);
     bool any_running = false; /* the fixture exits ~1.5 s after Ctrl+C: a wait the cancel didn't end sees it exit */
@@ -256,6 +272,8 @@ void test_tree_cancelled() {
     }
     CHECK(any_running);
     wk_free_results(entries);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
     wk_cancel_free(cancel);
     CHECK(wait_for_exit(root, 5000) == 0);
     release(root);

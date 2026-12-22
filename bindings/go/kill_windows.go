@@ -31,9 +31,10 @@ func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillResul
 		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
-	err := withCancel(ctx, func(cancel uintptr) {
-		procSendWait.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+	err := withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendWait.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
 			uintptr(unsafe.Pointer(r)))
+		return status
 	})
 	if err != nil {
 		return KillResult{}, err
@@ -72,9 +73,10 @@ func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *O
 		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
-	err := withCancel(ctx, func(cancel uintptr) {
-		procSendWaitHandle.Call(uintptr(process), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)),
+	err := withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendWaitHandle.Call(uintptr(process), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)),
 			cancel, uintptr(unsafe.Pointer(r)))
+		return status
 	})
 	if err != nil {
 		return KillResult{}, err
@@ -101,9 +103,10 @@ func StopService(ctx context.Context, name string, opts *Options) (KillResult, e
 		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
-	err = withCancel(ctx, func(cancel uintptr) {
-		procStopService.Call(uintptr(unsafe.Pointer(wide)), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+	err = withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procStopService.Call(uintptr(unsafe.Pointer(wide)), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
 			uintptr(unsafe.Pointer(r)))
+		return status
 	})
 	if err != nil {
 		return KillResult{}, err
@@ -125,9 +128,10 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillT
 	}
 	var entries *processResult
 	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
-	err := withCancel(ctx, func(cancel uintptr) {
-		procSendTree.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+	err := withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendTree.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
 			uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
+		return status
 	})
 	if err != nil {
 		return KillTreeResult{}, err
@@ -156,8 +160,9 @@ func LibraryVersion() (string, error) {
 	return cString(r), nil
 }
 
-// withCancel runs send with a wk_cancel that is set when ctx is done.
-func withCancel(ctx context.Context, send func(cancel uintptr)) error {
+// withCancel runs send, which returns the call's status, with a wk_cancel that is set when ctx is done. It
+// returns ctx's error if that came before anything was sent.
+func withCancel(ctx context.Context, send func(cancel uintptr) uintptr) error {
 	if ctx == nil || ctx.Done() == nil {
 		send(0)
 		return nil
@@ -174,11 +179,14 @@ func withCancel(ctx context.Context, send func(cancel uintptr)) error {
 		procCancelSet.Call(cancel)
 		close(set)
 	})
-	send(cancel)
+	status := send(cancel)
 	if !stop() {
 		<-set // being set right now: it is freed after
 	}
 	procCancelFree.Call(cancel)
+	if int32(status) == statusCancelled {
+		return ctx.Err()
+	}
 	return nil
 }
 

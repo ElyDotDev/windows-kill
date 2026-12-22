@@ -107,7 +107,9 @@ enum {
     WK_ERR_SYSTEM = 6,             /* unexpected Win32 error, see wk_result.win32_error */
     WK_REQUESTED = 7,              /* the request was posted, but the target may still refuse it (e.g. WK_SIGTERM) */
     /* The caller's array is too small; the count says how many are needed (added in 4.0.0-beta.3). */
-    WK_ERR_BUFFER_TOO_SMALL = 8
+    WK_ERR_BUFFER_TOO_SMALL = 8,
+    /* The call's wk_cancel was set before anything was sent: nothing was (added in 4.0.0-beta.20). */
+    WK_ERR_CANCELLED = 9
 };
 
 /*
@@ -504,8 +506,11 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * here. Added in 4.0.0-beta.8.
  *
  * A cancel object ends a wait from another thread: wk_cancel_set wakes the wait at once, and nothing is
- * forced after it (a force under way finishes first). A signal already sent can't be taken back: that
- * includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part of the signal.
+ * forced after it (a force under way finishes first). If it is set before the signal is sent (before the
+ * call, say), nothing is sent: WK_ERR_CANCELLED, since 4.0.0-beta.20. One set at the very moment of the send
+ * may come too late, and a tree that has begun to get the signal gets all of it. A signal already sent can't
+ * be taken back: that includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part
+ * of the signal.
  * wk_cancel_create returns NULL if it can't be made (GetLastError says why). Free it once no call uses it.
  */
 typedef struct wk_cancel wk_cancel;

@@ -207,8 +207,9 @@ void test_threads() {
                 const wk_status status = wk_send_wait(pid, WK_SIGBREAK, &opts, &wait, cancel, &r);
                 canceller.join();
                 wk_cancel_free(cancel);
-                /* A cancel ends the wait, never the send: sent, and still running when the wait ended. */
-                wrong += status == WK_OK && r.exited == 0 && GetTickCount64() - began < 5000 ? 0 : 1;
+                /* Sent, and still running when the cancel ended the wait; or cancelled first, and nothing sent. */
+                const bool right = (status == WK_OK && r.exited == 0) || (status == WK_ERR_CANCELLED && r.exited == -1);
+                wrong += right && GetTickCount64() - began < 5000 ? 0 : 1;
             }
         });
     }
