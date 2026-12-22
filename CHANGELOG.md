@@ -17,7 +17,7 @@ Still a beta: details may change before 4.0.0.
 ### npm package
 - The addon (`windows_kill.node`) gets the same MSVC hardening as the library, the helpers and `windows-kill.exe`: Control Flow Guard, CET shadow stacks (x86 and x64), and imports from System32 only.
 - `stopService` and `stopServiceSync` give `exited: undefined` when there was no wait, as `kill` does. It was `null`.
-- The `AbortError` of a call aborted with `cancelSignal` has a `result`: the call's result so far, so you can tell that the signal was sent, or `undefined` when the abort came first and nothing was.
+- The `AbortError` of a call aborted with `cancelSignal` has a `result`: the call's result so far, whose `ok` says whether the signal was sent, or `undefined` when the abort came before the call tried to send.
 
 ### Command line
 - An unknown option such as `--foo`, or one given its value without `=` (`--wait 100`), said "Signal type --foo not supported". It now says "Unknown option --foo" and that a value goes after `=`, in `windows-kill.exe` and the Python package's command. The exit code is unchanged.
@@ -26,7 +26,7 @@ Still a beta: details may change before 4.0.0.
 
 ### PowerShell module
 - `Send-ProcessSignal -Id` takes 1 and up, as `Test-Process` does. A negative ID reached the command line as a signal flag (`-2` is `-SIGINT`), which gave a confusing "Only one signal type can be given".
-- `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
+- Breaking: `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
 
 ### Documentation
 - Releases are not signed yet, and the documentation says so again. Since beta.9 it said that releases from beta.9 on are signed, but beta.9 to beta.19 were never published.
