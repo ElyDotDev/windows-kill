@@ -26,6 +26,7 @@ bool start_gui(const std::wstring& name, bool refuse, Child& child, DWORD& pid) 
     const std::wstring marker = g_dir + L"\\" + name + L".marker";
     const std::wstring ready = g_dir + L"\\" + name + L".ready";
     DeleteFileW(marker.c_str());
+    DeleteFileW((marker + L".refused").c_str());
     DeleteFileW(ready.c_str());
     if (!launch(g_gui, L"\"" + marker + L"\" \"" + ready + L"\"" + (refuse ? L" refuse" : L""), 0, child)) {
         return false;
@@ -122,18 +123,19 @@ void test_handle() {
     end(child);
 }
 
-DWORD WINAPI cancel_later(void* cancel) {
-    Sleep(300);
-    wk_cancel_set(static_cast<wk_cancel*>(cancel));
-    return 0;
-}
+struct CancelOn {
+    wk_cancel* cancel;
+    std::wstring file;
+};
 
-/* Sets the cancel once test_tree_cancelled's root, signaled last, has its signal: sooner would send nothing. */
-DWORD WINAPI cancel_once_signaled(void* cancel) {
-    for (DWORD waited = 0; waited < kReadyTimeoutMs && lines_in(g_dir + L"\\swx.signals") == 0; waited += 10) {
+/* Sets the cancel once the file is there, which the target writes as it gets the signal: sooner would send nothing. */
+DWORD WINAPI cancel_once_signaled(void* param) {
+    const CancelOn& on = *static_cast<CancelOn*>(param);
+    for (DWORD waited = 0; waited < kReadyTimeoutMs && GetFileAttributesW(on.file.c_str()) == INVALID_FILE_ATTRIBUTES;
+         waited += 10) {
         Sleep(10);
     }
-    wk_cancel_set(static_cast<wk_cancel*>(cancel));
+    wk_cancel_set(on.cancel);
     return 0;
 }
 
@@ -148,7 +150,8 @@ void test_cancel() {
     }
     wk_cancel* cancel = wk_cancel_create();
     CHECK(cancel != nullptr);
-    const HANDLE thread = CreateThread(nullptr, 0, cancel_later, cancel, 0, nullptr);
+    CancelOn on{cancel, g_dir + L"\\sw-cancel.marker.refused"};
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_once_signaled, &on, 0, nullptr);
     const ULONGLONG began = GetTickCount64();
     const wk_wait_options forcing = waiting(10000, 1000);
     wk_process_result r{};
@@ -271,7 +274,8 @@ void test_tree_cancelled() {
 
     cancel = wk_cancel_create();
     CHECK(cancel != nullptr);
-    const HANDLE thread = CreateThread(nullptr, 0, cancel_once_signaled, cancel, 0, nullptr);
+    CancelOn on{cancel, g_dir + L"\\swx.signals"}; /* the root's: it is signaled last */
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_once_signaled, &on, 0, nullptr);
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
     CHECK(t.count == 3 && entries != nullptr);
     bool any_running = false; /* the fixture exits ~1.5 s after Ctrl+C: a wait the cancel didn't end sees it exit */

@@ -4,7 +4,8 @@
  * Usage: wk_gui_child.exe <marker_file> <ready_file> [refuse | hidden | hidden-refuse | hidden-slow | windowless |
  *        ctrl-handler | owned | message-only]
  *   On WM_CLOSE it writes "close" to the marker and destroys its window, so it exits with 0.
- *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt.
+ *   With "refuse" it ignores WM_CLOSE and keeps running, like an app with an unsaved-changes prompt; it writes
+ *   "refused" to <marker_file>.refused, so a test can see that the request came.
  *   With "hidden" its window is never shown, like a tray app's: it agrees to WM_QUERYENDSESSION and on
  *   WM_ENDSESSION (TRUE) writes "endsession" and exits. "hidden-refuse" answers FALSE and stays.
  *   "hidden-slow" has two hidden windows: one agrees, the other answers only after 6 s (too late).
@@ -20,6 +21,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 namespace {
 
@@ -50,6 +52,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     switch (message) {
         case WM_CLOSE:
             if (g_refuse) {
+                write_text((std::wstring(g_marker) + L".refused").c_str(), "refused");
                 return 0;
             }
             write_text(g_marker, "close");
