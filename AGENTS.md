@@ -47,7 +47,8 @@ fits): rules for `src/`, `include/` and `cli/` in `.claude/rules/native.md`, and
     the maintainer explicitly approves.
   - Never your own process, its parent, or the shell running you: not `$$`, `$PID` or `$PPID`.
   - Never PID 0 or -1, a system process, or a process found by name.
-  - VM and process-control tests need the maintainer's approval before each run.
+  - VM and process-control tests need the maintainer's approval before each run. `scripts/check.sh` doesn't:
+    its tests signal only processes they start, and it refuses to run on Windows.
 - **Claims:** don't say Windows behavior was tested unless a relevant Windows test ran. Keep a failed test,
   an unavailable machine and a test not run apart.
 - **Private data stays local:** VM addresses live in `scripts/vm-hosts.txt` (git-ignored) and keys in
