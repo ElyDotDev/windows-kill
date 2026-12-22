@@ -138,8 +138,9 @@ export interface KillOptions {
    * reason as cause), even with reject: false. Aborted before the call, nothing is sent; during the wait,
    * the signal was sent already, the wait ends at once, and nothing is forced after it. The error's result is
    * the call's result so far, or undefined if the abort came before the call tried to send. Its ok says whether
-   * the signal was sent; for a tree, each of its processes' ok does. A stopService result with status 'system' can
-   * also be a stop that was accepted, whose wait then failed (added in 4.0.0-beta.20).
+   * the signal was sent; for a tree, each of its processes' ok does (a skipped one got nothing). A stopService
+   * result with status 'system' can also be a stop that was accepted, whose wait then failed (added in
+   * 4.0.0-beta.20).
    */
   cancelSignal?: AbortSignal | undefined;
   /** Write each delivery attempt to stderr. Windows only. */
