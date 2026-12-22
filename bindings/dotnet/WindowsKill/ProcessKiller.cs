@@ -350,14 +350,15 @@ public static class ProcessKiller
     }
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the process's handle:
-    /// while it is open, its PID can't go to another process.</summary>
+    /// while it is open, its PID can't go to another process. For a process this one didn't start, .NET opens the
+    /// handle with full access; a process that refuses it is <see cref="KillStatus.Permission"/>.</summary>
     public static KillResult Kill(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
-        var handle = process.SafeHandle;
+        var handle = HandleOf(process);
         WithCancel(cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
     }
@@ -464,7 +465,7 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
-        var handle = process.SafeHandle; // open, it keeps the PID from being reused while the library opens it by PID
+        var handle = HandleOf(process); // open, it keeps the PID from being reused while the library opens it by PID
         var result = KillTree(process.Id, signal, options, cancellationToken);
         GC.KeepAlive(handle);
         return result;
@@ -489,7 +490,7 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
-        var handle = process.SafeHandle; // read here, so a remote process throws at once; referenced until the send ends
+        var handle = HandleOf(process); // read here, so a remote process throws at once; referenced until the send ends
         var processId = process.Id;
         return Task.Factory.StartNew(() =>
         {
@@ -526,6 +527,19 @@ public static class ProcessKiller
         finally
         {
             Native.wk_cancel_free(cancel);
+        }
+    }
+
+    // .NET opens a process it didn't start with full access: one that refuses it is a permission error, as by PID.
+    private static Microsoft.Win32.SafeHandles.SafeProcessHandle HandleOf(Process process)
+    {
+        try
+        {
+            return process.SafeHandle;
+        }
+        catch (Win32Exception e) when (e.NativeErrorCode == 5) // ERROR_ACCESS_DENIED
+        {
+            throw new WindowsKillException(KillStatus.Permission, process.Id, KillReason.None, 5);
         }
     }
 
