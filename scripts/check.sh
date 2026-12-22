@@ -12,6 +12,14 @@
 # and clang-tidy run through uv (c). See CONTRIBUTING.md; scripts/format.sh fixes what the format checks report.
 set -uo pipefail
 
+# On Windows the same commands would run the tests that signal real processes, which agents need approval for.
+case $(uname -s) in
+MINGW* | MSYS* | CYGWIN*)
+    echo "scripts/check.sh is for Linux and WSL. On Windows, run a package's own checks (CONTRIBUTING.md)." >&2
+    exit 2
+    ;;
+esac
+
 export repo; repo=$(cd "$(dirname "$0")/.." && pwd)
 parts=("$@")
 [[ ${#parts[@]} -eq 0 ]] && parts=(c node python rust go dotnet java powershell)
