@@ -17,6 +17,8 @@ Still a beta: details may change before 4.0.0.
 - The addon (`windows_kill.node`) gets the same MSVC hardening as the library, the helpers and `windows-kill.exe`: Control Flow Guard, CET shadow stacks (x86 and x64), and imports from System32 only.
 
 ### Command line
+- An unknown option such as `--foo`, or one given its value without `=` (`--wait 100`), said "Signal type --foo not supported". It now says "Unknown option --foo" and that a value goes after `=`, in `windows-kill.exe` and the Python package's command. The exit code is unchanged.
+- `--method=helper,` (a trailing comma) is refused, as an empty name between commas already was. The Python package's command already refused it.
 - `--descendants-only` on a PID that doesn't exist said "has no child processes"; it now says "has no child processes, or doesn't exist", as the npm and Python packages do: the library reports both the same way. The exit code and `--json` are unchanged.
 
 ### PowerShell module
