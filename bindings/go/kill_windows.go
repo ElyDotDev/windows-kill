@@ -22,67 +22,119 @@ import (
 // error. Cancelling ctx ends the wait at once, and nothing is forced after that; a ctx already done sends
 // nothing and returns its error. The cancel reaches the library from another goroutine (context.AfterFunc),
 // so one made at the very moment ForceAfter runs out may come too late to stop the force.
-func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (Outcome, error) {
+func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
-		return Outcome{}, &Error{Status: InvalidArgument, PID: pid}
+		return KillResult{}, &Error{Status: InvalidArgument, PID: pid}
 	}
 	if err := load(); err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
-	err := withCancel(ctx, func(cancel uintptr) {
-		procSendWait.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+	err := withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendWait.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
 			uintptr(unsafe.Pointer(r)))
+		return status
 	})
 	if err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	r.pid = pid
 	return r.result()
 }
 
+// Exists tells whether process pid exists, as POSIX kill(pid, 0) does; nothing is sent. It is true also for
+// a process this account may not open (another user's, or an elevated one). The error is an *Error for a
+// PID with either of its two low bits set, or an open that failed otherwise. It takes no context: it only
+// opens the process. The answer can be out of date at once: the process may exit.
+func Exists(pid uint32) (bool, error) {
+	if err := load(); err != nil {
+		return false, err
+	}
+	r := &result{structSize: uint32(unsafe.Sizeof(result{}))}
+	procProcessExists.Call(uintptr(pid), uintptr(unsafe.Pointer(r)))
+	switch Status(r.status) {
+	case 0, Permission:
+		return true, nil
+	case NoSuchProcess:
+		return false, nil
+	}
+	return false, &Error{Status: Status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
+}
+
 // KillHandle is Kill for a process you hold a handle to: while the handle is open, its PID can't go to
 // another process. The handle needs SYNCHRONIZE to wait and PROCESS_TERMINATE to force. It is not closed.
-func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (Outcome, error) {
+func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (KillResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
-		return Outcome{}, &Error{Status: InvalidArgument}
+		return KillResult{}, &Error{Status: InvalidArgument}
 	}
 	if err := load(); err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
 	}
 	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
-	err := withCancel(ctx, func(cancel uintptr) {
-		procSendWaitHandle.Call(uintptr(process), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)),
+	err := withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendWaitHandle.Call(uintptr(process), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)),
 			cancel, uintptr(unsafe.Pointer(r)))
+		return status
 	})
 	if err != nil {
-		return Outcome{}, err
+		return KillResult{}, err
+	}
+	return r.result()
+}
+
+// StopService stops a Windows service through the Service Control Manager, as sc stop does. name is its
+// service name, as sc query shows. Options.Wait waits for it to stop (KillResult.Exited); a service that shares
+// its process (svchost) stops without the process exiting. Options.ForceAfter ends its process if it hasn't
+// stopped by then, only for a service with a process of its own. Of the other options only CtrlCExitCode and
+// Trace apply. KillResult.PID is the service's process. The *Error's Status is NoSuchProcess for a service that
+// doesn't exist or isn't running. Usually needs administrator rights. Added in 4.0.0-beta.15.
+func StopService(ctx context.Context, name string, opts *Options) (KillResult, error) {
+	o, w, ok := opts.raw(SigTerm)
+	if !ok {
+		return KillResult{}, &Error{Status: InvalidArgument}
+	}
+	wide, err := syscall.UTF16PtrFromString(name)
+	if err != nil || name == "" {
+		return KillResult{}, &Error{Status: InvalidArgument}
+	}
+	if err := load(); err != nil {
+		return KillResult{}, err
+	}
+	r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
+	err = withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procStopService.Call(uintptr(unsafe.Pointer(wide)), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+			uintptr(unsafe.Pointer(r)))
+		return status
+	})
+	if err != nil {
+		return KillResult{}, err
 	}
 	return r.result()
 }
 
 // KillTree sends sig to process pid and all its descendants, the way the command line's --tree does: deepest
 // first, each one alone, through handles held from before the first send. For SigInt and SigBreak a cmd.exe
-// with children is skipped (see TreeProcess.Skipped). The error is an *Error only when the tree couldn't be
-// listed, with nothing sent; each process's own result is in Tree.Processes.
-func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree, error) {
+// with children is skipped (see KillTreeEntry.Skipped). The error is an *Error only when the tree couldn't be
+// listed, with nothing sent; each process's own result is in KillTreeResult.Processes.
+func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
-		return Tree{}, &Error{Status: InvalidArgument, PID: pid}
+		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: pid}
 	}
 	if err := load(); err != nil {
-		return Tree{}, err
+		return KillTreeResult{}, err
 	}
 	var entries *processResult
 	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
-	err := withCancel(ctx, func(cancel uintptr) {
-		procSendTree.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+	err := withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendTree.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
 			uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
+		return status
 	})
 	if err != nil {
-		return Tree{}, err
+		return KillTreeResult{}, err
 	}
 	var list []processResult
 	if entries != nil {
@@ -90,16 +142,16 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (Tree,
 		procFreeResults.Call(uintptr(unsafe.Pointer(entries)))
 	}
 	if t.status != statusOK {
-		return Tree{}, &Error{Status: Status(t.status), PID: pid, Win32Error: t.win32Error}
+		return KillTreeResult{}, &Error{Status: Status(t.status), PID: pid, Win32Error: t.win32Error}
 	}
-	tree := Tree{Unopened: t.unopened}
+	tree := KillTreeResult{Unopened: t.unopened}
 	for i := range list {
 		tree.Processes = append(tree.Processes, list[i].treeProcess())
 	}
 	return tree, nil
 }
 
-// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.8".
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.20".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
 		return "", err
@@ -108,8 +160,9 @@ func LibraryVersion() (string, error) {
 	return cString(r), nil
 }
 
-// withCancel runs send with a wk_cancel that is set when ctx is done.
-func withCancel(ctx context.Context, send func(cancel uintptr)) error {
+// withCancel runs send, which returns the call's status, with a wk_cancel that is set when ctx is done. It
+// returns ctx's error if that came before anything was sent.
+func withCancel(ctx context.Context, send func(cancel uintptr) uintptr) error {
 	if ctx == nil || ctx.Done() == nil {
 		send(0)
 		return nil
@@ -126,11 +179,14 @@ func withCancel(ctx context.Context, send func(cancel uintptr)) error {
 		procCancelSet.Call(cancel)
 		close(set)
 	})
-	send(cancel)
+	status := send(cancel)
 	if !stop() {
 		<-set // being set right now: it is freed after
 	}
 	procCancelFree.Call(cancel)
+	if int32(status) == statusCancelled {
+		return ctx.Err()
+	}
 	return nil
 }
 
@@ -141,7 +197,9 @@ var (
 	procSendWait       *syscall.Proc
 	procSendWaitHandle *syscall.Proc
 	procSendTree       *syscall.Proc
+	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
+	procProcessExists  *syscall.Proc
 	procCancelCreate   *syscall.Proc
 	procCancelSet      *syscall.Proc
 	procCancelFree     *syscall.Proc
@@ -164,17 +222,21 @@ func loadLibrary() error {
 			return open(next)
 		}
 	}
-	// The cache is in the user's own profile, where their unelevated programs could swap the DLL for one that
-	// would then run elevated.
-	if elevated() {
-		return errors.New("windows-kill: this process runs elevated, so it won't load windows_kill.dll from the " +
-			"user's cache folder; put the DLL and its helpers next to the program")
-	}
-	dir, err := unpack()
+	dir, err := cacheDir()
 	if err != nil {
 		return err
 	}
 	return open(filepath.Join(dir, "windows_kill.dll"))
+}
+
+// cacheDir unpacks the embedded files to the cache folder, unless this process runs elevated: the cache is in the
+// user's own profile, where their unelevated programs could swap the DLL for one that would then run elevated.
+func cacheDir() (string, error) {
+	if elevated() {
+		return "", errors.New("windows-kill: this process runs elevated, so it won't load windows_kill.dll from " +
+			"the user's cache folder; put the DLL and its helpers next to the program")
+	}
+	return unpack()
 }
 
 // elevated tells whether this process runs elevated (or that can't be told: then as if it did, the safe side).
@@ -201,7 +263,9 @@ func open(path string) error {
 		"wk_send_wait":        &procSendWait,
 		"wk_send_wait_handle": &procSendWaitHandle,
 		"wk_send_tree":        &procSendTree,
+		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
+		"wk_process_exists":   &procProcessExists,
 		"wk_cancel_create":    &procCancelCreate,
 		"wk_cancel_set":       &procCancelSet,
 		"wk_cancel_free":      &procCancelFree,

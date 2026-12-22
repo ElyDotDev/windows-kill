@@ -1,23 +1,35 @@
 /*
- * Process tree test: wk_open_descendants and the CLI's --tree and --children. Windows only.
+ * Process tree test: wk_open_descendants and the CLI's --tree and --descendants-only. Windows only.
  *
  * Each case starts a tree of wk_tree_node.exe (root -> child -> grandchild, on one new console):
  *
  *   - wk_open_descendants: the count query, a capacity too small, and the handles, grandchild first;
  *     wk_open_descendants_handle finds the same; wk_close_handles clears the array.
  *   - --tree --wait: all three get exactly one Ctrl+C and exit; the CLI exits 0.
- *   - --children --wait: the child and grandchild get one each, the root none; the CLI exits 0.
- *   - --children on a process without children: exit 3, nothing sent.
+ *   - --descendants-only --wait: the child and grandchild get one each, the root none; the CLI exits 0.
+ *   - --descendants-only on a process without children: exit 3, nothing sent.
  *   - --tree on `cmd /c wrap.cmd`, whose batch file runs a node and then a line more: the node gets
  *     Ctrl+C, cmd.exe is skipped (sent Ctrl+C, it would ask "Terminate batch job (Y/N)?" and hang),
  *     and the batch file goes on to its last line and ends.
- *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool.
+ *   - The same with a node that exits with STATUS_CONTROL_C_EXIT, as a program ended by Ctrl+C does: cmd.exe
+ *     waits at "Terminate batch job (Y/N)?" and is left there; with --end-batch-prompt it is ended, with --wait
+ *     and (watched for 5 s) without.
+ *   - A node that ignores Ctrl+C, ended by --force-after with --ctrl-c-exit-code: its cmd.exe asks the same, and
+ *     --end-batch-prompt ends it (the force counts as this call's doing, though the Ctrl+C was ignored).
+ *   - Two batch files side by side, started by a third: `cmd /c outer.cmd` runs `start /b cmd /c a.cmd` and then
+ *     `cmd /c b.cmd`. Node a exits 0, so a.cmd goes on; node b exits with STATUS_CONTROL_C_EXIT, so b.cmd asks.
+ *     --end-batch-prompt --wait ends b's cmd.exe and then outer's (which asks once b's cmd.exe exits), and leaves
+ *     a's alone: one shell's watch never holds up or ends a sibling's.
+ *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool, and
+ *     -SIGSHUTDOWN to a 32-bit node, whose handler must get CTRL_SHUTDOWN_EVENT (the helper's event 4).
  *
  * Usage: wk_cli_tree_test.exe <windows-kill.exe> <wk_tree_node.exe> <scratch dir> [32-bit wk_tree_node.exe]
  */
 #include <windows.h>
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -46,22 +58,25 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
     return code;
 }
 
-/* Lines in <name>.signals: how many signals that node got. */
-int signals_of(const std::wstring& name) {
-    HANDLE file = CreateFileW((g_dir + L"\\" + name + L".signals").c_str(), GENERIC_READ,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+/* A file's text, or "" when it can't be read. */
+std::string read_text(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    std::string text;
     if (file == INVALID_HANDLE_VALUE) {
-        return 0;
+        return text;
     }
-    char buffer[256] = {0};
-    DWORD read = 0;
-    ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+    char buffer[4096];
+    DWORD got = 0;
+    while (ReadFile(file, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+        text.append(buffer, got);
+    }
     CloseHandle(file);
-    int lines = 0;
-    for (DWORD i = 0; i < read; ++i) {
-        lines += buffer[i] == '\n' ? 1 : 0;
-    }
-    return lines;
+    return text;
+}
+
+/* How many signals that node got. */
+int signals_of(const std::wstring& name) {
+    return lines_in(g_dir + L"\\" + name + L".signals");
 }
 
 /* A started tree: the PIDs of its nodes, root first, and a handle on each. */
@@ -86,7 +101,7 @@ void end_tree(Tree& tree) {
 bool start_tree(const std::wstring& name, int depth, Tree& tree, const std::wstring& node_exe = g_node_exe) {
     tree.size = depth + 1;
     std::wstring node = name;
-    for (int i = 0; i < tree.size; ++i, node += L"c") {
+    for (int i = 0; i < tree.size; ++i, node += L'c') {
         tree.names[i] = node;
         DeleteFileW((g_dir + L"\\" + node + L".ready").c_str());
         DeleteFileW((g_dir + L"\\" + node + L".signals").c_str());
@@ -103,10 +118,9 @@ bool start_tree(const std::wstring& name, int depth, Tree& tree, const std::wstr
             end_tree(tree);
             return false;
         }
-        tree.handles[i] = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
-                                      tree.pids[i]);
+        tree.handles[i] =
+            OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, tree.pids[i]);
     }
-    Sleep(kSettleMs);
     return true;
 }
 
@@ -158,7 +172,7 @@ void library_case() {
         }
         wk::descendants by_handle = wk::open_descendants_handle(tree.handles[0]);
         CHECK(by_handle.size() == 2);
-        found = std::move(by_handle); /* closes the first list's handles */
+        found = std::move(by_handle);                  /* closes the first list's handles */
         CHECK(found.size() == 2 && by_handle.empty()); // NOLINT(bugprone-use-after-move): moved-from is empty
         bool threw = false;
         try {
@@ -198,8 +212,8 @@ void children_case(const std::wstring& cli) {
         ++failures;
         return;
     }
-    const long code = run_cli(cli, L"-SIGINT --children " + std::to_wstring(tree.pids[0]) + L" --wait=10000");
-    std::printf("--children exit=%ld signals root=%d child=%d grandchild=%d\n", code, signals_of(tree.names[0]),
+    const long code = run_cli(cli, L"-SIGINT --descendants-only " + std::to_wstring(tree.pids[0]) + L" --wait=10000");
+    std::printf("--descendants-only exit=%ld signals root=%d child=%d grandchild=%d\n", code, signals_of(tree.names[0]),
                 signals_of(tree.names[1]), signals_of(tree.names[2]));
     CHECK(code == 0);
     CHECK(signals_of(tree.names[0]) == 0);
@@ -215,16 +229,21 @@ void leaf_case(const std::wstring& cli) {
         ++failures;
         return;
     }
-    const long code = run_cli(cli, L"-SIGINT --children " + std::to_wstring(tree.pids[0]));
-    std::printf("--children on a leaf exit=%ld signals=%d\n", code, signals_of(tree.names[0]));
+    const long code = run_cli(cli, L"-SIGINT --descendants-only " + std::to_wstring(tree.pids[0]));
+    std::printf("--descendants-only on a leaf exit=%ld signals=%d\n", code, signals_of(tree.names[0]));
     CHECK(code == 3);
     CHECK(signals_of(tree.names[0]) == 0);
     CHECK(alive_after(tree.handles[0], 0));
     end_tree(tree);
 }
 
+/* How batch_case's node exits, and how the CLI is run. */
+enum class Batch { Exits0, CtrlCExitLeft, CtrlCExitEndWait, CtrlCExitEndNoWait, IgnoresForced };
+
 /* cmd /c wrap.cmd: a batch file that runs a node, then writes batch.after. */
-void batch_case(const std::wstring& cli) {
+void batch_case(const std::wstring& cli, Batch mode) {
+    const bool ctrl_c_exit = mode != Batch::Exits0;
+    const wchar_t* node_mode = mode == Batch::IgnoresForced ? L" ignore-ctrl-c" : ctrl_c_exit ? L" ctrl-c-exit" : L"";
     const std::wstring script = g_dir + L"\\wrap.cmd";
     const std::wstring after = g_dir + L"\\batch.after";
     DeleteFileW(after.c_str());
@@ -236,7 +255,8 @@ void batch_case(const std::wstring& cli) {
         ++failures;
         return;
     }
-    const std::wstring wide = L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir + L"\" batch 0\r\necho done> \"" + after + L"\"\r\n";
+    const std::wstring wide = L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir + L"\" batch 0" + node_mode +
+                              L"\r\necho done> \"" + after + L"\"\r\n";
     std::string text; /* the paths are ASCII */
     for (const wchar_t c : wide) {
         text.push_back(static_cast<char>(c));
@@ -262,15 +282,52 @@ void batch_case(const std::wstring& cli) {
         return;
     }
     Sleep(kSettleMs);
-    const long code = run_cli(cli, L"-SIGINT --tree " + std::to_wstring(cmd.info.dwProcessId) + L" --wait=10000");
+    const wchar_t* extra = mode == Batch::IgnoresForced
+                               ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code --json"
+                           : mode == Batch::CtrlCExitEndWait   ? L" --end-batch-prompt --wait=10000"
+                           : mode == Batch::CtrlCExitEndNoWait ? L" --end-batch-prompt"
+                           : mode == Batch::CtrlCExitLeft      ? L"" /* a wait would report it still running */
+                                                               : L" --wait=10000";
+    const std::wstring args = L"-SIGINT --tree " + std::to_wstring(cmd.info.dwProcessId) + extra;
+    const std::wstring json = g_dir + L"\\batch.json";
+    DeleteFileW(json.c_str());
+    /* IgnoresForced: --json through cmd /c, to check the node was reported as ignoring Ctrl+C (the forced path). */
+    const long code =
+        mode == Batch::IgnoresForced
+            ? run_cli(std::wstring(system) + L"\\cmd.exe", L"/c \"\"" + cli + L"\" " + args + L" > \"" + json + L"\"\"")
+            : run_cli(cli, args);
     const long cmd_exit = wait_for_exit(cmd, 5000);
     const bool went_on = GetFileAttributesW(after.c_str()) != INVALID_FILE_ATTRIBUTES;
-    std::printf("--tree on cmd /c wrap.cmd exit=%ld node signals=%d cmd exit=%ld batch went on=%s\n", code,
-                signals_of(L"batch"), cmd_exit, went_on ? "yes" : "no");
+    std::printf("--tree on cmd /c wrap.cmd (%ls%ls) exit=%ld node signals=%d cmd exit=0x%lX batch went on=%s\n",
+                mode == Batch::IgnoresForced ? L"node ignores Ctrl+C"
+                : ctrl_c_exit                ? L"node exits 0xC000013A"
+                                             : L"node exits 0",
+                extra, code, signals_of(L"batch"), static_cast<unsigned long>(cmd_exit), went_on ? "yes" : "no");
     CHECK(code == 0);
-    CHECK(signals_of(L"batch") == 1);
-    CHECK(cmd_exit == 0);
-    CHECK(went_on);
+    CHECK(signals_of(L"batch") == (mode == Batch::IgnoresForced ? 0 : 1));
+    switch (mode) {
+        case Batch::Exits0: /* left alone, it goes on when its child exits */
+            CHECK(cmd_exit == 0 && went_on);
+            break;
+        case Batch::CtrlCExitEndWait:
+        case Batch::CtrlCExitEndNoWait: /* at the prompt: ended, as a Ctrl+C would have */
+            CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
+            break;
+        case Batch::IgnoresForced: {
+            CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
+            const std::string out = read_text(json);
+            const std::string key = "\"pid\":" + std::to_string(node_pid) + ",";
+            const std::size_t at = out.find(key);
+            const std::size_t end = out.find('}', at);
+            std::printf("  json: %s\n", out.c_str());
+            CHECK(at != std::string::npos &&
+                  out.substr(at, end - at).find("\"ctrl_c_ignored\":true") != std::string::npos);
+            break;
+        }
+        case Batch::CtrlCExitLeft: /* still at the prompt */
+            CHECK(cmd_exit == -1 && !went_on);
+            break;
+    }
     if (cmd_exit == -1) {
         TerminateProcess(cmd.info.hProcess, 1);
     }
@@ -293,9 +350,152 @@ void x86_case(const std::wstring& cli, const std::wstring& node_x86) {
         CHECK(exited(tree, i));
     }
     end_tree(tree);
+
+    Tree shut;
+    if (!start_tree(L"wowshut", 0, shut, node_x86)) {
+        ++failures;
+        return;
+    }
+    const long shut_code = run_cli(cli, L"-SIGSHUTDOWN " + std::to_wstring(shut.pids[0]) + L" --wait=10000");
+    /* The node writes "shutdown" for CTRL_SHUTDOWN_EVENT only. */
+    char logged[16] = {0};
+    const HANDLE file = CreateFileW((g_dir + L"\\" + shut.names[0] + L".signals").c_str(), GENERIC_READ,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD read = 0;
+        ReadFile(file, logged, sizeof(logged) - 1, &read, nullptr);
+        CloseHandle(file);
+    }
+    std::printf("-SIGSHUTDOWN to a 32-bit node exit=%ld logged=%s", shut_code, logged[0] != 0 ? logged : "nothing\n");
+    CHECK(shut_code == 0);
+    CHECK(std::strcmp(logged, "shutdown\n") == 0);
+    CHECK(exited(shut, 0));
+    end_tree(shut);
+}
+
+/* Writes ASCII text (the paths are) to a file. */
+bool write_ascii(const std::wstring& path, const std::wstring& wide) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    std::string text;
+    for (const wchar_t c : wide) {
+        text.push_back(static_cast<char>(c));
+    }
+    DWORD written = 0;
+    const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) != 0;
+    CloseHandle(file);
+    return ok && written == text.size();
+}
+
+/* outer.cmd starts a.cmd in the background and runs b.cmd: two batch shells side by side, under a third. */
+void side_by_side_case(const std::wstring& cli) {
+    const std::wstring names[] = {L"a", L"b", L"outer"};
+    for (const std::wstring& name : names) {
+        DeleteFileW((g_dir + L"\\" + name + L".after").c_str());
+        DeleteFileW((g_dir + L"\\side" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\side" + name + L".signals").c_str());
+    }
+    const auto batch = [](const std::wstring& name, const wchar_t* mode) {
+        return L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir + L"\" side" + name + L" 0" + mode +
+               L"\r\necho done> \"" + g_dir + L"\\" + name + L".after\"\r\n";
+    };
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring shell = std::wstring(system) + L"\\cmd.exe";
+    const bool written =
+        write_ascii(g_dir + L"\\a.cmd", batch(L"a", L"")) &&
+        write_ascii(g_dir + L"\\b.cmd", batch(L"b", L" ctrl-c-exit")) &&
+        write_ascii(g_dir + L"\\outer.cmd", L"@echo off\r\nstart \"\" /b \"" + shell + L"\" /c \"" + g_dir +
+                                                L"\\a.cmd\"\r\n\"" + shell + L"\" /c \"" + g_dir +
+                                                L"\\b.cmd\"\r\necho done> \"" + g_dir + L"\\outer.after\"\r\n");
+    Child outer;
+    if (!written || !launch(shell, L"/c \"" + g_dir + L"\\outer.cmd\"", CREATE_NEW_CONSOLE, outer)) {
+        std::fprintf(stderr, "could not write the batch files or start cmd.exe\n");
+        ++failures;
+        return;
+    }
+    DWORD pid = 0;
+    if (!read_pid(g_dir + L"\\sidea.ready", kReadyTimeoutMs, pid) ||
+        !read_pid(g_dir + L"\\sideb.ready", kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "the side-by-side batch files' nodes did not start\n");
+        TerminateProcess(outer.info.hProcess, 1);
+        release(outer);
+        ++failures;
+        return;
+    }
+    Sleep(kSettleMs);
+    const long code = run_cli(cli, L"-SIGINT --tree " + std::to_wstring(outer.info.dwProcessId) +
+                                       L" --end-batch-prompt --wait=10000");
+    const long outer_exit = wait_for_exit(outer, 5000);
+    const auto went_on = [](const wchar_t* name) {
+        return GetFileAttributesW((g_dir + L"\\" + name + L".after").c_str()) != INVALID_FILE_ATTRIBUTES;
+    };
+    std::printf("--tree on two batch files side by side exit=%ld signals a=%d b=%d outer exit=0x%lX went on a=%s "
+                "b=%s outer=%s\n",
+                code, signals_of(L"sidea"), signals_of(L"sideb"), static_cast<unsigned long>(outer_exit),
+                went_on(L"a") ? "yes" : "no", went_on(L"b") ? "yes" : "no", went_on(L"outer") ? "yes" : "no");
+    CHECK(code == 0);
+    CHECK(signals_of(L"sidea") == 1 && signals_of(L"sideb") == 1);
+    CHECK(went_on(L"a") && !went_on(L"b") && !went_on(L"outer"));
+    CHECK(outer_exit == static_cast<long>(STATUS_CONTROL_C_EXIT));
+    if (outer_exit == -1) {
+        TerminateProcess(outer.info.hProcess, 1);
+    }
+    release(outer);
 }
 
 } // namespace
+
+/*
+ * --tree --force-after counts from the last send: a 40-process chain whose nodes stay 1.5 s after their signal, forced
+ * at 500 ms. Every node, the last one signaled too, gets its 500 ms: the CLI ends at least that long after the last
+ * signal. (The sends take 30-60 ms, so this checks that promise, not which clock the library starts.)
+ */
+void force_after_last_send_case(const std::wstring& cli) {
+    constexpr int kDepth = 39;
+    std::wstring names[kDepth + 1];
+    std::wstring name = L"late";
+    for (std::wstring& n : names) {
+        n = name;
+        for (const wchar_t* end : {L".ready", L".signals", L".at"}) {
+            DeleteFileW((g_dir + L"\\" + name + end).c_str());
+        }
+        name += L'c';
+    }
+    Child root;
+    DWORD pid = 0;
+    if (!launch(g_node_exe, L"\"" + g_dir + L"\" late " + std::to_wstring(kDepth), CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\" + names[kDepth] + L".ready", 60000, pid)) {
+        std::fprintf(stderr, "the late tree did not start\n");
+        ++failures;
+        if (root.info.hProcess != nullptr) {
+            TerminateProcess(root.info.hProcess, 1);
+            release(root);
+        }
+        return;
+    }
+    const long code = run_cli(cli, L"-SIGINT --tree --force-after=500 " + std::to_wstring(root.info.dwProcessId));
+    const ULONGLONG ended = GetTickCount64();
+    ULONGLONG first = ~0ULL;
+    ULONGLONG last = 0;
+    int once = 0;
+    for (const std::wstring& n : names) {
+        const ULONGLONG at = std::strtoull(read_text(g_dir + L"\\" + n + L".at").c_str(), nullptr, 10);
+        first = at != 0 && at < first ? at : first;
+        last = at > last ? at : last;
+        once += signals_of(n) == 1 ? 1 : 0;
+    }
+    std::printf("--tree --force-after=500: exit=%ld signaled=%d sends took %llu ms, ended %lld ms after the last\n",
+                code, once, last - first, static_cast<long long>(ended - last));
+    CHECK(code == 0);
+    CHECK(once == kDepth + 1);
+    CHECK(last != 0 && ended >= last + 450); /* the tick counts in steps of up to 16 ms */
+    CHECK(WaitForSingleObject(root.info.hProcess, 5000) == WAIT_OBJECT_0);
+    TerminateProcess(root.info.hProcess, 1);
+    release(root);
+}
 
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4 && argc != 5) {
@@ -317,7 +517,12 @@ int wmain(int argc, wchar_t* argv[]) {
     tree_case(cli);
     children_case(cli);
     leaf_case(cli);
-    batch_case(cli);
+    for (const Batch mode : {Batch::Exits0, Batch::CtrlCExitLeft, Batch::CtrlCExitEndWait, Batch::CtrlCExitEndNoWait,
+                             Batch::IgnoresForced}) {
+        batch_case(cli, mode);
+    }
+    side_by_side_case(cli);
+    force_after_last_send_case(cli);
     if (argc == 5) {
         x86_case(cli, argv[4]);
     } else {

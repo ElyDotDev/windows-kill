@@ -1,6 +1,6 @@
 {
   "name": "windows-kill",
-  "version": "4.0.0-beta.8",
+  "version": "4.0.0-beta.20",
   "description": "process.kill that works on Windows: send Ctrl+C, Ctrl+Break, close and terminate to a process or a process tree",
   "keywords": [
     "kill",
@@ -8,9 +8,12 @@
     "sigint",
     "sigbreak",
     "ctrl-c",
+    "ctrl-break",
     "windows",
     "process",
-    "process-tree"
+    "process-tree",
+    "graceful-shutdown",
+    "GenerateConsoleCtrlEvent"
   ],
   "homepage": "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/node#readme",
   "bugs": {
@@ -47,21 +50,34 @@
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "typecheck": "tsc -p test/tsconfig.json",
     "lint": "oxlint",
+    "format": "prettier --write src test scripts",
+    "format:check": "prettier --check src test scripts",
     "check": "publint --strict && attw --pack . --profile esm-only",
     "version-check": "node scripts/check-version.mjs",
     "check-prebuilds": "node scripts/check-prebuilds.mjs",
     "prepublishOnly": "npm run version-check && npm run check-prebuilds && npm run build"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "0.18.5",
-    "@types/node": "24.19.4",
+    "@arethetypeswrong/cli": "0.18.6",
+    "@stryker-mutator/core": "10.1.1",
+    "@types/node": "22.20.8",
+    "fast-check": "5.0.1",
     "node-api-headers": "1.9.0",
-    "oxlint": "1.97.0",
+    "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
+    "prettier": "3.10.3",
     "publint": "0.3.25",
     "typescript": "7.0.2"
   },
   "publishConfig": {
     "access": "public"
+  },
+  "overrides": {
+    "@stryker-mutator/core": {
+      "minimatch": "11.0.15",
+      "typed-rest-client": {
+        "qs": "6.17.2"
+      }
+    }
   }
 }

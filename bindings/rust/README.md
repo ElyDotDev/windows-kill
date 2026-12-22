@@ -1,12 +1,20 @@
 # windows-kill for Rust
 
+[![crates.io](https://img.shields.io/crates/v/windows-kill?label=crates.io&logo=rust)](https://crates.io/crates/windows-kill/versions)
+[![Downloads](https://img.shields.io/crates/d/windows-kill)](https://crates.io/crates/windows-kill)
+[![docs.rs](https://img.shields.io/docsrs/windows-kill)](https://docs.rs/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Rust](https://img.shields.io/badge/Rust-%E2%89%A51.74-DEA584)](#use)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#the-helper-programs)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 
 Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console, and the [windows-kill C library](https://github.com/ElyDotDev/windows-kill) does the work, compiled into this crate.
 
 ```toml
 [dependencies]
-windows-kill = "4.0.0-beta.8"
+windows-kill = "4.0.0-beta.20"
 ```
 
 Building needs a C++20 compiler: Visual Studio 2022 or later (the one Rust already needs on Windows), or MinGW-w64 for the GNU targets.
@@ -44,15 +52,27 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+`windows_kill::exists(pid)` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything: `Ok(true)` also for one this account can't open (another user's, or an elevated one). Added in 4.0.0-beta.16.
+
+A Windows service, stopped through the Service Control Manager as `sc stop` does (added in 4.0.0-beta.15). `wait` waits for it to stop; `force_after` ends its process if it hasn't, only for a service with a process of its own. With `force_after`, the call is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. Usually needs administrator rights.
+
+```rust,no_run
+use std::time::Duration;
+let outcome = windows_kill::stop_service("MyService", &windows_kill::Options::new().wait(Duration::from_secs(30)))?;
+println!("pid {}, stopped: {:?}", outcome.pid, outcome.exited);
+# Ok::<(), windows_kill::Error>(())
+```
+
 | Signal | On Windows |
 | --- | --- |
 | `Signal::Int` | Ctrl+C. |
 | `Signal::Break` | Ctrl+Break. |
 | `Signal::Term` | Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program without one. It may refuse: `outcome.requested` is true, and a wait tells you whether it exited. |
 | `Signal::Close` | The console close event, as when its console window is closed. |
+| `Signal::Shutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. |
 | `Signal::Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) ignores Ctrl+C unless it turns it back on, and the send still succeeds. Send `Signal::Break` to those, or add `force_after`.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, add `break_if_ctrl_c_ignored(true)` to have it sent for you (`sent_break` tells), or add `force_after`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `gui_program` tells you the target was a GUI program; `Signal::Term` asks it to close instead.
 
 ### Options
 
@@ -60,20 +80,24 @@ windows_kill::kill_handle(child.as_handle(), windows_kill::Signal::Int, &windows
 | --- | --- |
 | `wait(d)` | Wait for the process to exit; `outcome.exited` tells whether it did. A process still running is `Ok` with `exited: Some(false)`. |
 | `force_after(d)` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. If that worked, wait at least 1 s more for it to exit. `forced` tells whether ending it was accepted, and `exited` whether it had exited by the end of the wait. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `Signal::Kill`. |
-| `cancel(&c)` | `c.cancel()` from another thread ends the wait at once, and nothing is forced after it. |
+| `cancel(&c)` | `c.cancel()` from another thread ends the wait at once, and nothing is forced after it. Cancelled before the signal is sent, the call sends nothing: `ErrorKind::Cancelled`. |
 | `allow_console_wide(true)` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
+| `allow_end_session(true)` | `Signal::Term` to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `Reason::FlagRequired`. |
+| `allow_thread_quit(true)` | `Signal::Term` to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `Reason::NoWindow`. Added in 4.0.0-beta.15. |
+| `break_if_ctrl_c_ignored(true)` | `Signal::Int` to a process that ignores Ctrl+C: send `Signal::Break` instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `Signal::Close` or `Signal::Term` to end it. |
+| `ctrl_c_exit_code(true)` | `Signal::Kill` and `force_after` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. Not for trees. |
 | `methods(&[...])` | Delivery methods to allow: `Method::Kernel32`, `Helper`, `Window`, `Terminate`. The default is right for nearly everyone. |
 | `trace(true)` | Write each delivery attempt to stderr. |
-| `descendants_only(true)` | Trees: signal only what's under the process. |
+| `descendants_only(true)` | Trees: signal only what's under the process; with nothing under it, `ErrorKind::NoSuchProcess`. |
 
 ### Trees
 
-`kill_tree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. `Err` means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.processes`, and `tree.ok()` tells whether all of them got it (and, with a wait, exited).
+`kill_tree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. If a child of it ends by Ctrl+C, it asks all the same, and waits; `.end_batch_prompt(true)` ends it then (watched for within the wait, or for 5 s without one; reported as forced). It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt. `Err` means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.processes`, and `tree.ok()` tells whether all of them got it (and, with a wait, exited). For a process you started, `kill_tree_child(&child, ...)` takes the `std::process::Child`: while it holds its handle, its PID can't go to another process (added in 4.0.0-beta.16).
 
 ## The helper programs
 
-Some delivery methods run a small helper program (`wk-helper-x64.exe`, and `wk-helper-x86.exe` for 32-bit targets). The published crate carries them (signed once code signing is on; not yet in this beta). On first use it writes them to `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` (each checked byte for byte, and replaced if it differs) and points the library there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap a helper for one that would then run elevated: call `set_helper_dir` with a folder only administrators can write, such as your program's own folder under Program Files, or the helper method reports them missing (the default method still works). Without `LOCALAPPDATA` it also writes nothing (never to the temp folder, where other users may be able to swap the files), and the helper method reports them missing. To keep them somewhere else, call `windows_kill::set_helper_dir(path)` before the first signal; the crate then writes nothing.
+Some delivery methods run a small helper program (`wk-helper-x64.exe`, and `wk-helper-x86.exe` for 32-bit targets). The published crate carries them. On first use it writes them to `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` (each checked byte for byte, and replaced if it differs) and points the library there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap a helper for one that would then run elevated: call `set_helper_dir` with a folder only administrators can write, such as your program's own folder under Program Files, or the helper method reports them missing (the default method still works). Without `LOCALAPPDATA` it also writes nothing (never to the temp folder, where other users may be able to swap the files), and the helper method reports them missing. To keep them somewhere else, call `windows_kill::set_helper_dir(path)` before the first signal; the crate then writes nothing.
 
 Building from the repository, set `WINDOWS_KILL_HELPERS` to a folder holding the helpers (from a release zip, or your own build). Without them the crate still builds, with a warning: the helper method then reports `Reason::HelperMissing`, and the other methods work.
 

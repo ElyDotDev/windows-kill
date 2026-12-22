@@ -1,11 +1,18 @@
 # windows-kill for Go
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/ElyDotDev/windows-kill/bindings/go/v4.svg)](https://pkg.go.dev/github.com/ElyDotDev/windows-kill/bindings/go/v4)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/Go-%E2%89%A51.21-00ADD8)](#use)
+[![cgo](https://img.shields.io/badge/cgo-not%20needed-00ADD8)](#where-the-dll-comes-from)
+[![Windows](https://img.shields.io/badge/Windows-amd64%20%7C%20386%20%7C%20arm64-0078D4)](#where-the-dll-comes-from)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+
 Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process, or to a whole process tree. Then wait for it to exit, and end it if it hasn't.
 
 Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work, and this package loads it without cgo, so no C compiler is needed.
 
 ```sh
-go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.8
+go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.20
 ```
 
 ## Use
@@ -25,7 +32,7 @@ out, err = windowskill.Kill(ctx, pid, windowskill.SigInt, &windowskill.Options{F
 // The process and everything under it, deepest first.
 tree, err := windowskill.KillTree(ctx, pid, windowskill.SigInt, &windowskill.Options{Wait: 10 * time.Second})
 for _, p := range tree.Processes {
-	fmt.Println(p.PID, p.Skipped, p.Outcome, p.Err)
+	fmt.Println(p.PID, p.Skipped, p.Result, p.Err)
 }
 ```
 
@@ -33,15 +40,18 @@ Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go han
 
 For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while the handle is open, its PID can't go to another process.
 
+`Exists(pid)` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything: true also for one this account can't open (another user's, or an elevated one). It takes no `ctx`: it only opens the process. Added in 4.0.0-beta.16.
+
 | Signal | On Windows |
 | --- | --- |
 | `SigInt` | Ctrl+C. |
 | `SigBreak` | Ctrl+Break. |
 | `SigTerm` | Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program without one. It may refuse: `out.Requested` is true, and a wait tells you whether it exited. |
 | `SigClose` | The console close event, as when its console window is closed. |
+| `SigShutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. |
 | `SigKill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) may ignore Ctrl+C, and the send still succeeds. Send `SigBreak` to those, or set `ForceAfter`.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `SigBreak` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GUIProgram` tells you the target was a GUI program; `SigTerm` asks it to close instead.
 
 ### Options
 
@@ -50,22 +60,28 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | `Wait` | Wait for the process to exit; `out.Exited` tells whether it did. |
 | `ForceAfter` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. If that worked, wait at least 1 s more for it to exit. `Forced` tells whether ending it was accepted, and `Exited` whether it had exited by the end of the wait. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `SigKill`. |
 | `AllowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
+| `AllowEndSession` | `SigTerm` to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `ReasonFlagRequired`. |
+| `AllowThreadQuit` | `SigTerm` to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `ReasonNoWindow`. Added in 4.0.0-beta.15. |
+| `BreakIfCtrlCIgnored` | `SigInt` to a process that ignores Ctrl+C: send `SigBreak` instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SigClose` or `SigTerm` to end it. |
+| `CtrlCExitCode` | `SigKill` and `ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `CloseEndsProcess` | `SigClose` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
 | `Methods` | Delivery methods to allow: `MethodKernel32`, `MethodHelper`, `MethodWindow`, `MethodTerminate`. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr. |
-| `DescendantsOnly` | Trees: signal only what's under the process. |
+| `DescendantsOnly` | Trees: signal only what's under the process; with nothing under it, `NoSuchProcess`. |
 
 ### Trees
 
-`KillTree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. An error means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.Processes`, and `tree.OK()` tells whether all of them got it (and, with a wait, exited).
+`KillTree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. If a child of it ends by Ctrl+C, it asks all the same, and waits; `EndBatchPrompt: true` ends it then (watched for within the wait, or for 5 s without one; reported as forced). It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt. An error means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.Processes`, and `tree.OK()` tells whether all of them got it (and, with a wait, exited). For a process you started, `KillTreeProcess(ctx, cmd.Process, ...)` takes the `*os.Process`: while it holds its handle (until `Wait` or `Release`), its PID can't go to another process (added in 4.0.0-beta.16).
+
+`StopService(ctx, name, opts)` stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. With `ForceAfter`, the call is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. It usually needs administrator rights; added in 4.0.0-beta.15.
 
 ## Where the DLL comes from
 
-The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), for amd64, 386 and arm64 (signed once code signing is on; not yet in this beta). On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: it needs the DLL next to the program, and otherwise returns an error. Without `LOCALAPPDATA` (a service with a stripped environment, say) it also writes nothing and returns an error: it never uses the temp folder, where other users may be able to swap the files.
+The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), for amd64, 386 and arm64. On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: it needs the DLL next to the program, and otherwise returns an error. Without `LOCALAPPDATA` (a service with a stripped environment, say) it also writes nothing and returns an error: it never uses the temp folder, where other users may be able to swap the files.
 
 A `windows_kill.dll` next to your program is used instead, with its helpers beside it, as a release zip lays them out: for programs that ship their own files and write nothing at run time. It must be the version this package is for, `windowskill.Version`; another is refused.
 
-Building from a clone of the repository, put the DLL and helpers in `bin/<GOARCH>/` (from a release zip or your own build): the folders are empty in git.
+Building from a clone of the repository, put the DLL and helpers in `bin/<GOARCH>/` (from a release zip or your own build): the folders are empty in git. The binaries are only in the release tags (`bindings/go/v<version>`, on a commit of their own), so a fork, a branch or a pseudo-version has empty folders too. That is deliberate: no cgo and no download step, so `go get` of a tag is all it takes.
 
 ## License
 

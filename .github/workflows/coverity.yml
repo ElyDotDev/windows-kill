@@ -1,0 +1,71 @@
+# Coverity Scan (scan.coverity.com, free for open source): deep C and C++ analysis of an MSVC build, uploaded
+# when a stable release is published (and by hand); results are on the Coverity Scan site. Does nothing until the COVERITY_SCAN_TOKEN and
+# COVERITY_SCAN_EMAIL secrets are set (the project's token, and the email of its Coverity account).
+name: Coverity Scan
+
+on:
+  release:
+    types: [published] # a pre-release (a beta) is skipped below
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROJECT: ElyDotDev/windows-kill # the project's name on scan.coverity.com
+
+jobs:
+  coverity:
+    name: Coverity Scan
+    if: ${{ github.event_name != 'release' || !github.event.release.prerelease }}
+    runs-on: windows-latest
+    env:
+      HAVE_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN != '' && secrets.COVERITY_SCAN_EMAIL != '' }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - name: Token
+        if: env.HAVE_TOKEN != 'true'
+        run: |
+          echo "::notice::COVERITY_SCAN_TOKEN or COVERITY_SCAN_EMAIL is not set: no scan."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+        if: env.HAVE_TOKEN == 'true'
+      - name: Download the Coverity tools
+        if: env.HAVE_TOKEN == 'true'
+        env:
+          TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+        run: |
+          curl.exe -sSf -o cov.zip --form-string "project=$env:PROJECT" --form-string "token=$env:TOKEN" https://scan.coverity.com/download/cxx/win64
+          # The digest Coverity publishes for this download (md5=1); a mismatch stops here, before anything runs.
+          $expected = (curl.exe -sSf --form-string "project=$env:PROJECT" --form-string "token=$env:TOKEN" --form-string "md5=1" https://scan.coverity.com/download/cxx/win64).Trim()
+          $actual = (Get-FileHash cov.zip -Algorithm MD5).Hash
+          if ($expected -notmatch '^[0-9a-fA-F]{32}$' -or $actual -ne $expected.ToUpperInvariant()) {
+            throw "cov.zip: MD5 $actual, Coverity publishes '$expected'"
+          }
+          Expand-Archive cov.zip cov-tools
+          $build = @(Get-ChildItem cov-tools -Directory | ForEach-Object { Join-Path $_.FullName 'bin\cov-build.exe' } | Where-Object { Test-Path $_ })
+          if ($build.Count -ne 1) { throw "expected one cov-analysis-*\bin\cov-build.exe, found $($build.Count)" }
+          Add-Content $env:GITHUB_ENV "COV_BUILD=$($build[0])"
+      - name: Build under cov-build (MSVC, x64)
+        if: env.HAVE_TOKEN == 'true'
+        run: '& $env:COV_BUILD --dir cov-int pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-coverity -Arch x64'
+      - name: Upload
+        if: env.HAVE_TOKEN == 'true'
+        env:
+          TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+          EMAIL: ${{ secrets.COVERITY_SCAN_EMAIL }}
+        run: |
+          Compress-Archive cov-int cov-int.zip
+          $project = [uri]::EscapeDataString($env:PROJECT)
+          $answer = curl.exe -sSf --form-string "token=$env:TOKEN" --form-string "email=$env:EMAIL" --form "file=@cov-int.zip" `
+            --form-string "version=$env:GITHUB_SHA" --form-string "description=$env:GITHUB_REF_NAME" `
+            "https://scan.coverity.com/builds?project=$project"
+          $answer
+          # A refusal (weekly limit, a build still queued) comes back as HTTP 200 with a message.
+          if ("$answer" -notmatch 'Build successfully submitted') { exit 1 }

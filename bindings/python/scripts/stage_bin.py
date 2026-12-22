@@ -4,17 +4,20 @@
 
 <platform> is win_amd64, win32 or win_arm64; <release-dir> the build's Release folder
 (out/msvc/<arch>/Release); <to> defaults to src/windows_kill/_bin, which is emptied first. Fails unless
-every file is there and built for its machine (the PE header's Machine field).
+every file is there and built for its machine (the PE header's Machine field). Both folders must be inside
+the repository: <to> is deleted first, so a mistyped path can't empty another folder.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import struct
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
+REPOSITORY = HERE.parent.parent
 
 # As hatch_build.py's FILES, which the wheel build checks _bin against: a difference fails the build.
 FILES: dict[str, list[str]] = {
@@ -40,12 +43,28 @@ def machine(path: Path) -> int | None:
     return found
 
 
+def inside_repository(path: Path) -> Path | None:
+    """The path resolved, or None when it isn't inside the repository (or is the repository itself)."""
+    resolved = path.resolve()
+    return resolved if resolved != REPOSITORY and resolved.is_relative_to(REPOSITORY) else None
+
+
 def main(argv: list[str]) -> int:
     if len(argv) not in (2, 3) or argv[0] not in FILES:
         print(__doc__, file=sys.stderr)
         return 2
-    platform, source = argv[0], Path(argv[1])
-    to = Path(argv[2]) if len(argv) == 3 else HERE / "src" / "windows_kill" / "_bin"
+    platform = argv[0]
+    source = inside_repository(Path(argv[1]))
+    given = Path(argv[2]) if len(argv) == 3 else HERE / "src" / "windows_kill" / "_bin"
+    to = inside_repository(given)
+    if source is None or to is None:
+        print(f"both folders must be inside {REPOSITORY}", file=sys.stderr)
+        return 2
+    # It's emptied first: reached through a link (a symlink or junction), that would empty the folder behind it.
+    # Compared as text: Path equality folds case on Windows, even in a case-sensitive folder.
+    if str(to) != os.path.normpath(given.absolute()):
+        print(f"{given} is reached through a link: give the folder itself", file=sys.stderr)
+        return 2
     failed = False
     for name in FILES[platform]:
         path = source / name

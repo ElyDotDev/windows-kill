@@ -76,15 +76,31 @@ export function createLegacy(host: LegacyHost): (options?: LegacyOptions) => Leg
 
 const removed = 'It will be removed in windows-kill 5.0.0.';
 const warnings: Readonly<Record<DeprecationCode, () => void>> = {
-  WK_DEP0001: deprecate(() => undefined, "require('windows-kill')(options), the 0.3 interface, is deprecated: " +
-                        `call kill() or killSync() from windows-kill instead. ${removed}`, 'WK_DEP0001'),
-  WK_DEP0002: deprecate(() => undefined, "windows-kill's replaceNodeKill (on by default) replaces process.kill, and is " +
-                        `deprecated: call kill() or killSync() from windows-kill instead of process.kill. ${removed}`,
-                        'WK_DEP0002'),
-  WK_DEP0003: deprecate(() => undefined, `windows-kill's warmUp option does nothing since 4.0.0. ${removed}`, 'WK_DEP0003'),
+  WK_DEP0001: deprecate(
+    () => undefined,
+    "require('windows-kill')(options), the 0.3 interface, is deprecated: " +
+      `call kill() or killSync() from windows-kill instead. ${removed}`,
+    'WK_DEP0001',
+  ),
+  WK_DEP0002: deprecate(
+    () => undefined,
+    "windows-kill's replaceNodeKill (on by default) replaces process.kill, and is " +
+      `deprecated: call kill() or killSync() from windows-kill instead of process.kill. ${removed}`,
+    'WK_DEP0002',
+  ),
+  WK_DEP0003: deprecate(
+    () => undefined,
+    `windows-kill's warmUp option does nothing since 4.0.0. ${removed}`,
+    'WK_DEP0003',
+  ),
 };
 
 export const windowsKill = createLegacy({
-  windows: process.platform === 'win32', process, killSync, load: loadNative,
-  warn: (code) => { warnings[code](); },
+  windows: process.platform === 'win32',
+  process,
+  killSync,
+  load: loadNative,
+  warn: (code) => {
+    warnings[code]();
+  },
 });

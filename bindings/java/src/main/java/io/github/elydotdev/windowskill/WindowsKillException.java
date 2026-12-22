@@ -1,0 +1,54 @@
+package io.github.elydotdev.windowskill;
+
+/** A signal that wasn't sent, or a tree that couldn't be listed. */
+public final class WindowsKillException extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    private final KillStatus status;
+    private final long pid;
+    private final KillReason reason;
+    private final int win32Error;
+
+    WindowsKillException(int status, long pid, int reason, int win32Error) {
+        super(describe(status, pid, reason, win32Error));
+        this.status = KillStatus.of(status);
+        this.pid = pid;
+        this.reason = KillReason.of(reason);
+        this.win32Error = win32Error;
+    }
+
+    private static String describe(int status, long pid, int reason, int win32Error) {
+        WkNative.Wk lib = WkNative.lib();
+        StringBuilder text = new StringBuilder("windows-kill: ").append(lib.wk_status_string(status));
+        if (pid != 0) {
+            text.append(" (pid ").append(pid).append(')');
+        }
+        if (reason != 0) {
+            text.append(": ").append(lib.wk_reason_string(reason));
+        }
+        if (win32Error != 0) {
+            text.append(" (Windows error ").append(win32Error & 0xFFFFFFFFL).append(')');
+        }
+        return text.toString();
+    }
+
+    /** Why it wasn't sent. */
+    public KillStatus status() {
+        return status;
+    }
+
+    /** The process, 0 if none. */
+    public long pid() {
+        return pid;
+    }
+
+    /** Why no method could deliver it. */
+    public KillReason reason() {
+        return reason;
+    }
+
+    /** The Windows error behind it, 0 if none. */
+    public int win32Error() {
+        return win32Error;
+    }
+}

@@ -1,0 +1,369 @@
+package io.github.elydotdev.windowskill;
+
+import com.sun.jna.Pointer;
+import com.sun.jna.WString;
+import com.sun.jna.ptr.PointerByReference;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+
+/**
+ * Sends signals to Windows processes through windows_kill.dll, which this package carries for x64, x86 and ARM64.
+ *
+ * <pre>{@code
+ * KillResult o = ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+ * }</pre>
+ */
+public final class ProcessKiller {
+    /** This package's version, which the library it loads must have: "4.0.0-beta.20". */
+    public static final String VERSION = "4.0.0-beta.20";
+
+    private ProcessKiller() {}
+
+    /** The loaded library's version, as written in its header: "4.0.0-beta.20". */
+    public static String libraryVersion() {
+        return WkNative.lib().wk_version_string();
+    }
+
+    /**
+     * Sends {@code signal} to process {@code pid}, then (with {@link KillOptions#waitFor} or {@link
+     * KillOptions#forceAfter}) waits for it. A process still running after the wait is no error: {@link
+     * KillResult#exited()} is false. For a {@code Process} you started, see {@link #kill(Process, Signal, KillOptions)}.
+     *
+     * @throws WindowsKillException the signal wasn't sent; or, with status {@code SYSTEM}, a helper ran but its
+     *     outcome is unknown, and the signal may have been sent
+     * @throws IllegalArgumentException a time is negative or too long
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static KillResult kill(long pid, Signal signal, KillOptions options) {
+        return killWith(pid, signal, options, null);
+    }
+
+    /** {@link #kill(long, Signal, KillOptions)} with the default options: no wait. */
+    public static KillResult kill(long pid, Signal signal) {
+        return kill(pid, signal, KillOptions.defaults());
+    }
+
+    /**
+     * Whether process {@code pid} exists, as POSIX kill(pid, 0) tells; nothing is sent. True also for a process this
+     * account may not open (another user's, or an elevated one). The answer can be out of date at once: the process
+     * may exit.
+     *
+     * @throws WindowsKillException a PID with either of its two low bits set, or the open failed otherwise
+     * @throws IllegalArgumentException {@code pid} is not a process ID (0, negative, or over 32 bits)
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static boolean exists(long pid) {
+        int id = pid32(pid);
+        WkNative.Result r = new WkNative.Result();
+        int status = WkNative.lib().wk_process_exists(id, r);
+        KillStatus known = KillStatus.of(status);
+        if (status == WkNative.STATUS_OK || known == KillStatus.PERMISSION) {
+            return true;
+        }
+        if (known == KillStatus.NO_SUCH_PROCESS) {
+            return false;
+        }
+        throw new WindowsKillException(status, pid, r.reason, r.win32Error);
+    }
+
+    /**
+     * Sends {@code signal} to process {@code pid} and all its descendants, the way the command line's --tree does:
+     * deepest first, each one alone, through handles held from before the first send. For {@link Signal#INT} and
+     * {@link Signal#BREAK} a cmd.exe with children is skipped (see {@link KillTreeEntry#skipped()}).
+     *
+     * @throws WindowsKillException the tree couldn't be listed; nothing was sent
+     */
+    public static KillTreeResult killTree(long pid, Signal signal, KillOptions options) {
+        return killTreeWith(pid, signal, options, null);
+    }
+
+    /** {@link #killTree(long, Signal, KillOptions)} with the default options: no wait. */
+    public static KillTreeResult killTree(long pid, Signal signal) {
+        return killTree(pid, signal, KillOptions.defaults());
+    }
+
+    /**
+     * Stops a Windows service through the Service Control Manager, as {@code sc stop} does. {@code name} is its
+     * service name, as {@code sc query} shows. {@link KillOptions#waitFor} waits for it to stop ({@link
+     * KillResult#exited()}); a service that shares its process (svchost) stops without the process exiting. {@link
+     * KillOptions#forceAfter} ends its process if it hasn't stopped by then, only for a service with a process of its
+     * own. Of the other options only {@code ctrlCExitCode} and {@code trace} apply. {@link KillResult#pid()} is the
+     * service's process. Usually needs administrator rights. Added in 4.0.0-beta.15.
+     *
+     * @throws WindowsKillException the stop wasn't sent; status {@code NO_SUCH_PROCESS} for a service that doesn't
+     *     exist or isn't running
+     * @throws IllegalArgumentException an empty name, or a time negative or too long
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static KillResult stopService(String name, KillOptions options) {
+        return stopServiceWith(name, options, null);
+    }
+
+    /** {@link #stopService(String, KillOptions)} with the default options: no wait. */
+    public static KillResult stopService(String name) {
+        return stopService(name, KillOptions.defaults());
+    }
+
+    /** {@link #stopService(String, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
+    public static CompletableFuture<KillResult> stopServiceAsync(String name, KillOptions options) {
+        return Cancelable.run(cancel -> stopServiceWith(name, options, cancel));
+    }
+
+    /**
+     * {@link #kill(long, Signal, KillOptions)} on a thread of its own. Cancelling the future ends the wait at once,
+     * and nothing is forced after it; cancelled before the worker began, nothing is sent (a cancel just as it begins
+     * may still be followed by the send). So a cancelled future doesn't say which: nothing was sent, or the signal
+     * was and its outcome is dropped. A signal already sent can't be taken
+     * back: that includes {@link KillOptions#closeEndsProcess}'s end after the close handler.
+     */
+    public static CompletableFuture<KillResult> killAsync(long pid, Signal signal, KillOptions options) {
+        return Cancelable.run(cancel -> killWith(pid, signal, options, cancel));
+    }
+
+    /** {@link #killTree(long, Signal, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
+    public static CompletableFuture<KillTreeResult> killTreeAsync(long pid, Signal signal, KillOptions options) {
+        return Cancelable.run(cancel -> killTreeWith(pid, signal, options, cancel));
+    }
+
+    /**
+     * {@link #kill(long, Signal, KillOptions)} for a {@code Process} this JVM started, on Java 8 too (which has no
+     * {@code Process.pid()}). While the {@code Process} is reachable, Java keeps its handle open, so Windows can't
+     * give its PID to another process: this call keeps it reachable until it returns.
+     *
+     * @throws IllegalArgumentException not a process the JVM started (its PID can't be read)
+     */
+    public static KillResult kill(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        try {
+            return killWith(pid, signal, options, null);
+        } finally {
+            keepAlive(process);
+        }
+    }
+
+    /** {@link #kill(Process, Signal, KillOptions)} with the default options: no wait. */
+    public static KillResult kill(Process process, Signal signal) {
+        return kill(process, signal, KillOptions.defaults());
+    }
+
+    /** {@link #killTree(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
+    public static KillTreeResult killTree(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        try {
+            return killTreeWith(pid, signal, options, null);
+        } finally {
+            keepAlive(process);
+        }
+    }
+
+    /** {@link #killTree(Process, Signal, KillOptions)} with the default options: no wait. */
+    public static KillTreeResult killTree(Process process, Signal signal) {
+        return killTree(process, signal, KillOptions.defaults());
+    }
+
+    /** {@link #killAsync(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
+    public static CompletableFuture<KillResult> killAsync(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        return Cancelable.run(cancel -> {
+            try {
+                return killWith(pid, signal, options, cancel);
+            } finally {
+                keepAlive(process);
+            }
+        });
+    }
+
+    /** {@link #killTreeAsync(long, Signal, KillOptions)} for a {@code Process}. */
+    public static CompletableFuture<KillTreeResult> killTreeAsync(Process process, Signal signal, KillOptions options) {
+        long pid = pidOf(process);
+        return Cancelable.run(cancel -> {
+            try {
+                return killTreeWith(pid, signal, options, cancel);
+            } finally {
+                keepAlive(process);
+            }
+        });
+    }
+
+    /** Written so the JIT can't drop a reference before this point (Java 8 has no Reference.reachabilityFence). */
+    private static volatile Object reachable;
+
+    private static void keepAlive(Object o) {
+        reachable = o;
+        reachable = null;
+    }
+
+    /** A Process's PID: pid() on Java 9+; on Java 8, the Windows handle Java keeps in it, through GetProcessId. */
+    static long pidOf(Process process) {
+        if (process == null) {
+            throw new NullPointerException("process");
+        }
+        try {
+            return (Long) Process.class.getMethod("pid").invoke(process);
+        } catch (NoSuchMethodException e) {
+            return WkNative.processId(process); // Java 8
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            // A Process of another kind: pid() is unsupported.
+            throw new IllegalArgumentException("windows-kill: this Process has no PID", e.getCause());
+        } catch (IllegalAccessException e) {
+            throw new IllegalArgumentException("windows-kill: this Process has no PID", e);
+        }
+    }
+
+    private static int pid32(long pid) {
+        if (pid <= 0 || pid > 0xFFFFFFFFL) {
+            throw new IllegalArgumentException("windows-kill: not a process ID: " + pid);
+        }
+        return (int) pid;
+    }
+
+    static KillResult killWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+        int id = pid32(pid);
+        WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.Wk lib = WkNative.lib();
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        lib.wk_send_wait(id, signal.value, o, w, cancel, r);
+        r.pid = id;
+        return outcome(r);
+    }
+
+    static KillResult stopServiceWith(String name, KillOptions options, Pointer cancel) {
+        if (name == null || name.isEmpty() || name.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("the service name must be non-empty, with no NUL");
+        }
+        WkNative.Options o = options.raw(Signal.TERM);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        WkNative.lib().wk_stop_service(new WString(name), o, w, cancel, r);
+        return outcome(r);
+    }
+
+    static KillTreeResult killTreeWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+        int id = pid32(pid);
+        WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.Wk lib = WkNative.lib();
+        WkNative.TreeResult t = new WkNative.TreeResult();
+        PointerByReference entries = new PointerByReference();
+        lib.wk_send_tree(id, signal.value, o, w, cancel, entries, t);
+        List<WkNative.ProcessResult> list = new ArrayList<>();
+        Pointer array = entries.getValue();
+        if (array != null) {
+            try {
+                for (int i = 0; i < t.count; i++) {
+                    list.add(new WkNative.ProcessResult(array.share((long) i * t.entrySize)));
+                }
+            } finally {
+                lib.wk_free_results(array);
+            }
+        }
+        if (t.status != WkNative.STATUS_OK) {
+            throw new WindowsKillException(t.status, pid, 0, t.win32Error);
+        }
+        List<KillTreeEntry> processes = new ArrayList<>();
+        for (WkNative.ProcessResult r : list) {
+            long p = r.pid & 0xFFFFFFFFL;
+            if (r.skipped != 0) {
+                processes.add(new KillTreeEntry(p, true, new KillResult(r), null));
+                continue;
+            }
+            try {
+                processes.add(new KillTreeEntry(p, false, outcome(r), null));
+            } catch (WindowsKillException e) {
+                processes.add(new KillTreeEntry(p, false, null, e));
+            }
+        }
+        return new KillTreeResult(processes, t.unopened);
+    }
+
+    private static KillResult outcome(WkNative.ProcessResult r) {
+        if (r.status != WkNative.STATUS_OK && r.status != WkNative.STATUS_REQUESTED) {
+            throw new WindowsKillException(r.status, r.pid & 0xFFFFFFFFL, r.reason, r.win32Error);
+        }
+        return new KillResult(r);
+    }
+
+    /**
+     * A future whose cancel sets a wk_cancel that the worker thread passes to the library. The worker frees it after
+     * the call, under the lock cancel takes, so a cancel never reaches a freed one.
+     */
+    private static final class Cancelable<T> extends CompletableFuture<T> {
+        private final Object lock = new Object();
+        private Pointer cancel;
+        private boolean cancelled;
+        private boolean finishing; // the worker is completing the future: a cancel now comes too late
+
+        static <T> CompletableFuture<T> run(Function<Pointer, T> send) {
+            Cancelable<T> future = new Cancelable<>();
+            Pointer cancel = WkNative.lib().wk_cancel_create();
+            if (cancel == null) {
+                throw new IllegalStateException("windows-kill: can't create a cancel (out of memory?)");
+            }
+            future.cancel = cancel;
+            try {
+                Thread worker = new Thread(
+                        () -> {
+                            try {
+                                boolean go;
+                                synchronized (future.lock) {
+                                    go = !future.cancelled;
+                                }
+                                if (go) { // cancelled before it began: nothing is sent
+                                    T result = send.apply(cancel);
+                                    if (future.claimCompletion()) {
+                                        future.complete(result);
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                if (future.claimCompletion()) {
+                                    future.completeExceptionally(t);
+                                }
+                            } finally {
+                                synchronized (future.lock) {
+                                    WkNative.lib().wk_cancel_free(cancel);
+                                    future.cancel = null;
+                                }
+                            }
+                        },
+                        "windows-kill");
+                worker.setDaemon(false);
+                worker.start();
+            } catch (Throwable t) { // no thread (out of memory, a SecurityException): nothing sent; freed here
+                WkNative.lib().wk_cancel_free(cancel);
+                future.cancel = null;
+                throw t;
+            }
+            return future;
+        }
+
+        /** The worker may complete the future only if no cancel has begun; after that, a cancel comes too late. */
+        boolean claimCompletion() {
+            synchronized (lock) {
+                if (cancelled) {
+                    return false;
+                }
+                finishing = true;
+                return true;
+            }
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            synchronized (lock) {
+                if (finishing) {
+                    return false; // completed, or completing, first
+                }
+                cancelled = true;
+                // The native wait ends now, before super.cancel runs any completion callback: one that blocks can't
+                // hold the wait open until forceAfter. The worker then leaves the future to this cancel.
+                if (cancel != null) {
+                    WkNative.lib().wk_cancel_set(cancel);
+                }
+            }
+            return super.cancel(mayInterruptIfRunning);
+        }
+    }
+}

@@ -7,17 +7,15 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include <memory>
-#include <type_traits>
+#  include <memory>
+#  include <type_traits>
 
 namespace wk::common {
 
 struct HandleCloser {
-    void operator()(HANDLE handle) const noexcept {
-        CloseHandle(handle);
-    }
+    void operator()(HANDLE handle) const noexcept { CloseHandle(handle); }
 };
 
 /* Holds a handle that is either valid or nullptr (OpenProcess, CreateRemoteThread and the like). */

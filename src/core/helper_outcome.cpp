@@ -18,11 +18,12 @@ constexpr std::uint32_t kStatusDllInitFailed = 0xC0000142u;
 
 Outcome helper_run_outcome(const HelperResult& run) {
     if (!run.launched) {
-        constexpr std::uint32_t kFileNotFound = 2; /* ERROR_FILE_NOT_FOUND */
-        if (run.launch_error == kFileNotFound) {
-            return {Attempt::NotAttempted, 0, WK_REASON_HELPER_MISSING};
-        }
-        return {Attempt::Failed, run.launch_error};
+        /*
+         * Not found (2), a bad helper folder (3), a damaged file (193), blocked by AppLocker or Software Restriction
+         * (1260) or by WDAC (4551), denied (5): the helper can't start, and nothing reached the target. The error stays
+         * in win32_error, but is never read as the target's (an ACCESS_DENIED here isn't WK_ERR_PERMISSION).
+         */
+        return {Attempt::NotAttempted, run.launch_error, WK_REASON_HELPER_MISSING};
     }
 
     /*

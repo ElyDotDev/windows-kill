@@ -1,0 +1,40 @@
+# Architecture
+
+windows-kill is one C library with a C API ([include/windows_kill.h](../include/windows_kill.h)). The command line and the seven language packages are thin layers over it: the rules for what to send and how live in the library, so every package behaves the same.
+
+## The pieces
+
+| Piece | Where | What it is |
+| --- | --- | --- |
+| Library | `src/core/` | `windows_kill.dll` (or a static library): the public API, the delivery methods, the wait and force, the tree walk. |
+| Helpers | `src/helper/` | `wk-helper-x64.exe`, `wk-helper-x86.exe`, `wk-helper-arm64.exe`: small programs the library starts when it can't act from its own process. |
+| Shared code | `src/common/` | Code the library and the helpers both use: the thread start at `CtrlRoutine`, the helper's exit codes, handle wrappers. |
+| Command line | `cli/` | `windows-kill.exe`: the library compiled in, and its own native helper, so it needs no other file (on x64, `wk-helper-x86.exe` for 32-bit targets). |
+| Packages | `bindings/` | npm (a Node-API addon), Python (ctypes), Rust, Go (syscall), .NET (LibraryImport), Java (JNA), PowerShell (runs `windows-kill.exe --json`). |
+
+## How a send works
+
+1. **Open the target.** The library opens the process once and holds that handle until the call returns. While a handle is open, Windows doesn't give the PID to another process, so the wait and any forced end reach the same process. A call that takes a handle skips the lookup by PID.
+2. **Read what it can.** Whether the target ignores Ctrl+C (a flag in its process parameters), its architecture, whether it has a console and windows.
+3. **Try the delivery methods, in order** (`src/core/dispatch.cpp`), each only if the caller allowed it:
+   - **kernel32**: start a thread in the target at Windows' own Ctrl handler (`CtrlRoutine`) with the event as its argument. The target reacts as to the real key, and nothing else on its console notices. This needs the same architecture as the caller, or, from x64, a 32-bit target through `wk-helper-x86.exe`.
+   - **helper**: a helper attaches to the target's console and raises the event there. Windows delivers that to every process on the console, so it's used only when the target is alone there, or with `WK_FLAG_ALLOW_CONSOLE_WIDE`.
+   - **window**: for `SIGTERM`, post `WM_CLOSE` to the target's own windows; a console program with none gets the close event instead.
+   - **terminate**: for `SIGKILL` only, and only with `WK_FLAG_ALLOW_TERMINATE`.
+4. **Wait and force**, if asked: wait for the process to exit, through the handle, and end it after `force_after_ms` if it's still running. Nothing is forced unless the signal went through.
+5. **Report**: a status, the method that worked, a reason, the Win32 error, and notes (Ctrl+C ignored, others on the console may have received it, a GUI program, ...). Every package maps these to its own types; the names are shared (`tests/vectors/result-names.json`).
+
+## Trees
+
+`wk_send_tree` takes a snapshot of the processes, finds the descendants from a parent-to-children map, and opens each one before sending anything. A process is a child only if it started after its parent, so a PID that Windows gave to a new process isn't mistaken for a child. A second snapshot, once all are held, drops any whose PID was reused between the first snapshot and its open, with everything under it. Then it signals each one alone, deepest first, the root last. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped (it would go on with its batch file), and `WK_TREE_END_BATCH_PROMPT` ends one left at "Terminate batch job (Y/N)?".
+
+## The helpers
+
+A helper is started with no window and no inherited handles; its command line carries the protocol version, the request and the target's PID, and it answers with its exit code (`src/common/helper_codes.hpp`). A helper refuses any protocol version but its own before doing anything, so a stale helper left next to a newer library fails visibly. The library keeps its own handle on the target throughout, so the PID can't be reused under the helper. The library looks for helpers next to itself, or in the folder set with `wk_set_helper_dir`. The Rust, Go and Java packages carry them inside the package and write them to `%LOCALAPPDATA%\windows-kill\` on first use, checked byte for byte; an elevated process never uses that folder.
+
+## Tests
+
+- `tests/unit_tests.cpp`, `tests/integration/`: the library and the CLI against real processes (CTest); the CLI's cases are `wk_cli_test` lines in `CMakeLists.txt`.
+- `tests/vectors/`: shared data every package's tests read: `result-names.json`, and `scenarios.json`, the same 15 sends run through the CLI and each package on every architecture.
+- Each package's own tests, under `bindings/*/test*`.
+- Fuzzing (`fuzz/`): the command-line parser, the C API's argument and struct-size rules, and the helper folder; mutation testing weekly, and the VM runner (`scripts/run-vm-tests.sh`) on Windows 10 and Server 2016 to 2025.

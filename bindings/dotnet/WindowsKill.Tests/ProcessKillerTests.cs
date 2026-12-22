@@ -1,6 +1,9 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using Xunit;
 
@@ -25,11 +28,119 @@ public sealed class ProcessKillerTests
         p.WaitForExit();
     }
 
+    // Every status and reason in tests/vectors/result-names.json, shared by every package's tests, is the enum
+    // member of that name (NoSuchProcess for no-such-process).
+    [Fact]
+    public void NamesEveryStatusAndReasonAsTheVectorsDo()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "tests", "vectors", "result-names.json")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+        using var json = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(dir!.FullName, "tests", "vectors", "result-names.json")));
+        static string Kebab(string name) => Regex.Replace(name, "(?<=[a-z])([A-Z])", "-$1").ToLowerInvariant();
+        int errors = 0;
+        foreach (var entry in json.RootElement.GetProperty("statuses").EnumerateObject())
+        {
+            int value = int.Parse(entry.Name);
+            if (value is 0 or 7)
+                continue; // ok and requested are no error
+            Assert.Equal(entry.Value.GetString(), Kebab(((KillStatus)value).ToString()));
+            errors++;
+        }
+        Assert.Equal(Enum.GetValues<KillStatus>().Length, errors);
+        int reasons = 0;
+        foreach (var entry in json.RootElement.GetProperty("reasons").EnumerateObject())
+        {
+            Assert.Equal(entry.Value.GetString(), Kebab(((KillReason)int.Parse(entry.Name)).ToString()));
+            reasons++;
+        }
+        Assert.Equal(Enum.GetValues<KillReason>().Length - 1, reasons); // and None
+    }
+
+    // The package's bits for the Ctrl+C note and the end-session flag are the header's.
+    [Fact]
+    public void TheCtrlCNoteAndEndSessionFlagMatchTheHeader()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "include", "windows_kill.h")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+        string header = File.ReadAllText(Path.Combine(dir!.FullName, "include", "windows_kill.h"));
+        static uint Value(string text, string pattern)
+        {
+            Match m = Regex.Match(text, pattern);
+            Assert.True(m.Success, pattern);
+            return Convert.ToUInt32(m.Groups[1].Value, 16);
+        }
+        // The constants of the assembly under test (the restored package in CI), not the checkout's Native.cs.
+        Type native = typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native", throwOnError: true)!;
+        uint Built(string name) =>
+            (uint)native.GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
+        Assert.Equal(Value(header, @"#define WK_NOTE_CTRL_C_IGNORED (0x[0-9A-Fa-f]+)u"), Built("NoteCtrlCIgnored"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_END_SESSION (0x[0-9A-Fa-f]+)u"), Built("FlagAllowEndSession"));
+        Assert.Equal(Value(header, @"#define WK_NOTE_SENT_BREAK (0x[0-9A-Fa-f]+)u"), Built("NoteSentBreak"));
+        Assert.Equal(Value(header, @"#define WK_NOTE_GUI_PROGRAM (0x[0-9A-Fa-f]+)u"), Built("NoteGuiProgram"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_BREAK_IF_CTRL_C_IGNORED (0x[0-9A-Fa-f]+)u"), Built("FlagBreakIfCtrlCIgnored"));
+        Assert.Equal(Value(header, @"#define WK_TREE_END_BATCH_PROMPT (0x[0-9A-Fa-f]+)u"), Built("TreeEndBatchPrompt"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_CTRL_C_EXIT_CODE (0x[0-9A-Fa-f]+)u"), Built("FlagCtrlCExitCode"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_THREAD_QUIT (0x[0-9A-Fa-f]+)u"), Built("FlagAllowThreadQuit"));
+        Assert.Equal((uint)Signal.Shutdown, Value(header, @"WK_SIGSHUTDOWN = (\d+),")); // one digit: hex and decimal agree
+    }
+
     [Fact]
     public void TheLibraryIsThePackagesVersion()
     {
         var version = typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-        Assert.Equal(version.Split('+')[0], ProcessKiller.LibraryVersion);
+        Assert.Equal(version, ProcessKiller.LibraryVersion);
+        // SignPath signs only files with this product name and exactly the release's version.
+        Assert.Equal("windows-kill", typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyProductAttribute>()!.Product);
+    }
+
+    [Fact]
+    public void TheLibraryIsNeverLookedForInTheCurrentFolderOrPath()
+    {
+        var paths = typeof(ProcessKiller).Assembly.GetCustomAttribute<DefaultDllImportSearchPathsAttribute>();
+        Assert.NotNull(paths);
+        Assert.Equal(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32,
+            paths.Paths);
+    }
+
+    [Fact]
+    public void TimesRoundUpToWholeMilliseconds()
+    {
+        var ms = typeof(ProcessKiller).GetMethod("Ms", BindingFlags.NonPublic | BindingFlags.Static)!;
+        uint Ms(TimeSpan t) => (uint)ms.Invoke(null, new object[] { t, 10u, "t" })!;
+        Assert.Equal(2u, Ms(TimeSpan.FromTicks(15_000))); // 1.5 ms
+        Assert.Equal(1u, Ms(TimeSpan.FromTicks(5_000)));
+        Assert.Equal(2u, Ms(TimeSpan.FromMilliseconds(2)));
+        var e = Assert.Throws<TargetInvocationException>(() => Ms(TimeSpan.FromTicks(100_001)));
+        Assert.IsType<ArgumentOutOfRangeException>(e.InnerException);
+    }
+
+    [Fact]
+    public void AnotherVersionsLibraryIsRefused()
+    {
+        var mismatch = typeof(ProcessKiller).GetMethod("Mismatch", BindingFlags.NonPublic | BindingFlags.Static)!;
+        string? Check(string found, string? package) => (string?)mismatch.Invoke(null, new object?[] { found, package });
+        Assert.Null(Check("4.0.0-beta.16", "4.0.0-beta.16+abc123"));
+        Assert.Null(Check("4.0.0-beta.16", null));
+        Assert.Contains("version 4.0.0-beta.15, but this package is 4.0.0-beta.16", Check("4.0.0-beta.15", "4.0.0-beta.16"));
+    }
+
+    [Fact]
+    public void ShutdownThroughKernel32()
+    {
+        var p = Ping(); // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it
+        var outcome = ProcessKiller.Kill(p.Id, Signal.Shutdown, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        Assert.Equal(Methods.Kernel32, outcome.Method);
+        Assert.True(outcome.Exited == true);
+        End(p);
     }
 
     [Fact]
@@ -49,6 +160,15 @@ public sealed class ProcessKillerTests
         var outcome = ProcessKiller.Kill(p.Id, Signal.Break, new KillOptions { ForceAfter = TimeSpan.FromMilliseconds(300) });
         Assert.True(outcome.Forced);
         Assert.True(outcome.Exited == true);
+        p.WaitForExit();
+        Assert.Equal(1, p.ExitCode);
+        End(p);
+        p = Ping();
+        outcome = ProcessKiller.Kill(p.Id, Signal.Break,
+            new KillOptions { ForceAfter = TimeSpan.FromMilliseconds(300), CtrlCExitCode = true });
+        Assert.True(outcome.Forced);
+        p.WaitForExit();
+        Assert.Equal(unchecked((int)0xC000013A), p.ExitCode);
         End(p);
     }
 
@@ -81,12 +201,39 @@ public sealed class ProcessKillerTests
     public void ATreeSkipsItsCmdAndEndsWithItsChild()
     {
         var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
-        var tree = ProcessKiller.KillTree(p.Id, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        var tree = ProcessKiller.KillTree(p, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
         Assert.Equal(2, tree.Processes.Count);
         Assert.True(tree.Ok);
         Assert.Equal((p.Id, true), (tree.Processes[1].ProcessId, tree.Processes[1].Skipped));
         Assert.False(tree.Processes[0].Skipped);
         End(p);
+    }
+
+    [Fact]
+    public void ATreeWithAProcessNotSignaledThrows()
+    {
+        // The window method doesn't send Ctrl+C: the ping fails, the cmd.exe above it is skipped.
+        var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
+        var e = Assert.Throws<KillTreeException>(() => ProcessKiller.KillTree(p, Signal.Int, new KillOptions { Methods = Methods.Window }));
+        var failed = Assert.IsType<WindowsKillException>(Assert.Single(e.InnerExceptions));
+        Assert.Equal(KillStatus.MethodUnavailable, failed.Status);
+        Assert.Equal(2, e.Result.Processes.Count);
+        Assert.False(e.Result.Ok);
+        Assert.True(e.Result.Processes[1].Skipped);
+        End(p);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ATreeOfAnExitedProcessHasItsRootGone()
+    {
+        // Its handle, still open, keeps the PID from going to another process: the library finds the root, exited.
+        var p = Start("cmd", "/d /c exit 0");
+        p.WaitForExit();
+        var tree = ProcessKiller.KillTree(p, Signal.Int);
+        Assert.Equal((p.Id, KillStatus.NoSuchProcess), (Assert.Single(tree.Processes).ProcessId, tree.Processes[0].Error?.Status));
+        tree = await ProcessKiller.KillTreeAsync(p, Signal.Int);
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.Single(tree.Processes).Error?.Status);
+        p.Dispose();
     }
 
     [Fact]
@@ -108,5 +255,47 @@ public sealed class ProcessKillerTests
         var forced = Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(0x7FFFFFF0, Signal.Kill, new KillOptions { ForceAfter = TimeSpan.FromSeconds(1) }));
         Assert.Equal(KillStatus.InvalidArgument, forced.Status);
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(1234, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(-1) }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(-4, Signal.Int)); // not 0xFFFFFFFC
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(-4, Signal.Int));
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillTree((Process)null!, Signal.Int));
+    }
+
+    [Fact]
+    public void Exists()
+    {
+        Assert.True(ProcessKiller.Exists(Environment.ProcessId));
+        Assert.True(ProcessKiller.Exists(4)); // System: exists, though this process may not open it
+        Assert.False(ProcessKiller.Exists(0x7FFFFFF0));
+        Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.Exists(1233)).Status);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Exists(-4));
+    }
+
+    [Fact]
+    public void StopServiceOfAMissingService()
+    {
+        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.StopService("wk-no-such-service-here"));
+        Assert.Equal((KillStatus.NoSuchProcess, 1060), (e.Status, e.Win32Error));
+        Assert.Throws<ArgumentException>(() => ProcessKiller.StopService(""));
+        Assert.Throws<ArgumentException>(() => ProcessKiller.StopService("wk\0x"));
+        var later = Assert.Throws<AggregateException>(() => ProcessKiller.StopServiceAsync("wk-no-such-service-here").Wait());
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.IsType<WindowsKillException>(later.InnerException).Status);
+    }
+
+    [Fact]
+    public void AnErrorCarriesItsProcessAndReason()
+    {
+        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(0x7FFFFFF0, Signal.Int));
+        Assert.Equal((0x7FFFFFF0, KillReason.None), (e.ProcessId, e.Reason));
+        var later = Assert.Throws<AggregateException>(() => ProcessKiller.KillTreeAsync(0x7FFFFFF0, Signal.Int).Wait());
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.IsType<WindowsKillException>(later.InnerException).Status);
+    }
+
+    [Fact]
+    public void OptionsCompareByValue()
+    {
+        var wait = new KillOptions { Wait = TimeSpan.FromSeconds(1), Trace = true };
+        Assert.Equal(wait, new KillOptions { Wait = TimeSpan.FromSeconds(1), Trace = true });
+        Assert.NotEqual(wait, wait with { Trace = false });
+        Assert.Contains("Wait = 00:00:01", wait.ToString());
     }
 }

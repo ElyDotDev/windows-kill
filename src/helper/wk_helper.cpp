@@ -11,7 +11,8 @@
  *                          CtrlRoutine comes from its export, or where it isn't exported, from a
  *                          Ctrl event raised on this helper's own console (ctrl_routine_finder.hpp)
  *   ctrl_event: 0 = CTRL_C_EVENT, 1 = CTRL_BREAK_EVENT; kernel32 mode also takes 2 = CTRL_CLOSE_EVENT
- *               and 3 = CTRL_CLOSE_EVENT, then wait up to close_end_ms for the handler and end the process
+ *               and 3 = CTRL_CLOSE_EVENT, then wait up to close_end_ms for the handler and end the process,
+ *               and 4 = CTRL_SHUTDOWN_EVENT
  *
  * Bad arguments exit with helper_error_code(ERROR_INVALID_PARAMETER) and send nothing: a number
  * that isn't plain decimal digits, a PID of 0, a ctrl_event the mode doesn't take, or kernel32 code 3
@@ -37,10 +38,8 @@
 
 #include "../../include/windows_kill.h" /* WK_CLOSE_END_MS_MAX only; the helper doesn't link the library */
 #include "../common/helper_codes.hpp"
-#include "../common/close_wait.hpp"
+#include "../common/ctrl_thread.hpp"
 #include "../common/console_join.hpp"
-#include "../common/function_cast.hpp"
-#include "../common/routine_check.hpp"
 #include "../common/unique_handle.hpp"
 #include "ctrl_routine_finder.hpp"
 
@@ -48,7 +47,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
-#include <string>
+#include <exception>
 #include <vector>
 
 namespace {
@@ -94,37 +93,24 @@ BOOL WINAPI swallow_ctrl(DWORD /*ctrl_type*/) {
  * that long for the handler and ends the process if it is still running.
  */
 DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event, DWORD end_after_ms) {
-    const DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
-                         PROCESS_VM_WRITE | PROCESS_VM_READ |
-                         (end_after_ms != 0 ? SYNCHRONIZE | PROCESS_TERMINATE : 0);
+    const DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                         PROCESS_VM_READ | (end_after_ms != 0 ? SYNCHRONIZE | PROCESS_TERMINATE : 0);
     const wk::common::UniqueHandle process{OpenProcess(access, FALSE, target_pid)};
     if (!process) {
         return error_exit(GetLastError());
     }
 
-    DWORD read_error = 0;
-    switch (wk::common::check_routine_in_target(process.get(), routine, &read_error)) {
-        case wk::common::RoutineCheck::Same:
-            break;
-        case wk::common::RoutineCheck::Different:
+    DWORD error = 0;
+    switch (wk::common::start_ctrl_thread(process.get(), routine, event, end_after_ms, error)) {
+        case wk::common::CtrlThread::Mismatch:
             return wk::common::kHelperRoutineMismatch;
-        case wk::common::RoutineCheck::Unreadable:
-            return error_exit(read_error);
+        case wk::common::CtrlThread::Failed:
+            return error_exit(error);
+        case wk::common::CtrlThread::Started:
+            break;
     }
-
-    const auto start = wk::common::function_cast<LPTHREAD_START_ROUTINE>(routine);
-    const wk::common::UniqueHandle thread{
-        CreateRemoteThread(process.get(), nullptr, 0, start,
-                           reinterpret_cast<LPVOID>(static_cast<uintptr_t>(event)), 0, nullptr)};
-    if (!thread) {
-        return error_exit(GetLastError());
-    }
-
     /* The event is delivered either way; a failure to end the process is still reported. */
-    const DWORD end_error =
-        end_after_ms != 0 ? wk::common::wait_for_close_handler_then_end(process.get(), thread.get(), end_after_ms)
-                          : 0;
-    return end_error == 0 ? wk::common::kHelperSent : wk::common::helper_end_failure_code(end_error);
+    return error == 0 ? wk::common::kHelperSent : wk::common::helper_end_failure_code(error);
 }
 
 /*
@@ -136,16 +122,8 @@ DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event,
  * console (see ctrl_routine_finder.hpp); the library starts the helper with a console of its own.
  */
 DWORD run_kernel32(DWORD target_pid, DWORD event, DWORD end_after_ms) {
-    HMODULE module = GetModuleHandleA("kernelbase.dll");
-    FARPROC routine = module ? GetProcAddress(module, "CtrlRoutine") : nullptr;
-    if (routine == nullptr) {
-        module = GetModuleHandleA("kernel32.dll");
-        routine = module ? GetProcAddress(module, "CtrlRoutine") : nullptr;
-    }
-    std::uintptr_t address = 0;
-    if (routine != nullptr) {
-        address = wk::common::function_cast<std::uintptr_t>(routine);
-    } else {
+    std::uintptr_t address = wk::common::exported_ctrl_routine();
+    if (address == 0) {
         const DWORD error = wk::helper::find_ctrl_routine(address, kSharedConsole);
         if (error == kSharedConsole) {
             return error;
@@ -165,18 +143,23 @@ DWORD run_kernel32(DWORD target_pid, DWORD event, DWORD end_after_ms) {
  * grows to the real count, so a busy console can't hide a process.
  */
 bool console_processes(std::vector<DWORD>& list, DWORD& error) {
-    list.assign(64, 0);
-    for (;;) {
-        const DWORD count = GetConsoleProcessList(list.data(), static_cast<DWORD>(list.size()));
-        if (count == 0) {
-            error = GetLastError();
-            return false;
-        }
-        if (count <= list.size()) {
+    try { /* out of memory is an error like any other: no exception leaves the helper (Coverity 1693195) */
+        list.assign(64, 0);
+        for (;;) {
+            const DWORD count = GetConsoleProcessList(list.data(), static_cast<DWORD>(list.size()));
+            if (count == 0) {
+                error = GetLastError();
+                return false;
+            }
+            if (count <= list.size()) {
+                list.resize(count);
+                return true;
+            }
             list.resize(count);
-            return true;
         }
-        list.resize(count);
+    } catch (const std::exception&) { /* bad_alloc (bad_array_new_length too), or length_error */
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        return false;
     }
 }
 
@@ -197,13 +180,13 @@ int helper_main(int argc, wchar_t* argv[]) {
         return static_cast<int>(usage());
     }
 
-    const std::wstring mode = argv[1];
+    const wchar_t* const mode = argv[1];
     DWORD target_pid = 0;
     DWORD ctrl_event = 0;
     DWORD caller_pid = 0;
     if (!parse_number(argv[2], 0xFFFFFFFFul, target_pid) || target_pid == 0 ||
-        !parse_number(argv[3], 0xFFFFul, ctrl_event) ||
-        !parse_number(argv[4], 0xFFFFFFFFul, caller_pid) || caller_pid == 0) {
+        !parse_number(argv[3], 0xFFFFul, ctrl_event) || !parse_number(argv[4], 0xFFFFFFFFul, caller_pid) ||
+        caller_pid == 0) {
         return static_cast<int>(usage());
     }
 
@@ -215,9 +198,12 @@ int helper_main(int argc, wchar_t* argv[]) {
         ctrl_event == wk::common::kHelperEventCtrlC || ctrl_event == wk::common::kHelperEventBreak;
     const DWORD event = (ctrl_event == wk::common::kHelperEventBreak) ? CTRL_BREAK_EVENT : CTRL_C_EVENT;
 
-    if (mode == L"kernel32") {
+    if (std::wcscmp(mode, L"kernel32") == 0) {
         if (ctrl_event == wk::common::kHelperEventClose) {
             return static_cast<int>(run_kernel32(target_pid, CTRL_CLOSE_EVENT, 0));
+        }
+        if (ctrl_event == wk::common::kHelperEventShutdown) {
+            return static_cast<int>(run_kernel32(target_pid, CTRL_SHUTDOWN_EVENT, 0));
         }
         if (ctrl_event == wk::common::kHelperEventCloseAndEnd) {
             DWORD end_ms = 0;
@@ -237,8 +223,8 @@ int helper_main(int argc, wchar_t* argv[]) {
      *               sets WK_FLAG_ALLOW_CONSOLE_WIDE.
      * console-wide: every process on the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE).
      */
-    const bool console_wide = mode == L"console-wide";
-    if ((mode != L"console" && !console_wide) || !ctrl_c_or_break) {
+    const bool console_wide = std::wcscmp(mode, L"console-wide") == 0;
+    if ((std::wcscmp(mode, L"console") != 0 && !console_wide) || !ctrl_c_or_break) {
         return static_cast<int>(usage());
     }
 

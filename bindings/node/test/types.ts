@@ -2,15 +2,27 @@
 // meet an error, so a type that grows too loose fails here as surely as one that grows too strict.
 import { spawn } from 'node:child_process';
 import {
-  kill, killSync, killTree, killTreeSync, version, WindowsKillError,
-  type KillOptions, type KillResult, type KillSignal, type KillTreeOptions, type KillTreeResult, type KillTreeListStatus,
+  kill,
+  killSync,
+  killTree,
+  killTreeSync,
+  version,
+  WindowsKillError,
+  type KillOptions,
+  type KillResult,
+  type KillSignal,
+  type KillTreeOptions,
+  type KillTreeResult,
+  type KillTreeListStatus,
   type WindowsKillErrorCode,
 } from 'windows-kill';
 import type * as wk from 'windows-kill';
 import windowsKill from 'windows-kill';
 
 // Marks values as used, for noUnusedLocals.
-function use(..._values: unknown[]): void { /* nothing to do */ }
+function use(..._values: unknown[]): void {
+  /* nothing to do */
+}
 
 async function accepted(): Promise<void> {
   const child = spawn('node');
@@ -19,9 +31,11 @@ async function accepted(): Promise<void> {
   const c: KillResult = killSync(1234, 9);
   const d: KillResult = await kill(1234, 'SIGKILL', { methods: ['terminate'] });
   const e: KillResult = await kill(1234, 'SIGCLOSE', { closeEndsProcess: true, methods: ['kernel32'] });
+  await kill(1234, 'SIGSHUTDOWN', { wait: 1000 });
+  await kill(1234, 'SIGKILL', { ctrlCExitCode: true });
   const f: KillResult = await kill(1234, 'SIGHUP'); // off Windows, any Node signal
-  const g: KillResult = await kill(1234);           // SIGTERM by default
-  const t: KillTreeResult = await killTree(1234, 'SIGINT', { includeRoot: false, wait: 1000 });
+  const g: KillResult = await kill(1234); // SIGTERM by default
+  const t: KillTreeResult = await killTree(1234, 'SIGINT', { descendantsOnly: true, wait: 1000 });
   const u: KillTreeResult = killTreeSync(child, 'SIGTERM', { reject: false });
   const fromNode: KillSignal = child.signalCode ?? 'SIGINT'; // NodeJS.Signals values are accepted
   const s: string = version;
@@ -41,8 +55,9 @@ async function accepted(): Promise<void> {
     const noReason: null = r.reason;
     use(delivered, noReason);
   } else {
-    const why: 'no-such-process' | 'permission' | 'invalid-argument' | 'not-attached' | 'method-unavailable' |
-      'system' = r.status;
+    const why:
+      'no-such-process' | 'permission' | 'invalid-argument' | 'not-attached' | 'method-unavailable' | 'system' =
+      r.status;
     const requested: false = r.requested;
     use(why, requested);
   }
@@ -58,7 +73,9 @@ async function accepted(): Promise<void> {
   use(forced, cancelled, treeCancelled);
 
   // Results narrow on their string unions.
-  if (a.status === 'method-unavailable' && a.reason === 'others-on-console') { /* checked names */ }
+  if (a.status === 'method-unavailable' && a.reason === 'others-on-console') {
+    /* checked names */
+  }
   for (const p of t.processes) {
     const skipped: boolean = p.skipped;
     use(skipped);
@@ -71,8 +88,14 @@ async function accepted(): Promise<void> {
     if (error instanceof WindowsKillError) {
       const code: WindowsKillErrorCode = error.code;
       switch (code) {
-        case 'ESRCH': case 'EPERM': case 'EINVAL': case 'ETIMEDOUT': case 'ENOTSUP':
-        case 'ERR_WINDOWS_KILL_NOT_ATTACHED': case 'ERR_WINDOWS_KILL_NO_METHOD': case 'ERR_WINDOWS_KILL_SYSTEM':
+        case 'ESRCH':
+        case 'EPERM':
+        case 'EINVAL':
+        case 'ETIMEDOUT':
+        case 'ENOTSUP':
+        case 'ERR_WINDOWS_KILL_NOT_ATTACHED':
+        case 'ERR_WINDOWS_KILL_NO_METHOD':
+        case 'ERR_WINDOWS_KILL_SYSTEM':
           break;
         default: {
           const never: never = code; // every code handled
@@ -98,6 +121,11 @@ async function refused(): Promise<void> {
   killSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
   // @ts-expect-error the Sync forms take no cancelSignal
   killTreeSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
+  const service: wk.StopServiceResult = windowsKill.stopServiceSync('Spooler', { wait: 1000, forceAfter: 500 });
+  const serviceExited: boolean | undefined = service.exited;
+  use(serviceExited);
+  // @ts-expect-error the Sync forms take no cancelSignal
+  windowsKill.stopServiceSync('Spooler', { cancelSignal: AbortSignal.abort() });
   const failed = killSync(1234, 'SIGINT', { reject: false });
   if (!failed.ok) {
     // @ts-expect-error a failure's status is never 'ok'
@@ -119,9 +147,9 @@ async function refused(): Promise<void> {
   // send was replaced by { reject: false }: the module no longer exports it.
   const noSend: 'send' extends keyof typeof wk ? true : false = false;
   const options: KillOptions = {};
-  // @ts-expect-error includeRoot is a tree option
-  options.includeRoot = true;
-  const treeOptions: KillTreeOptions = { includeRoot: true };
+  // @ts-expect-error descendantsOnly is a tree option
+  options.descendantsOnly = true;
+  const treeOptions: KillTreeOptions = { descendantsOnly: true, endBatchPrompt: true };
   use(status, code, treeOptions, noSend, treeStatus, treeResultStatus);
 }
 

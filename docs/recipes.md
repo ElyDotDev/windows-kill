@@ -1,0 +1,115 @@
+# Recipes
+
+Common jobs, with the command line and, where it helps, a package. Which signal a program acts on is in [Which handler each signal reaches](signals.md).
+
+## Stop a PowerShell script so its `finally` and `clean` blocks run
+
+```sh
+windows-kill -SIGINT --wait=10000 <pid>
+```
+
+Ctrl+C stops the running command and runs `finally` (Windows PowerShell 5.1 and PowerShell 7) and `clean` blocks (PowerShell 7.3 and later), then PowerShell exits. Don't use the others: Ctrl+Break puts PowerShell in its debugger, where it waits at a `[DBG]` prompt, and `SIGCLOSE` and `SIGTERM` end it without running `finally` or `clean`. This works under Windows Terminal and other pseudoconsoles too, where `taskkill` and `CloseMainWindow()` do nothing because PowerShell has no window of its own.
+
+## Stop a recording or an encode without losing the file
+
+```sh
+windows-kill -SIGINT --wait=30000 <pid>
+```
+
+Programs such as ffmpeg treat Ctrl+C as "stop, and finish the file": they write the index or trailer that makes the file playable, then exit. Killing them instead (`taskkill /F`, `Process.Kill`) leaves a file that may not play. Give the program time with `--wait`, as finishing a large file can take a while, and check how your program behaves on Ctrl+C before relying on it. If it was started in a new process group without a console of its own, it ignores Ctrl+C; see [Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing).
+
+## Stop a server so it saves
+
+```sh
+windows-kill -SIGINT --wait=60000 --force-after=55000 <pid>
+```
+
+Many console servers (game servers, databases, build daemons) save their state when they get Ctrl+C in their window. This sends Ctrl+C to the server only, not to the other programs on its console, waits up to a minute for it to exit, and ends it after 55 seconds if it's still running. The forced end goes through a handle held from before the signal, so it can't hit another process that got the same PID meanwhile. If the Ctrl+C can't be sent at all (an elevated server, say), windows-kill exits with an error and forces nothing: check its exit code. For a server that only saves on a console close, use `-SIGCLOSE --close-ends-process=60000` instead.
+
+## Close a desktop app (Electron, WinForms, WPF) the way the user would
+
+```sh
+windows-kill -SIGTERM --wait=10000 --force-after=8000 <pid>
+```
+
+`SIGTERM` closes the app's windows, as clicking X would, so the app's own close path runs: Electron's window `close` event (and `window-all-closed`), a WinForms `FormClosing`. Ctrl+C doesn't reach them: a GUI app has no console to take it. The app may ask "Save changes?" or refuse; `--force-after` ends it if it hasn't exited by then. If no window could be asked to close, windows-kill exits with an error and forces nothing. A tray app with no visible window needs `--allow-end-session`.
+
+## Stop a whole tree: `npm run`, `npx`, `cmd /c`, file watchers
+
+```sh
+windows-kill -SIGINT --tree --force-after=5000 <pid>
+```
+
+The PID you have often belongs to a wrapper, not the program doing the work: `npm run dev` starts `cmd.exe`, which starts `node`, which may start more. `--tree` signals every process under it, deepest first, each one alone, and skips a `cmd.exe` running a batch file.
+
+A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone. It's watched for within the wait: `--wait`, or with only `--force-after` that time plus 5 seconds (10 seconds below); without either, for up to 5 seconds:
+
+```sh
+windows-kill -SIGINT --tree --end-batch-prompt --force-after=5000 <pid>
+```
+
+It's opt-in because it ends a `cmd.exe` you might be typing in. A `cmd.exe` with no console input (stdin from NUL or an empty pipe) doesn't ask, and normally carries on with the rest of the batch file; with `--end-batch-prompt` it can still be ended before its remaining built-in commands run, since the child's exit code is the only sign of the question. In Node.js, the same is:
+
+```js
+import { killTree } from 'windows-kill';
+
+await killTree(child.pid, 'SIGINT', { forceAfter: 5000, endBatchPrompt: true });
+```
+
+This fits apps that start tool servers with `npx` (MCP clients, for example): closing their stdin isn't always enough, and the servers otherwise stay behind as orphans.
+
+## Stop an MCP server, or any child that talks over stdin
+
+The MCP specification's stdio transport says how a client stops a server: close the server's stdin, wait for it to exit, and only then end it by force. On Windows the force step usually hits the wrong process: a server started through `npx` or `uvx` runs as `cmd.exe`, then `node` or `python`, and ending `cmd.exe` leaves the real server running. Signal the tree instead, while its root is still there:
+
+```js
+import { killTree } from 'windows-kill';
+
+// True once the child has exited, false after `ms`; no timer is left running either way.
+const exits = (child, ms) =>
+  new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve(true);
+    const timer = setTimeout(() => resolve(false), ms);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+
+child.stdin.end(); // 1. the spec's own stop signal
+if (!(await exits(child, 2000))) {
+  try {
+    // 2. Ctrl+C to each process, deepest first; 3. end the ones it reached that are left after 3 s
+    await killTree(child, 'SIGINT', { forceAfter: 3000, endBatchPrompt: true });
+  } catch {
+    // Some process couldn't get the Ctrl+C, or a skipped cmd.exe is still running: end what's left.
+    const forced = await killTree(child, 'SIGKILL', { wait: 5000, reject: false }); // ok: every process found now is gone within 5 s
+    if (!forced.ok) console.warn('MCP server: some processes are still running', forced.processes);
+  }
+}
+```
+
+Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send covers the processes it finds when it starts; one started after that isn't seen. A tree is found from its root, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.2). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+
+## Test a shutdown handler on Windows CI
+
+Node's `child.kill('SIGINT')` ends the child on Windows without running its handlers, so a test of your Ctrl+C handling can't use it. windows-kill delivers a real Ctrl+C:
+
+```js
+import { spawn } from 'node:child_process';
+import { kill } from 'windows-kill';
+
+const child = spawn(process.execPath, ['server.js'], { stdio: 'inherit' });
+// ... wait until the server is ready ...
+await kill(child, 'SIGINT', { wait: 10000 }); // rejects with ETIMEDOUT if it didn't exit
+```
+
+Don't start the child with `detached: true`: that makes it ignore Ctrl+C. GitHub Actions' Git Bash shell also starts programs with Ctrl+C turned off; use `shell: pwsh` for such steps.
+
+## Get a thread dump from a background JVM
+
+```sh
+windows-kill -SIGBREAK <pid>
+```
+
+HotSpot prints a thread dump to the JVM's console on Ctrl+Break and keeps running, unless it was started with `-Xrs`. `jcmd <pid> Thread.print` does the same when the JDK's tools are at hand.

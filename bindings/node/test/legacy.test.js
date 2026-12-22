@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import windowsKill, * as wk from 'windows-kill';
 import { createLegacy } from '../dist/legacy.js';
+import './helpers.js'; // names this process in coverage runs
 
 /**
  * A fake host that records what the factory does. killSync throws `throws` when given.
@@ -19,7 +20,10 @@ function fakeHost({ windows = true, throws } = {}) {
   const warned = [];
   let loads = 0;
   /** @type {(pid: number, signal?: string | number) => boolean} */
-  const nodeKill = (...args) => { calls.push(['nodeKill', ...args]); return true; };
+  const nodeKill = (...args) => {
+    calls.push(['nodeKill', ...args]);
+    return true;
+  };
   const host = {
     windows,
     process: { kill: nodeKill },
@@ -28,9 +32,13 @@ function fakeHost({ windows = true, throws } = {}) {
       calls.push(['killSync', pid, signal]);
       if (throws instanceof Error) throw throws;
     },
-    load: () => { loads++; },
+    load: () => {
+      loads++;
+    },
     /** @param {'WK_DEP0001' | 'WK_DEP0002' | 'WK_DEP0003'} code */
-    warn: (code) => { warned.push(code); },
+    warn: (code) => {
+      warned.push(code);
+    },
   };
   return { host, nodeKill, calls, warned, loads: () => loads };
 }
@@ -61,7 +69,7 @@ test('options: replaceNodeKill defaults to true, only an exact true counts, the 
     const legacyKill = factory(/** @type {{ replaceNodeKill: boolean }} */ ({ replaceNodeKill }));
     assert.equal(host.process.kill, nodeKill, String(replaceNodeKill));
     factory({ replaceNodeKill: true });
-    assert.equal(host.process.kill, nodeKill, 'the first call\'s options win');
+    assert.equal(host.process.kill, nodeKill, "the first call's options win");
     assert.equal(typeof legacyKill, 'function');
     assert.deepEqual(warned, ['WK_DEP0001', 'WK_DEP0001']);
   }
@@ -82,33 +90,51 @@ test('signals: SIGINT and SIGBREAK go to windows-kill, every other one to proces
   assert.equal(legacyKill(1234, 0), true);
   assert.equal(legacyKill(1234), true);
   assert.deepEqual(calls, [
-    ['killSync', 1234, 'SIGINT'], ['killSync', 1234, 'SIGBREAK'],
-    ['nodeKill', 1234, 'SIGTERM'], ['nodeKill', 1234, 2], ['nodeKill', 1234, 0], ['nodeKill', 1234, undefined],
+    ['killSync', 1234, 'SIGINT'],
+    ['killSync', 1234, 'SIGBREAK'],
+    ['nodeKill', 1234, 'SIGTERM'],
+    ['nodeKill', 1234, 2],
+    ['nodeKill', 1234, 0],
+    ['nodeKill', 1234, undefined],
   ]);
 });
 
-test('errors: 0.3\'s messages, with code and cause', () => {
-  for (const [code, legacy] of [['ESRCH', 'ESRCH'], ['EPERM', 'EPERM'], ['EINVAL', 'ESRCH'],
-                                ['ERR_WINDOWS_KILL_NO_METHOD', 'ESYS'], ['ERR_WINDOWS_KILL_SYSTEM', 'ESYS']]) {
+test("errors: 0.3's messages, with code and cause", () => {
+  for (const [code, legacy] of [
+    ['ESRCH', 'ESRCH'],
+    ['EPERM', 'EPERM'],
+    ['EINVAL', 'ESRCH'],
+    ['ERR_WINDOWS_KILL_NO_METHOD', 'ESYS'],
+    ['ERR_WINDOWS_KILL_SYSTEM', 'ESYS'],
+  ]) {
     const cause = new wk.WindowsKillError(/** @type {wk.WindowsKillErrorCode} */ (code), 'v4 message', 1234);
     const { host } = fakeHost({ throws: cause });
     const legacyKill = createLegacy(host)();
-    assert.throws(() => legacyKill(1234, 'SIGINT'), (error) => {
-      assert.ok(error instanceof Error);
-      assert.equal(error.message, `windows-kill ${legacy}`);
-      assert.equal(/** @type {{ code?: unknown }} */ (error).code, legacy);
-      assert.equal(error.cause, cause);
-      return true;
-    });
+    assert.throws(
+      () => legacyKill(1234, 'SIGINT'),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, `windows-kill ${legacy}`);
+        assert.equal(/** @type {{ code?: unknown }} */ (error).code, legacy);
+        assert.equal(error.cause, cause);
+        return true;
+      },
+    );
   }
   const other = new TypeError('not a WindowsKillError');
   const { host } = fakeHost({ throws: other });
-  assert.throws(() => createLegacy(host)()(1234, 'SIGINT'), (error) => error === other);
+  assert.throws(
+    () => createLegacy(host)()(1234, 'SIGINT'),
+    (error) => error === other,
+  );
 
   const { host: plain, calls } = fakeHost();
   const legacyKill = createLegacy(plain)();
   for (const pid of [1.5, {}, '1234']) {
-    assert.throws(() => legacyKill(/** @type {number} */ (pid), 'SIGINT'), { name: 'TypeError', message: 'invalid pid.' });
+    assert.throws(() => legacyKill(/** @type {number} */ (pid), 'SIGINT'), {
+      name: 'TypeError',
+      message: 'invalid pid.',
+    });
   }
   assert.deepEqual(calls, []);
 });
@@ -117,8 +143,12 @@ test('require() returns the 0.3 factory, carrying the v4 API', () => {
   const required = /** @type {typeof windowsKill} */ (createRequire(import.meta.url)('windows-kill'));
   assert.equal(required, windowsKill);
   assert.equal(typeof required, 'function');
-  assert.deepEqual(Object.keys(required).sort(),
-                   Object.keys(wk).filter((k) => k !== 'default' && k !== 'module.exports').sort());
+  assert.deepEqual(
+    Object.keys(required).sort(),
+    Object.keys(wk)
+      .filter((k) => k !== 'default' && k !== 'module.exports')
+      .sort(),
+  );
   for (const key of Object.keys(required)) {
     assert.equal(required[/** @type {keyof typeof required} */ (key)], wk[/** @type {keyof typeof wk} */ (key)], key);
   }

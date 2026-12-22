@@ -12,7 +12,8 @@
  *   3. A child the CLI can't open to wait for: refused before sending (exit 4), the child untouched.
  *   4. --wait=0 checks at once: a refusing child is still running (exit 8).
  *   5. --json: a normal child's result as one JSON object on stdout.
- *   6. --force-after: the refusing child is ended once the time is up (exit 0).
+ *   6. --force-after: the refusing child is ended once the time is up (exit 0); with --ctrl-c-exit-code, by
+ *      Ctrl+C's exit code.
  */
 #include <windows.h>
 
@@ -26,8 +27,8 @@ using namespace wk_test;
 namespace {
 
 /* Starts the GUI child, waits for its PID, and returns it. */
-bool start_gui(const std::wstring& gui_exe, const std::wstring& marker, const std::wstring& ready,
-               bool refuse, Child& child, DWORD& pid, SECURITY_ATTRIBUTES* process_attributes = nullptr) {
+bool start_gui(const std::wstring& gui_exe, const std::wstring& marker, const std::wstring& ready, bool refuse,
+               Child& child, DWORD& pid, SECURITY_ATTRIBUTES* process_attributes = nullptr) {
     DeleteFileW(marker.c_str());
     DeleteFileW(ready.c_str());
     const std::wstring args = L"\"" + marker + L"\" \"" + ready + L"\"" + (refuse ? L" refuse" : L"");
@@ -69,8 +70,7 @@ int wmain(int argc, wchar_t* argv[]) {
     {
         Child child;
         DWORD pid = 0;
-        if (start_gui(gui_exe, dir + L"\\wait-refuse-marker.txt", dir + L"\\wait-refuse-ready.txt", true,
-                      child, pid)) {
+        if (start_gui(gui_exe, dir + L"\\wait-refuse-marker.txt", dir + L"\\wait-refuse-ready.txt", true, child, pid)) {
             const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=3000");
             CHECK(cli_code == 8);
             CHECK(alive_after(child.info.hProcess, 500));
@@ -82,11 +82,15 @@ int wmain(int argc, wchar_t* argv[]) {
                         alive_after(child.info.hProcess, 0) ? "yes" : "no");
             /* 6. --force-after: still running after 500 ms, so it's ended, and the wait sees it exit. */
             const ULONGLONG began = GetTickCount64();
-            const long force_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --force-after=500");
+            const long force_code =
+                run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --force-after=500 --ctrl-c-exit-code");
             CHECK(force_code == 0);
             CHECK(WaitForSingleObject(child.info.hProcess, 0) == WAIT_OBJECT_0);
             CHECK(GetTickCount64() - began < 4000);
-            std::printf("refusing child, --force-after=500: cli exit=%ld\n", force_code);
+            DWORD code = 0;
+            CHECK(GetExitCodeProcess(child.info.hProcess, &code) && code == 0xC000013Au);
+            std::printf("refusing child, --force-after=500 --ctrl-c-exit-code: cli exit=%ld, child exit=0x%lx\n",
+                        force_code, code);
             TerminateProcess(child.info.hProcess, 1);
             release(child);
         } else {
@@ -126,7 +130,8 @@ int wmain(int argc, wchar_t* argv[]) {
             const long cli_code = run_cli(cmd, L"/d /c \"\"" + cli_exe + L"\" -SIGTERM " + std::to_wstring(pid) +
                                                    L" --wait=5000 --json > \"" + out + L"\"\"");
             std::string json;
-            const HANDLE file = CreateFileW(out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            const HANDLE file =
+                CreateFileW(out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
             if (file != INVALID_HANDLE_VALUE) {
                 char buffer[1024];
                 DWORD read = 0;
@@ -138,10 +143,12 @@ int wmain(int argc, wchar_t* argv[]) {
             while (!json.empty() && (json.back() == '\n' || json.back() == '\r')) {
                 json.pop_back(); /* one line; stdout in text mode ends it with \r\n */
             }
-            const std::string expected = "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
-                                         ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
-                                         "\"reason\":null,\"win32_error\":0,\"others_may_have_received\":false,"
-                                         "\"process_not_ended\":false,\"exited\":true,\"forced\":false}";
+            const std::string expected =
+                "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
+                ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
+                "\"reason\":null,\"win32_error\":0,\"others_may_have_received\":false,"
+                "\"process_not_ended\":false,\"ctrl_c_ignored\":false,\"sent_break\":false,\"gui_program\":false,"
+                "\"exited\":true,\"forced\":false}";
             CHECK(cli_code == 0);
             CHECK(json == expected);
             std::printf("json: cli exit=%ld, output %s\n", cli_code, json.c_str());

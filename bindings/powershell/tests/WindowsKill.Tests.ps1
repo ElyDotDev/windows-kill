@@ -1,0 +1,212 @@
+# Pester 5 tests of the WindowsKill module, on Windows, in Windows PowerShell 5.1 and PowerShell 7. The module
+# needs bin\<arch>\windows-kill.exe (CI copies the build there). Targets: ping in a console of its own; it ends
+# on Ctrl+C, and on Ctrl+Break prints its statistics and goes on, so it is a process that ignores the signal.
+
+BeforeAll {
+    $module = Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1'
+    Import-Module $module -Force
+
+    # ping in a hidden console of its own (CreateNoWindow), returned once it printed its first line, which
+    # comes after it set its Ctrl handler.
+    function Start-Target {
+        $info = [System.Diagnostics.ProcessStartInfo]::new('ping', '-n 60 127.0.0.1')
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $p = [System.Diagnostics.Process]::Start($info)
+        $script:started.Add($p)
+        while ($p.StandardOutput.ReadLine() -eq '') { }
+        $p
+    }
+    $script:started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+}
+
+AfterAll {
+    # Only the targets these tests started, left running by a failed test.
+    foreach ($p in $script:started) {
+        try { if (-not $p.HasExited) { $p.Kill() } } catch { } # it may exit between the check and Kill()
+        $p.Dispose()
+    }
+}
+
+Describe 'The module' {
+    It 'has the version in include/windows_kill.h' {
+        $header = Get-Content (Join-Path $PSScriptRoot '..\..\..\include\windows_kill.h') -Raw
+        $parts = 'MAJOR', 'MINOR', 'PATCH' | ForEach-Object { [regex]::Match($header, "#define WK_VERSION_$_ +(\d+)").Groups[1].Value }
+        $label = [regex]::Match($header, '#define WK_VERSION_PRERELEASE +"([^"]*)"').Groups[1].Value
+        $manifest = Import-PowerShellDataFile $module
+        $manifest.ModuleVersion | Should -Be ($parts -join '.')
+        $manifest.PrivateData.PSData.Prerelease | Should -Be ($label -replace '\.', '') # beta.10 is beta10 on the Gallery
+    }
+
+    It 'passes Test-ModuleManifest' {
+        Test-ModuleManifest $module | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Send-ProcessSignal' {
+    It 'sends Ctrl+C and waits for the exit' {
+        $target = Start-Target
+        $result = Send-ProcessSignal -Id $target.Id -Signal SIGINT -Wait 10
+        $result.Ok | Should -BeTrue
+        $result.Pid | Should -Be $target.Id
+        $result.Signal | Should -Be 'SIGINT'
+        $result.Exited | Should -BeTrue
+        $result.Forced | Should -BeFalse
+        $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.KillResult'
+    }
+
+    It 'takes the signal name in any case' {
+        $target = Start-Target
+        (Send-ProcessSignal -Id $target.Id -Signal sigint -Wait 10).Exited | Should -BeTrue
+    }
+
+    It 'takes processes from the pipeline' {
+        $target = Start-Target
+        $result = Get-Process -Id $target.Id | Send-ProcessSignal -Signal SIGINT -Wait 10
+        $result.Exited | Should -BeTrue
+    }
+
+    It 'ends one that ignores the signal after -ForceAfter' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGBREAK -ForceAfter 0.5
+        $result.Forced | Should -BeTrue
+        $result.Exited | Should -BeTrue
+    }
+
+    It 'reports a process still running after -Wait as an error, with the result' {
+        $target = Start-Target
+        $err = $null
+        $result = Send-ProcessSignal $target.Id SIGBREAK -Wait 0.5 -ErrorVariable err -ErrorAction SilentlyContinue
+        $result | Should -BeNullOrEmpty
+        $err[0].CategoryInfo.Category | Should -Be 'OperationTimeout'
+        $err[0].TargetObject.Exited | Should -BeFalse
+        Stop-Process -Id $target.Id -Force
+    }
+
+    It 'ends a process with SIGKILL, with no extra switch' {
+        $target = Start-Target
+        (Send-ProcessSignal $target.Id SIGKILL -Wait 5).Exited | Should -BeTrue
+    }
+
+    It 'reports a missing process, and stops on it with -ErrorAction Stop' {
+        { Send-ProcessSignal 0x7FFFFFF0 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
+        $err = $null
+        Send-ProcessSignal 0x7FFFFFF0 SIGINT -ErrorVariable err -ErrorAction SilentlyContinue
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
+    It 'refuses an ID below 1 before running the command line' {
+        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+    }
+
+    It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode and -CloseEndsProcess to the command line' {
+        # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
+        $stub = Join-Path $TestDrive 'wk-stub.cmd'
+        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
+            '"reason":null,"win32_error":0,"others_may_have_received":false,"process_not_ended":false,' +
+            '"ctrl_c_ignored":false,"sent_break":false,"gui_program":false,"exited":null,"forced":false}')
+        InModuleScope WindowsKill -Parameters @{ stub = $stub } {
+            $saved = $script:Exe
+            $script:Exe = $stub
+            try {
+                Send-ProcessSignal 4 SIGTERM | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-end-session'
+                Send-ProcessSignal 4 SIGTERM -AllowEndSession | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-end-session'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-thread-quit'
+                Send-ProcessSignal 4 SIGTERM -AllowThreadQuit | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-thread-quit'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ctrl-c-ignored'
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ctrl-c-ignored'
+                Send-ProcessSignal 4 SIGINT -Tree -EndBatchPrompt | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--tree --end-batch-prompt'
+                Send-ProcessSignal 4 SIGKILL -CtrlCExitCode | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--ctrl-c-exit-code'
+                Send-ProcessSignal 4 SIGCLOSE -CloseEndsProcess 2.5 | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--close-ends-process=2500'
+                # The confirmation text names the possible Ctrl+Break (-Verbose shows it; -WhatIf's goes to the host).
+                $said = Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -Verbose 4>&1 | Out-String
+                $said | Should -Match 'SIGBREAK instead'
+                Send-ProcessSignal 4 SIGINT -Tree -Verbose 4>&1 | Out-String | Should -Not -Match 'Terminate batch job'
+                Send-ProcessSignal 4 SIGINT -Tree -EndBatchPrompt -Verbose 4>&1 | Out-String | Should -Match 'Terminate batch job'
+                # -WhatIf doesn't run the command line.
+                Remove-Item (Join-Path (Split-Path $stub) 'args.txt')
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -WhatIf | Out-Null
+                Join-Path (Split-Path $stub) 'args.txt' | Should -Not -Exist
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'Send-ServiceStop passes the name, -Wait and -ForceAfter to the command line' {
+        $stub = Join-Path $TestDrive 'wk-service-stub.cmd'
+        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"service":"My Svc","pid":4,' +
+            '"status":"requested","win32_error":0,"exited":true,"forced":false}')
+        InModuleScope WindowsKill -Parameters @{ stub = $stub } {
+            $saved = $script:Exe
+            $script:Exe = $stub
+            try {
+                $result = Send-ServiceStop 'My Svc' -Wait 2 -ForceAfter 1
+                $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.StopServiceResult'
+                $result.Exited | Should -BeTrue
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2000 --force-after=1000 "--service=My Svc"'
+                { Send-ServiceStop 'a"b' } | Should -Throw
+                { Send-ServiceStop "a`0b" } | Should -Throw
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'Send-ServiceStop of a missing service is ObjectNotFound' {
+        Send-ServiceStop 'wk-no-such-service-here' -ErrorVariable err -ErrorAction SilentlyContinue
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
+    It 'Test-Process tells whether a process exists, and refuses a PID with its low bits set' {
+        $p = Start-Target
+        Test-Process $p.Id | Should -BeTrue
+        Test-Process 4 | Should -BeTrue # System: exists, though this account may not open it
+        Test-Process 0x7FFFFFF0 | Should -BeFalse
+        Test-Process 1233 -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].CategoryInfo.Category | Should -Be 'InvalidArgument'
+        @($p.Id, 0x7FFFFFF0) | Test-Process | Should -Be @($true, $false)
+    }
+
+    It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {
+        $json = '{"pid":4,"ok":true,"ctrl_c_ignored":true}' | ConvertFrom-Json
+        InModuleScope WindowsKill -Parameters @{ json = $json } {
+            (ConvertTo-Result $json 'WindowsKill.KillResult').CtrlCIgnored | Should -BeTrue
+        }
+    }
+
+    It 'signals a tree, and -DescendantsOnly with no children is no such process' {
+        $target = Start-Target
+        $tree = Send-ProcessSignal $target.Id SIGINT -Tree -Wait 10
+        $tree.Ok | Should -BeTrue
+        $tree.PSObject.TypeNames[0] | Should -Be 'WindowsKill.KillTreeResult'
+        @($tree.Processes).Count | Should -Be 1
+        $tree.Processes[0].Exited | Should -BeTrue
+
+        $lone = Start-Target
+        { Send-ProcessSignal $lone.Id SIGINT -DescendantsOnly -ErrorAction Stop } | Should -Throw '*no such process*'
+        Stop-Process -Id $lone.Id -Force
+    }
+
+    It 'sends SIGSHUTDOWN through kernel32' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGSHUTDOWN -Wait 10
+        $result.Method | Should -Be 'kernel32'
+        $result.Exited | Should -BeTrue
+    }
+
+    It 'does nothing with -WhatIf' {
+        $target = Start-Target
+        Send-ProcessSignal $target.Id SIGKILL -WhatIf | Should -BeNullOrEmpty
+        $target.HasExited | Should -BeFalse
+        Stop-Process -Id $target.Id -Force
+    }
+}

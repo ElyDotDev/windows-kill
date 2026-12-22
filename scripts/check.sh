@@ -2,24 +2,29 @@
 # The checks CI runs off Windows, locally, before a push: build and lint every language, and run the tests
 # that work off Windows. The Windows-only tests (real processes) still run in CI.
 #
-# Usage: scripts/check.sh [c] [node] [python] [rust] [go] [dotnet]   (no argument: all of them)
+# Usage: scripts/check.sh [c] [node] [python] [rust] [go] [dotnet] [java] [powershell]   (no argument: all)
 #
 # Needs, found on PATH or in their usual user installs: cmake, g++ and MinGW-w64 (c); Node.js through nvm
 # (node); uv (python); rustup's cargo with rustfmt, clippy and the x86_64-pc-windows-gnu target, plus g++ and
 # MinGW-w64, which build.rs compiles the library with (rust); Go in
-# ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet). See CONTRIBUTING.md.
+# ~/.local/go (go); the .NET 8 SDK in ~/.dotnet (dotnet); a JDK 21 and Maven (java); PowerShell 7 as a .NET tool,
+# `dotnet tool install --global PowerShell --version 7.4.22`, with the PSScriptAnalyzer module (powershell). clang-format
+# and clang-tidy run through uv (c). See CONTRIBUTING.md; scripts/format.sh fixes what the format checks report.
 set -uo pipefail
+
+# On Windows the same commands would run the tests that signal real processes, which agents need approval for.
+case $(uname -s) in
+MINGW* | MSYS* | CYGWIN*)
+    echo "scripts/check.sh is for Linux and WSL. On Windows, run a package's own checks (CONTRIBUTING.md)." >&2
+    exit 2
+    ;;
+esac
 
 export repo; repo=$(cd "$(dirname "$0")/.." && pwd)
 parts=("$@")
-[ ${#parts[@]} -eq 0 ] && parts=(c node python rust go dotnet)
+[[ ${#parts[@]} -eq 0 ]] && parts=(c node python rust go dotnet java powershell)
 
-export PATH="$HOME/.cargo/bin:$HOME/.local/go/bin:$HOME/.dotnet:$HOME/.local/bin:$PATH"
-if [ -d "$HOME/.nvm/versions/node" ]; then
-    PATH="$(ls -d "$HOME"/.nvm/versions/node/*/bin | sort -V | tail -1):$PATH"
-fi
-export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 # no libicu needed in WSL
+source "$repo/scripts/dev-env.sh"
 
 failed=()
 step() { # step <name> <command...>: runs it, and records a failure without stopping
@@ -32,42 +37,52 @@ step() { # step <name> <command...>: runs it, and records a failure without stop
 }
 
 check_c() {
-    step "c: Linux build" bash -c "cmake -S '$repo' -B '$repo/out/check-linux' -DWK_WERROR=ON >/dev/null &&
-        cmake --build '$repo/out/check-linux' --parallel >/dev/null"
+    # Single-quoted: the child shell expands the exported $repo, so a quote in the path is harmless.
+    step "c: Linux build" bash -c 'cmake -S "$repo" -B "$repo/out/check-linux" -DWK_WERROR=ON >/dev/null &&
+        cmake --build "$repo/out/check-linux" --parallel >/dev/null'
     step "c: Linux tests" ctest --test-dir "$repo/out/check-linux" --output-on-failure -Q
-    step "c: MinGW x64 build" bash -c "cmake -S '$repo' -B '$repo/out/check-mingw' \
-        -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
-        cmake --build '$repo/out/check-mingw' --parallel >/dev/null"
-    step "c: MinGW x86 build" bash -c "cmake -S '$repo' -B '$repo/out/check-mingw32' \
+    step "c: MinGW x64 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw" \
+        -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null &&
+        cmake --build "$repo/out/check-mingw" --parallel >/dev/null'
+    step "c: MinGW x86 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw32" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON >/dev/null &&
-        cmake --build '$repo/out/check-mingw32' --parallel >/dev/null"
+        cmake --build "$repo/out/check-mingw32" --parallel >/dev/null'
+    step "c: clang-format" bash -c 'cd "$repo" && c_files | xargs -d "\n" bash -c '"'"'clang_format --dry-run --Werror "$@"'"'"' _'
+    # .clang-tidy's checks, with the x64 MinGW build's compile commands (the Windows code paths).
+    step "c: clang-tidy" bash -c 'cd "$repo" && python3 -c "
+import json, sys
+seen = {e[\"file\"] for e in json.load(open(sys.argv[1])) if \"/_deps/\" not in e[\"file\"]}
+print(\"\\n\".join(sorted(seen)))" out/check-mingw/compile_commands.json |
+        xargs -d "\n" -P "$(nproc)" -n 1 bash -c '"'"'clang_tidy -p "$repo/out/check-mingw" --quiet "$1"'"'"' _'
 }
 
 check_node() {
     cd "$repo/bindings/node" || return
-    [ -d node_modules ] || step "node: npm ci" npm ci --ignore-scripts
-    for script in version-check build test typecheck lint check; do
+    [[ -d node_modules ]] || step "node: npm ci" npm ci --ignore-scripts
+    for script in version-check build test typecheck lint format:check check; do
         step "node: $script" npm run -s "$script"
     done
 }
 
 check_python() {
     cd "$repo/bindings/python" || return
-    local had_lock=0
-    [ -e uv.lock ] && had_lock=1
-    step "python: version" uv run -q --group dev python scripts/check_version.py
-    step "python: ruff" uv run -q --group dev ruff check .
-    step "python: ruff format" uv run -q --group dev ruff format --check .
-    step "python: mypy" uv run -q --group dev mypy
-    step "python: mypy (win32)" uv run -q --group dev mypy --platform win32
-    step "python: pytest" uv run -q --group dev pytest -q
-    step "python: wheel" bash -c 'rm -rf dist && uv run -q --group dev python -m build --wheel >/dev/null &&
-        uv run -q --group dev twine check --strict dist/*'
+    # The tools come from uv.lock, as CI's do; --locked fails if pyproject.toml and the lock disagree.
+    step "python: version" uv run -q --locked --group dev python scripts/check_version.py
+    step "python: ruff" uv run -q --locked --group dev ruff check .
+    step "python: ruff format" uv run -q --locked --group dev ruff format --check .
+    step "python: mypy" uv run -q --locked --group dev mypy
+    step "python: mypy (win32)" uv run -q --locked --group dev mypy --platform win32
+    step "python: pytest" uv run -q --locked --group dev pytest -q
+    step "python: wheel" bash -c 'rm -rf dist && uv run -q --locked --group dev python -m build --wheel >/dev/null &&
+        uv run -q --locked --group dev twine check --strict dist/*'
     # As CI does: the tests against the installed wheel, in a fresh environment.
     step "python: installed wheel" bash -c 'rm -rf "$repo/out/check-wheel" && uv venv -q "$repo/out/check-wheel" &&
-        uv pip install -q -p "$repo/out/check-wheel" dist/*.whl --group test &&
+        uv export -q --locked --only-group test --no-emit-project --no-header --format requirements-txt \
+            -o "$repo/out/check-wheel/requirements.txt" &&
+        uv pip install -q -p "$repo/out/check-wheel" --require-hashes -r "$repo/out/check-wheel/requirements.txt" &&
+        uv pip install -q -p "$repo/out/check-wheel" --no-deps dist/*.whl &&
         "$repo/out/check-wheel/bin/python" -m pytest -q -p no:cacheprovider'
-    [ $had_lock -eq 1 ] || rm -f uv.lock
 }
 
 check_rust() {
@@ -78,14 +93,17 @@ check_rust() {
     step "rust: test" cargo test -q
     # As the release publishes it: the library's sources in native/ (ignored by git), packed and built.
     # Removed after, pass or fail: build.rs prefers native/, so a copy left behind would be built next time.
-    step "rust: package" bash -c '[ ! -e native ] || { echo "native/ is there already: move it away first"; exit 1; }
+    step "rust: package" bash -c '[[ ! -e native ]] || { echo "native/ is there already: move it away first"; exit 1; }
         trap "rm -rf native" EXIT; mkdir -p native/src && cp -r ../../include native/ &&
-        cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty'
+        cp -r ../../src/core ../../src/common native/src/ && cargo package -q --allow-dirty &&
+        for f in native/include/windows_kill.h native/src/core/wait.cpp; do
+            cargo package -q --allow-dirty --list | grep -qx "$f" || { echo "the crate lacks $f"; exit 1; }
+        done'
 }
 
 check_go() {
     cd "$repo/bindings/go" || return
-    step "go: gofmt" bash -c 'out=$(gofmt -l .) && [ -z "$out" ] || { gofmt -d .; false; }'
+    step "go: gofmt" bash -c 'out=$(gofmt -l .) && [[ -z "$out" ]] || { gofmt -d .; false; }'
     step "go: vet" go vet ./...
     step "go: vet (Windows amd64)" env GOOS=windows GOARCH=amd64 go vet ./...
     step "go: vet (Windows 386)" env GOOS=windows GOARCH=386 go vet ./...
@@ -100,14 +118,40 @@ check_dotnet() {
     step "dotnet: tests build" dotnet build WindowsKill.Tests -c Release -v q -nologo -p:EnableWindowsTargeting=true
 }
 
+check_java() {
+    cd "$repo/bindings/java" || return
+    # The Windows tests (real processes) skip themselves here; they run in CI.
+    step "java: format" mvn -B -ntp -q spotless:check
+    step "java: build and test" mvn -B -ntp -q verify
+    step "java: javadoc and sources (release profile, unsigned)" mvn -B -ntp -q -P release -DskipTests -Dgpg.skip verify
+}
+
+check_powershell() {
+    cd "$repo" || return
+    # Every PowerShell script parses, and the module's manifest is valid. Pester's tests need Windows: CI.
+    step "powershell: parse" pwsh -NoProfile -NonInteractive -Command '
+        $bad = 0
+        Get-ChildItem -Recurse -File -Include *.ps1, *.psm1, *.psd1 |
+            Where-Object { [IO.Path]::GetRelativePath($PWD, $_.FullName) -notmatch "(^|[\\/])(node_modules|out|target|bin|obj)[\\/]" } |
+            ForEach-Object {
+                $errors = $null
+                [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+                foreach ($e in $errors) { "$($_.FullName):$($e.Extent.StartLineNumber): $($e.Message)"; $bad++ }
+            }
+        exit $bad'
+    step "powershell: module manifest" pwsh -NoProfile -NonInteractive -Command \
+        'Test-ModuleManifest bindings/powershell/WindowsKill/WindowsKill.psd1 -ErrorAction Stop | Out-Null'
+    step "powershell: PSScriptAnalyzer and formatting" pwsh -NoProfile -NonInteractive -File scripts/powershell-style.ps1
+}
+
 for part in "${parts[@]}"; do
     case $part in
-        c | node | python | rust | go | dotnet) "check_$part" ;;
-        *) echo "unknown part: $part (c, node, python, rust, go, dotnet)" >&2; exit 2 ;;
+        c | node | python | rust | go | dotnet | java | powershell) "check_$part" ;;
+        *) echo "unknown part: $part (c, node, python, rust, go, dotnet, java, powershell)" >&2; exit 2 ;;
     esac
 done
 
-if [ ${#failed[@]} -gt 0 ]; then
+if [[ ${#failed[@]} -gt 0 ]]; then
     printf '\nFailed:\n' >&2
     printf '  %s\n' "${failed[@]}" >&2
     exit 1

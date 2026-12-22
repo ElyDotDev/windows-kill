@@ -25,8 +25,8 @@ constexpr DWORD kNoExport = 0xFFFF0011u;
 
 std::uintptr_t exported_ctrl_routine() {
     for (const wchar_t* name : {L"kernelbase.dll", L"kernel32.dll"}) {
-        if (const HMODULE module = GetModuleHandleW(name)) {
-            if (const FARPROC proc = GetProcAddress(module, "CtrlRoutine")) {
+        if (const HMODULE dll = GetModuleHandleW(name)) {
+            if (const FARPROC proc = GetProcAddress(dll, "CtrlRoutine")) {
                 std::uintptr_t address = 0;
                 std::memcpy(&address, &proc, sizeof(address));
                 return address;
@@ -64,8 +64,8 @@ int wmain(int argc, wchar_t** argv) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};
-    if (!CreateProcessW(path, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                        &startup, &info)) {
+    if (!CreateProcessW(path, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+                        &info)) {
         std::fprintf(stderr, "could not start the probe: %lu\n", GetLastError());
         return 1;
     }

@@ -266,3 +266,8 @@ scripts/vm-hosts.txt
 
 # Release zips and checksums from scripts/package-release.ps1
 /dist/
+
+# Claude Code: personal notes and settings
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/scheduled_tasks.lock

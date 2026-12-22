@@ -18,7 +18,8 @@ let ok = true;
 const prebuilds = new URL('../prebuilds/', import.meta.url);
 for (const dir of existsSync(prebuilds) ? readdirSync(prebuilds) : []) {
   const files = dir.startsWith('win32-') ? want[dir.slice(6)]?.[1] : undefined;
-  const extra = files === undefined ? [''] : readdirSync(new URL(`${dir}/`, prebuilds)).filter((f) => !files.includes(f));
+  const extra =
+    files === undefined ? [''] : readdirSync(new URL(`${dir}/`, prebuilds)).filter((f) => !files.includes(f));
   for (const file of extra) {
     console.error(`prebuilds/${dir}/${file} is not part of the package`);
     ok = false;
@@ -34,8 +35,11 @@ for (const [arch, [machine, files]] of Object.entries(want)) {
     }
     const pe = readFileSync(url);
     const header = pe.length >= 0x40 ? pe.readUInt32LE(0x3c) : -1;
-    const valid = pe.length >= 0x40 && pe.toString('latin1', 0, 2) === 'MZ' && header + 6 <= pe.length &&
-                  pe.toString('latin1', header, header + 4) === 'PE\0\0';
+    const valid =
+      pe.length >= 0x40 &&
+      pe.toString('latin1', 0, 2) === 'MZ' &&
+      header + 6 <= pe.length &&
+      pe.toString('latin1', header, header + 4) === 'PE\0\0';
     if (!valid) {
       console.error(`prebuilds/win32-${arch}/${file} is not a Windows executable`);
       ok = false;
@@ -44,8 +48,10 @@ for (const [arch, [machine, files]] of Object.entries(want)) {
     const found = pe.readUInt16LE(header + 4);
     const expected = file === 'wk-helper-x86.exe' ? X86 : machine;
     if (found !== expected) {
-      console.error(`prebuilds/win32-${arch}/${file} is built for machine 0x${found.toString(16)}, ` +
-                    `not 0x${expected.toString(16)}`);
+      console.error(
+        `prebuilds/win32-${arch}/${file} is built for machine 0x${found.toString(16)}, ` +
+          `not 0x${expected.toString(16)}`,
+      );
       ok = false;
     }
   }

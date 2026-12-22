@@ -6,6 +6,9 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
+# makepkg reads its recipe as a bash script: LF on every checkout.
+PKGBUILD text eol=lf
+
 # Binary assets.
 *.png binary
 *.ico binary

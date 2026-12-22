@@ -1,6 +1,15 @@
 package windowskill
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,9 +20,9 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 		t.Fatalf("nil options: %+v %+v %v", o, w, ok)
 	}
 	o, w, ok = (&Options{Wait: 2 * time.Second, ForceAfter: time.Second, Methods: []Method{MethodHelper},
-		Trace: true, DescendantsOnly: true}).raw(SigKill)
+		Trace: true, DescendantsOnly: true, EndBatchPrompt: true}).raw(SigKill)
 	if !ok || o.methods != uint32(MethodHelper) || o.flags != flagDebugTrace|flagAllowTerminate ||
-		w.waitMs != 2000 || w.forceAfterMs != 1000 || w.treeFlags != treeDescendantsOnly {
+		w.waitMs != 2000 || w.forceAfterMs != 1000 || w.treeFlags != treeDescendantsOnly|treeEndBatchPrompt {
 		t.Fatalf("options: %+v %+v %v", o, w, ok)
 	}
 	if o, _, _ := (&Options{CloseEndsProcess: time.Microsecond}).raw(SigClose); o.closeEndMs != 1 {
@@ -26,16 +35,151 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 	}
 }
 
+func TestTimesRoundUpToWholeMilliseconds(t *testing.T) {
+	for _, c := range []struct {
+		d    time.Duration
+		want uint32
+		ok   bool
+	}{
+		{1500 * time.Microsecond, 2, true},
+		{500 * time.Microsecond, 1, true},
+		{2 * time.Millisecond, 2, true},
+		{10001 * time.Microsecond, 0, false},
+	} {
+		if got, ok := ms(c.d, 10); got != c.want || ok != c.ok {
+			t.Errorf("ms(%v) = %d, %v; want %d, %v", c.d, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 func TestATreeIsOKOnlyIfEveryProcessGotIt(t *testing.T) {
-	exited := Outcome{Waited: true, Exited: true}
+	exited := KillResult{Waited: true, Exited: true}
 	gone := &Error{Status: NoSuchProcess}
-	if tree := (Tree{Processes: []TreeProcess{{Outcome: exited}, {Err: gone}}}); !tree.OK() {
+	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: exited}, {Err: gone}}}); !tree.OK() {
 		t.Error("a process that exited before its turn")
 	}
-	if tree := (Tree{Processes: []TreeProcess{{Outcome: Outcome{Waited: true}}}}); tree.OK() {
+	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: KillResult{Waited: true}}}}); tree.OK() {
 		t.Error("still running after the wait")
 	}
-	if tree := (Tree{Unopened: 1}); tree.OK() {
+	if tree := (KillTreeResult{Unopened: 1}); tree.OK() {
 		t.Error("an unopened descendant")
+	}
+}
+
+// The package's bits for the Ctrl+C note and the end-session flag are the header's, and reach the structs.
+func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
+	header, err := os.ReadFile(filepath.Join("..", "..", "include", "windows_kill.h"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the C header is in the repository, not in the downloaded module")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := func(name string) uint32 {
+		m := regexp.MustCompile(`#define ` + name + ` 0x([0-9A-Fa-f]+)u`).FindSubmatch(header)
+		if m == nil {
+			t.Fatalf("%s not in the header", name)
+		}
+		v, err := strconv.ParseUint(string(m[1]), 16, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uint32(v)
+	}
+	if noteCtrlCIgnored != value("WK_NOTE_CTRL_C_IGNORED") || flagAllowEndSession != value("WK_FLAG_ALLOW_END_SESSION") {
+		t.Fatalf("note %#x, flag %#x: not the header's", noteCtrlCIgnored, flagAllowEndSession)
+	}
+	o, _, ok := (&Options{AllowEndSession: true}).raw(SigTerm)
+	if !ok || o.flags&value("WK_FLAG_ALLOW_END_SESSION") == 0 {
+		t.Fatalf("AllowEndSession: flags %#x", o.flags)
+	}
+	if q, _, ok := (&Options{AllowThreadQuit: true}).raw(SigTerm); !ok || flagAllowThreadQuit != value("WK_FLAG_ALLOW_THREAD_QUIT") ||
+		q.flags != flagAllowThreadQuit {
+		t.Fatalf("AllowThreadQuit: flags %#x", q.flags)
+	}
+	r := processResult{status: statusOK, notes: value("WK_NOTE_CTRL_C_IGNORED")}
+	out, err := r.result()
+	if err != nil || !out.CtrlCIgnored || out.ProcessNotEnded || out.OthersMayHaveReceived {
+		t.Fatalf("note: %+v %v", out, err)
+	}
+	if noteGUIProgram != value("WK_NOTE_GUI_PROGRAM") {
+		t.Fatalf("note %#x: not the header's", noteGUIProgram)
+	}
+	if noteSentBreak != value("WK_NOTE_SENT_BREAK") || flagBreakIfIgnored != value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED") {
+		t.Fatalf("note %#x, flag %#x: not the header's", noteSentBreak, flagBreakIfIgnored)
+	}
+	o, _, ok = (&Options{BreakIfCtrlCIgnored: true}).raw(SigInt)
+	if !ok || o.flags&value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED") == 0 {
+		t.Fatalf("BreakIfCtrlCIgnored: flags %#x", o.flags)
+	}
+	o, _, ok = (&Options{CtrlCExitCode: true}).raw(SigKill)
+	if !ok || flagCtrlCExitCode != value("WK_FLAG_CTRL_C_EXIT_CODE") || o.flags&flagCtrlCExitCode == 0 {
+		t.Fatalf("CtrlCExitCode: flags %#x", o.flags)
+	}
+	r = processResult{status: statusOK, notes: value("WK_NOTE_CTRL_C_IGNORED") | value("WK_NOTE_SENT_BREAK")}
+	if out, err = r.result(); err != nil || !out.SentBreak || !out.CtrlCIgnored {
+		t.Fatalf("sent break: %+v %v", out, err)
+	}
+}
+
+// Every status and reason in tests/vectors/result-names.json, shared by every package's tests, has the constant of
+// that name and value (NoSuchProcess for no-such-process, ReasonOthersOnConsole for others-on-console).
+func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "vectors", "result-names.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the vectors are in the repository, not in the downloaded module")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct{ Statuses, Reasons map[string]string }
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile("windows_kill.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kebab := func(name string) string {
+		// An acronym (GUIWindow, say) ends at the capital that starts the next word.
+		name = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`).ReplaceAllString(name, "${1}_$2")
+		name = regexp.MustCompile(`([a-z])([A-Z])`).ReplaceAllString(name, "${1}_$2")
+		return strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+	}
+	consts := func(pattern string) map[string]string {
+		found := map[string]string{}
+		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(string(source), -1) {
+			found[m[2]] = kebab(m[1])
+		}
+		return found
+	}
+	statuses := consts(`(?m)^\t(\w+)\s+Status = (\d+)`)
+	for value, name := range vectors.Statuses {
+		if value == "0" || value == "7" {
+			continue // ok and requested are no error
+		}
+		if statuses[value] != name {
+			t.Errorf("status %s: %q, not %q", value, statuses[value], name)
+		}
+	}
+	if len(statuses) != len(vectors.Statuses)-2 {
+		t.Errorf("%d Status constants for %d error statuses", len(statuses), len(vectors.Statuses)-2)
+	}
+	reasons := consts(`(?m)^\tReason(\w+)\s+Reason = (\d+)`)
+	delete(reasons, "0") // ReasonNone
+	for value, name := range vectors.Reasons {
+		if reasons[value] != name {
+			t.Errorf("reason %s: %q, not %q", value, reasons[value], name)
+		}
+	}
+	if len(reasons) != len(vectors.Reasons) {
+		t.Errorf("%d Reason constants for %d reasons", len(reasons), len(vectors.Reasons))
+	}
+}
+
+func TestKillTreeProcessRefusesNil(t *testing.T) {
+	var e *Error
+	if _, err := KillTreeProcess(context.Background(), nil, SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("nil process: %v", err)
 	}
 }

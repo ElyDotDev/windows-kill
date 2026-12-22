@@ -11,7 +11,8 @@
  *   refused: no --allow-console-wide; the sibling shares the console, so nothing is sent and the
  *            CLI exits 6 (no method).
  *
- * Usage: wk_cli_break_test.exe <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir> <group|none|refused>
+ * Usage: wk_cli_break_test.exe <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir>
+ * <group|none|refused>
  */
 #include <windows.h>
 
@@ -24,7 +25,8 @@ using namespace wk_test;
 
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 6) {
-        std::fprintf(stderr, "usage: wk_cli_break_test <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> <scratch dir> <group|none>\n");
+        std::fprintf(stderr, "usage: wk_cli_break_test <wk_sibling_host.exe> <wk_ctrl_child.exe> <windows-kill.exe> "
+                             "<scratch dir> <group|none>\n");
         return 2;
     }
     const std::wstring host_exe = argv[1];
@@ -48,8 +50,8 @@ int wmain(int argc, wchar_t* argv[]) {
     }
 
     /* The host gets its own console; the target and sibling share it. The CLI runs on another console. */
-    std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready +
-        L"\" \"" + sibling_marker + L"\" \"" + sibling_ready + L"\"";
+    std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready + L"\" \"" +
+                             sibling_marker + L"\" \"" + sibling_ready + L"\"";
     if (own_group) {
         host_args += L" group";
     }
@@ -68,11 +70,10 @@ int wmain(int argc, wchar_t* argv[]) {
         release(host);
         return 1;
     }
-    Sleep(kSettleMs);
 
     Child cli;
-    const std::wstring cli_args = L"-SIGBREAK " + std::to_wstring(target_pid) + L" --method=helper" +
-                                  (refused ? L"" : L" --allow-console-wide");
+    const std::wstring cli_args =
+        L"-SIGBREAK " + std::to_wstring(target_pid) + L" --method=helper" + (refused ? L"" : L" --allow-console-wide");
     if (!launch(cli_exe, cli_args, CREATE_NEW_CONSOLE, cli)) {
         std::fprintf(stderr, "could not start the CLI\n");
         return 1;
@@ -83,8 +84,8 @@ int wmain(int argc, wchar_t* argv[]) {
 
     const bool target_got = GetFileAttributesW(target_marker.c_str()) != INVALID_FILE_ATTRIBUTES;
     const bool sibling_got = GetFileAttributesW(sibling_marker.c_str()) != INVALID_FILE_ATTRIBUTES;
-    std::printf("mode=%ls cli exit=%ld target=%s sibling=%s\n", mode.c_str(), cli_exit,
-                target_got ? "yes" : "no", sibling_got ? "yes" : "no");
+    std::printf("mode=%ls cli exit=%ld target=%s sibling=%s\n", mode.c_str(), cli_exit, target_got ? "yes" : "no",
+                sibling_got ? "yes" : "no");
 
     if (refused) {
         CHECK(cli_exit == 6);

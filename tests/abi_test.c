@@ -1,0 +1,157 @@
+/*
+ * The 4.x ABI, frozen at 4.0.0: every struct's size and field offsets, every constant's value, and every exported
+ * function's name. A change that fails here breaks programs built against an older header: add, never change.
+ * A new field goes at a struct's end (its struct_size grows); a new constant or function gets its line here.
+ */
+#include "windows_kill.h"
+
+#include <stddef.h>
+#include <stdio.h>
+#if defined(_WIN32)
+#  include <windows.h>
+#endif
+
+#define FROZEN(expr) _Static_assert(expr, #expr)
+
+/* Every field is 4 bytes on every architecture: enums too. */
+FROZEN(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reason) == 4);
+
+FROZEN(sizeof(wk_options) == 16);
+FROZEN(offsetof(wk_options, struct_size) == 0);
+FROZEN(offsetof(wk_options, methods) == 4);
+FROZEN(offsetof(wk_options, flags) == 8);
+FROZEN(offsetof(wk_options, close_end_ms) == 12);
+
+FROZEN(sizeof(wk_result) == 24);
+FROZEN(offsetof(wk_result, struct_size) == 0);
+FROZEN(offsetof(wk_result, status) == 4);
+FROZEN(offsetof(wk_result, method_used) == 8);
+FROZEN(offsetof(wk_result, win32_error) == 12);
+FROZEN(offsetof(wk_result, reason) == 16);
+FROZEN(offsetof(wk_result, notes) == 20);
+
+FROZEN(sizeof(wk_wait_options) == 16);
+FROZEN(offsetof(wk_wait_options, struct_size) == 0);
+FROZEN(offsetof(wk_wait_options, wait_ms) == 4);
+FROZEN(offsetof(wk_wait_options, force_after_ms) == 8);
+FROZEN(offsetof(wk_wait_options, tree_flags) == 12);
+
+FROZEN(sizeof(wk_process_result) == 40);
+FROZEN(offsetof(wk_process_result, struct_size) == 0);
+FROZEN(offsetof(wk_process_result, pid) == 4);
+FROZEN(offsetof(wk_process_result, status) == 8);
+FROZEN(offsetof(wk_process_result, method_used) == 12);
+FROZEN(offsetof(wk_process_result, win32_error) == 16);
+FROZEN(offsetof(wk_process_result, reason) == 20);
+FROZEN(offsetof(wk_process_result, notes) == 24);
+FROZEN(offsetof(wk_process_result, exited) == 28);
+FROZEN(offsetof(wk_process_result, forced) == 32);
+FROZEN(offsetof(wk_process_result, skipped) == 36);
+
+FROZEN(sizeof(wk_tree_result) == 24);
+FROZEN(offsetof(wk_tree_result, struct_size) == 0);
+FROZEN(offsetof(wk_tree_result, status) == 4);
+FROZEN(offsetof(wk_tree_result, win32_error) == 8);
+FROZEN(offsetof(wk_tree_result, count) == 12);
+FROZEN(offsetof(wk_tree_result, unopened) == 16);
+FROZEN(offsetof(wk_tree_result, entry_size) == 20);
+
+FROZEN(WK_SIGBREAK == 1);
+FROZEN(WK_SIGINT == 2);
+FROZEN(WK_SIGCLOSE == 3);
+FROZEN(WK_SIGSHUTDOWN == 6);
+FROZEN(WK_SIGKILL == 9);
+FROZEN(WK_SIGTERM == 15);
+FROZEN(WK_OK == 0);
+FROZEN(WK_ERR_INVALID_ARGUMENT == 1);
+FROZEN(WK_ERR_NO_SUCH_PROCESS == 2);
+FROZEN(WK_ERR_PERMISSION == 3);
+FROZEN(WK_ERR_NOT_ATTACHED == 4);
+FROZEN(WK_ERR_METHOD_UNAVAILABLE == 5);
+FROZEN(WK_ERR_SYSTEM == 6);
+FROZEN(WK_REQUESTED == 7);
+FROZEN(WK_ERR_BUFFER_TOO_SMALL == 8);
+FROZEN(WK_ERR_CANCELLED == 9);
+FROZEN(WK_REASON_NONE == 0);
+FROZEN(WK_REASON_NOT_SUPPORTED == 1);
+FROZEN(WK_REASON_FLAG_REQUIRED == 2);
+FROZEN(WK_REASON_HELPER_MISSING == 3);
+FROZEN(WK_REASON_SHARED_CONSOLE == 4);
+FROZEN(WK_REASON_NO_WINDOW == 5);
+FROZEN(WK_REASON_HELPER_MISMATCH == 6);
+FROZEN(WK_REASON_OTHERS_ON_CONSOLE == 7);
+FROZEN(WK_REASON_ROUTINE_MISMATCH == 8);
+FROZEN(WK_METHOD_NONE == 0x00u);
+FROZEN(WK_METHOD_HELPER_ATTACH == 0x01u);
+FROZEN(WK_METHOD_KERNEL32_LOOKUP == 0x02u);
+FROZEN(WK_METHOD_WINDOW_CLOSE == 0x10u);
+FROZEN(WK_METHOD_TERMINATE == 0x20u);
+FROZEN(WK_METHOD_SERVICE_CONTROL == 0x40u);
+FROZEN(WK_METHOD_DEFAULT == 0x80000000u);
+FROZEN(WK_FLAG_DEBUG_TRACE == 0x00000001u);
+FROZEN(WK_FLAG_ALLOW_TERMINATE == 0x00000008u);
+FROZEN(WK_FLAG_ALLOW_CONSOLE_WIDE == 0x00000010u);
+FROZEN(WK_FLAG_ALLOW_END_SESSION == 0x00000020u);
+FROZEN(WK_FLAG_BREAK_IF_CTRL_C_IGNORED == 0x00000040u);
+FROZEN(WK_FLAG_CTRL_C_EXIT_CODE == 0x00000080u);
+FROZEN(WK_FLAG_ALLOW_THREAD_QUIT == 0x00000100u);
+FROZEN(WK_CLOSE_END_MS_MAX == 3600000u);
+FROZEN(WK_NOTE_OTHERS_MAY_HAVE_RECEIVED == 0x00000001u);
+FROZEN(WK_NOTE_PROCESS_NOT_ENDED == 0x00000002u);
+FROZEN(WK_NOTE_CTRL_C_IGNORED == 0x00000004u);
+FROZEN(WK_NOTE_SENT_BREAK == 0x00000008u);
+FROZEN(WK_NOTE_GUI_PROGRAM == 0x00000010u);
+FROZEN(WK_RESULT_SIZE_4_0 == 24u);
+FROZEN(WK_NO_WAIT == 0xFFFFFFFFu);
+FROZEN(WK_NO_FORCE == 0xFFFFFFFFu);
+FROZEN(WK_MAX_WAIT == 0xFFFFFFFEu);
+FROZEN(WK_TREE_DESCENDANTS_ONLY == 0x00000001u);
+FROZEN(WK_TREE_END_BATCH_PROMPT == 0x00000002u);
+
+int main(void) {
+#if defined(_WIN32)
+    /* Exported under these undecorated names. */
+    static const char* const kExports[] = {
+        "wk_send",
+        "wk_send_handle",
+        "wk_process_exists",
+        "wk_status_string",
+        "wk_reason_string",
+        "wk_version",
+        "wk_version_string",
+        "wk_set_helper_dir",
+        "wk_open_descendants",
+        "wk_open_descendants_handle",
+        "wk_close_handles",
+        "wk_cancel_create",
+        "wk_cancel_set",
+        "wk_cancel_free",
+        "wk_send_wait",
+        "wk_send_wait_handle",
+        "wk_send_tree",
+        "wk_free_results",
+        "wk_stop_service",
+    };
+    /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
+    if (wk_version() != WK_VERSION) {
+        return 1;
+    }
+    const HMODULE dll = GetModuleHandleW(L"windows_kill.dll");
+    int missing = 0;
+    if (dll != NULL) {
+        for (size_t i = 0; i < sizeof kExports / sizeof kExports[0]; ++i) {
+            if (GetProcAddress(dll, kExports[i]) == NULL) {
+                fprintf(stderr, "FAILED: windows_kill.dll does not export %s\n", kExports[i]);
+                ++missing;
+            }
+        }
+    }
+    if (missing != 0) {
+        return 1;
+    }
+    printf("ABI matches 4.0.0 (exports %s)\n", dll != NULL ? "checked" : "not checked: static build");
+#else
+    printf("ABI matches 4.0.0\n");
+#endif
+    return 0;
+}

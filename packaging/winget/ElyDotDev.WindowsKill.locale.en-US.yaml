@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: ElyDotDev.WindowsKill
+PackageVersion: '@VERSION@'
+PackageLocale: en-US
+Publisher: ElyDotDev
+PublisherUrl: https://github.com/ElyDotDev
+PublisherSupportUrl: https://github.com/ElyDotDev/windows-kill/issues
+PackageName: windows-kill
+PackageUrl: https://github.com/ElyDotDev/windows-kill
+License: MIT
+LicenseUrl: https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE
+ShortDescription: Send signals to Windows processes by PID, like POSIX kill.
+Description: |-
+  windows-kill sends Ctrl+C (-SIGINT) and Ctrl+Break (-SIGBREAK) to a Windows process by its PID, to that process only, so its handlers run and nothing else on its console is touched. It also sends the console close event (-SIGCLOSE), asks an app to close (-SIGTERM), and ends a process (-SIGKILL, with --allow-terminate). The exit code reflects the result.
+Moniker: windows-kill
+Tags:
+- ctrl-break
+- ctrl-c
+- kill
+- process
+- sigint
+- signal
+ReleaseNotesUrl: https://github.com/ElyDotDev/windows-kill/releases/tag/v@VERSION@
+Documentations:
+- DocumentLabel: README
+  DocumentUrl: https://github.com/ElyDotDev/windows-kill#readme
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

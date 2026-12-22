@@ -5,6 +5,25 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WindowsKillError } from 'windows-kill';
 
+// Coverage runs: each test file's process names itself, so an empty coverage-<pid>-*.json (the run fails on one,
+// though every test passed) can be traced to its process, or shown to be a child's.
+if (process.env.NODE_V8_COVERAGE) {
+  console.log(`coverage process ${process.pid}: ${process.argv[1] ?? ''}`);
+}
+
+/**
+ * The environment for a process a test signals or ends: without NODE_V8_COVERAGE, since one ended while writing its
+ * coverage leaves an empty file, which fails `node --test` though every test passed. Processes that run the package
+ * itself and exit on their own keep it, so their coverage counts.
+ * @param {NodeJS.ProcessEnv} [extra]
+ * @returns {NodeJS.ProcessEnv}
+ */
+export function targetEnv(extra = {}) {
+  const env = { ...process.env, ...extra };
+  delete env.NODE_V8_COVERAGE;
+  return env;
+}
+
 export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', import.meta.url));
 
 export function scratch() {
@@ -30,16 +49,33 @@ export function logged(log) {
  * @returns {Promise<{ child: import('node:child_process').ChildProcess, pids: number[] }>}
  */
 export function startReady(command, args, count, options = {}) {
-  const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, ...options });
+  const child = spawn(command, args, {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
+    ...options,
+    env: targetEnv(options.env),
+  });
   return new Promise((resolve, reject) => {
     let text = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error(`not ready in time: ${text}`)); }, 30000);
-    child.on('error', (error) => { clearTimeout(timer); reject(error); });
-    child.on('exit', (code) => { clearTimeout(timer); reject(new Error(`exited with ${code} before ready: ${text}`)); });
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`not ready in time: ${text}`));
+    }, 30000);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`exited with ${code} before ready: ${text}`));
+    });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       text += chunk;
-      const pids = text.split('\n').filter((l) => l.startsWith('ready ')).map((l) => Number(l.slice(6)));
+      const pids = text
+        .split('\n')
+        .filter((l) => l.startsWith('ready '))
+        .map((l) => Number(l.slice(6)));
       if (pids.length >= count) {
         clearTimeout(timer);
         child.removeAllListeners('exit');
@@ -56,7 +92,11 @@ export function startReady(command, args, count, options = {}) {
  */
 export function exited(child) {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => { child.once('exit', () => { resolve(); }); });
+  return new Promise((resolve) => {
+    child.once('exit', () => {
+      resolve();
+    });
+  });
 }
 
 /**
@@ -65,7 +105,11 @@ export function exited(child) {
  */
 export function cleanup(pids) {
   for (const pid of pids) {
-    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
   }
 }
 
@@ -85,8 +129,11 @@ export const noSuchPid = 0x3ffffffc;
 export async function startInOwnConsole(signals, log) {
   const ready = join(scratch(), 'ready.txt');
   const line = `/d /c start "" "${process.execPath}" "${childScript}" ${signals} 0 "${log}"`;
-  const starter = spawn('cmd.exe', [line], { windowsVerbatimArguments: true, stdio: 'ignore',
-                                              env: { ...process.env, WK_READY_FILE: ready } });
+  const starter = spawn('cmd.exe', [line], {
+    windowsVerbatimArguments: true,
+    stdio: 'ignore',
+    env: targetEnv({ WK_READY_FILE: ready }),
+  });
   await new Promise((resolve) => starter.once('exit', resolve));
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {

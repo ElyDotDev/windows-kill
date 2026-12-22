@@ -1,0 +1,111 @@
+# SonarQube Cloud: bugs, code smells and duplication in every language, with a quality gate on each pull
+# request. The C and C++ are analyzed from an MSVC build run under Sonar's build wrapper. Does nothing until
+# the SONAR_TOKEN secret is set (a token from sonarcloud.io, with automatic analysis turned off there).
+name: SonarQube
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonarqube-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sonarqube:
+    name: SonarQube Cloud
+    runs-on: windows-latest
+    env:
+      BUILD_WRAPPER_OUT_DIR: build-wrapper-out
+      HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - name: Token
+        if: env.HAVE_TOKEN != 'true'
+        run: |
+          echo "::notice::SONAR_TOKEN is not set (or this is a fork's pull request): no analysis."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAVE_TOKEN == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # blame data, for new-code detection
+      # Sonar's install-build-wrapper action needs unzip, which Windows runners lack: the same file, by hand.
+      - name: Install the build wrapper
+        if: env.HAVE_TOKEN == 'true'
+        shell: pwsh
+        run: |
+          curl.exe -sSfLo build-wrapper.zip https://sonarcloud.io/static/cpp/build-wrapper-win-x86.zip
+          Expand-Archive build-wrapper.zip $env:RUNNER_TEMP
+          Add-Content $env:GITHUB_PATH (Get-ChildItem $env:RUNNER_TEMP -Recurse -Filter build-wrapper-win-x86-64.exe | Select-Object -First 1).DirectoryName
+      - name: Build under the build wrapper (MSVC, x64)
+        if: env.HAVE_TOKEN == 'true'
+        shell: pwsh
+        run: build-wrapper-win-x86-64 --out-dir $env:BUILD_WRAPPER_OUT_DIR pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-sonar -Arch x64
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.HAVE_TOKEN == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Compile the Java binding (its analyzer reads the classes)
+        if: env.HAVE_TOKEN == 'true'
+        working-directory: bindings/java
+        run: mvn -B -ntp -q test-compile
+      # Its dependencies' jars, for the analyzer to resolve their types (sonar.java.libraries, test.libraries).
+      - name: Java dependency jars
+        if: env.HAVE_TOKEN == 'true'
+        working-directory: bindings/java
+        run: |
+          mvn -B -ntp -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/libs" &&
+          mvn -B -ntp -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=test" "-DoutputDirectory=target/test-libs"
+      # The Java binding's dependency graph (test scope too) for Sonar's dependency scan, made here, without the
+      # Sonar token, so the scan itself never runs Maven (sonar.sca.mavenNoResolve in sonar-project.properties).
+      - name: Java dependencies as a CycloneDX SBOM
+        if: env.HAVE_TOKEN == 'true'
+        working-directory: bindings/java
+        # Quoted: pwsh splits an unquoted -Dname=a.b at the dot.
+        run: mvn -B -ntp -q org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom "-DincludeTestScope=true" "-DoutputFormat=json" "-DoutputName=windows-kill-java.cdx" "-DoutputDirectory=target"
+      - name: Scan
+        if: env.HAVE_TOKEN == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            --define sonar.cfamily.compile-commands=${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json
+
+  # C# needs SonarScanner for .NET, which analyzes during a build: a second project on sonarcloud.io,
+  # ElyDotDev_windows-kill-dotnet (the main project leaves out **/*.cs, and this one takes only them: the scanner
+  # would otherwise report the repository's other files a second time).
+  sonarqube-dotnet:
+    name: SonarQube Cloud (C#)
+    runs-on: windows-latest
+    env:
+      HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAVE_TOKEN == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # blame data, for new-code detection
+      - name: Scan
+        if: env.HAVE_TOKEN == 'true'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          dotnet tool install dotnet-sonarscanner --version 12.1.0 --tool-path "$env:RUNNER_TEMP\sonar"
+          $scanner = "$env:RUNNER_TEMP\sonar\dotnet-sonarscanner.exe"
+          & $scanner begin /k:ElyDotDev_windows-kill-dotnet /o:elydotdev /n:"windows-kill (.NET)" /d:sonar.host.url=https://sonarcloud.io /d:sonar.token="$env:SONAR_TOKEN" /d:sonar.coverage.exclusions=** "/d:sonar.inclusions=**/*.cs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build bindings/dotnet/WindowsKill/WindowsKill.csproj -c Release --no-incremental
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $scanner end /d:sonar.token="$env:SONAR_TOKEN"

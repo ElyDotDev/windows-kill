@@ -43,7 +43,12 @@ fn main() {
         return;
     }
     let mut build = cc::Build::new();
-    build.cpp(true).std("c++20").include(&include).warnings(false);
+    build.cpp(true).std("c++20").include(&include);
+    // windows-gnu: libstdc++ linked in, not libstdc++-6.dll, which a machine without MinGW doesn't have.
+    let static_cxx = target_os == "windows" && env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu";
+    if static_cxx {
+        build.cpp_link_stdlib(None);
+    }
     for source in SOURCES {
         build.file(core.join(source));
     }
@@ -51,8 +56,26 @@ fn main() {
         build.define("_WIN32_WINNT", "0x0A00");
     }
     build.compile("windows_kill");
+    if static_cxx {
+        let archive = build
+            .get_compiler()
+            .to_command()
+            .arg("-print-file-name=libstdc++.a")
+            .output()
+            .expect("windows-kill: could not ask the C++ compiler for libstdc++.a");
+        let archive = PathBuf::from(String::from_utf8_lossy(&archive.stdout).trim());
+        let dir = archive.parent().filter(|_| archive.is_absolute()).unwrap_or_else(|| {
+            panic!(
+                "windows-kill: the C++ compiler has no libstdc++.a ({})",
+                archive.display()
+            )
+        });
+        println!("cargo:rustc-link-search=native={}", dir.display());
+        println!("cargo:rustc-link-lib=static:-bundle=stdc++");
+    }
     if target_os == "windows" {
         println!("cargo:rustc-link-lib=user32"); // EnumWindows, PostMessageW: WK_SIGTERM's window close
+        println!("cargo:rustc-link-lib=advapi32"); // services and tokens; not left to std's own links
     }
     println!("cargo:rerun-if-changed={}", include.display());
     println!("cargo:rerun-if-changed={}", root.join("src").display());

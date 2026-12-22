@@ -17,6 +17,7 @@ from ._api import (
     KillTreeEntry,
     KillTreeListStatus,
     KillTreeResult,
+    StopServiceResult,
     WindowsKillError,
     WindowsKillErrorCode,
     WindowsSignal,
@@ -24,6 +25,7 @@ from ._api import (
     kill_async,
     kill_tree,
     kill_tree_async,
+    stop_service,
 )
 from ._version import __version__
 
@@ -37,6 +39,7 @@ __all__ = [
     "KillTreeEntry",
     "KillTreeListStatus",
     "KillTreeResult",
+    "StopServiceResult",
     "WindowsKillError",
     "WindowsKillErrorCode",
     "WindowsSignal",
@@ -45,4 +48,5 @@ __all__ = [
     "kill_async",
     "kill_tree",
     "kill_tree_async",
+    "stop_service",
 ]

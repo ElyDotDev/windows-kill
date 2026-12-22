@@ -12,7 +12,7 @@
 //! ```
 //!
 //! The work is done by the windows-kill C library, compiled into this crate. Some delivery methods run a
-//! small helper program; the crate carries the helpers (signed once code signing is on), writes them to
+//! small helper program; the crate carries the helpers, writes them to
 //! `%LOCALAPPDATA%\windows-kill\<version>-<arch>-<hash>\` on first use, and points the library there.
 //! [`set_helper_dir`] picks another folder. Off Windows the functions build and run, but nothing is sent: every call fails.
 
@@ -37,8 +37,12 @@ pub enum Signal {
     Break,
     /// The console close event, as when the target's console window is closed; to the target only.
     Close,
+    /// The shutdown event (`CTRL_SHUTDOWN_EVENT`), as when Windows shuts down or a Windows container stops;
+    /// to the target only. .NET apps on the Generic Host stop gracefully on it. A program without a handler
+    /// for it is ended. Added in 4.0.0-beta.14.
+    Shutdown,
     /// Asks the program to close: `WM_CLOSE` to its windows, or the close event for a console program
-    /// without one. It may refuse: the outcome is then [`Outcome::requested`].
+    /// without one. It may refuse: the outcome is then [`KillResult::requested`].
     Term,
     /// Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running.
     Kill,
@@ -50,6 +54,7 @@ impl Signal {
             Signal::Int => sys::WK_SIGINT,
             Signal::Break => sys::WK_SIGBREAK,
             Signal::Close => sys::WK_SIGCLOSE,
+            Signal::Shutdown => sys::WK_SIGSHUTDOWN,
             Signal::Term => sys::WK_SIGTERM,
             Signal::Kill => sys::WK_SIGKILL,
         }
@@ -97,10 +102,15 @@ pub struct Options {
     wait: Option<Duration>,
     force_after: Option<Duration>,
     allow_console_wide: bool,
+    allow_end_session: bool,
+    allow_thread_quit: bool,
+    break_if_ctrl_c_ignored: bool,
+    ctrl_c_exit_code: bool,
     close_ends_process: Option<Duration>,
     methods: Option<Vec<Method>>,
     trace: bool,
     descendants_only: bool,
+    end_batch_prompt: bool,
     cancel: Option<Cancel>,
 }
 
@@ -109,7 +119,7 @@ impl Options {
         Self::default()
     }
 
-    /// Wait up to this long for the process to exit; [`Outcome::exited`] tells whether it did. Waits are
+    /// Wait up to this long for the process to exit; [`KillResult::exited`] tells whether it did. Waits are
     /// on a handle held from before the signal, so a process given the same PID meanwhile is never mistaken
     /// for it.
     pub fn wait(mut self, wait: Duration) -> Self {
@@ -134,6 +144,38 @@ impl Options {
         self
     }
 
+    /// [`Signal::Term`] to an app with no visible window (a tray app): ask it to close the way an installer
+    /// does, with the end-session messages to its hidden windows. Without it, such an app gives
+    /// [`Reason::FlagRequired`].
+    pub fn allow_end_session(mut self, allow: bool) -> Self {
+        self.allow_end_session = allow;
+        self
+    }
+
+    /// [`Signal::Term`] to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads,
+    /// so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a
+    /// program gives [`Reason::NoWindow`]. Added in 4.0.0-beta.15.
+    pub fn allow_thread_quit(mut self, allow: bool) -> Self {
+        self.allow_thread_quit = allow;
+        self
+    }
+
+    /// [`Signal::Int`] only: if the process ignores Ctrl+C, send [`Signal::Break`] instead, in the same call;
+    /// [`KillResult::sent_break`] says so. A process without a Ctrl+Break handler is ended at once, with no
+    /// cleanup, which is why it's opt-in.
+    pub fn break_if_ctrl_c_ignored(mut self, allow: bool) -> Self {
+        self.break_if_ctrl_c_ignored = allow;
+        self
+    }
+
+    /// [`Signal::Kill`] and [`Options::force_after`] end the process with exit code 0xC000013A
+    /// (`STATUS_CONTROL_C_EXIT`, as Ctrl+C does) instead of 1, so its parent sees it as interrupted.
+    /// Added in 4.0.0-beta.14.
+    pub fn ctrl_c_exit_code(mut self, on: bool) -> Self {
+        self.ctrl_c_exit_code = on;
+        self
+    }
+
     /// [`Signal::Close`] only: wait up to this long (at most an hour) for the close handler to return, then
     /// end the process if it's still running, as Windows does on a real console close. Not for trees.
     pub fn close_ends_process(mut self, within: Duration) -> Self {
@@ -153,13 +195,23 @@ impl Options {
         self
     }
 
-    /// Trees only: signal the descendants, not the process itself.
+    /// Trees only: signal the descendants, not the process itself. With none, the tree fails with
+    /// [`ErrorKind::NoSuchProcess`], as for a missing process.
     pub fn descendants_only(mut self, only: bool) -> Self {
         self.descendants_only = only;
         self
     }
 
+    /// Trees only. A skipped `cmd.exe` asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C,
+    /// and waits. `true` ends it then (watched for within the wait, or for 5 s without one). Not for an
+    /// interactive `cmd.exe`, which it would close. Added in 4.0.0-beta.14.
+    pub fn end_batch_prompt(mut self, end: bool) -> Self {
+        self.end_batch_prompt = end;
+        self
+    }
+
     /// Lets another thread end the wait early with [`Cancel::cancel`]; nothing is forced after it.
+    /// Cancelled before the signal is sent, the call sends nothing: [`ErrorKind::Cancelled`].
     pub fn cancel(mut self, cancel: &Cancel) -> Self {
         self.cancel = Some(cancel.clone());
         self
@@ -172,6 +224,18 @@ impl Options {
         }
         if self.allow_console_wide {
             flags |= sys::WK_FLAG_ALLOW_CONSOLE_WIDE;
+        }
+        if self.allow_end_session {
+            flags |= sys::WK_FLAG_ALLOW_END_SESSION;
+        }
+        if self.allow_thread_quit {
+            flags |= sys::WK_FLAG_ALLOW_THREAD_QUIT;
+        }
+        if self.break_if_ctrl_c_ignored {
+            flags |= sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
+        }
+        if self.ctrl_c_exit_code {
+            flags |= sys::WK_FLAG_CTRL_C_EXIT_CODE;
         }
         if signal == Signal::Kill {
             flags |= sys::WK_FLAG_ALLOW_TERMINATE; // naming Signal::Kill is the opt-in the flag stands for
@@ -200,6 +264,10 @@ impl Options {
                 sys::WK_TREE_DESCENDANTS_ONLY
             } else {
                 0
+            } | if self.end_batch_prompt {
+                sys::WK_TREE_END_BATCH_PROMPT
+            } else {
+                0
             },
         };
         Ok((opts, wait))
@@ -210,8 +278,9 @@ impl Options {
     }
 }
 
+/// Whole milliseconds, rounded up as the other packages do, so a positive time is never 0.
 fn ms(d: Duration, max: u32) -> Result<u32, Error> {
-    u32::try_from(d.as_millis())
+    u32::try_from(d.as_millis() + u128::from(d.subsec_nanos() % 1_000_000 != 0))
         .ok()
         .filter(|&v| v <= max)
         .ok_or_else(|| Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0))
@@ -245,7 +314,8 @@ impl Cancel {
     }
 
     /// Ends the wait of every call given this cancel, at once. Nothing is forced after it; a forced end
-    /// already under way finishes first. A signal already sent can't be taken back.
+    /// already under way finishes first. A signal already sent can't be taken back; a call that hasn't sent its
+    /// signal yet sends nothing, and is [`ErrorKind::Cancelled`].
     pub fn cancel(&self) {
         unsafe { sys::wk_cancel_set(self.0.raw) }
     }
@@ -260,7 +330,7 @@ impl fmt::Debug for Cancel {
 /// What happened to a process the signal reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Outcome {
+pub struct KillResult {
     pub pid: u32,
     /// How it was delivered; `None` when a tree's process was skipped.
     pub method: Option<Method>,
@@ -275,6 +345,15 @@ pub struct Outcome {
     /// [`Signal::Close`] with `close_ends_process`: it was still running after its handler and couldn't be
     /// ended.
     pub process_not_ended: bool,
+    /// [`Signal::Int`] sent, but the process ignores Ctrl+C (started in a new process group, or it turned
+    /// Ctrl+C off), so nothing happens: [`Signal::Break`] reaches it. False when that couldn't be read.
+    pub ctrl_c_ignored: bool,
+    /// [`Options::break_if_ctrl_c_ignored`]: the process ignores Ctrl+C, so [`Signal::Break`] was sent instead.
+    pub sent_break: bool,
+    /// A console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it
+    /// at once (exit code 0xC000013A), with no chance to save. [`Signal::Term`] asks it to close. Added in
+    /// 4.0.0-beta.16.
+    pub gui_program: bool,
 }
 
 /// Why a signal wasn't sent.
@@ -291,6 +370,8 @@ pub enum ErrorKind {
     MethodUnavailable,
     /// An unexpected Windows error ([`Error::win32_error`]), or not on Windows.
     System,
+    /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
+    Cancelled,
 }
 
 /// Why no method could deliver the signal.
@@ -330,6 +411,7 @@ impl Error {
             sys::WK_ERR_PERMISSION => ErrorKind::Permission,
             sys::WK_ERR_NOT_ATTACHED => ErrorKind::NotAttached,
             sys::WK_ERR_METHOD_UNAVAILABLE => ErrorKind::MethodUnavailable,
+            sys::WK_ERR_CANCELLED => ErrorKind::Cancelled,
             _ => ErrorKind::System,
         };
         let reason = match reason {
@@ -394,11 +476,11 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
+fn outcome(r: &sys::wk_process_result) -> Result<KillResult, Error> {
     if r.status != sys::WK_OK && r.status != sys::WK_REQUESTED {
         return Err(Error::new(r.status, r.pid, r.reason, r.win32_error));
     }
-    Ok(Outcome {
+    Ok(KillResult {
         pid: r.pid,
         method: Method::from_bit(r.method_used),
         requested: r.status == sys::WK_REQUESTED,
@@ -406,6 +488,9 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
         forced: r.forced != 0,
         others_may_have_received: r.notes & sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended: r.notes & sys::WK_NOTE_PROCESS_NOT_ENDED != 0,
+        ctrl_c_ignored: r.notes & sys::WK_NOTE_CTRL_C_IGNORED != 0,
+        sent_break: r.notes & sys::WK_NOTE_SENT_BREAK != 0,
+        gui_program: r.notes & sys::WK_NOTE_GUI_PROGRAM != 0,
     })
 }
 
@@ -413,9 +498,9 @@ fn outcome(r: &sys::wk_process_result) -> Result<Outcome, Error> {
 /// `Err` when no method reported the signal sent; with [`ErrorKind::System`] from the helper method, it may
 /// have arrived all the same (the helper ended before it could say). A process still running after the wait
 /// is `Ok` with `exited: Some(false)`.
-pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<Outcome, Error> {
+pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<KillResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
-    if options.descendants_only {
+    if options.descendants_only || options.end_batch_prompt {
         return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, pid, 0, 0));
     }
     ensure_helpers();
@@ -428,6 +513,21 @@ pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<Outcome, Erro
     outcome(&r)
 }
 
+/// Whether process `pid` exists, as POSIX `kill(pid, 0)` tells; nothing is sent. `Ok(true)` also for a process
+/// this account may not open (another user's, or an elevated one). `Err` for a PID with either of its two low
+/// bits set, a failed open, and off Windows. The answer can be out of date at once: the process may exit.
+pub fn exists(pid: u32) -> Result<bool, Error> {
+    let mut r = sys::wk_result {
+        struct_size: std::mem::size_of::<sys::wk_result>() as u32,
+        ..Default::default()
+    };
+    match unsafe { sys::wk_process_exists(pid, &mut r) } {
+        sys::WK_OK | sys::WK_ERR_PERMISSION => Ok(true),
+        sys::WK_ERR_NO_SUCH_PROCESS => Ok(false),
+        status => Err(Error::new(status, pid, r.reason, r.win32_error)),
+    }
+}
+
 /// [`kill`] for a process you hold a handle to, such as a [`std::process::Child`] (`child.as_handle()`):
 /// while the handle is open, its PID can't go to another process. The handle needs `SYNCHRONIZE` to wait and
 /// `PROCESS_TERMINATE` to force; a `Child`'s has both. It is not closed.
@@ -436,10 +536,10 @@ pub fn kill_handle(
     process: std::os::windows::io::BorrowedHandle<'_>,
     signal: Signal,
     options: &Options,
-) -> Result<Outcome, Error> {
+) -> Result<KillResult, Error> {
     use std::os::windows::io::AsRawHandle;
     let (opts, wait) = options.raw(signal)?;
-    if options.descendants_only {
+    if options.descendants_only || options.end_batch_prompt {
         return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0));
     }
     ensure_helpers();
@@ -460,28 +560,52 @@ pub fn kill_handle(
     outcome(&r)
 }
 
+/// Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service
+/// name, as `sc query` shows. [`Options::wait`] waits for it to stop ([`KillResult::exited`]); a service that
+/// shares its process (svchost) stops without the process exiting. [`Options::force_after`] ends its process
+/// if it hasn't stopped by then, only for a service with a process of its own. Of the other options only
+/// [`Options::ctrl_c_exit_code`], [`Options::trace`] and [`Options::cancel`] apply. `Ok` with `requested`
+/// once the stop was asked for, and `pid` the service's process. [`ErrorKind::NoSuchProcess`] for a service
+/// that doesn't exist or isn't running. Usually needs administrator rights. Windows only. Added in
+/// 4.0.0-beta.15.
+pub fn stop_service(name: &str, options: &Options) -> Result<KillResult, Error> {
+    let (opts, wait) = options.raw(Signal::Term)?;
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    if name.is_empty() || wide[..wide.len() - 1].contains(&0) {
+        return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)); // C would read only up to the NUL
+    }
+    let mut r = sys::wk_process_result {
+        struct_size: std::mem::size_of::<sys::wk_process_result>() as u32,
+        ..Default::default()
+    };
+    unsafe { sys::wk_stop_service(wide.as_ptr(), &opts, &wait, options.raw_cancel(), &mut r) };
+    outcome(&r)
+}
+
 /// One process of a tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct TreeProcess {
+pub struct KillTreeEntry {
     pub pid: u32,
     /// A `cmd.exe` with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at "Terminate
-    /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced.
+    /// batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at
+    /// `force_after`; but if a child of it ends by Ctrl+C it asks all the same, and with
+    /// [`Options::end_batch_prompt`] is then ended (`forced`).
     pub skipped: bool,
-    /// The signal's outcome; for a skipped process, only `exited` is meaningful.
-    pub result: Result<Outcome, Error>,
+    /// The signal's outcome; for a skipped process, only `exited` and `forced` are meaningful.
+    pub result: Result<KillResult, Error>,
 }
 
 /// A tree's outcome, deepest process first, the process itself last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Tree {
-    pub processes: Vec<TreeProcess>,
+pub struct KillTreeResult {
+    pub processes: Vec<KillTreeEntry>,
     /// Descendants found but not openable by this process (an elevated one, say): not signaled.
     pub unopened: u32,
 }
 
-impl Tree {
+impl KillTreeResult {
     /// Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited.
     pub fn ok(&self) -> bool {
         self.unopened == 0
@@ -494,9 +618,23 @@ impl Tree {
 
 /// Sends `signal` to process `pid` and all its descendants, the way the command line's `--tree` does:
 /// deepest first, each one alone, through handles held from before the first send. For [`Signal::Int`] and
-/// [`Signal::Break`] a `cmd.exe` with children is skipped (see [`TreeProcess::skipped`]). `Err` only when
-/// the tree couldn't be listed, with nothing sent; each process's own result is in [`Tree::processes`].
-pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Error> {
+/// [`Signal::Break`] a `cmd.exe` with children is skipped (see [`KillTreeEntry::skipped`]). `Err` only when
+/// the tree couldn't be listed, with nothing sent; each process's own result is in [`KillTreeResult::processes`].
+pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
+    kill_tree_pid(pid, signal, options)
+}
+
+/// [`kill_tree`] for a process you started: while `child` holds its handle (until it is dropped or waited for),
+/// its PID can't go to another process. Added in 4.0.0-beta.16.
+pub fn kill_tree_child(
+    child: &std::process::Child,
+    signal: Signal,
+    options: &Options,
+) -> Result<KillTreeResult, Error> {
+    kill_tree_pid(child.id(), signal, options)
+}
+
+fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
     ensure_helpers();
     let mut entries: *mut sys::wk_process_result = ptr::null_mut();
@@ -531,32 +669,35 @@ pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<Tree, Er
         .map(|r| {
             let skipped = r.skipped != 0;
             let result = if skipped {
-                Ok(Outcome {
+                Ok(KillResult {
                     pid: r.pid,
                     method: None,
                     requested: false,
                     exited: if r.exited < 0 { None } else { Some(r.exited == 1) },
-                    forced: false,
+                    forced: r.forced != 0, // ended at its batch prompt
                     others_may_have_received: false,
                     process_not_ended: false,
+                    ctrl_c_ignored: false,
+                    sent_break: false,
+                    gui_program: false,
                 })
             } else {
                 outcome(r)
             };
-            TreeProcess {
+            KillTreeEntry {
                 pid: r.pid,
                 skipped,
                 result,
             }
         })
         .collect();
-    Ok(Tree {
+    Ok(KillTreeResult {
         processes,
         unopened: t.unopened,
     })
 }
 
-/// The library's version, as written in its header: "4.0.0-beta.8".
+/// The library's version, as written in its header: "4.0.0-beta.20".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
 }
@@ -595,13 +736,18 @@ fn set_library_helper_dir(_dir: &Path) -> Result<(), Error> {
 /// profile, where their unelevated programs could swap a helper for one that would then run elevated.
 fn ensure_helpers() {
     HELPERS_READY.get_or_init(|| {
-        if HELPERS.is_empty() || elevated() {
-            return;
-        }
-        if let Some(dir) = write_helpers() {
+        if let Some(dir) = helper_cache() {
             let _ = set_library_helper_dir(&dir);
         }
     });
+}
+
+/// The cache folder with the carried helpers written to it, or None: none carried, elevated, or not writable.
+fn helper_cache() -> Option<std::path::PathBuf> {
+    if HELPERS.is_empty() || elevated() {
+        return None;
+    }
+    write_helpers()
 }
 
 /// Whether this process runs elevated (or that can't be told: then as if it did, the safe side).
@@ -672,6 +818,105 @@ fn write_helpers() -> Option<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    /// Every status and reason in tests/vectors/result-names.json, shared by every package's tests, maps to the
+    /// variant of that name (NoSuchProcess for no-such-process). Skipped in the published crate, which has no tests/.
+    #[test]
+    fn names_every_status_and_reason_as_the_vectors_do() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/result-names.json");
+        let Ok(json) = std::fs::read_to_string(path) else {
+            return;
+        };
+        // One "value": "name" pair per line, in a "statuses" then a "reasons" object.
+        let pairs = |part: &str| -> Vec<(i32, String)> {
+            let start = json.find(&format!("\"{part}\": {{")).expect(part);
+            let block = &json[start..start + json[start..].find('}').unwrap()];
+            block
+                .lines()
+                .filter_map(|l| {
+                    let (k, v) = l.trim().trim_end_matches(',').split_once(": ")?;
+                    Some((k.trim_matches('"').parse().ok()?, v.trim_matches('"').to_string()))
+                })
+                .collect()
+        };
+        let kebab = |name: String| {
+            let mut out = String::new();
+            for (i, c) in name.chars().enumerate() {
+                if c.is_ascii_uppercase() && i > 0 {
+                    out.push('-');
+                }
+                out.push(c.to_ascii_lowercase());
+            }
+            out
+        };
+        let statuses = pairs("statuses");
+        assert_eq!(statuses.len(), 8);
+        for (raw, name) in statuses.into_iter().filter(|(raw, _)| (1..=6).contains(raw)) {
+            assert_eq!(kebab(format!("{:?}", Error::new(raw, 0, 0, 0).kind)), name);
+        }
+        let reasons = pairs("reasons");
+        assert!(!reasons.is_empty());
+        for (raw, name) in reasons {
+            let reason = Error::new(sys::WK_ERR_METHOD_UNAVAILABLE, 0, raw, 0).reason.unwrap();
+            assert_eq!(kebab(format!("{reason:?}")), name, "reason {raw}");
+        }
+    }
+
+    /// The crate's bits for the Ctrl+C note and the end-session flag are the header's, and reach the
+    /// options and the outcome.
+    #[test]
+    fn ctrl_c_note_and_end_session_flag_match_the_header() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let header = [
+            dir.join("native/include/windows_kill.h"),
+            dir.join("../../include/windows_kill.h"),
+        ]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .expect("windows_kill.h");
+        let value = |name: &str| {
+            let line = header
+                .lines()
+                .find(|l| l.starts_with(&format!("#define {name} 0x")))
+                .unwrap_or_else(|| panic!("{name} not in the header"));
+            let hex = line.split_whitespace().nth(2).unwrap();
+            u32::from_str_radix(hex.trim_start_matches("0x").trim_end_matches('u'), 16).unwrap()
+        };
+        assert_eq!(sys::WK_NOTE_CTRL_C_IGNORED, value("WK_NOTE_CTRL_C_IGNORED"));
+        assert_eq!(sys::WK_FLAG_ALLOW_END_SESSION, value("WK_FLAG_ALLOW_END_SESSION"));
+        let (opts, _) = Options::new().allow_end_session(true).raw(Signal::Term).unwrap();
+        assert_ne!(opts.flags & sys::WK_FLAG_ALLOW_END_SESSION, 0);
+        let (plain, _) = Options::new().raw(Signal::Term).unwrap();
+        assert_eq!(plain.flags & sys::WK_FLAG_ALLOW_END_SESSION, 0);
+        assert_eq!(sys::WK_FLAG_ALLOW_THREAD_QUIT, value("WK_FLAG_ALLOW_THREAD_QUIT"));
+        let (quit, _) = Options::new().allow_thread_quit(true).raw(Signal::Term).unwrap();
+        assert_eq!(quit.flags, sys::WK_FLAG_ALLOW_THREAD_QUIT);
+        let r = sys::wk_process_result {
+            status: sys::WK_OK,
+            notes: sys::WK_NOTE_CTRL_C_IGNORED,
+            ..Default::default()
+        };
+        let out = outcome(&r).unwrap();
+        assert!(out.ctrl_c_ignored && !out.process_not_ended && !out.others_may_have_received);
+        assert!(!out.sent_break);
+        assert_eq!(sys::WK_NOTE_SENT_BREAK, value("WK_NOTE_SENT_BREAK"));
+        assert_eq!(sys::WK_NOTE_GUI_PROGRAM, value("WK_NOTE_GUI_PROGRAM"));
+        assert_eq!(
+            sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
+            value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED")
+        );
+        let (flagged, _) = Options::new().break_if_ctrl_c_ignored(true).raw(Signal::Int).unwrap();
+        assert_ne!(flagged.flags & sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED, 0);
+        assert_eq!(sys::WK_FLAG_CTRL_C_EXIT_CODE, value("WK_FLAG_CTRL_C_EXIT_CODE"));
+        let (exit_code, _) = Options::new().ctrl_c_exit_code(true).raw(Signal::Kill).unwrap();
+        assert_ne!(exit_code.flags & sys::WK_FLAG_CTRL_C_EXIT_CODE, 0);
+        let sent = sys::wk_process_result {
+            status: sys::WK_OK,
+            notes: sys::WK_NOTE_CTRL_C_IGNORED | sys::WK_NOTE_SENT_BREAK,
+            ..Default::default()
+        };
+        assert!(outcome(&sent).unwrap().sent_break);
+    }
+
     #[test]
     fn library_matches_the_crate() {
         assert_eq!(library_version(), env!("CARGO_PKG_VERSION"));
@@ -700,6 +945,8 @@ mod tests {
         let too_long = Options::new().close_ends_process(Duration::from_secs(3601));
         let err = kill(pid, Signal::Close, &too_long).unwrap_err();
         assert_eq!((err.kind, err.pid), (ErrorKind::InvalidArgument, pid));
+        let err = kill_tree(pid, Signal::Int, &too_long).unwrap_err();
+        assert_eq!((err.kind, err.pid), (ErrorKind::InvalidArgument, pid));
         assert_eq!(
             kill(0, Signal::Int, &Options::new()).unwrap_err().kind,
             ErrorKind::InvalidArgument
@@ -709,6 +956,125 @@ mod tests {
             kill(pid, Signal::Int, &descendants).unwrap_err().kind,
             ErrorKind::InvalidArgument
         );
+        let end_prompt = Options::new().end_batch_prompt(true);
+        assert_eq!(
+            kill(pid, Signal::Int, &end_prompt).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+    }
+
+    /// Each option becomes its bit or field in the library's structs; each method's bit maps back to it.
+    #[test]
+    fn options_become_the_library_structs() {
+        let all = [Method::Helper, Method::Kernel32, Method::Window, Method::Terminate];
+        let options = Options::new()
+            .trace(true)
+            .allow_console_wide(true)
+            .allow_end_session(true)
+            .allow_thread_quit(true)
+            .ctrl_c_exit_code(true)
+            .methods(&all)
+            .descendants_only(true)
+            .end_batch_prompt(true)
+            .wait(Duration::from_millis(1500));
+        let (opts, wait) = options.raw(Signal::Term).unwrap();
+        let flags = sys::WK_FLAG_DEBUG_TRACE
+            | sys::WK_FLAG_ALLOW_CONSOLE_WIDE
+            | sys::WK_FLAG_ALLOW_END_SESSION
+            | sys::WK_FLAG_ALLOW_THREAD_QUIT
+            | sys::WK_FLAG_CTRL_C_EXIT_CODE;
+        assert_eq!(opts.flags, flags);
+        assert_eq!(opts.methods, all.iter().fold(0, |bits, m| bits | m.bit()));
+        assert_eq!(
+            (opts.close_end_ms, wait.wait_ms, wait.force_after_ms),
+            (0, 1500, sys::WK_NO_FORCE)
+        );
+        assert_eq!(
+            wait.tree_flags,
+            sys::WK_TREE_DESCENDANTS_ONLY | sys::WK_TREE_END_BATCH_PROMPT
+        );
+        assert_eq!(Signal::Term.raw(), sys::WK_SIGTERM);
+        for method in all {
+            assert_eq!(Method::from_bit(method.bit()), Some(method));
+        }
+        assert_eq!(Method::from_bit(0), None);
+        assert_eq!(format!("{:?}", Cancel::new().unwrap()), "Cancel");
+    }
+
+    /// A method named twice is still that method (bits are joined, not toggled).
+    #[test]
+    fn a_method_named_twice_is_kept() {
+        let twice = Options::new().methods(&[Method::Kernel32, Method::Kernel32]);
+        assert_eq!(twice.raw(Signal::Int).unwrap().0.methods, Method::Kernel32.bit());
+    }
+
+    /// Times round up to whole milliseconds, as in the other packages: a positive time is never 0.
+    #[test]
+    fn times_round_up_to_whole_milliseconds() {
+        assert_eq!(ms(Duration::from_micros(1500), 10).unwrap(), 2);
+        assert_eq!(ms(Duration::from_micros(500), 10).unwrap(), 1);
+        assert_eq!(ms(Duration::from_millis(2), 10).unwrap(), 2);
+        assert!(ms(Duration::from_micros(10_001), 10).is_err());
+    }
+
+    fn raw_result(status: sys::wk_status, notes: u32, exited: i32) -> sys::wk_process_result {
+        sys::wk_process_result {
+            status,
+            pid: 8,
+            notes,
+            exited,
+            ..Default::default()
+        }
+    }
+
+    /// `requested` is WK_REQUESTED alone, and each note bit sets its own field only.
+    #[test]
+    fn a_result_maps_requested_and_each_note() {
+        assert!(!outcome(&raw_result(sys::WK_OK, 0, -1)).unwrap().requested);
+        assert!(outcome(&raw_result(sys::WK_REQUESTED, 0, -1)).unwrap().requested);
+        let bits = [
+            sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED,
+            sys::WK_NOTE_PROCESS_NOT_ENDED,
+            sys::WK_NOTE_CTRL_C_IGNORED,
+            sys::WK_NOTE_SENT_BREAK,
+            sys::WK_NOTE_GUI_PROGRAM,
+        ];
+        for notes in std::iter::once(0).chain(bits) {
+            let r = outcome(&raw_result(sys::WK_OK, notes, -1)).unwrap();
+            let fields = [
+                r.others_may_have_received,
+                r.process_not_ended,
+                r.ctrl_c_ignored,
+                r.sent_break,
+                r.gui_program,
+            ];
+            for (bit, field) in bits.iter().zip(fields) {
+                assert_eq!(field, notes == *bit, "notes {notes:#x}, bit {bit:#x}");
+            }
+        }
+    }
+
+    /// A tree is ok when nothing was unopened and each process got the signal (or had exited) and, waited
+    /// for, exited.
+    #[test]
+    fn a_tree_is_ok_only_when_every_process_is() {
+        let entry = |result| KillTreeEntry {
+            pid: 8,
+            skipped: false,
+            result,
+        };
+        let tree = |unopened, results: Vec<Result<KillResult, Error>>| KillTreeResult {
+            processes: results.into_iter().map(entry).collect(),
+            unopened,
+        };
+        let sent = |exited| outcome(&raw_result(sys::WK_OK, 0, exited));
+        let gone = || Err(Error::new(sys::WK_ERR_NO_SUCH_PROCESS, 8, 0, 0));
+        let refused = || Err(Error::new(sys::WK_ERR_PERMISSION, 8, 0, 5));
+        assert!(tree(0, vec![]).ok());
+        assert!(tree(0, vec![sent(-1), sent(1), gone()]).ok());
+        assert!(!tree(0, vec![sent(1), sent(0)]).ok()); // still running after the wait
+        assert!(!tree(0, vec![sent(1), refused()]).ok());
+        assert!(!tree(1, vec![sent(1)]).ok());
     }
 
     #[test]
@@ -717,6 +1083,9 @@ mod tests {
         let other = cancel.clone();
         std::thread::spawn(move || other.cancel()).join().unwrap();
         cancel.cancel();
+        // Already cancelled: nothing is sent. No process has this PID.
+        let error = kill(0x7FFF_FFF0, Signal::Int, &Options::new().cancel(&cancel)).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Cancelled);
     }
 
     /// The cache itself, elevated or not (an elevated process doesn't use it).
@@ -733,11 +1102,80 @@ mod tests {
         assert_eq!(write_helpers(), Some(dir), "a second write finds them in place");
     }
 
+    /// A helper in the folder that isn't this build's (an older version's, or one put there) is replaced before use.
+    #[cfg(windows)]
+    #[test]
+    fn a_changed_helper_is_replaced() {
+        let Some((name, bytes)) = HELPERS.first() else {
+            return;
+        };
+        let dir = write_helpers().expect("written");
+        std::fs::write(dir.join(name), b"an older helper").unwrap();
+        assert_eq!(write_helpers(), Some(dir.clone()));
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), *bytes, "{name}");
+    }
+
+    /// Only an unelevated process uses the cache in the user's profile; CI runs elevated, so there it's refused.
+    #[cfg(windows)]
+    #[test]
+    fn only_an_unelevated_process_uses_the_helper_cache() {
+        if !HELPERS.is_empty() {
+            assert_eq!(helper_cache().is_none(), elevated());
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_helper_folder_with_a_nul_is_refused() {
         let err = set_helper_dir(Path::new("C:\\helpers\0\\other")).unwrap_err();
         assert_eq!(err.kind, ErrorKind::InvalidArgument);
+        // The library's own refusal comes back too: a device path is never a helper folder.
+        let err = set_helper_dir(Path::new("\\\\?\\C:\\helpers")).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidArgument);
+    }
+
+    #[test]
+    fn errors_map_every_status_and_reason_both_ways() {
+        let kinds = [
+            (sys::WK_ERR_INVALID_ARGUMENT, ErrorKind::InvalidArgument),
+            (sys::WK_ERR_NO_SUCH_PROCESS, ErrorKind::NoSuchProcess),
+            (sys::WK_ERR_PERMISSION, ErrorKind::Permission),
+            (sys::WK_ERR_NOT_ATTACHED, ErrorKind::NotAttached),
+            (sys::WK_ERR_METHOD_UNAVAILABLE, ErrorKind::MethodUnavailable),
+            (sys::WK_ERR_SYSTEM, ErrorKind::System),
+        ];
+        for (status, kind) in kinds {
+            let err = Error::new(status, 0, 0, 0);
+            assert_eq!(err.kind, kind);
+            let expected = text(unsafe { sys::wk_status_string(status) });
+            assert_eq!(err.to_string(), format!("windows-kill: {expected}"));
+        }
+        let reasons = [
+            (1, Reason::NotSupported),
+            (2, Reason::FlagRequired),
+            (3, Reason::HelperMissing),
+            (4, Reason::SharedConsole),
+            (5, Reason::NoWindow),
+            (6, Reason::HelperMismatch),
+            (7, Reason::OthersOnConsole),
+            (8, Reason::RoutineMismatch),
+            (99, Reason::Other(99)),
+        ];
+        for (raw, reason) in reasons {
+            let err = Error::new(sys::WK_ERR_METHOD_UNAVAILABLE, 8, raw, 5);
+            assert_eq!(err.reason, Some(reason));
+            // The text is the library's own for the same code, so the mapping back to it is checked too.
+            let expected = text(unsafe { sys::wk_reason_string(raw) });
+            let shown = err.to_string();
+            assert!(shown.contains(&format!(": {expected}")), "{shown}");
+            assert!(
+                shown.contains("(pid 8)") && shown.ends_with("(Windows error 5)"),
+                "{shown}"
+            );
+        }
+        let plain = Error::new(sys::WK_ERR_SYSTEM, 0, 0, 0);
+        assert_eq!(plain.reason, None);
+        assert!(!plain.to_string().contains("pid") && !plain.to_string().contains("Windows error"));
     }
 
     #[cfg(windows)]
@@ -751,5 +1189,20 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind, ErrorKind::NoSuchProcess);
         assert!(err.to_string().contains("pid 2147483632"), "{err}");
+    }
+    #[test]
+    fn stop_service_checks_the_name() {
+        for name in ["", "a\0b"] {
+            let err = stop_service(name, &Options::new()).unwrap_err();
+            assert_eq!(err.kind, ErrorKind::InvalidArgument);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_service_is_reported() {
+        let err = stop_service("wk-no-such-service-here", &Options::new()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::NoSuchProcess);
+        assert_eq!(err.win32_error, 1060);
     }
 }

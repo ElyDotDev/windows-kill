@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A template: scripts/make-packages.ps1 fills in the version. -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>windows-kill</id>
+    <version>@VERSION@</version>
+    <packageSourceUrl>https://github.com/ElyDotDev/windows-kill/tree/develop/packaging/chocolatey</packageSourceUrl>
+    <owners>elydotdev</owners>
+    <title>windows-kill</title>
+    <authors>ElyDotDev</authors>
+    <projectUrl>https://github.com/ElyDotDev/windows-kill</projectUrl>
+    <iconUrl>https://raw.githubusercontent.com/ElyDotDev/windows-kill/6faceb8a9cf8f26add251895d454bd64174d9608/resources/logo.png</iconUrl>
+    <licenseUrl>https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/ElyDotDev/windows-kill</projectSourceUrl>
+    <docsUrl>https://github.com/ElyDotDev/windows-kill#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/ElyDotDev/windows-kill/issues</bugTrackerUrl>
+    <tags>windows-kill kill signal sigint sigbreak ctrl-c ctrl-break console process cli</tags>
+    <summary>Send signals to Windows processes by PID, like POSIX kill.</summary>
+    <description><![CDATA[Send signals to Windows processes by PID, like POSIX `kill`.
+
+Ctrl+C (`-SIGINT`) and Ctrl+Break (`-SIGBREAK`) go to the target process only, so its handlers run and nothing else on its console is touched. windows-kill never signals itself or its caller.
+
+## Signals
+
+* `-SIGINT` / `-2`: Ctrl+C
+* `-SIGBREAK` / `-1`: Ctrl+Break
+* `-SIGCLOSE` / `-3`: the console close event
+* `-SIGTERM` / `-15`: asks the app to close (WM_CLOSE, or a close event for a console app)
+* `-SIGKILL` / `-9`: TerminateProcess, with `--allow-terminate`
+
+## Usage
+
+```
+windows-kill -SIGINT 1234
+windows-kill -SIGINT --wait=10000 1234
+windows-kill -h
+```
+
+The exit code reflects the result: 0 sent, 3 no such process, 4 permission, 8 still running after `--wait`, and so on.
+
+The package installs the build for your system: x86, x64 or ARM64. Windows 10 / Server 2016 or newer.
+]]></description>
+    <releaseNotes>https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md</releaseNotes>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

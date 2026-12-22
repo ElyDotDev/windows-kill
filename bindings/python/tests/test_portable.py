@@ -2,26 +2,35 @@
 
 from __future__ import annotations
 
+import _thread
+import ast
 import asyncio
+import ctypes
+import dataclasses
 import errno
 import json
 import logging
 import math
 import os
+import pathlib
 import pickle
+import re
 import signal
 import subprocess
 import sys
 import threading
 import time
+import types
 from typing import Any
 
 import pytest
 from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, start_child, start_stays
 
 import windows_kill as wk
-from windows_kill import _api
+from windows_kill import __main__ as cli
+from windows_kill import _api, _native
 from windows_kill.__main__ import main
+from windows_kill._native import NativeLoadError
 from windows_kill._version import LIBRARY_VERSION
 
 
@@ -52,6 +61,7 @@ BAD_ARGUMENTS: list[tuple[type[Exception], tuple[Any, ...], dict[str, Any]]] = [
     (TypeError, (1.5, "SIGINT"), {}),
     (TypeError, (NO_SUCH_PID, {}), {}),
     (TypeError, (NO_SUCH_PID, True), {}),
+    (TypeError, (types.SimpleNamespace(pid=None), "SIGINT"), {}),
     (ValueError, (NO_SUCH_PID, -1), {}),
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"methods": []}),
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"methods": ["bogus"]}),
@@ -88,7 +98,11 @@ def test_tree_argument_checks() -> None:
     with pytest.raises(TypeError):
         wk.kill_tree(NO_SUCH_PID, "SIGINT", close_ends_process=True)  # type: ignore[call-arg]
     with pytest.raises(TypeError):
-        wk.kill_tree(NO_SUCH_PID, "SIGINT", include_root=1)  # type: ignore[arg-type]
+        wk.kill_tree(NO_SUCH_PID, "SIGINT", descendants_only=1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        wk.kill_tree(NO_SUCH_PID, "SIGINT", end_batch_prompt=1)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        wk.kill(NO_SUCH_PID, "SIGKILL", ctrl_c_exit_code=1)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="non-empty"):
         asyncio.run(wk.kill_tree_async(NO_SUCH_PID, "SIGINT", methods=[]))
 
@@ -112,7 +126,9 @@ def test_windows_kill_error() -> None:
 
 
 def test_results_are_frozen() -> None:
-    result = wk.KillResult(True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, None, False)
+    result = wk.KillResult(
+        True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, False, None, False
+    )
     with pytest.raises(AttributeError):
         result.ok = False  # type: ignore[misc]
     assert pickle.loads(pickle.dumps(result)) == result
@@ -142,7 +158,7 @@ def test_off_windows_os_kill(pids: list[int]) -> None:
     sent = wk.kill(gone, "SIGINT", reject=False)
     assert not sent.ok
     assert sent.status == "no-such-process"
-    for name in ("SIGBREAK", "SIGCLOSE"):
+    for name in ("SIGBREAK", "SIGCLOSE", "SIGSHUTDOWN"):
         with pytest.raises(wk.WindowsKillError) as invalid:
             wk.kill(gone, name)
         assert invalid.value.code == "EINVAL"
@@ -264,12 +280,14 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT", "0"],
         ["-SIGINT", "x"],
         ["-SIGINT", "4294967296"],
+        ["-SIGINT", "+1236"],  # digits only, as the C command line takes it
+        ["-SIGINT", " 1236"],
         ["-SIGINT", "9" * 5000],
         ["-SIGINT", "--wait=-1", "1234"],
         ["-SIGINT", "--wait=3600001", "1234"],
         ["-SIGINT", "--method=bogus", "1234"],
         ["-SIGINT", "--close-ends-process", "1234"],
-        ["-SIGINT", "--tree", "--children", "1234"],
+        ["-SIGINT", "--tree", "--descendants-only", "1234"],
         ["-SIGCLOSE", "--tree", "--close-ends-process", "1234"],
         ["-SIGINT", "--tree", "--allow-console-wide", "1234"],
         ["-SIGINT", "--force-after=x", "1234"],
@@ -294,6 +312,9 @@ def test_the_command_json(pids: list[int]) -> None:
         "win32_error": 0,
         "others_may_have_received": False,
         "process_not_ended": False,
+        "ctrl_c_ignored": False,
+        "sent_break": False,
+        "gui_program": False,
         "exited": None,
         "forced": False,
     }
@@ -368,3 +389,591 @@ def test_seconds_become_whole_milliseconds() -> None:
     assert _api._check_ms("force_after", 1e-10, 10_000) == 1  # a positive time never becomes 0
     assert _api._check_ms("close_ends_process", 1e-10, 10_000, min_ms=1) == 1
     assert _api._check_ms("wait", 0, 10_000) == 0
+
+
+def test_ctrl_c_ends_a_blocking_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl+C during a sync wait: on Windows the wait is one native call, run on a worker thread so the
+    KeyboardInterrupt still comes at once, after setting the cancel that ends the call's wait."""
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    seen: list[Any] = []
+
+    def blocking_call(cancel: Any) -> str:
+        seen.append(cancel)
+        assert cancel is not None
+        return "cancelled" if cancel.flag.wait(10) else "timed out"
+
+    threading.Timer(0.2, _thread.interrupt_main).start()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        _api._interruptible(blocking_call, waits=True)
+    assert time.monotonic() - started < 5
+    assert seen[0] is not None
+    assert seen[0].flag.is_set()
+    # Without a wait, no thread and no cancel.
+    assert _api._interruptible(lambda cancel: cancel, waits=False) is None
+
+
+def test_ctrl_c_in_thread_start_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl+C can land in Thread.start() after the thread began: the cancel is freed then, so the worker
+    must return without calling run (which would hand the freed cancel to native code)."""
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    threads: list[threading.Thread] = []
+
+    class InterruptedStart(threading.Thread):
+        def start(self) -> None:
+            super().start()
+            threads.append(self)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(threading, "Thread", InterruptedStart)
+    calls: list[Any] = []
+    with pytest.raises(KeyboardInterrupt):
+        _api._interruptible(calls.append, waits=True)
+    threads[0].join(5)
+    assert not threads[0].is_alive()
+    assert calls == []
+
+
+def test_the_command_checks_that_a_process_exists(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status: dict[str, wk.KillStatus] = {"value": "ok"}
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        assert sig == 0
+        assert options == {"reject": False}
+        ok = status["value"] == "ok"
+        return dataclasses.replace(
+            a_result(), ok=ok, pid=pid, signal=0, status=status["value"], win32_error=0 if ok else 5
+        )
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    assert main(["-0", "4"]) == 0
+    assert capsys.readouterr().out == "Process 4 exists.\n"
+    status["value"] = "permission"
+    assert main(["-0", "4"]) == 4
+    assert "exists, but this account can't open it (win32 error 5)" in capsys.readouterr().err
+    assert main(["-0", "--json", "4"]) == 4
+    data = json.loads(capsys.readouterr().out)
+    assert (data["signal"], data["method"], data["status"], data["ok"]) == ("0", None, "permission", False)
+    assert main(["-0", "--wait=100", "4"]) == 1
+    assert "-0 only checks that the process exists" in capsys.readouterr().err
+    assert main(["-0", "--trace", "4"]) == 1
+    assert "-0 only checks that the process exists" in capsys.readouterr().err
+
+    def no_library(pid: int, sig: object, **options: object) -> wk.KillResult:
+        raise NativeLoadError("ERR_WINDOWS_KILL_NO_LIBRARY", "no library")
+
+    monkeypatch.setattr(cli, "kill", no_library)
+    assert main(["-0", "4"]) == 7
+    assert capsys.readouterr().err == "Error: no library\n"
+
+
+def test_the_command_reports_the_ctrl_break_fallback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[dict[str, object]] = []
+    notes = {"ctrl_c_ignored": True, "sent_break": True}
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        calls.append(options)
+        return wk.KillResult(
+            True,
+            False,
+            pid,
+            "SIGINT",
+            "kernel32",
+            "ok",
+            None,
+            0,
+            False,
+            False,
+            notes["ctrl_c_ignored"],
+            notes["sent_break"],
+            False,
+            None,
+            False,
+        )
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    assert main(["-SIGINT", "--break-if-ctrl-c-ignored", "4"]) == 0
+    assert calls[-1]["break_if_ctrl_c_ignored"] is True
+    out, err = capsys.readouterr()
+    assert "type: SIGBREAK" in out
+    assert "Ctrl+Break was sent instead" in err
+    # Without the flag: the Ctrl+C note names the option, and the line keeps SIGINT.
+    notes["sent_break"] = False
+    assert main(["-SIGINT", "4"]) == 0
+    assert "break_if_ctrl_c_ignored" not in calls[-1]
+    out, err = capsys.readouterr()
+    assert "type: SIGINT" in out
+    assert "--break-if-ctrl-c-ignored reaches it" in err
+    assert main(["-SIGINT", "--break-if-ignored", "4"]) == 1  # renamed in 4.0.0-beta.16
+    assert "Unknown option --break-if-ignored" in capsys.readouterr().err
+    assert main(["-SIGINT", "--wait", "100", "4"]) == 1
+    assert "Unknown option --wait. A value goes after =" in capsys.readouterr().err
+
+
+# ---- The command's text and exit codes, from made-up results (any platform) ---------------------------
+
+
+def a_result(**changes: Any) -> wk.KillResult:
+    base = wk.KillResult(
+        True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, False, None, False
+    )
+    return dataclasses.replace(base, **changes)
+
+
+def an_entry(**changes: Any) -> wk.KillTreeEntry:
+    return wk.KillTreeEntry(**{**dataclasses.asdict(a_result()), "skipped": False, **changes})
+
+
+@pytest.mark.parametrize(
+    ("changes", "out", "err"),
+    [
+        ({"requested": True, "status": "requested"}, "Request sent (the app may still refuse).", ""),
+        ({"process_not_ended": True, "win32_error": 5}, "Signal sent. type", "could not be ended (win32 error 5)"),
+        ({"others_may_have_received": True}, "Signal sent successfully.", "another process joined"),
+        (
+            {"ok": False, "status": "method-unavailable", "reason": "flag-required", "signal": "SIGKILL"},
+            "",
+            "--allow-terminate",
+        ),
+        (
+            {"ok": False, "status": "method-unavailable", "reason": "flag-required", "signal": "SIGTERM"},
+            "",
+            "--allow-end-session",
+        ),
+        (
+            {"ok": False, "status": "method-unavailable", "reason": "no-window", "signal": "SIGTERM"},
+            "",
+            "--allow-thread-quit",
+        ),
+        ({"ok": False, "status": "no-such-process", "method": None}, "", "Error: "),
+        ({"gui_program": True}, "Signal sent successfully.", "the target is a GUI program"),
+    ],
+)
+def test_the_command_reports_each_outcome(
+    capsys: pytest.CaptureFixture[str], changes: dict[str, Any], out: str, err: str
+) -> None:
+    cli._report(a_result(**changes))
+    said, warned = capsys.readouterr()
+    assert out in said if out else said == ""
+    assert err in warned if err else warned == ""
+
+
+@pytest.mark.parametrize(
+    ("changes", "force_after", "out", "err"),
+    [
+        ({"exited": True, "forced": True}, 100, "was still running after 100 ms: ending it.", ""),
+        ({"exited": False}, 100, "is still running after 500 ms.", "could not be ended"),
+        ({"exited": False}, None, "is still running after 500 ms.", ""),
+        ({"exited": True}, None, "has exited.", ""),
+    ],
+)
+def test_the_command_reports_the_wait(
+    capsys: pytest.CaptureFixture[str], changes: dict[str, Any], force_after: int | None, out: str, err: str
+) -> None:
+    cli._report_wait(a_result(**changes), 500, force_after)
+    said, warned = capsys.readouterr()
+    assert out in said
+    assert err in warned
+    assert bool(err) == bool(warned)
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({}, 0),
+        ({"process_not_ended": True}, 8),
+        ({"exited": False}, 8),
+        ({"ok": False, "status": "permission"}, 4),
+        ({"ok": False, "status": "system"}, 7),
+    ],
+)
+def test_the_command_exit_codes(monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], code: int) -> None:
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: a_result(**changes))
+    assert main(["-SIGINT", "--wait=10", "4"]) == code
+    assert main(["-SIGINT", "--json", "4"]) == code
+
+
+def test_sigkill_without_allow_terminate_is_refused_for_a_running_process(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[object] = []
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        calls.append(sig)
+        return a_result()
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    assert main(["-SIGKILL", "4"]) == 6
+    assert calls == [0]  # only the check that it exists; nothing is sent
+    assert "--allow-terminate" in capsys.readouterr().err
+
+
+def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
+    return wk.KillTreeResult(list_status == "ok", list_status, 4, "SIGINT", unopened, entries)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("args", "tree", "code", "out", "err"),
+    [
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5)), 0, "pid: 5", ""),
+        (["--descendants-only"], a_tree("no-such-process"), 3, "", "has no child processes, or doesn't exist"),
+        (["--tree"], a_tree("permission"), 4, "", "can't signal the tree of 4 (permission)"),
+        (["--tree"], a_tree("ok", 2, an_entry(pid=5)), 4, "pid: 5", "2 child process(es) can't be opened"),
+        (["--tree"], a_tree("ok", 0), 3, "", ""),
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None)), 0, "Skipped process 5", ""),
+        # Already gone counts as done.
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="no-such-process")), 0, "already exited", ""),
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, process_not_ended=True)), 8, "Signal sent.", "could not be ended"),
+        (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="permission")), 4, "", "Error: "),
+        (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=False)), 8, "still running after 10 ms", ""),
+        (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=True)), 0, "Process 5 has exited.", ""),
+        # A cmd.exe ended at its batch prompt: its exit, or that it is still running, but no force line.
+        (
+            ["--tree", "--end-batch-prompt", "--wait=10"],
+            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=True)),
+            0,
+            "Process 5 has exited.",
+            "",
+        ),
+        (
+            ["--tree", "--end-batch-prompt", "--wait=10"],
+            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=False)),
+            8,
+            "Process 5 is still running after 10 ms.",
+            "",
+        ),
+    ],
+)
+def test_the_command_reports_a_tree(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    tree: wk.KillTreeResult,
+    code: int,
+    out: str,
+    err: str,
+) -> None:
+    monkeypatch.setattr(cli, "kill_tree", lambda *a, **k: tree)
+    assert main(["-SIGINT", *args, "4"]) == code
+    said, warned = capsys.readouterr()
+    assert out in said if out else said == ""
+    assert err in warned if err else warned == ""
+    assert "None ms" not in said
+    assert main(["-SIGINT", *args, "--json", "4"]) == code
+    assert json.loads(capsys.readouterr().out)["ok"] is (code == 0)
+
+
+def test_the_command_reports_a_tree_call_off_this_platform(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def unsupported(*args: object, **kwargs: object) -> None:
+        raise _api._not_on_this_platform("kill_tree", 4)
+
+    monkeypatch.setattr(cli, "kill_tree", unsupported)
+    assert main(["-SIGINT", "--tree", "4"]) == 1
+    assert "ENOTSUP" in capsys.readouterr().err
+
+
+# ---- The library's load and cleanup paths, with stand-ins for the DLL ----------------------------------
+
+
+def test_the_command_reports_a_missing_library(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+
+    def no_library(*args: object, **kwargs: object) -> None:
+        raise NativeLoadError("ERR_WINDOWS_KILL_NO_LIBRARY", "windows-kill has no library for this platform")
+
+    monkeypatch.setattr(cli, "kill", no_library)
+    assert main(["-SIGINT", "4"]) == 7
+    assert "has no library" in capsys.readouterr().err
+
+
+def test_an_older_library_is_refused_before_its_exports_are_bound(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+
+    (tmp_path / "windows_kill.dll").write_bytes(b"")
+
+    class OldDll:  # a beta.7 DLL: wk_version_string, but not wk_send_wait
+        def __init__(self) -> None:
+            self.wk_version_string = lambda: b"4.0.0-beta.7"
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(_native, "bin_dir", lambda: tmp_path)
+    monkeypatch.setattr(_native, "_library", None)
+    monkeypatch.setattr(ctypes, "CDLL", lambda *args, **kwargs: OldDll(), raising=False)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *args, **kwargs: object(), raising=False)
+    with pytest.raises(NativeLoadError) as error:
+        _native.library()
+    assert error.value.code == "ERR_WINDOWS_KILL_LIBRARY_VERSION"
+    assert "4.0.0-beta.7" in str(error.value)
+
+
+def test_an_interrupt_as_the_tree_call_returns_still_frees_its_array(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    freed: list[object] = []
+
+    class Lib:
+        def send_tree(self, *args: object) -> int:
+            raise KeyboardInterrupt  # as a signal handler would, once the DLL has filled in the array
+
+        def free_results(self, entries: object) -> None:
+            freed.append(entries)
+
+    monkeypatch.setattr(_native, "library", Lib)
+    with pytest.raises(KeyboardInterrupt):
+        _native.tree(4, 2, 0, 0, True, -1)
+    assert len(freed) == 1
+
+
+# ---- The new note and flag: the package's bits are the header's, and they reach the result and request ----
+
+
+def _header_value(name: str) -> int:
+    header = pathlib.Path(__file__).resolve().parents[3] / "include" / "windows_kill.h"
+    match = re.search(rf"#define {name} (0x[0-9A-Fa-f]+)u", header.read_text(encoding="utf-8"))
+    assert match, name
+    return int(match.group(1), 16)
+
+
+def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
+    assert _header_value("WK_NOTE_CTRL_C_IGNORED") == _api._NOTE_CTRL_C_IGNORED
+    assert _header_value("WK_NOTE_GUI_PROGRAM") == _api._NOTE_GUI_PROGRAM
+    gui = _api._prepare(4, "SIGBREAK", wait=None, methods=None, trace=False, tree=False)
+    assert _api._from_native(gui, _native.Outcome(pid=4, notes=_api._NOTE_GUI_PROGRAM)).gui_program
+    assert _header_value("WK_FLAG_ALLOW_END_SESSION") == _api._FLAG_ALLOW_END_SESSION
+    request = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_end_session=True, tree=False)
+    assert request.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
+    plain = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, tree=False)
+    assert not plain.flags & _header_value("WK_FLAG_ALLOW_END_SESSION")
+    assert _header_value("WK_FLAG_ALLOW_THREAD_QUIT") == _api._FLAG_ALLOW_THREAD_QUIT
+    quit_request = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_thread_quit=True, tree=False)
+    assert quit_request.flags == _header_value("WK_FLAG_ALLOW_THREAD_QUIT")
+    noted = _api._from_native(request, _native.Outcome(pid=4, notes=_header_value("WK_NOTE_CTRL_C_IGNORED")))
+    assert noted.ctrl_c_ignored
+    assert not noted.process_not_ended
+    assert not noted.others_may_have_received
+    assert not _api._from_native(request, _native.Outcome(pid=4)).ctrl_c_ignored
+
+
+def test_the_break_fallback_flag_and_note_match_the_header() -> None:
+    assert _header_value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED") == _api._FLAG_BREAK_IF_CTRL_C_IGNORED
+    assert _header_value("WK_NOTE_SENT_BREAK") == _api._NOTE_SENT_BREAK
+    flagged = _api._prepare(4, "SIGINT", wait=None, methods=None, trace=False, break_if_ctrl_c_ignored=True, tree=False)
+    assert flagged.flags & _header_value("WK_FLAG_BREAK_IF_CTRL_C_IGNORED")
+    assert _header_value("WK_FLAG_CTRL_C_EXIT_CODE") == _api._FLAG_CTRL_C_EXIT_CODE
+    exit_code = _api._prepare(4, "SIGKILL", wait=None, methods=None, trace=False, ctrl_c_exit_code=True, tree=False)
+    assert exit_code.flags & _api._FLAG_CTRL_C_EXIT_CODE
+    notes = _header_value("WK_NOTE_CTRL_C_IGNORED") | _header_value("WK_NOTE_SENT_BREAK")
+    sent = _api._from_native(flagged, _native.Outcome(pid=4, notes=notes))
+    assert sent.sent_break
+    assert sent.ctrl_c_ignored
+    assert not _api._from_native(flagged, _native.Outcome(pid=4)).sent_break
+
+
+def test_stop_service_checks_its_arguments_first() -> None:
+    with pytest.raises(TypeError):
+        wk.stop_service("")
+    with pytest.raises(ValueError, match="NUL"):
+        wk.stop_service("Spooler\0other")
+    with pytest.raises(ValueError, match="less than force_after"):
+        wk.stop_service("Spooler", wait=1, force_after=2)
+    with pytest.raises(TypeError):
+        wk.stop_service("Spooler", trace=1)  # type: ignore[arg-type]
+    if sys.platform != "win32":
+        with pytest.raises(wk.WindowsKillError) as raised:
+            wk.stop_service("Spooler")
+        assert raised.value.code == "ENOTSUP"
+
+
+def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--service=x", "-SIGINT"]) == 1
+    assert main(["--service=x", "--tree"]) == 1
+    assert main(["--service="]) == 1
+    assert main(["--service=x", "--wait=10", "--force-after=20"]) == 1
+    _, err = capsys.readouterr()
+    assert "--service takes no signal or pid" in err
+    assert "--service needs a service name" in err
+    assert "--wait can't be less than --force-after" in err
+
+
+# ---- Result names: tests/vectors/result-names.json, shared by every package's tests ----
+
+_REPO = pathlib.Path(__file__).resolve().parents[3]
+
+
+def _vectors() -> dict[str, dict[int, str]]:
+    raw = json.loads((_REPO / "tests" / "vectors" / "result-names.json").read_text(encoding="utf-8"))
+    return {part: {int(k): v for k, v in raw[part].items()} for part in ("statuses", "reasons")}
+
+
+def _kebab(c_name: str) -> str:
+    return c_name.lower().replace("_", "-")
+
+
+def test_the_vectors_are_the_headers_values() -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    block = header[header.index("WK_OK = 0") : header.index("WK_ERR_BUFFER_TOO_SMALL")]
+    statuses = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_(?:ERR_)?([A-Z_]+) = (\d+)", block)}
+    reasons = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_REASON_([A-Z_]+) = (\d+)", header)}
+    assert _vectors() == {"statuses": statuses, "reasons": {v: n for v, n in reasons.items() if v != 0}}
+
+
+def test_the_package_names_every_status_and_reason_as_the_vectors_do() -> None:
+    vectors = _vectors()
+    assert {v: _api._STATUS_NAMES[v] for v in vectors["statuses"]} == vectors["statuses"]
+    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 1  # and 8, buffer too small, as "system"
+    assert {v: _api._REASON_NAMES[v] for v in vectors["reasons"]} == vectors["reasons"]
+    assert len(_api._REASON_NAMES) == len(vectors["reasons"]) + 1  # and 0, none
+
+
+def test_the_command_line_json_names_are_the_vectors() -> None:
+    """The CLI's --json keys, which the PowerShell module reads."""
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+
+    def keys(function: str) -> list[str]:
+        body = source[source.index(f"const char* {function}(int32_t") :]
+        return re.findall(r'"([a-z-]+)"', body[: body.index("};")])
+
+    vectors = _vectors()
+    assert keys("status_key")[: len(vectors["statuses"])] == [
+        vectors["statuses"][v] for v in sorted(vectors["statuses"])
+    ]
+    assert keys("reason_key") == [vectors["reasons"][v] for v in sorted(vectors["reasons"])]
+
+
+# ---- The two command lines: windows-kill.exe (cli/windows_kill_cli.cpp) and python -m windows_kill ----
+
+
+def _c_text(source: str, start: int, end: int) -> str:
+    """The C string literals between two offsets, joined as the compiler joins them."""
+    return "".join(ast.literal_eval(f'"{s}"') for s in re.findall(r'"((?:[^"\\]|\\.)*)"', source[start:end]))
+
+
+def test_the_command_lines_print_the_same_help() -> None:
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+    start = source.index("void print_help() {")
+    assert _c_text(source, start, source.index("\n}\n", start)) == cli._HELP + "\n"
+
+
+def test_the_command_lines_report_the_same_usage_errors() -> None:
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+    placeholder = re.compile(r"%l?l?[sdu]")
+    in_c = set()
+    for call in re.finditer(r"fprintf\(stderr,((?:\s*\"(?:[^\"\\]|\\.)*\")+)", source):
+        text = _c_text(call.group(1), 0, len(call.group(1)))
+        if text.endswith(" Use -h for help.\n") and "UTF-16" not in text:  # UTF-16: Windows arguments only
+            in_c.add(placeholder.sub("{}", text.removesuffix(" Use -h for help.\n")))
+    tree = ast.parse(pathlib.Path(cli.__file__).read_text(encoding="utf-8"))
+    in_python = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_usage":
+            message = node.args[0]
+            parts = message.values if isinstance(message, ast.JoinedStr) else [message]
+            in_python.add("".join(str(p.value) if isinstance(p, ast.Constant) else "{}" for p in parts))
+    assert in_c == in_python
+
+
+# ---- More of the command: options that reach kill(), and --service from made-up results --------------------
+
+
+def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[dict[str, object]] = []
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        calls.append(options)
+        return a_result()
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    args = ["--allow-end-session", "--allow-thread-quit", "--ctrl-c-exit-code", "--method=window,kernel32"]
+    assert main(["-SIGTERM", *args, "4"]) == 0
+    assert calls[-1]["allow_end_session"] is True
+    assert calls[-1]["allow_thread_quit"] is True
+    assert calls[-1]["ctrl_c_exit_code"] is True
+    assert calls[-1]["methods"] == ["window", "kernel32"]
+    assert main(["-SIGCLOSE", "--close-ends-process=1500", "4"]) == 0
+    assert calls[-1]["close_ends_process"] == 1.5
+    assert main(["-SIGINT", "--force-after=100", "4"]) == 0  # a wait 5 s past the force, as the C tool's
+    assert calls[-1]["force_after"] == 0.1
+    assert calls[-1]["wait"] == 5.1
+    count = len(calls)
+    assert main(["-SIGCLOSE", "--close-ends-process=0", "4"]) == 1
+    assert main(["-SIGINT", "--end-batch-prompt", "4"]) == 1
+    assert len(calls) == count  # refused before anything is sent
+    err = capsys.readouterr().err
+    assert "Invalid --close-ends-process=0" in err
+    assert "--end-batch-prompt is for --tree and --descendants-only." in err
+
+
+@pytest.mark.parametrize(
+    ("changes", "args", "code", "out", "err"),
+    [
+        ({"exited": True, "forced": True}, ["--force-after=50"], 0, "its process was ended", ""),
+        ({"exited": True}, ["--wait=100"], 0, "Service x stopped.", ""),
+        ({"exited": False}, ["--wait=100"], 8, "Stop requested. service: x", "has not stopped after 100 ms"),
+        ({}, [], 0, "Stop requested. service: x | pid: 4", ""),
+        ({"ok": False, "status": "permission", "win32_error": 5}, [], 4, "", "permission (win32 error 5)"),
+    ],
+)
+def test_the_command_reports_a_service(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changes: dict[str, Any],
+    args: list[str],
+    code: int,
+    out: str,
+    err: str,
+) -> None:
+    asked: list[dict[str, object]] = []
+
+    def stand_in(name: str, **options: object) -> wk.KillResult:
+        asked.append(options)
+        return a_result(**changes)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(cli, "stop_service", stand_in)
+    assert main(["--service=x", *args]) == code
+    said, warned = capsys.readouterr()
+    assert out in said if out else said == ""
+    assert err in warned if err else warned == ""
+    if args == ["--force-after=50"]:
+        assert asked[-1]["wait"] == 5.05
+    assert main(["--service=x", *args, "--json"]) == code
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["service"] == "x"
+    assert shown["ok"] is changes.get("ok", True)
+
+
+def test_the_command_reports_a_service_without_its_library(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def missing(*args: object, **kwargs: object) -> None:
+        raise NativeLoadError("ERR_WINDOWS_KILL_NO_LIBRARY", "no windows_kill.dll")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(cli, "stop_service", missing)
+    assert main(["--service=x"]) == 7
+    assert "no windows_kill.dll" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert main(["--service=x"]) == 1
+    assert "--service is supported on Windows only." in capsys.readouterr().err
+
+
+def test_a_tree_and_its_entries_are_logged(caplog: pytest.LogCaptureFixture) -> None:
+    tree = a_tree("ok", 1, an_entry(pid=5), an_entry(pid=6, skipped=True))
+    with caplog.at_level(logging.DEBUG, logger="windows_kill"):
+        _api._finish_tree(tree, False, True)
+    assert caplog.messages[0] == "kill_tree pid 4 signal SIGINT: list ok, ok True, 2 processes, 1 unopened"
+    assert caplog.messages[1].startswith("kill_tree entry pid 5")
+    assert caplog.messages[2].startswith("kill_tree entry (skipped) pid 6")
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="signal 0 is Windows' own number")
+def test_kill_tree_refuses_signal_0() -> None:
+    with pytest.raises(ValueError, match="does not take signal 0"):
+        wk.kill_tree(NO_SUCH_PID, 0)

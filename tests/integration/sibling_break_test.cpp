@@ -4,7 +4,7 @@
  * A host runs a target and a sibling on one console. The target is started in its own process group
  * when mode is "group". This test sends CTRL_BREAK_EVENT from outside the console, either to the whole
  * console (group id 0) or only to the target's group (group id = target PID), and reports which
- * children received it.
+ * children received it. It fails unless only the target got it in "group" mode, and both did otherwise.
  *
  * Usage: wk_sibling_break_test.exe <wk_sibling_host.exe> <wk_ctrl_child.exe> <scratch dir> <all|group>
  */
@@ -40,14 +40,17 @@ bool send_break(DWORD pid, DWORD group) {
 
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 5) {
-        std::fprintf(stderr, "usage: wk_sibling_break_test <wk_sibling_host.exe> <wk_ctrl_child.exe> <scratch dir> <all|group>\n");
+        std::fprintf(
+            stderr,
+            "usage: wk_sibling_break_test <wk_sibling_host.exe> <wk_ctrl_child.exe> <scratch dir> <all|group>\n");
         return 2;
     }
     const std::wstring host_exe = argv[1];
     const std::wstring child_exe = argv[2];
     const std::wstring dir = argv[3];
     const std::wstring mode_arg = argv[4];
-    /* "group": target has its own group, signaled by group id. "targeted": no own group, but still signaled by group id. "all": group id 0. */
+    /* "group": target has its own group, signaled by group id. "targeted": no own group, but still signaled by group
+     * id. "all": group id 0. */
     const bool own_group = mode_arg == L"group";
     const bool targeted = own_group || mode_arg == L"targeted";
 
@@ -60,8 +63,8 @@ int wmain(int argc, wchar_t* argv[]) {
     }
 
     Child host;
-    const std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready +
-                                   L"\" \"" + sibling_marker + L"\" \"" + sibling_ready + L"\" " +
+    const std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready + L"\" \"" +
+                                   sibling_marker + L"\" \"" + sibling_ready + L"\" " +
                                    (own_group ? L"group" : L"nogroup");
     if (!launch(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
         std::fprintf(stderr, "could not start the host\n");
@@ -94,9 +97,14 @@ int wmain(int argc, wchar_t* argv[]) {
         for (const wchar_t c : mode_arg) {
             mode_name += static_cast<char>(c);
         }
-        std::fprintf(out, "mode=%s send=%s target=%s sibling=%s\n", mode_name.c_str(), sent ? "ok" : "failed", target_got ? "yes" : "no", sibling_got ? "yes" : "no");
+        std::fprintf(out, "mode=%s send=%s target=%s sibling=%s\n", mode_name.c_str(), sent ? "ok" : "failed",
+                     target_got ? "yes" : "no", sibling_got ? "yes" : "no");
         std::fclose(out);
     }
+    /* As cli_break_test: a target in its own group gets it alone; group 0, or a non-leader's ID, reaches both. */
+    CHECK(sent);
+    CHECK(target_got);
+    CHECK(sibling_got == !own_group);
 
     for (DWORD pid : {target_pid, sibling_pid}) {
         HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
@@ -107,5 +115,5 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     TerminateProcess(host.info.hProcess, 1);
     release(host);
-    return 0;
+    return failures == 0 ? 0 : 1;
 }

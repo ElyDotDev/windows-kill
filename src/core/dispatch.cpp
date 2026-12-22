@@ -12,20 +12,37 @@ namespace wk::core {
 
 namespace {
 
+constexpr std::uint32_t kQueryAndRead = 0x1000 | 0x0010; /* PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ */
+
 constexpr std::array<Strategy, 4> kStrategies{{
     {WK_METHOD_KERNEL32_LOOKUP, "kernel32-lookup", kernel32_lookup},
-    {WK_METHOD_HELPER_ATTACH,   "helper-attach",   helper_attach},
-    {WK_METHOD_WINDOW_CLOSE,    "window-close",    window_close},
-    {WK_METHOD_TERMINATE,       "terminate",       terminate},
+    {WK_METHOD_HELPER_ATTACH, "helper-attach", helper_attach},
+    {WK_METHOD_WINDOW_CLOSE, "window-close", window_close},
+    {WK_METHOD_TERMINATE, "terminate", terminate},
 }};
 
 void trace(std::uint32_t flags, const char* name, const Outcome& outcome) {
     if ((flags & WK_FLAG_DEBUG_TRACE) == 0) {
         return;
     }
-    std::fprintf(stderr, "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx\n",
-                 name, static_cast<int>(outcome.attempt),
-                 static_cast<unsigned long>(outcome.win32_error), static_cast<unsigned long>(outcome.notes));
+    std::fprintf(stderr, "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx\n", name,
+                 static_cast<int>(outcome.attempt), static_cast<unsigned long>(outcome.win32_error),
+                 static_cast<unsigned long>(outcome.notes));
+}
+
+/* WK_NOTE_CTRL_C_IGNORED if the target ignores Ctrl+C, read before anything is sent; 0 if not or unknown. */
+std::uint32_t ctrl_c_ignored_note(const Request& request) {
+    if (request.process == nullptr) {
+        return 0;
+    }
+    std::uint32_t error = 0;
+    void* readable = open_for(request.pid, request.process, kQueryAndRead, error);
+    if (readable == nullptr) {
+        return 0;
+    }
+    const bool ignored = ignores_ctrl_c(readable);
+    close_target(readable);
+    return ignored ? WK_NOTE_CTRL_C_IGNORED : 0;
 }
 
 } // namespace
@@ -48,15 +65,24 @@ const Strategy* strategies(std::size_t& count) {
 
 int reason_rank(wk_reason reason) {
     switch (reason) {
-        case WK_REASON_FLAG_REQUIRED:     return 6;
-        case WK_REASON_HELPER_MISSING:    return 5;
-        case WK_REASON_HELPER_MISMATCH:   return 5;
-        case WK_REASON_ROUTINE_MISMATCH:  return 5;
-        case WK_REASON_SHARED_CONSOLE:    return 4;
-        case WK_REASON_OTHERS_ON_CONSOLE: return 4;
-        case WK_REASON_NO_WINDOW:         return 3;
-        case WK_REASON_NOT_SUPPORTED:     return 1;
-        default:                          return 0;
+        case WK_REASON_FLAG_REQUIRED:
+            return 6;
+        case WK_REASON_HELPER_MISSING:
+            return 5;
+        case WK_REASON_HELPER_MISMATCH:
+            return 5;
+        case WK_REASON_ROUTINE_MISMATCH:
+            return 5;
+        case WK_REASON_SHARED_CONSOLE:
+            return 4;
+        case WK_REASON_OTHERS_ON_CONSOLE:
+            return 4;
+        case WK_REASON_NO_WINDOW:
+            return 3;
+        case WK_REASON_NOT_SUPPORTED:
+            return 1;
+        default:
+            return 0;
     }
 }
 
@@ -76,6 +102,20 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     result.reason = WK_REASON_NOT_SUPPORTED;
     wk_reason best = WK_REASON_NONE;
     bool saw_no_console = false;
+    bool helper_error = false; /* result.win32_error is a helper's launch error, not the target's */
+    std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
+    if (ctrl_c_note != 0 && (request.flags & WK_FLAG_BREAK_IF_CTRL_C_IGNORED) != 0) {
+        request.sig = WK_SIGBREAK; /* Ctrl+C would do nothing; the caller asked for Ctrl+Break then */
+        /*
+         * Only to the target: others on its console didn't ignore the Ctrl+C they would have got. Only
+         * KERNEL32_LOOKUP addresses the target alone; the helper's Ctrl+Break can reach the whole console (a
+         * target that doesn't lead a group), so a process joining between its check and its send would get it.
+         */
+        request.flags &= ~WK_FLAG_ALLOW_CONSOLE_WIDE;
+        methods &= WK_METHOD_KERNEL32_LOOKUP;
+        request.methods = methods;
+        ctrl_c_note |= WK_NOTE_SENT_BREAK;
+    }
 
     for (std::size_t i = 0; i < count; ++i) {
         const Strategy& strategy = table[i];
@@ -100,14 +140,22 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
             /* The delivering method's own error (normally 0), not one left by an earlier failed method. */
             result.win32_error = outcome.win32_error;
             result.reason = WK_REASON_NONE;
-            result.notes = outcome.notes;
+            result.notes = outcome.notes | ctrl_c_note;
+            /* The console methods: a GUI program with a console of its own gets the helper's event too. */
+            if ((strategy.method == WK_METHOD_KERNEL32_LOOKUP || strategy.method == WK_METHOD_HELPER_ATTACH) &&
+                request.process != nullptr && is_gui_program(request.process)) {
+                result.notes |= WK_NOTE_GUI_PROGRAM;
+            }
             return result;
         }
         if (reason_rank(outcome.reason) > reason_rank(best)) {
             best = outcome.reason;
         }
-        if (outcome.win32_error != 0) {
+        /* A target that refused access stays the answer: a later helper's launch error doesn't hide it. */
+        const bool target_denied = result.win32_error == wk::common::kWinErrorAccessDenied && !helper_error;
+        if (outcome.win32_error != 0 && !target_denied) {
             result.win32_error = outcome.win32_error;
+            helper_error = outcome.reason == WK_REASON_HELPER_MISSING;
         }
         if (outcome.not_attached) {
             saw_no_console = true;
@@ -115,9 +163,9 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     }
 
     /* Nothing succeeded. Say why, as far as the attempts can tell. */
-    if (request.process != nullptr ? target_exited(request.process) : !process_exists(request.pid)) {
+    if (request.process != nullptr && target_exited(request.process)) { /* api.cpp always holds one on Windows */
         result.status = WK_ERR_NO_SUCH_PROCESS;
-    } else if (result.win32_error == wk::common::kWinErrorAccessDenied) {
+    } else if (result.win32_error == wk::common::kWinErrorAccessDenied && !helper_error) {
         result.status = WK_ERR_PERMISSION;
     } else if (saw_no_console) {
         result.status = WK_ERR_NOT_ATTACHED;
@@ -131,6 +179,8 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     } else {
         result.reason = WK_REASON_NONE;
     }
+    /* Why Ctrl+Break was tried (WK_FLAG_BREAK_IF_CTRL_C_IGNORED), though it couldn't be sent. */
+    result.notes = ctrl_c_note & WK_NOTE_CTRL_C_IGNORED;
     return result;
 }
 

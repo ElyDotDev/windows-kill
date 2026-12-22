@@ -3,14 +3,24 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
+    <!-- The P/Invoke code LibraryImport generates at compile time is unsafe code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Trimming and Native AOT: the analyzers check it, so a warning fails the build. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Debug symbols inside the DLL: line numbers in stack traces, and CI's coverage can read the packed DLL. -->
+    <DebugType>embedded</DebugType>
     <PackageId>WindowsKill</PackageId>
-    <Version>4.0.0-beta.8</Version>
+    <Version>4.0.0-beta.20</Version>
+    <!-- SignPath signs only files with this product name and exactly the release's version (.signpath/): no commit
+         hash after it. -->
+    <Product>windows-kill</Product>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>ElyDotDev</Authors>
     <Description>Send Ctrl+C, Ctrl+Break, close and other signals to Windows processes, one process or a whole tree, then wait for them to exit or end them.</Description>
-    <PackageTags>windows;signal;ctrl-c;kill;process</PackageTags>
+    <PackageTags>windows;signal;ctrl-c;ctrl-break;sigint;kill;process;process-tree;graceful-shutdown;GenerateConsoleCtrlEvent</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/dotnet#readme</PackageProjectUrl>

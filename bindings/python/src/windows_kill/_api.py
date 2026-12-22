@@ -43,7 +43,7 @@ __all__ = [
     "kill_tree_async",
 ]
 
-WindowsSignal = Literal["SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE"]
+WindowsSignal = Literal["SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE", "SIGSHUTDOWN"]
 """The signals windows-kill sends on Windows."""
 
 KillSignal = Union[str, int]
@@ -120,6 +120,14 @@ class KillResult:
     """Helper method: a process joined the target's console during the send and may have received it too."""
     process_not_ended: bool
     """SIGCLOSE with close_ends_process: the process was still running afterwards and could not be ended."""
+    ctrl_c_ignored: bool
+    """SIGINT sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so
+    nothing happens: SIGBREAK reaches it. False when that couldn't be read (added in 4.0.0b11)."""
+    sent_break: bool
+    """break_if_ctrl_c_ignored: the process ignores Ctrl+C, so SIGBREAK was sent instead (added in 4.0.0b12)."""
+    gui_program: bool
+    """A console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it at
+    once (exit code 0xC000013A), with no chance to save. SIGTERM asks it to close instead (added in 4.0.0b16)."""
     exited: bool | None
     """With wait: whether the process exited in time; None without wait."""
     forced: bool
@@ -130,7 +138,9 @@ class KillResult:
 class KillTreeEntry(KillResult):
     skipped: bool
     """Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it would
-    ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit."""
+    ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit. It still asks if
+    a child of it ends by Ctrl+C: with end_batch_prompt it is then ended, and forced is True (added in
+    4.0.0b14)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +155,7 @@ class KillTreeResult:
     unopened: int
     """Descendants this process can't open (an elevated process, say): not signaled."""
     processes: tuple[KillTreeEntry, ...]
-    """Deepest first; the process itself last (unless include_root is False)."""
+    """Deepest first; the process itself last (unless descendants_only)."""
 
 
 _ERRNOS: dict[str, int] = {
@@ -166,7 +176,7 @@ class WindowsKillError(OSError):
 
     code: WindowsKillErrorCode
     pid: int | None
-    result: KillResult | KillTreeResult | None
+    result: KillResult | KillTreeResult | StopServiceResult | None
     reason: KillReason | None
     win32_error: int
 
@@ -175,7 +185,7 @@ class WindowsKillError(OSError):
         code: WindowsKillErrorCode,
         message: str,
         pid: int | None = None,
-        result: KillResult | KillTreeResult | None = None,
+        result: KillResult | KillTreeResult | StopServiceResult | None = None,
     ) -> None:
         super().__init__(message)
         self.errno = _ERRNOS.get(code)
@@ -184,7 +194,7 @@ class WindowsKillError(OSError):
         self.pid = pid
         self.result = result
         self.reason = result.reason if isinstance(result, KillResult) else None
-        self.win32_error = result.win32_error if isinstance(result, KillResult) else 0
+        self.win32_error = result.win32_error if isinstance(result, (KillResult, StopServiceResult)) else 0
 
     def __str__(self) -> str:
         return self.strerror or ""
@@ -216,7 +226,7 @@ def _error(
     code: WindowsKillErrorCode,
     message: str,
     pid: int | None = None,
-    result: KillResult | KillTreeResult | None = None,
+    result: KillResult | KillTreeResult | StopServiceResult | None = None,
 ) -> WindowsKillError:
     return _ERROR_CLASSES.get(code, WindowsKillError)(code, message, pid, result)
 
@@ -225,7 +235,7 @@ def _rebuild_error(
     code: WindowsKillErrorCode,
     message: str,
     pid: int | None,
-    result: KillResult | KillTreeResult | None,
+    result: KillResult | KillTreeResult | StopServiceResult | None,
 ) -> WindowsKillError:
     return _error(code, message, pid, result)
 
@@ -234,7 +244,14 @@ def _rebuild_error(
 
 _IS_WINDOWS = sys.platform == "win32"
 
-_SIGNAL_NUMBERS: dict[str, int] = {"SIGBREAK": 1, "SIGINT": 2, "SIGCLOSE": 3, "SIGKILL": 9, "SIGTERM": 15}
+_SIGNAL_NUMBERS: dict[str, int] = {
+    "SIGBREAK": 1,
+    "SIGINT": 2,
+    "SIGCLOSE": 3,
+    "SIGSHUTDOWN": 6,
+    "SIGKILL": 9,
+    "SIGTERM": 15,
+}
 # Node's numbers for these on Windows; Python's signal module uses the same for SIGINT, SIGBREAK, SIGTERM.
 _NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "SIGBREAK"}
 # signal.CTRL_C_EVENT and CTRL_BREAK_EVENT, as os.kill takes them on Windows.
@@ -246,8 +263,15 @@ _METHOD_DEFAULT = 0x80000000
 _FLAG_TRACE = 0x01
 _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
+_FLAG_ALLOW_END_SESSION = 0x20
+_FLAG_ALLOW_THREAD_QUIT = 0x100
+_FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40
+_FLAG_CTRL_C_EXIT_CODE = 0x80
 _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
 _NOTE_PROCESS_NOT_ENDED = 0x02
+_NOTE_CTRL_C_IGNORED = 0x04
+_NOTE_SENT_BREAK = 0x08
+_NOTE_GUI_PROGRAM = 0x10
 _MAX_WAIT_MS = 0xFFFFFFFE
 _MAX_CLOSE_END_MS = 3_600_000
 
@@ -330,10 +354,12 @@ def _check_ms(name: str, seconds: object, max_ms: int, *, min_ms: int = 0) -> in
         return _MAX_WAIT_MS
     if math.isnan(seconds) or seconds < 0:
         raise ValueError(f"The {name} option must be a number of seconds from 0. Received {seconds}")
-    ms = math.ceil(round(seconds * 1000, 6))  # 2.007 s is 2007 ms, not 2008: float error is not rounded up
+    # Checked before rounding too: a time near the float maximum is infinite in milliseconds, which ceil can't take.
+    in_range = seconds * 1000 <= max_ms + 1
+    ms = math.ceil(round(seconds * 1000, 6)) if in_range else 0  # 2.007 s is 2007 ms, not 2008
     if seconds > 0:
         ms = max(ms, 1)  # rounding never turns a positive time into 0
-    if ms < min_ms or ms > max_ms:
+    if not in_range or ms < min_ms or ms > max_ms:
         raise ValueError(
             f"The {name} option must be from {min_ms / 1000} to {max_ms / 1000} seconds. Received {seconds}"
         )
@@ -357,6 +383,7 @@ class _Request:
     wait_ms: int  # -1: no wait
     force_after_ms: int  # -1: never forced
     include_root: bool
+    end_batch_prompt: bool
     exists_check: bool  # signal 0 on Windows
     unsupported: bool  # Windows: a signal it doesn't send, or a PID it never gives out
 
@@ -370,8 +397,13 @@ def _prepare(
     methods: object,
     trace: object,
     allow_console_wide: object = False,
+    allow_end_session: object = False,
+    allow_thread_quit: object = False,
+    break_if_ctrl_c_ignored: object = False,
+    ctrl_c_exit_code: object = False,
     close_ends_process: object = None,
-    include_root: object = True,
+    descendants_only: object = False,
+    end_batch_prompt: object = False,
     tree: bool,
 ) -> _Request:
     pid = _pid_of(target)
@@ -394,7 +426,8 @@ def _prepare(
         close_end_ms=0,
         wait_ms=wait_ms,
         force_after_ms=force_ms,
-        include_root=_check_bool("include_root", include_root),
+        include_root=not _check_bool("descendants_only", descendants_only),
+        end_batch_prompt=_check_bool("end_batch_prompt", end_batch_prompt),
         exists_check=False,
         unsupported=False,
     )
@@ -406,6 +439,14 @@ def _prepare(
                 "kill_tree signals each process alone: allow_console_wide would signal a console's processes twice"
             )
         request.flags |= _FLAG_ALLOW_CONSOLE_WIDE
+    if _check_bool("allow_end_session", allow_end_session):
+        request.flags |= _FLAG_ALLOW_END_SESSION
+    if _check_bool("allow_thread_quit", allow_thread_quit):
+        request.flags |= _FLAG_ALLOW_THREAD_QUIT
+    if _check_bool("break_if_ctrl_c_ignored", break_if_ctrl_c_ignored):
+        request.flags |= _FLAG_BREAK_IF_CTRL_C_IGNORED
+    if _check_bool("ctrl_c_exit_code", ctrl_c_exit_code):
+        request.flags |= _FLAG_CTRL_C_EXIT_CODE
     if methods is not None:
         if isinstance(methods, str) or not isinstance(methods, Sequence) or len(methods) == 0:
             raise ValueError("The methods option must be a non-empty sequence of method names")
@@ -466,6 +507,9 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
         win32_error=o.win32_error,
         others_may_have_received=o.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
+        ctrl_c_ignored=o.notes & _NOTE_CTRL_C_IGNORED != 0,
+        sent_break=o.notes & _NOTE_SENT_BREAK != 0,
+        gui_program=o.notes & _NOTE_GUI_PROGRAM != 0,
         exited=None if o.exited < 0 else o.exited == 1,
         forced=o.forced,
     )
@@ -490,6 +534,9 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
         r.win32_error,
         r.others_may_have_received,
         r.process_not_ended,
+        r.ctrl_c_ignored,
+        r.sent_break,
+        r.gui_program,
         r.exited,
         r.forced,
         o.skipped,
@@ -519,6 +566,9 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
         win32_error=0,
         others_may_have_received=False,
         process_not_ended=False,
+        ctrl_c_ignored=False,
+        sent_break=False,
+        gui_program=False,
         exited=None,
         forced=False,
     )
@@ -574,7 +624,7 @@ def _describe(result: KillResult) -> str:
         if _not_windows_signal(result.signal):
             return (
                 f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
-                "SIGKILL or SIGCLOSE"
+                "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
             )
         return f"invalid argument (signal {result.signal}, pid {result.pid})"
     if result.status == "not-attached":
@@ -605,20 +655,24 @@ def _error_for(result: KillResult) -> WindowsKillError | None:
     return None
 
 
-def _tree_error_for(result: KillTreeResult) -> WindowsKillError | None:
+def _tree_error_for(result: KillTreeResult, include_root: bool) -> WindowsKillError | None:
     if result.ok:
         return None
     listed = result.list_status
     if listed != "ok":
         code = _ERROR_CODES[listed] or "ERR_WINDOWS_KILL_SYSTEM"
         if listed == "no-such-process":
-            text = f"no process {result.pid}"
+            text = (
+                f"no process {result.pid}"
+                if include_root
+                else f"process {result.pid} has no child processes, or doesn't exist"
+            )
         elif listed == "invalid-argument":
             text = (
                 f"{result.pid} is not a PID Windows gives out"
                 if result.pid & _native.PID_IGNORED_BITS
                 else f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
-                "SIGKILL or SIGCLOSE"
+                "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
             )
         else:
             text = f"can't list the child processes of {result.pid}"
@@ -873,6 +927,55 @@ def _finish(result: KillResult, reject: bool) -> KillResult:
     return result
 
 
+def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _T:
+    """run(cancel), where Ctrl+C can end its wait. On Windows the wait is one native call, during which Python
+    can't raise KeyboardInterrupt: so it runs on a worker thread while this one waits in short slices, and an
+    exception here (Ctrl+C) sets cancel, which ends the wait at once (nothing is forced after it), then goes on.
+    Without a wait, or off Windows (where the wait is Python's own), run(None) here."""
+    if not (_IS_WINDOWS and waits):
+        return run(None)
+    cancel = _native.Cancel()
+    outcome: list[Any] = []
+    done = threading.Event()
+    started = threading.Event()
+    aborted = False
+
+    def worker() -> None:
+        started.wait()  # start() returned: from here the worker owns the cancel
+        if aborted:
+            return
+        try:
+            if not cancel.flag.is_set():  # Ctrl+C came before it began: nothing is sent
+                outcome.append((run(cancel), None))
+        except BaseException as caught:  # noqa: BLE001 - re-raised in the calling thread
+            outcome.append((None, caught))
+        finally:
+            # The worker frees the cancel, after the native call: an interrupted join() can make a running
+            # thread look finished (CPython before 3.13), so this thread never decides that.
+            cancel.close()
+            done.set()
+
+    try:
+        threading.Thread(target=worker, name="windows-kill", daemon=False).start()
+        started.set()
+        while not done.wait(0.1):
+            pass
+    except BaseException:
+        if not started.is_set():  # interrupted before the handoff: the worker, if it began, returns at once
+            aborted = True
+            started.set()
+            cancel.close()
+            raise
+        cancel.set()
+        started.set()  # again: Ctrl+C inside the first set() can come before it woke the worker
+        done.wait()
+        raise
+    value, error = outcome[0]
+    if error is not None:
+        raise error
+    return value  # type: ignore[no-any-return]
+
+
 def kill(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
@@ -884,6 +987,10 @@ def kill(
     close_ends_process: float | bool | None = None,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
 ) -> KillResult:
     """Sends a signal, like os.kill(). Returns the result when it was delivered (or, for SIGTERM, requested),
     and with `wait` (seconds), once the process exited. Raises a WindowsKillError otherwise, unless reject is
@@ -893,7 +1000,9 @@ def kill(
     waited for (at least 1 s more if it was ended); result.forced tells. Only once the signal was delivered.
     On Windows the SIGKILL goes through the handle held from before the signal, so never to
     another process given the PID.
-    `wait` then defaults to force_after + 5 and can't be less than it."""
+    `wait` then defaults to force_after + 5 and can't be less than it. With ctrl_c_exit_code, SIGKILL and
+    force_after end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT, as Ctrl+C does) instead
+    of 1, so its parent sees it as interrupted (added in 4.0.0b14)."""
     reject = _check_bool("reject", reject)
     request = _prepare(
         target,
@@ -902,11 +1011,15 @@ def kill(
         force_after=force_after,
         methods=methods,
         trace=trace,
+        allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
     )
-    return _finish(_send(target, request), reject)
+    return _finish(_interruptible(lambda cancel: _send(target, request, cancel), request.wait_ms >= 0), reject)
 
 
 def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
@@ -924,7 +1037,7 @@ def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
     return request.wk_signal if request.wk_signal is not None else nothing_sent("invalid-argument")
 
 
-def _finish_tree(result: KillTreeResult, reject: bool) -> KillTreeResult:
+def _finish_tree(result: KillTreeResult, reject: bool, include_root: bool) -> KillTreeResult:
     if _log.isEnabledFor(logging.DEBUG):
         _log.debug(
             "kill_tree pid %d signal %s: list %s, ok %s, %d processes, %d unopened",
@@ -937,7 +1050,7 @@ def _finish_tree(result: KillTreeResult, reject: bool) -> KillTreeResult:
         )
         for entry in result.processes:
             _log_result("kill_tree entry (skipped)" if entry.skipped else "kill_tree entry", entry)
-    error = _tree_error_for(result) if reject else None
+    error = _tree_error_for(result, include_root) if reject else None
     if error is not None:
         raise error
     return result
@@ -956,6 +1069,7 @@ def _tree(target: object, request: _Request, cancel: _native.Cancel | None = Non
         request.wait_ms,
         request.force_after_ms,
         cancel,
+        request.end_batch_prompt,
     )
     return _from_native_tree(request, outcome)
 
@@ -964,15 +1078,23 @@ def kill_tree(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
     *,
-    include_root: bool = True,
+    descendants_only: bool = False,
     wait: float | None = None,
     force_after: float | None = None,
     reject: bool = True,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
+    end_batch_prompt: bool = False,
 ) -> KillTreeResult:
     """Signals a process and its descendants, as the CLI's --tree: deepest first, the process itself last,
-    each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK. A process that exits
+    each one alone. A cmd.exe with child processes is skipped for SIGINT and SIGBREAK; if a child of it then
+    ends by Ctrl+C, it asks "Terminate batch job (Y/N)?" and waits. end_batch_prompt=True ends it then (watched
+    for within wait, or for 5 s without one); not for an interactive cmd.exe, which it would close (added in
+    4.0.0b14). A process that exits
     before its turn counts as done. Raises a WindowsKillError, with the KillTreeResult as `result`, if any
     process could not be signaled, could not be opened, or (with wait) was still running; with reject False
     it returns the KillTreeResult either way (check ok, and list_status for why nothing was sent).
@@ -985,10 +1107,18 @@ def kill_tree(
         force_after=force_after,
         methods=methods,
         trace=trace,
-        include_root=include_root,
+        allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
+        descendants_only=descendants_only,
+        end_batch_prompt=end_batch_prompt,
         tree=True,
     )
-    return _finish_tree(_tree(target, request), reject)
+    # Without a wait, end_batch_prompt may still watch a skipped cmd.exe for a few seconds.
+    watches = request.wait_ms >= 0 or request.end_batch_prompt
+    result = _interruptible(lambda cancel: _tree(target, request, cancel), watches)
+    return _finish_tree(result, reject, request.include_root)
 
 
 _T = TypeVar("_T")
@@ -1069,6 +1199,10 @@ async def kill_async(
     close_ends_process: float | bool | None = None,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
 ) -> KillResult:
     """kill(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts.
     Cancelling the task ends a wait at once, and nothing is forced after it; the signal was sent already."""
@@ -1080,6 +1214,10 @@ async def kill_async(
         force_after=force_after,
         methods=methods,
         trace=trace,
+        allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
         close_ends_process=close_ends_process,
         tree=False,
@@ -1092,12 +1230,17 @@ async def kill_tree_async(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
     *,
-    include_root: bool = True,
+    descendants_only: bool = False,
     wait: float | None = None,
     force_after: float | None = None,
     reject: bool = True,
     methods: Sequence[KillMethod] | None = None,
     trace: bool = False,
+    allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
+    end_batch_prompt: bool = False,
 ) -> KillTreeResult:
     """kill_tree(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts."""
     reject = _check_bool("reject", reject)
@@ -1108,11 +1251,92 @@ async def kill_tree_async(
         force_after=force_after,
         methods=methods,
         trace=trace,
-        include_root=include_root,
+        allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
+        descendants_only=descendants_only,
+        end_batch_prompt=end_batch_prompt,
         tree=True,
     )
     checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts
     if isinstance(checked, KillTreeResult):
-        return _finish_tree(checked, reject)
+        return _finish_tree(checked, reject, request.include_root)
     result = await _on_own_thread(lambda cancel: _tree(target, request, cancel))
-    return _finish_tree(result, reject)
+    return _finish_tree(result, reject, request.include_root)
+
+
+@dataclass(frozen=True, slots=True)
+class StopServiceResult:
+    """What stop_service did (added in 4.0.0b15)."""
+
+    ok: bool
+    """The stop was asked for. The service decides how to stop, so it may still be running."""
+    service: str
+    pid: int
+    """The service's process, 0 if it couldn't be read."""
+    status: KillStatus
+    """'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running."""
+    win32_error: int
+    exited: bool | None
+    """With wait: whether the service reached the stopped state in time; None without wait."""
+    forced: bool
+    """With force_after: it hadn't stopped by then, and its process was ended."""
+
+
+def stop_service(
+    name: str,
+    *,
+    wait: float | None = None,
+    force_after: float | None = None,
+    reject: bool = True,
+    ctrl_c_exit_code: bool = False,
+    trace: bool = False,
+) -> StopServiceResult:
+    """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
+    as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
+    (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
+    stopped by then; only for a service with a process of its own. Usually needs administrator rights. Raises a
+    WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still running after the wait),
+    unless reject is False. Windows only (added in 4.0.0b15)."""
+    if not isinstance(name, str) or not name:
+        raise TypeError("The service name must be a non-empty str")
+    if "\0" in name:
+        raise ValueError("The service name must not contain NUL")  # C would read only up to it
+    reject = _check_bool("reject", reject)
+    wait_ms = -1 if wait is None else _check_ms("wait", wait, _MAX_WAIT_MS)
+    force_ms = -1 if force_after is None else _check_ms("force_after", force_after, _MAX_WAIT_MS)
+    if force_ms >= 0:
+        if wait is None:
+            wait_ms = min(force_ms + 5000, _MAX_WAIT_MS)
+        elif wait_ms < force_ms:
+            raise ValueError("The wait option must not be less than force_after")
+    flags = (_FLAG_TRACE if _check_bool("trace", trace) else 0) | (
+        _FLAG_CTRL_C_EXIT_CODE if _check_bool("ctrl_c_exit_code", ctrl_c_exit_code) else 0
+    )
+    if not _IS_WINDOWS:
+        raise _error("ENOTSUP", f"stop_service ENOTSUP: Windows services on {sys.platform}")
+    o = _interruptible(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel), wait_ms >= 0)
+    status = _status_name(o.status)
+    result = StopServiceResult(
+        ok=status in ("ok", "requested"),
+        service=name,
+        pid=o.pid,
+        status=status,
+        win32_error=o.win32_error,
+        exited=None if o.exited < 0 else o.exited == 1,
+        forced=o.forced,
+    )
+    if reject and not result.ok:
+        code = _ERROR_CODES[status] or "ERR_WINDOWS_KILL_SYSTEM"
+        raise _error(
+            code,
+            f"stop_service {code}: service {name}: {status} (win32 error {result.win32_error})",
+            result.pid,
+            result,
+        )
+    if reject and result.exited is False:
+        raise _error(
+            "ETIMEDOUT", f"stop_service ETIMEDOUT: service {name} has not stopped after the wait", o.pid, result
+        )
+    return result

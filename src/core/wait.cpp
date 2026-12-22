@@ -1,10 +1,10 @@
 /*
  * wk_send_wait, wk_send_wait_handle, wk_send_tree and wk_cancel: a send, then the wait for the process to
  * exit, an optional forced end, and cancelling the wait from another thread. Built on the public API.
+ * wk_stop_service: a service's SCM stop, with the same wait and force.
  */
 #include "windows_kill.h"
 
-#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
@@ -14,11 +14,15 @@
 #include <new>
 #include <vector>
 
+#include "abi.hpp"
+#include "descendants.hpp"
 #include "dispatch.hpp"
+#include "process_util.hpp"
+
+#include "../common/unique_handle.hpp"
 
 #if defined(_WIN32)
-#include <windows.h>
-#include <tlhelp32.h>
+#  include <windows.h>
 #endif
 
 struct wk_cancel {
@@ -33,7 +37,8 @@ namespace {
 
 /* wait_ms when only force_after_ms is given. */
 constexpr std::uint32_t kWaitPastForceMs = 5000;
-constexpr std::uint32_t kPidIgnoredBits = 3;
+/* How long a tree send without a wait watches for a skipped cmd.exe left at its batch prompt. */
+constexpr std::uint32_t kBatchPromptWatchMs = 5000;
 
 static_assert(sizeof(wk_wait_options) == 16 && sizeof(wk_process_result) == 40 && sizeof(wk_tree_result) == 24,
               "these layouts are ABI");
@@ -46,18 +51,7 @@ struct Wait {
 
 /* A caller's struct size: 0 (this header's), or at least this library's and made of whole fields. */
 bool size_ok(std::uint32_t size, std::size_t own) {
-    return size == 0 || (size >= own && size % 4 == 0);
-}
-
-/* Fields of a newer caller's larger options that this library doesn't know must be 0, as for wk_options. */
-bool tail_is_zero(const void* data, std::uint32_t size, std::size_t own) {
-    const auto* bytes = static_cast<const unsigned char*>(data);
-    for (std::size_t i = own; i < size && i < 4096; ++i) {
-        if (bytes[i] != 0) {
-            return false;
-        }
-    }
-    return size <= 4096;
+    return size == 0 || (size >= own && wk::core::whole_fields(size));
 }
 
 bool resolve_wait(const wk_wait_options* in, wk_signal sig, Wait& out) {
@@ -65,13 +59,13 @@ bool resolve_wait(const wk_wait_options* in, wk_signal sig, Wait& out) {
     if (in == nullptr) {
         return true;
     }
-    if (!size_ok(in->struct_size, sizeof(*in)) || !tail_is_zero(in, in->struct_size, sizeof(*in))) {
+    if (!size_ok(in->struct_size, sizeof(*in)) || !wk::core::tail_is_zero(in, in->struct_size, sizeof(*in))) {
         return false;
     }
     out.wait_ms = in->wait_ms;
     out.force_ms = in->force_after_ms;
     out.tree_flags = in->tree_flags;
-    if ((out.tree_flags & ~WK_TREE_DESCENDANTS_ONLY) != 0) {
+    if ((out.tree_flags & ~(WK_TREE_DESCENDANTS_ONLY | WK_TREE_END_BATCH_PROMPT)) != 0) {
         return false;
     }
     if (out.force_ms != WK_NO_FORCE) {
@@ -95,6 +89,18 @@ bool check_options(const wk_options* opts, bool tree, std::uint32_t& flags) {
         return false;
     }
     return !tree || (close_end_ms == 0 && (flags & WK_FLAG_ALLOW_CONSOLE_WIDE) == 0);
+}
+
+/* The checks wk_send_wait and wk_send_wait_handle share; false: an invalid argument. */
+bool single_args_ok(const wk_process_result* result, const wk_wait_options* wait, wk_signal sig, const wk_options* opts,
+                    Wait& w, std::uint32_t& flags) {
+    return (result == nullptr || size_ok(result->struct_size, sizeof(*result))) && resolve_wait(wait, sig, w) &&
+           w.tree_flags == 0 && check_options(opts, false, flags);
+}
+
+/* Checked last before a send: a cancel set by then sends nothing (WK_ERR_CANCELLED). */
+bool is_set(const wk_cancel* cancel) {
+    return cancel != nullptr && cancel->set;
 }
 
 wk_process_result with_status(wk_status status, std::uint32_t pid = 0) {
@@ -135,8 +141,10 @@ wk_status deliver(const wk_process_result& r, wk_process_result* out) {
 
 /* After a forced end, how long the process gets to be seen exiting, past wait_ms if need be. */
 constexpr std::uint32_t kForceGraceMs = 1000;
+/* How often a watched cmd.exe is checked for being at "Terminate batch job (Y/N)?". */
+constexpr DWORD kPromptPollMs = 50;
 
-enum class Waited { Exited, Timeout, Cancelled };
+enum class Waited { Exited, Timeout, Cancelled, Failed }; /* Failed: the service's status can't be read */
 
 /* Waits up to ms for the process to exit; a cancel ends it at once. An exit seen first wins. */
 Waited wait_for(HANDLE process, wk_cancel* cancel, DWORD ms) {
@@ -148,7 +156,7 @@ Waited wait_for(HANDLE process, wk_cancel* cancel, DWORD ms) {
     return r == WAIT_OBJECT_0 ? Waited::Exited : r == WAIT_OBJECT_0 + 1 ? Waited::Cancelled : Waited::Timeout;
 }
 
-/* TerminateProcess through the held handle, with the caller's trace flag. Never once cancelled. */
+/* TerminateProcess through the held handle, with the caller's trace and exit-code flags. Never once cancelled. */
 bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     if (cancel != nullptr) {
         AcquireSRWLockExclusive(&cancel->lock); /* wk_cancel_set takes it too: a force and a cancel never cross */
@@ -158,7 +166,8 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     wk_result r{};
     if (cancel == nullptr || !cancel->set) {
         /* No trace under the lock: a write to a full stderr pipe would hold up wk_cancel_set. */
-        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
+        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE,
+                              WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE), 0};
         forced = wk_succeeded(wk_send_handle(process, WK_SIGKILL, &opts, &r)); /* not if it has exited */
         tried = true;
     }
@@ -170,6 +179,66 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
                      static_cast<int>(r.status), static_cast<unsigned long>(r.win32_error));
     }
     return forced;
+}
+
+/*
+ * A skipped cmd.exe whose children have all exited, one this call signaled with STATUS_CONTROL_C_EXIT, waits at
+ * "Terminate batch job (Y/N)?" for an answer that never comes: end it, with that code. Not if it has a running
+ * child now (one the walk didn't see, or a batch file that went on). Under the cancel lock, as a force; never
+ * once cancelled.
+ */
+bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<std::size_t>& parents,
+                         const std::vector<wk_process_result>& results, std::size_t shell, ULONGLONG deadline,
+                         std::uint32_t flags, wk_cancel* cancel) {
+    bool ctrl_c_exit = false;
+    for (std::size_t j = 0; j < targets.size(); ++j) {
+        if (parents[j] != shell) {
+            continue;
+        }
+        DWORD code = 0;
+        if (WaitForSingleObject(targets[j], 0) != WAIT_OBJECT_0 || !GetExitCodeProcess(targets[j], &code)) {
+            return false; /* a child still running: the batch file goes on */
+        }
+        /* Ended by this call (forced, or a skipped cmd.exe it ended), or reached by its signal: not an exit of its
+           own, or another's. */
+        const wk_process_result& r = results[j];
+        const bool ignored = (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0 && (r.notes & WK_NOTE_SENT_BREAK) == 0;
+        const bool by_this_call = r.forced != 0 || (r.skipped == 0 && wk_succeeded(r.status) && !ignored);
+        ctrl_c_exit = ctrl_c_exit || (code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT) && by_this_call);
+    }
+    if (!ctrl_c_exit || WaitForSingleObject(targets[shell], 0) == WAIT_OBJECT_0 ||
+        wk::core::has_running_child(targets[shell])) {
+        return false;
+    }
+    if (cancel != nullptr) {
+        AcquireSRWLockExclusive(&cancel->lock);
+    }
+    bool ended = false;
+    bool tried = false;
+    std::uint32_t error = 0;
+    if (cancel == nullptr || !cancel->set) {
+        tried = true;
+        const HANDLE p = static_cast<HANDLE>(
+            wk::core::open_for(GetProcessId(targets[shell]), targets[shell], PROCESS_TERMINATE, error));
+        if (p != nullptr) {
+            if (GetTickCount64() <= deadline) { /* the watch may have run out since the caller checked */
+                ended = TerminateProcess(p, static_cast<UINT>(STATUS_CONTROL_C_EXIT)) != 0;
+                error = ended ? 0 : GetLastError();
+            } else {
+                tried = false;
+            }
+            CloseHandle(p);
+        }
+    }
+    if (cancel != nullptr) {
+        ReleaseSRWLockExclusive(&cancel->lock);
+    }
+    if (tried && (flags & WK_FLAG_DEBUG_TRACE) != 0) { /* after the lock, as in force() */
+        std::fprintf(stderr, "[windows-kill] end batch prompt pid=%lu ended=%d win32_error=%lu\n",
+                     static_cast<unsigned long>(GetProcessId(targets[shell])), ended ? 1 : 0,
+                     static_cast<unsigned long>(error));
+    }
+    return ended;
 }
 
 DWORD left_until(ULONGLONG deadline) {
@@ -215,71 +284,11 @@ HANDLE open_held(std::uint32_t pid, bool to_force, DWORD& error) {
     return h;
 }
 
-/* As wk_send reports a target it can't open. */
+/* As wk_send reports a target it can't open: no error for one that doesn't exist. */
 wk_process_result open_failed(DWORD error, std::uint32_t pid) {
-    if (error == ERROR_INVALID_PARAMETER) {
-        wk_process_result r = with_status(WK_ERR_NO_SUCH_PROCESS, pid);
-        r.win32_error = error;
-        return r;
-    }
-    wk_process_result r = with_status(error == ERROR_ACCESS_DENIED ? WK_ERR_PERMISSION : WK_ERR_SYSTEM, pid);
-    r.win32_error = error;
+    wk_process_result r = with_status(wk::core::open_error_status(error), pid);
+    r.win32_error = r.status == WK_ERR_NO_SUCH_PROCESS ? 0 : error;
     return r;
-}
-
-ULONGLONG created(HANDLE process) {
-    FILETIME creation{}, exit{}, kernel{}, user{};
-    if (!GetProcessTimes(process, &creation, &exit, &kernel, &user)) {
-        return 0;
-    }
-    return (static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
-}
-
-/* Whether `process` is this process's parent: the descendant walk leaves this process out, but it is still a
-   child. Started after this process, it is a later process given the parent's PID, not the parent. */
-bool is_parent_of_self(HANDLE process) {
-    const DWORD pid = GetProcessId(process);
-    if (created(process) > created(GetCurrentProcess())) {
-        return false;
-    }
-    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) {
-        return true; /* unknown: counted as a child, so the shell is skipped (the safe side) */
-    }
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    bool parent = false;
-    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
-        if (entry.th32ProcessID == GetCurrentProcessId()) {
-            parent = entry.th32ParentProcessID == pid;
-            break;
-        }
-    }
-    CloseHandle(snapshot);
-    return parent;
-}
-
-/* A cmd.exe with children: sent Ctrl+C or Ctrl+Break, it asks "Terminate batch job (Y/N)?" (see the header). */
-bool is_cmd_with_children(HANDLE process) {
-    std::vector<wchar_t> path(32768);
-    DWORD size = static_cast<DWORD>(path.size());
-    if (!QueryFullProcessImageNameW(process, 0, path.data(), &size)) {
-        return false;
-    }
-    const wchar_t* name = path.data();
-    for (DWORD i = 0; i < size; ++i) {
-        if (path[i] == L'\\' || path[i] == L'/') {
-            name = path.data() + i + 1;
-        }
-    }
-    if (CompareStringOrdinal(name, -1, L"cmd.exe", -1, TRUE) != CSTR_EQUAL) {
-        return false;
-    }
-    uint32_t children = 0;
-    uint32_t unopened = 0;
-    /* A failed lookup counts as having children: skipping a shell is safe, signaling one at its prompt is not. */
-    return wk_open_descendants_handle(process, nullptr, 0, &children, &unopened) != WK_OK || children != 0 ||
-           unopened != 0 || is_parent_of_self(process);
 }
 
 /* Handles closed however the call ends. */
@@ -293,8 +302,7 @@ struct Held {
 };
 
 wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, std::uint32_t flags, const Wait& wait,
-                    wk_cancel* cancel, unsigned char*& entries, std::uint32_t stride,
-                    wk_tree_result& t) {
+                    wk_cancel* cancel, unsigned char*& entries, std::uint32_t stride, wk_tree_result& t) {
     DWORD error = 0;
     Held root;
     root.handles.reserve(1); /* allocated before the open: a handle is never left without an owner */
@@ -306,28 +314,35 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         return t.status = failed.status;
     }
 
-    /* The descendants land in held's own array (closed however the call ends), with a slot kept for the root. */
-    Held held;
-    uint32_t count = 0;
-    wk_status listed = WK_ERR_BUFFER_TOO_SMALL;
-    std::size_t room = 64;
-    for (int attempt = 0; attempt < 5 && listed == WK_ERR_BUFFER_TOO_SMALL; ++attempt) {
-        held.handles.assign(room + 1, nullptr);
-        listed = wk_open_descendants_handle(root.handles[0], held.handles.data(), static_cast<uint32_t>(room), &count,
-                                           &t.unopened);
-        room = static_cast<std::size_t>(count) + 16;
-    }
+    /*
+     * One walk finds the descendants (held by `tree`, closed however the call ends) and which are a
+     * cmd.exe with children, decided before anything is sent: once its children have exited, a cmd.exe
+     * has none left to tell by.
+     */
+    wk::core::Tree tree;
+    const wk_status listed = wk::core::walk_tree(root.handles[0], tree);
+    t.unopened = tree.unopened;
     if (listed != WK_OK) {
-        held.handles.clear(); /* nothing left open on failure */
         return t.status = listed;
     }
-    held.handles.resize(count); /* shrinking: no allocation; the capacity keeps the root's slot */
-    held.handles.erase(std::remove(held.handles.begin(), held.handles.end(), nullptr), held.handles.end());
+    std::vector<HANDLE> targets(tree.handles.begin(), tree.handles.end()); /* not owned: tree and root close them */
+    std::vector<bool> shells = tree.shell_with_children;
+    std::vector<bool> untracked = tree.untracked_children;
+    std::vector<std::size_t> parents = tree.parent; /* kTarget: the target, or none in the list */
     if ((wait.tree_flags & WK_TREE_DESCENDANTS_ONLY) == 0) {
-        held.handles.push_back(root.handles[0]); /* closed with the rest */
-        root.handles.clear();
+        for (std::size_t& parent : parents) {
+            parent = parent == wk::core::Tree::kTarget ? targets.size() : parent;
+        }
+        targets.push_back(root.handles[0]);
+        shells.push_back(tree.root_shell_with_children);
+        untracked.push_back(tree.root_untracked_children);
+        parents.push_back(wk::core::Tree::kTarget);
     }
-    const std::size_t n = held.handles.size();
+    const std::size_t n = targets.size();
+    /* Descendants only, and there are none (none unopened either): nothing to signal, as for a missing process. */
+    if (n == 0 && t.unopened == 0) {
+        return t.status = WK_ERR_NO_SUCH_PROCESS;
+    }
     /* The caller's array, allocated before anything is sent; handed over only at the end. */
     std::unique_ptr<unsigned char, decltype(&std::free)> array(nullptr, &std::free);
     if (n != 0) {
@@ -338,14 +353,21 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         }
     }
 
-    /* Decided before anything is sent: once its children have exited, a cmd.exe has none left to tell by. */
     std::vector<wk_process_result> results(n);
-    std::vector<std::size_t> waited; /* signaled or skipped */
-    waited.reserve(n); /* no allocation once the first signal is sent */
+    std::vector<std::size_t> waited;  /* signaled or skipped */
+    std::vector<std::size_t> pending; /* end_prompts: the cmd.exe still watched */
+    std::vector<std::size_t> ended;   /* end_prompts: the ones it ended */
+    waited.reserve(n);                /* no allocation once the first signal is sent */
+    if ((wait.tree_flags & WK_TREE_END_BATCH_PROMPT) != 0) {
+        pending.reserve(n);
+        ended.reserve(n);
+    }
     for (std::size_t i = 0; i < n; ++i) {
-        const HANDLE h = held.handles[i];
-        results[i] = with_status(WK_OK, GetProcessId(h));
-        results[i].skipped = (sig == WK_SIGINT || sig == WK_SIGBREAK) && is_cmd_with_children(h) ? 1 : 0;
+        results[i] = with_status(WK_OK, GetProcessId(targets[i]));
+        results[i].skipped = (sig == WK_SIGINT || sig == WK_SIGBREAK) && shells[i] ? 1 : 0;
+    }
+    if (is_set(cancel)) { /* once, not per process: half a tree signaled would be worse than all of it */
+        return t.status = WK_ERR_CANCELLED;
     }
     for (std::size_t i = 0; i < n; ++i) {
         if (results[i].skipped != 0) {
@@ -353,10 +375,63 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
             continue;
         }
         wk_result sent{};
-        wk_send_handle(held.handles[i], sig, opts, &sent);
+        wk_send_handle(targets[i], sig, opts, &sent);
         results[i] = from_send(sent, results[i].pid);
         if (wk_succeeded(sent.status)) {
             waited.push_back(i);
+        }
+    }
+
+    /*
+     * WK_TREE_END_BATCH_PROMPT: a skipped cmd.exe whose every child is in the list (none it couldn't open or
+     * that started during the walk) is watched until its children have exited, by `deadline`, then ended if it
+     * waits at "Terminate batch job (Y/N)?". Each of its children, the ones whose send failed too.
+     */
+    const bool watch_prompts = (wait.tree_flags & WK_TREE_END_BATCH_PROMPT) != 0;
+    /*
+     * Every such cmd.exe at once, checked each kPromptPollMs until `deadline`, so one whose batch file goes on
+     * can't use up the watch of another already asking. Fills `ended` (forced set); sets `cancelled`. Runs once.
+     */
+    const auto end_prompts = [&](ULONGLONG deadline, bool& cancelled) {
+        if (watch_prompts) {
+            for (const std::size_t i : waited) {
+                if (results[i].skipped != 0 && !untracked[i]) {
+                    pending.push_back(i);
+                }
+            }
+        }
+        while (!pending.empty() && !cancelled) {
+            for (std::size_t k = pending.size(); k-- > 0;) {
+                const std::size_t i = pending[k];
+                bool running = false;
+                for (std::size_t j = 0; j < n && !running; ++j) {
+                    running = parents[j] == i && WaitForSingleObject(targets[j], 0) != WAIT_OBJECT_0;
+                }
+                if (running && WaitForSingleObject(targets[i], 0) != WAIT_OBJECT_0) {
+                    continue; /* its batch file may still end at the question */
+                }
+                /* Past the watch, waits only observe: a grace never starts another end. */
+                if (!running && GetTickCount64() <= deadline &&
+                    end_at_batch_prompt(targets, parents, results, i, deadline, flags, cancel)) {
+                    results[i].forced = 1; /* at once: a cmd.exe that ran this one counts its exit as this call's */
+                    ended.push_back(i);
+                }
+                pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(k));
+            }
+            const DWORD left = left_until(deadline);
+            if (pending.empty() || left == 0) {
+                break;
+            }
+            cancelled = wait_for(targets[pending.front()], cancel, left < kPromptPollMs ? left : kPromptPollMs) ==
+                        Waited::Cancelled;
+        }
+    };
+    if (wait.wait_ms == WK_NO_WAIT && watch_prompts) {
+        /* No wait asked: only the skipped cmd.exe are watched, for a short while. */
+        bool cancelled = false;
+        end_prompts(GetTickCount64() + kBatchPromptWatchMs, cancelled);
+        for (const std::size_t i : ended) {
+            results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : 0;
         }
     }
 
@@ -368,6 +443,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
          */
         const ULONGLONG started = GetTickCount64();
         ULONGLONG deadline = started + wait.wait_ms;
+        const ULONGLONG watch_until = deadline; /* the caller's wait: a grace never starts another end */
         bool cancelled = false;
         if (wait.force_ms != WK_NO_FORCE) {
             bool forced_any = false;
@@ -375,13 +451,13 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                 if (results[i].skipped != 0) {
                     continue; /* never forced: it goes on when its children exit */
                 }
-                const Waited first = wait_for(held.handles[i], cancel, left_until(started + wait.force_ms));
+                const Waited first = wait_for(targets[i], cancel, left_until(started + wait.force_ms));
                 if (first == Waited::Cancelled) {
                     cancelled = true;
                     break;
                 }
                 if (first == Waited::Timeout) {
-                    results[i].forced = force(held.handles[i], flags, cancel) ? 1 : 0;
+                    results[i].forced = force(targets[i], flags, cancel) ? 1 : 0;
                     forced_any = forced_any || results[i].forced != 0;
                 }
             }
@@ -390,15 +466,22 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                 deadline = deadline > grace ? deadline : grace;
             }
         }
+        if (!cancelled) {
+            end_prompts(watch_until, cancelled);
+        }
+        if (!ended.empty()) { /* one grace for them, from when the last one was ended */
+            const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
+            deadline = deadline > grace ? deadline : grace;
+        }
         for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
-            const Waited w = wait_for(held.handles[waited[k]], cancel, left_until(deadline));
+            const Waited w = wait_for(targets[waited[k]], cancel, left_until(deadline));
             results[waited[k]].exited = w == Waited::Exited ? 1 : 0;
             cancelled = w == Waited::Cancelled;
         }
         /* A cancel ends the wait, not the answer: the ones it didn't reach say whether they have exited. */
         for (const std::size_t i : waited) {
             if (results[i].exited < 0) {
-                results[i].exited = WaitForSingleObject(held.handles[i], 0) == WAIT_OBJECT_0 ? 1 : 0;
+                results[i].exited = WaitForSingleObject(targets[i], 0) == WAIT_OBJECT_0 ? 1 : 0;
             }
         }
     }
@@ -460,17 +543,16 @@ void WK_CALL wk_cancel_free(wk_cancel* cancel) {
 }
 
 wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
-                               [[maybe_unused]] wk_cancel* cancel, wk_process_result* result) {
+                               wk_cancel* cancel, wk_process_result* result) {
     try {
         Wait w;
         std::uint32_t flags = 0;
-        if ((result != nullptr && !size_ok(result->struct_size, sizeof(*result))) || !resolve_wait(wait, sig, w) ||
-            w.tree_flags != 0 || !check_options(opts, false, flags)) {
+        if (!single_args_ok(result, wait, sig, opts, w, flags)) {
             return deliver(with_status(WK_ERR_INVALID_ARGUMENT, pid), result);
         }
 #if defined(_WIN32)
         if (w.wait_ms != WK_NO_WAIT) {
-            if (pid == 0 || (pid & kPidIgnoredBits) != 0 || !wk::core::valid_signal(sig)) {
+            if (!wk::core::valid_pid(pid) || !wk::core::valid_signal(sig)) {
                 return deliver(with_status(WK_ERR_INVALID_ARGUMENT, pid), result);
             }
             DWORD error = 0;
@@ -481,6 +563,9 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
                 held.handles.clear();
                 return deliver(open_failed(error, pid), result);
             }
+            if (is_set(cancel)) {
+                return deliver(with_status(WK_ERR_CANCELLED, pid), result);
+            }
             wk_result sent{};
             wk_send_handle(held.handles[0], sig, opts, &sent);
             wk_process_result r = from_send(sent, pid);
@@ -488,6 +573,9 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
             return deliver(r, result);
         }
 #endif
+        if (is_set(cancel)) {
+            return deliver(with_status(WK_ERR_CANCELLED, pid), result);
+        }
         wk_result sent{};
         wk_send(pid, sig, opts, &sent);
         return deliver(from_send(sent, pid), result);
@@ -498,23 +586,257 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
     }
 }
 
-wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_options* opts,
-                                      const wk_wait_options* wait, [[maybe_unused]] wk_cancel* cancel, wk_process_result* result) {
+wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
+                                      wk_cancel* cancel, wk_process_result* result) {
     Wait w;
     std::uint32_t flags = 0;
-    if ((result != nullptr && !size_ok(result->struct_size, sizeof(*result))) || !resolve_wait(wait, sig, w) ||
-        w.tree_flags != 0 || !check_options(opts, false, flags)) {
+    if (!single_args_ok(result, wait, sig, opts, w, flags)) {
         return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
+    }
+#if defined(_WIN32)
+    const std::uint32_t pid = process != nullptr ? GetProcessId(static_cast<HANDLE>(process)) : 0;
+#else
+    const std::uint32_t pid = 0;
+#endif
+    if (is_set(cancel)) {
+        return deliver(with_status(WK_ERR_CANCELLED, pid), result);
     }
     wk_result sent{};
     wk_send_handle(process, sig, opts, &sent);
+    wk_process_result r = from_send(sent, pid);
 #if defined(_WIN32)
-    wk_process_result r = from_send(sent, process != nullptr ? GetProcessId(static_cast<HANDLE>(process)) : 0);
     wait_one(static_cast<HANDLE>(process), flags, w, cancel, r);
-#else
-    wk_process_result r = from_send(sent, 0);
 #endif
     return deliver(r, result);
+}
+
+#if defined(_WIN32)
+namespace {
+
+constexpr DWORD kServicePollMs = 100;
+
+/* Closes a service or service-manager handle. */
+struct ScHandle {
+    SC_HANDLE handle;
+    explicit ScHandle(SC_HANDLE h) : handle(h) {}
+    ScHandle(const ScHandle&) = delete;
+    ScHandle& operator=(const ScHandle&) = delete;
+    ~ScHandle() {
+        if (handle != nullptr) {
+            CloseServiceHandle(handle);
+        }
+    }
+};
+
+/* The service's state (0 when it can't be read), its process, and whether it has that process to itself. */
+DWORD service_state(SC_HANDLE service, DWORD* pid = nullptr, bool* own = nullptr) {
+    SERVICE_STATUS_PROCESS status{};
+    DWORD needed = 0;
+    if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status),
+                              &needed)) {
+        return 0;
+    }
+    if (pid != nullptr) {
+        *pid = status.dwProcessId;
+    }
+    if (own != nullptr) { /* a process of its own: not shared (svchost), not a driver, not in the system process */
+        *own = (status.dwServiceType & SERVICE_WIN32_OWN_PROCESS) != 0 &&
+               (status.dwServiceType & SERVICE_WIN32_SHARE_PROCESS) == 0 &&
+               (status.dwServiceFlags & SERVICE_RUNS_IN_SYSTEM_PROCESS) == 0;
+    }
+    return status.dwCurrentState;
+}
+
+/*
+ * Polls the SCM until the service has stopped, or ms pass; a cancel ends it at once. Failed, with GetLastError set,
+ * once its status can't be read: polling on would only spin until the deadline.
+ */
+Waited wait_stopped(SC_HANDLE service, wk_cancel* cancel, DWORD ms) {
+    const ULONGLONG deadline = GetTickCount64() + ms;
+    for (;;) {
+        const DWORD state = service_state(service);
+        if (state == 0) {
+            return Waited::Failed;
+        }
+        if (state == SERVICE_STOPPED) {
+            return Waited::Exited;
+        }
+        const DWORD left = left_until(deadline);
+        if (left == 0) {
+            return Waited::Timeout;
+        }
+        const DWORD step = left < kServicePollMs ? left : kServicePollMs;
+        if (cancel != nullptr) {
+            if (WaitForSingleObject(cancel->event, step) == WAIT_OBJECT_0) {
+                return Waited::Cancelled;
+            }
+        } else {
+            Sleep(step);
+        }
+    }
+}
+
+wk_process_result service_failed(DWORD error, std::uint32_t pid = 0) {
+    wk_status status = WK_ERR_SYSTEM;
+    switch (error) {
+        case ERROR_SERVICE_DOES_NOT_EXIST:
+        case ERROR_SERVICE_NOT_ACTIVE:
+            status = WK_ERR_NO_SUCH_PROCESS;
+            break;
+        case ERROR_ACCESS_DENIED:
+            status = WK_ERR_PERMISSION;
+            break;
+        case ERROR_INVALID_NAME:
+            status = WK_ERR_INVALID_ARGUMENT;
+            break;
+        case ERROR_DEPENDENT_SERVICES_RUNNING:
+        case ERROR_INVALID_SERVICE_CONTROL:
+        case ERROR_SERVICE_CANNOT_ACCEPT_CTRL:
+            status = WK_ERR_METHOD_UNAVAILABLE;
+            break;
+        default:
+            break;
+    }
+    wk_process_result r = with_status(status, pid);
+    r.win32_error = error;
+    return r;
+}
+
+wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const Wait& w, wk_cancel* cancel) {
+    const ScHandle manager{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
+    if (manager.handle == nullptr) {
+        return service_failed(GetLastError());
+    }
+    const ScHandle service{OpenServiceW(manager.handle, name, SERVICE_STOP | SERVICE_QUERY_STATUS)};
+    if (service.handle == nullptr) {
+        return service_failed(GetLastError());
+    }
+    DWORD pid = 0;
+    bool own = false;
+    const DWORD state = service_state(service.handle, &pid, &own);
+    if (state == 0) {
+        return service_failed(GetLastError());
+    }
+    if (state == SERVICE_STOPPED) {
+        return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid);
+    }
+    const bool to_force = w.force_ms != WK_NO_FORCE;
+    if (to_force && (!own || pid == 0)) { /* ending svchost would end every service in it; pid 0: no process */
+        wk_process_result r = with_status(WK_ERR_INVALID_ARGUMENT, pid);
+        r.win32_error = ERROR_INVALID_PARAMETER;
+        return r;
+    }
+    /* QueryServiceStatusEx: the PID may not be valid while the service is starting or stopping. */
+    const auto pid_valid = [](DWORD s) {
+        return s != SERVICE_START_PENDING && s != SERVICE_STOP_PENDING;
+    };
+    if (to_force && !pid_valid(state)) {
+        return service_failed(ERROR_SERVICE_CANNOT_ACCEPT_CTRL, pid);
+    }
+    /*
+     * Held from before the stop, so a force never reaches another process given its PID. Read again once held, the
+     * service must name the same PID in a state where it is valid: the held handle keeps that PID from any other
+     * process, so it is the service's. Otherwise nothing is sent.
+     */
+    DWORD error = 0;
+    const wk::common::UniqueHandle process{to_force ? open_held(pid, true, error) : nullptr};
+    if (to_force && !process) {
+        return open_failed(error, pid);
+    }
+    if (process) {
+        DWORD held_pid = 0;
+        bool held_own = false;
+        const DWORD held = service_state(service.handle, &held_pid, &held_own);
+        if (held == 0) {
+            return service_failed(GetLastError(), pid);
+        }
+        if (held == SERVICE_STOPPED || held_pid != pid) {
+            return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid); /* stopped or restarted meanwhile */
+        }
+        if (!pid_valid(held)) {
+            return service_failed(ERROR_SERVICE_CANNOT_ACCEPT_CTRL, pid); /* began stopping meanwhile */
+        }
+    }
+    if (is_set(cancel)) {
+        return with_status(WK_ERR_CANCELLED, pid);
+    }
+    SERVICE_STATUS status{};
+    if (!ControlService(service.handle, SERVICE_CONTROL_STOP, &status)) {
+        error = GetLastError();
+        DWORD now_pid = 0;
+        bool now_own = false;
+        if (!(error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL &&
+              service_state(service.handle, &now_pid, &now_own) == SERVICE_STOP_PENDING)) {
+            return service_failed(error, pid); /* nothing was asked */
+        }
+    }
+    if ((flags & WK_FLAG_DEBUG_TRACE) != 0) {
+        std::fprintf(stderr, "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=%lu\n",
+                     static_cast<unsigned long>(pid));
+    }
+    wk_process_result r = with_status(WK_REQUESTED, pid);
+    r.method_used = WK_METHOD_SERVICE_CONTROL;
+    if (w.wait_ms == WK_NO_WAIT) {
+        return r;
+    }
+    const ULONGLONG deadline = GetTickCount64() + w.wait_ms;
+    if (to_force) {
+        const Waited first = wait_stopped(service.handle, cancel, w.force_ms);
+        if (first == Waited::Failed) {
+            /* Not known whether it stopped: nothing is forced, and the asked-for wait failed. */
+            r.win32_error = GetLastError();
+            r.status = WK_ERR_SYSTEM;
+            return r;
+        }
+        if (first != Waited::Timeout) {
+            r.exited = first == Waited::Exited ? 1 : 0;
+            return r;
+        }
+        r.forced = process && force(process.get(), flags, cancel) ? 1 : 0;
+    }
+    DWORD left = left_until(deadline);
+    if (r.forced != 0 && left < kForceGraceMs) {
+        left = kForceGraceMs;
+    }
+    const Waited waited = wait_stopped(service.handle, cancel, left);
+    if (waited == Waited::Failed) {
+        r.win32_error = GetLastError();
+        r.status = WK_ERR_SYSTEM; /* forced stays set if its process was already ended */
+        return r;
+    }
+    r.exited = waited == Waited::Exited ? 1 : 0;
+    return r;
+}
+
+} // namespace
+#endif
+
+wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, const wk_wait_options* wait,
+                                  wk_cancel* cancel, wk_process_result* result) {
+    try {
+        Wait w;
+        std::uint32_t flags = 0;
+        std::uint32_t methods = 0;
+        std::uint32_t close_end_ms = 0;
+        if (name == nullptr || name[0] == L'\0' ||
+            (result != nullptr && !size_ok(result->struct_size, sizeof(*result))) ||
+            !resolve_wait(wait, WK_SIGTERM, w) || w.tree_flags != 0 ||
+            !wk::core::resolve_options(opts, methods, flags, close_end_ms) ||
+            (opts != nullptr && opts->methods != WK_METHOD_DEFAULT) || close_end_ms != 0 ||
+            (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0) {
+            return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
+        }
+#if defined(_WIN32)
+        return deliver(stop_service(name, flags, w, cancel), result);
+#else
+        (void)cancel;
+        return deliver(with_status(WK_ERR_SYSTEM), result);
+#endif
+    } catch (...) { /* std::bad_alloc */
+        wk_process_result r = with_status(WK_ERR_SYSTEM);
+        r.win32_error = 8; /* ERROR_NOT_ENOUGH_MEMORY */
+        return deliver(r, result);
+    }
 }
 
 wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
@@ -531,8 +853,9 @@ wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* op
     try {
         Wait w;
         std::uint32_t flags = 0;
-        if (!resolve_wait(wait, sig, w) || !check_options(opts, true, flags) || pid == 0 ||
-            (pid & kPidIgnoredBits) != 0 || !wk::core::valid_signal(sig) || !size_ok(stride, sizeof(wk_process_result)) || stride > 4096) {
+        if (!resolve_wait(wait, sig, w) || !check_options(opts, true, flags) || !wk::core::valid_pid(pid) ||
+            !wk::core::valid_signal(sig) || !size_ok(stride, sizeof(wk_process_result)) ||
+            stride > wk::core::kMaxStructSize) {
             t.status = WK_ERR_INVALID_ARGUMENT;
         } else {
 #if defined(_WIN32)

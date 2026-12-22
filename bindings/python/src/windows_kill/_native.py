@@ -29,20 +29,17 @@ WK_SIGINT = 2
 WK_SIGBREAK = 1
 _NO_WAIT = 0xFFFFFFFF  # WK_NO_WAIT and WK_NO_FORCE
 _MAX_WAIT = 0xFFFFFFFE  # WK_MAX_WAIT
+_METHOD_DEFAULT = 0x80000000  # WK_METHOD_DEFAULT
 _TREE_DESCENDANTS_ONLY = 0x1
+_TREE_END_BATCH_PROMPT = 0x2
 
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_SYNCHRONIZE = 0x00100000
-_WAIT_OBJECT_0 = 0
-_ERROR_ACCESS_DENIED = 5
-_ERROR_INVALID_PARAMETER = 87
 
 # Off Windows, after a forced SIGKILL: wait at least this long for the process to be seen exiting (the
 # library does the same on Windows).
 FORCE_GRACE_MS = 1000
 
 # OpenProcess ignores a PID's two low bits, so 1233 would open process 1232. The library refuses such a
-# PID, and so does exists(), which opens processes by PID itself.
+# PID, wk_process_exists too.
 PID_IGNORED_BITS = 3
 
 
@@ -61,6 +58,17 @@ class _WaitOptions(ctypes.Structure):
         ("wait_ms", ctypes.c_uint32),
         ("force_after_ms", ctypes.c_uint32),
         ("tree_flags", ctypes.c_uint32),
+    ]
+
+
+class _Result(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("status", ctypes.c_int32),
+        ("method_used", ctypes.c_uint32),
+        ("win32_error", ctypes.c_uint32),
+        ("reason", ctypes.c_int32),
+        ("notes", ctypes.c_uint32),
     ]
 
 
@@ -114,7 +122,7 @@ class TreeOutcome:
 
 
 class _Library:
-    def __init__(self, dll: ctypes.CDLL, kernel32: ctypes.CDLL) -> None:
+    def __init__(self, dll: ctypes.CDLL) -> None:
         handle = ctypes.c_void_p
         u32 = ctypes.c_uint32
         i32 = ctypes.c_int32
@@ -140,6 +148,15 @@ class _Library:
             ctypes.POINTER(_TreeResult),
         ]
         self.send_tree.restype = i32
+        self.stop_service = dll.wk_stop_service
+        self.stop_service.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.POINTER(_Options),
+            ctypes.POINTER(_WaitOptions),
+            handle,
+            ctypes.POINTER(_ProcessResult),
+        ]
+        self.stop_service.restype = i32
         self.free_results = dll.wk_free_results
         self.free_results.argtypes = [ctypes.POINTER(_ProcessResult)]
         self.free_results.restype = None
@@ -156,15 +173,9 @@ class _Library:
         self.version_string.argtypes = []
         self.version_string.restype = ctypes.c_char_p
 
-        self.OpenProcess = kernel32.OpenProcess
-        self.OpenProcess.argtypes = [u32, ctypes.c_int, u32]
-        self.OpenProcess.restype = handle
-        self.CloseHandle = kernel32.CloseHandle
-        self.CloseHandle.argtypes = [handle]
-        self.CloseHandle.restype = ctypes.c_int
-        self.WaitForSingleObject = kernel32.WaitForSingleObject
-        self.WaitForSingleObject.argtypes = [handle, u32]
-        self.WaitForSingleObject.restype = u32
+        self.process_exists = dll.wk_process_exists
+        self.process_exists.argtypes = [u32, ctypes.POINTER(_Result)]
+        self.process_exists.restype = i32
 
 
 _lock = threading.Lock()
@@ -199,15 +210,20 @@ def library() -> _Library:
                 "Windows x64, x86 (win32) and ARM64; this install has none of them.",
             )
         dll = ctypes.CDLL(str(path), use_last_error=True)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        loaded = _Library(dll, kernel32)
-        raw = loaded.version_string()
+        # The version first: an older DLL lacks the newer exports, and binding them would fail unexplained.
+        version = getattr(dll, "wk_version_string", None)
+        raw = None
+        if version is not None:
+            version.restype = ctypes.c_char_p
+            version.argtypes = []
+            raw = version()
         found = raw.decode("ascii", "replace") if raw is not None else "unknown"
         if found != LIBRARY_VERSION:
             raise NativeLoadError(
                 "ERR_WINDOWS_KILL_LIBRARY_VERSION",
                 f"windows-kill: the library is version {found} but the package is {LIBRARY_VERSION}; reinstall it.",
             )
+        loaded = _Library(dll)
         _library = loaded
         return loaded
 
@@ -290,30 +306,23 @@ def send(
     return _outcome(result)
 
 
-def exists(pid: int) -> Outcome:
-    """Signal 0: whether the process exists, as POSIX kill(pid, 0) tells. Nothing is sent."""
+def stop_service(name: str, flags: int, wait_ms: int, force_after_ms: int, cancel: Cancel | None = None) -> Outcome:
+    """wk_stop_service: the service's SCM stop; with wait_ms >= 0, a wait for it to stop, and with force_after_ms >= 0,
+    its process ended if it hasn't stopped by then."""
     lib = library()
-    out = Outcome(pid=pid)
-    held = lib.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE, 0, pid)
-    if not held:
-        error = 0
-        if sys.platform == "win32":
-            error = ctypes.get_last_error()
-        out.status = (
-            WK_ERR_NO_SUCH_PROCESS
-            if error == _ERROR_INVALID_PARAMETER
-            else WK_ERR_PERMISSION
-            if error == _ERROR_ACCESS_DENIED
-            else WK_ERR_SYSTEM
-        )
-        out.win32_error = error
-        return out
-    try:
-        if lib.WaitForSingleObject(held, 0) == _WAIT_OBJECT_0:
-            out.status = WK_ERR_NO_SUCH_PROCESS
-    finally:
-        lib.CloseHandle(held)
-    return out
+    opts = _options(_METHOD_DEFAULT, flags, 0)
+    wait = _wait_options(wait_ms, force_after_ms)
+    result = _ProcessResult(ctypes.sizeof(_ProcessResult))
+    native = cancel.native if cancel is not None else None
+    lib.stop_service(name, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(result))
+    return _outcome(result)
+
+
+def exists(pid: int) -> Outcome:
+    """Signal 0, wk_process_exists: whether the process exists, as POSIX kill(pid, 0) tells. Nothing is sent."""
+    result = _Result(ctypes.sizeof(_Result))
+    library().process_exists(pid, ctypes.byref(result))
+    return Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
 
 
 def tree(
@@ -325,17 +334,21 @@ def tree(
     wait_ms: int,
     force_after_ms: int = -1,
     cancel: Cancel | None = None,
+    end_batch_prompt: bool = False,
 ) -> TreeOutcome:
     """wk_send_tree: the process's descendants, deepest first, then (include_root) the process, each signaled
-    on its own through a handle held from before the sends. Mirrors the CLI's --tree and --children."""
+    on its own through a handle held from before the sends. Mirrors the CLI's --tree and --descendants-only."""
     lib = library()
     opts = _options(methods, flags, 0)
-    wait = _wait_options(wait_ms, force_after_ms, 0 if include_root else _TREE_DESCENDANTS_ONLY)
+    tree_flags = (0 if include_root else _TREE_DESCENDANTS_ONLY) | (_TREE_END_BATCH_PROMPT if end_batch_prompt else 0)
+    wait = _wait_options(wait_ms, force_after_ms, tree_flags)
     native = cancel.native if cancel is not None else None
     entries = ctypes.POINTER(_ProcessResult)()
     result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
-    lib.send_tree(pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result))
-    try:
+    try:  # the call inside: an interrupt as it returns must not leak the array it filled in
+        lib.send_tree(
+            pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result)
+        )
         out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
         if result.status == WK_OK and entries:
             out.entries = [_outcome(entries[i]) for i in range(result.count)]

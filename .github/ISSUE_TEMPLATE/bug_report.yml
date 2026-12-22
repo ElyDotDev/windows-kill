@@ -14,7 +14,13 @@ body:
         - Command line (windows-kill.exe)
         - npm package
         - Python package
+        - Rust crate
+        - Go module
+        - .NET package
+        - Java package
+        - PowerShell module
         - C/C++ library
+        - Another package (winget, Chocolatey, Scoop, vcpkg, Conan, MSYS2)
     validations:
       required: true
   - type: input
@@ -35,7 +41,7 @@ body:
     id: what
     attributes:
       label: What you ran, what you expected, and what happened
-      description: The command or code, and the target program (a console program, a GUI one, a cmd.exe running a batch file, ...).
+      description: The command or code, and the target program (a console program, a GUI one, a cmd.exe running a batch file, ...). The smallest example that shows it; take out anything private (paths, user names, tokens, internal hosts).
     validations:
       required: true
   - type: textarea
@@ -43,5 +49,5 @@ body:
     attributes:
       label: Trace
       description: |
-        The output with tracing on: `windows-kill --trace ...`, `trace: true` (or `NODE_DEBUG=windows-kill`) in Node.js, `trace=True` in Python.
+        The output with tracing on: `windows-kill --trace ...`, `trace: true` (or `NODE_DEBUG=windows-kill`) in Node.js, `trace=True` in Python. It shows process IDs and methods, but check it for anything private before posting.
       render: text

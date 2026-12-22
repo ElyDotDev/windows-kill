@@ -1,6 +1,7 @@
 package windowskill
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // Real processes: ping in a console of its own. It exits on Ctrl+C; on Ctrl+Break it prints its statistics
@@ -18,10 +20,19 @@ import (
 
 const createNewConsole = 0x10
 
+// system32 is the full path of a Windows program, so PATH can't put another in its place.
+func system32(name string) string {
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", name)
+}
+
 func ping(t *testing.T) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command("ping", "-n", "30", "127.0.0.1")
+	cmd := exec.Command(system32("ping.exe"), "-n", "30", "127.0.0.1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +40,11 @@ func ping(t *testing.T) *exec.Cmd {
 		cmd.Process.Kill()
 		cmd.Wait()
 	})
-	time.Sleep(500 * time.Millisecond) // its console and Ctrl handler are set up
+	// Its first line comes after it set its Ctrl handler; a fixed sleep was sometimes too short on CI, and
+	// Ctrl+Break then ended it through the default handler.
+	if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
 	return cmd
 }
 
@@ -59,12 +74,33 @@ func TestCtrlCAndTheWait(t *testing.T) {
 	}
 }
 
+func TestShutdownThroughKernel32(t *testing.T) {
+	cmd := ping(t) // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigShutdown, &Options{Wait: 10 * time.Second})
+	if err != nil || out.Method != MethodKernel32 || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+}
+
 func TestForceAfterEndsOneThatIgnoresIt(t *testing.T) {
 	cmd := ping(t)
 	began := time.Now()
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigBreak, &Options{ForceAfter: 300 * time.Millisecond})
 	if err != nil || !out.Forced || !out.Exited || time.Since(began) > 5*time.Second {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestCtrlCExitCodeWhenForced(t *testing.T) {
+	cmd := ping(t)
+	opts := &Options{ForceAfter: 300 * time.Millisecond, CtrlCExitCode: true}
+	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigBreak, opts)
+	if err != nil || !out.Forced || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+	cmd.Wait()
+	if code := uint32(cmd.ProcessState.ExitCode()); code != 0xC000013A {
+		t.Fatalf("exit code %#x", code)
 	}
 }
 
@@ -97,10 +133,22 @@ func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
 	if _, err := Kill(ctx, uint32(cmd.Process.Pid), SigInt, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a done context sent anyway: %v", err)
 	}
+	// Done after withCancel's own check: the library sends nothing, and its status is the context's error.
+	late, cancelLate := context.WithCancel(context.Background())
+	err = withCancel(late, func(cancel uintptr) uintptr {
+		cancelLate()
+		procCancelSet.Call(cancel) // now, not when AfterFunc's goroutine gets to it
+		r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
+		status, _, _ := procSendWait.Call(uintptr(cmd.Process.Pid), uintptr(SigInt), 0, 0, cancel, uintptr(unsafe.Pointer(r)))
+		return status
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled before the send: %v", err)
+	}
 }
 
 func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
-	cmd := exec.Command("cmd", "/d", "/c", "ping -n 30 127.0.0.1 >nul")
+	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "ping -n 30 127.0.0.1 >nul")
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -110,7 +158,7 @@ func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
 		cmd.Wait()
 	}()
 	time.Sleep(time.Second)
-	tree, err := KillTree(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Wait: 10 * time.Second})
+	tree, err := KillTreeProcess(context.Background(), cmd.Process, SigInt, &Options{Wait: 10 * time.Second})
 	if err != nil || len(tree.Processes) != 2 || !tree.OK() {
 		t.Fatalf("%+v %v", tree, err)
 	}
@@ -135,6 +183,32 @@ func TestTheCarriedHelperRuns(t *testing.T) {
 	}
 }
 
+func TestExists(t *testing.T) {
+	for _, c := range []struct {
+		pid  uint32
+		want bool
+	}{{uint32(os.Getpid()), true}, {4, true}, {0x7FFFFFF0, false}} { // 4: System, which this may not open
+		if got, err := Exists(c.pid); got != c.want || err != nil {
+			t.Fatalf("Exists(%d) = %v, %v", c.pid, got, err)
+		}
+	}
+	var e *Error
+	if _, err := Exists(1233); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestKillTreeProcessRefusesAWaitedProcess(t *testing.T) {
+	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "exit 0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	var e *Error
+	if _, err := KillTreeProcess(context.Background(), cmd.Process, SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("%v", err)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	var e *Error
 	if _, err := KillTree(context.Background(), 0x7FFFFFF0, SigInt, nil); !errors.As(err, &e) || e.Status != NoSuchProcess {
@@ -147,6 +221,27 @@ func TestErrors(t *testing.T) {
 	_, err = Kill(context.Background(), 0x7FFFFFF0, SigKill, &Options{ForceAfter: time.Second})
 	if !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("SigKill with ForceAfter: %v", err)
+	}
+	_, err = StopService(context.Background(), "wk-no-such-service-here", nil)
+	if !errors.As(err, &e) || e.Status != NoSuchProcess || e.Win32Error != 1060 {
+		t.Fatalf("a missing service: %v", err)
+	}
+	if _, err = StopService(context.Background(), "", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("an empty name: %v", err)
+	}
+}
+
+// Only an unelevated process uses the cache in the user's profile; CI runs elevated, so there it's refused.
+func TestOnlyAnUnelevatedProcessUsesTheCache(t *testing.T) {
+	dir, err := cacheDir()
+	if elevated() {
+		if err == nil || !strings.Contains(err.Error(), "runs elevated") {
+			t.Fatalf("elevated: %q %v", dir, err)
+		}
+		return
+	}
+	if want, wantErr := unpack(); dir != want || (err == nil) != (wantErr == nil) {
+		t.Fatalf("not elevated: %q %v, unpack gives %q %v", dir, err, want, wantErr)
 	}
 }
 
@@ -165,5 +260,78 @@ func TestUnpackWritesTheEmbeddedFiles(t *testing.T) {
 	}
 	if again, err := unpack(); err != nil || again != dir {
 		t.Fatalf("a second unpack: %q %v", again, err)
+	}
+}
+
+// A file in the folder that isn't this build's (an older version's helper, or one put there) is replaced on the
+// next unpack. Not the DLL: this test process has it loaded, and Windows won't let it change.
+func TestUnpackReplacesAChangedFile(t *testing.T) {
+	dir, err := unpack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := embedded.ReadDir(embeddedDir)
+	for _, e := range entries {
+		name := e.Name()
+		if name == ".keep" || name == "windows_kill.dll" {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("an older helper"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := unpack(); err != nil {
+			t.Fatal(err)
+		}
+		want, _ := embedded.ReadFile(embeddedDir + "/" + name)
+		if got, _ := os.ReadFile(path); !bytes.Equal(got, want) {
+			t.Fatalf("%s was not replaced", name)
+		}
+		return
+	}
+	t.Skip("this build carries no helper")
+}
+
+// Options out of range, and a name or PID the library refuses, are an InvalidArgument *Error with nothing sent.
+func TestBadArgumentsSendNothing(t *testing.T) {
+	ctx := context.Background()
+	bad := []*Options{
+		{Wait: -time.Millisecond},
+		{ForceAfter: -time.Millisecond},
+		{CloseEndsProcess: 3600001 * time.Millisecond},
+		{Wait: 50 * 24 * time.Hour},
+	}
+	for _, o := range bad {
+		var e *Error
+		if _, err := Kill(ctx, 0x7FFFFFF0, SigInt, o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("Kill %+v: %v", o, err)
+		}
+		if _, err := KillHandle(ctx, syscall.Handle(0), SigInt, o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("KillHandle %+v: %v", o, err)
+		}
+		if _, err := KillTree(ctx, 0x7FFFFFF0, SigInt, o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("KillTree %+v: %v", o, err)
+		}
+		if _, err := StopService(ctx, "wk-x", o); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("StopService %+v: %v", o, err)
+		}
+	}
+	var e *Error
+	if _, err := StopService(ctx, "wk\x00x", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("a name with a NUL: %v", err)
+	}
+	if _, err := Exists(0x7FFFFFF1); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("Exists with a low bit set: %v", err)
+	}
+	if _, err := KillHandle(ctx, syscall.Handle(0), SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("KillHandle without a handle: %v", err)
+	}
+}
+
+// An *Error names its reason in the library's words.
+func TestErrorTextNamesTheReason(t *testing.T) {
+	text := (&Error{Status: MethodUnavailable, Reason: ReasonNoWindow}).Error()
+	if !strings.Contains(text, ": ") || strings.Contains(text, "reason 5") {
+		t.Fatalf("%q", text)
 	}
 }

@@ -23,7 +23,8 @@ inline int failures = 0;
  */
 inline const bool ctrl_c_enabled = SetConsoleCtrlHandler(nullptr, FALSE) != FALSE;
 
-/* How long to let a freshly started child install its Ctrl handler before signaling it. */
+/* How long to wait where no ready file can tell: a process that writes none (cmd.exe, ping), or a window in which
+   a signal must not arrive. A child of these tests writes its ready file once its handler or window exists. */
 constexpr DWORD kSettleMs = 1000;
 
 /* How long to wait for a child to report its PID through its ready file. */
@@ -76,8 +77,8 @@ inline void release(Child& child) {
 /* Reads a child's PID from its ready file, waiting up to timeout_ms. */
 inline bool read_pid(const std::wstring& path, DWORD timeout_ms, DWORD& pid) {
     for (DWORD waited = 0; waited < timeout_ms; waited += 50) {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                  nullptr, OPEN_EXISTING, 0, nullptr);
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                  OPEN_EXISTING, 0, nullptr);
         if (file != INVALID_HANDLE_VALUE) {
             char buffer[32] = {0};
             DWORD read = 0;
@@ -98,6 +99,24 @@ inline bool alive_after(HANDLE process, DWORD ms) {
     return WaitForSingleObject(process, ms) == WAIT_TIMEOUT;
 }
 
+/* Lines in a file (a tree node's .signals: how many signals it got); 0 if it doesn't exist. */
+inline int lines_in(const std::wstring& path) {
+    HANDLE file =
+        CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+    char buffer[256] = {0};
+    DWORD read = 0;
+    ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+    CloseHandle(file);
+    int lines = 0;
+    for (DWORD i = 0; i < read; ++i) {
+        lines += buffer[i] == '\n' ? 1 : 0;
+    }
+    return lines;
+}
+
 /* Exit code of a child, or -1 if it didn't exit within `timeout_ms`. */
 inline long wait_for_exit(Child& child, DWORD timeout_ms) {
     if (WaitForSingleObject(child.info.hProcess, timeout_ms) != WAIT_OBJECT_0) {
@@ -108,7 +127,8 @@ inline long wait_for_exit(Child& child, DWORD timeout_ms) {
     return static_cast<long>(code);
 }
 
-/* True if the process runs under WOW64. IsWow64Process2 is looked up at runtime: it's missing on some Server 2016 builds. */
+/* True if the process runs under WOW64. IsWow64Process2 is looked up at runtime: it's missing on some Server 2016
+ * builds. */
 inline bool is_wow64(HANDLE process) {
     using Fn2 = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
     using Fn1 = BOOL(WINAPI*)(HANDLE, PBOOL);
@@ -134,12 +154,12 @@ inline bool is_wow64(HANDLE process) {
 } // namespace wk_test
 
 /* Records a failed check in wk_test::failures and prints the expression. */
-#define CHECK(cond)                                                                \
-    do {                                                                           \
-        if (!(cond)) {                                                             \
-            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond); \
-            ++wk_test::failures;                                                   \
-        }                                                                          \
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);                                     \
+            ++wk_test::failures;                                                                                       \
+        }                                                                                                              \
     } while (0)
 
 #endif

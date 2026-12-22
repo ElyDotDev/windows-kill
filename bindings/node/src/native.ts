@@ -31,14 +31,56 @@ export interface NativeTree {
 }
 
 export interface Native {
-  send(pid: number, signal: number, methods: number, flags: number, closeEndMs: number, waitMs: number,
-       forceAfterMs: number, async: false): NativeOutcome;
-  send(pid: number, signal: number, methods: number, flags: number, closeEndMs: number, waitMs: number,
-       forceAfterMs: number, async: true): Cancelable<NativeOutcome>;
-  tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
-       forceAfterMs: number, async: false): NativeTree;
-  tree(pid: number, signal: number, methods: number, flags: number, includeRoot: boolean, waitMs: number,
-       forceAfterMs: number, async: true): Cancelable<NativeTree>;
+  send(
+    pid: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    closeEndMs: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: false,
+  ): NativeOutcome;
+  send(
+    pid: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    closeEndMs: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: true,
+  ): Cancelable<NativeOutcome>;
+  tree(
+    pid: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    treeFlags: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: false,
+  ): NativeTree;
+  tree(
+    pid: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    treeFlags: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: true,
+  ): Cancelable<NativeTree>;
+  stopService(name: string, flags: number, waitMs: number, forceAfterMs: number, async: false): NativeOutcome;
+  stopService(
+    name: string,
+    flags: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: true,
+  ): Cancelable<NativeOutcome>;
+  /** wk_process_exists: signal 0. Nothing is sent. */
+  exists(pid: number): NativeOutcome;
   version(): string;
 }
 
@@ -52,9 +94,12 @@ export function loadNative(): Native {
   const file = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/windows_kill.node`, import.meta.url));
   if (!existsSync(file)) {
     throw Object.assign(
-      new Error(`windows-kill has no prebuilt addon for win32-${process.arch} (looked for ${file}). ` +
-                'The package supports x64, ia32 and arm64.'),
-      { code: 'ERR_WINDOWS_KILL_NO_ADDON' });
+      new Error(
+        `windows-kill has no prebuilt addon for win32-${process.arch} (looked for ${file}). ` +
+          'The package supports x64, ia32 and arm64.',
+      ),
+      { code: 'ERR_WINDOWS_KILL_NO_ADDON' },
+    );
   }
   const native = createRequire(import.meta.url)(file) as Native;
   // The addon and this code ship together; a mismatch means a partly replaced install.
@@ -62,7 +107,8 @@ export function loadNative(): Native {
   if (nativeVersion !== version) {
     throw Object.assign(
       new Error(`windows-kill: the addon is version ${nativeVersion} but the package is ${version}; reinstall it.`),
-      { code: 'ERR_WINDOWS_KILL_ADDON_VERSION' });
+      { code: 'ERR_WINDOWS_KILL_ADDON_VERSION' },
+    );
   }
   loaded = native;
   return native;

@@ -21,16 +21,21 @@ from ._api import (
     _tree,
     kill,
     kill_tree,
+    stop_service,
 )
+from ._native import NativeLoadError
 from ._version import LIBRARY_VERSION
 
 _SIGNALS = {
+    "-0": "0",
     "-SIGBREAK": "SIGBREAK",
     "-1": "SIGBREAK",
     "-SIGINT": "SIGINT",
     "-2": "SIGINT",
     "-SIGCLOSE": "SIGCLOSE",
     "-3": "SIGCLOSE",
+    "-SIGSHUTDOWN": "SIGSHUTDOWN",
+    "-6": "SIGSHUTDOWN",
     "-SIGTERM": "SIGTERM",
     "-15": "SIGTERM",
     "-SIGKILL": "SIGKILL",
@@ -54,49 +59,80 @@ _MAX_CLOSE_END_MS = 3_600_000
 
 _HELP = """You should give the signal type and the pid to send the signal.
 Example: windows-kill -SIGINT 1236
+Or stop a Windows service, as `sc stop` does: windows-kill --service=NAME
 Options:
   -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)
   -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)
   -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its
                      handler returns TRUE, the process keeps running unless
                      --close-ends-process is given
+  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when
+                     Windows shuts down or a container stops. .NET apps on the Generic
+                     Host (ASP.NET Core) stop gracefully on it
   -l                 list of signal types
   --version          print the version and exit
   -h                 this help
   -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or for a console
                      app, its close event (to the target only). The app may refuse
   -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)
-  --method=LIST      methods to try: helper, kernel32, window, terminate
+  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it
+                     exists but this account can't open it. Only --json goes with it
+  --method=LIST      methods to try: helper, kernel32, window, terminate.
+                     The list is used as given; --allow-* adds a method only without it
   --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows
                      does) for the handler, then end the process if it is still running
-  --allow-terminate  allow -SIGKILL
+  --allow-terminate  allow the terminate method (for -SIGKILL)
   --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's
                      console, as typing Ctrl+C there would (its children too). Used only
                      when the target can't be signaled alone
+  --allow-end-session  let -SIGTERM ask an app with no visible window (a tray app)
+                     to close, as an installer does: the end-session messages
+  --allow-thread-quit  let -SIGTERM post WM_QUIT to a GUI program with no top-level
+                     window (a message loop only): its loop may end and it exit.
+                     Message-only windows don't count; a console program gets its
+                     close event instead. Without it, such a program is refused
+                     (no-window)
+  --break-if-ctrl-c-ignored  with -SIGINT, send Ctrl+Break instead to a
+                     process that ignores Ctrl+C. One without a Ctrl+Break handler
+                     is ended at once, with no cleanup; PowerShell stops in its
+                     debugger instead (end it with -SIGCLOSE or -SIGTERM)
   --wait=MS          after a successful send or request, wait up to MS (at most 3600000)
                      for the process to exit; exit 8 if it is still running
-  --tree             signal the process and all its descendants (children, their
-                     children...), deepest first, each to it alone. Exit 0 only if all
-                     got it. A cmd.exe with child processes is skipped for Ctrl+C
-                     and Ctrl+Break (it goes on when they exit). Not with
-                     --allow-console-wide or --close-ends-process
-  --children         signal its descendants only; exit 3 if it has none
   --force-after=MS   if the process is still running MS after the signal, end it
                      (TerminateProcess), then wait for it to exit. --wait defaults
                      to MS + 5000. With --tree, MS counts from the last send, and
                      it ends each process the signal reached, except a skipped
                      cmd.exe
+  --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code
+                     0xC000013A, as Ctrl+C does, instead of 1: its parent sees it
+                     as interrupted
+  --tree             signal the process and all its descendants (children, their
+                     children...), deepest first, each to it alone. Exit 0 only if all
+                     got it. A cmd.exe with child processes is skipped for Ctrl+C
+                     and Ctrl+Break (it goes on when they exit). Not with
+                     --allow-console-wide or --close-ends-process
+  --descendants-only signal its descendants only; exit 3 if it has none
+  --end-batch-prompt  with --tree or --descendants-only: if a child of a skipped cmd.exe
+                     ends by Ctrl+C, that cmd.exe asks "Terminate batch job (Y/N)?";
+                     end it then (watched for --wait, or 5000 ms without it). Not for
+                     an interactive cmd.exe, which it would close
+  --service=NAME     instead of a signal and pid: stop the Windows service NAME (its
+                     service name, as `sc query` shows) through the Service Control
+                     Manager. --wait waits for it to stop; --force-after ends its
+                     process, if it has one of its own. Usually needs admin rights
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
-A process started in a new process group (and anything it starts) ignores
-Ctrl+C: it is delivered and reported sent, but nothing happens. -SIGBREAK reaches
-such a process."""
+A process started in a new process group without a console of its own (and
+anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
+nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process."""
 
 _LIST = """Available signal types
+\t(0) (0) : check that the process exists; nothing is sent
 \t(1) (SIGBREAK) : CTRL + Break
 \t(2) (SIGINT) : CTRL + C
 \t(3) (SIGCLOSE) : console close event, to the target only
+\t(6) (SIGSHUTDOWN) : shutdown event, to the target only
 \t(15) (SIGTERM) : graceful close: ask the app to close
 \t(9) (SIGKILL) : forced kill (TerminateProcess; needs --allow-terminate)"""
 
@@ -130,7 +166,8 @@ def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
 
 def _report(result: KillResult) -> None:
     """One process's line, as the exe prints it."""
-    line = f"type: {result.signal} | pid: {result.pid} | method: {result.method or 'none'}"
+    sent = "SIGBREAK" if result.sent_break else result.signal
+    line = f"type: {sent} | pid: {result.pid} | method: {result.method or 'none'}"
     if result.requested:
         print(f"Request sent (the app may still refuse). {line}")
     elif result.ok and result.process_not_ended:
@@ -147,14 +184,42 @@ def _report(result: KillResult) -> None:
                 "the signal too.",
                 file=sys.stderr,
             )
+        if result.sent_break:
+            print(
+                "Note: the process ignores Ctrl+C, so Ctrl+Break was sent instead (--break-if-ctrl-c-ignored).",
+                file=sys.stderr,
+            )
+        elif result.ctrl_c_ignored:
+            print(
+                "Warning: the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), "
+                "so nothing happens. -SIGBREAK or --break-if-ctrl-c-ignored reaches it.",
+                file=sys.stderr,
+            )
+        if result.gui_program and (result.sent_break or not result.ctrl_c_ignored):
+            print(
+                "Note: the target is a GUI program. Unless it set up a Ctrl handler of its own, Windows ended it at "
+                "once (0xC000013A), without asking it to save. -SIGTERM asks it to close.",
+                file=sys.stderr,
+            )
     elif result.reason == "flag-required" and result.signal == "SIGKILL":
         print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
+    elif result.reason == "flag-required" and result.signal == "SIGTERM":
+        print(
+            "Error: the app has no visible window. --allow-end-session asks it to close the way an installer does.",
+            file=sys.stderr,
+        )
+    elif result.reason == "no-window" and result.signal == "SIGTERM":
+        print(
+            "Error: the target has no window that SIGTERM can close. If it has no top-level window at all and runs a"
+            " message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).",
+            file=sys.stderr,
+        )
     else:
         print(f"Error: {_describe(result)}.", file=sys.stderr)
 
 
 def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -> None:
-    if result.forced:
+    if result.forced and force_after_ms is not None:  # not a cmd.exe ended at its batch prompt
         print(f"Process {result.pid} was still running after {force_after_ms} ms: ending it.")
     elif force_after_ms is not None and result.exited is False:
         print(
@@ -180,9 +245,28 @@ def _not_allowed(pid: int) -> KillResult:
         win32_error=0,
         others_may_have_received=False,
         process_not_ended=False,
+        ctrl_c_ignored=False,
+        sent_break=False,
+        gui_program=False,
         exited=None,
         forced=False,
     )
+
+
+def _run_exists(pid: int, as_json: bool) -> int:
+    """-0: whether the process exists; nothing is sent."""
+    result = dataclasses.replace(kill(pid, 0, reject=False), signal="0", method=None)
+    if as_json:
+        print(_json(result, result.ok))
+    elif result.ok:
+        print(f"Process {pid} exists.")
+    elif result.status == "permission":
+        print(
+            f"Process {pid} exists, but this account can't open it (win32 error {result.win32_error}).", file=sys.stderr
+        )
+    else:
+        _report(result)
+    return _EXIT_CODES[result.status]
 
 
 def _run_one(
@@ -217,6 +301,7 @@ def _run_tree(
     as_json: bool,
 ) -> int:
     allowed = options.pop("allow_terminate")
+    end_prompt = bool(options.pop("end_batch_prompt", False))
     options.pop("allow_console_wide", None)
     options.pop("close_ends_process", None)
     wait = None if wait_ms is None else wait_ms / 1000
@@ -228,19 +313,21 @@ def _run_tree(
                 pid,
                 sig,
                 wait=wait,
-                include_root=include_root,
+                descendants_only=not include_root,
+                end_batch_prompt=end_prompt,
                 tree=True,
                 methods=options.pop("methods", None),
                 trace=options.pop("trace", False),
                 **options,  # type: ignore[arg-type,unused-ignore]
             )
             request.flags &= ~_FLAG_ALLOW_TERMINATE
-            result = _finish_tree(_tree(pid, request), False)
+            result = _finish_tree(_tree(pid, request), False, include_root)
         else:
             result = kill_tree(
                 pid,
                 sig,
-                include_root=include_root,
+                descendants_only=not include_root,
+                end_batch_prompt=end_prompt,
                 wait=wait,
                 reject=False,
                 **options,  # type: ignore[arg-type]
@@ -264,29 +351,89 @@ def _run_tree(
         print(_json(result, code == 0))
         return code
 
-    if result.list_status != "ok":
+    if result.list_status == "no-such-process" and not include_root:
+        print(f"Error: process {pid} has no child processes, or doesn't exist.", file=sys.stderr)
+    elif result.list_status != "ok":
         print(f"Error: can't signal the tree of {pid} ({result.list_status}); nothing sent.", file=sys.stderr)
     if result.unopened:
         print(
             f"Error: {result.unopened} child process(es) can't be opened by this process and won't be signaled.",
             file=sys.stderr,
         )
-    elif result.list_status == "ok" and not result.processes:
-        print(f"Error: process {pid} has no child processes.", file=sys.stderr)
     for entry in result.processes:
         if entry.skipped:
             print(
                 f"Skipped process {entry.pid} (cmd.exe with child processes): it goes on when they exit; given {sig} "
                 'it would ask "Terminate batch job (Y/N)?" and wait.'
             )
+            if entry.forced:
+                print(
+                    f"Ending process {entry.pid}: a child of it ended by Ctrl+C, so it was waiting at "
+                    '"Terminate batch job (Y/N)?".'
+                )
         elif entry.status == "no-such-process":
             print(f"Process {entry.pid} has already exited.")
         else:
             _report(entry)
     if wait_ms is not None:
         for entry in result.processes:
-            if entry.exited is not None:  # a skipped cmd.exe is never forced
+            if entry.exited is not None:  # a skipped cmd.exe is never forced at force_after_ms
                 _report_wait(entry, wait_ms, None if entry.skipped else force_after_ms)
+    return code
+
+
+def _run_service(
+    name: str, wait_ms: int | None, force_after_ms: int | None, options: dict[str, object], as_json: bool
+) -> int:
+    if sys.platform != "win32":
+        print("--service is supported on Windows only.", file=sys.stderr)
+        return _USAGE
+    try:
+        r = stop_service(
+            name,
+            wait=None if wait_ms is None else wait_ms / 1000,
+            force_after=None if force_after_ms is None else force_after_ms / 1000,
+            reject=False,
+            ctrl_c_exit_code=bool(options.get("ctrl_c_exit_code")),
+            trace=bool(options.get("trace")),
+        )
+    except NativeLoadError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return _EXIT_CODES["system"]
+    code = _EXIT_CODES.get(r.status, 0) if not r.ok else 0
+    if r.ok and wait_ms is not None:
+        code = 0 if r.exited else _STILL_RUNNING
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "ok": r.ok,
+                    "requested": r.status == "requested",
+                    "service": name,
+                    "pid": r.pid,
+                    "status": r.status,
+                    "win32_error": r.win32_error,
+                    "exited": r.exited,
+                    "forced": r.forced,
+                },
+                separators=(",", ":"),
+            )
+        )
+        return code
+    if not r.ok:
+        print(
+            f"Error: could not stop service {name}: {r.status.replace('-', ' ')} (win32 error {r.win32_error}).",
+            file=sys.stderr,
+        )
+        return code
+    print(f"Stop requested. service: {name} | pid: {r.pid}")
+    if r.forced:
+        print(f"Service {name} had not stopped after {force_after_ms} ms: its process was ended.")
+    if wait_ms is not None:
+        if r.exited:
+            print(f"Service {name} stopped.")
+        else:
+            print(f"Service {name} has not stopped after {wait_ms} ms.", file=sys.stderr)
     return code
 
 
@@ -294,14 +441,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Runs the command with argv (sys.argv[1:] by default) and returns its exit code."""
     args = sys.argv[1:] if argv is None else list(argv)
     if not args:
-        print("Not enough argument. Use -h for help.", file=sys.stderr)
-        return _USAGE
+        return _usage("Not enough argument.")
     sig: str | None = None
     pid_text: str | None = None
     wait_ms: int | None = None
     force_after_ms: int | None = None
     close_end_ms = 0
     tree = children = as_json = False
+    service: str | None = None
     options: dict[str, object] = {"allow_terminate": False}
     for arg in args:
         if arg == "-h":
@@ -321,6 +468,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             options["methods"] = names
         elif arg == "--allow-console-wide":
             options["allow_console_wide"] = True
+        elif arg == "--allow-end-session":
+            options["allow_end_session"] = True
+        elif arg == "--allow-thread-quit":
+            options["allow_thread_quit"] = True
+        elif arg == "--break-if-ctrl-c-ignored":
+            options["break_if_ctrl_c_ignored"] = True
+        elif arg == "--ctrl-c-exit-code":
+            options["ctrl_c_exit_code"] = True
         elif arg == "--allow-terminate":
             options["allow_terminate"] = True
         elif arg.startswith("--wait="):
@@ -338,14 +493,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             if value is None:
                 return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds).")
             close_end_ms = value
+        elif arg.startswith("--service="):
+            service = arg[len("--service=") :]
+            if not service:
+                return _usage("--service needs a service name.")
         elif arg == "--tree":
             tree = True
-        elif arg == "--children":
+        elif arg == "--descendants-only":
             children = True
+        elif arg == "--end-batch-prompt":
+            options["end_batch_prompt"] = True
         elif arg == "--trace":
             options["trace"] = True
         elif arg == "--json":
             as_json = True
+        elif arg.startswith("--"):  # every signal name has one dash
+            return _usage(f"Unknown option {arg}. A value goes after =, as in --wait=5000.")
         elif arg.startswith("-"):
             if arg not in _SIGNALS:
                 return _usage(f"Signal type {arg} not supported.")
@@ -357,9 +520,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             pid_text = arg
 
+    if service is not None:
+        allowed = {"allow_terminate", "trace", "ctrl_c_exit_code"}
+        if sig or pid_text or tree or children or close_end_ms or set(options) - allowed or options["allow_terminate"]:
+            return _usage(
+                "--service takes no signal or pid, and of the options only --wait, --force-after, "
+                "--ctrl-c-exit-code, --trace and --json."
+            )
+        if force_after_ms is not None:
+            if wait_ms is None:
+                wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
+            elif wait_ms < force_after_ms:
+                return _usage("--wait can't be less than --force-after.")
+        return _run_service(service, wait_ms, force_after_ms, options, as_json)
     if sig is None or pid_text is None:
-        print("Not enough argument. Use -h for help.", file=sys.stderr)
-        return _USAGE
+        return _usage("Not enough argument.")
     digits = pid_text.lstrip("0") if pid_text.isascii() and pid_text.isdigit() else ""
     pid = int(digits) if 0 < len(digits) <= 10 else 0  # longer can't be a PID (and int() may refuse it)
     if not 0 < pid <= (0xFFFFFFFF if sys.platform == "win32" else 0x7FFFFFFF):  # as os.kill takes them
@@ -368,14 +543,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sys.platform == "win32" and pid & 3:
         print(f"Invalid pid: {pid_text} (a Windows process ID never has its two low bits set)", file=sys.stderr)
         return _USAGE
+    if sig == "0" and (
+        tree
+        or children
+        or close_end_ms
+        or wait_ms is not None
+        or force_after_ms is not None
+        or set(options) - {"allow_terminate"}
+        or options["allow_terminate"]
+    ):
+        return _usage("-0 only checks that the process exists: no option but --json goes with it.")
     if close_end_ms and sig != "SIGCLOSE":
         return _usage("--close-ends-process applies to -SIGCLOSE only.")
     if tree and children:
-        return _usage("--tree and --children can't be used together.")
+        return _usage("--tree and --descendants-only can't be used together.")
+    if options.get("end_batch_prompt") and not (tree or children):
+        return _usage("--end-batch-prompt is for --tree and --descendants-only.")
     if (tree or children) and close_end_ms:
-        return _usage("--close-ends-process can't be used with --tree or --children.")
+        return _usage("--close-ends-process can't be used with --tree or --descendants-only.")
     if (tree or children) and options.get("allow_console_wide"):
-        return _usage("--tree and --children signal each process alone: not with --allow-console-wide.")
+        return _usage("--tree and --descendants-only signal each process alone: not with --allow-console-wide.")
     if force_after_ms is not None:
         if sig == "SIGKILL":
             return _usage("--force-after doesn't apply to -SIGKILL.")
@@ -386,9 +573,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         options["force_after"] = force_after_ms / 1000
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000
-    if tree or children:
-        return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
-    return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
+    try:
+        if sig == "0":
+            return _run_exists(pid, as_json)
+        if tree or children:
+            return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
+        return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
+    except NativeLoadError as error:  # no library, or the wrong one: what to reinstall, not a traceback
+        print(f"Error: {error}", file=sys.stderr)
+        return _EXIT_CODES["system"]
 
 
 if __name__ == "__main__":

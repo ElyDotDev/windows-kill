@@ -14,6 +14,10 @@
  *       wk::try_send_handle(h, wk::signal::sigint);
  *   }
  *
+ *   wk::send_wait(pid, wk::signal::sigint, {}, {10000, 5000});  // wait 10 s, end it after 5 s
+ *   wk::tree_result t = wk::send_tree(pid, wk::signal::sigint); // one entry per process
+ *   wk::stop_service(L"MyService", {}, {30000, 20000});         // usually needs administrator rights
+ *
  * send() returns normally for wk::status::ok and wk::status::requested. A requested result
  * (WK_SIGTERM) means the request was posted but the target may still refuse it, so check
  * r.requested() when that matters. Everything else throws wk::error, which carries the result.
@@ -25,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -38,6 +43,7 @@ enum class signal : int {
     sigbreak = WK_SIGBREAK,
     sigint = WK_SIGINT,
     sigclose = WK_SIGCLOSE,
+    sigshutdown = WK_SIGSHUTDOWN,
     sigkill = WK_SIGKILL,
     sigterm = WK_SIGTERM,
 };
@@ -52,6 +58,7 @@ enum class status : int {
     system = WK_ERR_SYSTEM,
     requested = WK_REQUESTED,
     buffer_too_small = WK_ERR_BUFFER_TOO_SMALL,
+    cancelled = WK_ERR_CANCELLED,
 };
 
 enum class reason : int {
@@ -73,6 +80,7 @@ enum class method : std::uint32_t {
     kernel32_lookup = WK_METHOD_KERNEL32_LOOKUP,
     window_close = WK_METHOD_WINDOW_CLOSE,
     terminate = WK_METHOD_TERMINATE,
+    service_control = WK_METHOD_SERVICE_CONTROL, /* process_result::method_used of a service stop only */
     defaults = WK_METHOD_DEFAULT,
 };
 
@@ -82,6 +90,10 @@ enum class flag : std::uint32_t {
     debug_trace = WK_FLAG_DEBUG_TRACE,
     allow_terminate = WK_FLAG_ALLOW_TERMINATE,
     allow_console_wide = WK_FLAG_ALLOW_CONSOLE_WIDE,
+    allow_end_session = WK_FLAG_ALLOW_END_SESSION,
+    allow_thread_quit = WK_FLAG_ALLOW_THREAD_QUIT,
+    break_if_ctrl_c_ignored = WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
+    ctrl_c_exit_code = WK_FLAG_CTRL_C_EXIT_CODE,
 };
 
 constexpr method operator|(method a, method b) noexcept {
@@ -111,12 +123,14 @@ struct options {
 struct result {
     wk::status status = wk::status::ok;
     wk::method method_used = wk::method::none; /* the method that delivered, or none */
-    std::uint32_t win32_error = 0;     /* GetLastError() of the failing attempt, 0 if none */
-    wk::reason reason = wk::reason::none;  /* why, when status is method_unavailable */
-    std::uint32_t notes = 0;               /* WK_NOTE_* bits about a delivered send */
+    std::uint32_t win32_error = 0;             /* GetLastError() of the failing attempt, 0 if none */
+    wk::reason reason = wk::reason::none;      /* why, when status is method_unavailable */
+    std::uint32_t notes = 0;                   /* WK_NOTE_* bits about a delivered send */
 
     /* True for ok and requested: the signal was sent or the request was posted. */
-    [[nodiscard]] constexpr bool succeeded() const noexcept { return status == wk::status::ok || status == wk::status::requested; }
+    [[nodiscard]] constexpr bool succeeded() const noexcept {
+        return status == wk::status::ok || status == wk::status::requested;
+    }
     /* True when the request was only posted (WK_SIGTERM); the target may still refuse it. */
     [[nodiscard]] constexpr bool requested() const noexcept { return status == wk::status::requested; }
     constexpr explicit operator bool() const noexcept { return succeeded(); }
@@ -129,6 +143,13 @@ struct result {
     }
     /* sigclose with close_end_ms: sent, but the process is still running and could not be ended. */
     [[nodiscard]] constexpr bool process_not_ended() const noexcept { return (notes & WK_NOTE_PROCESS_NOT_ENDED) != 0; }
+    /* sigint sent, but the process ignores Ctrl+C (WK_NOTE_CTRL_C_IGNORED): sigbreak reaches it. */
+    [[nodiscard]] constexpr bool ctrl_c_ignored() const noexcept { return (notes & WK_NOTE_CTRL_C_IGNORED) != 0; }
+    /* flag::break_if_ctrl_c_ignored: sigbreak went out instead (WK_NOTE_SENT_BREAK). */
+    [[nodiscard]] constexpr bool sent_break() const noexcept { return (notes & WK_NOTE_SENT_BREAK) != 0; }
+    /* A console event went to a GUI program: its own Ctrl handler ran, or without one it was ended
+     * (WK_NOTE_GUI_PROGRAM). */
+    [[nodiscard]] constexpr bool gui_program() const noexcept { return (notes & WK_NOTE_GUI_PROGRAM) != 0; }
 };
 
 [[nodiscard]] inline const char* to_string(status s) noexcept {
@@ -193,7 +214,8 @@ inline wk_result empty_c_result() noexcept {
 [[nodiscard]] inline result try_send(std::uint32_t pid, signal sig, const options& opts = {}) noexcept {
     const wk_options c_opts = detail::to_c(opts);
     wk_result r = detail::empty_c_result();
-    wk_send(pid, static_cast<wk_signal>(sig), &c_opts, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_send(pid, static_cast<wk_signal>(sig), &c_opts, &r));
     return detail::from_c(r);
 }
 
@@ -214,7 +236,8 @@ inline result send(std::uint32_t pid, signal sig, const options& opts = {}) {
 [[nodiscard]] inline result try_send_handle(void* process, signal sig, const options& opts = {}) noexcept {
     const wk_options c_opts = detail::to_c(opts);
     wk_result r = detail::empty_c_result();
-    wk_send_handle(process, static_cast<wk_signal>(sig), &c_opts, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_send_handle(process, static_cast<wk_signal>(sig), &c_opts, &r));
     return detail::from_c(r);
 }
 
@@ -227,10 +250,244 @@ inline result send_handle(void* process, signal sig, const options& opts = {}) {
     return r;
 }
 
+/* Whether process pid exists, as wk_process_exists tells (ok, no_such_process, permission, ...). Never throws. */
+[[nodiscard]] inline result try_process_exists(std::uint32_t pid) noexcept {
+    wk_result r = detail::empty_c_result();
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_process_exists(pid, &r));
+    return detail::from_c(r);
+}
+
+/*
+ * Whether process pid exists: true when it does, even one this process may not open (permission); false when no
+ * process has that PID. Throws wk::error otherwise (a PID with its low bits set, a failed open).
+ */
+inline bool process_exists(std::uint32_t pid) {
+    const result r = try_process_exists(pid);
+    if (r.status == status::ok || r.status == status::permission) {
+        return true;
+    }
+    if (r.status == status::no_such_process) {
+        return false;
+    }
+    throw error(r);
+}
+
+/* What to wait for after a send (wk_wait_options). The defaults: no wait, no force. */
+struct wait_options {
+    std::uint32_t wait_ms = WK_NO_WAIT;         /* how long to wait for the exit; WK_NO_WAIT: not at all */
+    std::uint32_t force_after_ms = WK_NO_FORCE; /* end it if still running then; WK_NO_FORCE: never */
+    std::uint32_t tree_flags = 0;               /* send_tree only: WK_TREE_DESCENDANTS_ONLY, WK_TREE_END_BATCH_PROMPT */
+};
+
+/* A send with its wait, for one process (wk_process_result). */
+struct process_result : result {
+    std::uint32_t pid = 0;
+    int exited = -1;      /* 1: exited within the wait; 0: still running; -1: not waited for */
+    bool forced = false;  /* still running at force_after_ms, and ending it was accepted */
+    bool skipped = false; /* send_tree: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break */
+};
+
+/*
+ * Thrown by send_wait(), send_wait_handle() and stop_service(): a wk::error that keeps the whole process_result, so a
+ * caller still learns its pid, exited and forced (a service whose process was ended before its status read failed).
+ */
+class process_error : public error {
+public:
+    explicit process_error(const wk::process_result& r) : error(r), process_result_(r) {}
+
+    [[nodiscard]] const wk::process_result& process_result() const noexcept { return process_result_; }
+
+private:
+    wk::process_result process_result_;
+};
+
+/* What send_tree did: one entry per process, deepest first, the root last. */
+struct tree_result {
+    std::vector<process_result> entries;
+    std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled */
+};
+
+/*
+ * Ends a wait from another thread (wk_cancel): set() wakes it at once, and nothing is forced after it. A call
+ * whose cancel is set before its signal is sent sends nothing: status::cancelled.
+ * Owns the C object; move-only. Keep it alive while a call uses it. Throws wk::error (system) if it
+ * can't be made.
+ */
+class cancel {
+public:
+    cancel() : handle_(wk_cancel_create()) {
+        if (handle_ == nullptr) {
+            wk::result r;
+            r.status = wk::status::system;
+            throw error(r);
+        }
+    }
+    ~cancel() {
+        if (handle_ != nullptr) {
+            wk_cancel_free(handle_);
+        }
+    }
+    cancel(const cancel&) = delete;
+    cancel& operator=(const cancel&) = delete;
+    cancel(cancel&& other) noexcept : handle_(std::exchange(other.handle_, nullptr)) {}
+    cancel& operator=(cancel&& other) noexcept {
+        if (this != &other) {
+            if (handle_ != nullptr) {
+                wk_cancel_free(handle_);
+            }
+            handle_ = std::exchange(other.handle_, nullptr);
+        }
+        return *this;
+    }
+
+    void set() const noexcept { wk_cancel_set(handle_); }
+    [[nodiscard]] wk_cancel* get() const noexcept { return handle_; }
+
+private:
+    wk_cancel* handle_;
+};
+
+namespace detail {
+
+inline wk_wait_options to_c(const wait_options& w) noexcept {
+    return wk_wait_options{static_cast<std::uint32_t>(sizeof(wk_wait_options)), w.wait_ms, w.force_after_ms,
+                           w.tree_flags};
+}
+
+inline wk_process_result empty_c_process_result() noexcept {
+    wk_process_result r{};
+    r.struct_size = static_cast<std::uint32_t>(sizeof(wk_process_result));
+    return r;
+}
+
+inline process_result from_c(const wk_process_result& r) noexcept {
+    process_result out;
+    static_cast<result&>(out) = result{static_cast<wk::status>(r.status), static_cast<wk::method>(r.method_used),
+                                       r.win32_error, static_cast<wk::reason>(r.reason), r.notes};
+    out.pid = r.pid;
+    out.exited = r.exited;
+    out.forced = r.forced != 0;
+    out.skipped = r.skipped != 0;
+    return out;
+}
+
+inline wk_cancel* to_c(const cancel* c) noexcept {
+    return c != nullptr ? c->get() : nullptr;
+}
+
+inline process_result checked(const process_result& r) {
+    if (!r.succeeded()) {
+        throw process_error(r);
+    }
+    return r;
+}
+
+} // namespace detail
+
+/* Sends, then waits (wk_send_wait). Never throws, so check the result. cancel may be null. */
+[[nodiscard]] inline process_result try_send_wait(std::uint32_t pid, signal sig, const options& opts = {},
+                                                  const wait_options& wait = {},
+                                                  const cancel* cancel_by = nullptr) noexcept {
+    const wk_options c_opts = detail::to_c(opts);
+    const wk_wait_options c_wait = detail::to_c(wait);
+    wk_process_result r = detail::empty_c_process_result();
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_send_wait(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &r));
+    return detail::from_c(r);
+}
+
+/* Like try_send_wait, but throws wk::process_error unless the send was ok or requested. */
+inline process_result send_wait(std::uint32_t pid, signal sig, const options& opts = {}, const wait_options& wait = {},
+                                const cancel* cancel_by = nullptr) {
+    return detail::checked(try_send_wait(pid, sig, opts, wait, cancel_by));
+}
+
+/* try_send_wait for a process handle you hold (not closed), as wk_send_wait_handle. */
+[[nodiscard]] inline process_result try_send_wait_handle(void* process, signal sig, const options& opts = {},
+                                                         const wait_options& wait = {},
+                                                         const cancel* cancel_by = nullptr) noexcept {
+    const wk_options c_opts = detail::to_c(opts);
+    const wk_wait_options c_wait = detail::to_c(wait);
+    wk_process_result r = detail::empty_c_process_result();
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(
+        wk_send_wait_handle(process, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &r));
+    return detail::from_c(r);
+}
+
+/* Like try_send_wait_handle, but throws wk::process_error unless the send was ok or requested. */
+inline process_result send_wait_handle(void* process, signal sig, const options& opts = {},
+                                       const wait_options& wait = {}, const cancel* cancel_by = nullptr) {
+    return detail::checked(try_send_wait_handle(process, sig, opts, wait, cancel_by));
+}
+
+/*
+ * Sends to a process tree (wk_send_tree). Throws wk::error when the tree can't be listed (nothing was sent
+ * then); each process's own outcome is in its entry, so check them.
+ */
+inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts = {}, const wait_options& wait = {},
+                             const cancel* cancel_by = nullptr) {
+    const wk_options c_opts = detail::to_c(opts);
+    const wk_wait_options c_wait = detail::to_c(wait);
+    wk_tree_result c_tree{};
+    c_tree.struct_size = static_cast<std::uint32_t>(sizeof(wk_tree_result));
+    c_tree.entry_size = static_cast<std::uint32_t>(sizeof(wk_process_result));
+    wk_process_result* c_entries = nullptr;
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(
+        wk_send_tree(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &c_entries, &c_tree));
+    /* Freed however this ends, a bad_alloc below included. */
+    const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(c_entries, wk_free_results);
+    if (c_tree.status != WK_OK) {
+        wk::result r;
+        r.status = static_cast<wk::status>(c_tree.status);
+        r.win32_error = c_tree.win32_error;
+        throw error(r);
+    }
+    tree_result out;
+    out.unopened = c_tree.unopened;
+    out.entries.reserve(c_tree.count);
+    for (std::uint32_t i = 0; i < c_tree.count; ++i) {
+        out.entries.push_back(detail::from_c(c_entries[i]));
+    }
+    return out;
+}
+
+/* Stops a Windows service by its service name (wk_stop_service). Never throws, so check the result. */
+[[nodiscard]] inline process_result try_stop_service(const wchar_t* name, const options& opts = {},
+                                                     const wait_options& wait = {},
+                                                     const cancel* cancel_by = nullptr) noexcept {
+    const wk_options c_opts = detail::to_c(opts);
+    const wk_wait_options c_wait = detail::to_c(wait);
+    wk_process_result r = detail::empty_c_process_result();
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_stop_service(name, &c_opts, &c_wait, detail::to_c(cancel_by), &r));
+    return detail::from_c(r);
+}
+
+/* Like try_stop_service, but throws wk::process_error unless the stop was requested. */
+inline process_result stop_service(const wchar_t* name, const options& opts = {}, const wait_options& wait = {},
+                                   const cancel* cancel_by = nullptr) {
+    return detail::checked(try_stop_service(name, opts, wait, cancel_by));
+}
+
+/*
+ * Where the helper executables are (wk_set_helper_dir): an absolute path, or null or "" for the library's
+ * own folder. Throws wk::error (invalid_argument) for anything else; nothing changes then.
+ */
+inline void set_helper_dir(const wchar_t* directory) {
+    const wk_status status = wk_set_helper_dir(directory);
+    if (status != WK_OK) {
+        wk::result r;
+        r.status = static_cast<wk::status>(status);
+        throw error(r);
+    }
+}
+
 class descendants;
 namespace detail {
-template <typename Open>
-descendants open_descendants(Open open);
+template <typename Open> descendants open_descendants(Open open);
 } // namespace detail
 
 /*
@@ -272,8 +529,7 @@ public:
     }
 
 private:
-    template <typename Open>
-    friend descendants detail::open_descendants(Open open);
+    template <typename Open> friend descendants detail::open_descendants(Open open);
 
     void close() noexcept {
         wk_close_handles(handles_.data(), static_cast<std::uint32_t>(handles_.size()));
@@ -287,8 +543,7 @@ private:
 namespace detail {
 
 /* Lists with room for most trees, and asks again with the count needed while the tree is larger. */
-template <typename Open>
-descendants open_descendants(Open open) {
+template <typename Open> descendants open_descendants(Open open) {
     std::vector<void*> buffer(64, nullptr);
     for (int attempt = 0;; ++attempt) {
         std::uint32_t count = 0;
@@ -314,10 +569,10 @@ descendants open_descendants(Open open) {
 
 /* The descendants of process `pid`, deepest first. Throws wk::error (no_such_process, permission, ...). */
 [[nodiscard]] inline descendants open_descendants(std::uint32_t pid) {
-    return detail::open_descendants([pid](void** handles, std::uint32_t capacity, std::uint32_t* count,
-                                         std::uint32_t* unopened) {
-        return wk_open_descendants(pid, handles, capacity, count, unopened);
-    });
+    return detail::open_descendants(
+        [pid](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
+            return wk_open_descendants(pid, handles, capacity, count, unopened);
+        });
 }
 
 /*
@@ -325,10 +580,10 @@ descendants open_descendants(Open open) {
  * not closed). Throws wk::error.
  */
 [[nodiscard]] inline descendants open_descendants_handle(void* process) {
-    return detail::open_descendants([process](void** handles, std::uint32_t capacity, std::uint32_t* count,
-                                             std::uint32_t* unopened) {
-        return wk_open_descendants_handle(process, handles, capacity, count, unopened);
-    });
+    return detail::open_descendants(
+        [process](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
+            return wk_open_descendants_handle(process, handles, capacity, count, unopened);
+        });
 }
 
 struct version_info {
@@ -343,7 +598,7 @@ inline version_info version() noexcept {
     return version_info{(v >> 16) & 0xFFu, (v >> 8) & 0xFFu, v & 0xFFu};
 }
 
-/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.8"). */
+/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.20"). */
 inline const char* version_string() noexcept {
     return wk_version_string();
 }

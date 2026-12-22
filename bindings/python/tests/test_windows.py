@@ -108,6 +108,19 @@ def test_sigkill_terminates(pids: list[int]) -> None:
     pids.extend(started)
     assert wk.kill(started[0], 9, wait=15).exited is True, "Node's (and POSIX's) number for SIGKILL"
     process.wait(15)
+    process, pid = start_stays()
+    pids.append(pid)
+    assert wk.kill(process, "SIGKILL", wait=15, ctrl_c_exit_code=True).exited is True
+    assert process.wait(15) == 0xC000013A
+
+
+def test_sigshutdown_through_kernel32(pids: list[int]) -> None:
+    process, pid = start_stays()
+    pids.append(pid)
+    result = wk.kill(process, "SIGSHUTDOWN", wait=15)
+    assert result.method == "kernel32"
+    assert result.exited is True
+    assert process.wait(15) == 0xC000013A, "no handler for it: Windows' default ends the process"
 
 
 def test_wait_times_out_when_the_process_stays(pids: list[int]) -> None:
@@ -161,7 +174,7 @@ def test_kill_tree_deepest_first_each_process_once(pids: list[int]) -> None:
 def test_kill_tree_without_the_root(pids: list[int]) -> None:
     _, started, log = start_child(depth=1)
     pids.extend(started)
-    result = wk.kill_tree(started[1], "SIGINT", include_root=False, wait=15)
+    result = wk.kill_tree(started[1], "SIGINT", descendants_only=True, wait=15)
     assert [p.pid for p in result.processes] == [started[0]]
     assert logged(log) == [f"{started[0]} SIGINT"]
     assert is_running(started[1]), "the root still runs"
@@ -183,6 +196,45 @@ def test_kill_tree_skips_a_batch_files_cmd(pids: list[int]) -> None:
     assert cmd.skipped
     assert cmd.exited is True, 'cmd.exe went on and ended, with no "Terminate batch job" question'
     assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def batch_with_a_sleeping_python() -> Path:
+    """A batch file whose Python child prints "ready <pid>" and sleeps: Ctrl+C ends it with KeyboardInterrupt,
+    that is with STATUS_CONTROL_C_EXIT, after which cmd.exe asks "Terminate batch job (Y/N)?"."""
+    batch = scratch() / "sleep.cmd"
+    code = "import os, time; print('ready', os.getpid(), flush=True); time.sleep(30)"
+    batch.write_text(f'@"{PYTHON}" -c "{code}"\r\n@echo after\r\n', encoding="utf-8")
+    return batch
+
+
+def start_batch() -> tuple[subprocess.Popen[str], list[int]]:
+    """cmd.exe running that batch file. Its stdin is a pipe left open: at the question cmd.exe reads it, and an
+    empty stdin's end of file (CI's) would end the batch by itself."""
+    return start_ready(["cmd.exe", "/d", "/c", str(batch_with_a_sleeping_python())], 1, stdin=subprocess.PIPE)
+
+
+def test_kill_tree_ends_a_cmd_left_at_the_batch_prompt(pids: list[int]) -> None:
+    process, started = start_batch()
+    pids.extend([*started, process.pid])
+    # A wait, for slow (emulated) runners: there the child can take longer than the 5 s watched without one.
+    result = wk.kill_tree(process, "SIGINT", end_batch_prompt=True, wait=30)
+    child, cmd = result.processes
+    assert child.pid == started[0]
+    assert child.ok
+    assert cmd.skipped
+    assert cmd.forced
+    assert process.wait(5) == 0xC000013A
+
+
+def test_kill_tree_leaves_a_cmd_at_the_batch_prompt_by_default(pids: list[int]) -> None:
+    process, started = start_batch()
+    pids.extend([*started, process.pid])
+    result = wk.kill_tree(process, "SIGINT")
+    assert result.processes[1].skipped
+    assert not result.processes[1].forced
+    time.sleep(3)
+    assert process.poll() is None, "still at the prompt"
+    process.kill()
 
 
 def test_kill_tree_esrch_for_no_process() -> None:
@@ -387,3 +439,14 @@ def test_the_command_forces_a_process_that_stays(pids: list[int]) -> None:
     assert done.returncode == 0, done.stderr
     result = json.loads(done.stdout)
     assert (result["ok"], result["forced"], result["exited"]) == (True, True, True)
+
+
+def test_stop_service_of_a_missing_service() -> None:
+    with pytest.raises(wk.WindowsKillError) as raised:
+        wk.stop_service("wk-no-such-service-here")
+    assert isinstance(raised.value, ProcessLookupError)
+    assert raised.value.win32_error == 1060
+    result = wk.stop_service("wk-no-such-service-here", reject=False)
+    assert not result.ok
+    assert result.status == "no-such-process"
+    assert result.win32_error == 1060

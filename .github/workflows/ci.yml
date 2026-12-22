@@ -1,5 +1,6 @@
 # Builds and tests every push to develop or master, and every pull request: the library, the command
-# line tool, the npm package (bindings/node) and the Python package (bindings/python).
+# line tool, the npm package (bindings/node) and the Python package (bindings/python). Also weekly on develop, so a
+# new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
 name: CI
 
 on:
@@ -7,12 +8,14 @@ on:
     branches: [develop, master]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * 2'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }} # the weekly run never cancels a push's
   cancel-in-progress: true
 
 jobs:
@@ -20,13 +23,40 @@ jobs:
     name: Linux (portable tests)
     runs-on: ubuntu-latest
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Configure
         run: cmake -S . -B build -DWK_WERROR=ON
       - name: Build
         run: cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  # libFuzzer with the address and undefined-behavior sanitizers, a minute per target: the command
+  # line's arguments (on Linux the library sends nothing, so only parsing runs) and the helper-folder check.
+  fuzz:
+    name: Fuzzing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          cmake -S . -B build -DWK_FUZZ=ON -DWK_BUILD_TESTS=OFF -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
+          cmake --build build --parallel --target cli_args_fuzz helper_dir_fuzz api_args_fuzz
+      - name: Fuzz
+        run: |
+          build/cli_args_fuzz -max_total_time=60 -close_fd_mask=3 -print_final_stats=1
+          build/helper_dir_fuzz -max_total_time=60 -print_final_stats=1
+          build/api_args_fuzz -max_total_time=60 -print_final_stats=1
 
   # The npm package (bindings/node) off Windows: its shape (publint, Are The Types Wrong), its types,
   # the version matching include/windows_kill.h, and the tests that run everywhere (kill is
@@ -46,18 +76,53 @@ jobs:
       run:
         working-directory: bindings/node
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci --ignore-scripts
       - run: npm run version-check
-      - run: npm run build
+      - run: npm run build -- --sourceMap
       - run: npm test
+        if: matrix.node != 24
+      # The off-Windows paths (process.kill, the wait by polling), against src/*.ts; Codecov merges them with
+      # the Windows run's.
+      - name: npm test with coverage
+        if: matrix.node == 24
+        run: |
+          node --enable-source-maps --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' \
+            --test-coverage-include='dist/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov \
+            "--test-reporter-destination=$RUNNER_TEMP/node.lcov" --test-reporter=junit \
+            "--test-reporter-destination=$RUNNER_TEMP/node-junit.xml" test/*.test.js
+          sed -i.bak -E 's#^SF:(.*/)?src/#SF:bindings/node/src/#' "$RUNNER_TEMP/node.lcov"
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.node == 24 && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/node.lcov
+          flags: node
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.node == 24 && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/node-junit.xml
+          flags: node
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
+          disable_search: true
+          fail_ci_if_error: false
       - name: Type tests
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      - name: Format (Prettier)
+        run: npm run format:check
       - name: Package checks
         run: npm run check
 
@@ -78,12 +143,22 @@ jobs:
       run:
         working-directory: bindings/python
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      # pip 25.1 or newer installs dependency groups.
-      - run: python -m pip install pip==26.3 && python -m pip install --group dev
+      # The dev tools from uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: |
+          uv export --locked --only-group dev --no-emit-project --no-header --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
       - run: python scripts/check_version.py
       - run: ruff check .
       - run: ruff format --check .
@@ -91,20 +166,63 @@ jobs:
       - run: mypy --platform win32
       - run: python -m build --wheel
       - run: twine check --strict dist/*
-      - run: python -m pip install dist/*.whl
+      # The wheel just built, by its own hash: nothing from PyPI, and nothing else under its name.
+      - run: |
+          wheel="$(ls "$PWD"/dist/*.whl)"
+          echo "windows-kill @ file://$wheel --hash=sha256:$(sha256sum "$wheel" | cut -d' ' -f1)" > "$RUNNER_TEMP/wheel.txt"
+          python -m pip install --no-deps --require-hashes -r "$RUNNER_TEMP/wheel.txt"
       - run: python -m pytest
+        if: matrix.python == '3.10' # coverage needs 3.11 or later
+      # The off-Windows paths (os.kill, pidfd, kqueue), as installed; Codecov merges them with the Windows run's.
+      - run: |
+          python -m coverage run --source=windows_kill -m pytest "--junitxml=$RUNNER_TEMP/python-junit.xml"
+          python -m coverage xml -o "$RUNNER_TEMP/python-coverage.xml"
+        if: matrix.python != '3.10'
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.python != '3.10' && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/python-coverage.xml
+          flags: python
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.python != '3.10' && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/python-junit.xml
+          flags: python
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
+          disable_search: true
+          fail_ci_if_error: false
 
   mingw:
     name: MinGW-w64 cross-build (x64, x86)
     runs-on: ubuntu-latest
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install MinGW-w64
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
       - name: Build x64
         run: |
-          cmake -S . -B build-x64 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
+          cmake -S . -B build-x64 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build build-x64 --parallel
+      # Formatting (.clang-format) and clang-tidy (.clang-tidy) on the Windows code paths, with the x64 build's
+      # compile commands: what scripts/check.sh c runs locally.
+      - name: clang-format and clang-tidy
+        run: |
+          python3 -m venv "$RUNNER_TEMP/clang"
+          "$RUNNER_TEMP/clang/bin/pip" install -q --require-hashes -r .github/clang-tools.txt
+          export PATH="$RUNNER_TEMP/clang/bin:$PATH"
+          git ls-files '*.c' '*.cpp' '*.h' '*.hpp' | xargs -d '\n' clang-format --dry-run --Werror
+          python3 -c "import json; print('\\n'.join(sorted({e['file'] for e in json.load(open('build-x64/compile_commands.json')) if '/_deps/' not in e['file']})))" |
+            xargs -d '\n' -P "$(nproc)" -n 1 clang-tidy -p build-x64 --quiet
       - name: Build x86
         run: |
           cmake -S . -B build-x86 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
@@ -121,34 +239,97 @@ jobs:
       fail-fast: false
       matrix:
         msystem: [UCRT64, MINGW32]
+        include:
+          - { msystem: UCRT64, coverage: true }
+          # Coverage of the 32-bit paths (a 32-bit caller, the x86 helper); MSYS2 has no 32-bit gcovr, so the
+          # UCRT64 one runs, reading this build with MINGW32's own gcov (first on the shell's PATH).
+          - { msystem: MINGW32, coverage: true, gcovr: mingw-w64-ucrt-x86_64-gcovr }
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: ${{ matrix.msystem }}
           update: false
           suppress-deprecation-warnings: ${{ matrix.msystem == 'MINGW32' && 'msystem-mingw32' || '' }}
-          pacboy: gcc:p cmake:p ninja:p
+          pacboy: gcc:p cmake:p ninja:p ${{ matrix.coverage && !matrix.gcovr && 'gcovr:p' || '' }}
+          install: ${{ matrix.gcovr || '' }}
       - name: Build
         shell: msys2 {0}
+        env:
+          # Atomic counters: the stress test's threads run the same lines at once, and plain ones can go negative.
+          COVERAGE: ${{ matrix.coverage && '--coverage -fprofile-update=prefer-atomic' || '' }}
+          # Coverage's runtime needs libwinpthread-1.dll; -static builds it in, as the services the tests start run
+          # with the system PATH, which has no MSYS2 folder.
+          COVERAGE_LINK: ${{ matrix.coverage && '--coverage -static' || '' }}
+          # Unoptimized for coverage: optimized code reports lines inside a run function as never run.
+          BUILD_TYPE: ${{ matrix.coverage && 'Debug' || 'Release' }}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
+            "-DCMAKE_CXX_FLAGS=$COVERAGE" "-DCMAKE_EXE_LINKER_FLAGS=$COVERAGE_LINK" "-DCMAKE_SHARED_LINKER_FLAGS=$COVERAGE_LINK"
           cmake --build build --parallel
       # Run from the MSYS2 shell, which starts Windows programs with Ctrl+C turned off: the tests turn it
       # back on for the processes they start (test_support.hpp), so they must pass here too.
       - name: Test
         shell: msys2 {0}
-        run: ctest --test-dir build -LE integration --output-on-failure
+        run: ctest --test-dir build -LE integration --output-on-failure --output-junit junit-unit.xml
       # The integration tests start real console and GUI processes, one at a time.
       - name: Integration tests
         shell: msys2 {0}
-        run: ctest --test-dir build -L integration --output-on-failure
+        run: ctest --test-dir build -L integration --output-on-failure --output-junit junit-integration.xml
+      # A service that fails to start says why only to the Service Control Manager: its events, and what the
+      # test service loads.
+      - name: Service failures
+        if: failure()
+        shell: msys2 {0}
+        run: |
+          objdump -p build/wk_test_service.exe | grep 'DLL Name' || true
+          powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'; StartTime=(Get-Date).AddHours(-1)} -ErrorAction SilentlyContinue | Where-Object Message -match 'wk-test' | Format-List TimeCreated, Id, Message"
+      # Line and branch coverage of the library, the CLI and the helper from every test above, on the run's
+      # summary page. Branches the compiler adds for exceptions and unreachable code are left out: only the
+      # source's own conditions count.
+      - name: Coverage
+        if: matrix.coverage
+        shell: msys2 {0}
+        env:
+          MSYSTEM_NAME: ${{ matrix.msystem }}
+        run: |
+          gcovr=gcovr; [ -x /ucrt64/bin/python ] && [ "$MSYSTEM_NAME" != UCRT64 ] && gcovr="/ucrt64/bin/python -m gcovr"
+          $gcovr --root . --filter 'src/' --filter 'cli/' --filter 'include/' --exclude-throw-branches --exclude-unreachable-branches \
+            --print-summary --txt build/coverage.txt --cobertura build/coverage.xml build
+          { echo "### C library, CLI and helper: coverage (MinGW-w64 $MSYSTEM_NAME on Windows)"; echo '```'; cat build/coverage.txt; echo '```'; } >> "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: build/coverage.xml
+          flags: c
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: build/junit-unit.xml,build/junit-integration.xml
+          flags: c
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
+          disable_search: true
+          fail_ci_if_error: false
 
   msvc:
     name: MSVC (x86, x64, ARM64)
     runs-on: windows-latest
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # node-api-headers, for the Node.js addon.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -212,6 +393,30 @@ jobs:
           name: python-bins
           path: python-bins/
           if-no-files-found: error
+      # windows-kill.exe per architecture, as the PowerShell module carries it.
+      - name: Collect the PowerShell module's binaries
+        shell: pwsh
+        run: ./bindings/powershell/stage.ps1 -Build build-msvc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: powershell-bins
+          path: bindings/powershell/WindowsKill/bin/
+          if-no-files-found: error
+      # The shared scenarios' target (tests/vectors/scenarios.json) per architecture, for every package's tests:
+      # each picks its own, since a caller of another architecture takes other paths (the cross-architecture
+      # tests cover those).
+      - name: Collect the shared scenarios' targets
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'x86', 'arm64') {
+            New-Item -ItemType Directory -Force "scenario-targets/$arch" | Out-Null
+            Copy-Item "build-msvc/$arch/Release/wk_scenario_target.exe" "scenario-targets/$arch/"
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-targets
+          path: scenario-targets/
+          if-no-files-found: error
 
   # The Python package's wheel with the binaries above, built and tested on Windows: x64 on the oldest
   # and the newest Python, and 32-bit Python. The x64 runs also signal a 32-bit process (through
@@ -225,13 +430,25 @@ jobs:
       matrix:
         include:
           - { python: '3.10', arch: x64, platform: win_amd64 }
-          - { python: '3.x', arch: x64, platform: win_amd64 }
+          - { python: '3.x', arch: x64, platform: win_amd64, coverage: true }
           - { python: '3.x', arch: x86, platform: win32 }
     defaults:
       run:
         working-directory: bindings/python
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: matrix.arch == 'x64'
         with:
@@ -249,27 +466,56 @@ jobs:
         with:
           name: python-bins
           path: python-bins
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Build, install and test the wheel
         shell: pwsh
         env:
           WK_WHEEL_PLATFORM: ${{ matrix.platform }}
         run: |
           python -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform())"
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
           python -m build --wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item dist/*.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest
+          if ('${{ matrix.coverage }}' -ne 'true') { python -m pytest; exit $LASTEXITCODE }
+          # Coverage of the installed package, on the run's summary page.
+          python -m coverage run --source=windows_kill -m pytest "--junitxml=$env:RUNNER_TEMP/python-junit.xml"
+          $code = $LASTEXITCODE
+          '### Python package: coverage (Windows x64)' >> $env:GITHUB_STEP_SUMMARY
+          python -m coverage report --format=markdown >> $env:GITHUB_STEP_SUMMARY
+          python -m coverage xml -o "$env:RUNNER_TEMP/python-coverage.xml"
+          exit $code
 
   # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
   # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
   # process (through wk-helper-x86.exe).
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/python-coverage.xml
+          flags: python
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/python-junit.xml
+          flags: python
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
+          disable_search: true
+          fail_ci_if_error: false
+
   node-windows:
     name: npm package on Windows (Node ${{ matrix.node }} ${{ matrix.arch }})
     needs: msvc
@@ -279,14 +525,26 @@ jobs:
       matrix:
         include:
           - { node: 22, arch: x64 }
-          - { node: 24, arch: x64 }
+          - { node: 24, arch: x64, coverage: true }
           - { node: 26, arch: x64 }
           - { node: 22, arch: x86 }
     defaults:
       run:
         working-directory: bindings/node
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.arch == 'x64'
         with:
@@ -302,7 +560,8 @@ jobs:
           node-version: 24
           architecture: x64
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      # With source maps, so coverage is reported against src/*.ts.
+      - run: npm run build -- --sourceMap
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -313,16 +572,59 @@ jobs:
           path: bindings/node/prebuilds
       - run: node -p "process.version + ' ' + process.arch"
       - run: npm test
+        if: ${{ !matrix.coverage }}
+      # The same tests with Node's own coverage of the compiled package (dist/), on the run's summary page.
+      # PowerShell, not bash: Git Bash starts Windows programs with Ctrl+C turned off, and the targets would inherit it.
+      - name: npm test with coverage
+        if: matrix.coverage
+        shell: pwsh
+        run: |
+          node --enable-source-maps --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='dist/**' `
+            --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov "--test-reporter-destination=$env:RUNNER_TEMP/node.lcov" `
+            --test-reporter=junit "--test-reporter-destination=$env:RUNNER_TEMP/node-junit.xml" (Get-Item test/*.test.js).FullName |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/node-test.txt"
+          $code = $LASTEXITCODE
+          (Get-Content "$env:RUNNER_TEMP/node.lcov") -replace '^SF:src[\\/]', 'SF:bindings/node/src/' | Set-Content "$env:RUNNER_TEMP/node.lcov"
+          $lines = Get-Content "$env:RUNNER_TEMP/node-test.txt"
+          $start = [array]::FindIndex($lines, [Predicate[string]] { $args[0] -match 'start of coverage report' })
+          $end = [array]::FindIndex($lines, [Predicate[string]] { $args[0] -match 'end of coverage report' })
+          '### npm package: coverage (Windows x64)', '```' >> $env:GITHUB_STEP_SUMMARY
+          if ($start -ge 0 -and $end -ge $start) { $lines[$start..$end] >> $env:GITHUB_STEP_SUMMARY }
+          '```' >> $env:GITHUB_STEP_SUMMARY
+          exit $code
 
   # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
   # Electron's main process, and in an Electron app packaged by electron-builder with the README's
   # asarUnpack, so the helper programs run from app.asar.unpacked.
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/node.lcov
+          flags: node
+          disable_search: true
+          fail_ci_if_error: false
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/node-junit.xml
+          flags: node
+          report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
+          disable_search: true
+          fail_ci_if_error: false
+
   node-runtimes:
     name: npm package in Bun and Electron
     needs: msvc
     runs-on: windows-latest
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -388,11 +690,127 @@ jobs:
           if ($app.ExitCode -ne 0) { throw "the packaged app exited with $($app.ExitCode)" }
 
   # ARM64 built and tested on an ARM64 machine.
+  # The library's unit and integration tests on the previous Windows Server (windows-latest is the newest):
+  # console behavior changes between Windows versions.
+  msvc-2022:
+    name: MSVC x86 and x64 on Windows Server 2022
+    runs-on: windows-2022
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build-msvc.ps1 -Out build-msvc -Arch x86,x64 # x64's tests reach 32-bit targets through x86's helper
+      - name: Build log
+        if: always()
+        shell: pwsh
+        run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
+      - name: Test x64 and x86
+        shell: pwsh
+        run: |
+          foreach ($arch in 'x64', 'x86') {
+            ctest --test-dir "build-msvc/$arch" -C Release --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      # A 32-bit caller and 64-bit targets: Ctrl+C and Ctrl+Break through the helper; kernel32's signals (SIGCLOSE,
+      # SIGSHUTDOWN, SIGTERM's close event) method-unavailable and the target left running; a GUI program without a
+      # console not attached.
+      - name: x86 caller, x64 targets
+        shell: pwsh
+        run: |
+          $x64 = Resolve-Path build-msvc/x64/Release
+          $scratch = (New-Item -ItemType Directory -Force build-msvc/cross).FullName
+          build-msvc/x86/Release/wk_helper_attach_test.exe "$x64\wk_ctrl_child.exe" $scratch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          build-msvc/x86/Release/wk_gui_test.exe "$x64\wk_gui_child.exe" "$x64\wk_ctrl_child.exe" $scratch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The CLI's exit 5: a 32-bit caller can't reach a 64-bit GUI program (no console to attach to); nothing sent.
+          $gui = Start-Process "$x64\wk_gui_child.exe" -ArgumentList "$scratch\x5.marker", "$scratch\x5.ready" -PassThru
+          while (-not (Test-Path "$scratch\x5.ready")) { Start-Sleep -Milliseconds 100 }
+          build-msvc/x86/Release/windows-kill.exe -SIGBREAK $gui.Id
+          $code = $LASTEXITCODE
+          Start-Sleep 1
+          $alive = -not $gui.HasExited
+          Stop-Process -Id $gui.Id -Force -ErrorAction SilentlyContinue
+          "exit $code, target still running: $alive"
+          if ($code -ne 5 -or -not $alive) { exit 1 }
+          exit 0 # the 5 above was expected; the step would end with it
+      # PowerShell 5.1 and 7 stop in their debugger on Ctrl+Break (they keep running, as the README says);
+      # a close request (SIGCLOSE, or SIGTERM through the console window) still ends them.
+      - name: PowerShell on Ctrl+Break
+        shell: pwsh
+        run: |
+          $wk = Resolve-Path build-msvc/x64/Release/windows-kill.exe
+          $bad = 0
+          foreach ($exe in 'powershell.exe', 'pwsh.exe') {
+            foreach ($end in '-SIGCLOSE', '-SIGTERM') {
+              # Ready once its command runs: a first start on a fresh runner takes a while, and Ctrl+Break before
+              # PowerShell's own handler is in place ends it (Windows' default).
+              $ready = Join-Path $env:RUNNER_TEMP "ps-ready-$exe$end"
+              $p = Start-Process $exe -ArgumentList '-NoProfile', '-NoExit', '-Command', "Set-Content '$ready' 1; Start-Sleep 600" -PassThru
+              for ($i = 0; $i -lt 600 -and -not (Test-Path $ready); $i++) { Start-Sleep -Milliseconds 100 }
+              Start-Sleep 1
+              & $wk -SIGBREAK $p.Id
+              $breakCode = $LASTEXITCODE
+              Start-Sleep 3
+              $afterBreak = -not $p.HasExited
+              & $wk $end $p.Id --wait=10000
+              $code = $LASTEXITCODE
+              "${exe} ${end}: Ctrl+Break exit $breakCode, running after it $afterBreak, $end exit $code, ended $($p.HasExited)"
+              if ($breakCode -ne 0 -or -not $afterBreak -or $code -ne 0 -or -not $p.HasExited) { $bad++ }
+              if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            }
+          }
+          exit $bad
+
+  # Weekly and on demand: every test built with MSVC's AddressSanitizer (x64). Its runtime DLL goes into System32 on
+  # this throwaway runner: the programs load their imports from System32 alone (DEPENDENTLOADFLAG), and the service
+  # manager starts the test service with the system PATH.
+  msvc-asan:
+    name: MSVC AddressSanitizer (weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build-asan -A x64 -DBUILD_SHARED_LIBS=ON `
+            "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /GR /EHsc /fsanitize=address /Zi" `
+            "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /fsanitize=address /Zi" `
+            "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG" "-DCMAKE_SHARED_LINKER_FLAGS=/DEBUG"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-asan --config Release --parallel
+      - name: Test
+        shell: pwsh
+        run: |
+          # The runtime of the compiler that built the tests, beside its cl.exe: another toolset's hangs every program.
+          $found = Select-String -Path build-asan/CMakeFiles/*/CMakeCXXCompiler.cmake -Pattern '^set\(CMAKE_CXX_COMPILER "(.*)"\)$'
+          $cl = $found.Matches[0].Groups[1].Value
+          Write-Output "compiler: $cl"
+          Copy-Item (Join-Path (Split-Path $cl) clang_rt.asan_dynamic-x86_64.dll) "$env:SystemRoot\System32"
+          ctest --test-dir build-asan -C Release --output-on-failure --timeout 600
+
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -426,6 +844,10 @@ jobs:
         with:
           python-version: '3.x'
           architecture: arm64
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Python package tests
         working-directory: bindings/python
         shell: pwsh
@@ -433,15 +855,15 @@ jobs:
           WK_WHEEL_PLATFORM: win_arm64
         run: |
           python -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform())"
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/stage_bin.py win_arm64 ../../build-msvc/arm64/Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m build --wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item dist/*.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
 
@@ -452,7 +874,12 @@ jobs:
     needs: msvc
     runs-on: windows-11-arm
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -479,6 +906,10 @@ jobs:
         with:
           name: python-bins
           path: python-bins
+      # The test tools from bindings/python/uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - name: Python package on x64 Python
         working-directory: bindings/python
         shell: pwsh
@@ -486,15 +917,15 @@ jobs:
           WK_WHEEL_PLATFORM: win_amd64
         run: |
           python -c "import platform, sys, sysconfig; print(sys.version, sysconfig.get_platform(), 'on', platform.machine())"
-          python -m pip install pip==26.3
+          uv export --locked --only-group test --no-emit-project --no-header --format requirements-txt -o "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --group test
+          python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
           python -m build --wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item dist/*.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
 
@@ -507,7 +938,12 @@ jobs:
       run:
         working-directory: bindings/rust
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       # The steps after the format check run even if it fails, so one run reports every problem.
       - run: cargo fmt --check
@@ -525,29 +961,71 @@ jobs:
           cp -r ../../src/core ../../src/common native/src/
           cargo package --allow-dirty
           tar -tzf target/package/windows-kill-*.crate | grep -E 'native/(include/windows_kill.h|src/core/wait.cpp|src/common/)' | head -3
+      # windows-gnu links libstdc++ in (4.0.0-beta.16): its programs import no MinGW runtime DLL, which a machine
+      # without MinGW doesn't have. Cross-built here; the tests run in the Windows job.
+      - name: windows-gnu needs no MinGW DLL
+        if: success() || failure()
+        run: |
+          sudo apt-get update && sudo apt-get install -y mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+          cargo test --no-run --target x86_64-pc-windows-gnu
+          found=0
+          for exe in $(find target/x86_64-pc-windows-gnu/debug/build -path '*/out/*.exe'); do
+            dlls=$(x86_64-w64-mingw32-objdump -p "$exe" | awk '/DLL Name/ {print $3}' | sort -u | tr '\n' ' ')
+            echo "$(basename "$exe"): $dlls"
+            found=$((found + 1))
+            if echo "$dlls" | grep -qiE 'libstdc\+\+|libgcc|libwinpthread'; then exit 1; fi
+          done
+          [ "$found" -gt 0 ]
+      # The oldest Rust that Cargo.toml's rust-version promises, for the Windows code too.
+      - name: rust-version (1.74) builds
+        if: success() || failure()
+        run: |
+          rustup toolchain install 1.74 --profile minimal --target x86_64-pc-windows-gnu
+          cargo +1.74 check --all-targets --target x86_64-pc-windows-gnu
 
   # The Rust crate on Windows, built with the msvc job's helpers embedded, as a published crate carries
   # them: real processes, waits, force_after, cancel, trees, and a send through the helper.
   rust-windows:
     name: Rust crate on Windows (${{ matrix.target }})
     needs: msvc
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-pc-windows-msvc, platform: win_amd64 }
-          - { target: i686-pc-windows-msvc, platform: win32 }
+          - { target: x86_64-pc-windows-msvc, platform: win_amd64, os: windows-latest, coverage: true }
+          - { target: i686-pc-windows-msvc, platform: win32, os: windows-latest }
+          - { target: aarch64-pc-windows-msvc, platform: win_arm64, os: windows-11-arm }
     defaults:
       run:
         working-directory: bindings/rust
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-bins
           path: python-bins
       - run: rustup toolchain install stable --profile minimal --component clippy --target ${{ matrix.target }} && rustup default stable
+      - name: Coverage tools
+        if: matrix.coverage
+        run: rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: matrix.coverage
+        with:
+          tool: cargo-llvm-cov@0.9.4
       - name: Lint and test
         shell: pwsh
         env:
@@ -555,7 +1033,23 @@ jobs:
         run: |
           cargo clippy --all-targets --target ${{ matrix.target }} -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --target ${{ matrix.target }} -- --test-threads=1
+          if ('${{ matrix.coverage }}' -ne 'true') { cargo test --target ${{ matrix.target }} -- --test-threads=1; exit $LASTEXITCODE }
+          # The crate's Rust code (the C library inside it is measured by the MinGW job), on the run's summary page.
+          cargo llvm-cov --no-report --target ${{ matrix.target }} -- --test-threads=1
+          $code = $LASTEXITCODE
+          '### Rust crate: coverage (Windows x64)', '```' >> $env:GITHUB_STEP_SUMMARY
+          cargo llvm-cov report --target ${{ matrix.target }} --summary-only >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+          cargo llvm-cov report --target ${{ matrix.target }} --lcov --output-path "$env:RUNNER_TEMP/rust.lcov"
+          exit $code
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/rust.lcov
+          flags: rust
+          disable_search: true
+          fail_ci_if_error: false
 
   # The Go module (bindings/go) off Windows: format, vet, and the tests that run everywhere. Go is on
   # the runner images.
@@ -566,7 +1060,12 @@ jobs:
       run:
         working-directory: bindings/go
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: go version
       - name: gofmt
         run: out=$(gofmt -l .) && test -z "$out" || { gofmt -d .; exit 1; }
@@ -582,18 +1081,31 @@ jobs:
   go-windows:
     name: Go module on Windows (${{ matrix.goarch }})
     needs: msvc
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { goarch: amd64, platform: win_amd64 }
-          - { goarch: '386', platform: win32 }
+          - { goarch: amd64, platform: win_amd64, os: windows-latest, coverage: true }
+          - { goarch: '386', platform: win32, os: windows-latest }
+          - { goarch: arm64, platform: win_arm64, os: windows-11-arm }
     defaults:
       run:
         working-directory: bindings/go
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-bins
@@ -608,30 +1120,67 @@ jobs:
           go vet ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The DLL next to the test program too: a runner may be elevated, and then the cache isn't used.
-          go test -c -o wktest/windowskill.test.exe .
+          go test -c -cover -o wktest/windowskill.test.exe .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item ../../python-bins/${{ matrix.platform }}/* wktest/
-          ./wktest/windowskill.test.exe '-test.v' '-test.count=1'
+          ./wktest/windowskill.test.exe '-test.v' '-test.count=1' "-test.coverprofile=$env:RUNNER_TEMP/go-cover.out"
+          $code = $LASTEXITCODE
+          if ('${{ matrix.coverage }}' -eq 'true') {
+            '### Go module: coverage (Windows amd64)', '```' >> $env:GITHUB_STEP_SUMMARY
+            go tool cover "-func=$env:RUNNER_TEMP/go-cover.out" >> $env:GITHUB_STEP_SUMMARY
+            '```' >> $env:GITHUB_STEP_SUMMARY
+          }
+          exit $code
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/go-cover.out
+          flags: go
+          disable_search: true
+          fail_ci_if_error: false
 
   # The NuGet package (bindings/dotnet) with the msvc job's binaries in runtimes/win-*/native, packed, and
   # tested as installed from that .nupkg: real processes, waits, ForceAfter, cancel, trees, the helper.
   dotnet:
-    name: NuGet package on Windows (x64)
+    name: NuGet package on Windows (${{ matrix.arch }})
     needs: msvc
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest, coverage: true }
+          - { arch: arm64, os: windows-11-arm }
     defaults:
       run:
         working-directory: bindings/dotnet
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-bins
           path: python-bins
+      - name: Format (dotnet format)
+        if: matrix.arch == 'x64'
+        run: dotnet format WindowsKill/WindowsKill.csproj --verify-no-changes
       - name: Pack and test
         shell: pwsh
         run: |
           dotnet --list-sdks
+          dotnet --info | Select-String 'RID:'
           foreach ($pair in @(@('win_amd64', 'win-x64'), @('win32', 'win-x86'), @('win_arm64', 'win-arm64'))) {
             $dir = "WindowsKill/runtimes/$($pair[1])/native"
             New-Item -ItemType Directory -Force $dir | Out-Null
@@ -639,4 +1188,562 @@ jobs:
           }
           dotnet pack WindowsKill -c Release -o artifacts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal"
+          if ('${{ matrix.coverage }}' -ne 'true') { dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal"; exit $LASTEXITCODE }
+          # Coverage of the packed WindowsKill.dll (Microsoft.CodeCoverage, part of the test SDK), on the run's summary page.
+          dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal" --collect "Code Coverage;Format=cobertura" --results-directory "$env:RUNNER_TEMP/dotnet-cover"
+          $code = $LASTEXITCODE
+          $report = Get-ChildItem "$env:RUNNER_TEMP/dotnet-cover" -Recurse -Filter *.cobertura.xml | Select-Object -First 1
+          '### NuGet package: coverage (Windows x64)', '', '| Assembly | Lines | Branches |', '| --- | --- | --- |' >> $env:GITHUB_STEP_SUMMARY
+          ([xml](Get-Content $report.FullName)).coverage.packages.package | Where-Object name -eq 'WindowsKill' | ForEach-Object {
+            "| $($_.name) | $([math]::Round([double]$_.'line-rate' * 100, 1))% | $([math]::Round([double]$_.'branch-rate' * 100, 1))% |"
+          } >> $env:GITHUB_STEP_SUMMARY
+          Copy-Item $report.FullName "$env:RUNNER_TEMP/dotnet-coverage.xml"
+          exit $code
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/dotnet-coverage.xml
+          flags: dotnet
+          disable_search: true
+          fail_ci_if_error: false
+
+  # The PowerShell module with the binaries above, tested in Windows PowerShell 5.1 and PowerShell 7, on x64
+  # and ARM64.
+  powershell:
+    name: PowerShell module on Windows (${{ matrix.arch }})
+    needs: msvc
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest, coverage: true }
+          - { arch: arm64, os: windows-11-arm }
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: powershell-bins
+          path: bindings/powershell/WindowsKill/bin
+      # On x64, with the module's line coverage from both, for Codecov.
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: ./bindings/powershell/test.ps1 -CoverageFile '${{ matrix.coverage && format('{0}/powershell51-coverage.xml', runner.temp) || '' }}'
+      - name: PowerShell 7
+        shell: pwsh
+        run: ./bindings/powershell/test.ps1 -CoverageFile '${{ matrix.coverage && format('{0}/powershell7-coverage.xml', runner.temp) || '' }}'
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ runner.temp }}/powershell51-coverage.xml,${{ runner.temp }}/powershell7-coverage.xml
+          flags: powershell
+          disable_search: true
+          fail_ci_if_error: false
+      # PSScriptAnalyzer (PSScriptAnalyzerSettings.psd1): every script's rules, 5.1 and 7 syntax, and formatting.
+      - name: PSScriptAnalyzer
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+          ./scripts/powershell-style.ps1
+
+  # The Java package with the binaries above: built with JDK 21 for Java 8 bytecode, tested on JDK 21 and,
+  # on x64 and x86, again on Java 8 (the oldest supported, through surefire's jvm).
+  java:
+    name: Java package on Windows (${{ matrix.arch }})
+    needs: msvc
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest, jdk: x64, jdkfiles: x64, java8: x64, coverage: true }
+          - { arch: x86, os: windows-latest, jdk: x64, jdkfiles: x64, java8: x86 }
+          - { arch: arm64, os: windows-11-arm, jdk: aarch64, jdkfiles: arm64 }
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scenario-targets
+          path: ${{ github.workspace }}/scenario-targets
+      - name: The shared scenarios' targets
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.java8
+        id: java8
+        with:
+          distribution: temurin
+          java-version: 8
+          architecture: ${{ matrix.java8 }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          architecture: ${{ matrix.jdk }}
+      - name: Format (Spotless)
+        if: matrix.arch == 'x64'
+        working-directory: bindings/java
+        run: mvn -B -ntp spotless:check
+      - name: Stage the binaries
+        run: ./bindings/java/stage.ps1 -From python-bins
+      # The runners run elevated, where the package never uses the user's cache folder: the tests name the
+      # staged files' folder for the JVM's architecture instead. On x64, with JaCoCo's coverage for Codecov.
+      - name: Build and test (JDK 21)
+        working-directory: bindings/java
+        run: mvn -B -ntp ${{ matrix.coverage && '-P coverage' || '' }} verify "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.jdkfiles }}"
+      - name: Test on Java 8
+        if: matrix.java8
+        working-directory: bindings/java
+        env:
+          JAVA8: ${{ steps.java8.outputs.path }}
+        run: mvn -B -ntp surefire:test "-Djvm=$env:JAVA8\bin\java.exe" "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.java8 }}"
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        if: matrix.coverage && !cancelled()
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: bindings/java/target/site/jacoco/jacoco.xml
+          flags: java
+          disable_search: true
+          fail_ci_if_error: false
+
+  # The MSYS2 recipe (packaging/msys2/PKGBUILD) built by makepkg from this commit (git archive standing in for
+  # the release's tarball), installed by pacman, and used by packaging/consumer-test: find_package, then a
+  # Ctrl+C through the installed helper. The program runs from PowerShell: the MSYS2 shell starts Windows
+  # programs with Ctrl+C turned off, and ping would inherit that.
+  msys2:
+    name: MSYS2 package (${{ matrix.msystem }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { msystem: UCRT64, os: windows-latest }
+          - { msystem: CLANG64, os: windows-latest }
+          - { msystem: CLANGARM64, os: windows-11-arm }
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        id: msys2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: false
+          install: base-devel git
+          pacboy: toolchain:p cmake:p ninja:p
+      - name: makepkg and pacman
+        shell: msys2 {0}
+        run: |
+          version=$(sed -n 's/^#define WK_VERSION_\(MAJOR\|MINOR\|PATCH\) \+\([0-9]\+\)$/\2/p' include/windows_kill.h | paste -sd.)
+          label=$(sed -n 's/^#define WK_VERSION_PRERELEASE \+"\(.*\)"$/\1/p' include/windows_kill.h)
+          pkgver=$version
+          if [ -n "$label" ]; then # as make-packages.ps1: beta.10 is beta10, 1.2 is pre12
+            version="$version-$label"
+            pkglabel=$(printf '%s' "$label" | tr -cd 'A-Za-z0-9')
+            case "$pkglabel" in [0-9]*) pkglabel="pre$pkglabel" ;; esac
+            pkgver="$pkgver$pkglabel"
+          fi
+          mkdir -p ../pkg
+          git config --global --add safe.directory "$PWD"
+          git archive --format=tar.gz --prefix="windows-kill-$version/" -o "../pkg/windows-kill-$version.tar.gz" HEAD
+          sum=$(sha256sum "../pkg/windows-kill-$version.tar.gz" | cut -d' ' -f1)
+          sed -e "s/@VERSION@/$version/; s/@PKGVER@/$pkgver/; s/@SOURCE_SHA256@/$sum/" \
+              -e 's#\.tar\.gz::[^"]*"#.tar.gz"#' packaging/msys2/PKGBUILD > ../pkg/PKGBUILD
+          grep -n '^source\|^pkgver\|^_tag' ../pkg/PKGBUILD
+          cd ../pkg
+          makepkg-mingw --syncdeps --force --noconfirm
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          pacman -Ql "$(ls *.pkg.tar.zst | sed 's/-[^-]*-[^-]*-any.pkg.tar.zst$//')"
+      - name: A program using it
+        shell: msys2 {0}
+        run: |
+          cmake -S packaging/consumer-test -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-consumer
+          ls build-consumer
+      - name: Run it
+        shell: pwsh
+        env:
+          PREFIX: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $env:PATH = "$env:PREFIX\${{ matrix.msystem }}\bin;$env:PATH" # the toolchain's runtime DLLs, as in MSYS2
+          & "$env:PREFIX/${{ matrix.msystem }}/bin/windows-kill.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build-consumer/consumer.exe
+          exit $LASTEXITCODE
+
+  # The Chocolatey, Scoop and winget packages (packaging/), filled in for the newest published release and
+  # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,
+  # and a Ctrl+C to a program on another console. They are published from 4.0.0 on (packaging/README.md).
+  packages:
+    name: Chocolatey and Scoop packages
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fill in the templates
+        shell: pwsh
+        run: |
+          $tag = gh release list -R ElyDotDev/windows-kill --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
+          if (-not $tag) { throw 'no published release' }
+          $version = $tag.Substring(1)
+          Add-Content $env:GITHUB_ENV "WK_PKG_VERSION=$version"
+          powershell -ExecutionPolicy Bypass -File scripts/make-packages.ps1 -Version $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Chocolatey
+        shell: pwsh
+        run: |
+          choco pack dist/packages/chocolatey/windows-kill.nuspec --out "$env:RUNNER_TEMP/choco" --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco install windows-kill --source "$env:RUNNER_TEMP/choco" --version $env:WK_PKG_VERSION --prerelease -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-ChildItem "$env:ChocolateyInstall/bin" -Filter 'wk-helper-*') { throw 'the helpers got shims' }
+          powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco uninstall windows-kill -y --no-progress
+          exit $LASTEXITCODE
+      # Scoop's installer at a fixed commit, checked against its hash.
+      - name: Scoop
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP/scoop-install.ps1"
+          Invoke-WebRequest https://raw.githubusercontent.com/ScoopInstaller/Install/e983215f03f87e63e341337fe106fb5fc9c35bd1/install.ps1 -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne '4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639') { throw 'Scoop installer hash mismatch' }
+          & $installer -RunAsAdmin
+          $env:Path = "$env:USERPROFILE\scoop\shims;$env:Path"
+          # A full path: Scoop reads a relative one as <bucket>/<app>.
+          scoop install (Resolve-Path dist/packages/scoop/windows-kill.json).Path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          scoop uninstall windows-kill
+          exit $LASTEXITCODE
+
+  # winget on its own runner: it isn't on the Windows Server images, and Microsoft's WinGet.Client module
+  # can't install it on Server 2025 (the bundle has no x64 package there), so Server 2022.
+  winget:
+    name: winget package
+    runs-on: windows-2022
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fill in the templates
+        shell: pwsh
+        run: |
+          $tag = gh release list -R ElyDotDev/windows-kill --exclude-drafts --limit 1 --json tagName -q '.[0].tagName'
+          if (-not $tag) { throw 'no published release' }
+          $version = $tag.Substring(1)
+          Add-Content $env:GITHUB_ENV "WK_PKG_VERSION=$version"
+          powershell -ExecutionPolicy Bypass -File scripts/make-packages.ps1 -Version $version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: winget
+        shell: pwsh
+        run: |
+          Install-Module Microsoft.WinGet.Client -RequiredVersion 1.29.380 -Repository PSGallery -Scope CurrentUser -Force
+          Repair-WinGetPackageManager -AllUsers -Force -Latest
+          $env:Path = "$env:LOCALAPPDATA\Microsoft\WindowsApps;$env:Path"
+          winget --version
+          $manifest = (Get-ChildItem dist/packages/winget/manifests/e/ElyDotDev/WindowsKill -Directory)[0].FullName
+          winget validate --manifest $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest $manifest --accept-source-agreements --accept-package-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # winget puts the package's folder on the user's PATH, which this session hasn't read yet.
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          powershell -ExecutionPolicy Bypass -File packaging/test-installed.ps1 -Version $env:WK_PKG_VERSION
+          exit $LASTEXITCODE
+
+  # The vcpkg port (packaging/vcpkg) built from this commit instead of a release's tarball, as a DLL
+  # (x64-windows) and statically (x64-windows-static); then packaging/consumer-test, built against each,
+  # sends Ctrl+C through the helper, which windows_kill_copy_helpers() put next to it.
+  vcpkg:
+    name: vcpkg port (${{ matrix.triplet }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        triplet: [x64-windows, x64-windows-static]
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The port, from this commit
+        shell: pwsh
+        run: |
+          $header = Get-Content include/windows_kill.h -Raw
+          $version = ('MAJOR', 'MINOR', 'PATCH' | ForEach-Object { [regex]::Match($header, "#define WK_VERSION_$_ +([0-9]+)").Groups[1].Value }) -join '.'
+          $label = [regex]::Match($header, '#define WK_VERSION_PRERELEASE +"([0-9A-Za-z.]*)"').Groups[1].Value
+          if ($label) { $version += "-$label" }
+          $port = "$env:RUNNER_TEMP/ports/windows-kill"
+          New-Item -ItemType Directory -Force $port | Out-Null
+          Copy-Item packaging/vcpkg/windows-kill/* $port
+          (Get-Content "$port/vcpkg.json" -Raw).Replace('@VERSION@', $version) | Set-Content "$port/vcpkg.json"
+          $source = "vcpkg_from_git(`n    OUT_SOURCE_PATH SOURCE_PATH`n    URL `"$($env:GITHUB_WORKSPACE -replace '\\', '/')`"`n    REF $env:GITHUB_SHA`n)"
+          $portfile = [regex]::Replace((Get-Content "$port/portfile.cmake" -Raw), '(?s)vcpkg_from_github\(.*?\n\)', $source)
+          if ($portfile -notmatch 'vcpkg_from_git\(') { throw 'portfile: vcpkg_from_github not replaced' }
+          $portfile | Set-Content "$port/portfile.cmake"
+          Get-Content "$port/portfile.cmake" -TotalCount 6
+      - name: vcpkg install
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install windows-kill --overlay-ports="$env:RUNNER_TEMP/ports" --triplet ${{ matrix.triplet }}
+          if ($LASTEXITCODE -ne 0) {
+            Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/buildtrees/windows-kill" -Filter *.log | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+            exit 1
+          }
+      - name: A program using it
+        shell: pwsh
+        run: |
+          # The static triplet links the static C runtime (/MT); the program must too.
+          $crt = if ('${{ matrix.triplet }}' -like '*-static') { 'MultiThreaded$<$<CONFIG:Debug>:Debug>' } else { 'MultiThreaded$<$<CONFIG:Debug>:Debug>DLL' }
+          cmake -S packaging/consumer-test -B build-consumer -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} "-DCMAKE_MSVC_RUNTIME_LIBRARY=$crt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-consumer --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem build-consumer/Release -Name
+          if (-not (Test-Path build-consumer/Release/wk-helper-x86.exe)) { throw 'no 32-bit helper' }
+          ./build-consumer/Release/consumer.exe
+          exit $LASTEXITCODE
+
+  # The Conan recipe (packaging/conan), static and shared, with its test package: packaging/consumer-test,
+  # which sends Ctrl+C through the helper. Conan itself from a hash-pinned requirements file.
+  conan:
+    name: Conan package (${{ matrix.shared && 'shared' || 'static' }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shared: [false, true]
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+      - name: Install Conan
+        shell: pwsh
+        run: |
+          python -m pip install --require-hashes -r packaging/conan/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          conan profile detect
+      - name: conan create
+        shell: pwsh
+        run: |
+          conan create packaging/conan --build=missing -o "&:shared=${{ matrix.shared && 'True' || 'False' }}"
+          exit $LASTEXITCODE
+
+  # Weekly and on demand: mutation testing. Each tool changes the code one small way at a time and reruns the
+  # tests; a change no test notices (a surviving mutant) shows a missing test. Reports only: surviving mutants
+  # don't fail the run. The full report is the job's artifact; the summary page has the counts.
+  mutation-node:
+    name: Mutation testing, npm (Stryker, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        working-directory: bindings/node
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      # The portable and property tests (stryker.config.json): the off-Windows paths and the argument checks.
+      - name: Stryker
+        run: |
+          ./node_modules/.bin/stryker run | tee "$RUNNER_TEMP/stryker.txt"
+          { echo '### npm: mutation testing (Stryker)'; echo '```'; grep -E '^(File|All files|[ |]*[a-z]+\.ts|-+\|)' "$RUNNER_TEMP/stryker.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-node
+          path: bindings/node/reports/mutation/
+
+  mutation-dotnet:
+    name: Mutation testing, NuGet (Stryker.NET, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: bindings/dotnet
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      # Mutation=true (WindowsKill.Tests.csproj): the tests use the project, with the x64 native files beside them.
+      - name: Stryker.NET
+        env:
+          Mutation: 'true'
+        run: |
+          New-Item -ItemType Directory -Force WindowsKill/runtimes/win-x64/native | Out-Null
+          New-Item -ItemType Directory -Force artifacts | Out-Null # the test project's package source, unused here
+          Copy-Item ../../python-bins/win_amd64/* WindowsKill/runtimes/win-x64/native
+          Copy-Item ../../README.md, ../../LICENSE WindowsKill
+          dotnet tool install dotnet-stryker --version 5.2.0 --tool-path "$env:RUNNER_TEMP/stryker"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location WindowsKill.Tests
+          & "$env:RUNNER_TEMP/stryker/dotnet-stryker" --reporter cleartext --reporter html --reporter json --output "$env:RUNNER_TEMP/stryker-net" | Tee-Object "$env:RUNNER_TEMP/stryker.txt"
+          '### NuGet: mutation testing (Stryker.NET)', '```' >> $env:GITHUB_STEP_SUMMARY
+          Select-String -Path "$env:RUNNER_TEMP/stryker.txt" -Pattern 'All files|\.cs\s*\||Final mutation score' | ForEach-Object Line >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-dotnet
+          path: ${{ runner.temp }}/stryker-net/
+
+  mutation-java:
+    name: Mutation testing, Java (PIT, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          architecture: x64
+      - name: Stage the binaries
+        run: ./bindings/java/stage.ps1 -From python-bins
+      - name: PIT
+        working-directory: bindings/java
+        run: |
+          mvn -B -ntp -P mutation test-compile org.pitest:pitest-maven:mutationCoverage "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\x64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rows = Import-Csv target/pit-reports/mutations.csv -Header File, Class, Mutator, Method, Line, Status, Test
+          '### Java: mutation testing (PIT)', '```' >> $env:GITHUB_STEP_SUMMARY
+          $rows | Group-Object Status | ForEach-Object { "$($_.Name): $($_.Count)" } >> $env:GITHUB_STEP_SUMMARY
+          $rows | Where-Object Status -eq SURVIVED | ForEach-Object { "survived: $($_.File):$($_.Line) $($_.Method) $($_.Mutator.Split('.')[-1])" } >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-java
+          path: bindings/java/target/pit-reports/
+
+  mutation-rust:
+    name: Mutation testing, Rust (cargo-mutants, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc
+    runs-on: windows-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: bindings/rust
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-bins
+          path: python-bins
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # In place: build.rs compiles the C library from two folders up, which a copy of the crate wouldn't have.
+      - name: cargo-mutants
+        env:
+          WINDOWS_KILL_HELPERS: ${{ github.workspace }}/python-bins/win_amd64
+          RUST_TEST_THREADS: '1'
+        run: |
+          cargo install cargo-mutants --locked --version 27.1.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo mutants --in-place
+          $code = $LASTEXITCODE # 0: all caught; 2: some missed; 3: some timed out
+          '### Rust: mutation testing (cargo-mutants)', '```' >> $env:GITHUB_STEP_SUMMARY
+          foreach ($f in 'caught', 'missed', 'timeout', 'unviable') {
+            $n = (Get-Content "mutants.out/$f.txt" -ErrorAction SilentlyContinue | Measure-Object).Count
+            "${f}: $n" >> $env:GITHUB_STEP_SUMMARY
+          }
+          Get-Content mutants.out/missed.txt -ErrorAction SilentlyContinue | ForEach-Object { "missed: $_" } >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+          if ($code -notin 0, 2, 3) { exit $code }
+          exit 0 # missed or timed-out mutants are reported, not a failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-rust
+          path: bindings/rust/mutants.out/

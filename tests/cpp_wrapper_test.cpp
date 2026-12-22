@@ -15,12 +15,12 @@ namespace {
 
 int failures = 0;
 
-#define CHECK(cond)                                                                \
-    do {                                                                           \
-        if (!(cond)) {                                                             \
-            std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #cond); \
-            ++failures;                                                            \
-        }                                                                          \
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #cond);                              \
+            ++failures;                                                                                                \
+        }                                                                                                              \
     } while (0)
 
 /* The wrapper's values are the C API's values. */
@@ -28,6 +28,7 @@ static_assert(static_cast<int>(wk::signal::sigint) == WK_SIGINT);
 static_assert(static_cast<int>(wk::signal::sigterm) == WK_SIGTERM);
 static_assert(static_cast<int>(wk::status::requested) == WK_REQUESTED);
 static_assert(static_cast<int>(wk::status::buffer_too_small) == WK_ERR_BUFFER_TOO_SMALL);
+static_assert(static_cast<int>(wk::status::cancelled) == WK_ERR_CANCELLED);
 static_assert(static_cast<int>(wk::reason::helper_mismatch) == WK_REASON_HELPER_MISMATCH);
 static_assert(static_cast<std::uint32_t>(wk::method::defaults) == WK_METHOD_DEFAULT);
 static_assert(static_cast<std::uint32_t>(wk::method::helper_attach | wk::method::terminate) ==
@@ -36,8 +37,12 @@ static_assert(static_cast<std::uint32_t>(wk::flag::allow_terminate | wk::flag::d
               (WK_FLAG_ALLOW_TERMINATE | WK_FLAG_DEBUG_TRACE));
 static_assert(std::is_base_of_v<std::runtime_error, wk::error>);
 /* wk::descendants owns handles: it moves, but never copies. */
+static_assert(static_cast<std::uint32_t>(wk::flag::ctrl_c_exit_code) == WK_FLAG_CTRL_C_EXIT_CODE);
+static_assert(!std::is_copy_constructible_v<wk::cancel> && std::is_nothrow_move_constructible_v<wk::cancel>);
+static_assert(std::is_base_of_v<wk::result, wk::process_result>);
 static_assert(!std::is_copy_constructible_v<wk::descendants> && !std::is_copy_assignable_v<wk::descendants>);
-static_assert(std::is_nothrow_move_constructible_v<wk::descendants> && std::is_nothrow_move_assignable_v<wk::descendants>);
+static_assert(std::is_nothrow_move_constructible_v<wk::descendants> &&
+              std::is_nothrow_move_assignable_v<wk::descendants>);
 
 void test_version() {
     const wk::version_info v = wk::version();
@@ -84,6 +89,23 @@ void test_invalid_pid() {
         CHECK(std::strstr(e.what(), "invalid argument") != nullptr);
     }
     CHECK(thrown);
+}
+
+/* process_exists: a PID with its low bits set throws; a missing process is false; this one is true. */
+void test_process_exists() {
+    bool threw = false;
+    try {
+        static_cast<void>(wk::process_exists(5));
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+#if defined(_WIN32)
+    CHECK(!wk::process_exists(0x7FFFFFF0u)); /* the largest valid PID: no process has it */
+    CHECK(wk::process_exists(4));            /* System: exists, though this process may not open it */
+#else
+    CHECK(wk::try_process_exists(4).status == wk::status::method_unavailable);
+#endif
 }
 
 /* A null handle is an invalid argument, on every platform. */
@@ -148,7 +170,60 @@ void test_open_descendants_errors() {
     CHECK(moved.release().empty());
 }
 
+/* The wait, tree, service and helper-folder wrappers pass the C API's answers through. */
+void test_wait_tree_service() {
+    CHECK(wk::try_send_wait(0, wk::signal::sigint).status == wk::status::invalid_argument);
+    CHECK(wk::try_send_wait_handle(nullptr, wk::signal::sigint).status == wk::status::invalid_argument);
+    bool threw = false;
+    try {
+        (void)wk::send_wait(0, wk::signal::sigint, {}, {1000, WK_NO_FORCE, 0});
+    } catch (const wk::process_error& e) {
+        threw =
+            e.status() == wk::status::invalid_argument && e.process_result().exited == -1 && !e.process_result().forced;
+    }
+    CHECK(threw);
+
+    threw = false;
+    try {
+        (void)wk::send_tree(0, wk::signal::sigint);
+    } catch (const wk::error& e) {
+        threw = e.status() != wk::status::ok;
+    }
+    CHECK(threw);
+
+    threw = false;
+    try {
+        wk::set_helper_dir(L"relative\\folder");
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+
+#if defined(_WIN32)
+    wk::set_helper_dir(nullptr); /* back to the library's folder */
+    const wk::process_result missing = wk::try_stop_service(L"wk-no-such-service-for-the-wrapper-test");
+    CHECK(missing.status == wk::status::no_such_process &&
+          missing.win32_error == 1060); /* ERROR_SERVICE_DOES_NOT_EXIST */
+    CHECK(!missing && missing.exited == -1 && !missing.forced);
+
+    wk::cancel first;
+    CHECK(first.get() != nullptr);
+    wk::cancel second = std::move(first);
+    CHECK(second.get() != nullptr);
+    second.set();
+#else
+    CHECK(wk::try_stop_service(L"x").status == wk::status::system);
+#endif
+}
+
 int main() {
+    try {
+        test_wait_tree_service();
+        test_process_exists();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "unexpected exception: %s\n", e.what());
+        ++failures;
+    }
     test_version();
     test_default_options();
     test_result_states();

@@ -1,11 +1,12 @@
 # windows-kill
 
-[![PyPI](https://badgen.net/pypi/v/windows-kill?label=PyPI&icon=pypi)](https://pypi.org/project/windows-kill/#history)
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
-[![Python](https://badgen.net/badge/Python/%E2%89%A53.10/3776AB)](#install)
-[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20x86%20%7C%20arm64/0078D4)](#install)
-[![Typed](https://badgen.net/badge/types/py.typed/3776AB)](#types)
-[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/windows-kill?label=PyPI&logo=pypi)](https://pypi.org/project/windows-kill/#history)
+[![Downloads](https://img.shields.io/pypi/dm/windows-kill)](https://pypistats.org/packages/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-%E2%89%A53.10-3776AB)](#install)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#install)
+[![Typed](https://img.shields.io/badge/types-py.typed-3776AB)](#types)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
 `os.kill` that works on Windows.
 
@@ -58,8 +59,9 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 
 | Function | Returns |
 | --- | --- |
-| `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False)` | `KillResult` |
-| `kill_tree(target, signal="SIGTERM", *, include_root=True, wait=None, force_after=None, reject=True, methods=None, trace=False)` | `KillTreeResult` |
+| `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillResult` |
+| `kill_tree(target, signal="SIGTERM", *, descendants_only=False, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillTreeResult` |
+| `stop_service(name, *, wait=None, force_after=None, reject=True, ctrl_c_exit_code=False, trace=False)` | Stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name (as `sc query` shows). `wait` waits for it to stop; `force_after` ends its process if it hasn't by then (only a service with a process of its own; refused, with nothing sent, for a shared `svchost` process, a driver, or a service already starting or stopping). Returns a `StopServiceResult` (`ok`, `service`, `pid`, `status`, `win32_error`, `exited`, `forced`). Usually needs administrator rights. Windows only; added in 4.0.0b15. |
 | `kill_async(...)`, `kill_tree_async(...)` | The same, awaitable. |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
 
@@ -75,12 +77,13 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `"SIGBREAK"` | 21 | Ctrl+Break. |
 | `"SIGTERM"` (default) | 15 | Asks the program to close: `WM_CLOSE` to its windows, or the console close event for a console program without one. It may refuse: `result.requested` is true, and `wait` tells you whether it exited. |
 | `"SIGCLOSE"` | | The console close event, as when its console window is closed. With `close_ends_process`, the program is ended if it is still running after its handler, as Windows does. |
+| `"SIGSHUTDOWN"` | | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. Added in 4.0.0b14. |
 | `"SIGKILL"` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
-| `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX. |
+| `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX; nothing is sent. On Windows the library checks (`wk_process_exists`): a process this account can't open is `permission`. |
 
 A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are Node's and POSIX's, not Windows' own signal numbers. Off Windows, every signal `os.kill` accepts.
 
-> A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. Send `"SIGBREAK"` to those.
+> A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those, or pass `break_if_ctrl_c_ignored=True` to have it sent in that case.
 
 ### Options
 
@@ -90,10 +93,13 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `force_after` | `float` (seconds) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more if it was ended, past `wait` if need be); `result.forced` tells. Only once the signal was delivered: if it wasn't, the call fails as without `force_after`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. Implies `wait`, which then defaults to `force_after` + 5 and can't be less than it. Trees: counted from the end of the last send attempt, each process the signal reached that is still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
 | `reject` | `bool` | `False`: return the result even when the signal wasn't sent, instead of raising; check `result.ok`. Invalid arguments still raise. Default `True`. |
 | `allow_console_wide` | `bool` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
+| `allow_end_session` | `bool` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `"flag-required"`. |
+| `allow_thread_quit` | `bool` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `"no-window"`. Added in 4.0.0b15. |
+| `break_if_ctrl_c_ignored` | `bool` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `"SIGCLOSE"` or `"SIGTERM"` to end it. |
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
 | `methods` | `Sequence[KillMethod]` | Delivery methods to allow: `"kernel32"`, `"helper"`, `"window"`, `"terminate"`. The default is right for nearly everyone. |
 | `trace` | `bool` | Write each delivery attempt to stderr. |
-| `include_root` | `bool` | Trees only: `False` signals the descendants alone. Default `True`. |
+| `descendants_only` | `bool` | Trees only: `True` signals the descendants alone, not the process itself; with none, `ESRCH` (`list_status` `"no-such-process"`). Default `False`. Renamed from `include_root` (its opposite) in 4.0.0b16. |
 
 Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited for with its own `wait()`, and forced with its own `send_signal()`. On Linux, a call with `wait` or `force_after` signals, waits for and forces any other process through a pidfd opened before the signal, so a PID reused after that is never hit (an `asyncio` subprocess already reaped by its child watcher, but not yet marked as exited, is the gap before it); a call without them signals by PID, as `os.kill` does. Where no pidfd can be opened (a kernel before 5.3, or a sandbox that blocks it), and on macOS, it goes by PID: polling and `os.kill`.
 
@@ -112,6 +118,9 @@ Frozen dataclasses. `kill` returns a `KillResult` when the signal was delivered 
 | `win32_error` | The Windows error of the failing step, `0` if none. |
 | `others_may_have_received` | Helper method: a process joined the target's console during the send and may have received it too. |
 | `process_not_ended` | `SIGCLOSE` with `close_ends_process`: the process was still running afterwards and couldn't be ended. |
+| `ctrl_c_ignored` | `SIGINT` was sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. `SIGBREAK` reaches it. |
+| `sent_break` | `break_if_ctrl_c_ignored`: the process ignores Ctrl+C, so `SIGBREAK` was sent instead. |
+| `gui_program` | a console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it at once (exit code 0xC000013A). `SIGTERM` asks it to close (added in 4.0.0b16) |
 | `exited` | With `wait`: whether the process exited in time; `None` without `wait`. |
 | `forced` | With `force_after`: it was still running then, and `SIGKILL` was sent. |
 
@@ -136,7 +145,7 @@ So `except ProcessLookupError` and `except PermissionError` work as they do arou
 
 `kill_tree` is for a program started through `cmd /c`, a launcher or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. Windows only: elsewhere it raises `ENOTSUP`.
 
-A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`.
+A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python's `KeyboardInterrupt` does), and waits. With `end_batch_prompt=True`, `kill_tree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced=True`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
 It returns a `KillTreeResult(ok, list_status, pid, signal, unopened, processes)`:
 
@@ -175,6 +184,7 @@ windows-kill -SIGINT 4320
 windows-kill -SIGINT --tree --wait=5000 4320   # Windows only
 windows-kill -SIGINT --force-after=5000 4320   # end it if it's still running 5 s later
 windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
+windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
 ```
 
 `windows-kill -h` lists every option.
@@ -191,7 +201,7 @@ The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [he
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so current releases are not signed yet. The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so releases are not signed yet. The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
 
 ## Security
 

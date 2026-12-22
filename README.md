@@ -3,7 +3,7 @@
 
 ### Send signal to process by PID in Windows, like POSIX kill
 
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/windows-kill/next)](https://www.npmjs.com/package/windows-kill) [![PyPI](https://img.shields.io/pypi/v/windows-kill)](https://pypi.org/project/windows-kill/) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/ElyDotDev/windows-kill/badge)](https://scorecard.dev/viewer/?uri=github.com/ElyDotDev/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/ElyDotDev/windows-kill?include_prereleases)](https://github.com/ElyDotDev/windows-kill/releases) [![npm](https://img.shields.io/npm/v/windows-kill/next)](https://www.npmjs.com/package/windows-kill) [![PyPI](https://img.shields.io/pypi/v/windows-kill)](https://pypi.org/project/windows-kill/) [![crates.io](https://img.shields.io/crates/v/windows-kill)](https://crates.io/crates/windows-kill) [![NuGet](https://img.shields.io/nuget/vpre/WindowsKill)](https://www.nuget.org/packages/WindowsKill) [![PowerShell Gallery](https://img.shields.io/powershellgallery/v/WindowsKill?include_prereleases)](https://www.powershellgallery.com/packages/WindowsKill) [![Maven Central](https://img.shields.io/maven-central/v/io.github.elydotdev/windows-kill)](https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill) [![Go Reference](https://pkg.go.dev/badge/github.com/ElyDotDev/windows-kill/bindings/go/v4.svg)](https://pkg.go.dev/github.com/ElyDotDev/windows-kill/bindings/go/v4) [![codecov](https://img.shields.io/codecov/c/github/ElyDotDev/windows-kill/develop?label=codecov)](https://codecov.io/gh/ElyDotDev/windows-kill) [![Quality Gate](https://img.shields.io/sonar/quality_gate/ElyDotDev_windows-kill?server=https%3A%2F%2Fsonarcloud.io&label=quality%20gate)](https://sonarcloud.io/summary/new_code?id=ElyDotDev_windows-kill) [![Coverity Scan](https://img.shields.io/coverity/scan/33436)](https://scan.coverity.com/projects/elydotdev-windows-kill) [![OpenSSF Best Practices](https://img.shields.io/cii/level/17992?label=OpenSSF%20best%20practices)](https://www.bestpractices.dev/projects/17992) [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/ElyDotDev/windows-kill?label=OpenSSF%20Scorecard)](https://scorecard.dev/viewer/?uri=github.com/ElyDotDev/windows-kill) [![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](LICENSE)
 
 On Linux and macOS, `kill -INT 1234` politely asks a program to stop, and the program gets a chance to clean up. Windows has nothing like it. Its own tools either end the process on the spot or send Ctrl+C to a whole console at once. **windows-kill** sends Ctrl+C, Ctrl+Break and friends to just the process you name, so its handlers run as if you had pressed the keys in its window.
 
@@ -14,11 +14,12 @@ windows-kill -SIGINT 4320
 ## Why I wrote it
 I'm a Node.js developer. Node can send signals to other processes by PID, and that works great on Linux and macOS. On Windows, though, sending even `SIGINT` or `SIGBREAK` (which Node says are supported there) kills the process immediately, handlers or not. One of my projects really needed graceful signals, so I went looking.
 
-I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/), a project from 2003 that only did Ctrl+Break and only on 32-bit Windows, and an [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal) that added 64-bit but only did Ctrl+C. So I wrote a library that does both, on both. That library grew into what you see here: windows-kill 4.0, a C library with a command-line tool, an npm package and a Python package on top.
+I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/), a project from 2003 that only did Ctrl+Break and only on 32-bit Windows, and an [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal) that added 64-bit but only did Ctrl+C. So I wrote a library that does both, on both. That library grew into what you see here: windows-kill 4.0, a C library with a command-line tool, and packages on top for npm, Python, Rust, Go, .NET, Java and PowerShell, plus a C++ header.
 
 ## What it can do
 - **Ctrl+C (`SIGINT`) and Ctrl+Break (`SIGBREAK`)** to one process, without touching anything else on its console.
 - **A console close (`SIGCLOSE`)**, as if the window's X was clicked, again to that process alone.
+- **A shutdown event (`SIGSHUTDOWN`)**, as when Windows shuts down or a Windows container stops: the one .NET apps on the Generic Host (ASP.NET Core, worker services) stop gracefully on, besides Ctrl+C.
 - **A polite close request (`SIGTERM`)**: closes the app's windows, the way clicking X would. The app may say no.
 - **Ending a process (`SIGKILL`)**, when you really mean it.
 - **Whole process trees** (`--tree`), for when the PID you have belongs to `cmd /c`, `npm run` or a file watcher rather than the program itself.
@@ -28,12 +29,18 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **Command line:** download the zip for your machine from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). `windows-kill.exe` runs on its own, so you can copy just that file wherever you like. (On x64, keep `wk-helper-x86.exe` next to it if you want to signal 32-bit programs.)
 - **Node.js and Electron:** `npm install windows-kill@next`. See [bindings/node](bindings/node#readme).
 - **Python:** `pip install --pre windows-kill`. This also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
-- **Rust:** the `windows-kill` crate, not on crates.io yet. See [bindings/rust](bindings/rust#readme).
+- **Rust:** the `windows-kill` crate on crates.io. See [bindings/rust](bindings/rust#readme).
 - **Go:** `github.com/ElyDotDev/windows-kill/bindings/go/v4`, without cgo. See [bindings/go](bindings/go#readme).
-- **.NET:** the `WindowsKill` NuGet package, not on NuGet yet. See [bindings/dotnet](bindings/dotnet#readme).
+- **.NET:** `dotnet add package WindowsKill --prerelease`, the `WindowsKill` package on NuGet. See [bindings/dotnet](bindings/dotnet#readme).
+- **Java:** `io.github.elydotdev:windows-kill`, Java 8 and later, on Maven Central from 4.0.0-beta.20 on. See [bindings/java](bindings/java#readme).
+- **PowerShell:** the `WindowsKill` module, then `Send-ProcessSignal`, in Windows PowerShell 5.1 and PowerShell 7; on the PowerShell Gallery (`Install-Module WindowsKill -AllowPrerelease`) from 4.0.0-beta.20 on. See [bindings/powershell](bindings/powershell#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
-4.0.0 is in beta (4.0.0-beta.8), so details may still change before the final release.
+Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
+
+4.0.0 is in beta (4.0.0-beta.20), so details may still change before the final release.
+
+**Why the releases go from beta.8 to beta.20:** we had said that releases from beta.9 on would be code-signed. Signing isn't ready yet, so we didn't publish beta.9 to beta.19. Beta.20 includes everything in them, and it isn't signed either; see the [code signing policy](#code-signing-policy).
 
 Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/releases) is built from this repository, and you can check that yourself: `gh attestation verify <file> --repo ElyDotDev/windows-kill`. `SHA256SUMS.txt` in each release has the checksums.
 
@@ -48,46 +55,60 @@ It works like POSIX `kill`: a signal and a PID. It tells you whether the signal 
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2)
 windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -1)
 windows-kill -SIGCLOSE 4320     # console close
+windows-kill -SIGSHUTDOWN 4320  # shutdown event (or -6)
 windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
+windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill -l                 # list the signals
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
 
 ### Ctrl+C that seems to do nothing
-Some processes ignore Ctrl+C on purpose: anything started in a new process group (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it and says so, but the program shrugs. Send `SIGBREAK` to those instead.
+Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead, or, since 4.0.0-beta.12, let windows-kill do it: `--break-if-ctrl-c-ignored` (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `break_if_ctrl_c_ignored` and the like) sends Ctrl+Break when the target ignores Ctrl+C, and `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. Since 4.0.0-beta.16, `gui_program` (and the like) tells you the target was a GUI program; `SIGTERM` asks it to close instead.
 
 ### Closing a console program
 `SIGCLOSE` runs the program's close handler, exactly as if its console window had been closed, but only in that one process. If the handler says "I'll handle it" and keeps running, add `--close-ends-process`: the tool waits up to 5 seconds (or `--close-ends-process=MS`) for the handler to return, then ends the program if it's still running, just like a real console close. Cleanup has to happen inside the handler.
 
 ### Asking a window app to close
-`SIGTERM` closes the app's windows, as clicking X would; a console program without a window gets its close event instead. The app may ask "Save changes?" or simply refuse. Add `--wait=MS` to wait for it to exit; the tool returns 8 if it's still running after that.
+`SIGTERM` closes the app's windows, as clicking X would; a console program without a window gets its close event instead. An app with no visible window (a tray app) can be asked to close the way an installer asks it, with `--allow-end-session`; a program with no window at all, only a message loop, can be ended through that loop with `--allow-thread-quit` (WM_QUIT). The app may ask "Save changes?" or simply refuse. Add `--wait=MS` to wait for it to exit; the tool returns 8 if it's still running after that.
 
 ### Asking nicely, then insisting
-`--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, tries to end it. That can fail (a process may refuse the right to be ended); the failure is reported, and the process keeps running. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, MS counts from the end of the last send attempt, and every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which is never signaled or forced: it goes on when its children exit, and may not exit itself. A process the signal couldn't be sent to is reported, and never forced.
+`--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, tries to end it. That can fail (a process may refuse the right to be ended); the failure is reported, and the process keeps running. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, MS counts from the end of the last send attempt, and every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which is never signaled or forced: it goes on when its children exit, and may not exit itself. A process the signal couldn't be sent to is reported, and never forced. A forced process exits with code 1; with `--ctrl-c-exit-code` (with `-SIGKILL` too) it exits with 0xC000013A, the code Ctrl+C gives, so a parent that checks sees it as interrupted.
+
+### Windows services
+`--service=NAME` stops a Windows service through the Service Control Manager, as `sc stop` does; NAME is its service name, as `sc query` shows. `--wait=MS` waits for it to stop, and `--force-after=MS` ends its process if it hasn't by then, only for a service with a process of its own. For a service that shares an `svchost` process, `--force-after` is refused and nothing is sent: leave it out, and the service stops without that process exiting. It is also refused for a service already starting or stopping, since Windows doesn't vouch for its process ID then. It usually needs an elevated prompt. In the packages: `stop_service`, `stopService`, `StopService`, `Send-ServiceStop`.
+
+```bash
+windows-kill --service=MyService --wait=30000 --force-after=20000
+```
 
 ### Process trees
-Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--children` does only what's under it.
+Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--descendants-only` does only what's under it.
 
 ```bash
 windows-kill -SIGINT --tree 4320
-windows-kill -SIGINT --children 4320
+windows-kill -SIGINT --descendants-only 4320
 windows-kill --allow-terminate -SIGKILL --tree 4320     # end the whole tree
 ```
 
-You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` with child processes is skipped for Ctrl+C and Ctrl+Break. That's meant for one running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers), but an interactive `cmd.exe` with a child is skipped too, and isn't forced either. Given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled.
+You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` with child processes is skipped for Ctrl+C and Ctrl+Break. That's meant for one running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers), but an interactive `cmd.exe` with a child is skipped too, and isn't forced either. Given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled. But a `cmd.exe` asks "Terminate batch job (Y/N)?" all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python, Node.js and most programs without a handler do). With `--end-batch-prompt`, windows-kill watches a skipped `cmd.exe` (within `--wait`, or for 5 seconds without it), and ends one left at that question, with the same exit code. It's off by default: an interactive `cmd.exe` with a program running in it looks the same, and would be closed instead of going back to its prompt. A batch file whose `cmd.exe` has no console input (stdin from NUL or an empty pipe) doesn't ask at all, and carries on; with `--end-batch-prompt` it can be ended before the built-in commands it has left. With `--descendants-only`, the target itself is left out: a `cmd.exe` there that ran an ended one asks too, and is left asking.
 
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program, say), `--allow-console-wide` sends it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell get it too. windows-kill itself is never on that console.
 
+### Which signal to send
+Each language runtime turns these events into its own signals, and acts on them differently: [Which handler each signal reaches](docs/signals.md) has a table for Python, .NET, Go, Java, PowerShell, Node.js and Rust. [Recipes](docs/recipes.md) covers common jobs: stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, an MCP server, testing a shutdown handler in CI, and a JVM thread dump.
+
 ## How it works
 For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread inside the target at Windows' own Ctrl handler, so the program reacts exactly as it would to the real key press, and nothing else on its console notices. A 64-bit windows-kill reaches 32-bit programs through a small helper, `wk-helper-x86.exe`. This needs permission to create a thread in the target, so a program running as administrator can't be reached from one that isn't.
 
-When that isn't possible, a helper attaches to the target's console and presses Ctrl+C there. Windows sends that to everyone on the console, so it's only used when the target is alone there, or when you ask for it with `--allow-console-wide`.
+When that isn't possible, a helper attaches to the target's console and presses Ctrl+C there. Windows sends that to everyone on the console, so it's only used when the target is alone there, or when you ask for it with `--allow-console-wide`. The thread can start only in a program of windows-kill's own architecture, or, from x64, in a 32-bit one. For any other mix (a 32-bit windows-kill and a 64-bit program, an ARM64 windows-kill and an x64 or 32-bit program, an x64 windows-kill and an ARM64 program), this is the only way: Ctrl+C and Ctrl+Break reach the program if it has a console; the close and shutdown events are not supported (`method-unavailable`), nor is `SIGTERM` to a console program with no window of its own (it gets the close event, which needs the thread); and windows-kill can't tell whether the program ignores Ctrl+C, so `--break-if-ctrl-c-ignored` has nothing to go on. A program without a console can't get Ctrl+C or Ctrl+Break at all (`not-attached`). `SIGTERM` to a program's own windows, and `SIGKILL`, work whatever the architectures. So use the windows-kill of the target's architecture; on ARM64, the x64 build reaches x64 and 32-bit programs.
 
-`SIGTERM` closes the app's windows, and `SIGKILL` ends the process. [include/windows_kill.h](include/windows_kill.h) has every detail and limit.
+Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`.
+
+`SIGTERM` closes the app's windows, and `SIGKILL` ends the process. [include/windows_kill.h](include/windows_kill.h) has every detail and limit. [Architecture](docs/architecture.md) walks through the pieces and a send step by step.
 
 ## Library
 The C API is in [include/windows_kill.h](include/windows_kill.h): plain C11, `__cdecl`, fixed-width types and plain structs, so you can call it from almost any language (from C#, use `CallingConvention.Cdecl`).
@@ -105,8 +126,9 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 
 - `wk_send` signals a process by PID.
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
+- `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
-- `wk_version_string()` returns the version, such as `4.0.0-beta.8`.
+- `wk_version_string()` returns the version, such as `4.0.0-beta.20`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
 
@@ -122,7 +144,7 @@ for (void* child : wk::open_descendants(pid)) {         // deepest first
 }
 ```
 
-The helper programs (`wk-helper-x64.exe` and `wk-helper-x86.exe`, or `wk-helper-arm64.exe` on ARM64) must sit next to the library: next to `windows_kill.dll`, or next to your program if you link the library statically. If you keep them somewhere else, tell the library where with `wk_set_helper_dir(L"C:\\path\\to\\helpers")`.
+The helper programs (on x64 `wk-helper-x64.exe` and `wk-helper-x86.exe`, on x86 `wk-helper-x86.exe`, on ARM64 `wk-helper-arm64.exe`: the ones in your release zip) must sit next to the library: next to `windows_kill.dll`, or next to your program if you link the library statically. If you keep them somewhere else, tell the library where with `wk_set_helper_dir(L"C:\\path\\to\\helpers")`. The library runs whatever is in that folder, with your program's rights, so choose one only people you trust as much as your program can write to; a UNC share (`\\server\share`) is allowed, and that applies to everyone who can write to the share.
 
 ## Build from source (CMake)
 You need CMake 3.21+ and a C++20 compiler: MinGW-w64 (on Windows or cross-compiling from Linux) or Visual Studio 2022/2026.
@@ -139,11 +161,25 @@ cmake --build out/mingw
 
 With Visual Studio, `powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1` builds all three architectures, into `out\msvc`. Every build goes under `out/`, which git ignores. `-DBUILD_SHARED_LIBS=ON` gives you a DLL instead of a static library. The [contributing guide](CONTRIBUTING.md) has the other options and how to run the tests.
 
+### Using the library from CMake
+
+`cmake --install` installs the library, its headers, the helpers and a CMake package. Then, in your project:
+
+```cmake
+find_package(windows_kill CONFIG REQUIRED)
+target_link_libraries(app PRIVATE windows_kill::windows_kill)
+windows_kill_copy_helpers(app)   # wk-helper-*.exe (and windows_kill.dll in a shared build) next to app
+```
+
+The library runs its helpers from the folder of the module it is in: your program when it is linked statically, `windows_kill.dll` otherwise. `windows_kill_copy_helpers` puts them there after each build; or call `wk_set_helper_dir` with the folder they are in. A C program linking the static library needs the C++ runtime too: list `CXX` in its `project()` languages.
+
+A vcpkg port and a Conan recipe are in [packaging](packaging/README.md) and tested in CI; they go to the vcpkg registry and ConanCenter with 4.0.0.
+
 ## Thanks
 windows-kill stands on the shoulders of [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) and its [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal).
 
 ## Code signing policy
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so current releases are not signed yet.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so releases are not signed yet.
 
 Only binaries built from a tagged commit of this repository are signed, and every signing is approved by hand.
 
@@ -155,6 +191,8 @@ This program will not transfer any information to other networked systems unless
 
 ## Contributing
 Contributions of every size are welcome. The [contributing guide](CONTRIBUTING.md) shows how to build, test and send a change.
+
+Also: the [architecture](docs/architecture.md), [security: what to expect and why](docs/security.md), the [roadmap](ROADMAP.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 [MIT](LICENSE). Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev).

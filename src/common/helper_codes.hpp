@@ -10,8 +10,8 @@
 namespace wk::common {
 
 /* Win32 error codes the library reports. */
-constexpr std::uint32_t kWinErrorAccessDenied = 5;  /* ERROR_ACCESS_DENIED */
-constexpr std::uint32_t kWinErrorTimeout = 1460;    /* ERROR_TIMEOUT */
+constexpr std::uint32_t kWinErrorAccessDenied = 5; /* ERROR_ACCESS_DENIED */
+constexpr std::uint32_t kWinErrorTimeout = 1460;   /* ERROR_TIMEOUT */
 
 /*
  * Helper exit codes.
@@ -81,7 +81,6 @@ constexpr std::uint32_t kHelperSharedConsole = 0xFFFF0001u;
 
 /* 0xFFFF0002 was kHelperNoCloseWindow (the close mode, removed before 4.0). Not reused. */
 
-
 /*
  * Exit code run_helper reports when it cannot tell what the helper did: the helper timed out and
  * was ended, or its exit code could not be read. It may already have sent the signal, so the
@@ -95,13 +94,13 @@ constexpr std::uint32_t kHelperOutcomeUnknown = 0xFFFF0003u;
  * left next to a newer library fails visibly instead of misreading the arguments. Bump it whenever
  * the arguments or exit codes change meaning.
  */
-constexpr unsigned kHelperProtocol = 3; /* 2: kHelperRoutineMismatch. 3: every exit code marked */
+constexpr unsigned kHelperProtocol =
+    4; /* 2: kHelperRoutineMismatch. 3: every exit code marked. 4: kHelperEventShutdown */
 
 /*
  * The first argument that runs windows-kill.exe as its own native helper: the helper's arguments
  * follow it, protocol version first. Not a documented option of the command-line tool.
  */
-constexpr char kHelperModeArgumentNarrow[] = "--wk-helper";
 constexpr wchar_t kHelperModeArgument[] = L"--wk-helper";
 
 /* Helper exit code: the helper doesn't speak the library's protocol version. Nothing was sent. */
@@ -133,13 +132,14 @@ constexpr std::uint32_t kStatusControlCExit = 0xC000013Au;
  * CTRL_*_EVENT values, so callers map signals to them explicitly. 0 is Ctrl+C, 1 is Ctrl+Break
  * (every mode). kernel32 mode also takes 2, the close event, and 3, the close event followed by a
  * wait for the handler for the milliseconds given as a fifth argument, then ending the process
- * (wk_options.close_end_ms).
+ * (wk_options.close_end_ms). And 4, the shutdown event (protocol 4).
  */
 constexpr unsigned kHelperEventCtrlC = 0;
 constexpr unsigned kHelperEventBreak = 1;
 constexpr unsigned kHelperEventClose = 2;
 
 constexpr unsigned kHelperEventCloseAndEnd = 3;
+constexpr unsigned kHelperEventShutdown = 4;
 
 } // namespace wk::common
 

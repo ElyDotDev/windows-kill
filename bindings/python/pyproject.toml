@@ -11,7 +11,10 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Alireza (Ely) Dabirinejad (ElyDotDev)" }]
-keywords = ["kill", "signal", "sigint", "sigbreak", "ctrl-c", "windows", "process", "process-tree"]
+keywords = [
+    "kill", "signal", "sigint", "sigbreak", "ctrl-c", "ctrl-break", "windows", "process", "process-tree",
+    "graceful-shutdown", "GenerateConsoleCtrlEvent",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -36,8 +39,8 @@ Changelog = "https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md
 
 [dependency-groups]
 # To build and test a wheel (the Windows CI jobs install only these).
-test = ["build==1.6.1", "pytest==9.2.0"]
-dev = [{ include-group = "test" }, "mypy==2.4.1", "ruff==0.17.6", "twine==7.0.0"]
+test = ["build==1.6.1", "coverage==7.18.0; python_version >= '3.11'", "hypothesis==6.168.5", "pytest==9.2.0"]
+dev = [{ include-group = "test" }, "mypy==2.4.1", "ruff==0.17.7", "twine==7.0.0"]
 
 [tool.hatch.version]
 path = "src/windows_kill/_version.py"
@@ -77,3 +80,10 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.uv]
+# Like Dependabot's cooldown: a release is used only once it has been out a week.
+exclude-newer = "7 days"
+
+[tool.coverage.run]
+branch = true  # a condition counts once each way has run (coverage-plan: branches wherever the tool can)

@@ -28,7 +28,7 @@ In the library, set `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk
 | 7 | System error, or a send whose outcome is unknown |
 | 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` could not end it |
 
-Scripts that checked the printed text should check the exit code instead. Errors now go to stderr.
+With `--tree` or `--descendants-only`, the exit code is 0 when every process got the signal, except those it leaves out on purpose: a process that exited before its turn, and a `cmd.exe` skipped for Ctrl+C or Ctrl+Break, which got nothing. Otherwise it's 4 if a child couldn't be opened, or else the first failure's code; with `--wait`, 8 if a process is still running, a skipped `cmd.exe` included (it is waited for too). `--descendants-only` with no descendants is 3. Scripts that checked the printed text should check the exit code instead, or read `--json`. Errors now go to stderr.
 
 **Windows 10 / Server 2016 or newer.** v1 ran on Windows 7. 4.0 needs Windows 10, Windows Server 2016, or newer.
 
@@ -65,10 +65,21 @@ New in 4.0:
 |---|---|
 | `-SIGCLOSE`, `-3` | The console close event, to the target only |
 | `-SIGTERM`, `-15` | Ask the app to close: WM_CLOSE to its windows, or its close event for a console app |
+| `-SIGSHUTDOWN`, `-6` | The shutdown event, to the target only, as when Windows shuts down or a container stops |
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
+| `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened |
 | `--allow-console-wide` | Let Ctrl+C / Ctrl+Break reach every process on the target's console (see above) |
+| `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
+| `--allow-thread-quit` | Let -SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only), so it may exit; add `--wait=MS` (`--wait=5000`, say) to know whether it did |
+| `--break-if-ctrl-c-ignored` | With -SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C (one without a Ctrl+Break handler is ended at once; PowerShell stops in its debugger instead: send -SIGCLOSE or -SIGTERM to end it) |
 | `--close-ends-process[=MS]` | With `-SIGCLOSE`, end the process after its handler, as a real console close does |
 | `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running |
+| `--force-after=MS` | End the process (TerminateProcess) if it's still running MS after the signal; only if the signal got through, so it's no fallback for a signal that couldn't be sent |
+| `--ctrl-c-exit-code` | End a process with exit code 0xC000013A, as Ctrl+C does, instead of 1 |
+| `--tree`, `--descendants-only` | Signal the process and all its descendants, deepest first, each on its own; or the descendants only |
+| `--end-batch-prompt` | With a tree: end a `cmd.exe` that asks "Terminate batch job (Y/N)?". It watches within `--wait` (which `--force-after` sets), or for 5 seconds without one; a child that ends later leaves its shell at the prompt. It can't see the prompt, so it also ends an interactive `cmd.exe` whose child ended by Ctrl+C |
+| `--service=NAME` | Stop a Windows service, as `sc stop` does, instead of signaling a PID |
+| `--json` | Print the result as one JSON object on stdout |
 | `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |
 | `--trace` | Print each delivery attempt to stderr |
 | `--version` | Print the versions |
@@ -107,4 +118,8 @@ v1 shipped a Visual Studio 2015 solution. 4.0 builds with CMake 3.21+ and a C++2
 
 ## Node.js
 
-The v1 npm package is not part of this release. A 4.0 npm package will follow in its own repository.
+The npm package `windows-kill` jumps from 0.3 to 4.0, and 0.3's code keeps working through 4.x with deprecation warnings: see [Upgrading from 0.3](../bindings/node/README.md#upgrading-from-03).
+
+## New: packages for other languages
+
+4.0 also ships packages for Python, Rust, Go, .NET, Java and PowerShell, over the same library. Each one's README is in [`bindings/`](../bindings).

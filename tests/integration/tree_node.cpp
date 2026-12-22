@@ -1,18 +1,21 @@
 /*
- * Test process tree for the --tree / --children tests: each node starts the next one on the same
+ * Test process tree for the --tree / --descendants-only tests: each node starts the next one on the same
  * console, so a tree of depth 2 is root -> child -> grandchild, all sharing one console.
  *
- * Usage: wk_tree_node.exe <dir> <name> <depth>
+ * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit | ignore-ctrl-c]
  *
  * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
  * then writes its PID to <dir>\<name>.ready. Every Ctrl+C, Ctrl+Break or close event it gets adds a
- * line to <dir>\<name>.signals, so a test can check that it got exactly one. After the first, it
- * stays a moment longer (to record a second one, if sent) and exits with 0. Without a signal, it
- * exits with 3 after 30 seconds.
+ * line to <dir>\<name>.signals (a shutdown event too), so a test can check that it got exactly one; the first also
+ * writes GetTickCount64() to <dir>\<name>.at, so a test can see when it came. After the first, it stays a moment longer
+ * (to record a second one, if sent) and exits with 0, or with ctrl-c-exit, with STATUS_CONTROL_C_EXIT, as a program
+ * ended by Ctrl+C does. Without a signal, it exits with 3 after 30 seconds. With ignore-ctrl-c it ignores Ctrl+C
+ * (SetConsoleCtrlHandler(NULL, TRUE)), as a detached process does.
  */
 #include <windows.h>
 
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <string>
 
@@ -20,18 +23,31 @@ namespace {
 
 volatile LONG g_signals = 0;
 std::wstring g_signals_file;
+std::wstring g_at_file;
 
 BOOL WINAPI on_ctrl(DWORD ctrl_type) {
-    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT) {
+    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT ||
+        ctrl_type == CTRL_SHUTDOWN_EVENT) {
         HANDLE file = CreateFileW(g_signals_file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) {
-            const char line[] = "signal\n";
+            /* A line per signal; the shutdown event says so, for the test that sends it. */
+            const char* line = ctrl_type == CTRL_SHUTDOWN_EVENT ? "shutdown\n" : "signal\n";
             DWORD written = 0;
-            WriteFile(file, line, sizeof(line) - 1, &written, nullptr);
+            WriteFile(file, line, static_cast<DWORD>(std::strlen(line)), &written, nullptr);
             CloseHandle(file);
         }
-        InterlockedIncrement(&g_signals);
+        if (InterlockedIncrement(&g_signals) == 1) {
+            const HANDLE at = CreateFileW(g_at_file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                          FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (at != INVALID_HANDLE_VALUE) {
+                char text[32];
+                const int length = std::snprintf(text, sizeof(text), "%llu", GetTickCount64());
+                DWORD written = 0;
+                WriteFile(at, text, static_cast<DWORD>(length), &written, nullptr);
+                CloseHandle(at);
+            }
+        }
         return TRUE;
     }
     return FALSE;
@@ -51,23 +67,26 @@ void write_pid(const std::wstring& path) {
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
-    if (argc != 4) {
+    if (argc != 4 && argc != 5) {
         return 2;
     }
     const std::wstring dir = argv[1];
     const std::wstring name = argv[2];
     const int depth = _wtoi(argv[3]);
     g_signals_file = dir + L"\\" + name + L".signals";
+    g_at_file = dir + L"\\" + name + L".at";
 
-    if (!SetConsoleCtrlHandler(on_ctrl, TRUE)) {
+    const bool ignore_ctrl_c = argc == 5 && std::wcscmp(argv[4], L"ignore-ctrl-c") == 0;
+    /* Ctrl+C on even when started with it off (`start /b`), unless asked to ignore it. */
+    if (!SetConsoleCtrlHandler(on_ctrl, TRUE) || !SetConsoleCtrlHandler(nullptr, ignore_ctrl_c ? TRUE : FALSE)) {
         return 4;
     }
 
     if (depth > 0) {
         wchar_t self[MAX_PATH] = {0};
         GetModuleFileNameW(nullptr, self, MAX_PATH);
-        std::wstring command = L"\"" + std::wstring(self) + L"\" \"" + dir + L"\" " + name + L"c " +
-                               std::to_wstring(depth - 1);
+        std::wstring command =
+            L"\"" + std::wstring(self) + L"\" \"" + dir + L"\" " + name + L"c " + std::to_wstring(depth - 1);
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION info{};
@@ -83,7 +102,7 @@ int wmain(int argc, wchar_t* argv[]) {
     for (int waited_ms = 0; waited_ms < 30000; waited_ms += 50) {
         if (InterlockedCompareExchange(&g_signals, 0, 0) != 0) {
             Sleep(1500);
-            return 0;
+            return argc == 5 && !ignore_ctrl_c ? static_cast<int>(STATUS_CONTROL_C_EXIT) : 0;
         }
         Sleep(50);
     }

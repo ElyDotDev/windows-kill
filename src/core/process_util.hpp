@@ -8,7 +8,7 @@ namespace wk::core {
 
 /* Result of launching a helper process. */
 struct HelperResult {
-    bool          launched;     /* false if the helper could not be started */
+    bool launched;              /* false if the helper could not be started */
     std::uint32_t launch_error; /* Win32 error when !launched, or why the outcome is unknown */
     std::uint32_t exit_code;    /* helper's exit code when launched; kHelperOutcomeUnknown if unknown */
 };
@@ -27,13 +27,25 @@ std::uint32_t module_directory(std::wstring& out);
 bool set_helper_directory(const wchar_t* directory);
 
 /*
+ * The check set_helper_directory makes: a drive path ("C:\...") or a UNC path with a server and a share
+ * ("\\server\share..."), under 32767 characters. Portable, so it can be tested and fuzzed anywhere.
+ */
+bool is_helper_directory_path(const std::wstring& value);
+
+/*
  * Which helper a method runs.
  *   Native: one for this build's machine. That is wk-helper-x64.exe, wk-helper-x86.exe or
- *           wk-helper-arm64.exe from the module directory; in a build with WK_SELF_HELPER (the
+ *           wk-helper-arm64.exe from the module directory; with g_self_helper set (the
  *           command-line tool), the running executable itself, in its helper mode.
  *   X86:    wk-helper-x86.exe from the module directory, for 32-bit targets of a 64-bit caller.
  */
 enum class HelperProgram { Native, X86 };
+
+/*
+ * Set by a program that is its own native helper (windows-kill.exe, first thing in wmain): Native then runs that
+ * program with --wk-helper, not wk-helper-*.exe. The library never sets it.
+ */
+extern bool g_self_helper;
 
 /* True if the process is a 32-bit process running under WOW64 on 64-bit Windows. */
 bool process_is_wow64(void* process);
@@ -66,8 +78,8 @@ unsigned short self_machine();
  * without IsWow64Process2), ARM64 Windows gives false (x64 emulation makes the WOW64 flags
  * unreliable there); other systems compare the WOW64 flags, since they run only x64 and x86 code.
  */
-constexpr bool machines_match(unsigned short self, unsigned short target, unsigned short native,
-                              bool self_wow64, bool target_wow64) {
+constexpr bool machines_match(unsigned short self, unsigned short target, unsigned short native, bool self_wow64,
+                              bool target_wow64) {
     if (self != 0 || target != 0) {
         return self != 0 && self == target;
     }
@@ -85,9 +97,6 @@ constexpr bool machines_match(unsigned short self, unsigned short target, unsign
  */
 enum class TargetRoute { SameMachine, ViaX86Helper, Unsupported };
 TargetRoute route_to_target(void* process);
-
-/* False only when the PID is known not to exist (OpenProcess reports an invalid parameter). */
-bool process_exists(std::uint32_t pid);
 
 /*
  * The handle a call holds on its target from start to end. While any handle to a process is open,
@@ -123,6 +132,9 @@ bool target_exited(void* process);
 /* The PID of `process` (a HANDLE), or 0 if it can't be read (needs PROCESS_QUERY_LIMITED_INFORMATION). */
 std::uint32_t target_pid(void* process);
 
+/* When `process` started, as a FILETIME in one number. False if it can't be read. */
+bool process_start_time(void* process, std::uint64_t& out);
+
 /*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console
  * program (subsystem IMAGE_SUBSYSTEM_WINDOWS_CUI). Read from the image as loaded, not from the file,
@@ -130,13 +142,14 @@ std::uint32_t target_pid(void* process);
  */
 bool is_console_program(void* process);
 
-/* route_to_target for a request: through its held handle, or by opening the PID if there is none. */
-struct RouteResult {
-    bool          opened;    /* false if the target couldn't be queried; error says why */
-    std::uint32_t error;
-    TargetRoute   route;
-};
-RouteResult route_for(std::uint32_t pid, void* held);
+/* True only if `process` is known to be a GUI program (IMAGE_SUBSYSTEM_WINDOWS_GUI); false if unreadable. */
+bool is_gui_program(void* process);
+
+/*
+ * Whether `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ) ignores
+ * Ctrl+C; false when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
+ */
+bool ignores_ctrl_c(void* process);
 
 /*
  * Launches the helper with the protocol version and `args`, waits for it, and returns its exit code.

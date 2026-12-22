@@ -1,0 +1,6 @@
+windows-kill provides CMake targets:
+
+  find_package(windows_kill CONFIG REQUIRED)
+  target_link_libraries(main PRIVATE windows_kill::windows_kill)
+  # The helper programs, next to main, where the library looks for them:
+  windows_kill_copy_helpers(main)

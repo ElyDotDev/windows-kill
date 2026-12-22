@@ -13,6 +13,16 @@
  * the console subsystem get it: a GUI program with only hidden windows has no close handler, and the
  * default one would end it abruptly. The close event starts a thread in the target, so it is sent
  * only when WK_METHOD_KERNEL32_LOOKUP is enabled too, which it is by default.
+ *
+ * A GUI program with only hidden windows (a tray app, a background app) gets, with
+ * WK_FLAG_ALLOW_END_SESSION, what Restart Manager sends when an installer closes an app: to each of
+ * its top-level windows, WM_QUERYENDSESSION with ENDSESSION_CLOSEAPP, then WM_ENDSESSION, TRUE if
+ * every window agreed and FALSE (the end is called off) if one refused. A program that supports
+ * Restart Manager exits on it. Without the flag, such a program is WK_REASON_FLAG_REQUIRED.
+ *
+ * A GUI program with no window at all (a message loop only) gets, with WK_FLAG_ALLOW_THREAD_QUIT, WM_QUIT posted
+ * to each of its threads, as NSSM does: a GetMessage loop returns and the program runs its own exit path.
+ * Without the flag, or with no thread that has a message queue, it is WK_REASON_NO_WINDOW.
  */
 #include "strategies.hpp"
 
@@ -22,9 +32,14 @@
 
 #if defined(_WIN32)
 
-#include <windows.h>
+#  include <windows.h>
 
-#include <cwchar>
+#  include <tlhelp32.h>
+
+#  include <cwchar>
+#  include <memory>
+#  include <new>
+#  include <vector>
 
 namespace wk::core {
 
@@ -32,9 +47,9 @@ namespace {
 
 struct Scan {
     DWORD pid;
-    DWORD owned;   /* top-level windows owned by the target */
-    DWORD posted;  /* of those, WM_CLOSE posted successfully */
-    DWORD error;   /* last PostMessage error, if any */
+    DWORD owned;  /* top-level windows owned by the target */
+    DWORD posted; /* of those, WM_CLOSE posted successfully */
+    DWORD error;  /* last PostMessage error, if any */
 };
 
 /*
@@ -82,14 +97,288 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
     return TRUE;
 }
 
+/* How long each window gets to answer an end-session message; a hung one is skipped at once. */
+constexpr ULONGLONG kEndSessionAnswerMs =
+    5000; /* for all the windows together to answer the query: the target can't stall us */
+constexpr ULONGLONG kEndSessionTailMs = 2000; /* past that, for the worker to start late and post the outcome */
+
+struct HiddenScan {
+    DWORD pid;
+    std::vector<HWND> windows;
+    bool out_of_memory = false;
+    bool visible = false; /* a visible one (an owned dialog, say): not an app with only hidden windows */
+};
+
+/* Every top-level window of the target, hidden or not, but its console and IME windows. */
+BOOL CALLBACK collect_window(HWND window, LPARAM lparam) {
+    HiddenScan* scan = reinterpret_cast<HiddenScan*>(lparam);
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    if (owner != scan->pid) {
+        return TRUE;
+    }
+    wchar_t class_name[64] = {0};
+    GetClassNameW(window, class_name, 64);
+    if (is_console_or_ime_class(class_name)) {
+        return TRUE;
+    }
+    if (IsWindowVisible(window)) {
+        scan->visible = true;
+    }
+    try {
+        scan->windows.push_back(window);
+    } catch (...) { /* std::bad_alloc must not cross the callback */
+        scan->out_of_memory = true;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* The end-session round over the scanned windows; runs on a worker thread (end_session below), and caller is
+   the thread that asked. No query goes out after deadline, which was set before the worker was started. */
+Outcome end_session_round(DWORD pid, DWORD caller, const HiddenScan& scan, ULONGLONG deadline) {
+    /* Still the target's, and not on the caller's thread: a handle can be reused once its window is destroyed,
+       and the caller only answers messages while it waits, it doesn't run a query of its own. */
+    const auto still_its = [pid, caller](HWND window) {
+        DWORD owner = 0;
+        return GetWindowThreadProcessId(window, &owner) != caller && owner == pid;
+    };
+    /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no.
+       sent says whether the message went out at all (no time left, or not its window: it didn't). */
+    const auto send = [&still_its](HWND window, UINT message, WPARAM wparam, ULONGLONG deadline, DWORD_PTR& answer,
+                                   bool& sent) {
+        sent = false;
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) {
+            SetLastError(ERROR_TIMEOUT);
+            return false;
+        }
+        if (!still_its(window)) {
+            SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return false;
+        }
+        sent = true;
+        SetLastError(0); /* so a failure doesn't report an older error */
+        return SendMessageTimeoutW(window, message, wparam, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
+                                   static_cast<UINT>(deadline - now), &answer) != 0;
+    };
+    std::vector<HWND> asked;
+    std::vector<HWND> late; /* the query may have reached it, but no answer came in time */
+    try {
+        asked.reserve(scan.windows.size()); /* then push_back never allocates */
+        late.reserve(scan.windows.size());
+    } catch (const std::bad_alloc&) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
+    bool agreed = true;
+    DWORD error = 0;
+    for (const HWND window : scan.windows) {
+        DWORD_PTR answer = 0;
+        bool sent = false;
+        if (send(window, WM_QUERYENDSESSION, 0, deadline, answer, sent)) {
+            asked.push_back(window);
+            agreed = agreed && answer != 0;
+        } else {
+            error = GetLastError();
+            agreed = false;
+            if (sent && error == ERROR_TIMEOUT) {
+                late.push_back(window);
+            }
+        }
+    }
+    if (asked.empty() && late.empty()) {
+        return {Attempt::Failed, error != 0 ? error : ERROR_GEN_FAILURE};
+    }
+    /* All agreed: go ahead. Otherwise the ones asked are told it's off, as Restart Manager does. Posted
+       (SendNotifyMessageW): a busy window still gets it, where a timed-out send would be dropped, and a
+       late one hears it's off once its handler returns. Nothing here needs the answer. */
+    for (const HWND window : asked) {
+        if (still_its(window)) {
+            SendNotifyMessageW(window, WM_ENDSESSION, agreed ? TRUE : FALSE, ENDSESSION_CLOSEAPP);
+        }
+    }
+    for (const HWND window : late) {
+        if (still_its(window)) {
+            SendNotifyMessageW(window, WM_ENDSESSION, FALSE, ENDSESSION_CLOSEAPP);
+        }
+    }
+    if (asked.empty()) {
+        return {Attempt::Failed, ERROR_TIMEOUT}; /* none answered: nothing was asked to close */
+    }
+    /* Asked, not told: a window may have refused, and a program may stay after WM_ENDSESSION. */
+    return {Attempt::Requested, 0};
+}
+
+/* Shared by the caller and the worker, so a caller that stops waiting leaves nothing dangling. */
+struct EndSessionJob {
+    HiddenScan scan;
+    DWORD caller;
+    HDESK desktop; /* the caller's: a new thread starts on the process's */
+    ULONGLONG deadline;
+    wk::common::UniqueHandle done;   /* set once outcome is written */
+    wk::common::UniqueHandle target; /* held while the worker runs, so its PID can't be given to another process */
+    Outcome outcome{Attempt::Failed, ERROR_GEN_FAILURE};
+};
+
+struct WorkerStart {
+    std::shared_ptr<EndSessionJob> job;
+    HMODULE library; /* this library, held for the worker: the caller may unload it once it stops waiting */
+};
+
+void run_end_session_job(WorkerStart& start) {
+    EndSessionJob& job = *start.job;
+    if (job.desktop != nullptr && !SetThreadDesktop(job.desktop)) {
+        job.outcome = {Attempt::Failed, GetLastError()};
+    } else {
+        job.outcome = end_session_round(job.scan.pid, job.caller, job.scan, job.deadline);
+    }
+    SetEvent(job.done.get());
+}
+
+DWORD WINAPI end_session_worker(LPVOID parameter) {
+    HMODULE library = nullptr;
+    {
+        const std::unique_ptr<WorkerStart> start{static_cast<WorkerStart*>(parameter)};
+        library = start->library;
+        run_end_session_job(*start);
+    } /* the job is let go here, while the library is still held */
+    FreeLibraryAndExitThread(library, 0); /* doesn't return into the library */
+}
+
+/* SIGTERM for a GUI program with no window: WM_QUIT to its threads, if allowed (see the top of the file). */
+Outcome thread_quit(const Request& request) {
+    if ((request.flags & WK_FLAG_ALLOW_THREAD_QUIT) == 0) {
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+    const HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (raw == INVALID_HANDLE_VALUE) { /* not nullptr, which UniqueHandle takes for empty */
+        return {Attempt::Failed, GetLastError()};
+    }
+    const wk::common::UniqueHandle snapshot{raw};
+    THREADENTRY32 entry{};
+    entry.dwSize = sizeof(entry);
+    DWORD posted = 0;
+    DWORD error = 0;
+    for (BOOL more = Thread32First(snapshot.get(), &entry); more; more = Thread32Next(snapshot.get(), &entry)) {
+        if (entry.th32OwnerProcessID != request.pid) {
+            continue;
+        }
+        /* Held while posting, so its ID can't go to a thread of another process; checked to be the target's. */
+        const wk::common::UniqueHandle thread{OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ThreadID)};
+        if (!thread) {
+            if (GetLastError() != ERROR_INVALID_PARAMETER) { /* that one: the thread has exited */
+                error = GetLastError();
+            }
+            continue;
+        }
+        if (GetProcessIdOfThread(thread.get()) != request.pid) {
+            continue; /* exited, and its ID reused before it was opened */
+        }
+        if (PostThreadMessageW(entry.th32ThreadID, WM_QUIT, 0, 0)) {
+            ++posted;
+        } else if (GetLastError() != ERROR_INVALID_THREAD_ID) { /* that one: no message queue */
+            error = GetLastError();
+        }
+    }
+    if (posted > 0) {
+        return {Attempt::Requested, 0}; /* its loop may not be one that ends on WM_QUIT */
+    }
+    return error != 0 ? Outcome{Attempt::Failed, error} : Outcome{Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+}
+
+/*
+ * SIGTERM for a GUI program with only hidden windows: the end-session messages (see the top of the file).
+ * On a new thread: SendMessageTimeoutW ignores its timeout for a window whose thread shares the sender's
+ * input queue (AttachThreadInput, or a cross-process parent window), and a new thread shares no one's.
+ */
+Outcome end_session(const Request& request) {
+    HiddenScan scan{request.pid, {}};
+    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
+    if (scan.out_of_memory) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
+    if (scan.windows.empty()) {
+        return thread_quit(request);
+    }
+    if (scan.visible) {
+        /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
+           end-session is for apps with only hidden windows. */
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+    if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
+        return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
+    }
+    /* The deadline starts now: a worker that starts late (the loader lock, say) sends no query after it. */
+    const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
+    std::shared_ptr<EndSessionJob> job;
+    std::unique_ptr<WorkerStart> for_worker;
+    try {
+        /* GetThreadDesktop's handle is not ours to close. */
+        job = std::make_shared<EndSessionJob>(EndSessionJob{std::move(scan), GetCurrentThreadId(),
+                                                            GetThreadDesktop(GetCurrentThreadId()), deadline,
+                                                            wk::common::UniqueHandle{}, wk::common::UniqueHandle{}});
+        for_worker = std::make_unique<WorkerStart>(WorkerStart{job, nullptr});
+    } catch (const std::bad_alloc&) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
+    job->done = wk::common::UniqueHandle{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    if (!job->done) {
+        return {Attempt::Failed, GetLastError()};
+    }
+    /* The caller's handle closes once it stops waiting; the worker may still post then. */
+    HANDLE target = nullptr;
+    const bool held = request.process != nullptr
+                          ? DuplicateHandle(GetCurrentProcess(), request.process, GetCurrentProcess(), &target, 0,
+                                            FALSE, DUPLICATE_SAME_ACCESS) != 0
+                          : (target = OpenProcess(SYNCHRONIZE, FALSE, request.pid)) != nullptr;
+    if (!held) {
+        return {Attempt::Failed, GetLastError()};
+    }
+    job->target = wk::common::UniqueHandle{target};
+    /* A reference to the module this code is in (the DLL, or the program it is linked into). */
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&end_session_worker),
+                            &for_worker->library)) {
+        return {Attempt::Failed, GetLastError()};
+    }
+    WorkerStart* const handed = for_worker.release(); /* the worker owns it once it starts */
+    const wk::common::UniqueHandle worker{CreateThread(nullptr, 0, end_session_worker, handed, 0, nullptr)};
+    if (!worker) {
+        const DWORD error = GetLastError();
+        for_worker.reset(handed); /* it never started: ours again */
+        FreeLibrary(for_worker->library);
+        return {Attempt::Failed, error};
+    }
+    /*
+     * Wait for the outcome, not for the thread to end (its exit can wait on the loader lock), and only until
+     * the deadline plus the time to post the outcome. Meanwhile this thread answers messages sent to its own
+     * windows, as SendMessageTimeoutW did here (a target's handler may call back): a window procedure of the
+     * caller's runs here then (documented with WK_FLAG_ALLOW_END_SESSION).
+     */
+    const HANDLE done = job->done.get();
+    const ULONGLONG give_up = deadline + kEndSessionTailMs;
+    DWORD woke = WAIT_OBJECT_0 + 1;
+    while (woke == WAIT_OBJECT_0 + 1) {
+        MSG message;
+        (void)PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); /* runs the sent ones */
+        const ULONGLONG now = GetTickCount64();
+        /* At the limit, one last look: the outcome may have come in while a callback of the caller's ran. */
+        woke = now >= give_up
+                   ? WaitForSingleObject(done, 0)
+                   : MsgWaitForMultipleObjects(1, &done, FALSE, static_cast<DWORD>(give_up - now), QS_SENDMESSAGE);
+    }
+    if (woke != WAIT_OBJECT_0) {
+        /* A query may have gone out, and its outcome isn't known: no other method runs. */
+        return {Attempt::Unknown, woke == WAIT_TIMEOUT ? static_cast<DWORD>(ERROR_TIMEOUT) : GetLastError()};
+    }
+    return job->outcome;
+}
+
 /*
  * SIGTERM for a target without a window: a target-only close event, for console programs only. It
  * starts a thread in the target, as KERNEL32_LOOKUP does, so it runs only when that method is enabled.
+ * Any other program gets the end-session messages, if allowed.
  */
 Outcome close_console_program(const Request& request) {
-    if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
-        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
-    }
     bool console = false;
     if (request.process != nullptr) {
         console = is_console_program(request.process);
@@ -102,7 +391,10 @@ Outcome close_console_program(const Request& request) {
         console = is_console_program(process.get());
     }
     if (!console) {
-        /* A GUI or background program with no visible window: nothing to ask. */
+        /* A GUI or background program with no visible window: its hidden ones, if allowed. */
+        return end_session(request);
+    }
+    if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
     }
 

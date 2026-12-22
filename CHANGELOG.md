@@ -1,5 +1,296 @@
 # Changelog
 
+## 4.0.0-beta.20
+
+Still a beta: details may change before 4.0.0.
+
+**Why beta.9 to beta.19 were not published:** we said that releases from beta.9 on would be code-signed. Signing through SignPath isn't ready yet, so we couldn't keep that promise and didn't publish those betas. We no longer hold releases back for it: this one isn't signed, and it includes everything from the betas in between. We'll say so when a release is signed.
+
+### Library
+- When the direct thread was refused access to the target and the helper tried next was missing, the result was `WK_ERR_METHOD_UNAVAILABLE` with `helper-missing`, which hid the permission problem. It is now `WK_ERR_PERMISSION` with `win32_error` 5.
+- Breaking: a `wk_cancel` set before the signal is sent now stops the send. `wk_send_wait`, `wk_send_wait_handle`, `wk_send_tree` and `wk_stop_service` return the new `WK_ERR_CANCELLED` (9), with nothing sent; before, they sent the signal and only skipped the wait. A tree is checked once, before its first send: a cancel after that ends the wait, not the remaining sends. In C++ it is `wk::status::cancelled`, in Rust `ErrorKind::Cancelled`. The other packages already sent nothing for a call cancelled before it began; now they also send nothing when the cancel comes after the call began but before its signal is sent.
+
+### Times in Rust, Go and .NET
+- A wait, force-after or close time rounds up to whole milliseconds, as in Java, Python and PowerShell. Before, these three rounded down, so 1.999 ms became 1 ms and anything under 1 ms became 0: a `ForceAfter` of 500 µs ended the process at once.
+
+### .NET package
+- `Kill(Process, …)`, `KillTree(Process, …)` and `KillTreeAsync(Process, …)` on a process this one didn't start throw `WindowsKillException` with `KillStatus.Permission` when it refuses .NET's full-access open, not .NET's `Win32Exception`.
+
+### npm package
+- The addon (`windows_kill.node`) gets the same MSVC hardening as the library, the helpers and `windows-kill.exe`: Control Flow Guard, CET shadow stacks (x86 and x64), and imports from System32 only.
+- `stopService` and `stopServiceSync` give `exited: undefined` when there was no wait, as `kill` does. It was `null`.
+- The `AbortError` of a call aborted with `cancelSignal` has a `result`: what the call would have given with `reject: false`, or `undefined` when the abort kept it from sending.
+
+### Command line
+- An unknown option such as `--foo`, or one given its value without `=` (`--wait 100`), said "Signal type --foo not supported". It now says "Unknown option --foo" and that a value goes after `=`, in `windows-kill.exe` and the Python package's command. The exit code is unchanged.
+- `--method=helper,` (a trailing comma) is refused, as an empty name between commas already was. The Python package's command already refused it.
+- `--descendants-only` on a PID that doesn't exist said "has no child processes"; it now says "has no child processes, or doesn't exist", as the npm and Python packages do: the library reports both the same way. The exit code and `--json` are unchanged.
+
+### PowerShell module
+- `Send-ProcessSignal -Id` takes 1 and up, as `Test-Process` does. A negative ID reached the command line as a signal flag (`-2` is `-SIGINT`), which gave a confusing "Only one signal type can be given".
+- Breaking: `-CloseEndsProcess` takes the seconds to wait for the close handler, as the other packages take a time (`-CloseEndsProcess 5` is what a real console close gives). It was a switch that always waited 5 seconds, so a bare `-CloseEndsProcess` is now an error.
+
+### Documentation
+- docs/architecture.md: the tree walk's second snapshot, which drops a reused PID, and the test files as they are. SECURITY.md names every package.
+
+### Contributing
+- Dependabot opens one weekly pull request for every ecosystem's updates, not one each.
+- `scripts/check.sh` refuses to run on Windows, where it would run the tests that signal real processes. `AGENTS.md` says that it needs no approval elsewhere: its tests signal only processes they start.
+- The release workflow no longer waits for code signing: a real release goes out unsigned unless the repository variable `SIGNPATH_SIGN_RELEASES` is `true`. Dry runs are still signed with the test certificate.
+- Signing covers the NuGet package's `WindowsKill.dll` too. It now has the product name `windows-kill` and exactly the release's version (no commit hash after it), which SignPath requires.
+- The `sibling_break_all` and `sibling_break_group` tests fail on a wrong result: only the target gets Ctrl+Break in its own group, both get it by group 0. They passed whatever happened.
+- The helper-folder fuzz target checks that `\\?\` and `\\.\` device paths are never accepted.
+- Eight more test programs build with the project's warnings (errors in CI).
+- CI builds the Rust crate with its `rust-version`, 1.74, too.
+- Guidance for AI coding agents: `AGENTS.md` (which `CLAUDE.md` imports), rules for the native code and the bindings, and skills for Windows signaling, API and ABI changes, binding impact, Windows test debugging and the VM tests (`.claude/`). Shared Claude Code settings (`.claude/settings.json`) ask before VM runs, `ctest` and commands that signal or end processes, ask before edits to `.signpath/`, `scripts/signing.ps1` and the release workflow, ask before pushes that delete a remote branch, refuse force and mirror pushes (`+` refspecs included, in Bash and PowerShell, with or without git options such as `-C` before `push`), and allow `scripts/check.sh` and `scripts/format.sh`.
+
+## 4.0.0-beta.19
+
+Still a beta: details may change before 4.0.0.
+
+### Documentation
+- README: which architecture mixes get the direct thread (the same architecture, or x64 to 32-bit) and what the others lose: the close and shutdown events, `SIGTERM` to console programs, and Ctrl+C-ignored detection.
+- Which handler each signal reaches: programs without a console (Windows 11 24H2's `consoleAllocationPolicy`, used by PowerShell 7) still get every signal; only `--method=helper` can't reach them. Tested on Server 2025.
+- Recipes: stopping an MCP server (or any stdio child) in the order the MCP specification gives, with the tree send as the last step.
+- The alternatives: .NET 11's `Process.Signal` and Go's `Process.Signal` (only a kill on Windows), CliWrap, dotnet-stop and process-terminator.
+- New: the architecture (docs/architecture.md), security (docs/security.md: what to expect, the threat model and why the design meets it), and the roadmap (ROADMAP.md). The code of conduct moved from CONTRIBUTING.md to CODE_OF_CONDUCT.md.
+
+## 4.0.0-beta.18
+
+Still a beta: details may change before 4.0.0.
+
+### Fixed
+- NuGet: `windows_kill.dll` is looked for only in the package's folders, the app's folder and System32. Before, if none had it, Windows' default search went on to the current folder and PATH, where another program could have put one.
+- Python: a time too large for milliseconds (`wait=1e306`, say) is a `ValueError`, as the README says, not an `OverflowError`.
+
+### Tests
+- Coverage counts branches wherever the tool can: C (gcovr, without the branches the compiler adds for exceptions), npm, Python (now `branch = true`), .NET and Java (JaCoCo, new); Rust, Go and the PowerShell module (Pester, new) by line. The 32-bit MinGW build uploads its coverage too, so a 32-bit caller's paths count.
+- npm: the processes the tests signal or end start without `NODE_V8_COVERAGE`, so one ended while writing its coverage can't fail a run in which every test passed.
+- New tests for the input checks of the wait, tree, service and handle calls; command-line usage errors and `--service` against real test services; SIGTERM to an app whose only visible window is an owned dialog; and each package's option, error and off-Windows wait paths.
+- The 4.x ABI is frozen in a test: every struct's size and field offsets, every constant, and every export's name.
+- Leaks and threads: thousands of calls to every function leave the handle, thread and memory counts where they were; 16 threads sending, waiting and cancelling at once all get a right answer.
+- Property tests with Hypothesis (Python) and fast-check (npm) for times, waits, signals and method lists; Hypothesis found the `OverflowError` above. The C API's argument rules are fuzzed against the header's statement of them, and a helper planted in the current folder or on PATH is shown never to run.
+- Weekly mutation testing (Stryker for npm, Stryker.NET, PIT for Java, cargo-mutants for Rust) and a link check of the docs (lychee), weekly and on pull requests that change them.
+- Shared scenarios (`tests/vectors/scenarios.json`): 15 real sends (each signal, waits, Ctrl+C ignored, the Ctrl+Break fallback, force, a gone process, helper only, trees, exists) that the CLI and every package run through their own API, against one test program started in a console of its own, so each package must give the same result.
+- Coverage is now a gate: a pull request fails below 80% overall or below 80% of its own changed lines (it was 75% before this release).
+
+## 4.0.0-beta.17
+
+Still a beta: details may change before 4.0.0.
+
+### Waiting for a process that is gone
+- `wk_send_wait`, `wk_send_tree` and a forced `wk_stop_service` report a PID that doesn't exist as `WK_ERR_NO_SUCH_PROCESS` with `win32_error` 0, as `wk_send` does. Before, they gave 87 (`ERROR_INVALID_PARAMETER`), so the same answer looked different with a wait.
+
+### Command line
+- `windows-kill.exe` takes a PID of digits only, as Python's `windows-kill` does. Before, it also took leading spaces and a `+`, and wrapped a large negative number: `" -18446744073709550616"` became PID 1000.
+- `python -m windows_kill -h` prints the same help as `windows-kill.exe -h`: it had a shorter `--method` and `--allow-terminate`, and two options in another place. A test now compares the two help texts and their usage errors.
+
+### Docs
+- The migration guide lists the options added since beta.10, every `--tree` exit code and what exit 0 leaves out, the limits of `--force-after` and `--end-batch-prompt`, and npm's upgrade from 0.3.
+
+### Release
+- Every workflow job checks out the repository without keeping its token in `.git/config`, where any later step (a Maven plugin, a package's build script) could read it. Only the Go module job, which pushes its tag, keeps it there. The package jobs that call `gh` still pass the token to their steps, as `GH_TOKEN`.
+- The release workflow's Node.js setup never restores a cache, which another branch could have written.
+- [zizmor](https://docs.zizmor.sh) lints the workflows on every change, with its findings in code scanning.
+- [Harden-Runner](https://github.com/step-security/harden-runner) records every job's outbound network calls (audit mode: nothing is blocked yet).
+- The C, Python and npm tests send their results to [Codecov Test Analytics](https://docs.codecov.com/docs/test-analytics), which tracks failed, flaky and slow tests across runs. Rust, Go and .NET would each need an extra tool to write JUnit results, so they don't yet.
+
+## 4.0.0-beta.16
+
+Still a beta: details may change before 4.0.0.
+
+### Breaking: one name for a tree without its root
+- Signalling a process's descendants alone is `descendantsOnly` everywhere, as in Rust, .NET, Go, Java and C already: npm `{ descendantsOnly: true }` (was `includeRoot: false`), Python `descendants_only=True` (was `include_root=False`), PowerShell `-DescendantsOnly` (was `-ChildrenOnly`), and both command lines `--descendants-only` (was `--children`). npm throws `ERR_INVALID_ARG_VALUE` for `includeRoot`, which it would otherwise ignore and so signal the root, until 5.0.0; the others reject the old name as unknown.
+
+### Breaking: the command line's --break-if-ctrl-c-ignored
+- Both command lines (`windows-kill.exe` and Python's `windows-kill`) spell `--break-if-ignored` out as `--break-if-ctrl-c-ignored`, as the C flag and every package name it (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `breakIfCtrlCIgnored`, `BreakIfCtrlCIgnored`). The old name is refused as an unknown option. PowerShell's `-BreakIfCtrlCIgnored` passes the new one.
+
+### Breaking: one name for each result type
+- Every package names its results as npm and Python do: `KillResult` (one process, and a stopped service), `KillTreeResult` (a tree) and `KillTreeEntry` (one process of a tree).
+  - .NET and Java: `KillOutcome`, `TreeOutcome` and `TreeProcess` are renamed; a tree entry's `Outcome` / `outcome()` is `Result` / `result()`.
+  - Rust and Go: `Outcome`, `Tree` and `TreeProcess` are renamed; Go's `KillTreeEntry.Outcome` field is `Result`, as Rust's `result`.
+  - Python: `ServiceStopResult` is `StopServiceResult`, as in npm.
+  - PowerShell: the result objects' type names are `WindowsKill.KillResult`, `WindowsKill.KillTreeResult` and `WindowsKill.StopServiceResult`.
+
+### Breaking: .NET KillTree throws when not every process was signaled
+- `KillTree` (and `KillTreeAsync`) throws `KillTreeException` when the tree was listed but a process in it couldn't be signaled or opened, as .NET's own `Process.Kill(entireProcessTree: true)` throws when not every process could be ended. It is an `AggregateException` with each failed process's `WindowsKillException`, and `Result` has the whole tree's outcome. Processes that couldn't be opened add one `Permission` exception with the root's ID; how many is `Result.Unopened`. Before, it returned with `Ok` false. A process that exited before its turn still counts as done, and one still running after the wait is still no error. The other packages are unchanged.
+
+### Java options from a variable
+- Each on/off `KillOptions` method (`allowConsoleWide`, `allowEndSession`, `allowThreadQuit`, `breakIfCtrlCIgnored`, `trace`, `descendantsOnly`, `endBatchPrompt`, `ctrlCExitCode`) also takes a boolean, so `.trace(verbose)` works as Rust's `.trace(verbose)` does. The form without one still means `true`.
+
+### A tree from a process you started
+- .NET `KillTree(Process, ...)` and `KillTreeAsync(Process, ...)`, Rust `kill_tree_child(&Child, ...)` and Go `KillTreeProcess(ctx, *os.Process, ...)` take the process object, as npm, Python and Java already did. These three keep its handle open for the whole call, so its PID can't go to another process meanwhile, as long as the caller doesn't dispose, wait for or release it during the call. npm, Python and Java still pass its PID: a process that exits during the call could have its PID reused before the library opens it. .NET refuses a process on another machine; Go refuses one that no longer holds its handle (waited for, or released).
+
+### Whether a process exists
+- New `wk_process_exists(pid, &result)`: POSIX `kill(pid, 0)` for Windows; nothing is sent. `WK_OK` if it runs, `WK_ERR_NO_SUCH_PROCESS` if not (or it has exited), `WK_ERR_PERMISSION` if it exists but can't be opened, `WK_ERR_INVALID_ARGUMENT` for a PID with its low bits set. C++ `wk::process_exists` (and `try_process_exists`).
+- Every package has it: `windows-kill -0 PID` (exit 0, 3 if not, 4 if it can't be opened; `--json` too), Rust `exists(pid)`, .NET `ProcessKiller.Exists(pid)`, Go `Exists(pid)`, Java `ProcessKiller.exists(pid)` and PowerShell `Test-Process -Id`, which are true also for a process that can't be opened. npm `kill(pid, 0)` and Python `kill(pid, 0)` call it on Windows, so the answer is the library's in every package.
+
+### Console signals to a GUI program
+- New note `WK_NOTE_GUI_PROGRAM` (`gui_program`, `guiProgram`, `GuiProgram`, `GUIProgram`, and `"gui_program"` in `--json`): a console signal (Ctrl+C, Ctrl+Break, close, shutdown) went to a GUI program, through either console method. Such a program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do), and exits as it chooses; without one, Windows ends it at once (exit code 0xC000013A), with no WM_CLOSE and no chance to save. The command line says so. `SIGTERM` asks a GUI program to close instead. Nothing changes in what is sent. A 32-bit caller can't reach a 64-bit GUI program that has no console (the helper has none to attach to, and the kernel32 method can't cross architectures): the result is `not-attached`, and nothing is sent. One that opened a console of its own is reached through the helper, for Ctrl+C and Ctrl+Break only: a close or shutdown is `method-unavailable`.
+
+### Helpers that can't start
+- A helper that can't start is reason `helper-missing` whatever the cause, with the launch error in `win32_error`: a bad `wk_set_helper_dir` folder (3), a damaged file (193), a block by AppLocker or Software Restriction Policies (1260) or WDAC (4551), or ACCESS_DENIED (5). Before, only "file not found" was; the rest came back as `not-supported`, and ACCESS_DENIED as `permission`, which blamed the target.
+
+### Stopping a service
+- A wait whose service status can no longer be read ends there with `WK_ERR_SYSTEM` (a system error in every package, exit code 7 from the command lines) and the error in `win32_error`, and nothing is forced from then on. Before, it polled on until the deadline and reported a timeout.
+
+### Ctrl+C fallback
+- When `WK_FLAG_BREAK_IF_CTRL_C_IGNORED` tries Ctrl+Break and nothing can be sent, the failed result keeps `WK_NOTE_CTRL_C_IGNORED`, so the caller learns why Ctrl+Break was tried. Before, a failure dropped every note.
+
+### Helper folder
+- `wk_set_helper_dir` (and each package's helper-folder call) refuses a `\\?\` or `\\.\` device path as an invalid argument. Before, it took the `?` or `.` for a server name.
+
+### Command line
+- `windows-kill.exe` reads its arguments as typed (UTF-16, through `wmain`), and refuses one that isn't valid UTF-16 (an unpaired surrogate) as a usage error. Before, they went through the code page, whose best-fit mapping could turn a fullwidth `－` or `＝` into `-` or `=` and so into an option, and a character it lacked into another. `--service` already read the wide name; every argument does now.
+
+### Removed
+- `WK_API_VERSION`: it only repeated `WK_VERSION_MAJOR`. Use `WK_VERSION_MAJOR`, or `wk_version()` at run time.
+
+### Docs
+- The README says every package is equally supported: no official and community tiers.
+- `--method=helper` for machines whose security software blocks starting a thread in another process; the trust a `wk_set_helper_dir` folder (or UNC share) needs; why the Go module's binaries are only in release tags; and, in every package README, the `force_after` refusals for a service (shared process, driver, starting or stopping).
+
+### Build
+- The core compiles once, as an OBJECT library the library, the unit tests and (in a static build) the command line link; the CLI being its own helper is a runtime flag, not a compile definition. The integration test programs are declared with one CMake function.
+- MSVC builds of the library, the helpers and `windows-kill.exe` turn on Control Flow Guard (`/guard:cf`) and CET shadow stacks (`/CETCOMPAT`, x86 and x64), and load their imports from System32 only (`/DEPENDENTLOADFLAG:0x800`), except in a build with the DLL runtime (`CMAKE_MSVC_RUNTIME_LIBRARY`), which may ship that runtime next to the binary.
+- CMake names the system libraries the core calls, `user32` and `advapi32`, on the library and every target built from its sources; a static `windows_kill` passes them on to what links it. The Rust crate names `advapi32` too. Before, the link relied on the toolchain's default libraries.
+
+### Rust
+- A `windows-gnu` build links libstdc++ in, so the program no longer needs `libstdc++-6.dll` next to it. The library's C++ compiles with warnings on again.
+- The crate is published through crates.io trusted publishing (OpenID Connect from the release workflow), with no stored token.
+
+### npm
+- A Worker that ends cancels its calls still waiting: the wait ends, and a `forceAfter` it set never comes. Before, the call's thread waited on, and could force the process after the Worker was gone.
+
+### .NET
+- `Kill` and `KillTree` refuse a negative `processId` (`ArgumentOutOfRangeException`); before, -4 became PID 0xFFFFFFFC. The package is marked `IsAotCompatible`, with the trimming and AOT analyzers on.
+- The package checks that `windows_kill.dll` is its own version before the first send, as the other packages do, and throws `InvalidOperationException` naming both versions instead of misreading another version's structs.
+
+### C++ wrapper
+- `windows_kill.hpp` catches up with the C API: `flag::ctrl_c_exit_code`, `send_wait`/`try_send_wait` (and the `_handle` forms), `send_tree`, `stop_service`/`try_stop_service`, `set_helper_dir`, a move-only `wk::cancel`, and `wait_options`, `process_result` and `tree_result`. `method::service_control` names a service stop's method. `send_wait`, `send_wait_handle` and `stop_service` throw `wk::process_error`, a `wk::error` that keeps the whole `process_result` (`pid`, `exited`, `forced`).
+
+### Tests
+- The integration tests wait for a child's ready file, written once its handler or window exists, and no longer add a fixed second after it. Fixed waits remain only for processes that can't write one (cmd.exe, ping) and for windows in which a signal must not arrive.
+- `tests/vectors/result-names.json` lists every status and reason with its name. Every package's tests (Python, npm, Rust, .NET, Go, Java) and the command line's `--json` names (which PowerShell reads) are checked against it, and the Python tests check it against the C header, so a status or reason added to the library and missed in a package fails its tests.
+
+## 4.0.0-beta.15
+
+Still a beta: details may change before 4.0.0.
+
+### SIGTERM to a program with no window
+- New opt-in `WK_FLAG_ALLOW_THREAD_QUIT` (`--allow-thread-quit`, `allow_thread_quit`, `allowThreadQuit`, `AllowThreadQuit`, `-AllowThreadQuit`): `SIGTERM` to a GUI program with no window at all, only a message loop, posts WM_QUIT to its threads, as NSSM does. A GetMessage loop ends, and the program may run its own exit path and exit; the status is "requested", so wait to know whether it did. Before, and still without the flag, such a program gives reason `no-window`. It is never sent to a program with a top-level window, since WM_QUIT would end it without asking; message-only windows, which have no user interface, don't count.
+
+### Stopping a Windows service
+- New `wk_stop_service` stops a service by name through the Service Control Manager, as `sc stop` does, then with a wait waits for it to stop and with `force_after` ends its process if it hasn't (only a service with a process of its own; one that shares its process is refused, and nothing is sent). The result has the service's pid and method `WK_METHOD_SERVICE_CONTROL`; a missing or stopped service is `WK_ERR_NO_SUCH_PROCESS`.
+- `force_after` is refused (`WK_ERR_INVALID_ARGUMENT`, nothing sent) for a driver or a service with no process, and (`WK_ERR_METHOD_UNAVAILABLE`, `ERROR_SERVICE_CANNOT_ACCEPT_CTRL`, nothing sent) for a service already starting or stopping, whose process ID Windows doesn't vouch for then. The process it ends is held from before the stop and checked to still be the service's.
+- The command line's `--service=NAME` (with `--wait`, `--force-after`, `--ctrl-c-exit-code`, `--trace`, `--json`), and in the packages `stop_service` (Python), `stopService`/`stopServiceSync` (npm), `stop_service` (Rust), `StopService`/`StopServiceAsync` (.NET), `StopService` (Go), `stopService`/`stopServiceAsync` (Java) and `Send-ServiceStop` (PowerShell).
+
+### .NET
+- Native calls use `LibraryImport` instead of `DllImport`: the marshalling is generated at compile time. No change to the API.
+
+### Documentation
+- The C header, the command line's `--help` and the migration guide say what the package READMEs already did: PowerShell doesn't end on the Ctrl+Break that `--break-if-ignored` sends, but stops in its debugger; `SIGCLOSE` or `SIGTERM` end it.
+
+## 4.0.0-beta.14
+
+Still a beta: details may change before 4.0.0.
+
+### Ctrl+C's exit code for a forced end
+- `WK_FLAG_CTRL_C_EXIT_CODE`: the terminate method (`SIGKILL`, and the force after a wait) ends the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT), the one Ctrl+C gives, instead of 1, so its parent sees it as interrupted. Opt-in: `--ctrl-c-exit-code`, `ctrlCExitCode` (Node.js, Java), `ctrl_c_exit_code` (Python, Rust), `CtrlCExitCode` (.NET, Go, PowerShell).
+
+### SIGSHUTDOWN, the shutdown event
+- `WK_SIGSHUTDOWN` (6) sends `CTRL_SHUTDOWN_EVENT` to the target alone, as Windows does when it shuts down and Docker does when it stops a Windows container: `-SIGSHUTDOWN` (`-6`) in the CLI, `'SIGSHUTDOWN'` (Node.js, Python, PowerShell), `Signal::Shutdown` (Rust), `Signal.Shutdown` (.NET), `SigShutdown` (Go), `Signal.SHUTDOWN` (Java). Through the kernel32 method only, trees included.
+- It is the signal .NET apps on the Generic Host (ASP.NET Core, worker services) stop gracefully on besides Ctrl+C and Ctrl+Break. On .NET 10 the close event and `SIGTERM` give them no cleanup at all. Go sees it as `syscall.SIGTERM`, Java runs its shutdown hooks. [docs/signals.md](docs/signals.md) has the table.
+- The helper protocol is now 4: the helper takes the shutdown event for 32-bit targets.
+
+### Trees: end a cmd.exe left at "Terminate batch job (Y/N)?" (opt-in)
+- A tree send skips a `cmd.exe` with children for Ctrl+C and Ctrl+Break, but `cmd.exe` asks "Terminate batch job (Y/N)?" all the same when a child of it exits with STATUS_CONTROL_C_EXIT (0xC000013A), which Python, Node.js and most programs ended by Ctrl+C do, and waits forever. `WK_TREE_END_BATCH_PROMPT` ends such a `cmd.exe` once all its children have exited, with that exit code, and reports it as forced. It watches within the wait, or for up to 5 seconds without one. A `cmd.exe` with a child the walk couldn't open, or one started during it, is never ended.
+- Opt-in, because an interactive `cmd.exe` running a program looks the same and would be closed: `--end-batch-prompt`, `endBatchPrompt` (Node.js, Java), `end_batch_prompt` (Python, Rust), `EndBatchPrompt` (.NET, Go, PowerShell).
+
+## 4.0.0-beta.13
+
+Still a beta: details may change before 4.0.0.
+
+### Ctrl+Break fallback: target only, always
+- With `WK_FLAG_BREAK_IF_CTRL_C_IGNORED` (`--break-if-ignored`), the Ctrl+Break sent in place of an ignored Ctrl+C now goes only through `WK_METHOD_KERNEL32_LOOKUP`, which runs the handler inside the target. It no longer goes through the helper: there a Ctrl+Break to a target that doesn't lead its own process group reaches the whole console, so a process joining the console just as it was sent could be ended too. When kernel32 can't deliver (not enabled, a 32-bit caller and a 64-bit target, an elevated target), the call fails and nothing is sent. An explicit `SIGBREAK` is unchanged.
+
+### Documentation
+- New [docs/signals.md](docs/signals.md): which handler each signal reaches in Python, .NET, Go, Java, PowerShell, Node.js and Rust, tested on Windows 11 for the first five. In short, Ctrl+C is the one every runtime treats as "stop gracefully"; Python runs a `SIGBREAK` handler only once a blocking call such as `time.sleep()` returns; .NET reports the close event as `SIGHUP`; PowerShell's `finally` and `clean` blocks run on Ctrl+C only.
+- New [docs/recipes.md](docs/recipes.md): stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, testing a shutdown handler in CI, and getting a JVM thread dump.
+- The npm package works in Deno 2 (`npm:windows-kill`), tested with Deno 2.9.9; its README says how to run it.
+- The README says which packages are published (4.0.0-beta.8 for now) and which come with the next published beta.
+
+## 4.0.0-beta.12
+
+Still a beta: details may change before 4.0.0.
+
+### Ctrl+Break when Ctrl+C would do nothing
+- New opt-in `WK_FLAG_BREAK_IF_CTRL_C_IGNORED`: a `SIGINT` to a process that ignores Ctrl+C (see `WK_NOTE_CTRL_C_IGNORED`) sends Ctrl+Break instead, in the same call, and sets the new note `WK_NOTE_SENT_BREAK`. In the command line `--break-if-ignored` and `sent_break` in the JSON; in the packages `break_if_ctrl_c_ignored` / `breakIfCtrlCIgnored` / `BreakIfCtrlCIgnored` and `sent_break` / `sentBreak` / `SentBreak`. A process without a Ctrl+Break handler is ended at once, with no cleanup, which is why it's opt-in. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger, at a `[DBG]` prompt; send `SIGCLOSE` or `SIGTERM` to end it. When the setting can't be read, Ctrl+C is sent as asked. Trees decide for each process. Python's `KillResult` gains `sent_break` after `ctrl_c_ignored`, so code that builds one by position needs the extra value.
+
+## 4.0.0-beta.11
+
+Still a beta: details may change before 4.0.0.
+
+### Ctrl+C that does nothing, reported
+- A Ctrl+C delivered to a process that ignores it (started in a new process group without a console of its own, such as Node's `detached: true`; anything such a process starts; or one that called `SetConsoleCtrlHandler(NULL, TRUE)`; a group with a console of its own still gets Ctrl+C) now says so: the new note `WK_NOTE_CTRL_C_IGNORED`, `ctrl_c_ignored` / `ctrlCIgnored` / `CtrlCIgnored` in every package's result and in the command line's JSON, and a warning from the command line and the PowerShell module. Send Ctrl+Break to those. Read from the target's process parameters, which Windows doesn't document: when they can't be read, nothing is reported. Python's `KillResult` gains the field after `process_not_ended`, so code that builds one by position needs the extra value.
+
+### Closing apps with no visible window
+- `SIGTERM` can now ask a program with no visible window (a tray app, a background app) to close the way an installer does through Restart Manager: the end-session messages (`WM_QUERYENDSESSION` with `ENDSESSION_CLOSEAPP`, then `WM_ENDSESSION`) to its hidden windows. Opt-in: `WK_FLAG_ALLOW_END_SESSION`, `--allow-end-session`, and `allowEndSession` / `allow_end_session` / `AllowEndSession` in the packages. The status is "requested", as the app may refuse. Without it, such an app is now refused with reason "flag-required" (it was "no-window"); one with no window at all is still "no-window".
+
+### Java: a Process, on Java 8 too
+- `ProcessKiller.kill`, `killTree`, `killAsync` and `killTreeAsync` take a `Process` as well as a PID. Java 8 has no `Process.pid()`; the package reads the PID from the handle Java keeps in it. The `Process` is kept reachable for the whole call, so Java keeps its handle open and Windows can't give its PID to another process meanwhile.
+
+### Faster trees
+- `wk_send_tree` (`--tree`, `killTree` and the like) walks the process tree once. It used to walk it again for each `cmd.exe` in the tree, and twice for trees of more than 64 processes, and looked through the whole process list for each parent.
+
+## 4.0.0-beta.10
+
+Still a beta: details may change before 4.0.0.
+
+### MSYS2 package (new)
+- A recipe for MSYS2's `mingw-w64-windows-kill` (`packaging/msys2/PKGBUILD`, UCRT64, CLANG64 and CLANGARM64): the library as a DLL with its headers and CMake package, the helper and `windows-kill.exe`, built from the release's source. CI builds it with `makepkg`, installs it with `pacman` and uses it from a program. It goes to MSYS2 with 4.0.0.
+
+### Java package (new)
+- `io.github.elydotdev:windows-kill` on Maven Central, for Java 8 and later: `ProcessKiller.kill(pid, Signal.INT, KillOptions.defaults().waitFor(...).forceAfter(...))`, `killTree`, and `killAsync` / `killTreeAsync`, whose `CompletableFuture.cancel` ends the wait with nothing forced after it (a signal already sent still takes effect: a tree's sends once begun, and a single send's `closeEndsProcess` end). A signal that wasn't sent throws `WindowsKillException`. It calls `windows_kill.dll` through JNA; the JAR carries the DLL and helpers for x64, x86 and ARM64 and writes them to `%LOCALAPPDATA%\windows-kill` on first use, except in an elevated process, which needs `-Dwindowskill.dir`. See [bindings/java](bindings/java#readme).
+
+### PowerShell module (new)
+- `WindowsKill` on the PowerShell Gallery, for Windows PowerShell 5.1 and PowerShell 7: `Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10`, or `Get-Process node | Send-ProcessSignal -Signal SIGINT -Tree -ForceAfter 5`. A graceful `Stop-Process`, with `-Tree`, `-ChildrenOnly`, `-Wait`, `-ForceAfter`, `-WhatIf` and a result object per process; a failure is a non-terminating error. It runs the signed `windows-kill.exe` of the machine's architecture, which it carries. See [bindings/powershell](bindings/powershell#readme).
+
+## 4.0.0-beta.9
+
+Still a beta: details may change before 4.0.0.
+
+### Fixed
+- npm, off Windows: `wait` (or `forceAfter`) longer than about 24.8 days, `Infinity` included, ended at once (a false `ETIMEDOUT`, or an immediate `SIGKILL`): Node's timers fire at once past 2^31-1 ms. Long waits now wait.
+- Signaling only a process's descendants (`--children`, `includeRoot: false`, `include_root=False`, `descendants_only`, `DescendantsOnly`, `WK_TREE_DESCENDANTS_ONLY`) when it has none: every package now reports no such process, as the CLI did (exit 3). They used to succeed with an empty list, as if something had been signaled. The library's `wk_send_tree` returns `WK_ERR_NO_SUCH_PROCESS` then.
+- Python, on Windows: Ctrl+C (KeyboardInterrupt) now ends a `kill(..., wait=...)` or `kill_tree(..., wait=...)` at once, ending the wait and forcing nothing after it. It used to wait out the whole wait first.
+
+### Code signing
+- The release workflow signs every Windows executable through SignPath once it is set up: `windows-kill.exe`, `windows_kill.dll`, the helpers and the Node.js addon, for x86, x64 and ARM64, before anything is packaged. A release dry run signs with SignPath's test certificate, and its check accepts that untrusted signature while still refusing a file without one.
+- Each release also carries its build provenance as a file (`windows-kill-<version>.intoto.jsonl`), so it can be checked offline: save GitHub's trusted roots while online (`gh attestation trusted-root > trusted_root.jsonl`), then `gh attestation verify <file> --repo ElyDotDev/windows-kill --bundle <that file> --custom-trusted-root trusted_root.jsonl`.
+
+### Packaging
+- `cmake --install` installs the library, its headers, the helpers and the CLI, with a CMake package: `find_package(windows_kill CONFIG)`, the target `windows_kill::windows_kill`, and `windows_kill_copy_helpers(<target>)` to put the helpers next to a program.
+- A vcpkg port and a Conan recipe for the C library (`packaging/`), built and used by a test program in CI, as a static library and a DLL. An x64 MSVC package has `wk-helper-x86.exe` too, for 32-bit targets (a MinGW one doesn't). They go to the vcpkg registry and ConanCenter with 4.0.0.
+- Off Windows, a shared build is named `libwindows_kill.so` as usual (it was `windows_kill.so`); on Windows it stays `windows_kill.dll`.
+
+### Testing
+- CI runs the Rust crate, the Go module and the NuGet package on ARM64 Windows, as they ship ARM64 binaries, and the library's tests on Windows Server 2022 as well as the newest Windows.
+- After a release, each published package (PyPI, crates.io, NuGet, the Go module) is installed from its registry on a clean Windows machine and its library loaded. A dry run can do the same for a version already out.
+- Coverage: CI measures test coverage on Windows for the C library (with the CLI and the helper), and for the npm, Python, Rust, Go and .NET packages, and shows each table on the run's summary page.
+- CI installs the Chocolatey, Scoop and winget packages (`packaging/`, published from 4.0.0 on) for the newest release and checks that the installed `windows-kill` sends Ctrl+C to a program on another console. `scripts/make-packages.ps1 -Version` fills them in for any published release.
+- Fuzzing: CI runs libFuzzer, with the address and undefined-behavior sanitizers, on the command line's argument parsing and on the check `wk_set_helper_dir` makes on a folder. Build the targets with `-DWK_FUZZ=ON` and clang.
+
+### Documentation
+- The Rust, Go and .NET READMEs show badges (version, docs, CI, supported versions and architectures) like the npm and Python ones; the main README links every registry. The npm, PyPI and NuGet packages are tagged with more of the terms people search for (Ctrl+Break, graceful shutdown, `GenerateConsoleCtrlEvent`).
+- The READMEs say that releases are signed from this one on.
+- The NuGet package's `WindowsKill.dll` carries its debug symbols, so stack traces show line numbers.
+
+### Contributing
+- The npm package's `@types/node` is pinned to Node 22's types, the oldest Node it supports, and Dependabot leaves its major version alone. Dependabot now also watches the Rust crate's and the NuGet package's dependencies.
+- The Python package's build and test tools are locked with their hashes in `bindings/python/uv.lock`, and CI installs them from it (`--require-hashes`). A new release of a tool is picked up only after a week.
+- `scripts/check.sh` checks that the packed Rust crate holds the library's sources, as CI does. CONTRIBUTING says which checks only run locally, and that the Rust prerequisites need `sudo` too.
+
 ## 4.0.0-beta.8
 
 Still a beta: details may change before 4.0.0, and the files aren't code-signed yet.

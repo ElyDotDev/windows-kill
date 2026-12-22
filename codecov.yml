@@ -1,0 +1,47 @@
+# Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language; Python's also from
+# its Linux and macOS jobs.
+codecov:
+  # Its statuses wait for CI to pass: judged before every upload has come in, the total is too low.
+  require_ci_to_pass: true
+coverage:
+  status:
+    # Fails below 80% overall, or below 80% of a pull request's own changed lines (4.0.0-beta.18).
+    project:
+      default:
+        target: 80%
+    patch:
+      default:
+        target: 80%
+comment:
+  layout: "condensed_header, condensed_files, condensed_footer"
+  require_changes: true
+# Python is measured as installed (site-packages) and Go by module path: both mapped to the repository.
+fixes:
+  - "**/site-packages/windows_kill/::bindings/python/src/windows_kill/"
+  - "github.com/ElyDotDev/windows-kill/bindings/go/v4/::bindings/go/"
+flag_management:
+  default_rules:
+    carryforward: true
+  individual_flags:
+    - name: c
+      paths: [src/, cli/, include/]
+    - name: node
+      paths: [bindings/node/src/]
+    - name: python
+      paths: [bindings/python/src/]
+    - name: rust
+      paths: [bindings/rust/src/]
+    - name: go
+      paths: [bindings/go/]
+    - name: dotnet
+      paths: [bindings/dotnet/WindowsKill/]
+    - name: java
+      paths: [bindings/java/src/main/java/]
+    - name: powershell
+      paths: [bindings/powershell/WindowsKill/]
+ignore:
+  - tests/
+  - fuzz/
+  - "bindings/*/tests/"
+  - "bindings/*/test/"
+  - bindings/dotnet/WindowsKill.Tests/

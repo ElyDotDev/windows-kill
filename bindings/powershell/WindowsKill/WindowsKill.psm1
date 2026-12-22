@@ -1,0 +1,316 @@
+# Send-ProcessSignal: Ctrl+C, Ctrl+Break, a console close, a window close or a forced end to a Windows
+# process or process tree. It runs windows-kill.exe from bin\<architecture> with --json, so the library does
+# the work and the results are the command line's.
+
+Set-StrictMode -Version 3.0
+
+# The build for this machine, not this PowerShell: an x64 PowerShell on ARM64 must still run the ARM64 exe to
+# reach ARM64 processes. The registry holds the native architecture even in an emulated process.
+$native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -ErrorAction SilentlyContinue).PROCESSOR_ARCHITECTURE
+$arch = switch ($native) { 'ARM64' { 'arm64' } 'AMD64' { 'x64' } default { 'x86' } }
+$script:Exe = Join-Path $PSScriptRoot "bin\$arch\windows-kill.exe"
+
+# The command line's exit codes, for the error message when --json printed nothing.
+$script:ExitMessages = @{
+    1 = 'usage error'; 2 = 'invalid argument'; 3 = 'no such process'; 4 = 'permission denied'
+    5 = 'not attached to a console'; 6 = 'no method could send the signal'; 7 = 'system error'
+    8 = 'the process is still running after the wait'
+}
+
+function ConvertTo-PascalCase([string]$name) {
+    -join ($name -split '_' | ForEach-Object { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) })
+}
+
+# The JSON object as a PowerShell object: PascalCase properties, its own type name for formatting.
+function ConvertTo-Result($json, [string]$typeName) {
+    $properties = [ordered]@{ PSTypeName = $typeName }
+    foreach ($p in $json.PSObject.Properties) {
+        $value = $p.Value
+        if ($p.Name -eq 'processes') { $value = @($value | ForEach-Object { ConvertTo-Result $_ 'WindowsKill.KillResult' }) }
+        $properties[(ConvertTo-PascalCase $p.Name)] = $value
+    }
+    [pscustomobject]$properties
+}
+
+# Runs the command line with these arguments (fixed words, numbers, or a quoted name with no quote in it):
+# its stdout, stderr and exit code. It shares this console, so Ctrl+C here ends a long wait too.
+function Invoke-WindowsKill([string]$arguments) {
+    $info = [System.Diagnostics.ProcessStartInfo]::new($script:Exe)
+    $info.Arguments = $arguments
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $run = [System.Diagnostics.Process]::Start($info)
+    try {
+        $stderr = $run.StandardError.ReadToEndAsync()
+        $stdoutTask = $run.StandardOutput.ReadToEndAsync()
+        # Short waits, not one long call: a stop takes effect between statements, so finally runs at once.
+        while (-not $run.WaitForExit(100)) { }
+        $run.WaitForExit() # and the output read to its end
+        [pscustomobject]@{ Stdout = $stdoutTask.Result; Stderr = $stderr.Result; Code = $run.ExitCode }
+    } finally {
+        # The command stopped some other way (a host's stop button, a job stopped): end the wait, and with
+        # it -ForceAfter, as Ctrl+C would.
+        if (-not $run.HasExited) { try { $run.Kill() } catch { } }
+        $run.Dispose()
+    }
+}
+
+# The command line's failure as an ErrorRecord, its category from the exit code.
+function New-WindowsKillError([string]$what, [int]$code, $result, [string]$stderr) {
+    $message = if ($code -eq 3 -and $what -like 'service *') { 'no such service, or it is not running' } else { $script:ExitMessages[$code] }
+    if (-not $message) { $message = "exit code $code" }
+    if ($result -and $result.PSObject.Properties['Reason'] -and $result.Reason) { $message += " ($($result.Reason))" }
+    $detail = $stderr.Trim()
+    if ($detail) { $message += ": $detail" }
+    $category = switch ($code) {
+        { $_ -in 1, 2 } { 'InvalidArgument' } 3 { 'ObjectNotFound' } 4 { 'PermissionDenied' }
+        8 { 'OperationTimeout' } default { 'NotSpecified' }
+    }
+    [System.Management.Automation.ErrorRecord]::new(
+        [System.ComponentModel.Win32Exception]::new("windows-kill: ${what}: $message"),
+        "WindowsKill.Exit$code", [System.Management.Automation.ErrorCategory]::$category, $result)
+}
+
+function Send-ProcessSignal {
+    <#
+    .SYNOPSIS
+    Sends Ctrl+C, Ctrl+Break, a console close, a window close or a forced end to a Windows process.
+
+    .DESCRIPTION
+    Unlike Stop-Process, which ends a process at once, this asks it to stop the way Ctrl+C in its window
+    would, so it can save its work and clean up. Only the target gets the signal, not the rest of its
+    console. With -Wait the command waits for it to exit; with -ForceAfter it ends it if it is still
+    running then. Each process gives one result; a failure is a non-terminating error (use
+    -ErrorAction Stop to stop on it).
+
+    .PARAMETER Id
+    The process ID. Process objects from Get-Process bind to it from the pipeline.
+
+    .PARAMETER Signal
+    SIGINT (Ctrl+C), SIGBREAK (Ctrl+Break), SIGCLOSE (the console close event), SIGSHUTDOWN (the shutdown
+    event, as when Windows shuts down; .NET apps on the Generic Host stop gracefully on it), SIGTERM (asks the
+    app to close: WM_CLOSE to its windows, or for a console app its close event) or SIGKILL (ends it at once).
+
+    .PARAMETER Tree
+    Signal the process and all its descendants, deepest first, each alone.
+
+    .PARAMETER DescendantsOnly
+    Signal only its descendants.
+
+    .PARAMETER EndBatchPrompt
+    With -Tree or -DescendantsOnly: a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it ends by
+    Ctrl+C, and waits. This ends it then (watched for within -Wait, or for 5 s without it). Not for an
+    interactive cmd.exe, which it would close.
+
+    .PARAMETER Wait
+    Seconds to wait for the process to exit after the signal. Still running then is an error.
+
+    .PARAMETER ForceAfter
+    Seconds after which a process still running is ended (TerminateProcess). Waits for it too.
+
+    .PARAMETER AllowConsoleWide
+    Let SIGINT and SIGBREAK reach every process on the target's console when the target can't be signaled
+    alone, as pressing Ctrl+C there would.
+
+    .PARAMETER AllowEndSession
+    SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the
+    end-session messages to its hidden windows.
+
+    .PARAMETER AllowThreadQuit
+    SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop
+    may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason no-window. Added in 4.0.0-beta.15.
+
+    .PARAMETER BreakIfCtrlCIgnored
+    With SIGINT: if the process ignores Ctrl+C, send SIGBREAK instead (SentBreak says so). A process without
+    a Ctrl+Break handler is ended at once, with no cleanup.
+
+    .PARAMETER CtrlCExitCode
+    SIGKILL and -ForceAfter end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1, so its
+    parent sees it as interrupted.
+
+    .PARAMETER CloseEndsProcess
+    With SIGCLOSE: seconds to wait for the close handler to return, then end the process if it's still running, as a
+    real console close does (Windows gives it 5).
+
+    .EXAMPLE
+    Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10
+
+    .EXAMPLE
+    Get-Process node | Send-ProcessSignal -Signal SIGINT -Tree -ForceAfter 5
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType('WindowsKill.KillResult', 'WindowsKill.KillTreeResult')]
+    param(
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [ValidateRange(1, [int]::MaxValue)]
+        [int[]]$Id,
+        [Parameter(Position = 1)]
+        [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
+        [string]$Signal = 'SIGTERM',
+        [switch]$Tree,
+        [switch]$DescendantsOnly,
+        [switch]$EndBatchPrompt,
+        [ValidateRange(0, 3600)]
+        [double]$Wait = -1,
+        [ValidateRange(0.001, 3600)]
+        [double]$ForceAfter = -1,
+        [switch]$AllowConsoleWide,
+        [switch]$AllowEndSession,
+        [switch]$AllowThreadQuit,
+        [switch]$BreakIfCtrlCIgnored,
+        [switch]$CtrlCExitCode,
+        [ValidateRange(0.001, 3600)]
+        [double]$CloseEndsProcess = -1
+    )
+    begin {
+        if (-not (Test-Path -LiteralPath $script:Exe)) {
+            throw "windows-kill: $($script:Exe) is missing; reinstall the module."
+        }
+        $options = [System.Collections.Generic.List[string]]::new()
+        $options.Add("-$($Signal.ToUpperInvariant())") # ValidateSet lets sigint through; the CLI wants -SIGINT
+        $options.Add('--json')
+        if ($Signal -eq 'SIGKILL') { $options.Add('--allow-terminate') } # naming SIGKILL is the opt-in
+        if ($Tree) { $options.Add('--tree') }
+        if ($DescendantsOnly) { $options.Add('--descendants-only') }
+        if ($EndBatchPrompt) { $options.Add('--end-batch-prompt') }
+        if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
+        if ($AllowEndSession) { $options.Add('--allow-end-session') }
+        if ($AllowThreadQuit) { $options.Add('--allow-thread-quit') }
+        if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ctrl-c-ignored') }
+        if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
+        $action = "send $Signal"
+        if ($BreakIfCtrlCIgnored -and $Signal -eq 'SIGINT') {
+            $action += ' (SIGBREAK instead if it ignores Ctrl+C; one without a Ctrl+Break handler ends without cleanup)'
+        }
+        if ($EndBatchPrompt -and ($Tree -or $DescendantsOnly) -and $Signal -in 'SIGINT', 'SIGBREAK') {
+            $action += ', and end a cmd.exe left at "Terminate batch job (Y/N)?"'
+        }
+        # Whole milliseconds, a positive time never 0, as the other packages round.
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+        if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
+            $options.Add("--close-ends-process=$([math]::Ceiling($CloseEndsProcess * 1000))")
+        }
+    }
+    process {
+        foreach ($processId in $Id) {
+            if (-not $PSCmdlet.ShouldProcess("process $processId", $action)) { continue }
+            $run = Invoke-WindowsKill ((@($options) + "$processId") -join ' ')
+            $stdout = $run.Stdout
+            $code = $run.Code
+            $result = $null
+            if ($stdout.Trim()) {
+                $json = $stdout | ConvertFrom-Json
+                $result = ConvertTo-Result $json $(if ($Tree -or $DescendantsOnly) { 'WindowsKill.KillTreeResult' } else { 'WindowsKill.KillResult' })
+            }
+            # Before the exit code: one that ignores Ctrl+C often outlasts -Wait, and the timeout alone wouldn't say why.
+            if ($result) {
+                $ignored = if ($result.PSObject.Properties['Processes']) { @($result.Processes | Where-Object CtrlCIgnored) } else { @($result | Where-Object CtrlCIgnored) }
+                foreach ($r in $ignored | Where-Object { -not $_.SentBreak }) {
+                    Write-Warning "process $($r.Pid) ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. -Signal SIGBREAK or -BreakIfCtrlCIgnored reaches it."
+                }
+            }
+            if ($code -eq 0) {
+                $result
+                continue
+            }
+            $PSCmdlet.WriteError((New-WindowsKillError "process $processId" $code $result $run.Stderr))
+        }
+    }
+}
+
+function Send-ServiceStop {
+    <#
+    .SYNOPSIS
+    Stops a Windows service through the Service Control Manager, waits for it to stop, and ends its process if it
+    has not.
+
+    .DESCRIPTION
+    Asks the service to stop, as Stop-Service and sc stop do, by its service name (as sc query shows it). -Wait waits
+    for it to stop; a service that shares its process (svchost) stops without the process exiting. -ForceAfter ends
+    its process if it has not stopped by then, only for a service with a process of its own. It runs
+    windows-kill.exe --service with --json, and returns its result: Ok, Requested, Service, Pid, Status, Win32Error,
+    Exited, Forced. Usually needs an elevated PowerShell. Added in 4.0.0-beta.15.
+
+    .EXAMPLE
+    Send-ServiceStop MyService -Wait 30 -ForceAfter 20
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType('WindowsKill.StopServiceResult')]
+    param(
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [ValidatePattern('^[^"\\/\x00]+$')] # a NUL would end the command line there, naming another service
+        [string[]]$Name,
+        [ValidateRange(0, 3600)]
+        [double]$Wait = -1,
+        [ValidateRange(0.001, 3600)]
+        [double]$ForceAfter = -1,
+        [switch]$CtrlCExitCode
+    )
+    begin {
+        if (-not (Test-Path -LiteralPath $script:Exe)) {
+            throw "windows-kill: $($script:Exe) is missing; reinstall the module."
+        }
+        $options = [System.Collections.Generic.List[string]]::new()
+        $options.Add('--json')
+        if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+    }
+    process {
+        foreach ($service in $Name) {
+            if (-not $PSCmdlet.ShouldProcess("service $service", 'stop')) { continue }
+            $run = Invoke-WindowsKill ((@($options) + "`"--service=$service`"") -join ' ') # no quote in it: ValidatePattern
+            $result = if ($run.Stdout.Trim()) { ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.StopServiceResult' }
+            if ($run.Code -eq 0) {
+                $result
+                continue
+            }
+            $PSCmdlet.WriteError((New-WindowsKillError "service $service" $run.Code $result $run.Stderr))
+        }
+    }
+}
+
+function Test-Process {
+    <#
+    .SYNOPSIS
+    Tells whether a process exists, as POSIX kill(pid, 0) does. Nothing is sent.
+
+    .DESCRIPTION
+    True for a running process, also one this account may not open (another user's, or an elevated one); false when
+    no process has that ID. A PID Windows never gives out (one of its two low bits set) or a failed open is an error.
+    It runs windows-kill.exe -0 --json. The answer can be out of date at once: the process may exit. Added in
+    4.0.0-beta.16.
+
+    .EXAMPLE
+    if (Test-Process 1236) { Send-ProcessSignal 1236 SIGINT -Wait 10 }
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [ValidateRange(1, [int]::MaxValue)]
+        [int[]]$Id
+    )
+    begin {
+        if (-not (Test-Path -LiteralPath $script:Exe)) {
+            throw "windows-kill: $($script:Exe) is missing; reinstall the module."
+        }
+    }
+    process {
+        foreach ($processId in $Id) {
+            $run = Invoke-WindowsKill "-0 --json $processId"
+            switch ($run.Code) {
+                { $_ -in 0, 4 } { $true; break } # 4: it exists, but this account can't open it
+                3 { $false; break }
+                default {
+                    $result = if ($run.Stdout.Trim()) { ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.KillResult' }
+                    $PSCmdlet.WriteError((New-WindowsKillError "process $processId" $run.Code $result $run.Stderr))
+                }
+            }
+        }
+    }
+}
+
+Export-ModuleMember -Function Send-ProcessSignal, Send-ServiceStop, Test-Process

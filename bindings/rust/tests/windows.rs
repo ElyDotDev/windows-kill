@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use windows_kill::{kill, kill_handle, kill_tree, Cancel, ErrorKind, Options, Signal};
+use windows_kill::{exists, kill, kill_handle, kill_tree, kill_tree_child, Cancel, ErrorKind, Options, Signal};
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -39,6 +39,20 @@ fn ctrl_c_and_the_wait() {
 }
 
 #[test]
+fn shutdown_through_kernel32() {
+    let mut child = ping(); // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it
+    let outcome = kill(
+        child.id(),
+        Signal::Shutdown,
+        &Options::new().wait(Duration::from_secs(10)),
+    )
+    .unwrap();
+    assert_eq!(outcome.method, Some(windows_kill::Method::Kernel32));
+    assert_eq!(outcome.exited, Some(true));
+    assert_eq!(child.wait().unwrap().code(), Some(0xC000013Au32 as i32));
+}
+
+#[test]
 fn force_after_ends_one_that_ignores_it() {
     let child = ping();
     let began = Instant::now();
@@ -51,6 +65,17 @@ fn force_after_ends_one_that_ignores_it() {
     assert_eq!((outcome.forced, outcome.exited), (true, Some(true)));
     assert!(began.elapsed() < Duration::from_secs(5));
     end(child);
+}
+
+#[test]
+fn ctrl_c_exit_code_when_forced() {
+    let mut child = ping();
+    let options = Options::new()
+        .force_after(Duration::from_millis(300))
+        .ctrl_c_exit_code(true);
+    let outcome = kill(child.id(), Signal::Break, &options).unwrap();
+    assert_eq!((outcome.forced, outcome.exited), (true, Some(true)));
+    assert_eq!(child.wait().unwrap().code(), Some(0xC000013Au32 as i32));
 }
 
 #[test]
@@ -90,6 +115,11 @@ fn cancel_ends_the_wait_and_nothing_is_forced() {
         child.try_wait().unwrap().is_none(),
         "still running: not forced after the cancel"
     );
+    // Still cancelled: the next calls send nothing.
+    let error = kill(child.id(), Signal::Break, &options).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    let error = kill_tree(child.id(), Signal::Break, &options).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Cancelled);
     end(child);
 }
 
@@ -101,7 +131,7 @@ fn a_tree_skips_its_cmd_and_ends_with_its_child() {
         .spawn()
         .expect("start cmd");
     std::thread::sleep(Duration::from_millis(1000));
-    let tree = kill_tree(child.id(), Signal::Int, &Options::new().wait(Duration::from_secs(10))).unwrap();
+    let tree = kill_tree_child(&child, Signal::Int, &Options::new().wait(Duration::from_secs(10))).unwrap();
     assert_eq!(tree.processes.len(), 2, "{tree:?}");
     let (ping, cmd) = (&tree.processes[0], &tree.processes[1]);
     assert_eq!((cmd.pid, cmd.skipped), (child.id(), true));
@@ -121,6 +151,14 @@ fn sigkill_ends_it() {
     let outcome = kill(child.id(), Signal::Kill, &Options::new().wait(Duration::from_secs(5))).unwrap();
     assert_eq!(outcome.exited, Some(true));
     assert!(child.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn exists_tells_whether_a_process_exists() {
+    assert!(exists(std::process::id()).unwrap());
+    assert!(exists(4).unwrap(), "System exists, though this process may not open it");
+    assert!(!exists(0x7FFF_FFF0).unwrap());
+    assert_eq!(exists(1233).unwrap_err().kind, ErrorKind::InvalidArgument);
 }
 
 #[test]

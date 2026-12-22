@@ -10,8 +10,10 @@
 #   WK_KEY       Windows path of the private key    (default C:\Users\<you>\.ssh\wk_vm_key)
 #   WK_VM_JOBS   how many VMs run at once            (default: all of them; 1 runs them one by one)
 # The VMs are listed in scripts/vm-hosts.txt (not committed), one per line: "<name> <user>@<ip>".
-# The VMs run in parallel. Results are printed per VM, in the file's order, once all are done, and
-# each VM keeps C:\wk\test-results.txt.
+# The VMs run in parallel. Results are printed per VM, in the file's order, once all are done (each test's
+# status and time, the checks it skipped, and for a failure its FAILED lines and the end of its output),
+# then an overview line per VM. Each VM keeps C:\wk\test-results.txt and every test's full output in
+# C:\wk\test-out-<name>.txt. Exits 1 if a test failed or a VM didn't finish.
 
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -20,14 +22,14 @@ x86="${2:-}"
 ssh_dir="${WK_SSH_DIR:-/mnt/c/Windows/System32/OpenSSH}"
 key="${WK_KEY:?set WK_KEY to the Windows path of the VM key, e.g. C:\\Users\\you\\.ssh\\wk_vm_key}"
 hosts="$here/vm-hosts.txt"
-[ -f "$hosts" ] || { echo "missing $hosts (one line per VM: <name> <user>@<ip>)"; exit 2; }
+[[ -f "$hosts" ]] || { echo "missing $hosts (one line per VM: <name> <user>@<ip>)"; exit 2; }
 
 ssh_() { "$ssh_dir/ssh.exe" -n -i "$key" -o BatchMode=yes -o ConnectTimeout=10 "$@"; }
 scp_() { "$ssh_dir/scp.exe" -i "$key" -o BatchMode=yes "$@"; }
 
 files=()
 while IFS= read -r f; do files+=("$f"); done < <(find "$build" -maxdepth 1 \( -name '*.exe' -o -name '*.dll' \) ! -name 'wk-helper-x86.exe')
-[ "${#files[@]}" -gt 0 ] || { echo "no binaries in $build"; exit 2; }
+[[ "${#files[@]}" -gt 0 ]] || { echo "no binaries in $build"; exit 2; }
 
 # One VM: copy, start the suite in its desktop session, wait for the results. Output goes to stdout.
 run_vm() {
@@ -49,12 +51,12 @@ run_vm() {
     scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:C:/wk/" >/dev/null 2>&1 \
         || { sleep 5; scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:C:/wk/" >/dev/null; } \
         || { echo "  copy failed"; return; }
-    if [ -n "$x86" ] && [ -f "$x86/wk-helper-x86.exe" ]; then
+    if [[ -n "$x86" ]] && [[ -f "$x86/wk-helper-x86.exe" ]]; then
         scp_ "$x86/wk-helper-x86.exe" "$target:C:/wk/" >/dev/null
-        [ -f "$x86/wk_ctrl_routine_probe.exe" ] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:C:/wk/wk_ctrl_routine_probe_x86.exe" >/dev/null
-        [ -f "$x86/wk_ctrl_child.exe" ] && scp_ "$x86/wk_ctrl_child.exe" "$target:C:/wk/wk_ctrl_child_x86.exe" >/dev/null
-        [ -f "$x86/wk_tree_node.exe" ] && scp_ "$x86/wk_tree_node.exe" "$target:C:/wk/wk_tree_node_x86.exe" >/dev/null
-        if [ -f "$x86/wk_gui_test.exe" ]; then
+        [[ -f "$x86/wk_ctrl_routine_probe.exe" ]] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:C:/wk/wk_ctrl_routine_probe_x86.exe" >/dev/null
+        [[ -f "$x86/wk_ctrl_child.exe" ]] && scp_ "$x86/wk_ctrl_child.exe" "$target:C:/wk/wk_ctrl_child_x86.exe" >/dev/null
+        [[ -f "$x86/wk_tree_node.exe" ]] && scp_ "$x86/wk_tree_node.exe" "$target:C:/wk/wk_tree_node_x86.exe" >/dev/null
+        if [[ -f "$x86/wk_gui_test.exe" ]]; then
             ssh_ "$target" 'powershell -NoProfile -Command "New-Item -ItemType Directory -Force C:\wk\x86 | Out-Null"' >/dev/null
             scp_ "$x86/wk_gui_test.exe" "$x86/wk-helper-x86.exe" "$x86"/*.dll "$target:C:/wk/x86/" >/dev/null
         fi
@@ -62,21 +64,23 @@ run_vm() {
     ssh_ "$target" "del C:\\wk\\test-results.txt 2>nul & schtasks /Create /TN wk_tests /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\run-vm-tests.ps1 -Dir C:\\wk\" /SC ONCE /ST 23:59 /RU $user /IT /F >nul && schtasks /Run /TN wk_tests" >/dev/null
     # The run takes a few minutes; poll the results file.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
-    ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 150;$i++){ if (Test-Path C:\wk\test-results.txt) { if (Select-String -Path C:\wk\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path C:\wk\test-results.txt) { Get-Content C:\wk\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
+    ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 600;$i++){ if (Test-Path C:\wk\test-results.txt) { if (Select-String -Path C:\wk\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path C:\wk\test-results.txt) { Get-Content C:\wk\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
 }
 
 names=()
 targets=()
 while read -r name target <&3; do
-    [ -z "${name:-}" ] && continue
+    [[ -z "${name:-}" ]] && continue
     case "$name" in \#*) continue ;; esac
     names+=("$name")
     targets+=("$target")
 done 3< "$hosts"
-[ "${#names[@]}" -gt 0 ] || { echo "no VMs in $hosts"; exit 2; }
+[[ "${#names[@]}" -gt 0 ]] || { echo "no VMs in $hosts"; exit 2; }
 
 jobs_max="${WK_VM_JOBS:-${#names[@]}}"
-case "$jobs_max" in '' | *[!0-9]* | 0) echo "WK_VM_JOBS must be a positive number"; exit 2 ;; esac
+case "$jobs_max" in '' | *[!0-9]*) echo "WK_VM_JOBS must be a positive number"; exit 2 ;; esac
+jobs_max=$((10#$jobs_max)) # decimal: [[ -ge ]] would read 08 as a bad octal number
+[[ "$jobs_max" -gt 0 ]] || { echo "WK_VM_JOBS must be a positive number"; exit 2; }
 
 out_dir="$(mktemp -d)"
 trap 'rm -rf "$out_dir"' EXIT
@@ -85,13 +89,14 @@ trap 'rm -rf "$out_dir"' EXIT
 # groups (each job and its ssh/scp), not whatever started this script. Exits 130 or 143, as the
 # signal would.
 set -m
+# shellcheck disable=SC2317 # called from the traps below
 stop_jobs() { trap - INT TERM; for p in $(jobs -p); do kill -- "-$p" 2>/dev/null; done; exit "$1"; }
 trap 'stop_jobs 130' INT
 trap 'stop_jobs 143' TERM
 echo "running ${#names[@]} VM(s), up to $jobs_max at once"
 running=0
 for i in "${!names[@]}"; do
-    if [ "$running" -ge "$jobs_max" ]; then
+    if [[ "$running" -ge "$jobs_max" ]]; then
         wait -n
         running=$((running - 1))
     fi
@@ -103,4 +108,16 @@ done
 wait
 for i in "${!names[@]}"; do
     cat "$out_dir/$i.txt"
+    echo
 done
+# One line per VM: its Windows, then the counts; a VM without a SUMMARY didn't finish. Exits 1 if any VM
+# failed a test or didn't finish, so a script can tell.
+echo "== overview"
+failed=0
+for i in "${!names[@]}"; do
+    machine="$(sed -n 's/^  MACHINE: \([^,]*\),.*/\1/p' "$out_dir/$i.txt")"
+    summary="$(sed -n 's/^  SUMMARY: //p' "$out_dir/$i.txt")"
+    printf '  %-16s %-55s %s\n' "${names[$i]}" "${machine:-?}" "${summary:-did not finish}"
+    if [[ -z "$summary" ]] || ! grep -q ' 0 failed, 0 timed out,' <<< "$summary"; then failed=1; fi
+done
+exit "$failed"

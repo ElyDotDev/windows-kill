@@ -1,12 +1,13 @@
 # windows-kill
 
-[![npm@next](https://badgen.net/npm/v/windows-kill/next?label=npm%40next&icon=npm)](https://www.npmjs.com/package/windows-kill?activeTab=versions)
-[![CI](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
-[![Node.js](https://badgen.net/badge/node/%E2%89%A522.12/339933)](#install)
-[![Node-API](https://badgen.net/badge/Node-API/v8/339933)](https://nodejs.org/api/n-api.html)
-[![Windows](https://badgen.net/badge/Windows/x64%20%7C%20ia32%20%7C%20arm64/0078D4)](#install)
-[![Types](https://badgen.net/badge/types/included/3178C6?icon=typescript)](#typescript)
-[![License: MIT](https://badgen.net/github/license/ElyDotDev/windows-kill)](LICENSE)
+[![npm@next](https://img.shields.io/npm/v/windows-kill/next?label=npm%40next&logo=npm)](https://www.npmjs.com/package/windows-kill?activeTab=versions)
+[![Downloads](https://img.shields.io/npm/dm/windows-kill)](https://www.npmjs.com/package/windows-kill)
+[![CI](https://img.shields.io/github/actions/workflow/status/ElyDotDev/windows-kill/ci.yml?branch=develop&label=CI)](https://github.com/ElyDotDev/windows-kill/actions/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/node-%E2%89%A522.12-339933)](#install)
+[![Node-API](https://img.shields.io/badge/Node--API-v8-339933)](https://nodejs.org/api/n-api.html)
+[![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20ia32%20%7C%20arm64-0078D4)](#install)
+[![Types](https://img.shields.io/badge/types-included-3178C6?logo=typescript)](#typescript)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](LICENSE)
 
 `process.kill` that works on Windows.
 
@@ -63,6 +64,7 @@ Importing the package changes nothing on its own: `process.kill` stays Node's.
 | `killSync(target, signal = 'SIGTERM', options?)` | `KillResult` |
 | `killTree(target, signal = 'SIGTERM', options?)` | `Promise<KillTreeResult>` |
 | `killTreeSync(target, signal = 'SIGTERM', options?)` | `KillTreeResult` |
+| `stopService(name, options?)`, `stopServiceSync(name, options?)` | `Promise<StopServiceResult>`, `StopServiceResult`: stops a Windows service through the Service Control Manager, as `sc stop` does (`name` as `sc query` shows it). Options: `wait`, `forceAfter` (only a service with a process of its own; refused, with nothing sent, for a shared `svchost` process, a driver, or a service already starting or stopping), `ctrlCExitCode`, `cancelSignal` (`stopService` only), `trace`, `reject`. The result has `ok`, `service`, `pid`, `status`, `win32Error`, `exited`, `forced`. Usually needs administrator rights. Windows only; added in 4.0.0-beta.15. |
 | `version` | The package's version, the same as the library's. |
 
 `target` is a PID or anything with a `pid`, such as a `ChildProcess`. A `ChildProcess` that has exited is never signaled, since Windows may already have given its PID to another process: `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then.
@@ -77,12 +79,13 @@ The Promise forms run each call on a thread of its own, so a slow send or a long
 | `'SIGBREAK'` | 21 | Ctrl+Break. |
 | `'SIGTERM'` (default) | 15 | Asks the program to close: `WM_CLOSE` to its windows, or the console close event for a console program without one. It may refuse: `result.requested` is true, and `wait` tells you whether it exited. |
 | `'SIGCLOSE'` | | The console close event, as when its console window is closed. With `closeEndsProcess`, the program is ended if it is still running after its handler, as Windows does. |
+| `'SIGSHUTDOWN'` | | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host (ASP.NET Core, worker services) run their graceful stop on it; on .NET 10, `SIGCLOSE` and `SIGTERM` don't. A program without a handler for it is ended. Added in 4.0.0-beta.14. |
 | `'SIGKILL'` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
-| `0` | 0 | Checks that the process exists, as `process.kill(pid, 0)` does. |
+| `0` | 0 | Checks that the process exists, as `process.kill(pid, 0)` does; nothing is sent. On Windows the library checks (`wk_process_exists`): a process this account can't open is `permission` (EPERM), as elsewhere. |
 
 Off Windows, every signal `process.kill` accepts.
 
-> **Ctrl+C that does nothing?** A process started in a new process group ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. Send `SIGBREAK` to those.
+> **Ctrl+C that does nothing?** A process started in a new process group without a console of its own ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. The result's `ctrlCIgnored` is then true (when it can be read). Send `SIGBREAK` to those, or pass `breakIfCtrlCIgnored: true` to have it sent in that case.
 
 ### Options
 
@@ -90,13 +93,17 @@ Off Windows, every signal `process.kill` accepts.
 | --- | --- | --- |
 | `wait` | `number` (ms) | Wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; with `reject: false`, check `result.exited`. It keeps Node running until it ends (see `cancelSignal`). |
 | `forceAfter` | `number` (ms) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more if it was ended, past `wait` if need be); `result.forced` tells. Only after the signal was delivered: if it wasn't (a program with no console to take Ctrl+C, say), the call fails as without `forceAfter`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. Implies `wait`, which then defaults to `forceAfter` + 5000 and can't be less than `forceAfter`. Trees: counted from the end of the last send attempt (one that times out in a helper delays it), each process the signal reached that is still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
-| `cancelSignal` | `AbortSignal` | Promise forms only. Aborting it rejects with an `AbortError` (`code` `'ABORT_ERR'`, the signal's reason as `cause`), even with `reject: false`. Aborted before the call, nothing is sent; during the wait, the signal was sent already, the wait ends at once, and nothing is forced after it. |
+| `cancelSignal` | `AbortSignal` | Promise forms only. Aborting it rejects with an `AbortError` (`code` `'ABORT_ERR'`, the signal's reason as `cause`), even with `reject: false`. Aborted before the call, nothing is sent; during the wait, the signal was sent already, the wait ends at once, and nothing is forced after it. The error's `result` is what the call would have given with `reject: false`, and is read the same way (see the result tables below), or `undefined` if the abort kept it from sending (added in 4.0.0-beta.20). |
 | `reject` | `boolean` | `false`: resolve (or return) the result even when the signal wasn't sent, instead of rejecting (throwing); check `result.ok`. Invalid arguments still reject (throw). Default `true`. |
 | `allowConsoleWide` | `boolean` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
+| `allowEndSession` | `boolean` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `'flag-required'`. |
+| `allowThreadQuit` | `boolean` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `'no-window'`. Added in 4.0.0-beta.15. |
+| `breakIfCtrlCIgnored` | `boolean` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. |
+| `ctrlCExitCode` | `boolean` | `SIGKILL` and `forceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. Added in 4.0.0-beta.14. |
 | `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees. |
 | `methods` | `KillMethod[]` | Delivery methods to allow: `'kernel32'`, `'helper'`, `'window'`, `'terminate'`. The default is right for nearly everyone. |
 | `trace` | `boolean` | Write each delivery attempt to stderr. `NODE_DEBUG=windows-kill` turns it on for every call, and logs each call's outcome. |
-| `includeRoot` | `boolean` | Trees only: `false` signals the descendants alone. Default `true`. |
+| `descendantsOnly` | `boolean` | Trees only: `true` signals the descendants alone, not the process itself; with none, `ESRCH` (`listStatus: 'no-such-process'`). Default `false`. Renamed from `includeRoot` (its opposite) in 4.0.0-beta.16: passing `includeRoot` throws, until 5.0.0. |
 
 Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There the blocking functions don't take `wait` or `forceAfter`, because a child of this process can't be seen to exit while the event loop is blocked: they throw `ENOTSUP`.
 
@@ -109,12 +116,15 @@ Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There
 | `ok` | The signal was delivered, or the close request was posted. |
 | `requested` | `SIGTERM`: the close request was posted; the program may still refuse it. |
 | `pid`, `signal` | As given. |
-| `method` | How it was delivered: a `KillMethod`, `'process.kill'` (off Windows, and signal `0`), or `null`. |
-| `status` | `'ok'`, `'requested'`, or why not: `'no-such-process'`, `'permission'`, `'invalid-argument'`, `'not-attached'`, `'method-unavailable'`, `'system'`. |
+| `method` | How it was delivered: a `KillMethod`, `'process.kill'` (off Windows), or `null` (nothing delivered, and signal `0` on Windows). |
+| `status` | `'ok'`, `'requested'`, or why not: `'no-such-process'`, `'permission'`, `'invalid-argument'`, `'not-attached'`, `'method-unavailable'`, `'system'`. With `'system'` the signal may still have been sent: a helper program timed out, say, or a service took the stop but its state couldn't be read after. |
 | `reason` | Why no method could deliver it (status `'method-unavailable'`), else `null`. |
 | `win32Error` | The Windows error of the failing step, `0` if none. |
 | `othersMayHaveReceived` | Helper method: a process joined the target's console during the send and may have received it too. |
 | `processNotEnded` | `SIGCLOSE` with `closeEndsProcess`: the process was still running afterwards and couldn't be ended. |
+| `ctrlCIgnored` | `SIGINT` was sent, but the process ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. `SIGBREAK` reaches it. |
+| `sentBreak` | `breakIfCtrlCIgnored`: the process ignores Ctrl+C, so `SIGBREAK` was sent instead. |
+| `guiProgram` | a console signal went to a GUI program: its own Ctrl handler ran if it set one up; if not, Windows ended it at once (exit code 0xC000013A). `SIGTERM` asks it to close (added in 4.0.0-beta.16) |
 | `exited` | With `wait`: whether the process exited in time; `undefined` without `wait`. |
 | `forced` | With `forceAfter`: it was still running then, and `SIGKILL` was sent. |
 
@@ -141,7 +151,7 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 
 `killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. Windows only: elsewhere it rejects with `ENOTSUP`.
 
-A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`.
+A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Node.js without a `SIGINT` listener does), and waits. With `endBatchPrompt: true`, `killTree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced: true`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
 It resolves `{ ok, listStatus, pid, signal, unopened, processes }`:
 
@@ -163,6 +173,7 @@ Types are included, named after the functions: `KillOptions` (`KillSyncOptions` 
 - **CommonJS:** the package is ESM only, and `require('windows-kill')` works on Node.js 22.12+, where `require()` loads ES modules.
 - **TypeScript compiling to CommonJS:** needs TypeScript 5.8+ with `"module": "nodenext"`, or 5.9+ with `"node20"`. `node16`, or `nodenext` before 5.8, reports TS1479.
 - **Jest:** run it in ESM mode (`NODE_OPTIONS=--experimental-vm-modules`). In its default CommonJS mode, Babel must transform the package, `import.meta` included: add `windows-kill` to `transformIgnorePatterns`' exceptions and use `babel-plugin-transform-import-meta`.
+- **Deno 2:** `import { kill } from 'npm:windows-kill@next'` works, addon and all. Deno must be allowed to load native addons and read the package's files (`--allow-ffi --allow-read`, or `-A`). Tested with Deno 2.9.9 and `-A`: Ctrl+C to a Deno program ran its `Deno.addSignalListener('SIGINT', ...)` handler.
 - **Bundlers:** the package finds its addon next to its own files (`prebuilds/` beside `dist/`), so it must stay a separate package. When bundling an app with webpack, esbuild, Rollup or Vite, mark `windows-kill` as external.
 - **Electron:** the addon loads as it is, but its helper programs can't run from inside an `.asar` archive, so unpack them. With electron-builder:
 
@@ -209,7 +220,7 @@ One difference: on Windows, Node's `process.kill(pid)` ends the process at once.
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so current releases are not signed yet. The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so releases are not signed yet. The Windows files in this package are built from source in the windows-kill repository; its [code signing policy](https://github.com/ElyDotDev/windows-kill#code-signing-policy) names the team and has the privacy statement.
 
 ## Security
 

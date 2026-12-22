@@ -11,12 +11,17 @@
 package windowskill
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
+	"runtime"
+	"syscall"
 	"time"
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
-const Version = "4.0.0-beta.8"
+const Version = "4.0.0-beta.20"
 
 // Signal is what to send.
 type Signal int32
@@ -28,6 +33,11 @@ const (
 	SigInt Signal = 2
 	// SigClose is the console close event, as when the target's console window is closed; to the target only.
 	SigClose Signal = 3
+	// SigShutdown is the shutdown event (CTRL_SHUTDOWN_EVENT), as when Windows shuts down or a Windows
+	// container stops; to the target only. A Go program sees it as syscall.SIGTERM with signal.Notify; .NET
+	// apps on the Generic Host stop gracefully on it. Without a handler, it ends the program. Added in
+	// 4.0.0-beta.14.
+	SigShutdown Signal = 6
 	// SigKill ends the process at once (TerminateProcess), with no cleanup. Its children keep running.
 	SigKill Signal = 9
 	// SigTerm asks the program to close: WM_CLOSE to its windows, or the close event for a console program
@@ -52,7 +62,7 @@ const (
 // Options says how to send, and what to do after. A nil *Options sends with the default methods and
 // doesn't wait.
 type Options struct {
-	// Wait is how long to wait for the process to exit; Outcome.Exited tells whether it did. Waits are on a
+	// Wait is how long to wait for the process to exit; KillResult.Exited tells whether it did. Waits are on a
 	// handle held from before the signal, so a process given the same PID meanwhile is never mistaken for it.
 	Wait time.Duration
 
@@ -68,6 +78,25 @@ type Options struct {
 	// that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees.
 	AllowConsoleWide bool
 
+	// AllowEndSession: SigTerm to an app with no visible window (a tray app) asks it to close the way an
+	// installer does, with the end-session messages to its hidden windows. Without it, such an app gives
+	// ReasonFlagRequired.
+	AllowEndSession bool
+
+	// AllowThreadQuit: SigTerm to a GUI program with no top-level window, only a message loop, posts WM_QUIT to its
+	// threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it,
+	// such a program gives ReasonNoWindow. Added in 4.0.0-beta.15.
+	AllowThreadQuit bool
+
+	// BreakIfCtrlCIgnored (SigInt only): if the process ignores Ctrl+C, send SigBreak instead, in the same
+	// call; Result.SentBreak says so. A process without a Ctrl+Break handler is ended at once, with no
+	// cleanup, which is why it's opt-in.
+	BreakIfCtrlCIgnored bool
+
+	// CtrlCExitCode: SigKill and ForceAfter end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT,
+	// as Ctrl+C does) instead of 1, so its parent sees it as interrupted. Added in 4.0.0-beta.14.
+	CtrlCExitCode bool
+
 	// CloseEndsProcess (SigClose only): wait up to this long (at most an hour) for the close handler to
 	// return, then end the process if it's still running, as Windows does on a real console close. Not for
 	// trees.
@@ -79,12 +108,18 @@ type Options struct {
 	// Trace writes each delivery attempt to stderr.
 	Trace bool
 
-	// DescendantsOnly (trees only): signal the descendants, not the process itself.
+	// DescendantsOnly (trees only): signal the descendants, not the process itself. With none, the tree
+	// fails with NoSuchProcess, as for a missing process.
 	DescendantsOnly bool
+
+	// EndBatchPrompt (trees only): a skipped cmd.exe asks "Terminate batch job (Y/N)?" when a child of it
+	// ends by Ctrl+C, and waits. true ends it then (watched for within the wait, or for 5 s without one). Not
+	// for an interactive cmd.exe, which it would close. Added in 4.0.0-beta.14.
+	EndBatchPrompt bool
 }
 
-// Outcome is what happened to a process the signal reached.
-type Outcome struct {
+// KillResult is what happened to a process the signal reached.
+type KillResult struct {
 	PID uint32
 
 	// Method is how it was delivered; 0 for a skipped process of a tree.
@@ -107,6 +142,18 @@ type Outcome struct {
 	// ProcessNotEnded: SigClose with CloseEndsProcess, and it was still running after its handler and
 	// couldn't be ended.
 	ProcessNotEnded bool
+
+	// CtrlCIgnored: SigInt sent, but the process ignores Ctrl+C (started in a new process group, or it
+	// turned Ctrl+C off), so nothing happens: SigBreak reaches it. False when that couldn't be read.
+	CtrlCIgnored bool
+
+	// SentBreak: BreakIfCtrlCIgnored, and the process ignores Ctrl+C, so SigBreak was sent instead.
+	SentBreak bool
+
+	// GUIProgram: a console signal went to a GUI program. Its own Ctrl handler ran if it set one up; if not,
+	// Windows ended it at once (exit code 0xC000013A), with no chance to save. SigTerm asks it to close.
+	// Added in 4.0.0-beta.16.
+	GUIProgram bool
 }
 
 // Status is why a signal wasn't sent.
@@ -160,24 +207,25 @@ func (e *Error) Error() string {
 	return s
 }
 
-// TreeProcess is one process of a tree.
-type TreeProcess struct {
+// KillTreeEntry is one process of a tree.
+type KillTreeEntry struct {
 	PID uint32
 
 	// Skipped: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break: given one, it would stop at
-	// "Terminate batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced;
-	// only Outcome.Waited and Outcome.Exited are meaningful.
+	// "Terminate batch job (Y/N)?" and wait. It goes on when its children exit. Waited for, never forced at
+	// ForceAfter; but if a child of it ends by Ctrl+C it asks all the same, and with Options.EndBatchPrompt is
+	// then ended (Result.Forced). Only Result.Waited, Exited and Forced are meaningful.
 	Skipped bool
 
-	Outcome Outcome
+	Result KillResult
 
-	// Err is why the signal wasn't sent to it (then Outcome is zero).
+	// Err is why the signal wasn't sent to it (then Result is zero).
 	Err error
 }
 
-// Tree is a tree's outcome, deepest process first, the process itself last.
-type Tree struct {
-	Processes []TreeProcess
+// KillTreeResult is a tree's outcome, deepest process first, the process itself last.
+type KillTreeResult struct {
+	Processes []KillTreeEntry
 
 	// Unopened is how many descendants were found but not openable by this process (an elevated one, say):
 	// not signaled.
@@ -186,7 +234,7 @@ type Tree struct {
 
 // OK tells whether every process got the signal (or was skipped), none was left unopened, and with a wait,
 // all exited.
-func (t *Tree) OK() bool {
+func (t *KillTreeResult) OK() bool {
 	if t.Unopened != 0 {
 		return false
 	}
@@ -194,7 +242,7 @@ func (t *Tree) OK() bool {
 		if e, ok := p.Err.(*Error); ok && e.Status == NoSuchProcess {
 			continue // exited before its turn
 		}
-		if p.Err != nil || (p.Outcome.Waited && !p.Outcome.Exited) {
+		if p.Err != nil || (p.Result.Waited && !p.Result.Exited) {
 			return false
 		}
 	}
@@ -215,6 +263,15 @@ type waitOptions struct {
 	waitMs       uint32
 	forceAfterMs uint32
 	treeFlags    uint32
+}
+
+type result struct {
+	structSize uint32
+	status     int32
+	methodUsed uint32
+	win32Error uint32
+	reason     int32
+	notes      uint32
 }
 
 type processResult struct {
@@ -242,21 +299,34 @@ type treeResult struct {
 const (
 	statusOK        = 0
 	statusRequested = 7
+	statusCancelled = 9
 
 	methodDefault        = 0x80000000
 	flagDebugTrace       = 0x01
 	flagAllowTerminate   = 0x08
 	flagAllowConsoleWide = 0x10
+	flagAllowEndSession  = 0x20
+	flagBreakIfIgnored   = 0x40
+	flagCtrlCExitCode    = 0x80
+	flagAllowThreadQuit  = 0x100
 	noteOthersMayHave    = 0x01
 	noteProcessNotEnded  = 0x02
+	noteCtrlCIgnored     = 0x04
+	noteSentBreak        = 0x08
+	noteGUIProgram       = 0x10
 	noWait               = 0xFFFFFFFF
 	maxWait              = 0xFFFFFFFE
 	treeDescendantsOnly  = 0x01
+	treeEndBatchPrompt   = 0x02
 	closeEndMsMax        = 3600000
 )
 
+// ms is d in whole milliseconds, rounded up as the other packages do, so a positive time is never 0.
 func ms(d time.Duration, limit uint32) (uint32, bool) {
 	v := d.Milliseconds()
+	if d%time.Millisecond > 0 {
+		v++
+	}
 	if d < 0 || v > int64(limit) {
 		return 0, false
 	}
@@ -280,6 +350,18 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	if o.AllowConsoleWide {
 		opts.flags |= flagAllowConsoleWide
 	}
+	if o.AllowEndSession {
+		opts.flags |= flagAllowEndSession
+	}
+	if o.AllowThreadQuit {
+		opts.flags |= flagAllowThreadQuit
+	}
+	if o.BreakIfCtrlCIgnored {
+		opts.flags |= flagBreakIfIgnored
+	}
+	if o.CtrlCExitCode {
+		opts.flags |= flagCtrlCExitCode
+	}
 	if sig == SigKill {
 		opts.flags |= flagAllowTerminate // naming SigKill is the opt-in the flag stands for
 	}
@@ -296,16 +378,19 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 		wait.forceAfterMs, ok = ms(o.ForceAfter, maxWait)
 	}
 	if o.DescendantsOnly {
-		wait.treeFlags = treeDescendantsOnly
+		wait.treeFlags |= treeDescendantsOnly
+	}
+	if o.EndBatchPrompt {
+		wait.treeFlags |= treeEndBatchPrompt
 	}
 	return opts, wait, ok
 }
 
-func (r *processResult) result() (Outcome, error) {
+func (r *processResult) result() (KillResult, error) {
 	if r.status != statusOK && r.status != statusRequested {
-		return Outcome{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
+		return KillResult{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
 	}
-	return Outcome{
+	return KillResult{
 		PID:                   r.pid,
 		Method:                Method(r.methodUsed),
 		Requested:             r.status == statusRequested,
@@ -314,15 +399,36 @@ func (r *processResult) result() (Outcome, error) {
 		Forced:                r.forced != 0,
 		OthersMayHaveReceived: r.notes&noteOthersMayHave != 0,
 		ProcessNotEnded:       r.notes&noteProcessNotEnded != 0,
+		CtrlCIgnored:          r.notes&noteCtrlCIgnored != 0,
+		SentBreak:             r.notes&noteSentBreak != 0,
+		GUIProgram:            r.notes&noteGUIProgram != 0,
 	}, nil
 }
 
-func (r *processResult) treeProcess() TreeProcess {
-	p := TreeProcess{PID: r.pid, Skipped: r.skipped != 0}
+func (r *processResult) treeProcess() KillTreeEntry {
+	p := KillTreeEntry{PID: r.pid, Skipped: r.skipped != 0}
 	if p.Skipped {
-		p.Outcome = Outcome{PID: r.pid, Waited: r.exited >= 0, Exited: r.exited == 1}
+		p.Result = KillResult{PID: r.pid, Waited: r.exited >= 0, Exited: r.exited == 1, Forced: r.forced != 0}
 	} else {
-		p.Outcome, p.Err = r.result()
+		p.Result, p.Err = r.result()
 	}
 	return p
+}
+
+// KillTreeProcess is KillTree for a process you started: p's handle is kept open for the whole call, so its
+// PID can't go to another process meanwhile. A nil p, or one that no longer holds its handle (waited for, or
+// released), is an *Error with InvalidArgument. Don't call Wait or Release on p from another goroutine until
+// it returns; with Go before 1.23, a released p that wasn't waited for isn't detected. Added in 4.0.0-beta.16.
+func KillTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (KillTreeResult, error) {
+	if p == nil || p.Pid <= 0 {
+		return KillTreeResult{}, &Error{Status: InvalidArgument}
+	}
+	// Signal 0 sends nothing; it tells whether p's handle is closed: ErrProcessDone once waited for, EINVAL once
+	// released (Wait releases it too, since Go 1.23).
+	if err := p.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL) {
+		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)}
+	}
+	tree, err := KillTree(ctx, uint32(p.Pid), sig, opts)
+	runtime.KeepAlive(p) // its finalizer would close the handle that holds the PID
+	return tree, err
 }

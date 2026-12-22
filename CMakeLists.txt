@@ -93,8 +93,22 @@ set(WK_CORE_SOURCES
     src/core/window_close.cpp
     src/core/terminate.cpp
     src/core/wait.cpp)
-add_library(windows_kill ${WK_CORE_SOURCES})
+# The core, compiled once: the library, the command line and the unit tests all link these objects. In a shared
+# build they export the API (WK_BUILDING), which an executable linking them simply ignores.
+add_library(wk_core OBJECT ${WK_CORE_SOURCES})
+target_include_directories(wk_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(BUILD_SHARED_LIBS)
+    set_target_properties(wk_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_definitions(wk_core PRIVATE WK_SHARED WK_BUILDING)
+endif()
+add_library(windows_kill $<TARGET_OBJECTS:wk_core>)
 add_library(windows_kill::windows_kill ALIAS windows_kill)
+# The system libraries the core calls: user32 (window close, WM_QUIT), advapi32 (services, tokens). Named, not left to
+# the toolchain's defaults; a static library passes them on to whatever links it.
+if(WIN32)
+    set(WK_CORE_SYSTEM_LIBS user32 advapi32)
+    target_link_libraries(windows_kill PRIVATE ${WK_CORE_SYSTEM_LIBS})
+endif()
 
 # Path to a 32-bit wk-helper-x86.exe, copied next to the 64-bit library. Needed so a 64-bit caller
 # can use the 32-bit helper for 32-bit (WOW64) targets. Build it with the i686 toolchain.
@@ -140,20 +154,24 @@ endif()
 
 if(WIN32)
     # Windows 10 is the 4.0 floor; this enables the matching SDK declarations (e.g. IsWow64Process2).
-    target_compile_definitions(windows_kill PRIVATE _WIN32_WINNT=0x0A00)
+    target_compile_definitions(wk_core PRIVATE _WIN32_WINNT=0x0A00)
     target_compile_definitions(wk-helper PRIVATE _WIN32_WINNT=0x0A00)
 endif()
 
+include(GNUInstallDirs) # CMAKE_INSTALL_INCLUDEDIR, where an installed package's header is
 target_include_directories(windows_kill
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>)
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
 if(BUILD_SHARED_LIBS)
     target_compile_definitions(windows_kill PUBLIC WK_SHARED PRIVATE WK_BUILDING)
     # One DLL name on every compiler: windows_kill.dll. Other languages load it by name, so it can't
-    # change after release. (MinGW would otherwise name it libwindows_kill.dll.)
-    set_target_properties(windows_kill PROPERTIES PREFIX "")
+    # change after release. (MinGW would otherwise name it libwindows_kill.dll.) Elsewhere the usual
+    # libwindows_kill.so, which linkers and package managers look for.
+    if(WIN32)
+        set_target_properties(windows_kill PROPERTIES PREFIX "")
+    endif()
     wk_add_version_resource(windows_kill "windows-kill library" "windows_kill.dll" "VFT_DLL")
 endif()
 
@@ -166,19 +184,53 @@ function(wk_library_warnings target)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic $<$<BOOL:${WK_WERROR}>:-Werror>)
     endif()
 endfunction()
-wk_library_warnings(windows_kill)
+wk_library_warnings(wk_core)
+
+# MSVC exploit mitigations for what ships (the library, the helpers, the command line): Control Flow Guard, CET shadow
+# stacks (x86 and x64 only), and imports loaded from System32 alone (DEPENDENTLOADFLAG 0x800 =
+# LOAD_LIBRARY_SEARCH_SYSTEM32: they are all system DLLs, so a planted one next to the binary is never picked up).
+# Not with the DLL runtime, which an app may ship next to the binary, where System32 alone wouldn't find it.
+function(wk_harden target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /guard:cf)
+        target_link_options(${target} PRIVATE /guard:cf)
+        get_target_property(runtime ${target} MSVC_RUNTIME_LIBRARY)
+        if(NOT runtime MATCHES "DLL")
+            target_link_options(${target} PRIVATE /DEPENDENTLOADFLAG:0x800)
+        endif()
+        if(NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^ARM")
+            target_link_options(${target} PRIVATE /CETCOMPAT)
+        endif()
+    endif()
+endfunction()
+wk_harden(wk_core)
+wk_harden(windows_kill)
+if(TARGET wk-helper)
+    wk_harden(wk-helper)
+endif()
 
 # Command-line tool. Its output file is windows-kill(.exe). It compiles the library in rather than
 # loading windows_kill.dll, and on Windows the helper too (WK_SELF_HELPER): it runs itself as the
 # native helper, so windows-kill.exe needs no other file, except wk-helper-x86.exe in a 64-bit
 # build for 32-bit targets.
-add_executable(wk-cli cli/windows_kill_cli.cpp ${WK_CORE_SOURCES})
+# In a shared build the core's objects export the API, which windows-kill.exe shouldn't: it compiles its own then.
+if(BUILD_SHARED_LIBS)
+    set(WK_CLI_CORE ${WK_CORE_SOURCES})
+else()
+    set(WK_CLI_CORE $<TARGET_OBJECTS:wk_core>)
+endif()
+add_executable(wk-cli cli/windows_kill_cli.cpp ${WK_CLI_CORE})
+target_link_libraries(wk-cli PRIVATE ${WK_CORE_SYSTEM_LIBS})
 target_include_directories(wk-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
 if(WIN32)
     target_sources(wk-cli PRIVATE src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
     target_compile_definitions(wk-cli PRIVATE WK_SELF_HELPER _WIN32_WINNT=0x0A00)
+    if(MINGW)
+        target_link_options(wk-cli PRIVATE -municode) # wmain: the arguments as typed
+    endif()
 endif()
 wk_library_warnings(wk-cli)
+wk_harden(wk-cli)
 target_compile_definitions(wk-cli PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
 set_target_properties(wk-cli PROPERTIES OUTPUT_NAME windows-kill)
 wk_add_version_resource(wk-cli "windows-kill command-line tool" "windows-kill.exe" "VFT_APP")
@@ -187,7 +239,8 @@ if(WK_BUILD_TESTS)
     enable_testing()
     # The unit tests compile the core sources directly, so they can reach internal functions
     # (the dispatch loop with a fake strategy table) that the DLL does not export.
-    add_executable(wk_unit_tests tests/unit_tests.cpp ${WK_CORE_SOURCES})
+    add_executable(wk_unit_tests tests/unit_tests.cpp $<TARGET_OBJECTS:wk_core>)
+    target_link_libraries(wk_unit_tests PRIVATE ${WK_CORE_SYSTEM_LIBS})
     target_include_directories(wk_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
     if(WIN32)
         target_compile_definitions(wk_unit_tests PRIVATE _WIN32_WINNT=0x0A00)
@@ -211,6 +264,12 @@ if(WK_BUILD_TESTS)
     endif()
     add_test(NAME c_header COMMAND wk_c_header_test)
 
+    # The frozen 4.x ABI: struct layouts and constants at compile time, export names at run time.
+    add_executable(wk_abi_test tests/abi_test.c)
+    target_link_libraries(wk_abi_test PRIVATE windows_kill)
+    set_target_properties(wk_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME abi COMMAND wk_abi_test)
+
     # CLI tests that never send a signal, so they're safe on any platform.
     add_test(NAME cli_help COMMAND wk-cli -h)
     add_test(NAME cli_list COMMAND wk-cli -l)
@@ -223,146 +282,153 @@ if(WK_BUILD_TESTS)
     add_test(NAME cli_version_copyright COMMAND wk-cli --version)
     set_tests_properties(cli_version_copyright PROPERTIES PASS_REGULAR_EXPRESSION "${WK_COPYRIGHT_REGEX}")
     set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "${WK_COPYRIGHT_REGEX}")
-    # Each usage error must print its own message. Matching the text (not just a non-zero exit)
+    # Each usage error must print its own message and exit 1. Matching the text (not just a non-zero exit)
     # means a parser that accepts the bad input fails these tests.
-    add_test(NAME cli_no_arguments COMMAND wk-cli)
-    set_tests_properties(cli_no_arguments PROPERTIES PASS_REGULAR_EXPRESSION "Not enough argument")
-    add_test(NAME cli_bad_signal COMMAND wk-cli -SIGFOO 1236)
-    set_tests_properties(cli_bad_signal PROPERTIES PASS_REGULAR_EXPRESSION "Signal type -SIGFOO not supported")
-    add_test(NAME cli_bad_method COMMAND wk-cli --method=bogus -SIGINT 1236)
-    set_tests_properties(cli_bad_method PROPERTIES PASS_REGULAR_EXPRESSION "Unknown method in --method=bogus")
-    add_test(NAME cli_zero_pid COMMAND wk-cli -SIGINT 0)
-    set_tests_properties(cli_zero_pid PROPERTIES PASS_REGULAR_EXPRESSION "Invalid pid: 0")
-    add_test(NAME cli_unaligned_pid COMMAND wk-cli -SIGINT 1233)
-    set_tests_properties(cli_unaligned_pid PROPERTIES PASS_REGULAR_EXPRESSION "Invalid pid: 1233 \\(a Windows process ID never has its two low bits set\\)")
-    add_test(NAME cli_signal_without_pid COMMAND wk-cli -SIGINT)
-    set_tests_properties(cli_signal_without_pid PROPERTIES PASS_REGULAR_EXPRESSION "Not enough argument")
-    add_test(NAME cli_negative_wait COMMAND wk-cli -SIGTERM 1236 --wait=-1)
-    set_tests_properties(cli_negative_wait PROPERTIES PASS_REGULAR_EXPRESSION "Invalid --wait=-1")
-    add_test(NAME cli_zero_close_end COMMAND wk-cli -SIGCLOSE 1236 --close-ends-process=0)
-    set_tests_properties(cli_zero_close_end PROPERTIES PASS_REGULAR_EXPRESSION "Invalid --close-ends-process=0")
-    add_test(NAME cli_close_end_needs_sigclose COMMAND wk-cli -SIGINT 1236 --close-ends-process)
-    set_tests_properties(cli_close_end_needs_sigclose PROPERTIES PASS_REGULAR_EXPRESSION "applies to -SIGCLOSE only")
-    add_test(NAME cli_tree_and_children COMMAND wk-cli -SIGINT --tree --children 1236)
-    set_tests_properties(cli_tree_and_children PROPERTIES PASS_REGULAR_EXPRESSION "--tree and --children can't be used together")
-    add_test(NAME cli_tree_console_wide COMMAND wk-cli -SIGINT --tree --allow-console-wide 1236)
-    set_tests_properties(cli_tree_console_wide PROPERTIES PASS_REGULAR_EXPRESSION "not with --allow-console-wide")
-    add_test(NAME cli_children_console_wide COMMAND wk-cli -SIGINT --children --allow-console-wide 1236)
-    set_tests_properties(cli_children_console_wide PROPERTIES PASS_REGULAR_EXPRESSION "not with --allow-console-wide")
-    add_test(NAME cli_tree_close_end COMMAND wk-cli -SIGCLOSE --tree --close-ends-process 1236)
-    set_tests_properties(cli_tree_close_end PROPERTIES PASS_REGULAR_EXPRESSION "--close-ends-process can't be used with --tree or --children")
+    function(wk_cli_test name code)
+        cmake_parse_arguments(T "" "" "ARGS;EXPECT" ${ARGN})
+        list(JOIN T_ARGS " " args)
+        set(defs "-DEXE=$<TARGET_FILE:wk-cli>" "-DARGS=${args}" "-DCODE=${code}")
+        set(i 0)
+        foreach(pattern IN LISTS T_EXPECT)
+            list(APPEND defs "-DEXPECT${i}=${pattern}")
+            math(EXPR i "${i} + 1")
+        endforeach()
+        add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} ${defs} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_expect.cmake")
+    endfunction()
+    wk_cli_test(cli_no_arguments 1 EXPECT "Not enough argument")
+    wk_cli_test(cli_bad_signal 1 ARGS -SIGFOO 1236 EXPECT "Signal type -SIGFOO not supported")
+    wk_cli_test(cli_bad_method 1 ARGS --method=bogus -SIGINT 1236 EXPECT "Unknown method in --method=bogus")
+    wk_cli_test(cli_method_trailing_comma 1 ARGS --method=helper, -SIGINT 1236 EXPECT "Unknown method in --method=helper,")
+    wk_cli_test(cli_zero_pid 1 ARGS -SIGINT 0 EXPECT "Invalid pid: 0")
+    wk_cli_test(cli_unaligned_pid 1 ARGS -SIGINT 1233 EXPECT "Invalid pid: 1233 \\(a Windows process ID never has its two low bits set\\)")
+    wk_cli_test(cli_list_shutdown 0 ARGS -l EXPECT "\\(6\\) \\(SIGSHUTDOWN\\)")
+    wk_cli_test(cli_end_prompt_alone 1 ARGS -SIGINT --end-batch-prompt 1236 EXPECT "--end-batch-prompt is for --tree and --descendants-only")
+    wk_cli_test(cli_signal_without_pid 1 ARGS -SIGINT EXPECT "Not enough argument")
+    wk_cli_test(cli_negative_wait 1 ARGS -SIGTERM 1236 --wait=-1 EXPECT "Invalid --wait=-1")
+    wk_cli_test(cli_zero_close_end 1 ARGS -SIGCLOSE 1236 --close-ends-process=0 EXPECT "Invalid --close-ends-process=0")
+    wk_cli_test(cli_close_end_needs_sigclose 1 ARGS -SIGINT 1236 --close-ends-process EXPECT "applies to -SIGCLOSE only")
+    wk_cli_test(cli_tree_and_descendants_only 1 ARGS -SIGINT --tree --descendants-only 1236 EXPECT "--tree and --descendants-only can't be used together")
+    wk_cli_test(cli_tree_console_wide 1 ARGS -SIGINT --tree --allow-console-wide 1236 EXPECT "not with --allow-console-wide")
+    wk_cli_test(cli_descendants_only_console_wide 1 ARGS -SIGINT --descendants-only --allow-console-wide 1236 EXPECT "not with --allow-console-wide")
+    wk_cli_test(cli_tree_close_end 1 ARGS -SIGCLOSE --tree --close-ends-process 1236 EXPECT "--close-ends-process can't be used with --tree or --descendants-only")
+    wk_cli_test(cli_two_signals 1 ARGS -SIGINT -SIGBREAK 1236 EXPECT "Only one signal type can be given")
+    wk_cli_test(cli_two_pids 1 ARGS -SIGINT 1236 1240 EXPECT "Only one pid can be given")
+    wk_cli_test(cli_pid_not_a_number 1 ARGS -SIGINT 12x4 EXPECT "Invalid pid: 12x4")
+    wk_cli_test(cli_pid_too_large 1 ARGS -SIGINT 4294967296 EXPECT "Invalid pid: 4294967296")
+    wk_cli_test(cli_pid_with_sign 1 ARGS -SIGINT +1236 EXPECT "Invalid pid: \\+1236")
+    wk_cli_test(cli_wait_too_long 1 ARGS -SIGINT 1236 --wait=3600001 EXPECT "Invalid --wait=3600001")
+    wk_cli_test(cli_service_with_signal 1 ARGS --service=wk-x -SIGINT EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_service_with_tree 1 ARGS --service=wk-x --tree EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_service_empty 1 ARGS --service= EXPECT "--service needs a service name")
+    if(WIN32)
+        wk_cli_test(cli_service_missing 3 ARGS --service=wk-no-such-service-here EXPECT "could not stop service wk-no-such-service-here: no such process \\(win32 error 1060\\)")
+        # Caller text in --json is escaped: a backslash (an invalid name, win32 error 123) prints as \u005c.
+        wk_cli_test(cli_service_json_escaped 2 ARGS --service=wk\\\\no --json EXPECT "\"service\":\"wk\\\\u005cno\"")
+    endif()
+    wk_cli_test(cli_bad_force_after 1 ARGS -SIGINT 1236 --force-after=soon EXPECT "Invalid --force-after=soon")
+    wk_cli_test(cli_close_end_too_long 1 ARGS -SIGCLOSE 1236 --close-ends-process=3600001 EXPECT "Invalid --close-ends-process=3600001")
+    wk_cli_test(cli_force_after_sigkill 1 ARGS -SIGKILL --allow-terminate --force-after=100 1236 EXPECT "--force-after doesn't apply to -SIGKILL")
+    wk_cli_test(cli_wait_below_force_after 1 ARGS -SIGINT --force-after=200 --wait=100 1236 EXPECT "--wait can't be less than --force-after")
+    wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_exists_with_trace 1 ARGS -0 --trace 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_old_break_flag 1 ARGS -SIGINT --break-if-ignored 1236 EXPECT "Unknown option --break-if-ignored")
+    wk_cli_test(cli_old_children_flag 1 ARGS -SIGINT --children 1236 EXPECT "Unknown option --children")
+    wk_cli_test(cli_value_without_equals 1 ARGS -SIGINT --wait 100 1236 EXPECT "Unknown option --wait. A value goes after =")
+    # Arguments are taken as typed: a fullwidth digit or equals sign (U+FF11, U+FF1D) is never read as its ASCII one.
+    wk_cli_test(cli_fullwidth_pid 1 ARGS -SIGINT １236 EXPECT "Invalid pid")
+    wk_cli_test(cli_fullwidth_equals 1 ARGS -SIGINT --wait＝100 1236 EXPECT "Unknown option")
+    wk_cli_test(cli_service_wait_below_force_after 1 ARGS --service=wk-x --force-after=200 --wait=100 EXPECT "--wait can't be less than --force-after")
+    wk_cli_test(cli_service_with_method 1 ARGS --service=wk-x --method=kernel32 EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_service_with_terminate 1 ARGS --service=wk-x --allow-terminate EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_exists_with_tree 1 ARGS -0 --tree 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_exists_with_method 1 ARGS -0 --method=helper 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_wait_ten_digits 1 ARGS -SIGINT 1236 --wait=0000000001 EXPECT "Invalid --wait=0000000001")
 
     if(WIN32)
+        # A PID no process has (the largest one with its low bits clear): reported, and --wait isn't applied.
+        wk_cli_test(cli_no_such_process 3 ARGS -SIGINT --wait=100 4294967292
+                    EXPECT "Error: Pid doesn't exist" "--wait not applied: the signal was not sent")
+        wk_cli_test(cli_exists_missing 3 ARGS -0 4294967292 EXPECT "Error: Pid doesn't exist")
+        # Options that parse and go on to the send, which finds no process: each by its number or full name.
+        wk_cli_test(cli_signal_by_number 3 ARGS -2 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_sigterm_flags 3 ARGS -SIGTERM --allow-end-session --allow-thread-quit 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_close_end_value 3 ARGS -SIGCLOSE --close-ends-process=1000 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_method_list 3 ARGS --method=kernel32,helper,window -SIGINT 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_service_force_after_missing 3 ARGS --service=wk-no-such-service-here --force-after=100
+                    EXPECT "could not stop service wk-no-such-service-here: no such process")
+        wk_cli_test(cli_exists_missing_json 3 ARGS -0 --json 4294967292
+                    EXPECT "^\\{\"ok\":false,\"requested\":false,\"pid\":4294967292,\"signal\":\"0\",\"method\":null,\"status\":\"no-such-process\"")
+        wk_cli_test(cli_no_such_process_tree 3 ARGS -SIGINT --tree 4294967292
+                    EXPECT "can't signal the tree of 4294967292: no such process")
+        wk_cli_test(cli_no_such_process_descendants 3 ARGS -SIGINT --descendants-only 4294967292
+                    EXPECT "process 4294967292 has no child processes, or doesn't exist")
+        wk_cli_test(cli_no_such_process_tree_json 3 ARGS -SIGINT --tree --json 4294967292
+                    EXPECT "^\\{\"ok\":false,\"list_status\":\"no-such-process\",\"pid\":4294967292,.*\"processes\":\\[\\]\\}")
         # Integration tests send real console signals, so they only run on Windows.
-        add_executable(wk_ctrl_child tests/integration/ctrl_child.cpp)
-        target_compile_definitions(wk_ctrl_child PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_ctrl_child PRIVATE -municode)
-        endif()
+        # A test program: wmain (UNICODE, -municode on MinGW); LIBRARY links windows_kill; DEPENDS builds the programs
+        # it runs first.
+        function(wk_test_program name)
+            cmake_parse_arguments(T "LIBRARY;GUI" "" "SOURCES;DEFINES;DEPENDS" ${ARGN})
+            if(T_GUI)
+                add_executable(${name} WIN32 ${T_SOURCES})
+            else()
+                add_executable(${name} ${T_SOURCES})
+            endif()
+            target_compile_definitions(${name} PRIVATE UNICODE _UNICODE ${T_DEFINES})
+            if(T_LIBRARY)
+                target_link_libraries(${name} PRIVATE windows_kill)
+            endif()
+            if(MINGW)
+                target_link_options(${name} PRIVATE -municode)
+            elseif(T_GUI)
+                target_link_options(${name} PRIVATE /ENTRY:wmainCRTStartup) # wmain in a GUI program
+            endif()
+            if(T_DEPENDS)
+                add_dependencies(${name} ${T_DEPENDS})
+            endif()
+        endfunction()
 
-        add_executable(wk_helper_attach_test tests/integration/helper_attach_test.cpp)
-        target_compile_definitions(wk_helper_attach_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_helper_attach_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_helper_attach_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_helper_attach_test wk_ctrl_child)
+        wk_test_program(wk_ctrl_child SOURCES tests/integration/ctrl_child.cpp)
+        # For the standard-user VM pass (e2e 1.14): sends with a handle an elevated broker gave it.
+        wk_test_program(wk_handle_caller LIBRARY SOURCES tests/integration/handle_caller.cpp
+                        DEFINES _CRT_SECURE_NO_WARNINGS) # _wfopen: _wfopen_s shares nothing, and the broker writes the file
+        wk_test_program(wk_helper_attach_test LIBRARY SOURCES tests/integration/helper_attach_test.cpp
+                        DEPENDS wk_ctrl_child wk_stuck_helper wk_old_helper)
+        add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
+        add_executable(wk_old_helper tests/integration/old_helper.cpp)
+        # Copied to a folder of its own and run as the helper there: no runtime DLL, like the real one.
+        set_property(TARGET wk_stuck_helper wk_old_helper
+                     PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
         # The helper's CtrlRoutine finder must find the same address as the export, where there is one.
-        add_executable(wk_ctrl_routine_probe tests/integration/ctrl_routine_probe.cpp src/helper/ctrl_routine_finder.cpp)
-        target_compile_definitions(wk_ctrl_routine_probe PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
-        if(MINGW)
-            target_link_options(wk_ctrl_routine_probe PRIVATE -municode)
-        endif()
+        wk_test_program(wk_ctrl_routine_probe DEFINES _WIN32_WINNT=0x0A00
+                        SOURCES tests/integration/ctrl_routine_probe.cpp src/helper/ctrl_routine_finder.cpp)
         add_test(NAME ctrl_routine_probe COMMAND wk_ctrl_routine_probe)
 
-        add_executable(wk_launch_test tests/integration/launch_styles_test.cpp)
-        target_compile_definitions(wk_launch_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_launch_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_launch_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_launch_test wk_ctrl_child)
-
-        add_executable(wk_gui_child tests/integration/gui_child.cpp)
-        target_compile_definitions(wk_gui_child PRIVATE UNICODE _UNICODE)
+        wk_test_program(wk_launch_test LIBRARY SOURCES tests/integration/launch_styles_test.cpp DEPENDS wk_ctrl_child)
+        # A GUI-subsystem program, as a real window app is (no console: SIGTERM can't fall back to a close event).
+        wk_test_program(wk_gui_child GUI SOURCES tests/integration/gui_child.cpp)
         target_link_libraries(wk_gui_child PRIVATE user32)
-        if(MINGW)
-            target_link_options(wk_gui_child PRIVATE -municode)
-        endif()
-
-        add_executable(wk_gui_test tests/integration/gui_test.cpp)
-        target_compile_definitions(wk_gui_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_gui_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_gui_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_gui_test wk_gui_child wk_ctrl_child)
-
-        add_executable(wk_cli_wait_test tests/integration/cli_wait_test.cpp)
-        target_compile_definitions(wk_cli_wait_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_cli_wait_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_wait_test wk-cli wk_gui_child)
-
-        add_executable(wk_sibling_host tests/integration/sibling_host.cpp)
-        target_compile_definitions(wk_sibling_host PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_sibling_host PRIVATE -municode)
-        endif()
-        add_dependencies(wk_sibling_host wk_ctrl_child)
-
-        add_executable(wk_sibling_test tests/integration/sibling_test.cpp)
-        target_compile_definitions(wk_sibling_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_sibling_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_sibling_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_sibling_test wk_ctrl_child wk-cli wk_sibling_host)
-
-        add_executable(wk_cli_break_test tests/integration/cli_break_test.cpp)
-        target_compile_definitions(wk_cli_break_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_cli_break_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_break_test wk-cli wk_ctrl_child wk_sibling_host)
-
-        add_executable(wk_sibling_break_test tests/integration/sibling_break_test.cpp)
-        target_compile_definitions(wk_sibling_break_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_sibling_break_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_sibling_break_test wk_ctrl_child wk_sibling_host)
-
-        add_executable(wk_cli_single_test tests/integration/cli_single_test.cpp)
-        target_compile_definitions(wk_cli_single_test PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_cli_single_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_single_test wk-cli wk_ctrl_child)
-
-        add_executable(wk_tree_node tests/integration/tree_node.cpp)
-        target_compile_definitions(wk_tree_node PRIVATE UNICODE _UNICODE)
-        if(MINGW)
-            target_link_options(wk_tree_node PRIVATE -municode)
-        endif()
-
-        add_executable(wk_send_wait_test tests/integration/send_wait_test.cpp)
-        target_compile_definitions(wk_send_wait_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_send_wait_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_send_wait_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_send_wait_test wk_gui_child wk_tree_node)
-
-        add_executable(wk_cli_tree_test tests/integration/cli_tree_test.cpp)
-        target_compile_definitions(wk_cli_tree_test PRIVATE UNICODE _UNICODE)
-        target_link_libraries(wk_cli_tree_test PRIVATE windows_kill)
-        if(MINGW)
-            target_link_options(wk_cli_tree_test PRIVATE -municode)
-        endif()
-        add_dependencies(wk_cli_tree_test wk-cli wk_tree_node)
+        wk_test_program(wk_gui_test LIBRARY SOURCES tests/integration/gui_test.cpp DEPENDS wk_gui_child wk_ctrl_child)
+        wk_test_program(wk_cli_wait_test SOURCES tests/integration/cli_wait_test.cpp DEPENDS wk-cli wk_gui_child)
+        wk_test_program(wk_sibling_host SOURCES tests/integration/sibling_host.cpp DEPENDS wk_ctrl_child)
+        wk_test_program(wk_sibling_test LIBRARY SOURCES tests/integration/sibling_test.cpp
+                        DEPENDS wk_ctrl_child wk-cli wk_sibling_host)
+        wk_test_program(wk_cli_break_test SOURCES tests/integration/cli_break_test.cpp
+                        DEPENDS wk-cli wk_ctrl_child wk_sibling_host)
+        wk_test_program(wk_sibling_break_test SOURCES tests/integration/sibling_break_test.cpp
+                        DEPENDS wk_ctrl_child wk_sibling_host)
+        wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp DEPENDS wk-cli wk_ctrl_child)
+        wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
+        wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
+        # Leaks (handles, threads, memory over thousands of calls) and many threads at once.
+        wk_test_program(wk_stress_test LIBRARY SOURCES tests/integration/stress_test.cpp DEPENDS wk_ctrl_child)
+        target_link_libraries(wk_stress_test PRIVATE psapi)
+        wk_test_program(wk_send_wait_test LIBRARY SOURCES tests/integration/send_wait_test.cpp
+                        DEPENDS wk_gui_child wk_tree_node)
+        wk_test_program(wk_cli_tree_test LIBRARY SOURCES tests/integration/cli_tree_test.cpp DEPENDS wk-cli wk_tree_node)
+        wk_test_program(wk_test_service SOURCES tests/integration/test_service.cpp)
+        wk_test_program(wk_service_test LIBRARY SOURCES tests/integration/service_test.cpp DEPENDS wk_test_service wk-cli)
 
         # Register the integration tests with CTest. They send real console signals, so they run one
         # at a time, and each gets its own scratch directory.
@@ -388,14 +454,24 @@ if(WK_BUILD_TESTS)
             set(WK_TREE_NODE_X86_ARG "${WK_TEST_TREE_NODE_X86}")
         endif()
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
+        add_test(NAME stress COMMAND wk_stress_test ${WK_CHILD} ${WK_TEST_SCRATCH})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
+        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI})
+        # The shared scenarios (tests/vectors/scenarios.json) through the CLI; every package runs them too.
+        # Not where there's no PowerShell to run it: a cross-build on Linux, which runs no integration test.
+        find_program(WK_POWERSHELL NAMES powershell pwsh HINTS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")
+        if(WK_POWERSHELL)
+            add_test(NAME scenarios COMMAND ${WK_POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios.ps1 ${WK_CLI} $<TARGET_FILE:wk_scenario_target>)
+            set_tests_properties(scenarios PROPERTIES RUN_SERIAL TRUE TIMEOUT 600 LABELS integration)
+        endif()
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
                              PROPERTIES LABELS integration)
     endif()
 endif()
@@ -439,8 +515,9 @@ if(WK_BUILD_NODE)
     # Node-API version 8: everything the addon needs, and the widest support. Raise it on purpose only.
     target_compile_definitions(wk-node PRIVATE NAPI_VERSION=8 _WIN32_WINNT=0x0A00)
     wk_library_warnings(wk-node)
-    target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp)
+    target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp ${WK_CORE_SYSTEM_LIBS})
     target_link_options(wk-node PRIVATE /DELAYLOAD:node.exe)
+    wk_harden(wk-node) # node.exe is never searched for: delay_load_hook.cpp hands back the host module
     add_dependencies(wk-node wk-node-implib wk-helper)
     # The addon exports its Node-API entry point, so the linker also writes an import library,
     # windows_kill.lib: kept out of the output folder, where it would replace the DLL's own.
@@ -473,8 +550,60 @@ function(wk_apply_warnings target)
     endif()
 endfunction()
 
-foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test)
+# libFuzzer targets for the command line's arguments and the helper-folder check (clang, off Windows).
+option(WK_FUZZ "Build the fuzz targets (needs clang)" OFF)
+if(WK_FUZZ)
+    set(WK_FUZZ_FLAGS -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all)
+    add_executable(cli_args_fuzz fuzz/cli_args_fuzz.cpp ${WK_CORE_SOURCES})
+    target_compile_definitions(cli_args_fuzz PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
+    add_executable(helper_dir_fuzz fuzz/helper_dir_fuzz.cpp src/core/process_util.cpp)
+    add_executable(api_args_fuzz fuzz/api_args_fuzz.cpp ${WK_CORE_SOURCES})
+    foreach(t cli_args_fuzz helper_dir_fuzz api_args_fuzz)
+        target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_options(${t} PRIVATE ${WK_FUZZ_FLAGS})
+        target_link_options(${t} PRIVATE ${WK_FUZZ_FLAGS})
+    endforeach()
+endif()
+
+foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
+        wk_handle_caller wk_stuck_helper wk_old_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
+        wk_scenario_target)
     if(TARGET ${t})
         wk_apply_warnings(${t})
     endif()
 endforeach()
+
+# Installing (cmake --install): the library and its headers, the helpers, the CLI, and a CMake package for
+# find_package(windows_kill CONFIG) with the target windows_kill::windows_kill and windows_kill_copy_helpers().
+# vcpkg and Conan package the library through these rules (packaging/vcpkg, packaging/conan).
+option(WK_INSTALL "Generate the install rules" ${PROJECT_IS_TOP_LEVEL})
+if(WK_INSTALL)
+    include(CMakePackageConfigHelpers)
+    set(WK_INSTALL_HELPERDIR "${CMAKE_INSTALL_BINDIR}" CACHE STRING "Where the helpers go, relative to the prefix")
+    set(WK_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/windows_kill" CACHE STRING "Where the CMake package goes")
+    install(TARGETS windows_kill EXPORT windows_kill_targets
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(FILES include/windows_kill.h include/windows_kill.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(TARGETS wk-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(WIN32)
+        install(TARGETS wk-helper RUNTIME DESTINATION ${WK_INSTALL_HELPERDIR})
+        if(WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
+            install(PROGRAMS "${WK_HELPER_X86}" DESTINATION ${WK_INSTALL_HELPERDIR})
+        endif()
+    endif()
+    install(EXPORT windows_kill_targets NAMESPACE windows_kill:: FILE windows_killTargets.cmake
+        DESTINATION ${WK_INSTALL_CMAKEDIR})
+    configure_package_config_file(cmake/windows_killConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/windows_killConfig.cmake"
+        INSTALL_DESTINATION ${WK_INSTALL_CMAKEDIR}
+        PATH_VARS WK_INSTALL_HELPERDIR)
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/windows_killConfigVersion.cmake"
+        COMPATIBILITY SameMajorVersion)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/windows_killConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/windows_killConfigVersion.cmake"
+        cmake/windows_kill-helpers.cmake
+        DESTINATION ${WK_INSTALL_CMAKEDIR})
+endif()

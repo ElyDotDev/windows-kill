@@ -5,8 +5,11 @@
  */
 #include <windows.h>
 
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
 #include "windows_kill.h"
 #include "test_support.hpp"
@@ -23,6 +26,7 @@ bool start_gui(const std::wstring& name, bool refuse, Child& child, DWORD& pid) 
     const std::wstring marker = g_dir + L"\\" + name + L".marker";
     const std::wstring ready = g_dir + L"\\" + name + L".ready";
     DeleteFileW(marker.c_str());
+    DeleteFileW((marker + L".refused").c_str());
     DeleteFileW(ready.c_str());
     if (!launch(g_gui, L"\"" + marker + L"\" \"" + ready + L"\"" + (refuse ? L" refuse" : L""), 0, child)) {
         return false;
@@ -83,8 +87,23 @@ void test_refuses_then_forced() {
     const ULONGLONG took = GetTickCount64() - began;
     CHECK(r.exited == 1 && r.forced == 1);
     CHECK(took < 3000);
-    std::printf("forced: exited=%d forced=%u took=%llums\n", r.exited, r.forced, took);
+    DWORD code = 0;
+    CHECK(GetExitCodeProcess(child.info.hProcess, &code) && code == 1);
+    std::printf("forced: exited=%d forced=%u took=%llums code=%lu\n", r.exited, r.forced, took, code);
     end(child);
+
+    /* WK_FLAG_CTRL_C_EXIT_CODE: forced with Ctrl+C's exit code. */
+    Child again;
+    if (!start_gui(L"sw-refuse-cc", true, again, pid)) {
+        ++failures;
+        return;
+    }
+    const wk_options cc{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_CTRL_C_EXIT_CODE, 0};
+    CHECK(wk_send_wait(pid, WK_SIGTERM, &cc, &forcing, nullptr, &r) == WK_REQUESTED);
+    CHECK(r.exited == 1 && r.forced == 1);
+    CHECK(GetExitCodeProcess(again.info.hProcess, &code) && code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT));
+    std::printf("forced, Ctrl+C's code: exited=%d forced=%u code=0x%lx\n", r.exited, r.forced, code);
+    end(again);
 }
 
 /* The caller's own handle: forced through it. */
@@ -104,9 +123,19 @@ void test_handle() {
     end(child);
 }
 
-DWORD WINAPI cancel_later(void* cancel) {
-    Sleep(300);
-    wk_cancel_set(static_cast<wk_cancel*>(cancel));
+struct CancelOn {
+    wk_cancel* cancel;
+    std::wstring file;
+};
+
+/* Sets the cancel once the file is there, which the target writes as it gets the signal: sooner would send nothing. */
+DWORD WINAPI cancel_once_signaled(void* param) {
+    const CancelOn& on = *static_cast<CancelOn*>(param);
+    for (DWORD waited = 0; waited < kReadyTimeoutMs && GetFileAttributesW(on.file.c_str()) == INVALID_FILE_ATTRIBUTES;
+         waited += 10) {
+        Sleep(10);
+    }
+    wk_cancel_set(on.cancel);
     return 0;
 }
 
@@ -121,7 +150,8 @@ void test_cancel() {
     }
     wk_cancel* cancel = wk_cancel_create();
     CHECK(cancel != nullptr);
-    const HANDLE thread = CreateThread(nullptr, 0, cancel_later, cancel, 0, nullptr);
+    CancelOn on{cancel, g_dir + L"\\sw-cancel.marker.refused"};
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_once_signaled, &on, 0, nullptr);
     const ULONGLONG began = GetTickCount64();
     const wk_wait_options forcing = waiting(10000, 1000);
     wk_process_result r{};
@@ -133,6 +163,12 @@ void test_cancel() {
     std::printf("cancel: exited=%d forced=%u took=%llums\n", r.exited, r.forced, took);
     WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
+
+    /* Still set: the next calls send nothing. */
+    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
+    CHECK(r.pid == pid && r.method_used == 0 && r.exited == -1 && r.forced == 0);
+    CHECK(wk_send_wait_handle(child.info.hProcess, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
+    CHECK(r.pid == pid && r.method_used == 0 && r.exited == -1 && r.forced == 0);
     wk_cancel_free(cancel);
     end(child);
 }
@@ -154,7 +190,14 @@ void test_tree() {
     for (int i = 0; i < 3; ++i) {
         CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, pids[i]));
     }
-    Sleep(500);
+
+    /* Descendants only, of the leaf: none, so no such process, and nothing sent (it gets one Ctrl+C below). */
+    const wk_wait_options leaf_only{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY};
+    wk_process_result* none = nullptr;
+    wk_tree_result empty{};
+    CHECK(wk_send_tree(pids[2], WK_SIGINT, nullptr, &leaf_only, nullptr, &none, &empty) == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(empty.status == WK_ERR_NO_SUCH_PROCESS && empty.count == 0 && empty.unopened == 0 && none == nullptr);
+    wk_free_results(none);
 
     const wk_wait_options w = waiting(10000);
     wk_process_result* entries = nullptr;
@@ -172,9 +215,33 @@ void test_tree() {
     wk_free_results(entries);
     CHECK(wait_for_exit(root, 5000) == 0);
     release(root);
+
+    /*
+     * The leaf has exited and nothing holds it: a gone PID gets one answer, no such process and no error code, from
+     * the send as from the wait. SIGKILL without its flag, so nothing is sent should the PID be reused meanwhile.
+     */
+    wk_result gone{};
+    wk_process_result gone_waited{};
+    const wk_wait_options brief = waiting(100);
+    const wk_status sent = wk_send(pids[2], WK_SIGKILL, nullptr, &gone);
+    const wk_status waited = wk_send_wait(pids[2], WK_SIGKILL, nullptr, &brief, nullptr, &gone_waited);
+    std::printf("gone pid: send status=%d win32=%u, wait status=%d win32=%u\n", sent, gone.win32_error, waited,
+                gone_waited.win32_error);
+    wk_result now{};
+    const bool reused = (sent != WK_ERR_NO_SUCH_PROCESS || waited != WK_ERR_NO_SUCH_PROCESS) &&
+                        (wk_process_exists(pids[2], &now) == WK_OK || now.status == WK_ERR_PERMISSION);
+    if (reused) { /* the PID is running again; any other answer is checked below */
+        std::printf("pid %lu went to another process: gone pid check skipped\n", pids[2]);
+        return;
+    }
+    CHECK(sent == WK_ERR_NO_SUCH_PROCESS && waited == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(gone.win32_error == 0 && gone_waited.win32_error == 0);
 }
 
-/* A cancel set before the wait: every process still says whether it exited, none is left "not waited for". */
+/*
+ * A cancel set before the call: no process gets the signal. One set during the wait: every process still says
+ * whether it exited, none is left "not waited for".
+ */
 void test_tree_cancelled() {
     const std::wstring names[3] = {L"swx", L"swxc", L"swxcc"};
     for (const std::wstring& name : names) {
@@ -193,7 +260,6 @@ void test_tree_cancelled() {
         DWORD other = 0;
         CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, other));
     }
-    Sleep(500);
 
     wk_cancel* cancel = wk_cancel_create();
     CHECK(cancel != nullptr);
@@ -201,6 +267,15 @@ void test_tree_cancelled() {
     const wk_wait_options w = waiting(10000);
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_ERR_CANCELLED);
+    CHECK(t.status == WK_ERR_CANCELLED && t.count == 0 && entries == nullptr);
+    CHECK(alive_after(root.info.hProcess, 2500)); /* the fixture exits ~1.5 s after a Ctrl+C: it got none */
+    wk_cancel_free(cancel);
+
+    cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    CancelOn on{cancel, g_dir + L"\\swx.signals"}; /* the root's: it is signaled last */
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_once_signaled, &on, 0, nullptr);
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
     CHECK(t.count == 3 && entries != nullptr);
     bool any_running = false; /* the fixture exits ~1.5 s after Ctrl+C: a wait the cancel didn't end sees it exit */
@@ -211,12 +286,262 @@ void test_tree_cancelled() {
     }
     CHECK(any_running);
     wk_free_results(entries);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
     wk_cancel_free(cancel);
     CHECK(wait_for_exit(root, 5000) == 0);
     release(root);
 }
 
 } // namespace
+
+/*
+ * Ctrl+C to ping in a process group of its own on this console: delivered, but ignored, and the result
+ * says so. The same ping without the group ends, with no note. (With a console of its own, a new group
+ * doesn't turn Ctrl+C off: Windows sets the flag only for a group that shares its parent's console.)
+ */
+void test_ctrl_c_ignored() {
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring ping = std::wstring(system) + L"\\PING.EXE";
+    for (const bool group : {true, false}) {
+        Child child;
+        if (!launch(ping, L"-n 30 127.0.0.1", group ? CREATE_NEW_PROCESS_GROUP : CREATE_NEW_CONSOLE, child)) {
+            std::fprintf(stderr, "could not start ping\n");
+            ++failures;
+            return;
+        }
+        Sleep(kSettleMs);
+        const wk_wait_options w = waiting(group ? 1500 : 5000);
+        wk_process_result r{};
+        CHECK(wk_send_wait(child.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &r) == WK_OK);
+        if (group) {
+            CHECK((r.notes & WK_NOTE_CTRL_C_IGNORED) != 0 && r.exited == 0);
+        } else {
+            CHECK((r.notes & WK_NOTE_CTRL_C_IGNORED) == 0 && r.exited == 1);
+        }
+        std::printf("ctrl+c %s group: notes=0x%x exited=%d\n", group ? "in its own" : "without a", r.notes, r.exited);
+        end(child);
+    }
+#if defined(_M_X64) || defined(__x86_64__)
+    /* A 32-bit target of this x64 process: its 32-bit PEB. Reaching it needs wk-helper-x86.exe. (ARM64 has
+       no helper for x86 targets: the library doesn't reach them.) */
+    wchar_t wow64[MAX_PATH] = {0};
+    if (GetSystemWow64DirectoryW(wow64, MAX_PATH) == 0) {
+        return; /* no WOW64 on this Windows */
+    }
+    Child child;
+    if (!launch(std::wstring(wow64) + L"\\PING.EXE", L"-n 30 127.0.0.1", CREATE_NEW_PROCESS_GROUP, child)) {
+        std::fprintf(stderr, "could not start the 32-bit ping\n");
+        ++failures;
+        return;
+    }
+    Sleep(kSettleMs);
+    const wk_wait_options w = waiting(1500);
+    wk_process_result r{};
+    const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &r);
+    if (status == WK_ERR_METHOD_UNAVAILABLE && r.reason == WK_REASON_HELPER_MISSING) {
+        std::printf("no wk-helper-x86.exe: 32-bit ctrl+c ignored check skipped\n");
+    } else {
+        CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0 && r.exited == 0);
+        std::printf("ctrl+c to a 32-bit process in its own group: status=%d notes=0x%x exited=%d\n", status, r.notes,
+                    r.exited);
+    }
+    end(child);
+#endif
+}
+
+/*
+ * WK_FLAG_BREAK_IF_CTRL_C_IGNORED: a tree_node in a process group of its own on this console ignores Ctrl+C,
+ * so Ctrl+Break goes out instead and its handler runs (its .signals file) and it exits; both notes are set.
+ * Without the flag, only the Ctrl+C note, and it keeps running. (With WK_FLAG_ALLOW_CONSOLE_WIDE too: sibling_test.)
+ */
+/* WK_SIGSHUTDOWN: CTRL_SHUTDOWN_EVENT through kernel32 reaches the target's handler, which then exits. */
+void test_shutdown() {
+    const std::wstring ready = g_dir + L"\\shut.ready";
+    const std::wstring signals = g_dir + L"\\shut.signals";
+    DeleteFileW(ready.c_str());
+    DeleteFileW(signals.c_str());
+    Child child;
+    if (!launch(g_node, L"\"" + g_dir + L"\" shut 0", CREATE_NEW_CONSOLE, child)) {
+        std::fprintf(stderr, "could not start tree_node\n");
+        ++failures;
+        return;
+    }
+    DWORD pid = 0;
+    CHECK(read_pid(ready, kReadyTimeoutMs, pid));
+    const wk_wait_options w = waiting(5000);
+    wk_process_result r{};
+    const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGSHUTDOWN, nullptr, &w, nullptr, &r);
+    /* The handler writes "shutdown" for CTRL_SHUTDOWN_EVENT only, so another event can't pass for it. */
+    char logged[16] = {0};
+    DWORD read = 0;
+    const HANDLE file = CreateFileW(signals.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                    OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        ReadFile(file, logged, sizeof(logged) - 1, &read, nullptr);
+        CloseHandle(file);
+    }
+    const bool handled = std::strcmp(logged, "shutdown\n") == 0;
+    CHECK(status == WK_OK && r.method_used == WK_METHOD_KERNEL32_LOOKUP && r.exited == 1 && handled);
+    std::printf("shutdown event: status=%d method=0x%x exited=%d handler=%s\n", status, r.method_used, r.exited,
+                handled ? "yes" : "no");
+    end(child);
+}
+
+void test_break_if_ctrl_c_ignored() {
+    enum class Case { Flagged, NoFlag, Unsendable }; /* Unsendable: only the helper, which can't send it alone */
+    for (const Case c : {Case::Flagged, Case::NoFlag, Case::Unsendable}) {
+        const wchar_t* name = c == Case::Flagged ? L"brk" : c == Case::NoFlag ? L"nobrk" : L"unsent";
+        const std::wstring ready = g_dir + L"\\" + name + L".ready";
+        const std::wstring signals = g_dir + L"\\" + name + L".signals";
+        DeleteFileW(ready.c_str());
+        DeleteFileW(signals.c_str());
+        Child child;
+        if (!launch(g_node, L"\"" + g_dir + L"\" " + name + L" 0 ignore-ctrl-c", CREATE_NEW_PROCESS_GROUP, child)) {
+            std::fprintf(stderr, "could not start tree_node\n");
+            ++failures;
+            return;
+        }
+        DWORD pid = 0;
+        CHECK(read_pid(ready, kReadyTimeoutMs, pid)); /* written once its handler is installed */
+        const std::uint32_t flags = c != Case::NoFlag ? WK_FLAG_BREAK_IF_CTRL_C_IGNORED : 0u;
+        const wk_options opts{sizeof(wk_options), c == Case::Unsendable ? WK_METHOD_HELPER_ATTACH : WK_METHOD_DEFAULT,
+                              flags, 0};
+        const wk_wait_options w = waiting(c == Case::Flagged ? 5000 : 1500);
+        wk_process_result r{};
+        const wk_status status = wk_send_wait(child.info.dwProcessId, WK_SIGINT, &opts, &w, nullptr, &r);
+        const bool handled = GetFileAttributesW(signals.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (c == Case::Flagged) {
+            CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0);
+            CHECK((r.notes & WK_NOTE_SENT_BREAK) != 0 && r.exited == 1 && handled);
+        } else if (c == Case::Unsendable) {
+            /* Nothing sent, but the note says why Ctrl+Break was tried. */
+            CHECK(status == WK_ERR_METHOD_UNAVAILABLE && r.notes == WK_NOTE_CTRL_C_IGNORED && !handled);
+        } else {
+            CHECK(status == WK_OK && (r.notes & WK_NOTE_CTRL_C_IGNORED) != 0);
+            CHECK((r.notes & WK_NOTE_SENT_BREAK) == 0 && r.exited == 0 && !handled);
+        }
+        std::printf("ctrl+c ignored, %ls: status=%d reason=%d notes=0x%x exited=%d handler=%s\n", name, status,
+                    r.reason, r.notes, r.exited, handled ? "yes" : "no");
+        end(child);
+    }
+}
+
+/*
+ * A tree decides the Ctrl+Break fallback for each process: the root ignores Ctrl+C (ignore-ctrl-c), its child turns it
+ * back on. With WK_FLAG_BREAK_IF_CTRL_C_IGNORED the child gets Ctrl+C and the root Ctrl+Break; both handle it and exit.
+ */
+void test_tree_break_per_process() {
+    const std::wstring names[2] = {L"tbrk", L"tbrkc"};
+    for (const std::wstring& name : names) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\" + name + L".signals").c_str());
+    }
+    Child root;
+    if (!launch(g_node, L"\"" + g_dir + L"\" tbrk 1 ignore-ctrl-c", CREATE_NEW_PROCESS_GROUP, root)) {
+        std::fprintf(stderr, "could not start the tree\n");
+        ++failures;
+        return;
+    }
+    DWORD pids[2] = {0, 0};
+    for (int i = 0; i < 2; ++i) {
+        CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, pids[i]));
+    }
+    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_BREAK_IF_CTRL_C_IGNORED, 0};
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(pids[0], WK_SIGINT, &opts, &w, nullptr, &entries, &t) == WK_OK);
+    CHECK(t.count == 2 && entries != nullptr);
+    if (entries != nullptr && t.count == 2) {
+        const wk_process_result& child = entries[0];
+        const wk_process_result& top = entries[1];
+        std::printf("tree fallback: child notes=0x%x exited=%d, root notes=0x%x exited=%d\n", child.notes, child.exited,
+                    top.notes, top.exited);
+        CHECK(child.pid == pids[1] && top.pid == pids[0]);
+        CHECK(child.status == WK_OK && (child.notes & (WK_NOTE_CTRL_C_IGNORED | WK_NOTE_SENT_BREAK)) == 0);
+        CHECK(top.status == WK_OK && (top.notes & WK_NOTE_CTRL_C_IGNORED) != 0 &&
+              (top.notes & WK_NOTE_SENT_BREAK) != 0);
+        CHECK(child.exited == 1 && top.exited == 1);
+    }
+    wk_free_results(entries);
+    for (const std::wstring& name : names) {
+        CHECK(GetFileAttributesW((g_dir + L"\\" + name + L".signals").c_str()) != INVALID_FILE_ATTRIBUTES);
+    }
+    end(root);
+}
+
+/*
+ * A tree of more than 64 processes (a chain of 70 on one console; WaitForMultipleObjects takes 64 at most): every one
+ * gets exactly one Ctrl+C, deepest first, and all exit. Listed and signaled within a generous time.
+ */
+void test_big_tree() {
+    constexpr int kDepth = 149; /* 150 processes: each name is its parent's plus a letter */
+    /* The leaf's "<dir>\\big<149 c>.signals" must fit in MAX_PATH, or its node can't write it and the tree never
+       looks started. */
+    if (g_dir.size() + 1 + 3 + kDepth + 8 >= MAX_PATH) {
+        std::fprintf(stderr, "the scratch folder's path is too long for the big tree (%zu characters)\n", g_dir.size());
+        ++failures;
+        return;
+    }
+    std::wstring name = L"big";
+    std::wstring names[kDepth + 1];
+    for (int i = 0; i <= kDepth; ++i) {
+        names[i] = name;
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+        DeleteFileW((g_dir + L"\\" + name + L".signals").c_str());
+        name += L'c';
+    }
+    Child root;
+    if (!launch(g_node, L"\"" + g_dir + L"\" big " + std::to_wstring(kDepth), CREATE_NEW_CONSOLE, root)) {
+        std::fprintf(stderr, "could not start the big tree\n");
+        ++failures;
+        return;
+    }
+    DWORD leaf = 0;
+    if (!read_pid(g_dir + L"\\" + names[kDepth] + L".ready", 120000, leaf)) {
+        std::fprintf(stderr, "the big tree did not start\n");
+        ++failures;
+        end(root);
+        return;
+    }
+    /* The walk alone: 150 processes found and opened (beta.11 made trees fast; this keeps them so). */
+    std::vector<void*> handles(kDepth + 8, nullptr);
+    uint32_t found = 0;
+    uint32_t unopened = 0;
+    const ULONGLONG walk_began = GetTickCount64();
+    const wk_status listed = wk_open_descendants(root.info.dwProcessId, handles.data(),
+                                                 static_cast<uint32_t>(handles.size()), &found, &unopened);
+    const ULONGLONG walk = GetTickCount64() - walk_began;
+    wk_close_handles(handles.data(), found);
+    std::printf("big tree walk: status=%d found=%u unopened=%u took=%llu ms\n", listed, found, unopened, walk);
+    CHECK(listed == WK_OK && found == kDepth && unopened == 0);
+    CHECK(walk < 5000);
+
+    const wk_wait_options w = waiting(60000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    const ULONGLONG started = GetTickCount64();
+    const wk_status status = wk_send_tree(root.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t);
+    const ULONGLONG took = GetTickCount64() - started;
+    std::printf("big tree: status=%d count=%u took=%llu ms\n", status, t.count, took);
+    CHECK(status == WK_OK && t.count == kDepth + 1 && entries != nullptr);
+    if (entries != nullptr && t.count == kDepth + 1) {
+        CHECK(entries[0].pid == leaf && entries[kDepth].pid == root.info.dwProcessId); /* deepest first */
+        for (uint32_t i = 0; i < t.count; ++i) {
+            CHECK(entries[i].status == WK_OK && entries[i].exited == 1);
+        }
+    }
+    wk_free_results(entries);
+    int once = 0;
+    for (const std::wstring& n : names) {
+        once += lines_in(g_dir + L"\\" + n + L".signals") == 1 ? 1 : 0;
+    }
+    CHECK(once == kDepth + 1);
+    CHECK(took < 60000); /* each node exits 1.5 s after its signal; the walk and sends must not add much */
+    end(root);
+}
 
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
@@ -233,6 +558,11 @@ int wmain(int argc, wchar_t* argv[]) {
     test_cancel();
     test_tree();
     test_tree_cancelled();
+    test_ctrl_c_ignored();
+    test_break_if_ctrl_c_ignored();
+    test_tree_break_per_process();
+    test_big_tree();
+    test_shutdown();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
