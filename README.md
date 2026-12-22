@@ -32,8 +32,8 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **Rust:** the `windows-kill` crate on crates.io. See [bindings/rust](bindings/rust#readme).
 - **Go:** `github.com/ElyDotDev/windows-kill/bindings/go/v4`, without cgo. See [bindings/go](bindings/go#readme).
 - **.NET:** `dotnet add package WindowsKill --prerelease`, the `WindowsKill` package on NuGet. See [bindings/dotnet](bindings/dotnet#readme).
-- **Java:** `io.github.elydotdev:windows-kill`, Java 8 and later; on Maven Central from the next published beta. See [bindings/java](bindings/java#readme).
-- **PowerShell:** the `WindowsKill` module, then `Send-ProcessSignal`, in Windows PowerShell 5.1 and PowerShell 7; on the PowerShell Gallery (`Install-Module WindowsKill -AllowPrerelease`) from the next published beta. See [bindings/powershell](bindings/powershell#readme).
+- **Java:** `io.github.elydotdev:windows-kill`, Java 8 and later, on Maven Central from 4.0.0-beta.20 on. See [bindings/java](bindings/java#readme).
+- **PowerShell:** the `WindowsKill` module, then `Send-ProcessSignal`, in Windows PowerShell 5.1 and PowerShell 7; on the PowerShell Gallery (`Install-Module WindowsKill -AllowPrerelease`) from 4.0.0-beta.20 on. See [bindings/powershell](bindings/powershell#readme).
 - **C and C++:** the zips include the DLL, its import library and the headers. See [Library](#library) below.
 
 Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
