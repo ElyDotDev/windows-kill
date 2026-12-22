@@ -10,6 +10,9 @@ Still a beta: details may change before 4.0.0.
 ### Times in Rust, Go and .NET
 - A wait, force-after or close time rounds up to whole milliseconds, as in Java, Python and PowerShell. Before, these three rounded down, so 1.999 ms became 1 ms and anything under 1 ms became 0: a `ForceAfter` of 500 µs ended the process at once.
 
+### .NET package
+- `Kill(Process, …)`, `KillTree(Process, …)` and `KillTreeAsync(Process, …)` on a process this one didn't start throw `WindowsKillException` with `KillStatus.Permission` when it refuses .NET's full-access open, not .NET's `Win32Exception`.
+
 ### npm package
 - The addon (`windows_kill.node`) gets the same MSVC hardening as the library, the helpers and `windows-kill.exe`: Control Flow Guard, CET shadow stacks (x86 and x64), and imports from System32 only.
 
