@@ -897,22 +897,23 @@ async function cancelable<T extends { status: number }>(
   cancelSignal: AbortSignal | undefined,
   toResult: (outcome: T) => KillResult | KillTreeResult | StopServiceResult,
 ): Promise<T> {
-  let outcome: T | undefined;
+  let outcome: T;
   const onAbort = (): void => {
     call.cancel();
   };
   cancelSignal?.addEventListener('abort', onAbort, { once: true });
   try {
     outcome = await call;
-    return outcome;
+  } catch (error) {
+    if (cancelSignal?.aborted === true) throw abortError(cancelSignal); // an abort wins over the outcome
+    throw error;
   } finally {
     cancelSignal?.removeEventListener('abort', onAbort);
-    if (cancelSignal?.aborted === true) {
-      const sent = outcome !== undefined && outcome.status !== statusCancelled ? toResult(outcome) : undefined;
-      // oxlint-disable-next-line no-unsafe-finally -- an abort wins over the outcome, as documented
-      throw abortError(cancelSignal, sent);
-    }
   }
+  if (cancelSignal?.aborted === true) {
+    throw abortError(cancelSignal, outcome.status === statusCancelled ? undefined : toResult(outcome));
+  }
+  return outcome;
 }
 
 const forceGraceMs = 1000;
