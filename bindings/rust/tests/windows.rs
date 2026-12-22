@@ -115,6 +115,11 @@ fn cancel_ends_the_wait_and_nothing_is_forced() {
         child.try_wait().unwrap().is_none(),
         "still running: not forced after the cancel"
     );
+    // Still cancelled: the next calls send nothing.
+    let error = kill(child.id(), Signal::Break, &options).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Cancelled);
+    let error = kill_tree(child.id(), Signal::Break, &options).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Cancelled);
     end(child);
 }
 

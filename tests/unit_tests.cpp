@@ -73,7 +73,7 @@ void test_version() {
 void test_status_strings() {
     CHECK(std::strcmp(wk_status_string(WK_OK), "ok") == 0);
     CHECK(std::strcmp(wk_status_string(WK_ERR_BUFFER_TOO_SMALL), "buffer too small") == 0);
-    CHECK(!wk_succeeded(WK_ERR_BUFFER_TOO_SMALL));
+    CHECK(!wk_succeeded(WK_ERR_BUFFER_TOO_SMALL) && !wk_succeeded(WK_ERR_CANCELLED));
     CHECK(wk_status_string(WK_ERR_SYSTEM) != nullptr);
     CHECK(std::strcmp(wk_status_string(999), "unknown status") == 0);
 }
@@ -990,6 +990,11 @@ void test_wait_arguments() {
     CHECK(cancel != nullptr);
     wk_cancel_set(cancel);
     wk_cancel_set(cancel);
+    /* Already cancelled: nothing is sent, and invalid options are still said first. */
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
+    CHECK(r.status == WK_ERR_CANCELLED && r.pid == pid && r.method_used == 0 && r.exited == -1);
+    CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &short_wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
     wk_cancel_free(cancel);
     wk_cancel_set(nullptr);
     wk_cancel_free(nullptr);
@@ -1005,7 +1010,8 @@ void test_every_status_has_text() {
                              WK_ERR_METHOD_UNAVAILABLE,
                              WK_ERR_SYSTEM,
                              WK_REQUESTED,
-                             WK_ERR_BUFFER_TOO_SMALL};
+                             WK_ERR_BUFFER_TOO_SMALL,
+                             WK_ERR_CANCELLED};
     std::vector<std::string> seen;
     for (const wk_status status : all) {
         const std::string text = wk_status_string(status);

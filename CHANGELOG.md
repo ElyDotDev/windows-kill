@@ -6,6 +6,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Library
 - When the direct thread was refused access to the target and the helper tried next was missing, the result was `WK_ERR_METHOD_UNAVAILABLE` with `helper-missing`, which hid the permission problem. It is now `WK_ERR_PERMISSION` with `win32_error` 5.
+- Breaking: a `wk_cancel` set before the signal is sent now stops the send. `wk_send_wait`, `wk_send_wait_handle`, `wk_send_tree` and `wk_stop_service` return the new `WK_ERR_CANCELLED` (9), with nothing sent; before, they sent the signal and only skipped the wait. In C++ it is `wk::status::cancelled`, in Rust `ErrorKind::Cancelled`. The other packages already sent nothing for a call cancelled before it began; now they also send nothing when the cancel comes after the call began but before its signal is sent.
 
 ### Times in Rust, Go and .NET
 - A wait, force-after or close time rounds up to whole milliseconds, as in Java, Python and PowerShell. Before, these three rounded down, so 1.999 ms became 1 ms and anything under 1 ms became 0: a `ForceAfter` of 500 µs ended the process at once.

@@ -117,6 +117,12 @@ int wmain(int argc, wchar_t* argv[]) {
 
     if (install(manager, stops, exe + L" stops")) {
         const wk_wait_options wait{sizeof(wk_wait_options), 10000, WK_NO_FORCE, 0};
+        wk_cancel* cancel = wk_cancel_create(); /* already cancelled: no stop is asked for */
+        CHECK(cancel != nullptr);
+        wk_cancel_set(cancel);
+        CHECK(wk_stop_service(stops.c_str(), nullptr, &wait, cancel, &r) == WK_ERR_CANCELLED);
+        CHECK(r.pid != 0 && r.method_used == 0 && r.exited == -1);
+        wk_cancel_free(cancel);
         const wk_status status = wk_stop_service(stops.c_str(), nullptr, &wait, nullptr, &r);
         std::printf("stop a service: status=%d pid=%u method=%u exited=%d\n", status, r.pid, r.method_used, r.exited);
         CHECK(status == WK_REQUESTED && r.pid != 0 && r.method_used == WK_METHOD_SERVICE_CONTROL && r.exited == 1);

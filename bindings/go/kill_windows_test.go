@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // Real processes: ping in a console of its own. It exits on Ctrl+C; on Ctrl+Break it prints its statistics
@@ -131,6 +132,18 @@ func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
 	}
 	if _, err := Kill(ctx, uint32(cmd.Process.Pid), SigInt, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a done context sent anyway: %v", err)
+	}
+	// Done after withCancel's own check: the library sends nothing, and its status is the context's error.
+	late, cancelLate := context.WithCancel(context.Background())
+	err = withCancel(late, func(cancel uintptr) uintptr {
+		cancelLate()
+		procCancelSet.Call(cancel) // now, not when AfterFunc's goroutine gets to it
+		r := &processResult{structSize: uint32(unsafe.Sizeof(processResult{}))}
+		status, _, _ := procSendWait.Call(uintptr(cmd.Process.Pid), uintptr(SigInt), 0, 0, cancel, uintptr(unsafe.Pointer(r)))
+		return status
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled before the send: %v", err)
 	}
 }
 

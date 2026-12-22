@@ -58,6 +58,7 @@ enum class status : int {
     system = WK_ERR_SYSTEM,
     requested = WK_REQUESTED,
     buffer_too_small = WK_ERR_BUFFER_TOO_SMALL,
+    cancelled = WK_ERR_CANCELLED,
 };
 
 enum class reason : int {
@@ -308,7 +309,8 @@ struct tree_result {
 };
 
 /*
- * Ends a wait from another thread (wk_cancel): set() wakes it at once, and nothing is forced after it.
+ * Ends a wait from another thread (wk_cancel): set() wakes it at once, and nothing is forced after it. A call
+ * whose cancel is set before its signal is sent sends nothing: status::cancelled.
  * Owns the C object; move-only. Keep it alive while a call uses it. Throws wk::error (system) if it
  * can't be made.
  */

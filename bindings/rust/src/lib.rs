@@ -211,6 +211,7 @@ impl Options {
     }
 
     /// Lets another thread end the wait early with [`Cancel::cancel`]; nothing is forced after it.
+    /// Cancelled before the signal is sent, the call sends nothing: [`ErrorKind::Cancelled`].
     pub fn cancel(mut self, cancel: &Cancel) -> Self {
         self.cancel = Some(cancel.clone());
         self
@@ -313,7 +314,8 @@ impl Cancel {
     }
 
     /// Ends the wait of every call given this cancel, at once. Nothing is forced after it; a forced end
-    /// already under way finishes first. A signal already sent can't be taken back.
+    /// already under way finishes first. A signal already sent can't be taken back; a call that hasn't sent its
+    /// signal yet sends nothing, and is [`ErrorKind::Cancelled`].
     pub fn cancel(&self) {
         unsafe { sys::wk_cancel_set(self.0.raw) }
     }
@@ -368,6 +370,8 @@ pub enum ErrorKind {
     MethodUnavailable,
     /// An unexpected Windows error ([`Error::win32_error`]), or not on Windows.
     System,
+    /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
+    Cancelled,
 }
 
 /// Why no method could deliver the signal.
@@ -407,6 +411,7 @@ impl Error {
             sys::WK_ERR_PERMISSION => ErrorKind::Permission,
             sys::WK_ERR_NOT_ATTACHED => ErrorKind::NotAttached,
             sys::WK_ERR_METHOD_UNAVAILABLE => ErrorKind::MethodUnavailable,
+            sys::WK_ERR_CANCELLED => ErrorKind::Cancelled,
             _ => ErrorKind::System,
         };
         let reason = match reason {
@@ -1078,6 +1083,9 @@ mod tests {
         let other = cancel.clone();
         std::thread::spawn(move || other.cancel()).join().unwrap();
         cancel.cancel();
+        // Already cancelled: nothing is sent. No process has this PID.
+        let error = kill(0x7FFF_FFF0, Signal::Int, &Options::new().cancel(&cancel)).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Cancelled);
     }
 
     /// The cache itself, elevated or not (an elevated process doesn't use it).

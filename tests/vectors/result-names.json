@@ -1,5 +1,5 @@
 {
-  "comment": "Every wk_status and wk_reason value (include/windows_kill.h) and its name in the packages, kebab-case: Python and npm use it as is, the CLI's --json too; Rust, .NET, Java and Go name it in their own case (NoSuchProcess, NO_SUCH_PROCESS). Each package's tests check their mapping against this file; the Python tests check it against the header. One pair per line. WK_ERR_BUFFER_TOO_SMALL (8) is left out: only the listing sees it, and retries.",
+  "comment": "Every wk_status and wk_reason value (include/windows_kill.h) and its name in the packages, kebab-case: Python and npm use it as is, the CLI's --json too; Rust, .NET, Java and Go name it in their own case (NoSuchProcess, NO_SUCH_PROCESS). Each package's tests check their mapping against this file; the Python tests check it against the header. One pair per line. WK_ERR_BUFFER_TOO_SMALL (8) is left out: only the listing sees it, and retries. WK_ERR_CANCELLED (9) too: a package reports its language's own cancel error (Rust: ErrorKind::Cancelled).",
   "statuses": {
     "0": "ok",
     "1": "invalid-argument",

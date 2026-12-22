@@ -16,6 +16,7 @@ pub const WK_ERR_NOT_ATTACHED: wk_status = 4;
 pub const WK_ERR_METHOD_UNAVAILABLE: wk_status = 5;
 pub const WK_ERR_SYSTEM: wk_status = 6;
 pub const WK_REQUESTED: wk_status = 7;
+pub const WK_ERR_CANCELLED: wk_status = 9;
 
 pub const WK_SIGBREAK: wk_signal = 1;
 pub const WK_SIGINT: wk_signal = 2;

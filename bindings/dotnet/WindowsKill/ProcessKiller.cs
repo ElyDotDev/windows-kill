@@ -446,7 +446,7 @@ public static class ProcessKiller
             throw new ArgumentException("must not contain a NUL", nameof(name));
         var (opts, wait) = Raw(Signal.Term, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
-        WithCancel(cancel => _ = Native.wk_stop_service(name, ref opts, ref wait, cancel, ref r), cancellationToken);
+        WithCancel(cancel => Native.wk_stop_service(name, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
     }
 
@@ -506,7 +506,8 @@ public static class ProcessKiller
             throw new InvalidOperationException(problem);
     }
 
-    private static void WithCancel(Action<IntPtr> send, CancellationToken token)
+    // send returns the call's status. Throws OperationCanceledException if the token was cancelled before anything was sent.
+    private static void WithCancel(Func<IntPtr, int> send, CancellationToken token)
     {
         ThrowIfVersionProblem();
         token.ThrowIfCancellationRequested();
@@ -522,7 +523,10 @@ public static class ProcessKiller
         {
             // Disposing the registration waits for a wk_cancel_set under way, so it is freed after.
             using (token.Register(() => Native.wk_cancel_set(cancel)))
-                send(cancel);
+            {
+                if (send(cancel) == Native.StatusCancelled)
+                    token.ThrowIfCancellationRequested();
+            }
         }
         finally
         {
