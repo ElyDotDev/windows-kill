@@ -17,6 +17,7 @@ Still a beta: details may change before 4.0.0.
 ### npm package
 - The addon (`windows_kill.node`) gets the same MSVC hardening as the library, the helpers and `windows-kill.exe`: Control Flow Guard, CET shadow stacks (x86 and x64), and imports from System32 only.
 - `stopService` and `stopServiceSync` give `exited: undefined` when there was no wait, as `kill` does. It was `null`.
+- The `AbortError` of a call aborted with `cancelSignal` has a `result`: the call's result so far, so you can tell that the signal was sent, or `undefined` when the abort came first and nothing was.
 
 ### Command line
 - An unknown option such as `--foo`, or one given its value without `=` (`--wait 100`), said "Signal type --foo not supported". It now says "Unknown option --foo" and that a value goes after `=`, in `windows-kill.exe` and the Python package's command. The exit code is unchanged.
