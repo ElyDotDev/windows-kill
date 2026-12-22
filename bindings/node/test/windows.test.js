@@ -256,16 +256,27 @@ test('cancelSignal ends a wait at once', options, async (t) => {
   const started = Date.now();
   await assert.rejects(
     wk.kill(pid, 'SIGINT', { wait: 60000, forceAfter: 30000, cancelSignal: AbortSignal.timeout(300) }),
-    { name: 'AbortError', code: 'ABORT_ERR' },
+    (/** @type {Error & { code: string, result: import('windows-kill').KillResult }} */ error) => {
+      assert.deepEqual([error.name, error.code], ['AbortError', 'ABORT_ERR']);
+      // The signal was sent: the error says so.
+      assert.deepEqual([error.result.ok, error.result.exited, error.result.forced], [true, false, false]);
+      return true;
+    },
   );
   assert.ok(Date.now() - started < 10000, `took ${Date.now() - started} ms`);
   // Nothing was forced after the abort: the process is still running.
   assert.equal((await wk.kill(pid, 0)).ok, true);
 
   const treeStarted = Date.now();
-  await assert.rejects(wk.killTree(pid, 'SIGINT', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }), {
-    name: 'AbortError',
-  });
+  await assert.rejects(
+    wk.killTree(pid, 'SIGINT', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }),
+    (/** @type {Error & { result: import('windows-kill').KillTreeResult }} */ error) => {
+      assert.equal(error.name, 'AbortError');
+      assert.equal(error.result.listStatus, 'ok');
+      assert.ok(error.result.processes.every((p) => p.ok && p.exited === false));
+      return true;
+    },
+  );
   assert.ok(Date.now() - treeStarted < 10000, `took ${Date.now() - treeStarted} ms`);
 });
 

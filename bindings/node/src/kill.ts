@@ -136,7 +136,8 @@ export interface KillOptions {
   /**
    * Promise forms only. Aborting it rejects the call with an AbortError (code ABORT_ERR, the signal's
    * reason as cause), even with reject: false. Aborted before the call, nothing is sent; during the wait,
-   * the signal was sent already, the wait ends at once, and nothing is forced after it.
+   * the signal was sent already, the wait ends at once, and nothing is forced after it. The error's result is
+   * what the call had done by then, or undefined if nothing was sent (added in 4.0.0-beta.20).
    */
   cancelSignal?: AbortSignal | undefined;
   /** Write each delivery attempt to stderr. Windows only. */
@@ -441,11 +442,15 @@ function checkBool(name: string, value: unknown): boolean {
   return value === true;
 }
 
-/** An AbortError, as Node's own APIs reject with: code ABORT_ERR, the reason as cause. */
-function abortError(cancelSignal: AbortSignal): Error {
+/**
+ * An AbortError, as Node's own APIs reject with: code ABORT_ERR, the reason as cause. result: what the call had
+ * done by then; undefined when the abort came before anything was sent.
+ */
+function abortError(cancelSignal: AbortSignal, result?: KillResult | KillTreeResult | StopServiceResult): Error {
   return Object.assign(new Error('The operation was aborted', { cause: cancelSignal.reason }), {
     name: 'AbortError',
     code: 'ABORT_ERR',
+    result,
   });
 }
 
@@ -880,22 +885,32 @@ function notOnThisPlatform(what: string, pid: number): WindowsKillError {
 
 // ---- The API -----------------------------------------------------------------------------------
 
+/** WK_ERR_CANCELLED: the abort came before the library sent anything. */
+const statusCancelled = 9;
+
 /**
  * Awaits a native Promise form, cancelling its wait if cancelSignal aborts; then rejects with an AbortError
- * if it did.
+ * if it did, with toResult's result unless nothing was sent.
  */
-async function cancelable<T>(call: Cancelable<T>, cancelSignal: AbortSignal | undefined): Promise<T> {
+async function cancelable<T extends { status: number }>(
+  call: Cancelable<T>,
+  cancelSignal: AbortSignal | undefined,
+  toResult: (outcome: T) => KillResult | KillTreeResult | StopServiceResult,
+): Promise<T> {
+  let outcome: T | undefined;
   const onAbort = (): void => {
     call.cancel();
   };
   cancelSignal?.addEventListener('abort', onAbort, { once: true });
   try {
-    return await call;
+    outcome = await call;
+    return outcome;
   } finally {
     cancelSignal?.removeEventListener('abort', onAbort);
     if (cancelSignal?.aborted === true) {
+      const sent = outcome !== undefined && outcome.status !== statusCancelled ? toResult(outcome) : undefined;
       // oxlint-disable-next-line no-unsafe-finally -- an abort wins over the outcome, as documented
-      throw abortError(cancelSignal);
+      throw abortError(cancelSignal, sent);
     }
   }
 }
@@ -947,7 +962,12 @@ async function sendAsync(
   if (request.wkSignal === undefined) {
     const result = viaProcessKill(request);
     if (result.ok && request.waitMs >= 0) {
-      await finishOffWindows(target, request, result);
+      try {
+        await finishOffWindows(target, request, result);
+      } catch (error) {
+        // Only an abort rejects, and the signal was sent: the result goes with it, as on Windows.
+        throw Object.assign(error as Error, { result: { ...result, exited: false } });
+      }
     }
     return result;
   }
@@ -963,6 +983,7 @@ async function sendAsync(
       true,
     ),
     request.cancelSignal,
+    (o) => fromNative(request, o),
   );
   return fromNative(request, outcome);
 }
@@ -1147,6 +1168,7 @@ export async function killTree(
       true,
     ),
     request.cancelSignal,
+    (t) => fromNativeTree(request, t),
   );
   return finishTree('killTree', fromNativeTree(request, tree), reject, request.includeRoot);
 }
@@ -1293,6 +1315,7 @@ export async function stopService(name: string, options?: StopServiceOptions): P
   const outcome = await cancelable(
     loadNative().stopService(request.name, request.flags, request.waitMs, request.forceAfterMs, true),
     request.cancelSignal,
+    (o) => serviceResult(request, o, false),
   );
   return serviceResult(request, outcome, reject);
 }

@@ -89,6 +89,7 @@ test('cancelSignal aborted before the call: nothing is sent', async () => {
       error instanceof Error &&
       error.name === 'AbortError' &&
       /** @type {{ code?: unknown }} */ (error).code === 'ABORT_ERR' &&
+      /** @type {{ result?: unknown }} */ (error).result === undefined &&
       error.cause === reason,
   );
   await assert.rejects(wk.killTree(noSuchPid, 'SIGINT', { cancelSignal: AbortSignal.abort() }), { name: 'AbortError' });
@@ -159,9 +160,14 @@ test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) 
   } = await startReady(process.execPath, stubborn, 1);
   pids.push(secondPid);
   const started = Date.now();
-  await assert.rejects(wk.kill(second, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }), {
-    name: 'AbortError',
-  });
+  await assert.rejects(
+    wk.kill(second, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }),
+    (/** @type {Error & { code: string, result: import('windows-kill').KillResult }} */ error) => {
+      assert.equal(error.name, 'AbortError');
+      assert.deepEqual([error.result.ok, error.result.exited, error.result.forced], [true, false, false]);
+      return true;
+    },
+  );
   assert.ok(Date.now() - started < 10000);
   assert.equal(second.exitCode, null, 'still running: nothing forced');
 });
@@ -206,9 +212,14 @@ test('off Windows: a PID number is waited for by polling', { skip: isWindows }, 
   const ran = await wk.kill(pid, 'SIGTERM', { wait: 200, reject: false });
   assert.equal(ran.ok, true);
   assert.equal(ran.exited, false);
-  await assert.rejects(wk.kill(pid, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(200) }), {
-    name: 'AbortError',
-  });
+  await assert.rejects(
+    wk.kill(pid, 'SIGTERM', { wait: 60000, cancelSignal: AbortSignal.timeout(200) }),
+    (/** @type {Error & { code: string, result: import('windows-kill').KillResult }} */ error) => {
+      assert.equal(error.name, 'AbortError');
+      assert.deepEqual([error.result.ok, error.result.exited, error.result.forced], [true, false, false]);
+      return true;
+    },
+  );
   const forced = await wk.kill(pid, 'SIGTERM', { forceAfter: 200 });
   assert.equal(forced.forced, true);
   assert.equal(forced.exited, true);
