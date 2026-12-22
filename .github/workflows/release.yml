@@ -1,6 +1,6 @@
 # On a version tag (v4.0.0-beta.1, v4.0.0, ...): builds with MSVC, runs the same tests as CI (the
-# integration tests too, and ARM64 on an ARM64 runner), code-signs the executables through SignPath once
-# that is set up (see .signpath/README.md), packages one zip per architecture, the npm package (.tgz)
+# integration tests too, and ARM64 on an ARM64 runner), code-signs the executables through SignPath if
+# that is on (env.SIGN, see .signpath/README.md), packages one zip per architecture, the npm package (.tgz)
 # and the Python wheels with SHA-256 checksums and build provenance, and creates a draft GitHub release
 # to review and publish. Then it stages the npm package on npmjs.com, where it goes public only when
 # approved there with 2FA (npm stage approve), and publishes the wheels to PyPI, the crate to crates.io,
@@ -31,6 +31,9 @@ on:
 env:
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
   PUBLISH: ${{ github.event_name == 'push' }} # false: a dry run
+  # Code signing: dry runs once SIGNPATH_ORGANIZATION_ID is set (the test certificate), real releases only
+  # with SIGNPATH_SIGN_RELEASES 'true' too (the release certificate). See .signpath/README.md.
+  SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && (github.event_name != 'push' || vars.SIGNPATH_SIGN_RELEASES == 'true') }}
 
 permissions:
   contents: read
@@ -113,34 +116,37 @@ jobs:
             ctest --test-dir "build-msvc/$arch" -C Release -L integration --output-on-failure
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      # The .NET package's own DLL, before the signing below; packed further down with --no-build.
+      - name: Build WindowsKill.dll
+        shell: pwsh
+        run: dotnet build bindings/dotnet/WindowsKill -c Release
       # Code signing through SignPath (signpath.org, free for open source), before anything is packaged:
       # the executables go up as a GitHub artifact, SignPath signs them with Authenticode, and the signed
-      # files replace the build's. Off until the repository variable SIGNPATH_ORGANIZATION_ID is set; the
-      # setup is in .signpath/README.md.
+      # files replace the build's. env.SIGN says when; the setup is in .signpath/README.md.
       - name: Version
         id: version
         shell: pwsh
         run: Add-Content $env:GITHUB_OUTPUT "version=$($env:TAG.Substring(1))"
-      # Releases from 4.0.0-beta.9 on are documented as signed: a real one never goes out without it.
+      # Once releases are to be signed, a real one never goes out without it.
       - name: Signing is set up
-        if: env.PUBLISH == 'true' && vars.SIGNPATH_ORGANIZATION_ID == ''
+        if: env.PUBLISH == 'true' && vars.SIGNPATH_SIGN_RELEASES == 'true' && vars.SIGNPATH_ORGANIZATION_ID == ''
         run: |
-          echo "::error::SIGNPATH_ORGANIZATION_ID is not set: a release must be signed (.signpath/README.md)"
+          echo "::error::SIGNPATH_SIGN_RELEASES is true, but SIGNPATH_ORGANIZATION_ID is not set (.signpath/README.md)"
           exit 1
       - name: Collect the files to sign
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        if: env.SIGN == 'true'
         shell: pwsh
         run: ./scripts/signing.ps1 -Collect -Build build-msvc -Out to-sign
       - name: Upload the files to sign
         id: unsigned
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        if: env.SIGN == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned
           path: to-sign/
           if-no-files-found: error
       - name: Sign
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        if: env.SIGN == 'true'
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -156,7 +162,7 @@ jobs:
           parameters: |
             version: ${{ toJSON(steps.version.outputs.version) }}
       - name: Put the signed files in place
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        if: env.SIGN == 'true'
         shell: pwsh
         run: |
           ./scripts/signing.ps1 -Apply -Build build-msvc -From signed -Test:($env:PUBLISH -ne 'true')
@@ -277,7 +283,7 @@ jobs:
           Remove-Item -Recurse wktest
           Pop-Location
           Push-Location bindings/dotnet
-          dotnet pack WindowsKill -c Release -o artifacts
+          dotnet pack WindowsKill -c Release --no-build -o artifacts # as built above, and signed if this run signs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet test WindowsKill.Tests -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

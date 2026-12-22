@@ -1,19 +1,20 @@
 # Code signing (SignPath)
 
-Release builds are code-signed through [SignPath](https://signpath.io), which signs open source projects
-for free through the [SignPath Foundation](https://signpath.org). The release workflow
-(`.github/workflows/release.yml`) does it once it is set up; until then it skips the signing steps and
-the release files are unsigned.
+[SignPath](https://signpath.io) signs open source projects for free through the
+[SignPath Foundation](https://signpath.org). The release workflow (`.github/workflows/release.yml`) is ready
+for it: dry runs are signed with a test certificate. Real releases are not signed until
+`SIGNPATH_SIGN_RELEASES` is turned on (below), which waits for the release certificate.
 
 ## What gets signed
 
 Every Windows executable the release ships, for x86, x64 and ARM64: `windows-kill.exe`,
-`windows_kill.dll`, the `wk-helper-*.exe` helpers and the Node.js addon `windows_kill.node`. They are
-signed after the tests and before anything is packaged, so the zips, the npm package and the Python wheels
-all carry the signed files.
+`windows_kill.dll`, the `wk-helper-*.exe` helpers and the Node.js addon `windows_kill.node`; and the .NET
+package's own `WindowsKill.dll`, one for all three. They are signed after the tests and before anything is
+packaged, so the zips and every package carry the signed files.
 
-1. `scripts/signing.ps1 -Collect` copies them to `to-sign/<arch>/`. The addon goes as
-   `windows_kill.node.dll`, since SignPath signs PE files by their extension and doesn't list `.node`.
+1. `scripts/signing.ps1 -Collect` copies them to `to-sign/<arch>/` (`to-sign/dotnet/` for `WindowsKill.dll`).
+   The addon goes as `windows_kill.node.dll`, since SignPath signs PE files by their extension and doesn't
+   list `.node`.
 2. The folder is uploaded as the GitHub artifact `unsigned`, and
    `signpath/github-action-submit-signing-request` submits it. With the `release-signing` policy, the
    request waits for approval on signpath.io (up to an hour).
@@ -48,7 +49,7 @@ On signpath.org and signpath.io:
 4. Create the project `windows-kill`: repository URL `https://github.com/ElyDotDev/windows-kill`, linked to
    the GitHub.com trusted build system.
 5. Add the artifact configuration from `artifact-configuration.xml`, as the project's default. It declares
-   the `version` parameter.
+   the `version` parameter. SignPath doesn't read the file here: paste it again whenever it changes.
 6. Signing policies: `release-signing` (the Foundation's certificate, with approval, trusted build system
    verification and origin verification, allowing the release tags `v*`), and `test-signing` (a test
    certificate, no approval, any branch), which release dry runs use.
@@ -59,14 +60,16 @@ On GitHub, in the repository's settings (Secrets and variables, Actions):
 | Name | Kind | Value |
 | --- | --- | --- |
 | `SIGNPATH_API_TOKEN` | secret | The CI user's API token. |
-| `SIGNPATH_ORGANIZATION_ID` | variable | The organization's ID. Setting it turns signing on. |
+| `SIGNPATH_ORGANIZATION_ID` | variable | The organization's ID. Setting it turns signing on for dry runs. |
+| `SIGNPATH_SIGN_RELEASES` | variable | `true`: sign real releases too. Leave it out until the release certificate is in place. |
 | `SIGNPATH_PROJECT_SLUG` | variable | Optional: the project's slug, if not `windows-kill`. |
 | `SIGNPATH_SIGNING_POLICY_SLUG` | variable | Optional: the policy's slug, if not `release-signing`. |
 
 A dry run (Actions > Release > Run workflow) signs with `test-signing`. Windows doesn't trust the test
 certificate, so `signing.ps1 -Apply -Test` accepts a signature that is there and intact but not Valid; a
-file without one still fails. Real releases (a `v*` tag) sign with `release-signing` and accept Valid only.
-Setting `SIGNPATH_ORGANIZATION_ID` turns signing on for both.
+file without one still fails. With `SIGNPATH_SIGN_RELEASES`, real releases (a `v*` tag) sign with
+`release-signing` and accept Valid only; without it, they go out unsigned. Say in the READMEs that releases are
+signed only once a signed one is out.
 
 SignPath requires every job before the signing request to run on GitHub-hosted runners, which the
 release workflow does.

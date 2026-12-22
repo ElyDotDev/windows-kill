@@ -97,7 +97,9 @@ public sealed class ProcessKillerTests
     public void TheLibraryIsThePackagesVersion()
     {
         var version = typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-        Assert.Equal(version.Split('+')[0], ProcessKiller.LibraryVersion);
+        Assert.Equal(version, ProcessKiller.LibraryVersion);
+        // SignPath signs only files with this product name and exactly the release's version.
+        Assert.Equal("windows-kill", typeof(ProcessKiller).Assembly.GetCustomAttribute<AssemblyProductAttribute>()!.Product);
     }
 
     [Fact]

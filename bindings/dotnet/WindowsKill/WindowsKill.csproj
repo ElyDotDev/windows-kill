@@ -14,6 +14,10 @@
     <DebugType>embedded</DebugType>
     <PackageId>WindowsKill</PackageId>
     <Version>4.0.0-beta.20</Version>
+    <!-- SignPath signs only files with this product name and exactly the release's version (.signpath/): no commit
+         hash after it. -->
+    <Product>windows-kill</Product>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>ElyDotDev</Authors>
     <Description>Send Ctrl+C, Ctrl+Break, close and other signals to Windows processes, one process or a whole tree, then wait for them to exit or end them.</Description>
     <PackageTags>windows;signal;ctrl-c;ctrl-break;sigint;kill;process;process-tree;graceful-shutdown;GenerateConsoleCtrlEvent</PackageTags>
