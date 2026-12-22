@@ -9,11 +9,15 @@
 #   WK_SSH_DIR   folder with ssh.exe and scp.exe   (default /mnt/c/Windows/System32/OpenSSH)
 #   WK_KEY       Windows path of the private key    (default C:\Users\<you>\.ssh\wk_vm_key)
 #   WK_VM_JOBS   how many VMs run at once            (default: all of them; 1 runs them one by one)
-# The VMs are listed in scripts/vm-hosts.txt (not committed), one per line: "<name> <user>@<ip>".
+# The VMs are listed in scripts/vm-hosts.txt (not committed), one per line: "<name> <user>@<ip>". A worktree
+# without the file uses the main checkout's.
 # The VMs run in parallel. Results are printed per VM, in the file's order, once all are done (each test's
 # status and time, the checks it skipped, and for a failure its FAILED lines and the end of its output),
-# then an overview line per VM. Each VM keeps C:\wk\test-results.txt and every test's full output in
-# C:\wk\test-out-<name>.txt. Exits 1 if a test failed or a VM didn't finish.
+# then an overview line per VM. Each branch has its own folder on the VMs, C:\wk\<branch>, emptied at the start of
+# its run; it keeps test-results.txt and every test's full output in test-out-<name>.txt. Exits 1 if a test
+# failed or a VM didn't finish.
+# One run at a time, across all worktrees of this clone: a second one waits. The suites share each VM's desktop
+# session, and some tests measure time.
 
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -21,8 +25,17 @@ build="${1:?usage: run-vm-tests.sh <build-dir> [x86-build-dir]}"
 x86="${2:-}"
 ssh_dir="${WK_SSH_DIR:-/mnt/c/Windows/System32/OpenSSH}"
 key="${WK_KEY:?set WK_KEY to the Windows path of the VM key, e.g. C:\\Users\\you\\.ssh\\wk_vm_key}"
+git_dir="$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)" || exit 2
 hosts="$here/vm-hosts.txt"
+[[ -f "$hosts" ]] || hosts="$git_dir/../scripts/vm-hosts.txt"
 [[ -f "$hosts" ]] || { echo "missing $hosts (one line per VM: <name> <user>@<ip>)"; exit 2; }
+
+# The branch as a folder name: feat/x is feat-x. Cut to 40, since schtasks /TR takes 261 characters.
+branch="$(git -C "$here" branch --show-current)"
+[[ -n "$branch" ]] || branch="$(git -C "$here" rev-parse --short HEAD)" # a detached HEAD
+slug="$(printf '%s' "$branch" | tr -c 'A-Za-z0-9' '-' | cut -c1-40)"
+dir="C:\\wk\\$slug"
+scp_dir="C:/wk/$slug"
 
 ssh_() { "$ssh_dir/ssh.exe" -n -i "$key" -o BatchMode=yes -o ConnectTimeout=10 "$@"; }
 scp_() { "$ssh_dir/scp.exe" -i "$key" -o BatchMode=yes "$@"; }
@@ -36,35 +49,39 @@ run_vm() {
     local name="$1" target="$2"
     local user="${target%@*}"
     echo "== $name ($target)"
-    ssh_ "$target" 'powershell -NoProfile -Command "New-Item -ItemType Directory -Force C:\wk | Out-Null"' >/dev/null 2>&1 \
+    ssh_ "$target" "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force $dir | Out-Null\"" >/dev/null 2>&1 \
         || { echo "  cannot reach $target"; return; }
     # The suite runs as a task in the user's desktop session (/IT), which never starts without one
     # (right after a reboot, say, before the user is logged on). A disconnected session (the VM's
     # console window closed) is still logged on, and the task runs in it.
     ssh_ "$target" "query user $user 2>nul | findstr /i /r \"Active Disc\" >nul" >/dev/null 2>&1 \
         || { echo "  $user is not logged on; log it on and run again"; return; }
-    # A run still going there (an interrupted one, say) holds the files: end it and its test processes,
-    # and wait until they have exited, since a process lets go of its files only then.
+    # A run still going there (an interrupted one, of any branch) would disturb this one and holds its files:
+    # end it and its test processes, and wait until they have exited, since a process lets go of its files only then.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
     ssh_ "$target" 'schtasks /End /TN wk_tests >nul 2>&1 & powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Path -like \"C:\wk\*\" }; $p | Stop-Process -Force -ErrorAction SilentlyContinue; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue"' >/dev/null 2>&1
-    # One retry: a file can stay locked for a moment after its process ends.
-    scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:C:/wk/" >/dev/null 2>&1 \
-        || { sleep 5; scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:C:/wk/" >/dev/null; } \
+    # Empty the folder, so no x86 test of an older build runs. A file can stay locked for a moment after its
+    # process ends: a few tries, here and in the copy.
+    # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
+    ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 5 -and (Test-Path '"$dir"'\*);$i++){ if ($i) { Start-Sleep -Seconds 2 }; Remove-Item -Recurse -Force '"$dir"'\* -ErrorAction SilentlyContinue }; exit [int](Test-Path '"$dir"'\*)"' >/dev/null 2>&1 \
+        || { echo "  could not empty $dir"; return; }
+    scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null 2>&1 \
+        || { sleep 5; scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null; } \
         || { echo "  copy failed"; return; }
     if [[ -n "$x86" ]] && [[ -f "$x86/wk-helper-x86.exe" ]]; then
-        scp_ "$x86/wk-helper-x86.exe" "$target:C:/wk/" >/dev/null
-        [[ -f "$x86/wk_ctrl_routine_probe.exe" ]] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:C:/wk/wk_ctrl_routine_probe_x86.exe" >/dev/null
-        [[ -f "$x86/wk_ctrl_child.exe" ]] && scp_ "$x86/wk_ctrl_child.exe" "$target:C:/wk/wk_ctrl_child_x86.exe" >/dev/null
-        [[ -f "$x86/wk_tree_node.exe" ]] && scp_ "$x86/wk_tree_node.exe" "$target:C:/wk/wk_tree_node_x86.exe" >/dev/null
+        scp_ "$x86/wk-helper-x86.exe" "$target:$scp_dir/" >/dev/null
+        [[ -f "$x86/wk_ctrl_routine_probe.exe" ]] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:$scp_dir/wk_ctrl_routine_probe_x86.exe" >/dev/null
+        [[ -f "$x86/wk_ctrl_child.exe" ]] && scp_ "$x86/wk_ctrl_child.exe" "$target:$scp_dir/wk_ctrl_child_x86.exe" >/dev/null
+        [[ -f "$x86/wk_tree_node.exe" ]] && scp_ "$x86/wk_tree_node.exe" "$target:$scp_dir/wk_tree_node_x86.exe" >/dev/null
         if [[ -f "$x86/wk_gui_test.exe" ]]; then
-            ssh_ "$target" 'powershell -NoProfile -Command "New-Item -ItemType Directory -Force C:\wk\x86 | Out-Null"' >/dev/null
-            scp_ "$x86/wk_gui_test.exe" "$x86/wk-helper-x86.exe" "$x86"/*.dll "$target:C:/wk/x86/" >/dev/null
+            ssh_ "$target" "powershell -NoProfile -Command \"New-Item -ItemType Directory -Force $dir\\x86 | Out-Null\"" >/dev/null
+            scp_ "$x86/wk_gui_test.exe" "$x86/wk-helper-x86.exe" "$x86"/*.dll "$target:$scp_dir/x86/" >/dev/null
         fi
     fi
-    ssh_ "$target" "del C:\\wk\\test-results.txt 2>nul & schtasks /Create /TN wk_tests /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\run-vm-tests.ps1 -Dir C:\\wk\" /SC ONCE /ST 23:59 /RU $user /IT /F >nul && schtasks /Run /TN wk_tests" >/dev/null
+    ssh_ "$target" "schtasks /Create /TN wk_tests /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File $dir\\run-vm-tests.ps1 -Dir $dir\" /SC ONCE /ST 23:59 /RU $user /IT /F >nul && schtasks /Run /TN wk_tests" >/dev/null
     # The run takes a few minutes; poll the results file.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
-    ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 600;$i++){ if (Test-Path C:\wk\test-results.txt) { if (Select-String -Path C:\wk\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path C:\wk\test-results.txt) { Get-Content C:\wk\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
+    ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 600;$i++){ if (Test-Path '"$dir"'\test-results.txt) { if (Select-String -Path '"$dir"'\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path '"$dir"'\test-results.txt) { Get-Content '"$dir"'\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
 }
 
 names=()
@@ -82,6 +99,9 @@ case "$jobs_max" in '' | *[!0-9]*) echo "WK_VM_JOBS must be a positive number"; 
 jobs_max=$((10#$jobs_max)) # decimal: [[ -ge ]] would read 08 as a bad octal number
 [[ "$jobs_max" -gt 0 ]] || { echo "WK_VM_JOBS must be a positive number"; exit 2; }
 
+exec 9> "$git_dir/vm-tests.lock"
+flock -n 9 || { echo "another VM run is going on; waiting for it to end"; flock 9; }
+
 out_dir="$(mktemp -d)"
 trap 'rm -rf "$out_dir"' EXIT
 # Each background job gets its own process group (set -m). Ctrl+C reaches only the terminal's
@@ -93,7 +113,7 @@ set -m
 stop_jobs() { trap - INT TERM; for p in $(jobs -p); do kill -- "-$p" 2>/dev/null; done; exit "$1"; }
 trap 'stop_jobs 130' INT
 trap 'stop_jobs 143' TERM
-echo "running ${#names[@]} VM(s), up to $jobs_max at once"
+echo "running ${#names[@]} VM(s), up to $jobs_max at once, in $dir"
 running=0
 for i in "${!names[@]}"; do
     if [[ "$running" -ge "$jobs_max" ]]; then
