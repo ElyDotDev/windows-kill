@@ -259,8 +259,8 @@ test('cancelSignal ends a wait at once', options, async (t) => {
   // Aborts once the process has the signal: an abort before the send would send nothing.
   const abortOnceSignaled = () => {
     const controller = new AbortController();
-    child.stdout?.once('data', () => {
-      controller.abort();
+    child.stdout?.on('data', (chunk) => {
+      if (String(chunk).includes('got it')) controller.abort();
     });
     return controller.signal;
   };
