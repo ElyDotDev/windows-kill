@@ -96,6 +96,10 @@ Describe 'Send-ProcessSignal' {
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
     }
 
+    It 'refuses an ID below 1 before running the command line' {
+        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+    }
+
     It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode and -CloseEndsProcess to the command line' {
         # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
