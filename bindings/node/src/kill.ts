@@ -137,7 +137,8 @@ export interface KillOptions {
    * Promise forms only. Aborting it rejects the call with an AbortError (code ABORT_ERR, the signal's
    * reason as cause), even with reject: false. Aborted before the call, nothing is sent; during the wait,
    * the signal was sent already, the wait ends at once, and nothing is forced after it. The error's result is
-   * what the call had done by then, or undefined if nothing was sent (added in 4.0.0-beta.20).
+   * the call's result so far (its ok says whether the signal was sent), or undefined if the abort came before
+   * the call tried to send (added in 4.0.0-beta.20).
    */
   cancelSignal?: AbortSignal | undefined;
   /** Write each delivery attempt to stderr. Windows only. */
@@ -904,10 +905,8 @@ async function cancelable<T extends { status: number }>(
   cancelSignal?.addEventListener('abort', onAbort, { once: true });
   try {
     outcome = await call;
-  } catch (error) {
-    if (cancelSignal?.aborted === true) throw abortError(cancelSignal); // an abort wins over the outcome
-    throw error;
   } finally {
+    // A native failure (out of memory) is thrown as it is, aborted or not: the signal may have been sent.
     cancelSignal?.removeEventListener('abort', onAbort);
   }
   if (cancelSignal?.aborted === true) {
@@ -967,7 +966,9 @@ async function sendAsync(
         await finishOffWindows(target, request, result);
       } catch (error) {
         // Only an abort rejects, and the signal was sent: the result goes with it, as on Windows.
-        throw Object.assign(error as Error, { result: { ...result, exited: false } });
+        throw Object.assign(error as Error, {
+          result: { ...result, exited: hasExited(target) || !isRunning(request.pid) },
+        });
       }
     }
     return result;

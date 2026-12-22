@@ -164,7 +164,10 @@ async function startStubborn(t) {
     pids: [pid],
   } = await startReady(
     process.execPath,
-    ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000); console.log('ready ' + process.pid)"],
+    [
+      '-e',
+      "process.on('SIGINT', () => console.log('got it')); setInterval(() => {}, 1000); console.log('ready ' + process.pid)",
+    ],
     1,
   );
   t.after(() => {
@@ -252,10 +255,18 @@ console.log('ready ' + process.pid);
 });
 
 test('cancelSignal ends a wait at once', options, async (t) => {
-  const { pid } = await startStubborn(t);
+  const { child, pid } = await startStubborn(t);
+  // Aborts once the process has the signal: an abort before the send would send nothing.
+  const abortOnceSignaled = () => {
+    const controller = new AbortController();
+    child.stdout?.once('data', () => {
+      controller.abort();
+    });
+    return controller.signal;
+  };
   const started = Date.now();
   await assert.rejects(
-    wk.kill(pid, 'SIGINT', { wait: 60000, forceAfter: 30000, cancelSignal: AbortSignal.timeout(300) }),
+    wk.kill(pid, 'SIGINT', { wait: 60000, forceAfter: 30000, cancelSignal: abortOnceSignaled() }),
     (/** @type {Error & { code: string, result: import('windows-kill').KillResult }} */ error) => {
       assert.deepEqual([error.name, error.code], ['AbortError', 'ABORT_ERR']);
       // The signal was sent: the error says so.
@@ -269,7 +280,7 @@ test('cancelSignal ends a wait at once', options, async (t) => {
 
   const treeStarted = Date.now();
   await assert.rejects(
-    wk.killTree(pid, 'SIGINT', { wait: 60000, cancelSignal: AbortSignal.timeout(300) }),
+    wk.killTree(pid, 'SIGINT', { wait: 60000, cancelSignal: abortOnceSignaled() }),
     (/** @type {Error & { result: import('windows-kill').KillTreeResult }} */ error) => {
       assert.equal(error.name, 'AbortError');
       assert.equal(error.result.listStatus, 'ok');

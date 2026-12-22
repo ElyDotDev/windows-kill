@@ -223,6 +223,24 @@ test('off Windows: a PID number is waited for by polling', { skip: isWindows }, 
   const forced = await wk.kill(pid, 'SIGTERM', { forceAfter: 200 });
   assert.equal(forced.forced, true);
   assert.equal(forced.exited, true);
+
+  // Aborted as the process exits, before the next poll: the error's result says that it exited.
+  const {
+    child: ending,
+    pids: [endingPid],
+  } = await startReady(process.execPath, stubborn, 1);
+  pids.push(endingPid);
+  const controller = new AbortController();
+  ending.once('exit', () => {
+    controller.abort();
+  });
+  await assert.rejects(
+    wk.kill(endingPid, 'SIGKILL', { wait: 60000, cancelSignal: controller.signal }),
+    (/** @type {Error & { result: import('windows-kill').KillResult }} */ error) => {
+      assert.deepEqual([error.name, error.result.ok, error.result.exited], ['AbortError', true, true]);
+      return true;
+    },
+  );
 });
 
 test('off Windows: process.kill', { skip: isWindows }, async (t) => {
