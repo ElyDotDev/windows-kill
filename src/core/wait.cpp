@@ -593,16 +593,19 @@ wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_opt
     if (!single_args_ok(result, wait, sig, opts, w, flags)) {
         return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
     }
+#if defined(_WIN32)
+    const std::uint32_t pid = process != nullptr ? GetProcessId(static_cast<HANDLE>(process)) : 0;
+#else
+    const std::uint32_t pid = 0;
+#endif
     if (is_set(cancel)) {
-        return deliver(with_status(WK_ERR_CANCELLED), result);
+        return deliver(with_status(WK_ERR_CANCELLED, pid), result);
     }
     wk_result sent{};
     wk_send_handle(process, sig, opts, &sent);
+    wk_process_result r = from_send(sent, pid);
 #if defined(_WIN32)
-    wk_process_result r = from_send(sent, process != nullptr ? GetProcessId(static_cast<HANDLE>(process)) : 0);
     wait_one(static_cast<HANDLE>(process), flags, w, cancel, r);
-#else
-    wk_process_result r = from_send(sent, 0);
 #endif
     return deliver(r, result);
 }
