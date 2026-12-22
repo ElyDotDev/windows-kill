@@ -38,7 +38,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
 
-4.0.0 is in beta (4.0.0-beta.20), so details may still change before the final release.
+4.0.0 is in beta (4.0.0-beta.21), so details may still change before the final release.
 
 **Why the releases go from beta.8 to beta.20:** we had said that releases from beta.9 on would be code-signed. Signing isn't ready yet, so we didn't publish beta.9 to beta.19. Beta.20 includes everything in them, and it isn't signed either; see the [code signing policy](#code-signing-policy).
 
@@ -128,7 +128,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
 - `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
-- `wk_version_string()` returns the version, such as `4.0.0-beta.20`.
+- `wk_version_string()` returns the version, such as `4.0.0-beta.21`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
 
