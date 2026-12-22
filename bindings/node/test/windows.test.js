@@ -683,4 +683,5 @@ test('stopService of a missing service', options, async () => {
   assert.equal(result.ok, false);
   assert.equal(result.status, 'no-such-process');
   assert.equal(result.win32Error, 1060);
+  assert.equal(result.exited, undefined, 'not waited for: undefined, as in kill');
 });
