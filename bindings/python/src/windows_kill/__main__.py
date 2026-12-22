@@ -507,6 +507,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             options["trace"] = True
         elif arg == "--json":
             as_json = True
+        elif arg.startswith("--"):  # every signal name has one dash
+            return _usage(f"Unknown option {arg}. A value goes after =, as in --wait=5000.")
         elif arg.startswith("-"):
             if arg not in _SIGNALS:
                 return _usage(f"Signal type {arg} not supported.")

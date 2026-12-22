@@ -509,7 +509,9 @@ def test_the_command_reports_the_ctrl_break_fallback(
     assert "type: SIGINT" in out
     assert "--break-if-ctrl-c-ignored reaches it" in err
     assert main(["-SIGINT", "--break-if-ignored", "4"]) == 1  # renamed in 4.0.0-beta.16
-    assert "--break-if-ignored not supported" in capsys.readouterr().err
+    assert "Unknown option --break-if-ignored" in capsys.readouterr().err
+    assert main(["-SIGINT", "--wait", "100", "4"]) == 1
+    assert "Unknown option --wait. A value goes after =" in capsys.readouterr().err
 
 
 # ---- The command's text and exit codes, from made-up results (any platform) ---------------------------

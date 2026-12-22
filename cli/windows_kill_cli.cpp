@@ -163,11 +163,11 @@ bool parse_ms(const char* digits, unsigned long min, unsigned long max, unsigned
     return true;
 }
 
-/* Parses "helper,kernel32" into a method mask. Returns false on an unknown name. */
+/* Parses "helper,kernel32" into a method mask. Returns false on an unknown or empty name. */
 bool parse_methods(const char* list, uint32_t& mask) {
     mask = WK_METHOD_NONE;
     const char* p = list;
-    while (*p != '\0') {
+    for (;;) {
         const char* end = std::strchr(p, ',');
         const size_t length = end ? static_cast<size_t>(end - p) : std::strlen(p);
         bool found = false;
@@ -181,9 +181,11 @@ bool parse_methods(const char* list, uint32_t& mask) {
         if (!found) {
             return false;
         }
-        p = end ? end + 1 : p + length;
+        if (end == nullptr) {
+            return true;
+        }
+        p = end + 1; /* a trailing comma leaves an empty name, refused as one in the middle is */
     }
-    return mask != WK_METHOD_NONE;
 }
 
 /* The version, pre-release label included. The library is built into the tool, so it has the same one. */
@@ -826,6 +828,10 @@ int run(int argc, char* argv[]) {
         if (std::strcmp(arg, "--json") == 0) {
             g_json = true;
             continue;
+        }
+        if (std::strncmp(arg, "--", 2) == 0) { /* every signal name has one dash */
+            std::fprintf(stderr, "Unknown option %s. A value goes after =, as in --wait=5000. Use -h for help.\n", arg);
+            return kUsage;
         }
         if (arg[0] == '-') {
             const SignalName* found = find_signal(arg);
