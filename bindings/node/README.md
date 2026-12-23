@@ -143,7 +143,7 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 | `ENOTSUP` | Not possible on this platform. |
 | `ERR_WINDOWS_KILL_NOT_ATTACHED` | No console it can reach. |
 | `ERR_WINDOWS_KILL_NO_METHOD` | No method could deliver it; see `error.reason`. |
-| `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. |
+| `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
 `ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_OUT_OF_RANGE`, ...), `reject: false` or not.
 

@@ -3,12 +3,17 @@ package io.github.elydotdev.windowskill;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -76,6 +81,52 @@ class ProcessKillerTest {
                 (KillOptions.defaults().ctrlCExitCode().raw(Signal.KILL).flags & WkNative.FLAG_CTRL_C_EXIT_CODE) != 0);
         r.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK;
         assertTrue(new KillResult(r).sentBreak());
+    }
+
+    /**
+     * An error keeps what the library knows (a helper whose outcome is unknown, a service's process ended before the
+     * read of its status failed), serialized too. The library, which names the status, is a stand-in: it loads only on
+     * Windows.
+     */
+    @Test
+    void anErrorKeepsTheRestOfTheResult() throws Exception {
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        r.pid = 8;
+        r.status = 6;
+        r.methodUsed = Method.HELPER.bit;
+        r.win32Error = 1460;
+        r.notes = WkNative.NOTE_CTRL_C_IGNORED;
+        r.exited = -1;
+        r.forced = 1;
+        java.lang.reflect.Field lib = WkNative.class.getDeclaredField("lib");
+        lib.setAccessible(true);
+        Object loaded = lib.get(null);
+        lib.set(
+                null,
+                java.lang.reflect.Proxy.newProxyInstance(
+                        WkNative.Wk.class.getClassLoader(),
+                        new Class<?>[] {WkNative.Wk.class},
+                        (proxy, method, args) -> method.getName()));
+        WindowsKillException thrown;
+        try {
+            thrown = assertThrows(WindowsKillException.class, () -> ProcessKiller.outcome(r));
+        } finally {
+            lib.set(null, loaded);
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        new ObjectOutputStream(bytes).writeObject(thrown);
+        WindowsKillException read = (WindowsKillException)
+                new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray())).readObject();
+        for (WindowsKillException e : new WindowsKillException[] {thrown, read}) {
+            assertEquals(KillStatus.SYSTEM, e.status());
+            assertEquals(1460, e.win32Error());
+            assertEquals(8, e.result().pid());
+            assertEquals(Method.HELPER, e.result().method());
+            assertNull(e.result().exited());
+            assertTrue(e.result().forced());
+            assertTrue(e.result().ctrlCIgnored());
+            assertFalse(e.result().requested());
+        }
     }
 
     @Test
