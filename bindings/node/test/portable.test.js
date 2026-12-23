@@ -275,6 +275,25 @@ test('off Windows: a PID number is waited for by polling', { skip: isWindows }, 
   );
 });
 
+// process.kill is a stand-in, so nothing is signaled. The target never emits 'exit': only polling sees it end.
+test('off Windows: a target with once() that is no ChildProcess is polled', { skip: isWindows }, async (t) => {
+  let running = true;
+  /** @type {unknown[]} */
+  const sent = [];
+  t.mock.method(process, 'kill', (/** @type {number} */ _pid, /** @type {unknown} */ signal) => {
+    if (!running) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    if (signal !== 0) sent.push(signal);
+    if (signal === 'SIGKILL') running = false;
+    return true;
+  });
+  const target = { pid: noSuchPid, once: () => target, off: () => target };
+  const waited = await wk.kill(target, 'SIGTERM', { wait: 50, reject: false });
+  assert.deepEqual([waited.exited, waited.forced], [false, false]);
+  const forced = await wk.kill(target, 'SIGTERM', { forceAfter: 50 });
+  assert.deepEqual([forced.exited, forced.forced], [true, true]);
+  assert.deepEqual(sent, ['SIGTERM', 'SIGTERM', 'SIGKILL']);
+});
+
 test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   const dir = scratch();
   const log = join(dir, 'log.txt');
