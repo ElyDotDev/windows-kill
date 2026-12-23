@@ -1,6 +1,6 @@
 # Migrating from windows-kill v1 to 4.0
 
-4.0 is a rewrite. v1 here means windows-kill 1.x and windows-kill-library 3.x; from 4.0 on, the tool and the library share one version. The command line keeps v1's signals and options, so most scripts work unchanged. The library has a new C API. This page lists what you need to check or change. The [changelog](../CHANGELOG.md) lists everything new.
+4.0 is a rewrite. v1 here means windows-kill 1.x and windows-kill-library 3.x; from 4.0 on, the tool and the library share one version. The command line keeps v1's signals and options, so most scripts work unchanged, unless they read the text it prints. The library has a new C API. This page lists what you need to check or change. The [changelog](../CHANGELOG.md) lists everything new.
 
 ## Behavior changes to check first
 
@@ -36,7 +36,7 @@ windows-kill --method=helper --allow-console-wide -SIGINT 1236
 | 7 | System error, or a send whose outcome is unknown |
 | 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` could not end it |
 
-With `--tree` or `--descendants-only`, the exit code is 0 when every process got the signal, except those it leaves out on purpose: a process that exited before its turn, and a `cmd.exe` skipped for Ctrl+C or Ctrl+Break, which got nothing. Otherwise it's 4 if a child couldn't be opened, or else the first failure's code; with `--wait`, 8 if a process is still running, a skipped `cmd.exe` included (it is waited for too). `--descendants-only` with no descendants is 3. Scripts that checked the printed text should check the exit code instead, or read `--json`. Errors now go to stderr.
+With `--tree` or `--descendants-only`, the exit code is 0 when every process got the signal, except those it leaves out on purpose: a process that exited before its turn, and a `cmd.exe` skipped for Ctrl+C or Ctrl+Break, which got nothing. Otherwise it's 4 if a child couldn't be opened, or else the first failure's code; with `--wait`, 8 if a process is still running, a skipped `cmd.exe` included (it is waited for too). `--descendants-only` with no descendants is 3. A script that read the printed text should check the exit code instead, or read `--json`: [the text changed](#the-text-and-the-pid-check).
 
 **Windows 10 / Server 2016 or newer.** v1 ran on Windows 7. 4.0 needs Windows 10, Windows Server 2016, or newer.
 
@@ -67,7 +67,20 @@ windows-kill -l
 windows-kill -h
 ```
 
-New in 4.0:
+### The text and the PID check
+
+Don't match the text; it may change again. Use the exit code or `--json`.
+
+| | v1 | 4.0 |
+|---|---|---|
+| Sent | `Signal sent successfuly. type: 0 \| pid: 1236` | `Signal sent successfully. type: SIGINT \| pid: 1236 \| method: kernel32` |
+| No such process | `Error: Pid dosen't exist.` | `Error: Pid doesn't exist.` |
+| Version line (`Windows Kill 1.1.4 ...`) | First line of every run | Only with `-h` and `--version` |
+| Errors and warnings | stdout | stderr |
+| PID | Leading spaces and a sign were accepted | Digits only, not 0, and a multiple of 4, as every Windows PID is; anything else is a usage error (exit code 1) |
+| No arguments, or a single unknown one | Exit code 0 | Exit code 1 |
+
+### New options
 
 | Option | What it does |
 |---|---|
@@ -105,6 +118,8 @@ v1's C++ library (`windows-kill-library.h`, namespace `WindowsKillLibrary`) is r
 | (none) | `wk_send_handle(handle, sig, NULL, &result)` | `wk::send_handle(handle, sig)` |
 
 `wk_send_handle` takes a process handle you already hold, for example one you got from `CreateProcess`. While that handle is open, Windows can't give the PID to another process, so the signal can't reach the wrong one.
+
+**The signal numbers changed, not only the names.** v1's Ctrl+C was 0; `WK_SIGINT` is 2. Ctrl+Break is 1 in both. If you stored v1's number, or pass it from another language, change it: `wk_send` refuses 0 with `WK_ERR_INVALID_ARGUMENT`. The command line's `-1` and `-2` are the same as before.
 
 ### Errors
 
