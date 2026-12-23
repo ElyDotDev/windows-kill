@@ -56,8 +56,10 @@ fn main() {
     if target_os == "windows" {
         build.define("_WIN32_WINNT", "0x0A00");
     }
-    if target_env == "msvc" {
-        build.flag("/EHsc"); // cc doesn't pass it (CMake does): without it, a C++ exception skips the destructors
+    // cl and clang-cl, not a clang++ for this target. cc doesn't pass it (CMake does): without it, a C++ exception
+    // skips the destructors.
+    if target_env == "msvc" && build.get_compiler().is_like_msvc() {
+        build.flag("/EHsc");
     }
     build.compile("windows_kill");
     if static_cxx {
