@@ -137,7 +137,7 @@ A signal that wasn't delivered raises a `WindowsKillError`, an `OSError` with `c
 | `"ENOTSUP"` | | Not possible on this platform. |
 | `"ERR_WINDOWS_KILL_NOT_ATTACHED"` | | No console it can reach. |
 | `"ERR_WINDOWS_KILL_NO_METHOD"` | | No method could deliver it; see `error.reason`. |
-| `"ERR_WINDOWS_KILL_SYSTEM"` | | A Windows call failed; see `error.win32_error`. |
+| `"ERR_WINDOWS_KILL_SYSTEM"` | | A Windows call failed; see `error.win32_error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
 So `except ProcessLookupError` and `except PermissionError` work as they do around `os.kill`. Invalid arguments raise `TypeError` or `ValueError`, `reject=False` or not.
 

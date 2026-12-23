@@ -63,6 +63,8 @@ println!("pid {}, stopped: {:?}", outcome.pid, outcome.exited);
 # Ok::<(), windows_kill::Error>(())
 ```
 
+A signal that wasn't sent is an `Error` (with `kind`, `reason`, `win32_error` and `result`). With `ErrorKind::System` it may have been sent all the same: the result's `method` is then the method whose outcome is unknown, and sending again could signal the process twice. `result` has what else is known, as `forced` for a stopped service whose status then couldn't be read; it is `None` for a tree that couldn't be listed (added in 4.0.0-beta.21).
+
 | Signal | On Windows |
 | --- | --- |
 | `Signal::Int` | Ctrl+C. |

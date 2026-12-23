@@ -122,6 +122,21 @@ func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 	}
 }
 
+// An error keeps what the library knows: a helper whose outcome is unknown, a service's process ended before the
+// read of its status failed.
+func TestAnErrorKeepsTheRestOfTheResult(t *testing.T) {
+	r := processResult{pid: 8, status: int32(System), methodUsed: uint32(MethodHelper), win32Error: 1460,
+		notes: noteCtrlCIgnored, exited: -1, forced: 1}
+	out, err := r.result()
+	var e *Error
+	if !errors.As(err, &e) || out != (KillResult{}) || e.Status != System || e.PID != 8 || e.Win32Error != 1460 {
+		t.Fatalf("%+v %+v", out, err)
+	}
+	if want := (KillResult{PID: 8, Method: MethodHelper, Forced: true, CtrlCIgnored: true}); e.Result != want {
+		t.Fatalf("%+v, not %+v", e.Result, want)
+	}
+}
+
 // Every status and reason in tests/vectors/result-names.json, shared by every package's tests, has the constant of
 // that name and value (NoSuchProcess for no-such-process, ReasonOthersOnConsole for others-on-console).
 func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {

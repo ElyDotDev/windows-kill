@@ -1,6 +1,11 @@
 package io.github.elydotdev.windowskill;
 
-/** A signal that wasn't sent, or a tree that couldn't be listed. */
+/**
+ * A signal that wasn't sent, or a tree that couldn't be listed. With status {@code SYSTEM} the signal may have been sent
+ * all the same: the {@link #result()}'s {@link KillResult#method()} is then the method whose outcome is unknown (its
+ * helper timed out, say), and sending again could signal the process twice. With a null method, nothing was sent;
+ * {@code stopService} never names a method, so there it doesn't tell.
+ */
 public final class WindowsKillException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
@@ -8,13 +13,15 @@ public final class WindowsKillException extends RuntimeException {
     private final long pid;
     private final KillReason reason;
     private final int win32Error;
+    private final KillResult result;
 
-    WindowsKillException(int status, long pid, int reason, int win32Error) {
+    WindowsKillException(int status, long pid, int reason, int win32Error, KillResult result) {
         super(describe(status, pid, reason, win32Error));
         this.status = KillStatus.of(status);
         this.pid = pid;
         this.reason = KillReason.of(reason);
         this.win32Error = win32Error;
+        this.result = result;
     }
 
     private static String describe(int status, long pid, int reason, int win32Error) {
@@ -32,7 +39,7 @@ public final class WindowsKillException extends RuntimeException {
         return text.toString();
     }
 
-    /** Why it wasn't sent. */
+    /** Why it failed. */
     public KillStatus status() {
         return status;
     }
@@ -50,5 +57,15 @@ public final class WindowsKillException extends RuntimeException {
     /** The Windows error behind it, 0 if none. */
     public int win32Error() {
         return win32Error;
+    }
+
+    /**
+     * What else is known about the process: for a stopped service whose status then couldn't be read, {@link
+     * KillResult#forced()} tells whether its process was ended; {@link KillResult#ctrlCIgnored()} is set for a {@link
+     * Signal#INT} that failed too. Null for a tree that couldn't be listed, and for {@code exists}. Added in
+     * 4.0.0-beta.21.
+     */
+    public KillResult result() {
+        return result;
     }
 }
