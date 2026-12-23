@@ -206,8 +206,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Only the variant that is used: the mingw-w64 package brings the posix one too, twice the download. A
+      # stalled mirror is cut off and tried once more.
       - name: Install MinGW-w64
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+        run: |
+          install() {
+            sudo timeout -k 10 60 apt-get update &&
+              sudo timeout -k 10 180 apt-get install -y g++-mingw-w64-x86-64-win32 g++-mingw-w64-i686-win32
+          }
+          install || install
       - name: Build x64
         run: |
           cmake -S . -B build-x64 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
@@ -966,7 +973,11 @@ jobs:
       - name: windows-gnu needs no MinGW DLL
         if: success() || failure()
         run: |
-          sudo apt-get update && sudo apt-get install -y mingw-w64
+          # As in the mingw job, x64 only.
+          install() {
+            sudo timeout -k 10 60 apt-get update && sudo timeout -k 10 180 apt-get install -y g++-mingw-w64-x86-64-win32
+          }
+          install || install
           rustup target add x86_64-pc-windows-gnu
           cargo test --no-run --target x86_64-pc-windows-gnu
           found=0
