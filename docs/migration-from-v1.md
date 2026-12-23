@@ -4,13 +4,21 @@
 
 ## Behavior changes to check first
 
-**Ctrl+C reaches the target only, not its children.** 4.0 signals the process whose PID you give, and nothing else on its console. If that process is a wrapper (`npm run`, a batch file, a launcher script), its child processes no longer get Ctrl+C with it, as they would if Ctrl+C were typed in the console. To get that behavior back, ask for it explicitly:
+**Ctrl+C reaches the target only, not its children.** v1 signaled only the target too, but as a side effect it sent the same Ctrl event to every process on the caller's own console (see the next item). The target's children got it that way if they were on that console. 4.0 has no such side effect. If the PID belongs to a wrapper (`npm run`, a batch file, a launcher script), signal its whole tree:
 
 ```bash
-windows-kill --allow-console-wide -SIGINT 1236
+windows-kill --tree -SIGINT 1236
 ```
 
-In the library, set `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk::flag::allow_console_wide`). Without the flag, a target that can't be signaled alone and shares its console with other processes is refused with `WK_REASON_OTHERS_ON_CONSOLE` instead of hitting the others.
+Each process in the tree gets the signal on its own, children first. A `cmd.exe` with children is skipped: see [the recipe for wrappers](recipes.md#stop-a-whole-tree-npm-run-npx-cmd-c-file-watchers). In the library, call `wk_send_tree` (C++: `wk::send_tree`).
+
+**`--allow-console-wide` is not for wrappers.** It matters only when the target can't be signaled alone. Then Ctrl+C or Ctrl+Break goes to every process on the target's console; without the flag, the send is refused if other processes share that console (`WK_REASON_OTHERS_ON_CONSOLE`). For any other target the flag changes nothing. In the library it is `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk::flag::allow_console_wide`).
+
+To send Ctrl+C to a whole console on purpose, name the helper method too, and run windows-kill from another console:
+
+```bash
+windows-kill --method=helper --allow-console-wide -SIGINT 1236
+```
 
 **The caller is never signaled.** v1 raised a Ctrl event in its own process to find Windows' Ctrl handler routine, so a caller that shared a console with other processes could end them, or itself (v1's README warned about this). 4.0 never raises a Ctrl event on the caller's console. If you worked around this in v1, for example by starting windows-kill in its own console, you can drop the workaround.
 
@@ -68,7 +76,7 @@ New in 4.0:
 | `-SIGSHUTDOWN`, `-6` | The shutdown event, to the target only, as when Windows shuts down or a container stops |
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
 | `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened |
-| `--allow-console-wide` | Let Ctrl+C / Ctrl+Break reach every process on the target's console (see above) |
+| `--allow-console-wide` | If the target can't be signaled alone, let Ctrl+C / Ctrl+Break reach every process on its console (see above) |
 | `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
 | `--allow-thread-quit` | Let -SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only), so it may exit; add `--wait=MS` (`--wait=5000`, say) to know whether it did |
 | `--break-if-ctrl-c-ignored` | With -SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C (one without a Ctrl+Break handler is ended at once; PowerShell stops in its debugger instead: send -SIGCLOSE or -SIGTERM to end it) |
