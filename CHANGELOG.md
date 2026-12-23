@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### npm and Python packages
+- `SIGCLOSE` with `closeEndsProcess` (`close_ends_process`) and a wait: when the process couldn't be ended but then exited within the wait, `kill` failed with `ETIMEDOUT`, and the Python package's command exited with 8 and said "still running". It is now a success.
+
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.

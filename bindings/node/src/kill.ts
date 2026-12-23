@@ -743,7 +743,8 @@ function errorFor(result: KillResult): WindowsKillError | undefined {
     const code = errorCodes[result.status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     return new WindowsKillError(code, `kill ${code}: ${describe(result)}`, result.pid, result);
   }
-  if (result.processNotEnded) {
+  // It may still have exited within the wait: then it's a success.
+  if (result.processNotEnded && result.exited !== true) {
     return new WindowsKillError(
       'ETIMEDOUT',
       `kill ETIMEDOUT: process ${result.pid} was still running after closeEndsProcess ` +

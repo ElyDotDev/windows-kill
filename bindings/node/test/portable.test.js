@@ -126,6 +126,38 @@ test('WindowsKillError', () => {
   assert.equal(error.pid, 4);
 });
 
+// In a process of its own, with a stand-in for the addon: nothing is sent, on any platform.
+test('a process that exits after its forced end failed is a success', () => {
+  const script = `
+    import fs from 'node:fs';
+    import Module, { syncBuiltinESMExports } from 'node:module';
+    let exited;
+    const addon = {
+      version: () => ${JSON.stringify(pkg.version)},
+      send: () => ({ pid: 0, skipped: false, status: 0, method: 2, win32Error: 5, reason: 0, notes: 2, exited, forced: false }),
+    };
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    fs.existsSync = () => true;
+    syncBuiltinESMExports();
+    Module._load = () => addon;
+    const { killSync } = await import('windows-kill');
+    const outcomes = [];
+    for (exited of [1, 0, -1]) {
+      try {
+        const result = killSync(${noSuchPid}, 'SIGCLOSE', { closeEndsProcess: true, wait: 10 });
+        outcomes.push([result.processNotEnded, result.exited]);
+      } catch (error) {
+        outcomes.push(error.code);
+      }
+    }
+    console.log(JSON.stringify(outcomes));`;
+  const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    encoding: 'utf8',
+  });
+  assert.equal(stdout.trim(), '[[true,true],"ETIMEDOUT","ETIMEDOUT"]', stderr);
+});
+
 test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) => {
   const stubborn = [
     '-e',
