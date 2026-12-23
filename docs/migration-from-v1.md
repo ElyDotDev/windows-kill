@@ -22,6 +22,14 @@ windows-kill --method=helper --allow-console-wide -SIGINT 1236
 
 **The caller is never signaled.** v1 raised a Ctrl event in its own process to find Windows' Ctrl handler routine, so a caller that shared a console with other processes could end them, or itself (v1's README warned about this). 4.0 never raises a Ctrl event on the caller's console. If you worked around this in v1, for example by starting windows-kill in its own console, you can drop the workaround.
 
+**A send no longer waits for the handler.** v1 returned only when the target's Ctrl handler had returned or the target had exited, however long that took. 4.0 returns once the signal is sent. If your next step needs the program gone, ask for a wait:
+
+```bash
+windows-kill -SIGINT --wait=5000 1236
+```
+
+This waits for the program to **exit**, not for its handler: if the handler runs but the program goes on, the exit code is 8. In the library, call `wk_send_wait` (C++: `wk::send_wait`); in npm, `await kill(pid, 'SIGINT', { wait: 5000 })`. Nothing in 4.0 waits for the handler alone. v1's wait often didn't cover the cleanup either: in Node.js, Python and Go, the handler Windows calls only passes the signal on and returns, and your code runs after that.
+
 **The exit code means something now.** v1's `windows-kill.exe` always exited 0, even on errors. 4.0 exits with:
 
 | Exit code | Meaning |
@@ -146,3 +154,36 @@ The npm package `windows-kill` jumps from 0.3 to 4.0, and 0.3's code keeps worki
 ## New: packages for other languages
 
 4.0 also ships packages for Python, Rust, Go, .NET, Java and PowerShell, over the same library. Each one's README is in [`bindings/`](../bindings).
+
+## Coming from another tool
+
+### ctrlc-windows (npm)
+
+Compared with ctrlc-windows 2.2.0. `windows-kill` needs Node.js 22.12 or newer.
+
+| ctrlc-windows | windows-kill |
+|---|---|
+| `ctrlc(pid)` | `killSync(pid, 'SIGINT')`, or `await kill(pid, 'SIGINT')` |
+| Reaches every process on the target's console | Reaches the target only. For its children too, `await killTree(pid, 'SIGINT')` |
+| No such process: returns, no error | Throws `WindowsKillError` with `code` `ESRCH`. With `{ reject: false }` it returns the result instead |
+| Linux and macOS: throws | Calls `process.kill`, so you don't need a platform check (`killTree` is for Windows only) |
+
+Neither waits for the program to exit unless you ask: `await kill(pid, 'SIGINT', { wait: 5000 })`. See the [npm package's README](../bindings/node/README.md).
+
+### dotnet-stop
+
+Compared with version 2.1.0 of the NuGet package `stop`. The windows-kill command line is for Windows only.
+
+| dotnet-stop | windows-kill |
+|---|---|
+| `dnx stop 1236 --timeout 5000` | `windows-kill -SIGINT --wait=5000 1236` |
+| No `--timeout`: waits until the process exits | No `--wait`: doesn't wait. The longest wait is one hour (`--wait=3600000`) |
+| `--kill`, not in 2.1.0 yet: ends what is left after the timeout | `--force-after=5000`, with `--tree` for the child processes |
+| Ctrl+C reaches every process on the target's console, and is sent twice | Reaches the target only, once. For its children too, add `--tree` |
+| Chooses between Ctrl+C and closing the program's windows | You choose: `-SIGINT` is Ctrl+C, `-SIGTERM` closes the windows |
+| `Get-Process foo \| dnx stop` | One PID per run. The PowerShell module takes a pipe: `Get-Process foo \| Send-ProcessSignal -Signal SIGINT -Wait 10` |
+| Any failure: exit code -1 | [A code for each failure](#behavior-changes-to-check-first); 8 if it's still running |
+
+**Don't send `-SIGINT` to a windowed program out of habit.** If it has no Ctrl handler of its own, Windows ends it at once, and it can't save. Use `-SIGTERM`.
+
+In a .NET program, use the [`WindowsKill` package](../bindings/dotnet/README.md) instead of starting a tool.
