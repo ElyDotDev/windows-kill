@@ -10,9 +10,9 @@
 windows-kill --tree -SIGINT 1236
 ```
 
-Each process in the tree gets the signal on its own, children first. A `cmd.exe` with children is skipped: see [the recipe for wrappers](recipes.md#stop-a-whole-tree-npm-run-npx-cmd-c-file-watchers). In the library, call `wk_send_tree` (C++: `wk::send_tree`).
+Each process in the tree gets the signal on its own, children first. A `cmd.exe` with children is skipped: see [the recipe for wrappers](recipes.md#stop-a-whole-tree-npm-run-npx-cmd-c-file-watchers). In the library, call `wk_send_tree` (C++: `wk::send_tree`). The calling process and everything it started are left out, so to stop those too, call from outside the tree.
 
-**`--allow-console-wide` is not for wrappers.** It matters only when the target can't be signaled alone. Then Ctrl+C or Ctrl+Break goes to every process on the target's console; without the flag, the send is refused if other processes share that console (`WK_REASON_OTHERS_ON_CONSOLE`). For any other target the flag changes nothing. In the library it is `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk::flag::allow_console_wide`).
+**`--allow-console-wide` is not for wrappers.** It matters only when no allowed method can signal the target alone. Then Ctrl+C goes to every process on the target's console, and so does Ctrl+Break, unless the target leads a process group: then only that group gets it. Without the flag, the send is refused if other processes share that console (`WK_REASON_OTHERS_ON_CONSOLE`). For any other target the flag changes nothing. In the library it is `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk::flag::allow_console_wide`).
 
 To send Ctrl+C to a whole console on purpose, name the helper method too, and run windows-kill from another console:
 
@@ -97,7 +97,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `-SIGSHUTDOWN`, `-6` | The shutdown event, to the target only, as when Windows shuts down or a container stops |
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
 | `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened |
-| `--allow-console-wide` | If the target can't be signaled alone, let Ctrl+C / Ctrl+Break reach every process on its console (see above) |
+| `--allow-console-wide` | If no allowed method can signal the target alone, let Ctrl+C / Ctrl+Break reach the other processes on its console (see above) |
 | `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
 | `--allow-thread-quit` | Let -SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only), so it may exit; add `--wait=MS` (`--wait=5000`, say) to know whether it did |
 | `--break-if-ctrl-c-ignored` | With -SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C (one without a Ctrl+Break handler is ended at once; PowerShell stops in its debugger instead: send -SIGCLOSE or -SIGTERM to end it) |
