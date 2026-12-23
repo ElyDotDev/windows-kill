@@ -1163,6 +1163,7 @@ jobs:
         include:
           - { arch: x64, os: windows-latest, coverage: true }
           - { arch: arm64, os: windows-11-arm }
+          - { arch: x86, os: windows-latest } # a 32-bit test process, on the runner image's 32-bit .NET 8
     defaults:
       run:
         working-directory: bindings/dotnet
@@ -1199,6 +1200,14 @@ jobs:
           }
           dotnet pack WindowsKill -c Release -o artifacts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ('${{ matrix.arch }}' -eq 'x86') {
+            dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal" -- RunConfiguration.TargetPlatform=x86 |
+              Tee-Object -Variable log
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # The test adapter names its process: "xUnit.net VSTest Adapter ... (32-bit .NET 8.0.34)".
+            if (-not ($log -match '\(32-bit \.NET')) { 'The tests did not run in a 32-bit process.'; exit 1 }
+            exit 0
+          }
           if ('${{ matrix.coverage }}' -ne 'true') { dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal"; exit $LASTEXITCODE }
           # Coverage of the packed WindowsKill.dll (Microsoft.CodeCoverage, part of the test SDK), on the run's summary page.
           dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal" --collect "Code Coverage;Format=cobertura" --results-directory "$env:RUNNER_TEMP/dotnet-cover"
