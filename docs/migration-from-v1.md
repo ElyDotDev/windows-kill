@@ -10,7 +10,7 @@
 windows-kill --tree -SIGINT 1236
 ```
 
-Each process in the tree gets the signal on its own, children first. A `cmd.exe` with children is skipped: see [the recipe for wrappers](recipes.md#stop-a-whole-tree-npm-run-npx-cmd-c-file-watchers). In the library, call `wk_send_tree` (C++: `wk::send_tree`). The calling process and everything it started are left out, so to stop those too, call from outside the tree.
+Each process in the tree gets the signal on its own, children first. A `cmd.exe` with children is skipped: see [the recipe for wrappers](recipes.md#stop-a-whole-tree-npm-run-npx-cmd-c-file-watchers). In the library, call `wk_send_tree` (C++: `wk::send_tree`). If the calling process is somewhere under the PID you give, it and everything it started are left out; to stop those too, call from outside the tree.
 
 **`--allow-console-wide` is not for wrappers.** It matters only when no allowed method can signal the target alone. Then Ctrl+C goes to every process on the target's console, and so does Ctrl+Break, unless the target leads a process group: then only that group gets it. Without the flag, the send is refused if other processes share that console (`WK_REASON_OTHERS_ON_CONSOLE`). For any other target the flag changes nothing. In the library it is `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk::flag::allow_console_wide`).
 
@@ -20,7 +20,7 @@ To send Ctrl+C to a whole console on purpose, name the helper method too, and ru
 windows-kill --method=helper --allow-console-wide -SIGINT 1236
 ```
 
-**The caller is never signaled.** v1 raised a Ctrl event in its own process to find Windows' Ctrl handler routine, so a caller that shared a console with other processes could end them, or itself (v1's README warned about this). 4.0 never raises a Ctrl event on the caller's console. If you worked around this in v1, for example by starting windows-kill in its own console, you can drop the workaround.
+**The caller is never signaled, unless you give its own PID.** v1 raised a Ctrl event in its own process to find Windows' Ctrl handler routine, so a caller that shared a console with other processes could end them, or itself (v1's README warned about this). 4.0 never raises a Ctrl event on the caller's console. If you worked around this in v1, for example by starting windows-kill in its own console, you can drop the workaround.
 
 **A send no longer waits for the handler.** v1 returned only when the target's Ctrl handler had returned or the target had exited, however long that took. 4.0 returns once the signal is sent. If your next step needs the program gone, ask for a wait:
 
