@@ -51,6 +51,17 @@ export function createLegacy(host: LegacyHost): (options?: LegacyOptions) => Leg
         throw new TypeError('invalid pid.');
       }
       try {
+        // killSync throws a RangeError for these. 0.3 found no process with a negative PID, and couldn't open PID 0.
+        if (pid < 0) {
+          throw new WindowsKillError('ESRCH', `kill ESRCH: no process ${pid}`, pid);
+        }
+        if (pid === 0) {
+          throw new WindowsKillError(
+            'ERR_WINDOWS_KILL_SYSTEM',
+            "kill ERR_WINDOWS_KILL_SYSTEM: can't open process 0",
+            pid,
+          );
+        }
         host.killSync(pid, signal);
       } catch (error) {
         if (!(error instanceof WindowsKillError)) {

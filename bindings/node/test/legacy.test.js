@@ -121,6 +121,27 @@ test("errors: 0.3's messages, with code and cause", () => {
       },
     );
   }
+  // killSync, a stand-in here, isn't called for these. -1234 is a process group elsewhere.
+  for (const [pid, legacy] of /** @type {const} */ ([
+    [-1234, 'ESRCH'],
+    [0, 'ESYS'],
+  ])) {
+    for (const signal of ['SIGINT', 'SIGBREAK']) {
+      const { host, calls } = fakeHost();
+      assert.throws(
+        () => createLegacy(host)()(pid, signal),
+        (error) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error.message, `windows-kill ${legacy}`);
+          assert.equal(/** @type {{ code?: unknown }} */ (error).code, legacy);
+          assert.ok(error.cause instanceof wk.WindowsKillError);
+          assert.equal(error.cause.pid, pid);
+          return true;
+        },
+      );
+      assert.deepEqual(calls, []);
+    }
+  }
   const other = new TypeError('not a WindowsKillError');
   const { host } = fakeHost({ throws: other });
   assert.throws(

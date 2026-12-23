@@ -9,6 +9,7 @@ Still a beta: details may change before 4.0.0.
 
 ### npm package
 - On Linux and macOS, `wait` and `forceAfter` took any target with a `once` method for a `ChildProcess`: one without an `exitCode` was reported as exited at once, and `forceAfter` never ended it. Its PID is now polled.
+- The 0.3 interface throws 0.3's errors for a negative PID (`windows-kill ESRCH`) and for 0 (`windows-kill ESYS`) with `'SIGINT'` or `'SIGBREAK'` again. It threw a `RangeError`.
 
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
