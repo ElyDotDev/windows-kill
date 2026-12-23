@@ -9,6 +9,7 @@ Still a beta: details may change before 4.0.0.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
 - CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
 - A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
+- CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.
 
 ## 4.0.0-beta.20
 
