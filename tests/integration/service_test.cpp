@@ -154,6 +154,7 @@ int wmain(int argc, wchar_t* argv[]) {
     SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);
     if (manager == nullptr) {
         std::printf("not elevated (OpenSCManager: %lu): the install cases are skipped\n", GetLastError());
+        CHECK(GetEnvironmentVariableW(L"CI", nullptr, 0) == 0); /* CI runs elevated: not to be skipped there */
         return failures == 0 ? 0 : 1;
     }
     /* A force on a shared process (svchost: ending it would end every service in it) or a driver (no process) is
