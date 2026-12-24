@@ -22,6 +22,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Documentation
 - docs/security.md said that windows-kill never works around a refusal. It now says what happens: when Windows refuses one delivery method, the next one the caller allowed may be tried, with the caller's own rights, and the refusal is reported if none works. The README says the same.
+- docs/signals.md said that `SIGTERM` to a console program goes through its console window. It starts the close event in that program alone, as `SIGCLOSE` does.
 
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
