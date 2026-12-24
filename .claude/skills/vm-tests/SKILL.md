@@ -14,8 +14,9 @@ State what will happen and on which VMs, then wait for an explicit yes. A run, o
 `scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`), or only on those that
 `WK_VMS` names:
 
-- creates `C:\wk\<branch>`, the current branch's own folder (`feat/x` is `feat-x`), or empties the one an
-  earlier run left;
+- creates `C:\wk\<branch>-<hash>`, the current branch's own folder (`feat/x` is `feat-x-` and 8 hex digits of
+  the name's SHA-1), or empties the one an earlier run left. Folders without the hash are from older versions of
+  the script: no run uses or empties them, and only the maintainer deletes them;
 - ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`, any branch's;
 - copies the binaries and `run-vm-tests.ps1` there;
 - creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
@@ -50,9 +51,9 @@ Each VM's block has `MACHINE:` and `BUILD:` lines, one line per test (`PASS`, `F
 code and time), skipped checks, and for a failure its `FAILED` lines and last output lines; then `SUMMARY:`.
 The `== overview` section has one line per VM.
 
-The exit code alone can't be trusted: 1 means a test failed **or** a VM didn't finish (2 is a setup error,
-such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each VM's overview line, and
-classify each VM:
+The exit code alone can't be trusted: 1 means a test failed, a VM didn't finish **or** its task couldn't be
+deleted (2 is a setup error, such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each
+VM's overview line, and classify each VM:
 
 - **passed:** `SUMMARY: N passed, 0 failed, 0 timed out, of N; K with skipped checks`. Say "passed the VM
   subset (N tests)", and list the skipped checks.
@@ -60,6 +61,8 @@ classify each VM:
   `FAILED` lines.
 - **unavailable:** `cannot reach`, `<user> is not logged on`, `could not empty`, `copy failed` or `could not start
   the tests`, shown as `did not finish` in the overview. Not a test failure.
+- **task not deleted:** `could not delete the task wk_tests` after a `SUMMARY`: report the test result, and that
+  the task is still on the VM. Without a `SUMMARY` it was an earlier run's, and no test ran: **unavailable**.
 - **interrupted:** the run stopped (exit 129, 130 or 143, or no overview): the suite may still be running on the
   VMs, until it ends or the next run ends it. Or a VM printed `not-finished` (no result within about an hour).
 - **not run:** a VM not in the hosts file, or named in the overview's `left out by WK_VMS` line; x86 tests

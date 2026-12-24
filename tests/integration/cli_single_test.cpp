@@ -10,6 +10,8 @@
  *   - -SIGINT --method=helper reaches a child alone on its console: only the helper mode can do that.
  *   - In a 64-bit x64 build, a 32-bit target: --method=kernel32 needs wk-helper-x86.exe, which isn't
  *     there, so nothing is sent (exit 6); the default methods reach it through the helper mode.
+ *   - In a 64-bit x64 build, -SIGCLOSE --close-ends-process when the process couldn't be ended (a stand-in for
+ *     wk-helper-x86.exe says so): exit 8 and an error while it runs, exit 0 and no error once it has exited.
  *   - In a 64-bit x64 build, through a symbolic link to the built CLI (as winget makes), the
  *     kernel32 method still finds wk-helper-x86.exe next to the real file. Skipped where this account
  *     can't create a link (no administrator rights or Developer Mode), or without that helper.
@@ -19,7 +21,6 @@
 #include <windows.h>
 
 #include <cstdio>
-#include <cstring>
 #include <string>
 
 #include "../../src/common/helper_codes.hpp"
@@ -74,6 +75,19 @@ long run_cli_to_file(const std::wstring& exe, const std::wstring& args, const st
     CloseHandle(info.hThread);
     CloseHandle(info.hProcess);
     return exited ? static_cast<long>(code) : -1;
+}
+
+/* The start of a file (up to 1023 bytes), which is then deleted; empty if it can't be read. */
+std::string take_text(const std::wstring& path) {
+    char text[1024] = {0};
+    DWORD read = 0;
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        ReadFile(file, text, sizeof(text) - 1, &read, nullptr);
+        CloseHandle(file);
+    }
+    DeleteFileW(path.c_str());
+    return std::string(text, read);
 }
 
 #if defined(_M_X64) || defined(__x86_64__)
@@ -152,19 +166,11 @@ int wmain(int argc, wchar_t* argv[]) {
      * comes back as wk\u0022\u005c\u00e9. */
     const std::wstring json_out = dir + L"\\cli-json-escaped.txt";
     const long escaped = run_cli_to_file(cli, L"--json \"--service=wk\\\"\\\u00e9\"", json_out);
-    const HANDLE json_file =
-        CreateFileW(json_out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    char json[512] = {0};
-    DWORD json_read = 0;
-    if (json_file != INVALID_HANDLE_VALUE) {
-        ReadFile(json_file, json, sizeof(json) - 1, &json_read, nullptr);
-        CloseHandle(json_file);
-    }
-    DeleteFileW(json_out.c_str());
-    std::printf("--json with an odd service name: exit=%ld %s", escaped, json);
+    const std::string json = take_text(json_out);
+    std::printf("--json with an odd service name: exit=%ld %s", escaped, json.c_str());
     CHECK(escaped == 2);
-    CHECK(std::strstr(json, "{\"ok\":false,\"requested\":false,\"service\":\"wk\\u0022\\u005c\\u00e9\",") == json);
-    CHECK(std::strstr(json, "\"status\":\"invalid-argument\",\"win32_error\":123,") != nullptr);
+    CHECK(json.starts_with("{\"ok\":false,\"requested\":false,\"service\":\"wk\\u0022\\u005c\\u00e9\","));
+    CHECK(json.find("\"status\":\"invalid-argument\",\"win32_error\":123,") != std::string::npos);
 
     /* The app icon is built in: icon group 1, the one Explorer shows. Read as data, so any bitness loads. */
     bool has_icon = false;
@@ -242,9 +248,37 @@ int wmain(int argc, wchar_t* argv[]) {
         end_process(target.info.dwProcessId);
         release(target);
 
+        /* The close event sent, but the process not ended: the stand-in helper leaves it running with 1, and has ended
+           it with 2. */
+        const std::wstring built_dir = built_cli.substr(0, built_cli.find_last_of(L"\\/") + 1);
+        const std::wstring stand_in = dir + L"\\wk-helper-x86.exe";
+        CHECK(CopyFileW((built_dir + L"wk_end_failed_helper.exe").c_str(), stand_in.c_str(), FALSE));
+        Child close_target;
+        if (!start_cmd32(cmd32, ready32, close_target)) {
+            std::fprintf(stderr, "could not start the 32-bit cmd.exe for the close check\n");
+            return 1;
+        }
+        const std::wstring close_out = dir + L"\\cli-close.txt";
+        const std::wstring close = L"-SIGCLOSE --method=kernel32 --wait=0 " +
+                                   std::to_wstring(close_target.info.dwProcessId) + L" --close-ends-process=";
+        const long running_exit = run_cli_to_file(cli, close + L"1", close_out);
+        const std::string running = take_text(close_out);
+        const long gone_exit = run_cli_to_file(cli, close + L"2", close_out);
+        const std::string gone = take_text(close_out);
+        std::printf("not ended, still running: exit=%ld\n%snot ended, but exited: exit=%ld\n%s", running_exit,
+                    running.c_str(), gone_exit, gone.c_str());
+        CHECK(running_exit == 8);
+        CHECK(running.find("still running and could not be ended (win32 error 5)") != std::string::npos);
+        CHECK(gone_exit == 0);
+        CHECK(gone.find("Signal sent successfully.") != std::string::npos);
+        CHECK(gone.find("has exited.") != std::string::npos);
+        CHECK(gone.find("could not be ended") == std::string::npos);
+        end_process(close_target.info.dwProcessId);
+        release(close_target);
+        DeleteFileW(stand_in.c_str());
+
         /* A link to the built CLI, whose folder has wk-helper-x86.exe: the helper is found next to the real file.
            On a target of its own, so the check doesn't rest on the one above surviving its Ctrl+C. */
-        const std::wstring built_dir = built_cli.substr(0, built_cli.find_last_of(L"\\/") + 1);
         const std::wstring link_dir = dir + L"-link";
         const std::wstring link = link_dir + L"\\windows-kill.exe";
         CreateDirectoryW(link_dir.c_str(), nullptr);

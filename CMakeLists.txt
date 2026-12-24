@@ -396,8 +396,9 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk_ctrl_child wk_stuck_helper wk_old_helper)
         add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
         add_executable(wk_old_helper tests/integration/old_helper.cpp)
+        add_executable(wk_end_failed_helper tests/integration/end_failed_helper.cpp)
         # Copied to a folder of its own and run as the helper there: no runtime DLL, like the real one.
-        set_property(TARGET wk_stuck_helper wk_old_helper
+        set_property(TARGET wk_stuck_helper wk_old_helper wk_end_failed_helper
                      PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
         # The helper's CtrlRoutine finder must find the same address as the export, where there is one.
@@ -418,7 +419,8 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk-cli wk_ctrl_child wk_sibling_host)
         wk_test_program(wk_sibling_break_test SOURCES tests/integration/sibling_break_test.cpp
                         DEPENDS wk_ctrl_child wk_sibling_host)
-        wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp DEPENDS wk-cli wk_ctrl_child)
+        wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp
+                        DEPENDS wk-cli wk_ctrl_child wk_end_failed_helper)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
         wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
         # Leaks (handles, threads, memory over thousands of calls) and many threads at once.
@@ -566,7 +568,7 @@ if(WK_FUZZ)
 endif()
 
 foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
-        wk_handle_caller wk_stuck_helper wk_old_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
+        wk_handle_caller wk_stuck_helper wk_old_helper wk_end_failed_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
         wk_scenario_target)
     if(TARGET ${t})
         wk_apply_warnings(${t})
