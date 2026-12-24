@@ -6,22 +6,20 @@ What windows-kill plans for the next year or so, and what it won't do. Plans cha
 
 The first stable release of the rewrite: the C library, the command line, and the npm, Python, Rust, Go, .NET, Java and PowerShell packages, all released together and equally supported. After 4.0.0 the API follows semantic versioning: no breaking change before 5.0.0.
 
-## 4.0.x: fixes and docs
-
-- More recipes: game servers that save on Ctrl+C, kiosk and SCADA restarts, task runners that wait for their tree, services' child processes.
-- The packages in more places: Chocolatey, Scoop, winget, vcpkg, Conan Center, MSYS2.
-
-## 4.1: small library features, each opt-in
+Also planned for 4.0.0, but not certain, as some designs aren't settled yet. Each new feature is opt-in.
 
 - A tree send that takes the root's handle (`wk_send_tree_handle`), so no package has to pass a PID for a process it holds.
 - A tracing callback, in place of today's trace to stderr.
-- Proposed, not yet decided: a dry run that reports what would be sent and why (the console, the process group, Ctrl+C ignored, the architecture, the method), sending nothing; and choosing targets by port or name, or reading PIDs from stdin.
-
-## 4.2: process lifetime
-
+- A dry run that reports what would be sent and why (the console, the process group, Ctrl+C ignored, the architecture, the method), sending nothing.
+- Choosing targets by port or name, or reading PIDs from stdin.
 - Start a process so it can be stopped cleanly later: its own console or group as needed, in a job object that ends the whole tree as a last resort, even after its first process has exited.
 - `windows-kill run -- <command>`: run a command, pass Ctrl+C to its tree, end it on a second Ctrl+C or a timeout, and exit with its exit code.
 - Package helpers on top: an object that stops its process when it goes out of scope (Rust, .NET, Java, Python), and Go's `exec.Cmd.Cancel` ready-made.
+- More recipes: kiosk and SCADA restarts, task runners that wait for their tree, services' child processes.
+
+## After 4.0.0
+
+- The packages in more places: Chocolatey, Scoop, winget, vcpkg, Conan Center, MSYS2. They need the published release.
 
 ## 5.0.0
 
