@@ -1,7 +1,7 @@
 package io.github.elydotdev.windowskill;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -79,11 +79,11 @@ class ScenarioTest {
     // No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
     @TestFactory
     List<DynamicTest> everySharedScenario() throws IOException {
-        String targets = System.getenv("WK_SCENARIO_TARGETS");
-        if (System.getenv("WK_SCENARIOS_REQUIRED") == null) {
-            assumeTrue(targets != null, "WK_SCENARIO_TARGETS is not set");
-        }
-        assertNotNull(targets, "WK_SCENARIO_TARGETS is not set");
+        String targets = System.getenv().getOrDefault("WK_SCENARIO_TARGETS", "");
+        boolean required =
+                !System.getenv().getOrDefault("WK_SCENARIOS_REQUIRED", "").isEmpty();
+        assumeTrue(required || !targets.isEmpty(), "WK_SCENARIO_TARGETS is not set");
+        assertFalse(targets.isEmpty(), "WK_SCENARIO_TARGETS is not set");
         String arch = System.getProperty("os.arch");
         arch = arch.equals("amd64") ? "x64" : arch.equals("aarch64") ? "arm64" : "x86";
         String target = Paths.get(targets, arch, "wk_scenario_target.exe").toString();
