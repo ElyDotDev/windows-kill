@@ -490,14 +490,16 @@ class ProcessKillerTest {
         return "C:\\" + new String(name);
     }
 
-    /** 0x2010 is a standard user's uiAccess program: Windows doesn't call it elevated. */
+    /** An elevated token, one with uiAccess, and one with a flag that can't be read (null). */
     @Test
-    void aboveMediumIntegrityCountsAsElevated() {
-        assertFalse(WkNative.Elevation.countsAsElevated(0, 0x1000));
-        assertFalse(WkNative.Elevation.countsAsElevated(0, 0x2000));
-        assertTrue(WkNative.Elevation.countsAsElevated(0, 0x2010));
-        assertTrue(WkNative.Elevation.countsAsElevated(0, 0x3000));
-        assertTrue(WkNative.Elevation.countsAsElevated(1, 0x2000));
+    void uiAccessCountsAsElevated() {
+        final int elevation = 20; // TOKEN_INFORMATION_CLASS
+        final int uiAccess = 26;
+        assertFalse(WkNative.Elevation.countsAsElevated(c -> 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == elevation ? 1 : 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == uiAccess ? 1 : 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == elevation ? null : Integer.valueOf(0)));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == uiAccess ? null : Integer.valueOf(0)));
     }
 
     /** A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written. */
@@ -523,35 +525,20 @@ class ProcessKillerTest {
         assertEquals(Paths.get("C:\\helpers"), WkNative.libraryFolder("C:\\helpers"));
     }
 
-    /** The integrity level is the one whoami shows, and an unreadable one is null. */
+    /** The uiAccess flag can be read, and this program doesn't have it; an unreadable token counts as elevated. */
     @Test
     @EnabledOnOs(OS.WINDOWS)
-    void integrityLevelIsWindowsOwn() throws IOException {
-        Process whoami = new ProcessBuilder(
-                        Paths.get(System.getenv("SystemRoot"), "System32", "whoami.exe")
-                                .toString(),
-                        "/groups")
-                .redirectErrorStream(true)
-                .start();
-        StringBuilder out = new StringBuilder();
-        try (BufferedReader reader =
-                new BufferedReader(new InputStreamReader(whoami.getInputStream(), StandardCharsets.UTF_8))) {
-            for (String line; (line = reader.readLine()) != null; ) {
-                out.append(line).append('\n');
-            }
-        }
-        Matcher shown = Pattern.compile("S-1-16-(\\d+)").matcher(out);
-        assertTrue(shown.find(), out.toString());
+    void theUiAccessFlagIsRead() {
+        final int uiAccess = 26; // TokenUIAccess
         WkNative.Elevation.Kernel32 kernel32 = Native.load("kernel32", WkNative.Elevation.Kernel32.class);
         WkNative.Elevation.Advapi32 advapi32 = Native.load("advapi32", WkNative.Elevation.Advapi32.class);
         PointerByReference token = new PointerByReference();
         assertTrue(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), WkNative.Elevation.TOKEN_QUERY, token));
         try {
-            assertEquals(
-                    Integer.valueOf(shown.group(1)), WkNative.Elevation.integrityLevel(advapi32, token.getValue()));
+            assertEquals(Integer.valueOf(0), WkNative.Elevation.tokenFlag(advapi32, token.getValue(), uiAccess));
         } finally {
             kernel32.CloseHandle(token.getValue());
         }
-        assertNull(WkNative.Elevation.integrityLevel(advapi32, null));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> WkNative.Elevation.tokenFlag(advapi32, null, c)));
     }
 }

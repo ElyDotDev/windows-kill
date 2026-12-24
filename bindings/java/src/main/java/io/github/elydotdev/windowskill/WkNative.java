@@ -22,6 +22,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 /** windows_kill.dll through JNA (JNA's Native is com.sun.jna.Native): the C API's functions and structs, and finding and loading the DLL. */
 final class WkNative {
@@ -188,8 +189,8 @@ final class WkNative {
      */
     static Path cacheFolder() {
         if (Elevation.elevated()) {
-            throw new IllegalStateException("windows-kill: this process runs elevated or above medium integrity, so it "
-                    + "won't load windows_kill.dll from the user's cache folder; set -D" + DIR_PROPERTY
+            throw new IllegalStateException("windows-kill: this process runs elevated or with uiAccess, so it won't "
+                    + "load windows_kill.dll from the user's cache folder; set -D" + DIR_PROPERTY
                     + " to a folder only administrators can write, holding the DLL and its helpers");
         }
         return unpack();
@@ -225,7 +226,7 @@ final class WkNative {
     static Path libraryFolder(String dir) {
         if (!isAbsoluteFolder(dir)) {
             throw new IllegalStateException("windows-kill: -D" + DIR_PROPERTY
-                    + " is not an absolute path (or starts with " + "\\\\?\\ or \\\\.\\): " + dir);
+                    + " is not an absolute path (or starts with \\\\?\\ or \\\\.\\): " + dir);
         }
         return Paths.get(dir);
     }
@@ -365,8 +366,7 @@ final class WkNative {
     }
 
     /**
-     * Whether this process runs elevated or above medium integrity (or that can't be told: then as if it did, the safe
-     * side).
+     * Whether this process runs elevated or with uiAccess (or that can't be told: then as if it did, the safe side).
      */
     static final class Elevation {
         private Elevation() {}
@@ -379,8 +379,6 @@ final class WkNative {
 
             boolean GetTokenInformation(
                     Pointer token, int infoClass, Pointer info, int length, IntByReference returned);
-
-            int GetLengthSid(Pointer sid);
         }
 
         public interface Kernel32 extends StdCallLibrary {
@@ -390,7 +388,6 @@ final class WkNative {
         }
 
         static boolean elevated() {
-            final int tokenElevation = 20;
             Kernel32 kernel32 = Native.load("kernel32", Kernel32.class);
             Advapi32 advapi32 = Native.load("advapi32", Advapi32.class);
             PointerByReference token = new PointerByReference();
@@ -398,38 +395,33 @@ final class WkNative {
                 return true;
             }
             try {
-                Memory elevation = new Memory(4);
-                if (!advapi32.GetTokenInformation(
-                        token.getValue(), tokenElevation, elevation, 4, new IntByReference())) {
-                    return true;
-                }
-                Integer level = integrityLevel(advapi32, token.getValue());
-                return level == null || countsAsElevated(elevation.getInt(0), level);
+                return countsAsElevated(infoClass -> tokenFlag(advapi32, token.getValue(), infoClass));
             } finally {
                 kernel32.CloseHandle(token.getValue());
             }
         }
 
-        /** The token's integrity level: the last number of its SID, 0x2000 for medium. Null if it can't be read. */
-        static Integer integrityLevel(Advapi32 advapi32, Pointer token) {
-            final int tokenIntegrityLevel = 25;
-            // TOKEN_MANDATORY_LABEL, with room after it for the SID it points to (SECURITY_MAX_SID_SIZE).
-            Memory label = new Memory(2L * Native.POINTER_SIZE + 68);
-            if (!advapi32.GetTokenInformation(
-                    token, tokenIntegrityLevel, label, (int) label.size(), new IntByReference())) {
-                return null;
-            }
-            Pointer sid = label.getPointer(0);
-            return sid.getInt(advapi32.GetLengthSid(sid) - 4L);
+        /** A DWORD of the token's, such as TokenElevation. Null if it can't be read. */
+        static Integer tokenFlag(Advapi32 advapi32, Pointer token, int infoClass) {
+            Memory value = new Memory(4);
+            boolean read = advapi32.GetTokenInformation(token, infoClass, value, 4, new IntByReference());
+            return read ? value.getInt(0) : null;
         }
 
         /**
-         * Whether a process has more rights than the user's ordinary programs: its token is elevated, or its integrity
-         * level is above medium. A program with uiAccess runs just above medium, not elevated.
+         * Whether a token has more rights than the user's ordinary programs: it is elevated, or has the uiAccess flag,
+         * which lets a program control elevated windows. A flag that can't be read (null) counts as set.
          */
-        static boolean countsAsElevated(int elevation, int integrityLevel) {
-            final int medium = 0x2000; // SECURITY_MANDATORY_MEDIUM_RID
-            return elevation != 0 || integrityLevel > medium;
+        static boolean countsAsElevated(IntFunction<Integer> tokenFlag) {
+            final int tokenElevation = 20;
+            final int tokenUIAccess = 26;
+            for (int infoClass : new int[] {tokenElevation, tokenUIAccess}) {
+                Integer value = tokenFlag.apply(infoClass);
+                if (value == null || value != 0) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

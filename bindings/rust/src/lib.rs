@@ -772,7 +772,6 @@ fn helper_cache() -> Option<std::path::PathBuf> {
 extern "system" {
     fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
     fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
-    fn GetLengthSid(sid: *const u8) -> u32;
 }
 #[cfg(windows)]
 extern "system" {
@@ -782,50 +781,26 @@ extern "system" {
 #[cfg(windows)]
 const TOKEN_QUERY: u32 = 0x0008;
 
-/// Whether this process runs elevated or above medium integrity (or that can't be told: then as if it did, the
-/// safe side).
+/// Whether this process runs elevated or with uiAccess (or that can't be told: then as if it did, the safe side).
 #[cfg(windows)]
 fn elevated() -> bool {
-    const TOKEN_ELEVATION: u32 = 20;
     let mut token = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return true;
     }
-    let mut elevation = 0u32;
-    let mut size = 0u32;
-    let info = (&mut elevation as *mut u32).cast();
-    let ok = unsafe { GetTokenInformation(token, TOKEN_ELEVATION, info, 4, &mut size) };
-    let level = integrity_level(token);
+    let elevated = counts_as_elevated(|class| token_flag(token, class));
     unsafe { CloseHandle(token) };
-    ok == 0 || level.map_or(true, |level| counts_as_elevated(elevation, level))
+    elevated
 }
 
-/// The token's integrity level: the last number of its SID, 0x2000 for medium. None if it can't be read.
+/// A DWORD of the token's, such as TokenElevation. None if it can't be read.
 #[cfg(windows)]
-fn integrity_level(token: *mut c_void) -> Option<u32> {
-    const TOKEN_INTEGRITY_LEVEL: u32 = 25;
-    /// TOKEN_MANDATORY_LABEL, with room after it for the SID it points to (SECURITY_MAX_SID_SIZE).
-    #[repr(C)]
-    struct Label {
-        sid: *const u8,
-        attributes: u32,
-        space: [u8; 68],
-    }
-    let mut label = Label {
-        sid: ptr::null(),
-        attributes: 0,
-        space: [0; 68],
-    };
+fn token_flag(token: *mut c_void, class: u32) -> Option<u32> {
+    let mut value = 0u32;
     let mut size = 0u32;
-    let info = (&mut label as *mut Label).cast();
-    let room = std::mem::size_of::<Label>() as u32;
-    if unsafe { GetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, info, room, &mut size) } == 0 {
-        return None;
-    }
-    Some(unsafe {
-        let last = label.sid.add(GetLengthSid(label.sid) as usize - 4);
-        last.cast::<u32>().read_unaligned()
-    })
+    let info = (&mut value as *mut u32).cast();
+    let ok = unsafe { GetTokenInformation(token, class, info, 4, &mut size) };
+    (ok != 0).then_some(value)
 }
 
 #[cfg(not(windows))]
@@ -833,12 +808,15 @@ fn elevated() -> bool {
     false
 }
 
-/// Whether a process has more rights than the user's ordinary programs: its token is elevated, or its integrity
-/// level is above medium. A program with uiAccess runs just above medium, not elevated.
+/// Whether a token has more rights than the user's ordinary programs: it is elevated, or has the uiAccess flag,
+/// which lets a program control elevated windows. A flag that can't be read (None) counts as set.
 #[cfg(any(windows, test))]
-fn counts_as_elevated(elevation: u32, integrity_level: u32) -> bool {
-    const MEDIUM: u32 = 0x2000; // SECURITY_MANDATORY_MEDIUM_RID
-    elevation != 0 || integrity_level > MEDIUM
+fn counts_as_elevated(token_flag: impl Fn(u32) -> Option<u32>) -> bool {
+    const TOKEN_ELEVATION: u32 = 20;
+    const TOKEN_UI_ACCESS: u32 = 26;
+    [TOKEN_ELEVATION, TOKEN_UI_ACCESS]
+        .iter()
+        .any(|class| token_flag(*class) != Some(0))
 }
 
 /// Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
@@ -1270,34 +1248,31 @@ mod tests {
         }
     }
 
-    /// 0x2010 is a standard user's uiAccess program: Windows doesn't call it elevated.
+    /// An elevated token, one with uiAccess, and one with a flag that can't be read (None).
     #[test]
-    fn above_medium_integrity_counts_as_elevated() {
-        assert!(!counts_as_elevated(0, 0x1000));
-        assert!(!counts_as_elevated(0, 0x2000));
-        assert!(counts_as_elevated(0, 0x2010));
-        assert!(counts_as_elevated(0, 0x3000));
-        assert!(counts_as_elevated(1, 0x2000));
+    fn ui_access_counts_as_elevated() {
+        assert!(!counts_as_elevated(|_| Some(0)));
+        // TokenElevation and TokenUIAccess
+        for class in [20, 26] {
+            assert!(counts_as_elevated(|c| Some(u32::from(c == class))), "{class} set");
+            assert!(counts_as_elevated(|c| (c != class).then_some(0)), "{class} unreadable");
+        }
     }
 
-    /// The integrity level is the one whoami shows, and an unreadable one is None.
+    /// The uiAccess flag can be read, and this program doesn't have it; an unreadable token counts as elevated.
     #[cfg(windows)]
     #[test]
-    fn the_integrity_level_is_windows_own() {
-        let whoami = Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\whoami.exe");
-        let out = std::process::Command::new(whoami).arg("/groups").output().unwrap();
-        let out = String::from_utf8_lossy(&out.stdout);
-        let (_, shown) = out.split_once("S-1-16-").expect("whoami shows an integrity level");
-        let shown: String = shown.chars().take_while(char::is_ascii_digit).collect();
+    fn the_ui_access_flag_is_read() {
+        const UI_ACCESS: u32 = 26; // TokenUIAccess
         let mut token = ptr::null_mut();
         assert_ne!(
             unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) },
             0
         );
-        let level = integrity_level(token);
+        let flag = token_flag(token, UI_ACCESS);
         unsafe { CloseHandle(token) };
-        assert_eq!(level, Some(shown.parse().unwrap()));
-        assert_eq!(integrity_level(ptr::null_mut()), None);
+        assert_eq!(flag, Some(0));
+        assert!(counts_as_elevated(|class| token_flag(ptr::null_mut(), class)));
     }
 
     #[cfg(windows)]

@@ -234,44 +234,28 @@ func loadLibrary() error {
 // where their other programs could swap the DLL for one that would then run with this process's rights.
 func cacheDir() (string, error) {
 	if elevated() {
-		return "", errors.New("windows-kill: this process runs elevated or above medium integrity, so it won't load " +
+		return "", errors.New("windows-kill: this process runs elevated or with uiAccess, so it won't load " +
 			"windows_kill.dll from the user's cache folder; put the DLL and its helpers next to the program")
 	}
 	return unpack()
 }
 
-// elevated tells whether this process runs elevated or above medium integrity (or that can't be told: then as if it
-// did, the safe side).
+// elevated tells whether this process runs elevated or with uiAccess (or that can't be told: then as if it did, the
+// safe side).
 func elevated() bool {
 	token, err := syscall.OpenCurrentProcessToken()
 	if err != nil {
 		return true
 	}
 	defer token.Close()
-	var elevation, size uint32
-	const tokenElevation = 20
-	if err := syscall.GetTokenInformation(token, tokenElevation, (*byte)(unsafe.Pointer(&elevation)), 4, &size); err != nil {
-		return true
-	}
-	level, err := integrityLevel(token)
-	return err != nil || countsAsElevated(elevation, level)
+	return countsAsElevated(func(class uint32) (uint32, error) { return tokenFlag(token, class) })
 }
 
-// integrityLevel reads the token's integrity level: the last number of its SID, 0x2000 for medium.
-func integrityLevel(token syscall.Token) (uint32, error) {
-	const tokenIntegrityLevel = 25
-	// TOKEN_MANDATORY_LABEL, with room after it for the SID it points to (SECURITY_MAX_SID_SIZE).
-	label := &struct {
-		sid        *syscall.SID
-		attributes uint32
-		space      [68]byte
-	}{}
-	var size uint32
-	if err := syscall.GetTokenInformation(token, tokenIntegrityLevel, (*byte)(unsafe.Pointer(label)),
-		uint32(unsafe.Sizeof(*label)), &size); err != nil {
-		return 0, err
-	}
-	return *(*uint32)(unsafe.Add(unsafe.Pointer(label.sid), label.sid.Len()-4)), nil
+// tokenFlag reads a DWORD of the token's, such as TokenElevation.
+func tokenFlag(token syscall.Token, class uint32) (uint32, error) {
+	var value, size uint32
+	err := syscall.GetTokenInformation(token, class, (*byte)(unsafe.Pointer(&value)), 4, &size)
+	return value, err
 }
 
 func open(path string) error {

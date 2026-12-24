@@ -444,11 +444,16 @@ func KillTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Optio
 	return tree, err
 }
 
-// countsAsElevated tells whether a process has more rights than the user's ordinary programs: its token is elevated,
-// or its integrity level is above medium. A program with uiAccess runs just above medium, not elevated.
-func countsAsElevated(elevation, integrityLevel uint32) bool {
-	const medium = 0x2000 // SECURITY_MANDATORY_MEDIUM_RID
-	return elevation != 0 || integrityLevel > medium
+// countsAsElevated tells whether a token has more rights than the user's ordinary programs: it is elevated, or has the
+// uiAccess flag, which lets a program control elevated windows. A flag that can't be read counts as set.
+func countsAsElevated(tokenFlag func(class uint32) (uint32, error)) bool {
+	const tokenElevation, tokenUIAccess = 20, 26
+	for _, class := range []uint32{tokenElevation, tokenUIAccess} {
+		if value, err := tokenFlag(class); err != nil || value != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // isAbsoluteFolder tells whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path.

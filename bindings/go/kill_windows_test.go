@@ -8,8 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -357,25 +355,18 @@ func TestUnpackRefusesARelativeFolder(t *testing.T) {
 	}
 }
 
-// The integrity level is the one whoami shows, and an unreadable one is an error.
-func TestIntegrityLevelIsWindowsOwn(t *testing.T) {
-	out, err := exec.Command(system32("whoami.exe"), "/groups").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown := regexp.MustCompile(`S-1-16-(\d+)`).FindSubmatch(out)
-	if shown == nil {
-		t.Fatalf("whoami shows no integrity level: %s", out)
-	}
+// The uiAccess flag can be read, and this program doesn't have it; a token that can't be read counts as elevated.
+func TestTheUIAccessFlagIsRead(t *testing.T) {
+	const uiAccess = 26 // TokenUIAccess
 	token, err := syscall.OpenCurrentProcessToken()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer token.Close()
-	if level, err := integrityLevel(token); err != nil || strconv.Itoa(int(level)) != string(shown[1]) {
-		t.Errorf("level %d %v, whoami shows %s", level, err, shown[1])
+	if value, err := tokenFlag(token, uiAccess); err != nil || value != 0 {
+		t.Errorf("uiAccess: %d %v", value, err)
 	}
-	if level, err := integrityLevel(0); err == nil {
-		t.Errorf("no token: level %d", level)
+	if !countsAsElevated(func(class uint32) (uint32, error) { return tokenFlag(0, class) }) {
+		t.Error("no token, and not elevated")
 	}
 }

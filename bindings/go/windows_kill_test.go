@@ -217,14 +217,24 @@ func TestOnlyAnAbsoluteFolderIsUnpackedTo(t *testing.T) {
 	}
 }
 
-// 0x2010 is a standard user's uiAccess program: Windows doesn't call it elevated.
-func TestAboveMediumIntegrityCountsAsElevated(t *testing.T) {
+// An elevated token, one with uiAccess, and one with a flag that can't be read.
+func TestUIAccessCountsAsElevated(t *testing.T) {
+	const elevation, uiAccess = 20, 26 // TOKEN_INFORMATION_CLASS
 	for _, c := range []struct {
-		elevation, level uint32
-		want             bool
-	}{{0, 0x1000, false}, {0, 0x2000, false}, {0, 0x2010, true}, {0, 0x3000, true}, {1, 0x2000, true}} {
-		if got := countsAsElevated(c.elevation, c.level); got != c.want {
-			t.Errorf("elevation %d, level %#x: %v", c.elevation, c.level, got)
+		set, unreadable uint32
+		want            bool
+	}{{0, 0, false}, {elevation, 0, true}, {uiAccess, 0, true}, {0, elevation, true}, {0, uiAccess, true}} {
+		got := countsAsElevated(func(class uint32) (uint32, error) {
+			switch class {
+			case c.unreadable:
+				return 0, errors.New("unreadable")
+			case c.set:
+				return 1, nil
+			}
+			return 0, nil
+		})
+		if got != c.want {
+			t.Errorf("%+v: %v", c, got)
 		}
 	}
 }
