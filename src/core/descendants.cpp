@@ -20,7 +20,7 @@
  * The caller itself is never returned, nor anything under it. Nor is a console host (conhost.exe,
  * OpenConsole.exe): since Windows 10 the host of a console is a child of the process that made the
  * console, and a Ctrl+C sent to it ends the console, not a program. A process started after the first
- * snapshot is not found.
+ * snapshot is not found; for a forced end, wk_send_tree looks again under what it ended (open_new_children).
  */
 #include "windows_kill.h"
 
@@ -59,6 +59,11 @@ wk_status wk::core::walk_tree(void*, Tree&) {
 
 bool wk::core::has_running_child(void*) {
     return true;
+}
+
+std::uint32_t wk::core::open_new_children(const std::vector<void*>&, const std::vector<void*>&, void*,
+                                          std::vector<void*>&, std::size_t, std::vector<std::uint32_t>&) {
+    return 0;
 }
 
 #endif
@@ -157,8 +162,8 @@ private:
  * order found (breadth first), with `kept` false for those the second snapshot dropped. One pass over
  * each snapshot: the children of each parent come from a map built once.
  */
-wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& unopened) {
-    unopened = 0;
+wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::uint32_t>& unopened) {
+    unopened.clear();
     const DWORD target_pid = GetProcessId(target);
     std::uint64_t target_start = 0;
     if (target_pid == 0 || !wk::core::process_start_time(target, target_start)) {
@@ -222,7 +227,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::uint32_t& un
             HANDLE handle = OpenProcess(kDescendantAccess, FALSE, entry.pid);
             if (handle == nullptr) {
                 if (GetLastError() != ERROR_INVALID_PARAMETER) {
-                    ++unopened; /* it exists, but this process can't open it */
+                    unopened.push_back(entry.pid); /* it exists, but this process can't open it */
                     mark_parent();
                 }
                 continue; /* ERROR_INVALID_PARAMETER: it has exited since the snapshot */
@@ -308,7 +313,7 @@ wk_status open_descendants(HANDLE target, void** handles, std::uint32_t capacity
     wk::core::Tree tree;
     const wk_status status = wk::core::walk_tree(target, tree);
     if (unopened != nullptr) {
-        *unopened = tree.unopened;
+        *unopened = static_cast<std::uint32_t>(tree.unopened.size());
     }
     if (status != WK_OK) {
         return status;
@@ -382,6 +387,67 @@ bool wk::core::has_running_child(void* process) {
         }
     }
     return false;
+}
+
+std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, const std::vector<void*>& known,
+                                          void* root, std::vector<void*>& found, std::size_t room,
+                                          std::vector<std::uint32_t>& unopened) {
+    std::vector<Entry> list;
+    if (!Snapshot().read(list)) {
+        const DWORD error = GetLastError();
+        return error != 0 ? error : ERROR_GEN_FAILURE;
+    }
+    std::unordered_map<DWORD, HANDLE> parent_of; /* held, so no other process has these PIDs */
+    for (void* parent : parents) {
+        parent_of.emplace(GetProcessId(parent), parent);
+    }
+    std::unordered_set<DWORD> skip{0, GetCurrentProcessId(), GetProcessId(root)};
+    for (void* process : known) {
+        skip.insert(GetProcessId(process));
+    }
+    unopened.reserve(unopened.size() + list.size()); /* no push_back below throws */
+    const auto refused = [&](DWORD pid) {
+        if (std::find(unopened.begin(), unopened.end(), pid) == unopened.end()) {
+            unopened.push_back(pid);
+        }
+    };
+    for (const Entry& entry : list) {
+        const auto parent = parent_of.find(entry.parent_pid);
+        if (parent == parent_of.end() || entry.console_host || skip.count(entry.pid) != 0) {
+            continue;
+        }
+        if (found.size() == room) {
+            break;
+        }
+        HANDLE handle = OpenProcess(kDescendantAccess, FALSE, entry.pid);
+        if (handle == nullptr) {
+            if (GetLastError() != ERROR_INVALID_PARAMETER) {
+                refused(entry.pid);
+            }
+            continue; /* ERROR_INVALID_PARAMETER: it has exited since the snapshot */
+        }
+        /*
+         * Asked of the handle, so no second snapshot is needed: the process held, not an earlier one with its PID,
+         * must name that parent, and have started in the parent's lifetime.
+         */
+        const std::uint32_t named = parent_pid(handle);
+        const bool parent_over = target_exited(parent->second); /* before its exit time is read */
+        std::uint64_t started = 0;
+        std::uint64_t parent_started = 0;
+        std::uint64_t parent_exited = 0;
+        const bool readable = named != 0 && process_start_time(handle, started) &&
+                              process_start_time(parent->second, parent_started, &parent_exited);
+        if (readable && named == entry.parent_pid && started >= parent_started &&
+            (!parent_over || started <= parent_exited)) {
+            found.push_back(handle);
+            continue;
+        }
+        if (!readable && !target_exited(handle)) {
+            refused(entry.pid);
+        }
+        CloseHandle(handle);
+    }
+    return 0;
 }
 
 wk_status wk::core::walk_tree(void* target, Tree& tree) {

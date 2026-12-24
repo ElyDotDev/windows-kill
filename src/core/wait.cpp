@@ -38,6 +38,9 @@ namespace {
 constexpr std::uint32_t kWaitPastForceMs = 5000;
 /* How long a tree send without a wait watches for a skipped cmd.exe left at its batch prompt. */
 constexpr std::uint32_t kBatchPromptWatchMs = 5000;
+/* The limits of a forced end's search for children started after the listing (see end_late_children). */
+constexpr std::uint32_t kLateChildrenMs = 5000;
+constexpr std::size_t kLateChildren = 128;
 
 static_assert(sizeof(wk_wait_options) == WK_WAIT_OPTIONS_SIZE_4_0,
               "wk_wait_options grew: read a new field only when struct_size covers it (0: the 4.0 size)");
@@ -152,19 +155,20 @@ Waited wait_for(HANDLE process, wk_cancel* cancel, DWORD ms) {
     return r == WAIT_OBJECT_0 ? Waited::Exited : r == WAIT_OBJECT_0 + 1 ? Waited::Cancelled : Waited::Timeout;
 }
 
-/* TerminateProcess through the held handle, with the caller's trace and exit-code flags. Never once cancelled. */
-bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
+/* TerminateProcess through the held handle, with the caller's trace and exit-code flags. Once cancelled, never:
+   WK_ERR_CANCELLED. */
+wk_result force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     if (cancel != nullptr) {
         AcquireSRWLockExclusive(&cancel->lock); /* wk_cancel_set takes it too: a force and a cancel never cross */
     }
-    bool forced = false;
     bool tried = false;
     wk_result r{};
+    r.status = WK_ERR_CANCELLED;
     if (cancel == nullptr || !cancel->set) {
         /* No trace under the lock: a write to a full stderr pipe would hold up wk_cancel_set. */
         const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE,
                               WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE), 0};
-        forced = wk_succeeded(wk_send_handle(process, WK_SIGKILL, &opts, &r)); /* not if it has exited */
+        wk_send_handle(process, WK_SIGKILL, &opts, &r); /* fails if it has exited */
         tried = true;
     }
     if (cancel != nullptr) {
@@ -174,7 +178,7 @@ bool force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
         std::fprintf(stderr, "[windows-kill] method=terminate (force_after) status=%d win32_error=%lu\n",
                      static_cast<int>(r.status), static_cast<unsigned long>(r.win32_error));
     }
-    return forced;
+    return r;
 }
 
 /*
@@ -254,7 +258,7 @@ void wait_one(HANDLE process, std::uint32_t flags, const Wait& wait, wk_cancel* 
             r.exited = first == Waited::Exited ? 1 : 0;
             return;
         }
-        r.forced = force(process, flags, cancel) ? 1 : 0;
+        r.forced = wk_succeeded(force(process, flags, cancel).status) ? 1 : 0;
     }
     DWORD left = left_until(deadline);
     if (r.forced != 0 && left < kForceGraceMs) {
@@ -317,7 +321,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
      */
     wk::core::Tree tree;
     const wk_status listed = wk::core::walk_tree(root.handles[0], tree);
-    t.unopened = tree.unopened;
+    t.unopened = static_cast<std::uint32_t>(tree.unopened.size());
     if (listed != WK_OK) {
         return t.status = listed;
     }
@@ -339,10 +343,12 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     if (n == 0 && t.unopened == 0) {
         return t.status = WK_ERR_NO_SUCH_PROCESS;
     }
+    /* What a forced end may add: children the listing couldn't see. */
+    const std::size_t room = n + (sig == WK_SIGKILL || wait.force_ms != WK_NO_FORCE ? kLateChildren : 0);
     /* The caller's array, allocated before anything is sent; handed over only at the end. */
     std::unique_ptr<unsigned char, decltype(&std::free)> array(nullptr, &std::free);
     if (n != 0) {
-        array.reset(static_cast<unsigned char*>(std::calloc(n, stride)));
+        array.reset(static_cast<unsigned char*>(std::calloc(room, stride)));
         if (!array) {
             t.win32_error = ERROR_NOT_ENOUGH_MEMORY;
             return t.status = WK_ERR_SYSTEM; /* nothing sent */
@@ -353,7 +359,14 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     std::vector<std::size_t> waited;  /* signaled or skipped */
     std::vector<std::size_t> pending; /* end_prompts: the cmd.exe still watched */
     std::vector<std::size_t> ended;   /* end_prompts: the ones it ended */
-    waited.reserve(n);                /* no allocation once the first signal is sent */
+    std::vector<HANDLE> gone;         /* a forced end: the processes to look for new children under */
+    Held late;                        /* the children found there */
+    results.reserve(room);            /* no allocation once the first signal is sent, but a look's own */
+    waited.reserve(room);
+    gone.reserve(room);
+    targets.reserve(room);
+    parents.reserve(room);
+    late.handles.reserve(room - n);
     if ((wait.tree_flags & WK_TREE_END_BATCH_PROMPT) != 0) {
         pending.reserve(n);
         ended.reserve(n);
@@ -376,6 +389,82 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         if (wk_succeeded(sent.status)) {
             waited.push_back(i);
         }
+    }
+
+    /*
+     * A forced end: children that the processes in `gone` started since the listing are ended too, then theirs,
+     * until a look finds none. `gone` holds only processes this call ended (or that exited just before it could),
+     * so not a root left out by WK_TREE_DESCENDANTS_ONLY, nor a skipped cmd.exe: what those start is no leftover.
+     * Each found one is added to `results`; one left running, at a limit or by a cancel, with an error.
+     */
+    const auto end_late_children = [&](bool& cancelled) {
+        const bool killing = sig == WK_SIGKILL; /* a tree that has begun to get it gets all of it, cancelled or not */
+        const ULONGLONG limit = GetTickCount64() + kLateChildrenMs;
+        for (bool left = false; !left && !cancelled;) {
+            /* Until it has exited, a process can still be starting a child. */
+            const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
+            for (const HANDLE process : gone) {
+                if (wait_for(process, killing ? nullptr : cancel, left_until(grace)) == Waited::Cancelled) {
+                    cancelled = true;
+                    return;
+                }
+            }
+            const std::size_t before = late.handles.size();
+            DWORD look_error = 0;
+            try {
+                look_error = wk::core::open_new_children(gone, targets, root.handles[0], late.handles, kLateChildren,
+                                                         tree.unopened);
+            } catch (...) { /* out of memory: the results so far are kept */
+                look_error = ERROR_NOT_ENOUGH_MEMORY;
+            }
+            for (std::size_t k = before; k < late.handles.size(); ++k) {
+                const HANDLE child = late.handles[k];
+                wk_process_result r = with_status(WK_ERR_SYSTEM, GetProcessId(child));
+                if (GetTickCount64() >= limit || k + 1 == kLateChildren) { /* no room to see what it started */
+                    r.win32_error = ERROR_TIMEOUT;
+                    left = true;
+                } else {
+                    wk_result sent{};
+                    if (killing) {
+                        wk_send_handle(child, sig, opts, &sent);
+                    } else {
+                        sent = force(child, flags, cancel);
+                    }
+                    if (sent.status == WK_ERR_CANCELLED) {
+                        r.win32_error = ERROR_CANCELLED;
+                        cancelled = true;
+                    } else {
+                        r = from_send(sent, r.pid);
+                        r.forced = !killing && wk_succeeded(sent.status) ? 1 : 0;
+                    }
+                }
+                if (wk_succeeded(r.status)) {
+                    waited.push_back(results.size());
+                }
+                if (wk_succeeded(r.status) || r.status == WK_ERR_NO_SUCH_PROCESS) {
+                    gone.push_back(child);
+                }
+                targets.push_back(child);
+                parents.push_back(wk::core::Tree::kTarget); /* never a skipped cmd.exe's */
+                results.push_back(r);
+            }
+            if (look_error != 0) {
+                t.win32_error = look_error;
+                return;
+            }
+            if (late.handles.size() == before) {
+                return;
+            }
+        }
+    };
+    if (sig == WK_SIGKILL && !waited.empty()) { /* it ended something */
+        for (std::size_t i = 0; i < n; ++i) {
+            if (wk_succeeded(results[i].status) || results[i].status == WK_ERR_NO_SUCH_PROCESS) {
+                gone.push_back(targets[i]);
+            }
+        }
+        bool cancelled = false;
+        end_late_children(cancelled);
     }
 
     /*
@@ -442,7 +531,6 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         const ULONGLONG watch_until = deadline; /* the caller's wait: a grace never starts another end */
         bool cancelled = false;
         if (wait.force_ms != WK_NO_FORCE) {
-            bool forced_any = false;
             for (const std::size_t i : waited) {
                 if (results[i].skipped != 0) {
                     continue; /* never forced: it goes on when its children exit */
@@ -453,11 +541,16 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                     break;
                 }
                 if (first == Waited::Timeout) {
-                    results[i].forced = force(targets[i], flags, cancel) ? 1 : 0;
-                    forced_any = forced_any || results[i].forced != 0;
+                    results[i].forced = wk_succeeded(force(targets[i], flags, cancel).status) ? 1 : 0;
+                    if (results[i].forced != 0) {
+                        gone.push_back(targets[i]);
+                    }
                 }
             }
-            if (forced_any) { /* one grace for all of them, from when the last one was forced */
+            if (!cancelled && !gone.empty()) {
+                end_late_children(cancelled);
+            }
+            if (!gone.empty()) { /* one grace for all of them, from when the last one was forced */
                 const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
                 deadline = deadline > grace ? deadline : grace;
             }
@@ -482,10 +575,11 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
         }
     }
 
-    for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < results.size(); ++i) {
         copy_out(results[i], array.get() + i * stride, stride, WK_PROCESS_RESULT_SIZE_4_0);
     }
-    t.count = static_cast<uint32_t>(n);
+    t.unopened = static_cast<std::uint32_t>(tree.unopened.size()); /* with those a look found */
+    t.count = static_cast<uint32_t>(results.size());
     entries = array.release();
     return t.status = WK_OK;
 }
@@ -797,7 +891,7 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
             r.exited = first == Waited::Exited ? 1 : 0;
             return r;
         }
-        r.forced = process && force(process.get(), flags, cancel) ? 1 : 0;
+        r.forced = process && wk_succeeded(force(process.get(), flags, cancel).status) ? 1 : 0;
     }
     DWORD left = left_until(deadline);
     if (r.forced != 0 && left < kForceGraceMs) {

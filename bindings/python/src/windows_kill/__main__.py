@@ -223,6 +223,11 @@ def _report(result: KillResult) -> None:
         print(f"Error: {_describe(result)}.", file=sys.stderr)
 
 
+def _late(result: KillResult) -> bool:
+    """Started after the tree was listed, under a process --force-after ended: ended too, never sent the signal."""
+    return result.ok and result.method == "terminate" and result.signal != "SIGKILL"
+
+
 def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -> None:
     if result.forced and force_after_ms is not None:  # not a cmd.exe ended at its batch prompt
         print(f"Process {result.pid} was still running after {force_after_ms} ms: ending it.")
@@ -378,12 +383,14 @@ def _run_tree(
                 )
         elif entry.status == "no-such-process":
             print(f"Process {entry.pid} has already exited.")
+        elif _late(entry):
+            print(f"Process {entry.pid} was started during the call by one that was ended: ending it.")
         else:
             _report(entry)
     if wait_ms is not None:
         for entry in result.processes:
             if entry.exited is not None:  # a skipped cmd.exe is never forced at force_after_ms
-                _report_wait(entry, wait_ms, None if entry.skipped else force_after_ms)
+                _report_wait(entry, wait_ms, None if entry.skipped or _late(entry) else force_after_ms)
     return code
 
 
