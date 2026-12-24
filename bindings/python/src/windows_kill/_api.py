@@ -136,6 +136,9 @@ class KillResult:
 
 @dataclass(frozen=True, slots=True)
 class KillTreeEntry(KillResult):
+    """One process of a tree. pid is 0 in an entry for no process: a forced end couldn't look for children started
+    later, so some may still be running (status 'system', added in 4.0.0b22)."""
+
     skipped: bool
     """Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it would
     ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit. It still asks if
@@ -418,6 +421,8 @@ def _prepare(
             wait_ms = min(force_ms + 5000, _MAX_WAIT_MS)
         elif wait_ms < force_ms:
             raise ValueError("The wait option must not be less than force_after")
+    if given == 0 and wait_ms >= 0:
+        raise ValueError("wait does not apply to signal 0")
     request = _Request(
         pid=pid,
         signal=given,
@@ -476,8 +481,6 @@ def _prepare(
         )
     if _IS_WINDOWS:
         if given == 0:
-            if wait_ms >= 0:
-                raise ValueError("wait does not apply to signal 0")
             if tree:
                 raise ValueError("kill_tree does not take signal 0")
             request.exists_check = True
@@ -527,7 +530,7 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
     return KillTreeEntry(
         r.ok,
         r.requested,
-        r.pid,
+        o.pid,  # the library's own, 0 too: that entry is no process, least of all the root
         r.signal,
         r.method,
         r.status,
@@ -615,6 +618,8 @@ def _not_windows_signal(sig: str | int) -> bool:
 
 
 def _describe(result: KillResult) -> str:
+    if result.pid == 0:
+        return f"can't look for children started later, so some may still be running (win32 error {result.win32_error})"
     if result.status == "no-such-process":
         return f"no process {result.pid}"
     if result.status == "permission":

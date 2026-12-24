@@ -8,9 +8,9 @@
  * No C++ exception leaves this file, as none leaves the C library: one that can only come from running
  * out of memory becomes WK_ERR_SYSTEM with ERROR_NOT_ENOUGH_MEMORY (run_safely).
  *
- *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async)
+ *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async[, cancelled])
  *       -> { status, method, win32Error, reason, notes, exited, forced }
- *   tree(pid, signal, methods, flags, treeFlags, waitMs, forceAfterMs, async)
+ *   tree(pid, signal, methods, flags, treeFlags, waitMs, forceAfterMs, async[, cancelled])
  *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
  *            notes, exited, forced }] }
  *   stopService(name, flags, waitMs, forceAfterMs, async)
@@ -20,8 +20,9 @@
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
  * forceAfterMs is -1, or how long after the signal a process still running is sent SIGKILL (forced);
  * it needs a wait at least that long. The Promise form's promise has a cancel() method: it ends the wait
- * at once (cancelled), and nothing is forced after it. The JavaScript layer checks the arguments; this
- * file only refuses what it can't convert.
+ * at once (cancelled), and nothing is forced after it. cancelled, which the Promise form needs, sets the cancel
+ * before the call: the library then checks the arguments and sends nothing. The JavaScript layer checks the arguments;
+ * this file only refuses what it can't convert.
  */
 #ifndef NAPI_VERSION
 #  define NAPI_VERSION 8
@@ -437,8 +438,8 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
 
 /* ---- Exported functions -------------------------------------------------------------------- */
 
-/* The Promise form's cancel event; false (an exception pending) if it can't be made. */
-template <typename Request> bool make_cancel(napi_env env, Request& request) {
+/* The Promise form's cancel event, set already if `cancelled`; false (an exception pending) if it can't be made. */
+template <typename Request> bool make_cancel(napi_env env, Request& request, bool cancelled = false) {
     try {
         request.cancel = std::make_shared<Cancel>();
     } catch (...) {
@@ -447,26 +448,31 @@ template <typename Request> bool make_cancel(napi_env env, Request& request) {
         napi_throw_error(env, nullptr, "windows-kill: could not create an event");
         return false;
     }
+    if (cancelled) {
+        wk_cancel_set(request.cancel->native);
+    }
     return true;
 }
 
 napi_value js_send(napi_env env, napi_callback_info info) {
-    size_t argc = 8;
-    napi_value argv[8];
+    size_t argc = 9;
+    napi_value argv[9]; /* filled with undefined past argc */
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     SendRequest request;
     uint32_t sig = 0;
     bool async = false;
+    bool cancelled = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc != 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+    if (argc < 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
         !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
         !get_uint32(env, argv[4], &request.opts.close_end_ms) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async)) {
+        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async) ||
+        (async && !get_bool(env, argv[8], &cancelled))) {
         return throw_type_error(env, "windows-kill: bad arguments to the native send");
     }
     request.sig = static_cast<wk_signal>(sig);
     if (async) {
-        if (!make_cancel(env, request)) {
+        if (!make_cancel(env, request, cancelled)) {
             return nullptr;
         }
         return start_job<SendRequest, SendOutcome, run_send, outcome_to_js>(env, request, "windows-kill:send");
@@ -522,22 +528,24 @@ napi_value js_stop_service(napi_env env, napi_callback_info info) {
 }
 
 napi_value js_tree(napi_env env, napi_callback_info info) {
-    size_t argc = 8;
-    napi_value argv[8];
+    size_t argc = 9;
+    napi_value argv[9]; /* filled with undefined past argc */
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     TreeRequest request;
     uint32_t sig = 0;
     bool async = false;
+    bool cancelled = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc != 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+    if (argc < 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
         !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
         !get_uint32(env, argv[4], &request.tree_flags) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async)) {
+        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async) ||
+        (async && !get_bool(env, argv[8], &cancelled))) {
         return throw_type_error(env, "windows-kill: bad arguments to the native tree");
     }
     request.sig = static_cast<wk_signal>(sig);
     if (async) {
-        if (!make_cancel(env, request)) {
+        if (!make_cancel(env, request, cancelled)) {
             return nullptr;
         }
         return start_job<TreeRequest, TreeOutcome, run_tree, tree_to_js>(env, request, "windows-kill:tree");
