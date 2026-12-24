@@ -68,7 +68,7 @@ async function accepted(): Promise<void> {
     const none: 0 = tr.unopened;
     use(listed, none);
   }
-  await killTree(1234, 'SIGINT', { allowConsoleWide: false });
+  await killTree(1234, 'SIGINT', { allowConsoleWide: false, closeEndsProcess: false });
   const stopped = windowsKill.stopServiceSync('Spooler', { reject: false });
   if (stopped.ok) {
     const asked: 'ok' | 'requested' = stopped.status;

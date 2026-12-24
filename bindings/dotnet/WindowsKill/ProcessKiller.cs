@@ -330,7 +330,8 @@ public static class ProcessKiller
     /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/>, then (with
     /// <see cref="KillOptions.Wait"/> or <see cref="KillOptions.ForceAfter"/>) waits for it. A process still
     /// running after the wait is no error: <see cref="KillResult.Exited"/> is false. Cancelling ends the wait at
-    /// once, and nothing is forced after it; a token already cancelled sends nothing.</summary>
+    /// once, and nothing is forced after it; a token already cancelled sends nothing. Wrong arguments are checked
+    /// first, so they throw their own exception with such a token too.</summary>
     /// <exception cref="WindowsKillException">The signal wasn't sent; or, with
     /// <see cref="KillStatus.System"/>, may have been.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is
@@ -374,8 +375,9 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
-        _ = Raw(signal, options); // invalid options first, then the token, then the process, as everywhere
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+            return Kill(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
         return Kill(HandleOf(process), signal, options, cancellationToken);
     }
 
@@ -488,8 +490,7 @@ public static class ProcessKiller
     /// <summary><see cref="StopService"/> on a thread of its own.</summary>
     public static Task<KillResult> StopServiceAsync(string name, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => StopService(name, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        OnOwnThread(() => StopService(name, options, cancellationToken));
 
     /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> for a process you started, through its
     /// handle: while that is open, its PID can't go to another process, also once it has exited. The children it left
@@ -500,16 +501,16 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
-        _ = Raw(signal, options); // invalid options first, then the token, then the process, as everywhere
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested)
+            return KillTree(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
         return KillTree(process.Id, TreeHandleOf(process), signal, options, cancellationToken);
     }
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillResult> KillAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        OnOwnThread(() => Kill(processId, signal, options, cancellationToken));
 
     /// <summary><see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own. Don't
     /// dispose <paramref name="process"/> before the task completes: the send needs its handle. Added in
@@ -519,17 +520,15 @@ public static class ProcessKiller
     {
         ArgumentNullException.ThrowIfNull(process);
         if (cancellationToken.IsCancellationRequested)
-            return Task.FromCanceled<KillResult>(cancellationToken);
+            return KillAsync(IdOf(process), signal, options, cancellationToken);
         var handle = HandleOf(process); // read here, so a remote process throws at once
-        return Task.Factory.StartNew(() => Kill(handle, signal, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        return OnOwnThread(() => Kill(handle, signal, options, cancellationToken));
     }
 
     /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillTreeResult> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        OnOwnThread(() => KillTree(processId, signal, options, cancellationToken));
 
     /// <summary><see cref="KillTree(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own. Don't
     /// dispose <paramref name="process"/> before the task completes: the send needs its handle. Added in
@@ -539,11 +538,10 @@ public static class ProcessKiller
     {
         ArgumentNullException.ThrowIfNull(process);
         if (cancellationToken.IsCancellationRequested)
-            return Task.FromCanceled<KillTreeResult>(cancellationToken);
+            return KillTreeAsync(IdOf(process), signal, options, cancellationToken);
         var handle = TreeHandleOf(process); // read here, so a remote process throws at once
         var processId = process.Id;
-        return Task.Factory.StartNew(() => KillTree(processId, handle, signal, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        return OnOwnThread(() => KillTree(processId, handle, signal, options, cancellationToken));
     }
 
     private static void ThrowIfVersionProblem()
@@ -552,11 +550,17 @@ public static class ProcessKiller
             throw new InvalidOperationException(problem);
     }
 
+    // The task doesn't get the token: cancelled, it would end without a call, and the library checks the arguments before
+    // the cancel. Async, so an OperationCanceledException makes the task a cancelled one, not a failed one.
+    private static async Task<T> OnOwnThread<T>(Func<T> call) =>
+        await Task.Factory.StartNew(call, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+            .ConfigureAwait(false);
+
     // send returns the call's status. Throws OperationCanceledException if the token was cancelled before anything was sent.
+    // With a token cancelled already, send runs all the same: the library checks the arguments, then sees the cancel.
     private static void WithCancel(Func<IntPtr, int> send, CancellationToken token)
     {
         ThrowIfVersionProblem();
-        token.ThrowIfCancellationRequested();
         if (!token.CanBeCanceled)
         {
             send(IntPtr.Zero);
@@ -567,7 +571,8 @@ public static class ProcessKiller
             throw new Win32Exception();
         try
         {
-            // Disposing the registration waits for a wk_cancel_set under way, so it is freed after.
+            // Cancelled already: Register sets it here, before the send. Disposing the registration waits for a
+            // wk_cancel_set under way, so it is freed after.
             using (token.Register(() => Native.wk_cancel_set(cancel)))
             {
                 if (send(cancel) == Native.StatusCancelled)
@@ -577,6 +582,20 @@ public static class ProcessKiller
         finally
         {
             Native.wk_cancel_free(cancel);
+        }
+    }
+
+    // For a call whose token is cancelled already, which goes by ID: the library then checks the arguments and looks at no
+    // process, so .NET needn't open one either. A Process that has no ID gets one that no process has.
+    private static int IdOf(Process process)
+    {
+        try
+        {
+            return process.Id;
+        }
+        catch (InvalidOperationException)
+        {
+            return 0x7FFFFFFC;
         }
     }
 

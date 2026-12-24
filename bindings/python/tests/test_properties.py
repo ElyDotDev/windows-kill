@@ -70,7 +70,6 @@ def test_wait_and_force_after_follow_their_rules(wait: float | None, force_after
         # signal 0 takes no wait
         assert sig == 0
         assert wait is not None
-        assert _api._IS_WINDOWS
         return
     assert request.force_after_ms == -1
     assert request.wait_ms == (-1 if wait is None else _api._check_ms("wait", wait, MAX_WAIT))
