@@ -64,6 +64,9 @@ Still a beta: details may change before 4.0.0.
 - The roadmap plans the work it had under 4.0.x, 4.1 and 4.2 for 4.0.0. Only the package managers (Chocolatey, Scoop, winget, vcpkg, Conan Center, MSYS2) come after it.
 - docs/comparison.md describes the published dotnet-stop, 2.1.0, which tries Ctrl+C first and has no `--kill`.
 - docs/security.md said that windows-kill never works around a refusal. It now says what happens: when Windows refuses one delivery method, the next one the caller allowed may be tried, with the caller's own rights, and the refusal is reported if none works. The README says the same.
+- docs/signals.md has what Node.js, Rust (tokio, ctrlc) and Electron programs do on each signal, now tested on Windows 11, and the .NET 10 `CancelKeyPress` and `PosixSignalRegistration` results. It corrects Python, whose `SIGBREAK` handler does run on `SIGSHUTDOWN`, and says that `--close-ends-process` ends a Python or Java program before its cleanup runs.
+- The READMEs said that a console signal runs Electron's own signal handlers. Electron 45 ran none of them: Windows ended it at once. `SIGTERM` closes its windows.
+- docs/recipes.md: `node --watch` can end its program before it has saved, and a WinForms app closed by `SIGTERM` sees `CloseReason.TaskManagerClosing`, not `UserClosing`.
 - docs/signals.md said that `SIGTERM` to a console program goes through its console window. It starts the close event in that program alone, as `SIGCLOSE` does.
 - Java README: an elevated program must also keep JNA's own DLL out of the user's temp folder, with `jna.boot.library.path` and `jna.nounpack=true`, and where to get that DLL.
 - READMEs: the Python one lists `ctrl_c_exit_code` and `end_batch_prompt`, the Java one `Signal.SHUTDOWN` and `endBatchPrompt`, and the PowerShell one the one-hour limit of `-Wait` and `-ForceAfter`.
@@ -79,6 +82,7 @@ Still a beta: details may change before 4.0.0.
 - A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
 - CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.
 - The npm package's Windows job no longer fails now and then with "coverage file is empty" though every test passed. The processes that the tests signal still wrote coverage, and one could end while writing it.
+- `tests/handlers` has a small program per runtime (Python, .NET, Go, Java, PowerShell, Node.js, Rust, Electron) and a script that sends each one every signal on a test VM, and runs the recipes of docs/recipes.md as written there. It's run by hand, not in CI.
 
 ## 4.0.0-beta.20
 

@@ -1,0 +1,389 @@
+<#
+Sends each signal to each probe in this folder, and runs every recipe of docs/recipes.md that can run here.
+Windows only, in a logged-on user's desktop session. See README.md in this folder.
+
+  powershell -ExecutionPolicy Bypass -File run.ps1 [-Runtimes C:\runtimes] [-Only <regex on the case names>]
+
+It signals only processes that it started, by the PID that CreateProcess gave it, while it holds their handle.
+Each one starts in a job object, which ends it and all that it started when its case is over, or when this script
+ends, however it ends. Writes results.txt here, and each case's own log in logs\.
+#>
+param([string]$Runtimes = 'C:\runtimes', [string]$Only = '.')
+
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$logs = Join-Path $here 'logs'
+$results = Join-Path $here 'results.txt'
+$wk = Join-Path $here 'windows-kill.exe'
+$atOnce = 12
+
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+// A process in a console of its own and in a job object of its own.
+public sealed class Target : IDisposable {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct Startup {
+        public int Size; public string Reserved, Desktop, Title;
+        public int X, Y, Width, Height, Columns, Rows, Fill, Flags; public short Show, Reserved2;
+        public IntPtr Reserved3, In, Out, Err;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Info { public IntPtr Process, Thread; public int Id, ThreadId; }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessW(string app, StringBuilder command, IntPtr a, IntPtr b, bool inherit, int flags,
+        IntPtr environment, string folder, ref Startup startup, out Info info);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateJobObjectW(IntPtr a, string name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] data, int size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool QueryInformationJobObject(IntPtr job, int kind, byte[] data, int size, IntPtr needed);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint code);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern int ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    [DllImport("kernel32.dll")] static extern int WaitForSingleObject(IntPtr handle, int ms);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+
+    IntPtr job, process;
+    public int Id { get; private set; }
+
+    // Children inherit "ignore Ctrl+C": turn it off here before any is started.
+    public static void ClearCtrlCIgnore() { Check(SetConsoleCtrlHandler(IntPtr.Zero, false)); }
+
+    static void Check(bool ok) { if (!ok) throw new Win32Exception(); }
+
+    public Target(string command, string folder) {
+        job = CreateJobObjectW(IntPtr.Zero, null);
+        Check(job != IntPtr.Zero);
+        try {
+            var limits = new byte[144]; // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 64-bit
+            BitConverter.GetBytes(0x2000).CopyTo(limits, 16); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            Check(SetInformationJobObject(job, 9, limits, limits.Length));
+            var startup = new Startup();
+            startup.Size = Marshal.SizeOf(startup);
+            startup.Flags = 1; // STARTF_USESHOWWINDOW
+            startup.Show = 4; // SW_SHOWNOACTIVATE
+            Info info;
+            // CREATE_NEW_CONSOLE | CREATE_SUSPENDED: it runs once it's in the job.
+            Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, 0x14, IntPtr.Zero,
+                folder, ref startup, out info));
+            process = info.Process;
+            Id = info.Id;
+            try {
+                Check(AssignProcessToJobObject(job, process));
+                Check(ResumeThread(info.Thread) != -1);
+            } catch {
+                TerminateProcess(process, 1); // still suspended, perhaps outside the job
+                throw;
+            } finally {
+                CloseHandle(info.Thread);
+            }
+        } catch {
+            Dispose();
+            throw;
+        }
+    }
+
+    public bool Exited { get { return WaitForSingleObject(process, 0) == 0; } }
+    public uint ExitCode { get { uint code; Check(GetExitCodeProcess(process, out code)); return code; } }
+
+    // How many of the job's processes run: the target and all that it started.
+    public int Running {
+        get {
+            var data = new byte[48]; // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+            Check(QueryInformationJobObject(job, 1, data, data.Length, IntPtr.Zero));
+            return BitConverter.ToInt32(data, 40); // ActiveProcesses
+        }
+    }
+
+    public void Dispose() {
+        if (job != IntPtr.Zero) CloseHandle(job);
+        if (process != IntPtr.Zero) CloseHandle(process);
+        job = process = IntPtr.Zero;
+    }
+}
+'@
+
+$python = "$Runtimes\python\python.exe"
+$dotnet = "$Runtimes\dotnet\dotnet.exe"
+$java = "$Runtimes\java\bin\java.exe"
+$pwsh = "$Runtimes\pwsh\pwsh.exe"
+$node = "$Runtimes\node\node.exe"
+$electron = "$Runtimes\electron\electron.exe"
+$ffmpeg = "$Runtimes\ffmpeg\bin\ffmpeg.exe"
+$ps5 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$env:PATH = "$Runtimes\node;$env:PATH" # npm and npx, for this script and what it starts
+$env:POWERSHELL_TELEMETRY_OPTOUT = '1'
+$env:POWERSHELL_UPDATECHECK = 'Off'
+
+# A native program's first line of output, for the versions.
+function Get-FirstLine([string]$file, [string[]]$arguments) {
+    try {
+        $ErrorActionPreference = 'Continue' # java -version writes to stderr
+        # As text: Windows PowerShell wraps a line from stderr in an error record.
+        "$(& $file $arguments 2>&1 | Select-Object -First 1)".Trim()
+    } catch { "not found ($file)" }
+}
+
+# Whether a video plays: ffmpeg reads all of it without an error.
+function Test-Video([string]$file) {
+    $ErrorActionPreference = 'Continue' # its errors go to stderr
+    & $ffmpeg -v error -i $file -f null NUL 2>&1 | Out-Null
+    $LASTEXITCODE -eq 0
+}
+
+# The windows-kill lines of a recipe's sh blocks, without the program's name and the <pid>.
+$recipes = ([IO.File]::ReadAllText((Join-Path $here 'recipes.md')) -replace "`r", '') -split "`n## "
+function Get-RecipeCommand([string]$heading, [int]$index = 0) {
+    $section = @($recipes | Where-Object { $_.StartsWith($heading) })
+    $found = if ($section.Count -eq 1) { [regex]::Matches($section[0], '(?m)^windows-kill (.+) <pid>$') }
+    if (-not $found -or $found.Count -le $index) { throw "docs/recipes.md has no command $index under '$heading'" }
+    $found[$index].Groups[1].Value
+}
+
+<#
+A case: name; start (the command line); send (windows-kill's arguments, without the PID; none if the target does
+the sending itself). Optional:
+  want     a recipe's expected log, as a regex (the log's lines are joined with "; "). Without it, the case only
+           records what happens
+  exit     windows-kill's expected exit code, 0 by default
+  stays    the target must still run at the end
+  limit    how many seconds the target gets, after the send, to exit
+  check    a script block, given the case's log path and the target: more to test, $true if it's fine
+  ready    seconds to wait instead of for the .ready file
+  childFolder  where recipe.mjs starts its child
+#>
+$cases = New-Object System.Collections.Generic.List[hashtable]
+
+$probes = [ordered]@{
+    'Python, no handlers'           = "`"$python`" probe.py default"
+    'Python, signal.signal()'       = "`"$python`" probe.py handlers"
+    '.NET 8, CancelKeyPress'        = "`"$dotnet`" net8.0\Probe.dll cancelkey"
+    '.NET 8, PosixSignal'           = "`"$dotnet`" net8.0\Probe.dll posix"
+    '.NET 8, Generic Host'          = "`"$dotnet`" net8.0\Probe.dll host"
+    '.NET 10, CancelKeyPress'       = "`"$dotnet`" net10.0\Probe.dll cancelkey"
+    '.NET 10, PosixSignal'          = "`"$dotnet`" net10.0\Probe.dll posix"
+    '.NET 10, Generic Host'         = "`"$dotnet`" net10.0\Probe.dll host"
+    'Go, no Notify'                 = "`"$here\probe-go.exe`" default"
+    'Go, signal.Notify'             = "`"$here\probe-go.exe`" notify"
+    'Java, shutdown hook'           = "`"$java`" -cp . Probe"
+    'PowerShell 7'                  = "`"$pwsh`" -NoProfile -ExecutionPolicy Bypass -File probe7.ps1"
+    'Windows PowerShell 5.1'        = "`"$ps5`" -NoProfile -ExecutionPolicy Bypass -File probe5.ps1"
+    'Node.js, no handlers'          = "`"$node`" probe.cjs default"
+    'Node.js, process.on()'         = "`"$node`" probe.cjs handlers"
+    'Rust, no handlers'             = "`"$here\probe-rust.exe`" default"
+    'Rust, tokio::signal::windows'  = "`"$here\probe-rust.exe`" tokio"
+    'Rust, ctrlc'                   = "`"$here\probe-rust.exe`" ctrlc"
+    'Electron, no signal handlers'  = "`"$electron`" probe.cjs default"
+    'Electron, process.on()'        = "`"$electron`" probe.cjs handlers"
+}
+foreach ($probe in $probes.Keys) {
+    foreach ($signal in '-SIGINT', '-SIGBREAK', '-SIGCLOSE', '-SIGTERM', '-SIGSHUTDOWN', '-SIGCLOSE --close-ends-process') {
+        $cases.Add(@{ name = "$probe | $signal"; start = $probes[$probe]; send = "$signal --json"; limit = 20 })
+    }
+}
+
+function Add-Recipe([string]$name, [string]$start, [string]$send, [string]$want, [hashtable]$more = @{}) {
+    $cases.Add(@{ name = "recipe: $name"; start = $start; send = $send; want = $want } + $more)
+}
+
+$send = Get-RecipeCommand 'Stop a PowerShell script'
+Add-Recipe 'PowerShell script, 5.1' $probes['Windows PowerShell 5.1'] $send '^finally$'
+Add-Recipe 'PowerShell script, 7' $probes['PowerShell 7'] $send '^clean; finally$'
+
+# An encode in real time, so that it is still running when the signal comes. Ended by force, the same check has to
+# fail: it shows that the check can tell.
+$encode = "`"$ffmpeg`" -y -re -f lavfi -i testsrc=size=320x240:rate=30 -t 60 `"<LOG>.mp4`""
+Add-Recipe 'ffmpeg' $encode (Get-RecipeCommand 'Stop a recording') '^$' @{
+    ready = 5; check = { param($log) Test-Video "$log.mp4" }
+}
+Add-Recipe 'ffmpeg, ended by force instead' $encode '-SIGKILL --allow-terminate --wait=5000' '^$' @{
+    ready = 5; check = { param($log) -not (Test-Video "$log.mp4") }
+}
+
+$send = Get-RecipeCommand 'Stop a server so it saves'
+Add-Recipe 'server, Generic Host' $probes['.NET 10, Generic Host'] $send '^ApplicationStopping; ApplicationStopped'
+Add-Recipe 'server that ignores Ctrl+C is ended' "`"$node`" server.js stubborn" $send '^SIGINT$' @{ limit = 70 }
+Add-Recipe 'server that saves on a console close' "`"$node`" server.js close" '-SIGCLOSE --close-ends-process=60000' `
+    '^SIGHUP; saved$' @{ limit = 70 }
+
+$send = Get-RecipeCommand 'Close a desktop app'
+Add-Recipe 'Electron window' $probes['Electron, no signal handlers'] $send `
+    '^window close; window-all-closed; before-quit; exit event$'
+Add-Recipe 'WinForms' "`"$here\probe-windows.exe`" forms" $send '^FormClosing TaskManagerClosing$'
+Add-Recipe 'WPF' "`"$here\probe-windows.exe`" wpf" $send '^Closing$'
+Add-Recipe 'window that refuses is ended' "`"$electron`" probe.cjs refuse" $send '^window close$'
+# 6: refused, with nothing forced.
+Add-Recipe 'tray app is refused' "`"$electron`" probe.cjs tray" $send '^$' @{ exit = 6; stays = $true; limit = 3 }
+Add-Recipe 'tray app, --allow-end-session' "`"$electron`" probe.cjs tray" "$send --allow-end-session" ''
+
+$npm = 'cmd.exe /d /c npm run -s' # as a shell starts npm: cmd.exe, node, cmd.exe, node
+$recipe = "`"$node`" recipe.mjs recipes.md"
+$heading = 'Stop a whole tree'
+$send = Get-RecipeCommand $heading 1 # the one with --end-batch-prompt
+Add-Recipe 'tree, npm run' "$npm save" (Get-RecipeCommand $heading) '^SIGINT; saved$'
+Add-Recipe 'tree, a server without a handler' "$npm plain" $send '^$'
+Add-Recipe 'tree, a server that ignores Ctrl+C is ended' "$npm stubborn" $send '^SIGINT$'
+# The watcher gets the Ctrl+C too, and may end the server before it has saved.
+Add-Recipe 'tree, node --watch' "$npm watch" $send '^SIGINT(; saved)?$'
+Add-Recipe 'tree, in Node.js' "$recipe `"$heading`" $npm plain" '' 'recipe done'
+
+$run = "$recipe `"Stop an MCP server`""
+Add-Recipe 'MCP, a server that saves' "$run $npm save" '' '^SIGINT; .*saved.*recipe done$'
+Add-Recipe 'MCP, a server without a handler' "$run $npm plain" '' 'recipe done'
+Add-Recipe 'MCP, a server that ignores Ctrl+C' "$run $npm stubborn" '' '^SIGINT; .*recipe done'
+Add-Recipe 'MCP, server-everything through npx' "$run cmd.exe /d /c npx --no-install mcp-server-everything" '' `
+    '^MCP server answered; .*recipe done' @{ childFolder = "$Runtimes\mcp" }
+Add-Recipe 'MCP, in Python' "`"$python`" mcp.py python $npm save" '' '^SIGINT; .*saved.*recipe done$'
+
+Add-Recipe 'a shutdown handler under test' "$recipe `"Test a shutdown handler`"" '' '^SIGINT; saved; recipe done$'
+
+# The dump goes to the JVM's stdout: here, to a file as well.
+$dumping = "`"$java`" -XX:+UnlockDiagnosticVMOptions -XX:+LogVMOutput -XX:LogFile=`"<LOG>.dump`" -cp . Probe"
+Add-Recipe 'thread dump' $dumping (Get-RecipeCommand 'Get a thread dump') '^$' @{
+    stays = $true; limit = 2; check = { param($log, $target)
+        (Select-String -Path "$log.dump" -Pattern 'Full thread dump' -Quiet) -and
+        ((& "$Runtimes\java\bin\jcmd.exe" $target.Id Thread.print | Out-String) -match 'Full thread dump')
+    }
+}
+
+function Start-Case([hashtable]$case, [int]$number) {
+    $case.log = Join-Path $logs ('{0:D3}.txt' -f $number)
+    $env:PROBE_LOG = $case.log
+    $env:PROBE_CWD = $case.childFolder
+    if (-not $case.limit) { $case.limit = 30 }
+    $case.state = 'starting'
+    $case.since = [Diagnostics.Stopwatch]::StartNew()
+    $case.target = New-Object Target $case.start.Replace('<LOG>', $case.log), $here
+}
+
+function Send-Signal([hashtable]$case) {
+    $info = New-Object Diagnostics.ProcessStartInfo $wk, "$($case.send) $($case.target.Id)"
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $case.cli = [Diagnostics.Process]::Start($info)
+    # Read while it runs: with a full pipe it would wait for a reader and never exit.
+    $case.stdout = $case.cli.StandardOutput.ReadToEndAsync()
+    $case.stderr = $case.cli.StandardError.ReadToEndAsync()
+}
+
+# Moves a case one step on; $true once it's over.
+function Step-Case([hashtable]$case) {
+    $seconds = $case.since.Elapsed.TotalSeconds
+    $gone = $case.target.Exited
+    if ($case.state -eq 'starting') {
+        if (-not $case.send) { $ready = $true }
+        elseif ($case.ready) { $ready = $seconds -ge $case.ready }
+        else { $ready = Test-Path "$($case.log).ready" }
+        if ($ready -and -not $gone) {
+            $case.state = 'ready'
+            $case.since.Restart()
+        } elseif ($gone -or $seconds -gt 60) {
+            $case.outcome = 'never got ready'
+            return $true
+        }
+        return $false
+    }
+    if ($case.state -eq 'ready') {
+        if ($seconds -lt 0.5) { return $false } # into its sleep
+        if ($case.send) { Send-Signal $case }
+        $case.state = 'sent'
+        $case.since.Restart()
+        return $false
+    }
+    if ($gone -and -not $case.outcome) { $case.outcome = 'exited 0x{0:X8} after {1:N1} s' -f $case.target.ExitCode, $seconds }
+    if ($case.cli -and -not $case.cli.HasExited) {
+        # Its own waits end within a minute; one that hangs is ended, and shows as cli -1.
+        if ($seconds -gt $case.limit + 60) { $case.cli.Kill() }
+        return $false
+    }
+    # What the target started gets 3 seconds to go, too.
+    if ($gone) {
+        if (-not $case.goneAt) { $case.goneAt = $seconds }
+        return $case.target.Running -eq 0 -or $seconds -gt $case.goneAt + 3
+    }
+    if ($seconds -le $case.limit) { return $false }
+    $case.outcome = "still running after $($case.limit) s"
+    $true
+}
+
+function Get-Result([hashtable]$case) {
+    $log = @(Get-Content $case.log -ErrorAction SilentlyContinue) -join '; '
+    $left = if ($case.target.Exited) { $case.target.Running } else { 0 }
+    $line = "$($case.name) | $($case.outcome) | log: $log"
+    if ($left -gt 0) { $line += " | $left left running" }
+    if ($case.cli) {
+        $output = ($case.stdout.Result + $case.stderr.Result).Trim() -replace '\s+', ' '
+        $line += " | cli $($case.cli.ExitCode): $output"
+    }
+    if ($case.name -notlike 'recipe: *') { return $line }
+    $ok = $case.outcome -ne 'never got ready' -and $case.target.Exited -ne [bool]$case.stays -and $left -eq 0 -and
+    $log -match $case.want -and (-not $case.cli -or $case.cli.ExitCode -eq [int]$case.exit) -and
+    (-not $case.check -or (& $case.check $case.log $case.target))
+    "$(if ($ok) { 'PASS' } else { 'FAIL' }) $line"
+}
+
+if (Test-Path $logs) { Remove-Item -Recurse -Force $logs }
+New-Item -ItemType Directory $logs | Out-Null
+[Target]::ClearCtrlCIgnore()
+Add-Type -Path (Join-Path $here 'windows.cs') -OutputAssembly (Join-Path $here 'probe-windows.exe') `
+    -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms, PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+
+$windows = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$out = New-Object System.Collections.Generic.List[string]
+$out.Add("Windows $($windows.EditionID) $($windows.DisplayVersion), build $($windows.CurrentBuild).$($windows.UBR)")
+$out.Add("windows-kill: $(Get-FirstLine $wk '--version')")
+$out.Add("Python: $(Get-FirstLine $python '--version')")
+$out.Add(".NET: $((& $dotnet --list-runtimes | ForEach-Object { ($_ -split ' ')[0, 1] -join ' ' }) -join ', ')")
+$out.Add("Java: $(Get-FirstLine $java '-version')")
+$out.Add("PowerShell: $(Get-FirstLine $pwsh '--version'), Windows PowerShell $($PSVersionTable.PSVersion)")
+$out.Add("Node.js: $(Get-FirstLine $node '--version')")
+$out.Add("Electron: $((Get-Content "$Runtimes\electron\version" -ErrorAction SilentlyContinue))")
+$out.Add("ffmpeg: $(Get-FirstLine $ffmpeg '-version')")
+$out.Add((Get-Content (Join-Path $here 'versions.txt'))) # what build.sh built with
+$out.Add('')
+
+# The recipes first: one of them waits 55 seconds, and the others run meanwhile.
+$selected = @($cases | Where-Object { $_.name -match $Only } | Where-Object { $_.name -like 'recipe: *' }) +
+@($cases | Where-Object { $_.name -match $Only } | Where-Object { $_.name -notlike 'recipe: *' })
+$running = @()
+$next = 0
+$terminal = 'not seen'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+try {
+    while ($next -lt $selected.Count -or $running.Count -gt 0) {
+        while ($next -lt $selected.Count -and $running.Count -lt $atOnce) {
+            $case = $selected[$next]
+            $running += $case # before it starts: the cleanup below sees it
+            $next++
+            Start-Case $case $next
+            # Only looked at: with a visible window, a new console may open in Windows Terminal.
+            if (Get-Process WindowsTerminal -ErrorAction SilentlyContinue) { $terminal = 'seen' }
+        }
+        foreach ($case in $running) {
+            if (Step-Case $case) {
+                $case.result = Get-Result $case
+                $case.target.Dispose()
+            }
+        }
+        $running = @($running | Where-Object { -not $_.result })
+        Start-Sleep -Milliseconds 50
+    }
+} finally {
+    foreach ($case in $running) { if ($case.target) { $case.target.Dispose() } }
+    $out.Insert($out.Count - 1, "Windows Terminal: $terminal")
+    foreach ($case in $selected) { if ($case.result) { $out.Add($case.result) } }
+    $out.Add(('DONE: {0} of {1} cases, {2} recipes failed, {3:N0} s' -f @($selected | Where-Object { $_.result }).Count,
+            $selected.Count, @($selected | Where-Object { $_.result -like 'FAIL *' }).Count, $clock.Elapsed.TotalSeconds))
+    $out | Set-Content $results
+}
+$out
