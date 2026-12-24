@@ -10,6 +10,10 @@ Still a beta: details may change before 4.0.0.
   - a missing or protected process, or a service that couldn't be stopped, gave its own error from a call with a wait, a tree send or a service stop. It is `WK_ERR_CANCELLED` now. The Rust package shows this too, as `ErrorKind::Cancelled`.
   - an invalid PID or signal without a wait, an invalid signal with a handle, and a `NULL` handle gave `WK_ERR_CANCELLED`. They are `WK_ERR_INVALID_ARGUMENT` now.
 - `wk_stop_service` with `force_after_ms` checks once more, right before the stop, that the service has its process to itself. It read that and didn't use it.
+- `close_end_ms` with a signal other than `WK_SIGCLOSE` is `WK_ERR_INVALID_ARGUMENT`, and nothing is sent. It was accepted and ignored. 0 still means off, with any signal. The same goes for `close_end_ms` in C++, `CloseEndsProcess` in .NET and Go, `closeEndsProcess` in Java and `close_ends_process` in Rust; the command line and the npm, Python and PowerShell packages refused it already.
+
+### .NET, Java and Rust packages
+- A zero `CloseEndsProcess` (`closeEndsProcess`, `close_ends_process`) is refused, and nothing is sent: `ArgumentOutOfRangeException` in .NET, `IllegalArgumentException` in Java, `ErrorKind::InvalidArgument` in Rust. It was accepted as 1 ms, so the process was ended almost at once. A positive time under 1 ms is still 1 ms. In Go, zero still means not set.
 
 ### .NET package
 - `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.

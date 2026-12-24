@@ -177,7 +177,9 @@ impl Options {
     }
 
     /// [`Signal::Close`] only: wait up to this long (at most an hour) for the close handler to return, then
-    /// end the process if it's still running, as Windows does on a real console close. Not for trees.
+    /// end the process if it's still running, as Windows does on a real console close. A positive time under
+    /// 1 ms is 1 ms. A zero time, another signal, or a tree is [`ErrorKind::InvalidArgument`], and nothing is
+    /// sent.
     pub fn close_ends_process(mut self, within: Duration) -> Self {
         self.close_ends_process = Some(within);
         self
@@ -245,7 +247,8 @@ impl Options {
             None => sys::WK_METHOD_DEFAULT,
         };
         let close_end_ms = match self.close_ends_process {
-            Some(d) => ms(d, sys::WK_CLOSE_END_MS_MAX)?.max(1),
+            Some(d) if d.is_zero() => return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // 0 is off in C
+            Some(d) => ms(d, sys::WK_CLOSE_END_MS_MAX)?,
             None => 0,
         };
         let opts = sys::wk_options {
@@ -975,6 +978,25 @@ mod tests {
             kill(pid, Signal::Int, &end_prompt).unwrap_err().kind,
             ErrorKind::InvalidArgument
         );
+    }
+
+    /// `close_ends_process` takes a time above zero (under 1 ms is 1 ms), and `Signal::Close` only.
+    #[test]
+    fn close_ends_process_needs_a_time_and_signal_close() {
+        let pid = 0x7FFF_FFF0; // no such process, and a valid PID
+        let zero = Options::new().close_ends_process(Duration::ZERO);
+        let err = kill(pid, Signal::Close, &zero).unwrap_err();
+        assert_eq!((err.kind, err.pid), (ErrorKind::InvalidArgument, pid));
+        assert!(kill_tree(pid, Signal::Close, &zero).is_err() && stop_service("wk-x", &zero).is_err());
+        let nano = Options::new().close_ends_process(Duration::from_nanos(1));
+        assert_eq!(nano.raw(Signal::Close).unwrap().0.close_end_ms, 1);
+        assert_ne!(
+            kill(pid, Signal::Close, &nano).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+        for signal in [Signal::Int, Signal::Break, Signal::Shutdown, Signal::Term, Signal::Kill] {
+            assert_eq!(kill(pid, signal, &nano).unwrap_err().kind, ErrorKind::InvalidArgument);
+        }
     }
 
     /// Each option becomes its bit or field in the library's structs; each method's bit maps back to it.

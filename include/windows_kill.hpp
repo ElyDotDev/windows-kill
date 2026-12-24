@@ -116,7 +116,10 @@ constexpr flag operator&(flag a, flag b) noexcept {
 struct options {
     method methods = method::defaults;
     flag flags = flag::none;
-    /* wk_options.close_end_ms: for sigclose, end the process after waiting this long for its handler. */
+    /*
+     * wk_options.close_end_ms: for sigclose, end the process after waiting this long for its handler. 0: don't.
+     * Any other value with another signal is status::invalid_argument, and nothing is sent.
+     */
     std::uint32_t close_end_ms = 0;
 };
 

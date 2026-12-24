@@ -143,6 +143,32 @@ void test_rejects_close_end_ms_over_max() {
     CHECK(send_pid(kNoSuchPid, WK_SIGCLOSE, &opts).status == WK_ERR_INVALID_ARGUMENT);
 }
 
+/* close_end_ms is for WK_SIGCLOSE: with another signal it is refused by every call, 0 (off) never. */
+void test_close_end_ms_needs_sigclose() {
+    wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 1};
+    int not_a_process = 0; /* never looked at: the options come first */
+    for (const wk_signal sig : {WK_SIGBREAK, WK_SIGINT, WK_SIGSHUTDOWN, WK_SIGTERM, WK_SIGKILL}) {
+        for (const std::uint32_t ms : {1u, WK_CLOSE_END_MS_MAX}) {
+            opts.close_end_ms = ms;
+            wk_process_result r{};
+            wk_process_result* entries = nullptr;
+            wk_tree_result t{};
+            CHECK(send_pid(kNoSuchPid, sig, &opts).status == WK_ERR_INVALID_ARGUMENT);
+            CHECK(send_handle(&not_a_process, sig, &opts).status == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_wait(kNoSuchPid, sig, &opts, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_wait_handle(&not_a_process, sig, &opts, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_tree(kNoSuchPid, sig, &opts, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+        }
+        opts.close_end_ms = 0;
+        CHECK(send_pid(kNoSuchPid, sig, &opts).status != WK_ERR_INVALID_ARGUMENT);
+    }
+    for (const std::uint32_t ms : {0u, 1u, WK_CLOSE_END_MS_MAX}) {
+        opts.close_end_ms = ms;
+        CHECK(send_pid(kNoSuchPid, WK_SIGCLOSE, &opts).status != WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait(kNoSuchPid, WK_SIGCLOSE, &opts, nullptr, nullptr, nullptr) != WK_ERR_INVALID_ARGUMENT);
+    }
+}
+
 /*
  * A caller built against the first, 3-field wk_options passes struct_size 12. It is accepted, and
  * close_end_ms (past its struct) is not read: garbage there must not be rejected. 11 is too small.
@@ -835,15 +861,15 @@ void test_enabled_methods() {
 void test_resolve_options_expands_defaults() {
     using namespace wk::core;
     std::uint32_t methods = 0, flags = 0, close_end_ms = 0;
-    CHECK(resolve_options(nullptr, methods, flags, close_end_ms));
+    CHECK(resolve_options(nullptr, WK_SIGINT, methods, flags, close_end_ms));
     CHECK(methods == kDefaultMethods);
     wk_options zero{sizeof(wk_options), WK_METHOD_NONE, 0, 0};
-    CHECK(!resolve_options(&zero, methods, flags, close_end_ms));
+    CHECK(!resolve_options(&zero, WK_SIGINT, methods, flags, close_end_ms));
     wk_options marker{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
-    CHECK(resolve_options(&marker, methods, flags, close_end_ms));
+    CHECK(resolve_options(&marker, WK_SIGINT, methods, flags, close_end_ms));
     CHECK(methods == (kDefaultMethods | WK_METHOD_TERMINATE));
     wk_options narrowed{sizeof(wk_options), WK_METHOD_WINDOW_CLOSE, 0, 0};
-    CHECK(resolve_options(&narrowed, methods, flags, close_end_ms));
+    CHECK(resolve_options(&narrowed, WK_SIGINT, methods, flags, close_end_ms));
     CHECK(methods == WK_METHOD_WINDOW_CLOSE);
 }
 
@@ -1296,6 +1322,7 @@ int main(int argc, char** argv) {
     test_rejects_unknown_signal();
     test_rejects_short_options_struct();
     test_rejects_close_end_ms_over_max();
+    test_close_end_ms_needs_sigclose();
     test_accepts_older_options_size();
     test_valid_request_reports_no_method_off_windows();
     test_send_validates_signal();

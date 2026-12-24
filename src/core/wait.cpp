@@ -83,10 +83,10 @@ bool resolve_wait(const wk_wait_options* in, wk_signal sig, Wait& out) {
 }
 
 /* The options' flags (for the trace flag), and whether they suit a tree; false if they are invalid. */
-bool check_options(const wk_options* opts, bool tree, std::uint32_t& flags) {
+bool check_options(const wk_options* opts, wk_signal sig, bool tree, std::uint32_t& flags) {
     std::uint32_t methods = 0;
     std::uint32_t close_end_ms = 0;
-    if (!wk::core::resolve_options(opts, methods, flags, close_end_ms)) {
+    if (!wk::core::resolve_options(opts, sig, methods, flags, close_end_ms)) {
         return false;
     }
     return !tree || (close_end_ms == 0 && (flags & WK_FLAG_ALLOW_CONSOLE_WIDE) == 0);
@@ -97,7 +97,7 @@ bool single_args_ok(const wk_process_result* result, const wk_wait_options* wait
                     Wait& w, std::uint32_t& flags) {
     return (result == nullptr || size_ok(result->struct_size, WK_PROCESS_RESULT_SIZE_4_0)) &&
            wk::core::valid_signal(sig) && resolve_wait(wait, sig, w) && w.tree_flags == 0 &&
-           check_options(opts, false, flags);
+           check_options(opts, sig, false, flags);
 }
 
 /*
@@ -826,8 +826,8 @@ wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, c
         if (name == nullptr || name[0] == L'\0' ||
             (result != nullptr && !size_ok(result->struct_size, WK_PROCESS_RESULT_SIZE_4_0)) ||
             !resolve_wait(wait, WK_SIGTERM, w) || w.tree_flags != 0 ||
-            !wk::core::resolve_options(opts, methods, flags, close_end_ms) ||
-            (opts != nullptr && opts->methods != WK_METHOD_DEFAULT) || close_end_ms != 0 ||
+            !wk::core::resolve_options(opts, WK_SIGTERM, methods, flags, close_end_ms) || /* no close_end_ms */
+            (opts != nullptr && opts->methods != WK_METHOD_DEFAULT) ||
             (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0) {
             return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
         }
@@ -860,7 +860,7 @@ wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* op
     try {
         Wait w;
         std::uint32_t flags = 0;
-        if (!resolve_wait(wait, sig, w) || !check_options(opts, true, flags) || !wk::core::valid_pid(pid) ||
+        if (!resolve_wait(wait, sig, w) || !check_options(opts, sig, true, flags) || !wk::core::valid_pid(pid) ||
             !wk::core::valid_signal(sig) || !size_ok(stride, WK_PROCESS_RESULT_SIZE_4_0) ||
             stride > wk::core::kMaxStructSize) {
             t.status = WK_ERR_INVALID_ARGUMENT;

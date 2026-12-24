@@ -100,7 +100,7 @@ enum {
 typedef int32_t wk_status;
 enum {
     WK_OK = 0,
-    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options struct (or close_end_ms too large) */
+    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options (see wk_options) */
     WK_ERR_NO_SUCH_PROCESS = 2,    /* ESRCH */
     WK_ERR_PERMISSION = 3,         /* EPERM */
     WK_ERR_NOT_ATTACHED = 4,       /* target has no console and console methods can't reach it */
@@ -307,7 +307,8 @@ typedef struct wk_options {
      * keeps the process running. Otherwise, behave like a real console close: wait up to this many
      * milliseconds for the target's close handler, then end the process (exit code 0xC000013A) if it
      * is still running. Windows itself allows 5000. wk_send can take that long. At most
-     * WK_CLOSE_END_MS_MAX; larger values are WK_ERR_INVALID_ARGUMENT.
+     * WK_CLOSE_END_MS_MAX; larger values are WK_ERR_INVALID_ARGUMENT. So is any value but 0 with another
+     * signal, with nothing sent, since 4.0.0-beta.22 (before, it was ignored).
      */
     uint32_t close_end_ms;
 } wk_options;
