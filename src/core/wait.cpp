@@ -157,23 +157,33 @@ Waited wait_for(HANDLE process, wk_cancel* cancel, DWORD ms) {
 }
 
 /* TerminateProcess through the held handle, with the caller's trace and exit-code flags. Once cancelled, never:
-   WK_ERR_CANCELLED. */
+   WK_ERR_CANCELLED, also when the cancel comes while one that is exiting already is given time to finish. */
 wk_result force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     if (cancel != nullptr) {
         AcquireSRWLockExclusive(&cancel->lock); /* wk_cancel_set takes it too: a force and a cancel never cross */
     }
     bool tried = false;
+    bool exiting = false;
     wk_result r{};
     r.status = WK_ERR_CANCELLED;
     if (cancel == nullptr || !cancel->set) {
-        /* No trace under the lock: a write to a full stderr pipe would hold up wk_cancel_set. */
-        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE,
-                              WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE), 0};
-        wk_send_handle(process, WK_SIGKILL, &opts, &r); /* fails if it has exited */
+        /* No trace and no wait under the lock: a write to a full stderr pipe, say, would hold up wk_cancel_set. */
+        wk::core::Request request{GetProcessId(process), WK_SIGKILL,
+                                  WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE)};
+        request.process = process;
+        request.exiting = &exiting;
+        r = wk::core::dispatch_send(request, WK_METHOD_TERMINATE); /* fails if it has exited */
         tried = true;
     }
     if (cancel != nullptr) {
         ReleaseSRWLockExclusive(&cancel->lock);
+    }
+    if (exiting) { /* the wait terminate() would have done; nothing is ended after it */
+        const Waited waited = wait_for(process, cancel, wk::core::kExitingWaitMs);
+        if (waited != Waited::Timeout) {
+            r = wk_result{};
+            r.status = waited == Waited::Exited ? WK_ERR_NO_SUCH_PROCESS : WK_ERR_CANCELLED;
+        }
     }
     if (tried && (flags & WK_FLAG_DEBUG_TRACE) != 0) {
         std::fprintf(stderr, "[windows-kill] method=terminate (force_after) status=%d win32_error=%lu\n",

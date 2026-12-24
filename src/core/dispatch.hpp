@@ -41,6 +41,11 @@ struct Request {
      * WINDOW_CLOSE uses KERNEL32_LOOKUP's for console programs, does so only if that one is enabled.
      */
     std::uint32_t methods = 0;
+    /*
+     * TERMINATE, for a caller that holds a lock: set to true if the process can't be ended because it is exiting
+     * already, instead of waiting for it here. nullptr: wait.
+     */
+    bool* exiting = nullptr;
 };
 
 struct Outcome {

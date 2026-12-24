@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -965,6 +966,87 @@ void test_kill_an_exiting_process(bool by_tree, bool finishes) {
 }
 
 /*
+ * A later child that is exiting already when force_after's look finds it, so the call waits for it. It has been ended
+ * here before the look (the root can't exit, nor the look begin, until then) and can't finish by itself. 300 ms after
+ * the root was let go:
+ *   - by a cancel: that ends the wait, and the child is reported as left by a cancel. wk_cancel_set waiting for the
+ *     call instead would only set it once the 1000 ms are over, and the child would be "permission denied".
+ *   - or it finishes: it is gone.
+ * A machine that stalls so that the 300 ms end before the wait begins, or after it is over, gets another try.
+ */
+void test_late_child_exiting(bool by_cancel) {
+    const std::wstring late = g_dir + L"\\swxl.ready";
+    for (int tries = 1;; ++tries) {
+        DeleteFileW((g_dir + L"\\swx.ready").c_str());
+        DeleteFileW(late.c_str());
+        const Job job;
+        Child root;
+        DWORD pid = 0;
+        if (!job.start(g_node, L"\"" + g_dir + L"\" swx 0 late-on-signal=0", CREATE_NEW_CONSOLE, root) ||
+            !read_pid(g_dir + L"\\swx.ready", kReadyTimeoutMs, pid)) {
+            std::fprintf(stderr, "could not start the root of the exiting child\n");
+            ++failures;
+            release(root);
+            return;
+        }
+        wk_cancel* const cancel = wk_cancel_create();
+        CHECK(cancel != nullptr);
+        std::atomic<ULONGLONG> let_go{0};
+        DWORD child = 0;
+        std::unique_ptr<ExitHolder> child_holder;
+        const auto child_may_exit = [&let_go, cancel, by_cancel] {
+            if (let_go == 0 || GetTickCount64() < let_go + 300) {
+                return false;
+            }
+            if (by_cancel) {
+                wk_cancel_set(cancel);
+            }
+            return !by_cancel;
+        };
+        const auto root_may_exit = [&] { /* asked once the root has been ended */
+                                         if (read_pid(late, kReadyTimeoutMs, child)) {
+                                             child_holder = std::make_unique<ExitHolder>(child, child_may_exit);
+                                             const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, child);
+                                             CHECK(process != nullptr && TerminateProcess(process, 1));
+                                             if (process != nullptr) {
+                                                 CloseHandle(process);
+                                             }
+                                         }
+                                         let_go = GetTickCount64();
+                                         return true;
+        };
+        const wk_wait_options w = waiting(10000, 2000);
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        {
+            const ExitHolder holder(pid, root_may_exit);
+            CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
+        }
+        child_holder.reset();
+        wk_cancel_free(cancel);
+        release(root);
+        CHECK(t.count == 2 && entries != nullptr);
+        if (entries == nullptr || t.count != 2) {
+            wk_free_results(entries);
+            return;
+        }
+        const wk_process_result first = entries[0];
+        const wk_process_result second = entries[1];
+        wk_free_results(entries);
+        std::printf("late child exiting, %s, try %d: pid=%u status=%d win32=%u\n", by_cancel ? "cancelled" : "finishes",
+                    tries, second.pid, second.status, second.win32_error);
+        if ((second.pid == 0 || second.status == WK_ERR_PERMISSION) && tries < 3) {
+            continue;
+        }
+        CHECK(first.pid == pid && first.status == WK_OK && first.forced == 1 && first.exited == 1);
+        CHECK(second.pid == child && second.forced == 0 && second.method_used == 0 && second.exited == -1);
+        CHECK(second.status == (by_cancel ? WK_ERR_SYSTEM : WK_ERR_NO_SUCH_PROCESS));
+        CHECK(second.win32_error == (by_cancel ? static_cast<uint32_t>(ERROR_CANCELLED) : 0u));
+        return;
+    }
+}
+
+/*
  * The look for later children and WK_TREE_END_BATCH_PROMPT. A batch file's node starts a chain of six at its Ctrl+C.
  * force_after ends the node, which can't exit until the last of the six has been ended: so the look waits its 1000 ms
  * for the node, and then takes a round for each of the six.
@@ -1451,6 +1533,9 @@ int wmain(int argc, wchar_t* argv[]) {
     for (const bool by_tree : {false, true}) {
         test_kill_an_exiting_process(by_tree, true);
         test_kill_an_exiting_process(by_tree, false);
+    }
+    for (const bool by_cancel : {true, false}) {
+        test_late_child_exiting(by_cancel);
     }
     test_tree_handle();
     test_tree_handle_to_self();

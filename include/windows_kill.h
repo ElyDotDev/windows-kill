@@ -227,7 +227,9 @@ typedef uint32_t wk_method;
 
 /*
  * Required for WK_SIGKILL. TerminateProcess ends the process at once, with no cleanup, and its
- * children keep running.
+ * children keep running. Windows refuses to end one that is exiting already: since 4.0.0-beta.22 the call
+ * then waits up to 1000 ms for it (in a tree, for each such process), also without a wait asked for, and
+ * reports WK_ERR_NO_SUCH_PROCESS once it has exited, or else WK_ERR_PERMISSION.
  */
 #define WK_FLAG_ALLOW_TERMINATE 0x00000008u
 
