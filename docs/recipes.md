@@ -83,13 +83,13 @@ if (!(await exits(child, 2000))) {
     await killTree(child, 'SIGINT', { forceAfter: 3000, endBatchPrompt: true });
   } catch {
     // Some process couldn't get the Ctrl+C, or a skipped cmd.exe is still running: end what's left.
-    const forced = await killTree(child, 'SIGKILL', { wait: 5000, reject: false }); // ok: the tree is gone within 5 s
+    const forced = await killTree(child, 'SIGKILL', { wait: 5000, reject: false }); // ok: every process found is gone within 5 s
     if (!forced.ok) console.warn('MCP server: some processes are still running', forced.processes);
   }
 }
 ```
 
-Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send signals the processes it finds when it starts; one started after that gets no signal. But when a process is ended by force (`SIGKILL`, `forceAfter`), what it started meanwhile is ended too. A tree is found from its root, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.0.0). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send signals the processes it finds when it starts; one started after that gets no signal. But when a process is ended by force (`SIGKILL`, `forceAfter`), what it started meanwhile is ended too. A tree is found from its root, through each parent, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.0.0). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
 
 ## Test a shutdown handler on Windows CI
 

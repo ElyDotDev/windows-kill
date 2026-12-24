@@ -640,6 +640,8 @@ typedef struct wk_tree_result {
  *   - It looks only under what the call ended (with WK_SIGKILL, also under one that exited just before its turn). What
  *     a skipped cmd.exe starts next, or the process WK_TREE_DESCENDANTS_ONLY leaves alone, is their own work going on:
  *     not ended, and not in the results. The same for one that exited by itself before force_after_ms.
+ *   - It can't find what a new child started if that child exited by itself before a look found it: nothing then links
+ *     the grandchild to the tree. It goes on running, isn't in the results, and they can still all be ok.
  *   - A cancel stops it after force_after_ms, but not for WK_SIGKILL, which goes to all of the tree.
  *
  * A skipped cmd.exe running a batch file still asks "Terminate batch job (Y/N)?" when a child of its exits with
