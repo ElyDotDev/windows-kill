@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/server-everything": "2.5.0"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "scripts": {
+    "save": "node server.js save",
+    "plain": "node server.js plain",
+    "stubborn": "node server.js stubborn",
+    "watch": "node --watch server.js save"
+  }
+}
