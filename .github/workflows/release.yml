@@ -170,6 +170,21 @@ jobs:
       - name: Package
         shell: pwsh
         run: ./scripts/package-release.ps1 -Build build-msvc -Out dist -Tag $env:TAG
+      # The shared scenarios' target (tests/vectors/scenarios.json), as in ci.yml, for the packages' tests below, all
+      # x64. A test program: it stays in scenario-targets/ and its own artifact, which nothing is packed from.
+      - name: The shared scenarios' target
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force scenario-targets/x64 | Out-Null
+          Copy-Item build-msvc/x64/Release/wk_scenario_target.exe scenario-targets/x64
+          Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
+      # The ARM64 one, for verify-arm64 only. A week: enough to run that job again after a failure.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm64-scenario-target
+          path: build-msvc/arm64/Release/wk_scenario_target.exe
+          if-no-files-found: error
+          retention-days: 7
       # The npm package: the addon and helpers of each architecture (each checked to be there and built
       # for its machine), tested here on x64, packed into dist/ next to the zips and added to
       # SHA256SUMS.txt.
@@ -250,6 +265,8 @@ jobs:
       # the zips, and SHA256SUMS.txt.
       - name: Rust, Go and .NET packages
         shell: pwsh
+        env:
+          WK_SCENARIOS_REQUIRED: '1' # .NET: without their target the shared scenarios fail, not skip
         run: |
           $arches = @(
             @{ Build = 'x64'; Wheel = 'win_amd64'; Rust = 'x86_64'; Go = 'amd64'; NuGet = 'win-x64' },
@@ -269,7 +286,7 @@ jobs:
           Copy-Item -Recurse include bindings/rust/native/
           Copy-Item -Recurse src/core, src/common bindings/rust/native/src/
           Push-Location bindings/rust
-          cargo test -- --test-threads=1
+          cargo test -- --test-threads=1 --include-ignored # the shared scenarios, which fail without their target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo package --allow-dirty --list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -423,6 +440,14 @@ jobs:
         with:
           name: python-wheels
           path: shipped
+      # For the npm and Python packages' tests below, laid out as in ci.yml.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm64-scenario-target
+          path: scenario-targets/arm64
+      - name: The shared scenarios' target
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false # a release never restores a cache another branch could have written
