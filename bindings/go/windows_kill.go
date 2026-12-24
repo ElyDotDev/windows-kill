@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+	"unicode/utf16"
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
@@ -442,4 +443,33 @@ func KillTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Optio
 	tree, err := KillTree(ctx, uint32(p.Pid), sig, opts)
 	runtime.KeepAlive(p) // its finalizer would close the handle that holds the PID
 	return tree, err
+}
+
+// countsAsElevated tells whether a token has more rights than the user's ordinary programs: it is elevated, or has the
+// uiAccess flag, which lets a program control elevated windows. A flag that can't be read counts as set.
+func countsAsElevated(tokenFlag func(class uint32) (uint32, error)) bool {
+	const tokenElevation, tokenUIAccess = 20, 26
+	for _, class := range []uint32{tokenElevation, tokenUIAccess} {
+		if value, err := tokenFlag(class); err != nil || value != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// isAbsoluteFolder tells whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path.
+// The library's own rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+func isAbsoluteFolder(path string) bool {
+	separator := func(c byte) bool { return c == '\\' || c == '/' }
+	drive := len(path) >= 3 && path[0]|0x20 >= 'a' && path[0]|0x20 <= 'z' && path[1] == ':' && separator(path[2])
+	unc := len(path) >= 5 && separator(path[0]) && separator(path[1]) && !separator(path[2])
+	if unc {
+		i := 2
+		for i < len(path) && !separator(path[i]) {
+			i++
+		}
+		device := i == 3 && (path[2] == '?' || path[2] == '.')
+		unc = !device && i+1 < len(path) && !separator(path[i+1])
+	}
+	return (drive || unc) && len(utf16.Encode([]rune(path))) < 32767
 }

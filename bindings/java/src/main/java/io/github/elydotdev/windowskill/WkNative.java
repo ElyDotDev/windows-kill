@@ -22,6 +22,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.IntFunction;
 
 /** windows_kill.dll through JNA (JNA's Native is com.sun.jna.Native): the C API's functions and structs, and finding and loading the DLL. */
 final class WkNative {
@@ -183,13 +184,13 @@ final class WkNative {
     private static Wk lib;
 
     /**
-     * The carried files, unpacked to the cache folder; refused in an elevated process: the cache is in the user's
-     * own profile, where their unelevated programs could swap the DLL for one that would then run elevated.
+     * The carried files, unpacked to the cache folder, unless elevated: the cache is in the user's own profile, where
+     * their other programs could swap the DLL for one that would then run with this process's rights.
      */
     static Path cacheFolder() {
         if (Elevation.elevated()) {
-            throw new IllegalStateException("windows-kill: this process runs elevated, so it won't load "
-                    + "windows_kill.dll from the user's cache folder; set -D" + DIR_PROPERTY
+            throw new IllegalStateException("windows-kill: this process runs elevated or with uiAccess, so it won't "
+                    + "load windows_kill.dll from the user's cache folder; set -D" + DIR_PROPERTY
                     + " to a folder only administrators can write, holding the DLL and its helpers");
         }
         return unpack();
@@ -206,7 +207,7 @@ final class WkNative {
         String dir = System.getProperty(DIR_PROPERTY);
         Path folder;
         if (dir != null && !dir.isEmpty()) {
-            folder = Paths.get(dir);
+            folder = libraryFolder(dir);
         } else {
             folder = cacheFolder();
         }
@@ -219,6 +220,15 @@ final class WkNative {
         }
         lib = loaded;
         return lib;
+    }
+
+    /** The folder in -Dwindowskill.dir. */
+    static Path libraryFolder(String dir) {
+        if (!isAbsoluteFolder(dir)) {
+            throw new IllegalStateException("windows-kill: -D" + DIR_PROPERTY
+                    + " is not an absolute path (or starts with \\\\?\\ or \\\\.\\): " + dir);
+        }
+        return Paths.get(dir);
     }
 
     static String architecture() {
@@ -247,6 +257,10 @@ final class WkNative {
      * program has loaded is never replaced.
      */
     static Path unpack() {
+        return unpack(System.getenv("LOCALAPPDATA"));
+    }
+
+    static Path unpack(String base) {
         String arch = architecture();
         Map<String, byte[]> files = new LinkedHashMap<>();
         MessageDigest sum;
@@ -266,10 +280,14 @@ final class WkNative {
             sum.update(data);
         }
         // Never the temp folder: other users may write there, and swap the DLL before it is loaded.
-        String base = System.getenv("LOCALAPPDATA");
         if (base == null || base.isEmpty()) {
             throw new IllegalStateException("windows-kill: LOCALAPPDATA is not set, so there is no private folder to "
                     + "write windows_kill.dll to; set -D" + DIR_PROPERTY + " instead");
+        }
+        if (!isAbsoluteFolder(base)) {
+            throw new IllegalStateException("windows-kill: LOCALAPPDATA is not an absolute path (or starts with "
+                    + "\\\\?\\ or \\\\.\\), so there is no private folder to write windows_kill.dll to; set -D"
+                    + DIR_PROPERTY + " instead: " + base);
         }
         StringBuilder hex = new StringBuilder();
         for (byte b : sum.digest()) {
@@ -304,6 +322,33 @@ final class WkNative {
         return dir;
     }
 
+    /**
+     * Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
+     * rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+     */
+    static boolean isAbsoluteFolder(String path) {
+        int size = path.length();
+        boolean drive = size >= 3
+                && (path.charAt(0) | 0x20) >= 'a'
+                && (path.charAt(0) | 0x20) <= 'z'
+                && path.charAt(1) == ':'
+                && separator(path.charAt(2));
+        boolean unc = size >= 5 && separator(path.charAt(0)) && separator(path.charAt(1)) && !separator(path.charAt(2));
+        if (unc) {
+            int i = 2;
+            while (i < size && !separator(path.charAt(i))) {
+                i++;
+            }
+            boolean device = i == 3 && (path.charAt(2) == '?' || path.charAt(2) == '.');
+            unc = !device && i + 1 < size && !separator(path.charAt(i + 1));
+        }
+        return (drive || unc) && size < 32767;
+    }
+
+    private static boolean separator(char c) {
+        return c == '\\' || c == '/';
+    }
+
     private static byte[] resource(String name) {
         try (InputStream in = WkNative.class.getResourceAsStream(name)) {
             if (in == null) {
@@ -320,9 +365,13 @@ final class WkNative {
         }
     }
 
-    /** Whether this process runs elevated (or that can't be told: then as if it did, the safe side). */
+    /**
+     * Whether this process runs elevated or with uiAccess (or that can't be told: then as if it did, the safe side).
+     */
     static final class Elevation {
         private Elevation() {}
+
+        static final int TOKEN_QUERY = 0x0008;
 
         // StdCallLibrary: Windows APIs are __stdcall, which differs from C calls on 32-bit Java.
         public interface Advapi32 extends StdCallLibrary {
@@ -339,24 +388,40 @@ final class WkNative {
         }
 
         static boolean elevated() {
-            final int tokenQuery = 0x0008;
-            final int tokenElevation = 20;
             Kernel32 kernel32 = Native.load("kernel32", Kernel32.class);
             Advapi32 advapi32 = Native.load("advapi32", Advapi32.class);
             PointerByReference token = new PointerByReference();
-            if (!advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), tokenQuery, token)) {
+            if (!advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), TOKEN_QUERY, token)) {
                 return true;
             }
             try {
-                Memory elevation = new Memory(4);
-                if (!advapi32.GetTokenInformation(
-                        token.getValue(), tokenElevation, elevation, 4, new IntByReference())) {
-                    return true;
-                }
-                return elevation.getInt(0) != 0;
+                return countsAsElevated(infoClass -> tokenFlag(advapi32, token.getValue(), infoClass));
             } finally {
                 kernel32.CloseHandle(token.getValue());
             }
+        }
+
+        /** A DWORD of the token's, such as TokenElevation. Null if it can't be read. */
+        static Integer tokenFlag(Advapi32 advapi32, Pointer token, int infoClass) {
+            Memory value = new Memory(4);
+            boolean read = advapi32.GetTokenInformation(token, infoClass, value, 4, new IntByReference());
+            return read ? value.getInt(0) : null;
+        }
+
+        /**
+         * Whether a token has more rights than the user's ordinary programs: it is elevated, or has the uiAccess flag,
+         * which lets a program control elevated windows. A flag that can't be read (null) counts as set.
+         */
+        static boolean countsAsElevated(IntFunction<Integer> tokenFlag) {
+            final int tokenElevation = 20;
+            final int tokenUIAccess = 26;
+            for (int infoClass : new int[] {tokenElevation, tokenUIAccess}) {
+                Integer value = tokenFlag.apply(infoClass);
+                if (value == null || value != 0) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

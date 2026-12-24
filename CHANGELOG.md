@@ -18,6 +18,10 @@ Still a beta: details may change before 4.0.0.
 ### .NET package
 - `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
 
+### Go, Java and Rust packages
+- They refuse a `LOCALAPPDATA` that isn't an absolute path, or starts with `\\?\` or `\\.\`, before writing anything. With a relative one, their files went under the current folder, and Go and Java loaded the DLL from there. Go and Java now fail with an error that says so; in Rust the methods that need a helper report it missing, as when `LOCALAPPDATA` isn't set. Java's `-Dwindowskill.dir` follows the same rule, so a relative folder there is refused too.
+- A program with `uiAccess` (an accessibility tool that can control elevated windows) no longer uses the folder in the user's profile, as an elevated one doesn't: other programs of the user could swap the files there. The same goes for a process whose rights can't be read. Give it the files as an elevated program does: next to the program in Go, with `-Dwindowskill.dir` in Java, with `set_helper_dir` in Rust.
+
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
 

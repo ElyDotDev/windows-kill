@@ -360,3 +360,38 @@ func TestErrorTextNamesTheReason(t *testing.T) {
 		t.Fatalf("%q", text)
 	}
 }
+
+// A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written.
+func TestUnpackRefusesARelativeFolder(t *testing.T) {
+	relative, err := os.MkdirTemp(".", "wk-relative")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(relative)
+	for _, base := range []string{relative, `\\?\` + t.TempDir()} {
+		t.Setenv("LOCALAPPDATA", base)
+		dir, err := unpack()
+		if err == nil || !strings.Contains(err.Error(), "LOCALAPPDATA is not an absolute path") {
+			t.Errorf("%s: %q %v", base, dir, err)
+		}
+		if _, err := os.Stat(filepath.Join(base, "windows-kill")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was written to: %v", base, err)
+		}
+	}
+}
+
+// The uiAccess flag can be read, and this program doesn't have it; a token that can't be read counts as elevated.
+func TestTheUIAccessFlagIsRead(t *testing.T) {
+	const uiAccess = 26 // TokenUIAccess
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer token.Close()
+	if value, err := tokenFlag(token, uiAccess); err != nil || value != 0 {
+		t.Errorf("uiAccess: %d %v", value, err)
+	}
+	if !countsAsElevated(func(class uint32) (uint32, error) { return tokenFlag(0, class) }) {
+		t.Error("no token, and not elevated")
+	}
+}
