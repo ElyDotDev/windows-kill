@@ -599,6 +599,10 @@ jobs:
           if ($start -ge 0 -and $end -ge $start) { $lines[$start..$end] >> $env:GITHUB_STEP_SUMMARY }
           '```' >> $env:GITHUB_STEP_SUMMARY
           exit $code
+      - name: Temporary - repeat the killTree chain
+        if: matrix.coverage && !cancelled()
+        shell: pwsh
+        run: node ../../.github/repeat-coverage-temp.mjs
 
   # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
   # Electron's main process, and in an Electron app packaged by electron-builder with the README's
