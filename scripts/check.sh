@@ -41,6 +41,7 @@ check_c() {
     step "c: Linux build" bash -c 'cmake -S "$repo" -B "$repo/out/check-linux" -DWK_WERROR=ON >/dev/null &&
         cmake --build "$repo/out/check-linux" --parallel >/dev/null'
     step "c: Linux tests" ctest --test-dir "$repo/out/check-linux" --output-on-failure -Q
+    step "c: samples" "$repo/scripts/check-samples.py" c
     step "c: MinGW x64 build" bash -c 'cmake -S "$repo" -B "$repo/out/check-mingw" \
         -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null &&
@@ -63,6 +64,7 @@ check_node() {
     for script in version-check build test typecheck lint format:check check; do
         step "node: $script" npm run -s "$script"
     done
+    step "node: samples" "$repo/scripts/check-samples.py" node
 }
 
 check_python() {
@@ -74,6 +76,7 @@ check_python() {
     step "python: mypy" uv run -q --locked --group dev mypy
     step "python: mypy (win32)" uv run -q --locked --group dev mypy --platform win32
     step "python: pytest" uv run -q --locked --group dev pytest -q
+    step "python: samples" "$repo/scripts/check-samples.py" python
     step "python: wheel" bash -c 'rm -rf dist && uv run -q --locked --group dev python -m build --wheel >/dev/null &&
         uv run -q --locked --group dev twine check --strict dist/*'
     # As CI does: the tests against the installed wheel, in a fresh environment.
@@ -91,6 +94,7 @@ check_rust() {
     step "rust: clippy" cargo clippy --all-targets -q -- -D warnings
     step "rust: clippy (Windows)" cargo clippy --all-targets -q --target x86_64-pc-windows-gnu -- -D warnings
     step "rust: test" cargo test -q
+    step "rust: samples" "$repo/scripts/check-samples.py" rust
     # As the release publishes it: the library's sources in native/ (ignored by git), packed and built.
     # Removed after, pass or fail: build.rs prefers native/, so a copy left behind would be built next time.
     step "rust: package" bash -c '[[ ! -e native ]] || { echo "native/ is there already: move it away first"; exit 1; }
@@ -108,6 +112,7 @@ check_go() {
     step "go: vet (Windows amd64)" env GOOS=windows GOARCH=amd64 go vet ./...
     step "go: vet (Windows 386)" env GOOS=windows GOARCH=386 go vet ./...
     step "go: test" go test ./...
+    step "go: samples" "$repo/scripts/check-samples.py" go
 }
 
 check_dotnet() {
@@ -116,6 +121,7 @@ check_dotnet() {
     rm -rf artifacts # with the test project's package folder: a repack of the same version is installed again
     step "dotnet: build and pack" dotnet pack WindowsKill -c Release -o artifacts -v q -nologo
     step "dotnet: tests build" dotnet build WindowsKill.Tests -c Release -v q -nologo -p:EnableWindowsTargeting=true
+    step "dotnet: samples" "$repo/scripts/check-samples.py" dotnet
 }
 
 check_java() {
@@ -123,6 +129,7 @@ check_java() {
     # The Windows tests (real processes) skip themselves here; they run in CI.
     step "java: format" mvn -B -ntp -q spotless:check
     step "java: build and test" mvn -B -ntp -q verify
+    step "java: samples" "$repo/scripts/check-samples.py" java
     step "java: javadoc and sources (release profile, unsigned)" mvn -B -ntp -q -P release -DskipTests -Dgpg.skip verify
 }
 
@@ -141,6 +148,7 @@ check_powershell() {
         exit $bad'
     step "powershell: module manifest" pwsh -NoProfile -NonInteractive -Command \
         'Test-ModuleManifest bindings/powershell/WindowsKill/WindowsKill.psd1 -ErrorAction Stop | Out-Null'
+    step "powershell: samples" "$repo/scripts/check-samples.py" powershell
     step "powershell: PSScriptAnalyzer and formatting" pwsh -NoProfile -NonInteractive -File scripts/powershell-style.ps1
 }
 
