@@ -306,7 +306,7 @@ public sealed record KillTreeResult
 [SupportedOSPlatform("windows")]
 public static class ProcessKiller
 {
-    /// <summary>The library's version, as written in its header: "4.0.0-beta.21".</summary>
+    /// <summary>The library's version, as written in its header: "4.0.0-beta.22".</summary>
     public static string LibraryVersion => Native.Text(Native.wk_version_string());
 
     // Checked before the first send: another version's DLL would misread the structs.

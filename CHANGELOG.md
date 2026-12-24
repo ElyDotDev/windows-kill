@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.0-beta.22
+
+Still a beta: details may change before 4.0.0.
+
 ## 4.0.0-beta.21
 
 Still a beta: details may change before 4.0.0.
