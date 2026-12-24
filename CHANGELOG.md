@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `wk_stop_service` cancelled just after the service stopped could still say it hadn't (`exited` 0): the wait ended without another look. It now reads the service's state once more after a cancel, which fixes the packages that can cancel a stop too.
+
 ### npm and Python packages
 - `SIGCLOSE` with `closeEndsProcess` (`close_ends_process`) and a wait: when the process couldn't be ended but then exited within the wait, `kill` failed with `ETIMEDOUT`, and the Python package's command exited with 8 and said "still running". It is now a success.
 
@@ -20,7 +23,13 @@ Still a beta: details may change before 4.0.0.
 ### Rust package
 - With MSVC, the C++ library in the crate is compiled with `/EHsc`, as the DLL is. Without it, running out of memory could leak a handle.
 
+### Conan package
+- The static library's package names `user32` and `advapi32`, the Windows libraries it calls, so a program that uses it links them. Before, that relied on the toolchain's default libraries, and could fail with "unresolved external symbol" without them.
+
 ### Documentation
+- The migration guide recommends `--tree` for a wrapper such as `npm run`. It said `--allow-console-wide`, which changes nothing for most targets.
+- It also lists what changed in the command line's text and PID check and in the library's signal numbers, says that a send no longer waits for the target's handler (`--wait` waits for the program to exit), and has notes for users of ctrlc-windows and dotnet-stop.
+- docs/comparison.md describes the published dotnet-stop, 2.1.0, which tries Ctrl+C first and has no `--kill`.
 - docs/security.md said that windows-kill never works around a refusal. It now says what happens: when Windows refuses one delivery method, the next one the caller allowed may be tried, with the caller's own rights, and the refusal is reported if none works. The README says the same.
 - docs/signals.md said that `SIGTERM` to a console program goes through its console window. It starts the close event in that program alone, as `SIGCLOSE` does.
 
