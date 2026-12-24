@@ -330,6 +330,18 @@ func TestBadArgumentsSendNothing(t *testing.T) {
 		}
 	}
 	var e *Error
+	// CloseEndsProcess is for SigClose; zero is not set, with any signal.
+	for _, sig := range []Signal{SigInt, SigBreak, SigShutdown, SigTerm, SigKill} {
+		if _, err := Kill(ctx, 0x7FFFFFF0, sig, &Options{CloseEndsProcess: time.Second}); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("Kill %v with CloseEndsProcess: %v", sig, err)
+		}
+		if _, err := Kill(ctx, 0x7FFFFFF0, sig, &Options{CloseEndsProcess: 0}); !errors.As(err, &e) || e.Status != NoSuchProcess {
+			t.Fatalf("Kill %v with CloseEndsProcess 0: %v", sig, err)
+		}
+	}
+	if _, err := Kill(ctx, 0x7FFFFFF0, SigClose, &Options{CloseEndsProcess: time.Second}); !errors.As(err, &e) || e.Status != NoSuchProcess {
+		t.Fatalf("Kill SigClose with CloseEndsProcess: %v", err)
+	}
 	if _, err := StopService(ctx, "wk\x00x", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("a name with a NUL: %v", err)
 	}

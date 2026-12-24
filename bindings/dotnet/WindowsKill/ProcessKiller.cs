@@ -128,8 +128,9 @@ public sealed record KillOptions
     public bool CtrlCExitCode { get; init; }
 
     /// <summary><see cref="Signal.Close"/> only: wait up to this long (at most an hour) for the close handler to
-    /// return, then end the process if it's still running, as Windows does on a real console close. Not for
-    /// trees.</summary>
+    /// return, then end the process if it's still running, as Windows does on a real console close. A positive time
+    /// under 1 ms is 1 ms; zero throws <see cref="ArgumentOutOfRangeException"/>. With another signal, or for a tree,
+    /// the call fails with <see cref="KillStatus.InvalidArgument"/>, and nothing is sent.</summary>
     public TimeSpan? CloseEndsProcess { get; init; }
 
     /// <summary>The delivery methods to try, in the library's order; null for the default.</summary>
@@ -328,7 +329,7 @@ public static class ProcessKiller
     /// <exception cref="WindowsKillException">The signal wasn't sent; or, with
     /// <see cref="KillStatus.System"/>, may have been.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is
-    /// negative or too long.</exception>
+    /// negative or too long, or <see cref="KillOptions.CloseEndsProcess"/> is zero.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled before anything was sent.</exception>
     public static KillResult Kill(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -370,6 +371,7 @@ public static class ProcessKiller
         ArgumentNullException.ThrowIfNull(process);
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
+        cancellationToken.ThrowIfCancellationRequested(); // before the handle: one it can't open is no other answer
         var handle = HandleOf(process);
         WithCancel(cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
@@ -478,6 +480,8 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
+        _ = Raw(signal, options); // invalid options first, then the token, then the process, as everywhere
+        cancellationToken.ThrowIfCancellationRequested();
         var handle = HandleOf(process); // open, it keeps the PID from being reused while the library opens it by PID
         var result = KillTree(process.Id, signal, options, cancellationToken);
         GC.KeepAlive(handle);
@@ -503,6 +507,8 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<KillTreeResult>(cancellationToken);
         var handle = HandleOf(process); // read here, so a remote process throws at once; referenced until the send ends
         var processId = process.Id;
         return Task.Factory.StartNew(() =>
@@ -569,6 +575,11 @@ public static class ProcessKiller
         return (uint)ms;
     }
 
+    // Zero would mean "don't end it" to the library, which the caller says by leaving the option out.
+    private static uint CloseEndMs(TimeSpan t) => t == TimeSpan.Zero
+        ? throw new ArgumentOutOfRangeException(nameof(KillOptions.CloseEndsProcess), t, $"must be above 0, up to {Native.CloseEndMsMax} ms")
+        : Ms(t, Native.CloseEndMsMax, nameof(KillOptions.CloseEndsProcess));
+
     private static (Native.Options, Native.WaitOptions) Raw(Signal signal, KillOptions? o)
     {
         o ??= new KillOptions();
@@ -582,7 +593,7 @@ public static class ProcessKiller
                     (o.BreakIfCtrlCIgnored ? Native.FlagBreakIfCtrlCIgnored : 0) |
                     (o.CtrlCExitCode ? Native.FlagCtrlCExitCode : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in
-            CloseEndMs = o.CloseEndsProcess is { } c ? Math.Max(Ms(c, Native.CloseEndMsMax, nameof(o.CloseEndsProcess)), 1) : 0,
+            CloseEndMs = o.CloseEndsProcess is { } c ? CloseEndMs(c) : 0,
         };
         var wait = new Native.WaitOptions
         {

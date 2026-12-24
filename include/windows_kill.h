@@ -100,7 +100,7 @@ enum {
 typedef int32_t wk_status;
 enum {
     WK_OK = 0,
-    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options struct (or close_end_ms too large) */
+    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options (see wk_options) */
     WK_ERR_NO_SUCH_PROCESS = 2,    /* ESRCH */
     WK_ERR_PERMISSION = 3,         /* EPERM */
     WK_ERR_NOT_ATTACHED = 4,       /* target has no console and console methods can't reach it */
@@ -307,7 +307,8 @@ typedef struct wk_options {
      * keeps the process running. Otherwise, behave like a real console close: wait up to this many
      * milliseconds for the target's close handler, then end the process (exit code 0xC000013A) if it
      * is still running. Windows itself allows 5000. wk_send can take that long. At most
-     * WK_CLOSE_END_MS_MAX; larger values are WK_ERR_INVALID_ARGUMENT.
+     * WK_CLOSE_END_MS_MAX; larger values are WK_ERR_INVALID_ARGUMENT. So is any value but 0 with another
+     * signal, with nothing sent, since 4.0.0-beta.22 (before, it was ignored).
      */
     uint32_t close_end_ms;
 } wk_options;
@@ -516,6 +517,13 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * may come too late, and a tree that has begun to get the signal gets all of it. A signal already sent can't
  * be taken back: that includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part
  * of the signal.
+ * wk_send_wait, wk_send_wait_handle, wk_send_tree and wk_stop_service check in one order, since 4.0.0-beta.22:
+ *   1. the arguments themselves (a PID, signal or options that can't be right, a NULL handle, no service name):
+ *      WK_ERR_INVALID_ARGUMENT, cancel set or not;
+ *   2. the cancel: if it is set, WK_ERR_CANCELLED, also when the process or service doesn't exist or can't be opened;
+ *   3. the target, and what only a look at it tells: a handle that isn't a process's or lacks the access, a service
+ *      whose process force_after_ms can't end.
+ * The cancel is looked at again right before the send.
  * wk_cancel_create returns NULL if it can't be made (GetLastError says why). Free it once no call uses it.
  */
 typedef struct wk_cancel wk_cancel;
