@@ -56,6 +56,11 @@ function Invoke-WindowsKill([string]$arguments) {
     }
 }
 
+# -Trace: what the command line wrote to stderr, on the information stream. A failure has it in its error message.
+function Write-Trace([string]$stderr) {
+    if ($stderr.Trim()) { Write-Information $stderr.TrimEnd() -InformationAction Continue }
+}
+
 # The command line's failure as an ErrorRecord, its category from the exit code.
 function New-WindowsKillError([string]$what, [int]$code, $result, [string]$stderr) {
     $message = if ($code -eq 3 -and $what -like 'service *') { 'no such service, or it is not running' } else { $script:ExitMessages[$code] }
@@ -107,7 +112,8 @@ function Send-ProcessSignal {
     Seconds to wait for the process to exit after the signal. Still running then is an error.
 
     .PARAMETER ForceAfter
-    Seconds after which a process still running is ended (TerminateProcess). Waits for it too.
+    Seconds after which a process still running is ended (TerminateProcess); 0 is right after the signal. Waits for
+    it too.
 
     .PARAMETER AllowConsoleWide
     Let SIGINT and SIGBREAK reach every process on the target's console when the target can't be signaled
@@ -133,6 +139,15 @@ function Send-ProcessSignal {
     With SIGCLOSE: seconds to wait for the close handler to return, then end the process if it's still running, as a
     real console close does (Windows gives it 5).
 
+    .PARAMETER Method
+    The delivery methods to allow, instead of the default ones, which are right for nearly everyone: kernel32, helper,
+    window, terminate. Where security software blocks the usual method, helper alone sends Ctrl+C and Ctrl+Break
+    without it. Added in 4.0.0-beta.22.
+
+    .PARAMETER Trace
+    Show each delivery attempt: on the information stream, or in the error's message when the command fails. Added in
+    4.0.0-beta.22.
+
     .EXAMPLE
     Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10
 
@@ -153,7 +168,7 @@ function Send-ProcessSignal {
         [switch]$EndBatchPrompt,
         [ValidateRange(0, 3600)]
         [double]$Wait = -1,
-        [ValidateRange(0.001, 3600)]
+        [ValidateRange(0, 3600)]
         [double]$ForceAfter = -1,
         [switch]$AllowConsoleWide,
         [switch]$AllowEndSession,
@@ -161,7 +176,11 @@ function Send-ProcessSignal {
         [switch]$BreakIfCtrlCIgnored,
         [switch]$CtrlCExitCode,
         [ValidateRange(0.001, 3600)]
-        [double]$CloseEndsProcess = -1
+        [double]$CloseEndsProcess = -1,
+        [ValidateNotNullOrEmpty()]
+        [ValidateSet('kernel32', 'helper', 'window', 'terminate')]
+        [string[]]$Method,
+        [switch]$Trace
     )
     begin {
         if (-not (Test-Path -LiteralPath $script:Exe)) {
@@ -179,6 +198,8 @@ function Send-ProcessSignal {
         if ($AllowThreadQuit) { $options.Add('--allow-thread-quit') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ctrl-c-ignored') }
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
+        if ($Method) { $options.Add("--method=$(($Method -join ',').ToLowerInvariant())") } # as -Signal: any case gets through
+        if ($Trace) { $options.Add('--trace') }
         $action = "send $Signal"
         if ($BreakIfCtrlCIgnored -and $Signal -eq 'SIGINT') {
             $action += ' (SIGBREAK instead if it ignores Ctrl+C; one without a Ctrl+Break handler ends without cleanup)'
@@ -212,6 +233,7 @@ function Send-ProcessSignal {
                 }
             }
             if ($code -eq 0) {
+                if ($Trace) { Write-Trace $run.Stderr }
                 $result
                 continue
             }
@@ -231,7 +253,8 @@ function Send-ServiceStop {
     for it to stop; a service that shares its process (svchost) stops without the process exiting. -ForceAfter ends
     its process if it has not stopped by then, only for a service with a process of its own. It runs
     windows-kill.exe --service with --json, and returns its result: Ok, Requested, Service, Pid, Status, Win32Error,
-    Exited, Forced. Usually needs an elevated PowerShell. Added in 4.0.0-beta.15.
+    Exited, Forced. -Trace shows what was done, as Send-ProcessSignal's does. Usually needs an elevated PowerShell.
+    Added in 4.0.0-beta.15.
 
     .EXAMPLE
     Send-ServiceStop MyService -Wait 30 -ForceAfter 20
@@ -244,9 +267,10 @@ function Send-ServiceStop {
         [string[]]$Name,
         [ValidateRange(0, 3600)]
         [double]$Wait = -1,
-        [ValidateRange(0.001, 3600)]
+        [ValidateRange(0, 3600)]
         [double]$ForceAfter = -1,
-        [switch]$CtrlCExitCode
+        [switch]$CtrlCExitCode,
+        [switch]$Trace
     )
     begin {
         if (-not (Test-Path -LiteralPath $script:Exe)) {
@@ -255,6 +279,7 @@ function Send-ServiceStop {
         $options = [System.Collections.Generic.List[string]]::new()
         $options.Add('--json')
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
+        if ($Trace) { $options.Add('--trace') }
         if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
         if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
     }
@@ -264,6 +289,7 @@ function Send-ServiceStop {
             $run = Invoke-WindowsKill ((@($options) + "`"--service=$service`"") -join ' ') # no quote in it: ValidatePattern
             $result = if ($run.Stdout.Trim()) { ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.StopServiceResult' }
             if ($run.Code -eq 0) {
+                if ($Trace) { Write-Trace $run.Stderr }
                 $result
                 continue
             }

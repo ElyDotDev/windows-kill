@@ -141,6 +141,60 @@ Describe 'Send-ProcessSignal' {
         }
     }
 
+    It 'passes -Method, -Trace and -ForceAfter 0, and shows the trace' {
+        # Stand-ins for the CLI: each writes a trace line to stderr. One succeeds, the other fails.
+        $line = '>&2 echo [windows-kill] method=stub'
+        $sent = Join-Path $TestDrive 'wk-trace-stub.cmd'
+        Set-Content $sent -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', $line, 'echo {"ok":true,"pid":4,"ctrl_c_ignored":false}'
+        $failed = Join-Path $TestDrive 'wk-failing-stub.cmd'
+        Set-Content $failed -Encoding Ascii -Value '@echo off', $line, 'exit /b 6'
+        InModuleScope WindowsKill -Parameters @{ sent = $sent; failed = $failed } {
+            $saved = $script:Exe
+            $argsFile = Join-Path (Split-Path $sent) 'args.txt'
+            try {
+                $script:Exe = $sent
+                Send-ProcessSignal 4 SIGINT -InformationVariable shown | Out-Null
+                Get-Content $argsFile | Should -Not -Match '--method|--trace|--force-after'
+                $shown | Should -BeNullOrEmpty
+                (Send-ProcessSignal 4 SIGINT -Method Helper, kernel32 -ForceAfter 0 -Trace -InformationVariable shown 6>$null).Ok | Should -BeTrue
+                Get-Content $argsFile | Should -Match '--method=helper,kernel32 --trace --force-after=0 4'
+                "$shown" | Should -Be '[windows-kill] method=stub'
+                (Send-ServiceStop x -ForceAfter 0 -Trace -InformationVariable shown 6>$null).Ok | Should -BeTrue
+                Get-Content $argsFile | Should -Match '--trace --force-after=0 "--service=x"'
+                "$shown" | Should -Be '[windows-kill] method=stub'
+
+                $script:Exe = $failed
+                { Send-ProcessSignal 4 SIGINT -Trace -ErrorAction Stop } | Should -Throw '*method=stub*'
+                { Send-ServiceStop x -Trace -ErrorAction Stop } | Should -Throw '*method=stub*'
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'refuses an unknown or empty -Method and a negative -ForceAfter' {
+        $refused = 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal 4 SIGINT -Method service } | Should -Throw -ErrorId $refused
+        { Send-ProcessSignal 4 SIGINT -Method @() } | Should -Throw -ErrorId $refused
+        { Send-ProcessSignal 4 SIGINT -ForceAfter -1 } | Should -Throw -ErrorId $refused
+        { Send-ServiceStop x -ForceAfter -1 } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ServiceStop'
+    }
+
+    It 'sends with the -Method it is given, and says so with -Trace' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGINT -Method helper -Trace -Wait 10 -InformationVariable shown 6>$null
+        $result.Method | Should -Be 'helper'
+        $result.Exited | Should -BeTrue
+        "$shown" | Should -Match 'helper'
+    }
+
+    It 'ends one that ignores the signal at once with -ForceAfter 0' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGBREAK -ForceAfter 0
+        $result.Forced | Should -BeTrue
+        $result.Exited | Should -BeTrue
+    }
+
     It 'Send-ServiceStop passes the name, -Wait and -ForceAfter to the command line' {
         $stub = Join-Path $TestDrive 'wk-service-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"service":"My Svc","pid":4,' +
