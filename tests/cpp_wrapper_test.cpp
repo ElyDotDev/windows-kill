@@ -121,6 +121,26 @@ void test_null_handle() {
     CHECK(thrown);
 }
 
+/* explain reports as wk_explain does, and never throws. */
+void test_explain() {
+    static_assert(noexcept(wk::explain(1236, wk::signal::sigint)));
+    static_assert(static_cast<std::uint32_t>(wk::check::refused) == WK_CHECK_REFUSED);
+    const wk::explanation bad = wk::explain(0, wk::signal::sigint);
+    CHECK(bad.status == wk::status::invalid_argument);
+    CHECK(!bad);
+    CHECK(!bad.ignores_ctrl_c.has_value() && !bad.others_on_console.has_value());
+    const wk::explanation none = wk::explain(0x7FFFFFF0u, wk::signal::sigint);
+#if defined(_WIN32)
+    CHECK(none.status == wk::status::no_such_process);
+    CHECK(none.kernel32.check == wk::check::not_tried);
+#else
+    CHECK(none.status == wk::status::method_unavailable);
+    CHECK(none.reason == wk::reason::not_supported);
+    CHECK(none.kernel32.check == wk::check::refused);
+#endif
+    CHECK(none.terminate.check == wk::check::not_tried);
+}
+
 /* An empty method list is refused rather than read as the default set. */
 void test_empty_method_list() {
     wk::options opts;
@@ -247,6 +267,7 @@ int main() {
     test_invalid_pid();
     test_null_handle();
     test_empty_method_list();
+    test_explain();
     test_close_end_needs_sigclose();
     test_error_message();
     test_open_descendants_errors();

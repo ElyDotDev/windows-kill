@@ -725,7 +725,7 @@ jobs:
       # A 32-bit caller and 64-bit targets: Ctrl+C and Ctrl+Break through the helper; kernel32's signals (SIGCLOSE,
       # SIGSHUTDOWN, SIGTERM's close event) method-unavailable and the target left running; a GUI program without a
       # console not attached.
-      - name: x86 caller, x64 targets
+      - name: x86 caller and x64 targets, and x64 caller and x86 targets
         shell: pwsh
         run: |
           $x64 = Resolve-Path build-msvc/x64/Release
@@ -733,6 +733,12 @@ jobs:
           build-msvc/x86/Release/wk_helper_attach_test.exe "$x64\wk_ctrl_child.exe" $scratch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           build-msvc/x86/Release/wk_gui_test.exe "$x64\wk_gui_child.exe" "$x64\wk_ctrl_child.exe" $scratch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # What wk_explain says, against the send: a 32-bit caller and 64-bit targets, then the other way round.
+          build-msvc/x86/Release/wk_explain_test.exe "$x64\wk_ctrl_child.exe" "$x64\wk_gui_child.exe" "$(Resolve-Path build-msvc/x86/Release/windows-kill.exe)" $scratch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $x86 = Resolve-Path build-msvc/x86/Release
+          build-msvc/x64/Release/wk_explain_test.exe "$x86\wk_ctrl_child.exe" "$x86\wk_gui_child.exe" "$x64\windows-kill.exe" $scratch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The CLI's exit 5: a 32-bit caller can't reach a 64-bit GUI program (no console to attach to); nothing sent.
           $gui = Start-Process "$x64\wk_gui_child.exe" -ArgumentList "$scratch\x5.marker", "$scratch\x5.ready" -PassThru

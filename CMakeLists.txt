@@ -331,6 +331,13 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_wait_below_force_after 1 ARGS -SIGINT --force-after=200 --wait=100 1236 EXPECT "--wait can't be less than --force-after")
     wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_exists_with_trace 1 ARGS -0 --trace 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_explain_with_exists 1 ARGS --explain -0 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_wait 1 ARGS --explain -SIGINT --wait=100 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_force_after 1 ARGS --explain -SIGINT --force-after=100 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_tree 1 ARGS --explain -SIGINT --tree 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_descendants 1 ARGS --explain -SIGINT --descendants-only 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_trace 1 ARGS --explain -SIGINT --trace 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_service 1 ARGS --explain --service=wk-x EXPECT "--explain is about one send")
     wk_cli_test(cli_old_break_flag 1 ARGS -SIGINT --break-if-ignored 1236 EXPECT "Unknown option --break-if-ignored")
     wk_cli_test(cli_old_children_flag 1 ARGS -SIGINT --children 1236 EXPECT "Unknown option --children")
     wk_cli_test(cli_value_without_equals 1 ARGS -SIGINT --wait 100 1236 EXPECT "Unknown option --wait. A value goes after =")
@@ -354,6 +361,10 @@ if(WK_BUILD_TESTS)
         wk_cli_test(cli_sigterm_flags 3 ARGS -SIGTERM --allow-end-session --allow-thread-quit 4294967292 EXPECT "Error: Pid doesn't exist")
         wk_cli_test(cli_close_end_value 3 ARGS -SIGCLOSE --close-ends-process=1000 4294967292 EXPECT "Error: Pid doesn't exist")
         wk_cli_test(cli_method_list 3 ARGS --method=kernel32,helper,window -SIGINT 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_explain_missing 3 ARGS --explain -SIGINT 4294967292
+                    EXPECT "Would fail: no such process.*Nothing was sent")
+        wk_cli_test(cli_explain_missing_json 3 ARGS --explain -SIGINT --json 4294967292
+                    EXPECT "^\\{\"sent\":false,\"pid\":4294967292,\"signal\":\"SIGINT\",\"would_send\":null,\"status\":\"no-such-process\"")
         wk_cli_test(cli_service_force_after_missing 3 ARGS --service=wk-no-such-service-here --force-after=100
                     EXPECT "could not stop service wk-no-such-service-here: no such process")
         wk_cli_test(cli_exists_missing_json 3 ARGS -0 --json 4294967292
@@ -423,6 +434,8 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk-cli wk_ctrl_child wk_end_failed_helper)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
         wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
+        wk_test_program(wk_explain_test LIBRARY SOURCES tests/integration/explain_test.cpp
+                        DEPENDS wk-cli wk_ctrl_child wk_gui_child)
         # Leaks (handles, threads, memory over thousands of calls) and many threads at once.
         wk_test_program(wk_stress_test LIBRARY SOURCES tests/integration/stress_test.cpp DEPENDS wk_ctrl_child)
         target_link_libraries(wk_stress_test PRIVATE psapi)
@@ -458,6 +471,7 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
         add_test(NAME stress COMMAND wk_stress_test ${WK_CHILD} ${WK_TEST_SCRATCH})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
+        add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI})
         # The shared scenarios (tests/vectors/scenarios.json) through the CLI; every package runs them too.
         # Not where there's no PowerShell to run it: a cross-build on Linux, which runs no integration test.
@@ -468,12 +482,12 @@ if(WK_BUILD_TESTS)
             set_tests_properties(scenarios PROPERTIES RUN_SERIAL TRUE TIMEOUT 600 LABELS integration)
         endif()
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait service
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait service
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service
                              PROPERTIES LABELS integration)
     endif()
 endif()
@@ -569,7 +583,7 @@ endif()
 
 foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
         wk_handle_caller wk_stuck_helper wk_old_helper wk_end_failed_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
-        wk_scenario_target)
+        wk_scenario_target wk_explain_test)
     if(TARGET ${t})
         wk_apply_warnings(${t})
     endif()
