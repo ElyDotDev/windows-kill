@@ -20,6 +20,11 @@ Still a beta: details may change before 4.0.0.
 ### Rust package
 - With MSVC, the C++ library in the crate is compiled with `/EHsc`, as the DLL is. Without it, running out of memory could leak a handle.
 
+### Documentation
+- The migration guide recommends `--tree` for a wrapper such as `npm run`. It said `--allow-console-wide`, which changes nothing for most targets.
+- It also lists what changed in the command line's text and PID check and in the library's signal numbers, says that a send no longer waits for the target's handler (`--wait` waits for the program to exit), and has notes for users of ctrlc-windows and dotnet-stop.
+- docs/comparison.md describes the published dotnet-stop, 2.1.0, which tries Ctrl+C first and has no `--kill`.
+
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
