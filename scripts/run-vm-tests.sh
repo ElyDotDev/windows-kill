@@ -86,7 +86,7 @@ run_vm() {
 }
 
 vms="${WK_VMS:-}"
-read -ra wanted <<< "${vms//,/ }"
+read -rd "" -a wanted <<< "${vms//,/ }" # -d "": to the end, not only the first line
 names=()
 targets=()
 left_out=()
