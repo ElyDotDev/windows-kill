@@ -17,16 +17,8 @@ from pathlib import Path
 
 from ._version import LIBRARY_VERSION
 
-# wk_status values (include/windows_kill.h).
+# Values from include/windows_kill.h.
 WK_OK = 0
-WK_ERR_INVALID_ARGUMENT = 1
-WK_ERR_NO_SUCH_PROCESS = 2
-WK_ERR_PERMISSION = 3
-WK_ERR_SYSTEM = 6
-WK_REQUESTED = 7
-
-WK_SIGINT = 2
-WK_SIGBREAK = 1
 _NO_WAIT = 0xFFFFFFFF  # WK_NO_WAIT and WK_NO_FORCE
 _MAX_WAIT = 0xFFFFFFFE  # WK_MAX_WAIT
 _METHOD_DEFAULT = 0x80000000  # WK_METHOD_DEFAULT
@@ -355,7 +347,3 @@ def tree(
     finally:
         lib.free_results(entries)
     return out
-
-
-def is_windows() -> bool:
-    return sys.platform == "win32"
