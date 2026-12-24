@@ -80,6 +80,8 @@ jobs:
       id-token: write     # sign the provenance attestation
       attestations: write # store it
       actions: read       # SignPath reads this run's details and downloads the unsigned artifact
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -421,6 +423,8 @@ jobs:
     name: Test the shipped ARM64 files on ARM64
     needs: release
     runs-on: windows-11-arm
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:

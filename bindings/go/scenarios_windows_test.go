@@ -17,10 +17,14 @@ import (
 
 // The shared scenarios (tests/vectors/scenarios.json), each a real send through this module's API. They run where
 // WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
-// they're skipped. Each runs the target of its own architecture: a caller of another one takes other paths.
+// they're skipped, or fail with WK_SCENARIOS_REQUIRED. Each runs the target of its own architecture: a caller of
+// another one takes other paths.
 func TestSharedScenarios(t *testing.T) {
 	targets := os.Getenv("WK_SCENARIO_TARGETS")
 	if targets == "" {
+		if os.Getenv("WK_SCENARIOS_REQUIRED") != "" {
+			t.Fatal("WK_SCENARIO_TARGETS is not set")
+		}
 		t.Skip("WK_SCENARIO_TARGETS is not set")
 	}
 	arch := map[string]string{"386": "x86", "arm64": "arm64"}[runtime.GOARCH]

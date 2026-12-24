@@ -474,6 +474,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/python
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -570,6 +572,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/node
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -849,6 +853,8 @@ jobs:
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -925,6 +931,8 @@ jobs:
     name: x64 npm and Python packages emulated on ARM64
     needs: msvc
     runs-on: windows-11-arm
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1063,6 +1071,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/rust
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1156,6 +1166,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/go
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1220,6 +1232,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/dotnet
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1243,8 +1257,6 @@ jobs:
         run: dotnet format WindowsKill/WindowsKill.csproj --verify-no-changes
       - name: Pack and test
         shell: pwsh
-        env:
-          WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
         run: |
           dotnet --list-sdks
           dotnet --info | Select-String 'RID:'
@@ -1295,6 +1307,8 @@ jobs:
         include:
           - { arch: x64, os: windows-latest, coverage: true }
           - { arch: arm64, os: windows-11-arm }
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1352,6 +1366,8 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
