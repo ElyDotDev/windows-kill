@@ -582,7 +582,8 @@ typedef struct wk_process_result {
     uint32_t win32_error;
     wk_reason reason;
     uint32_t notes;
-    int32_t exited;   /* 1: exited within the wait; 0: still running; -1: not waited for */
+    int32_t exited;   /* 1: exited within the wait; 0: still running; -1: not waited for. Without a wait, never 0:
+                         a cmd.exe ended by WK_TREE_END_BATCH_PROMPT is 1 if it is seen to exit, or else -1 */
     uint32_t forced;  /* 1: still running at force_after_ms, and ending it was accepted (exited: whether it did) */
     uint32_t skipped; /* wk_send_tree: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break (see
                          wk_open_descendants); waited for, never forced at force_after_ms. With
@@ -634,10 +635,11 @@ typedef struct wk_tree_result {
  * look finds none. That comes before the wait, also when there is no wait, and holds each child by a handle first.
  *   - Each child found has an entry after the listed ones (so after the process itself): method_used is
  *     WK_METHOD_TERMINATE, and after force_after_ms forced is 1. One that can't be opened counts in unopened.
- *   - It ends at most 127 of them, within 5000 ms. Past that, and after a cancel, each one it has found and leaves
- *     running (at the 127, there may be more) has an entry with WK_ERR_SYSTEM, method_used 0 and win32_error 1460
- *     (ERROR_TIMEOUT), or 1223 (ERROR_CANCELLED). If it can't look, an entry with pid 0, WK_ERR_SYSTEM and the look's
- *     win32_error says that some may be left.
+ *   - It ends at most 127 of them, within 5000 ms, their time to exit included. Past that, and after a cancel, each
+ *     one it has found and leaves running (at the 127, there may be more) has an entry with WK_ERR_SYSTEM, method_used
+ *     0 and win32_error 1460 (ERROR_TIMEOUT), or 1223 (ERROR_CANCELLED). If it can't look, an entry with pid 0,
+ *     WK_ERR_SYSTEM and the look's win32_error says that some may be left: 1223 after a cancel that came once a process
+ *     had been ended and before the call could look.
  *   - It looks only under what the call ended (with WK_SIGKILL, also under one that exited just before its turn). What
  *     a skipped cmd.exe starts next, or the process WK_TREE_DESCENDANTS_ONLY leaves alone, is their own work going on:
  *     not ended, and not in the results. The same for one that exited by itself before force_after_ms.
@@ -650,8 +652,10 @@ typedef struct wk_tree_result {
  * console or an open pipe. With WK_TREE_END_BATCH_PROMPT (opt-in), once all its children have exited, one of
  * them with that code, a skipped cmd.exe is ended (TerminateProcess, exit code STATUS_CONTROL_C_EXIT, so a
  * cmd.exe running it from a batch file asks too, and is ended the same way) and reported with forced 1. This is
- * watched for within the wait, or, without one, for up to 5000 ms after the sends. A cmd.exe with a child the
- * walk couldn't open, or one started during it, or a running child when it would be ended, is never ended; nor is
+ * watched for within the wait, or, without one, for up to 5000 ms after the sends. The time a forced end's look for
+ * later children takes doesn't count: if any of the wait was left, the watch goes on for that much longer, and the call
+ * may return that much later. The time given to ended processes to exit is no part of the watch. A cmd.exe with a child
+ * the walk couldn't open, or one started during it, or a running child when it would be ended, is never ended; nor is
  * one whose children's Ctrl+C exit didn't come from this call's signal. A cmd.exe outside the tree (the target,
  * with WK_TREE_DESCENDANTS_ONLY) that ran an ended one from a batch file asks too, and is left asking. The exit
  * code is the only sign of the question: a batch file whose cmd.exe doesn't wait for an answer (input from NUL

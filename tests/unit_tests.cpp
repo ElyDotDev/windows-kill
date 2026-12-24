@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1421,6 +1422,29 @@ void test_reused_parent_pid() {
 #endif
 }
 
+/*
+ * wk_send_wait's second look at the cancel, without a wait: once the target is open. No caller can time a cancel to
+ * come between the two looks, so this calls the function that has the second one.
+ */
+void test_cancelled_once_open() {
+    using wk::core::send_by_pid;
+    const std::atomic<bool> set{true};
+#if defined(_WIN32)
+    const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
+    PROCESS_INFORMATION child{};
+    if (start_locked_target(L"D:(A;;GA;;;WD)", child)) {
+        const std::atomic<bool> unset{false};
+        CHECK(send_by_pid(child.dwProcessId, WK_SIGKILL, &opts, &set).status == WK_ERR_CANCELLED);
+        CHECK(WaitForSingleObject(child.hProcess, 200) == WAIT_TIMEOUT);
+        CHECK(send_by_pid(child.dwProcessId, WK_SIGKILL, &opts, &unset).status == WK_OK);
+        end_target(child);
+    }
+    CHECK(send_by_pid(kNoSuchPid, WK_SIGKILL, &opts, &set).status == WK_ERR_NO_SUCH_PROCESS); /* opened first */
+#else
+    CHECK(send_by_pid(kNoSuchPid, WK_SIGINT, nullptr, &set).status == WK_ERR_CANCELLED);
+#endif
+}
+
 /* A process whose start isn't known never counts as started before another, so no real child is left out. */
 void test_process_starts() {
     using namespace wk::core;
@@ -1484,6 +1508,7 @@ int main(int argc, char** argv) {
     test_helper_directory_path();
     test_wait_arguments();
     test_cancelled_before_the_call();
+    test_cancelled_once_open();
     test_process_exists();
     test_routine_mismatch_is_reported();
     test_helper_launch_denied_is_not_permission();

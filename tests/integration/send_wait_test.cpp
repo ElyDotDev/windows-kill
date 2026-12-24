@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "windows_kill.h"
@@ -692,6 +694,30 @@ void test_late_children_of_root() {
     release(root);
 }
 
+/* A cmd.exe in `job` running a batch file with `lines`, each the arguments of a node to run. */
+bool start_batch(const Job& job, const std::vector<std::wstring>& lines, Child& cmd) {
+    const std::wstring script = g_dir + L"\\sw-late.cmd";
+    std::wstring wide = L"@echo off\r\n";
+    for (const std::wstring& line : lines) {
+        wide += L"\"" + g_node + L"\" \"" + g_dir + L"\" " + line + L"\r\n";
+    }
+    std::string text; /* the paths are ASCII */
+    for (const wchar_t c : wide) {
+        text.push_back(static_cast<char>(c));
+    }
+    const HANDLE file =
+        CreateFileW(script.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    DWORD written = 0;
+    const bool saved = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) != FALSE;
+    CloseHandle(file);
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    return saved && job.start(std::wstring(system) + L"\\cmd.exe", L"/c \"" + script + L"\"", CREATE_NEW_CONSOLE, cmd);
+}
+
 /*
  * A skipped cmd.exe goes on with its batch file once its child is ended by force: the next command is no leftover.
  */
@@ -699,27 +725,10 @@ void test_late_batch_command() {
     for (const wchar_t* name : {L"swb1", L"swb2"}) {
         DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
     }
-    const std::wstring script = g_dir + L"\\sw-late.cmd";
-    const std::wstring node = L"\"" + g_node + L"\" \"" + g_dir + L"\" ";
-    const std::wstring wide = L"@echo off\r\n" + node + L"swb1 0 ignore-ctrl-c\r\n" + node + L"swb2 0\r\n";
-    std::string text; /* the paths are ASCII */
-    for (const wchar_t c : wide) {
-        text.push_back(static_cast<char>(c));
-    }
-    const HANDLE file =
-        CreateFileW(script.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    DWORD written = 0;
-    const bool saved = file != INVALID_HANDLE_VALUE &&
-                       WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) != FALSE;
-    if (file != INVALID_HANDLE_VALUE) {
-        CloseHandle(file);
-    }
-    wchar_t system[MAX_PATH] = {0};
-    GetSystemDirectoryW(system, MAX_PATH);
     const Job job;
     Child cmd;
     DWORD first = 0;
-    if (!saved || !job.start(std::wstring(system) + L"\\cmd.exe", L"/c \"" + script + L"\"", CREATE_NEW_CONSOLE, cmd) ||
+    if (!start_batch(job, {L"swb1 0 ignore-ctrl-c", L"swb2 0"}, cmd) ||
         !read_pid(g_dir + L"\\swb1.ready", kReadyTimeoutMs, first)) {
         std::fprintf(stderr, "could not start the batch file\n");
         ++failures;
@@ -736,6 +745,239 @@ void test_late_batch_command() {
     DWORD next = 0;
     CHECK(read_pid(g_dir + L"\\swb2.ready", kReadyTimeoutMs, next));
     CHECK(alive_after(cmd.info.hProcess, 200)); /* it waits for swb2, which runs for 30 s */
+    release(cmd);
+}
+
+/*
+ * Holds back the exit of a process of this test, so that a test needn't time it. It debugs the process: one that has
+ * been ended counts as running until its debugger has answered its last event. That answer is given once `may_exit`
+ * says so, or when this goes out of scope, which ends the process if it still runs. `on_end` is called at the last
+ * event. Both run on this object's own thread, the only one that can debug it.
+ */
+class ExitHolder {
+public:
+    ExitHolder(
+        DWORD pid, std::function<bool()> may_exit, std::function<void()> on_end = [] {})
+        : pid_(pid), may_exit_(std::move(may_exit)), on_end_(std::move(on_end)),
+          ready_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+          thread_(CreateThread(nullptr, 0, run, this, 0, nullptr)) {
+        CHECK(ready_ != nullptr && stop_ != nullptr && thread_ != nullptr);
+        WaitForSingleObject(ready_, INFINITE);
+        CHECK(attached_);
+    }
+    ~ExitHolder() {
+        SetEvent(stop_);
+        WaitForSingleObject(thread_, INFINITE);
+        for (const HANDLE handle : {thread_, stop_, ready_}) {
+            CloseHandle(handle);
+        }
+    }
+    ExitHolder(const ExitHolder&) = delete;
+    ExitHolder& operator=(const ExitHolder&) = delete;
+
+private:
+    static DWORD WINAPI run(void* self) {
+        static_cast<ExitHolder*>(self)->debug();
+        return 0;
+    }
+
+    void debug() {
+        attached_ = DebugActiveProcess(pid_) != FALSE;
+        SetEvent(ready_);
+        DWORD held = 0; /* the thread of the last event, not answered yet */
+        while (attached_) {
+            const bool stop = WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0;
+            if (held != 0 && (stop || may_exit_())) {
+                ContinueDebugEvent(pid_, held, DBG_CONTINUE);
+                held = 0;
+            }
+            if (stop) {
+                return;
+            }
+            DEBUG_EVENT event{};
+            if (!WaitForDebugEvent(&event, 10)) {
+                continue;
+            }
+            DWORD answer = DBG_CONTINUE;
+            if (event.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT && event.dwProcessId == pid_) {
+                held = event.dwThreadId;
+                on_end_();
+                continue;
+            }
+            if (event.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
+                /* The breakpoint is the debugger's own; a Ctrl+C comes here first, and goes on to the program. */
+                const DWORD code = event.u.Exception.ExceptionRecord.ExceptionCode;
+                answer = code == static_cast<DWORD>(EXCEPTION_BREAKPOINT)
+                             ? static_cast<DWORD>(DBG_CONTINUE)
+                             : static_cast<DWORD>(DBG_EXCEPTION_NOT_HANDLED);
+            } else if (event.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT &&
+                       event.u.CreateProcessInfo.hFile != nullptr) {
+                CloseHandle(event.u.CreateProcessInfo.hFile);
+            } else if (event.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT && event.u.LoadDll.hFile != nullptr) {
+                CloseHandle(event.u.LoadDll.hFile);
+            }
+            ContinueDebugEvent(event.dwProcessId, event.dwThreadId, answer);
+        }
+    }
+
+    DWORD pid_;
+    std::function<bool()> may_exit_;
+    std::function<void()> on_end_;
+    bool attached_ = false;
+    HANDLE ready_;
+    HANDLE stop_;
+    HANDLE thread_; /* last: it uses the others */
+};
+
+/*
+ * A cancel while force_after's look for later children still waits for the ended process to exit: nobody has looked, so
+ * an entry says that some may be left. Before, there was none, and all entries could be fine. The process can't exit
+ * here, and the cancel is set once it has been ended. That has the 1000 ms of that wait to happen in: a machine that
+ * stalls for longer gets another try.
+ */
+void test_cancelled_search() {
+    for (int tries = 1;; ++tries) {
+        DeleteFileW((g_dir + L"\\swz.ready").c_str());
+        const Job job;
+        Child root;
+        DWORD pid = 0;
+        if (!job.start(g_node, L"\"" + g_dir + L"\" swz 0 ignore-ctrl-c", CREATE_NEW_CONSOLE, root) ||
+            !read_pid(g_dir + L"\\swz.ready", kReadyTimeoutMs, pid)) {
+            std::fprintf(stderr, "could not start the process for the cancelled search\n");
+            ++failures;
+            release(root);
+            return;
+        }
+        wk_cancel* const cancel = wk_cancel_create();
+        CHECK(cancel != nullptr);
+        const wk_wait_options w = waiting(10000, 300);
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        {
+            const ExitHolder holder(
+                pid,
+                [] {
+                    return false;
+                },
+                [cancel] {
+                    wk_cancel_set(cancel);
+                });
+            CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_OK);
+        }
+        wk_cancel_free(cancel);
+        release(root);
+        std::printf("cancelled search, try %d: count=%u\n", tries, t.count);
+        if (t.count == 1 && tries < 3) {
+            wk_free_results(entries);
+            continue;
+        }
+        CHECK(t.count == 2 && entries != nullptr);
+        if (entries != nullptr && t.count == 2) {
+            CHECK(entries[0].pid == pid && entries[0].status == WK_OK);
+            CHECK(entries[0].forced == 1 && entries[0].exited == 0);
+            CHECK(entries[1].pid == 0 && entries[1].status == WK_ERR_SYSTEM);
+            CHECK(entries[1].win32_error == ERROR_CANCELLED && entries[1].method_used == 0);
+            CHECK(entries[1].exited == -1 && entries[1].forced == 0);
+        }
+        wk_free_results(entries);
+        return;
+    }
+}
+
+/*
+ * The look for later children and WK_TREE_END_BATCH_PROMPT. A batch file's node starts a chain of six at its Ctrl+C.
+ * force_after ends the node, which can't exit until the last of the six has been ended: so the look waits its 1000 ms
+ * for the node, and then takes a round for each of the six.
+ *   - It waits for the node once. With 1000 ms in every round, the six wouldn't fit in the 5000 ms.
+ *   - Only 900 ms of the wait are left at force_after, less than the look takes, but they are left for the batch
+ * prompt: its cmd.exe is ended. With wait_ms equal to force_after_ms nothing is left, and it isn't: the time given to
+ * the ended ones to exit starts no other end.
+ */
+void test_batch_prompt_after_search(bool time_left) {
+    constexpr uint32_t kChain = 6;
+    std::wstring last = g_dir + L"\\swpl";
+    DeleteFileW((g_dir + L"\\swp.ready").c_str());
+    for (uint32_t i = 0; i < kChain; ++i) {
+        last += i == 0 ? L"" : L"c";
+        DeleteFileW((last + L".ready").c_str());
+    }
+    const Job job;
+    Child cmd;
+    DWORD node = 0;
+    if (!start_batch(job, {L"swp 0 late-on-signal=" + std::to_wstring(kChain - 1)}, cmd) ||
+        !read_pid(g_dir + L"\\swp.ready", kReadyTimeoutMs, node)) {
+        std::fprintf(stderr, "could not start the batch file for the search\n");
+        ++failures;
+        release(cmd);
+        return;
+    }
+    const auto last_ended = [&last] {
+        DWORD pid = 0;
+        if (!read_pid(last + L".ready", 1, pid)) {
+            return false;
+        }
+        const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid); /* the call holds it once it is ended */
+        const bool ended = process == nullptr || WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+        if (process != nullptr) {
+            CloseHandle(process);
+        }
+        return ended;
+    };
+    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_CTRL_C_EXIT_CODE, 0};
+    const wk_wait_options w = waiting(time_left ? 5900 : 5000, 5000, WK_TREE_END_BATCH_PROMPT);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    {
+        const ExitHolder holder(node, last_ended);
+        CHECK(wk_send_tree(cmd.info.dwProcessId, WK_SIGINT, &opts, &w, nullptr, &entries, &t) == WK_OK);
+    }
+    std::printf("batch prompt after a search, %s: count=%u unopened=%u\n", time_left ? "time left" : "no time left",
+                t.count, t.unopened);
+    CHECK(all_opened(t, entries, cmd.info.dwProcessId) && t.count == 2 + kChain && entries != nullptr);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        const wk_process_result& r = entries[i];
+        std::printf("  pid=%u status=%d win32=%u exited=%d forced=%u skipped=%u\n", r.pid, r.status, r.win32_error,
+                    r.exited, r.forced, r.skipped);
+        const bool ended = i != 1 || time_left; /* 1: the cmd.exe */
+        CHECK(r.status == WK_OK && r.skipped == (i == 1 ? 1u : 0u));
+        CHECK(r.forced == (ended ? 1u : 0u) && r.exited == (ended ? 1 : 0));
+    }
+    wk_free_results(entries);
+    release(cmd);
+}
+
+/*
+ * WK_TREE_END_BATCH_PROMPT without a wait: a cmd.exe that was ended but not seen to exit, which it can't here, is "not
+ * waited for". It was "still running", which npm and Python report as a wait that timed out.
+ */
+void test_batch_prompt_without_a_wait() {
+    DeleteFileW((g_dir + L"\\swn.ready").c_str());
+    const Job job;
+    Child cmd;
+    DWORD node = 0;
+    if (!start_batch(job, {L"swn 0 ctrl-c-exit"}, cmd) || !read_pid(g_dir + L"\\swn.ready", kReadyTimeoutMs, node)) {
+        std::fprintf(stderr, "could not start the batch file without a wait\n");
+        ++failures;
+        release(cmd);
+        return;
+    }
+    const wk_wait_options w = waiting(WK_NO_WAIT, WK_NO_FORCE, WK_TREE_END_BATCH_PROMPT);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    {
+        const ExitHolder holder(cmd.info.dwProcessId, [] {
+            return false;
+        });
+        CHECK(wk_send_tree(cmd.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    }
+    CHECK(all_opened(t, entries, cmd.info.dwProcessId) && t.count == 2 && entries != nullptr);
+    if (entries != nullptr && t.count == 2) {
+        std::printf("batch prompt without a wait: forced=%u exited=%d\n", entries[1].forced, entries[1].exited);
+        CHECK(entries[0].pid == node && entries[0].status == WK_OK && entries[0].exited == -1);
+        CHECK(entries[1].pid == cmd.info.dwProcessId && entries[1].skipped == 1 && entries[1].forced == 1);
+        CHECK(entries[1].exited == -1);
+    }
+    wk_free_results(entries);
     release(cmd);
 }
 
@@ -1128,6 +1370,11 @@ int wmain(int argc, wchar_t* argv[]) {
     test_late_children();
     test_late_children_of_root();
     test_late_batch_command();
+    test_cancelled_search();
+    for (const bool time_left : {true, false}) {
+        test_batch_prompt_after_search(time_left);
+    }
+    test_batch_prompt_without_a_wait();
     test_tree_handle();
     test_tree_handle_to_self();
     for (const bool by_handle : {false, true}) {
