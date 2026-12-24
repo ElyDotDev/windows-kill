@@ -90,6 +90,7 @@ Still a beta: details may change before 4.0.0.
 - With `WK_SCENARIOS_REQUIRED` set, the shared scenarios of the Go, Java, npm, Python and PowerShell packages fail without `WK_SCENARIO_TARGETS`, as the .NET ones do. CI and the release set it in every job that has the targets. `api_args_fuzz` also covers `wk_send_tree`, `wk_send_tree_handle` and `wk_stop_service`.
 - `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
+- The npm package's weekly mutation testing runs on Windows too, with the tests that send. A guard lets a changed send through only to a PID that the tests started or that no process has. On Windows it runs only in CI, as a PID can be another process's once the test's own has exited. New tests cover what it showed untested in loading the addon and in the 0.3 interface.
 
 ## 4.0.0-beta.21
 
