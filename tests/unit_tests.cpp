@@ -1408,6 +1408,33 @@ void test_reused_parent_pid() {
 #endif
 }
 
+/* A process whose start isn't known never counts as started before another, so no real child is left out. */
+void test_process_starts() {
+    using namespace wk::core;
+    const std::vector<ProcessStart> starts{{8, 100}, {12, 0}};
+    CHECK(started_before(starts, 8, 101));
+    CHECK(!started_before(starts, 8, 100) && !started_before(starts, 8, 99) && !started_before(starts, 8, 0));
+    CHECK(!started_before(starts, 12, 101)); /* listed, without a start time */
+    CHECK(!started_before(starts, 16, 101) && !started_before({}, 8, 101));
+
+    std::vector<ProcessStart> listed{{8, 100}};
+#if defined(_WIN32)
+    /* The list, from a field Microsoft doesn't document, agrees with GetProcessTimes on another process too. */
+    PROCESS_INFORMATION child{};
+    if (!start_locked_target(L"D:", child)) {
+        return;
+    }
+    std::uint64_t started = 0;
+    CHECK(process_start_time(child.hProcess, started));
+    CHECK(list_process_starts(listed));
+    CHECK(started_before(listed, child.dwProcessId, started + 1) &&
+          !started_before(listed, child.dwProcessId, started));
+    end_target(child);
+#else
+    CHECK(!list_process_starts(listed) && listed.empty());
+#endif
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -1464,6 +1491,7 @@ int main(int argc, char** argv) {
     test_tree_struct_sizes();
     test_stop_service_arguments();
     test_handle_and_exists_arguments();
+    test_process_starts();
     test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {
