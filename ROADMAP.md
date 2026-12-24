@@ -8,7 +8,6 @@ The first stable release of the rewrite: the C library, the command line, and th
 
 Also planned for 4.0.0, but not certain, as some designs aren't settled yet. Each new feature is opt-in.
 
-- A tree send that takes the root's handle (`wk_send_tree_handle`), so no package has to pass a PID for a process it holds.
 - A tracing callback, in place of today's trace to stderr.
 - A dry run that reports what would be sent and why (the console, the process group, Ctrl+C ignored, the architecture, the method), sending nothing.
 - Choosing targets by port or name, or reading PIDs from stdin.
