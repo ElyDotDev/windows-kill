@@ -17,6 +17,7 @@
 #include "descendants.hpp"
 #include "dispatch.hpp"
 #include "process_util.hpp"
+#include "strategies.hpp"
 
 #include "../common/unique_handle.hpp"
 
@@ -156,23 +157,33 @@ Waited wait_for(HANDLE process, wk_cancel* cancel, DWORD ms) {
 }
 
 /* TerminateProcess through the held handle, with the caller's trace and exit-code flags. Once cancelled, never:
-   WK_ERR_CANCELLED. */
+   WK_ERR_CANCELLED, also when the cancel comes while one that is exiting already is given time to finish. */
 wk_result force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     if (cancel != nullptr) {
         AcquireSRWLockExclusive(&cancel->lock); /* wk_cancel_set takes it too: a force and a cancel never cross */
     }
     bool tried = false;
+    bool exiting = false;
     wk_result r{};
     r.status = WK_ERR_CANCELLED;
     if (cancel == nullptr || !cancel->set) {
-        /* No trace under the lock: a write to a full stderr pipe would hold up wk_cancel_set. */
-        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE,
-                              WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE), 0};
-        wk_send_handle(process, WK_SIGKILL, &opts, &r); /* fails if it has exited */
+        /* No trace and no wait under the lock: a write to a full stderr pipe, say, would hold up wk_cancel_set. */
+        wk::core::Request request{GetProcessId(process), WK_SIGKILL,
+                                  WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE)};
+        request.process = process;
+        request.exiting = &exiting;
+        r = wk::core::dispatch_send(request, WK_METHOD_TERMINATE); /* fails if it has exited */
         tried = true;
     }
     if (cancel != nullptr) {
         ReleaseSRWLockExclusive(&cancel->lock);
+    }
+    if (exiting) { /* the wait terminate() would have done; nothing is ended after it */
+        const Waited waited = wait_for(process, cancel, wk::core::kExitingWaitMs);
+        if (waited != Waited::Timeout) {
+            r = wk_result{};
+            r.status = waited == Waited::Exited ? WK_ERR_NO_SUCH_PROCESS : WK_ERR_CANCELLED;
+        }
     }
     if (tried && (flags & WK_FLAG_DEBUG_TRACE) != 0) {
         std::fprintf(stderr, "[windows-kill] method=terminate (force_after) status=%d win32_error=%lu\n",
@@ -386,17 +397,30 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
      * until a look finds none. `gone` holds only processes this call ended (or that exited just before it could),
      * so not a root left out by WK_TREE_DESCENDANTS_ONLY, nor a skipped cmd.exe: what those start is no leftover.
      * Each found one is added to `results`; one left running, at a limit or by a cancel, with an error. So is a look
-     * that failed, with PID 0: what is left is then unknown, and the result must not be ok.
+     * that failed or that a cancel prevented, with PID 0: what is left is then unknown, and the result must not be ok.
      */
+    /* Once at most: `room` has one place for it. */
+    const auto not_looked = [&](DWORD error) {
+        results.push_back(with_status(WK_ERR_SYSTEM));
+        results.back().win32_error = error;
+    };
     const auto end_late_children = [&](bool& cancelled) {
+        if (cancelled) {
+            not_looked(ERROR_CANCELLED);
+            return;
+        }
         const bool killing = sig == WK_SIGKILL; /* a tree that has begun to get it gets all of it, cancelled or not */
-        const ULONGLONG limit = GetTickCount64() + kLateChildrenMs;
+        /* The last end is early enough for it (one refused takes kExitingWaitMs), and the wait after it, to be over
+           within kLateChildrenMs. */
+        const ULONGLONG limit = GetTickCount64() + kLateChildrenMs - kForceGraceMs - wk::core::kExitingWaitMs;
+        std::size_t waited_for = 0; /* of `gone`: each gets one grace, so one that never exits can't use up the limit */
         for (bool left = false; !left && !cancelled;) {
             /* Until it has exited, a process can still be starting a child. */
             const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
-            for (const HANDLE process : gone) {
-                if (wait_for(process, killing ? nullptr : cancel, left_until(grace)) == Waited::Cancelled) {
+            for (; waited_for < gone.size(); ++waited_for) {
+                if (wait_for(gone[waited_for], killing ? nullptr : cancel, left_until(grace)) == Waited::Cancelled) {
                     cancelled = true;
+                    not_looked(ERROR_CANCELLED);
                     return;
                 }
             }
@@ -440,8 +464,7 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
                 results.push_back(r);
             }
             if (look_error != 0) {
-                results.push_back(with_status(WK_ERR_SYSTEM));
-                results.back().win32_error = look_error;
+                not_looked(look_error);
                 return;
             }
             if (late.handles.size() == before) {
@@ -510,7 +533,8 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
         bool cancelled = false;
         end_prompts(GetTickCount64() + kBatchPromptWatchMs, cancelled);
         for (const std::size_t i : ended) {
-            results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : 0;
+            /* Not seen to exit: "not waited for", as after a SIGKILL without a wait, not a wait that ran out. */
+            results[i].exited = wait_for(targets[i], cancel, kForceGraceMs) == Waited::Exited ? 1 : -1;
         }
     }
 
@@ -522,7 +546,7 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
          */
         const ULONGLONG started = GetTickCount64();
         ULONGLONG deadline = started + wait.wait_ms;
-        const ULONGLONG watch_until = deadline; /* the caller's wait: a grace never starts another end */
+        ULONGLONG watch_until = deadline; /* the caller's wait: a grace never starts another end */
         bool cancelled = false;
         if (wait.force_ms != WK_NO_FORCE) {
             for (const std::size_t i : waited) {
@@ -541,10 +565,18 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
                     }
                 }
             }
-            if (!cancelled && !gone.empty()) {
+            if (!gone.empty()) {
+                /* The search's time is given back to the watch, if any was left. Counted from force_after_ms at the
+                   earliest: a wait can end a tick early, and a wait_ms equal to it leaves none. */
+                const ULONGLONG now = GetTickCount64();
+                const ULONGLONG forced = started + wait.force_ms;
+                const ULONGLONG searching = now > forced ? now : forced;
                 end_late_children(cancelled);
-            }
-            if (!gone.empty()) { /* one grace for all of them, from when the last one was forced */
+                const ULONGLONG searched = GetTickCount64();
+                if (searching < watch_until && searched > searching) {
+                    watch_until += searched - searching;
+                }
+                /* one grace for all of them, from when the last one was forced */
                 const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
                 deadline = deadline > grace ? deadline : grace;
             }
@@ -719,9 +751,8 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
             return deliver(r, result);
         }
 #endif
-        wk_result sent{};
-        wk_send(pid, sig, opts, &sent);
-        return deliver(from_send(sent, pid), result);
+        return deliver(
+            from_send(wk::core::send_by_pid(pid, sig, opts, cancel != nullptr ? &cancel->set : nullptr), pid), result);
     } catch (...) { /* std::bad_alloc */
         wk_process_result r = with_status(WK_ERR_SYSTEM, pid);
         r.win32_error = 8; /* ERROR_NOT_ENOUGH_MEMORY */
