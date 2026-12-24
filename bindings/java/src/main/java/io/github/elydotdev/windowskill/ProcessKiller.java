@@ -33,7 +33,7 @@ public final class ProcessKiller {
      *
      * @throws WindowsKillException the signal wasn't sent; or, with status {@code SYSTEM}, a helper ran but its
      *     outcome is unknown, and the signal may have been sent
-     * @throws IllegalArgumentException a time is negative or too long
+     * @throws IllegalArgumentException a time is negative or too long, or {@code closeEndsProcess} is zero
      * @throws UnsupportedOperationException not on Windows
      */
     public static KillResult kill(long pid, Signal signal, KillOptions options) {

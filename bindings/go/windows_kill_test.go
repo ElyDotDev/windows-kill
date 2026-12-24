@@ -28,6 +28,9 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 	if o, _, _ := (&Options{CloseEndsProcess: time.Microsecond}).raw(SigClose); o.closeEndMs != 1 {
 		t.Fatalf("a close within less than 1 ms is 1 ms, not 0 (off): %d", o.closeEndMs)
 	}
+	if o, _, ok := (&Options{CloseEndsProcess: 0}).raw(SigInt); !ok || o.closeEndMs != 0 {
+		t.Fatalf("a zero CloseEndsProcess is not set: %d, %v", o.closeEndMs, ok)
+	}
 	for _, bad := range []Options{{Wait: -time.Second}, {ForceAfter: 50 * 24 * time.Hour}, {CloseEndsProcess: 61 * time.Minute}} {
 		if _, _, ok := bad.raw(SigInt); ok {
 			t.Errorf("%+v was accepted", bad)

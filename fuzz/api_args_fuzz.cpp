@@ -51,8 +51,9 @@ bool tail_zero(const std::vector<std::uint8_t>& s, std::uint32_t size, std::size
     return true;
 }
 
-/* "Sizes below 12, above 4096, or not a multiple of 4"; fields past sizeof must be 0; close_end_ms only if covered. */
-bool options_valid(const std::vector<std::uint8_t>* o) {
+/* "Sizes below 12, above 4096, or not a multiple of 4"; fields past sizeof must be 0; close_end_ms only if covered,
+   and only with WK_SIGCLOSE. */
+bool options_valid(const std::vector<std::uint8_t>* o, wk_signal sig) {
     if (o == nullptr) {
         return true;
     }
@@ -60,7 +61,8 @@ bool options_valid(const std::vector<std::uint8_t>* o) {
     if (size < 12 || size > 4096 || size % 4 != 0 || !tail_zero(*o, size, sizeof(wk_options))) {
         return false;
     }
-    if (size >= 16 && field(*o, offsetof(wk_options, close_end_ms)) > WK_CLOSE_END_MS_MAX) {
+    const std::uint32_t close_end_ms = size >= 16 ? field(*o, offsetof(wk_options, close_end_ms)) : 0;
+    if (close_end_ms > WK_CLOSE_END_MS_MAX || (close_end_ms != 0 && sig != WK_SIGCLOSE)) {
         return false;
     }
     const std::uint32_t methods = field(*o, offsetof(wk_options, methods));
@@ -129,7 +131,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const bool result_ok = asked == 0 || (asked >= WK_RESULT_SIZE_4_0 && asked % 4 == 0);
         const std::vector<std::uint8_t> before = result;
         const wk_status status = wk_send(pid, sig, opts_ptr, reinterpret_cast<wk_result*>(result.data()));
-        check((status == WK_ERR_INVALID_ARGUMENT) == !(result_ok && pid_ok && sig_ok && options_valid(opts)));
+        check((status == WK_ERR_INVALID_ARGUMENT) == !(result_ok && pid_ok && sig_ok && options_valid(opts, sig)));
         if (!result_ok) {
             check(result == before);
         } else {
@@ -150,7 +152,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             nullptr, reinterpret_cast<wk_process_result*>(result.data()));
         const std::uint32_t asked = field(result, 0); /* an output: no upper bound, its tail is the caller's */
         const bool valid = (asked == 0 || (asked >= WK_PROCESS_RESULT_SIZE_4_0 && asked % 4 == 0)) && pid_ok &&
-                           sig_ok && options_valid(opts) && wait_valid(with_wait ? &wait_buffer : nullptr, sig);
+                           sig_ok && options_valid(opts, sig) && wait_valid(with_wait ? &wait_buffer : nullptr, sig);
         check((status == WK_ERR_INVALID_ARGUMENT) == !valid);
     }
     return 0;

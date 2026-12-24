@@ -246,6 +246,30 @@ class ProcessKillerTest {
     }
 
     @Test
+    void closeEndsProcessRefusesZeroAndRoundsUp() {
+        KillOptions zero = KillOptions.defaults().closeEndsProcess(Duration.ZERO);
+        IllegalArgumentException e =
+                assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(4, Signal.CLOSE, zero));
+        assertTrue(e.getMessage().contains("closeEndsProcess must be above 0"), e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killTree(4, Signal.CLOSE, zero));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopService("wk-x", zero));
+        KillOptions nano = KillOptions.defaults().closeEndsProcess(Duration.ofNanos(1));
+        assertEquals(1, nano.raw(Signal.CLOSE).closeEndMs);
+        assertEquals(0, KillOptions.defaults().raw(Signal.CLOSE).closeEndMs);
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void closeEndsProcessNeedsSignalClose() {
+        KillOptions options = KillOptions.defaults().closeEndsProcess(Duration.ofSeconds(1));
+        for (Signal signal : Signal.values()) {
+            WindowsKillException e =
+                    assertThrows(WindowsKillException.class, () -> ProcessKiller.kill(0x7FFFFFF0L, signal, options));
+            assertEquals(signal == Signal.CLOSE ? KillStatus.NO_SUCH_PROCESS : KillStatus.INVALID_ARGUMENT, e.status());
+        }
+    }
+
+    @Test
     void timesBecomeWholeMillisecondsRoundedUp() {
         KillOptions o = KillOptions.defaults().waitFor(Duration.ofNanos(1)).forceAfter(Duration.ofMillis(2));
         assertEquals(1, o.rawWait().waitMs);

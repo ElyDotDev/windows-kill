@@ -64,7 +64,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | `AllowThreadQuit` | `SigTerm` to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `ReasonNoWindow`. Added in 4.0.0-beta.15. |
 | `BreakIfCtrlCIgnored` | `SigInt` to a process that ignores Ctrl+C: send `SigBreak` instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SigClose` or `SigTerm` to end it. |
 | `CtrlCExitCode` | `SigKill` and `ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
-| `CloseEndsProcess` | `SigClose` only: wait up to this long for the close handler to return, then end the process if it's still running. Not for trees. |
+| `CloseEndsProcess` | `SigClose` only: wait up to this long for the close handler to return, then end the process if it's still running. Zero is not set. A positive time under 1 ms is 1 ms. With another signal, or for a tree, the call fails with `InvalidArgument` and sends nothing. |
 | `Methods` | Delivery methods to allow: `MethodKernel32`, `MethodHelper`, `MethodWindow`, `MethodTerminate`. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr. |
 | `DescendantsOnly` | Trees: signal only what's under the process; with nothing under it, `NoSuchProcess`. |
