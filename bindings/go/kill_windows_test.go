@@ -340,7 +340,12 @@ func TestErrorTextNamesTheReason(t *testing.T) {
 
 // A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written.
 func TestUnpackRefusesARelativeFolder(t *testing.T) {
-	for _, base := range []string{"wk-relative", `\\?\` + t.TempDir()} {
+	relative, err := os.MkdirTemp(".", "wk-relative")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(relative)
+	for _, base := range []string{relative, `\\?\` + t.TempDir()} {
 		t.Setenv("LOCALAPPDATA", base)
 		dir, err := unpack()
 		if err == nil || !strings.Contains(err.Error(), "LOCALAPPDATA is not an absolute path") {

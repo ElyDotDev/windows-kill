@@ -1261,8 +1261,10 @@ mod tests {
     /// A relative LOCALAPPDATA would put the helpers under the current folder: refused, with nothing written.
     #[test]
     fn a_relative_folder_is_not_written_to() {
-        let device = format!(r"\\?\{}", std::env::temp_dir().join("wk-relative").display());
-        for base in ["wk-relative", &device] {
+        let relative = format!("wk-relative-{}", std::process::id()); // no other run's folder
+        let device = format!(r"\\?\{}", std::env::temp_dir().join(&relative).display());
+        for base in [&relative, &device] {
+            assert!(!Path::new(base).exists(), "{base} is there already");
             assert_eq!(write_helpers_in(Path::new(base)), None);
             assert!(!Path::new(base).exists(), "{base}");
         }

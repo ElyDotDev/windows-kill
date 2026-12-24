@@ -503,16 +503,15 @@ class ProcessKillerTest {
     /** A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written. */
     @Test
     @EnabledOnOs(OS.WINDOWS)
-    void unpackRefusesARelativeFolder() {
-        String temp = Paths.get(System.getProperty("java.io.tmpdir"), "wk-relative")
-                .toAbsolutePath()
-                .toString();
-        for (String base : new String[] {"wk-relative", "\\\\?\\" + temp}) {
+    void unpackRefusesARelativeFolder() throws IOException {
+        java.nio.file.Path relative = Files.createTempDirectory(Paths.get("target"), "wk-relative");
+        java.nio.file.Path device = Files.createTempDirectory("wk-device");
+        for (String base : new String[] {relative.toString(), "\\\\?\\" + device}) {
             IllegalStateException e = assertThrows(IllegalStateException.class, () -> WkNative.unpack(base));
             assertTrue(e.getMessage().contains("LOCALAPPDATA is not an absolute path"), e.getMessage());
         }
-        assertFalse(Files.exists(Paths.get("wk-relative")), "nothing written");
-        assertFalse(Files.exists(Paths.get(temp)), "nothing written");
+        Files.delete(relative); // fails if anything was written there
+        Files.delete(device);
     }
 
     /** The folder in -Dwindowskill.dir follows the same rule: a relative one would be under the current folder. */
