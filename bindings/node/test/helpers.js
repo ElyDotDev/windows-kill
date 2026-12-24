@@ -25,6 +25,21 @@ export function targetEnv(extra = {}) {
 
 export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', import.meta.url));
 
+/**
+ * Lists processes a test started and is about to signal, for the mutation run's guard (mutation/guard.js): it lets
+ * no signal through to any other. A child leaves the list when it exits, as its PID may then be another process's.
+ * @param {readonly number[]} pids
+ * @param {import('node:child_process').ChildProcess} [child]
+ */
+export function started(pids, child) {
+  process.env.WK_STARTED_PIDS = `${process.env.WK_STARTED_PIDS ?? ''} ${pids.join(' ')} ${child?.pid ?? ''}`;
+  child?.once('exit', () => {
+    process.env.WK_STARTED_PIDS = process.env.WK_STARTED_PIDS?.split(' ')
+      .filter((pid) => pid !== String(child.pid))
+      .join(' ');
+  });
+}
+
 export function scratch() {
   return mkdtempSync(join(tmpdir(), 'wk-node-test-'));
 }
@@ -78,6 +93,7 @@ export function startReady(command, args, count, options = {}) {
       if (pids.length >= count) {
         clearTimeout(timer);
         child.removeAllListeners('exit');
+        started(pids, child);
         resolve({ child, pids });
       }
     });
@@ -137,7 +153,10 @@ export async function startInOwnConsole(signals, log) {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
     const pid = logged(ready).map((l) => Number(l.slice(6)))[0];
-    if (pid !== undefined) return pid;
+    if (pid !== undefined) {
+      started([pid]);
+      return pid;
+    }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error('the process in its own console did not get ready in time');
