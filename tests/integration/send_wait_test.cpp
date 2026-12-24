@@ -201,15 +201,23 @@ void test_tree() {
 
     const wk_wait_options w = waiting(10000);
     wk_process_result* entries = nullptr;
+    /* As a caller whose header has a field more: the entries are its distance apart, that field left 0. */
+    struct Larger {
+        wk_process_result r;
+        uint32_t added;
+    };
     wk_tree_result t{};
+    t.entry_size = sizeof(Larger);
     CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
-    CHECK(t.count == 3 && t.unopened == 0 && entries != nullptr);
+    CHECK(t.count == 3 && t.unopened == 0 && t.entry_size == sizeof(Larger) && entries != nullptr);
     if (entries != nullptr && t.count == 3) {
-        CHECK(entries[0].pid == pids[2] && entries[1].pid == pids[1] && entries[2].pid == pids[0]); /* deepest first */
+        const Larger* const larger = reinterpret_cast<const Larger*>(entries);
         for (uint32_t i = 0; i < t.count; ++i) {
-            CHECK(entries[i].status == WK_OK && entries[i].exited == 1 && entries[i].forced == 0 &&
-                  entries[i].skipped == 0);
-            std::printf("tree: pid=%u status=%d exited=%d\n", entries[i].pid, entries[i].status, entries[i].exited);
+            const wk_process_result& r = larger[i].r;
+            CHECK(r.pid == pids[2 - i]); /* deepest first */
+            CHECK(r.status == WK_OK && r.exited == 1 && r.forced == 0 && r.skipped == 0);
+            CHECK(r.struct_size == sizeof(wk_process_result) && larger[i].added == 0);
+            std::printf("tree: pid=%u status=%d exited=%d\n", r.pid, r.status, r.exited);
         }
     }
     wk_free_results(entries);

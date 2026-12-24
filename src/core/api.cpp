@@ -1,7 +1,6 @@
 #include "windows_kill.h"
 
 #include <cstddef>
-#include <cstring>
 
 #include "abi.hpp"
 #include "dispatch.hpp"
@@ -173,27 +172,15 @@ private:
     void* process_;
 };
 
-/*
- * A caller's result struct is usable: none, or a struct_size of 0 (the 4.0 layout), or at least that
- * and made of whole fields.
- */
+/* A caller's result struct is usable: none, or a size the library can fill. */
 bool result_size_ok(const wk_result* out) {
-    return out == nullptr || out->struct_size == 0 ||
-           (out->struct_size >= WK_RESULT_SIZE_4_0 && whole_fields(out->struct_size));
+    return out == nullptr || wk::core::size_ok(out->struct_size, WK_RESULT_SIZE_4_0);
 }
 
-/*
- * Copies the result out, if the caller asked for it, and returns its status. Fills as much as both
- * sides know: struct_size 0 means the 4.0 layout; a larger size than this library's gets this
- * library's fields. struct_size is written back as the bytes filled. Every send ends here.
- */
+/* Copies the result out, if the caller asked for it, and returns its status. Every send ends here. */
 wk_status deliver(const wk_result& r, wk_result* out) {
     if (out != nullptr) {
-        const std::uint32_t asked = out->struct_size == 0 ? WK_RESULT_SIZE_4_0 : out->struct_size;
-        const std::uint32_t filled = asked < sizeof(wk_result) ? asked : static_cast<std::uint32_t>(sizeof(wk_result));
-        wk_result copy = r;
-        copy.struct_size = filled;
-        std::memcpy(out, &copy, filled);
+        wk::core::copy_out(r, out, out->struct_size, WK_RESULT_SIZE_4_0);
     }
     return r.status;
 }

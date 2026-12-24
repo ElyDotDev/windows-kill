@@ -626,6 +626,7 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
                                    (end_prompt ? WK_TREE_END_BATCH_PROMPT : 0u)};
     wk_process_result* array = nullptr;
     wk_tree_result tree{};
+    tree.entry_size = sizeof(wk_process_result); /* the array is indexed below */
     wk_send_tree(pid, sig, &opts, &wait, nullptr, &array, &tree);
     /* The library's array as it is: a copy could fail to allocate after the tree was signaled. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(array, wk_free_results);

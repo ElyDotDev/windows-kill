@@ -68,7 +68,8 @@ extern "C" {
  *   - Reasons, notes, flags and methods may gain values. Treat unknown reasons and notes as opaque:
  *     print wk_reason_string(), ignore note bits you don't know. Passing a flag or method bit this
  *     library doesn't know is WK_ERR_INVALID_ARGUMENT, so a newer caller can tell an older DLL lacks it.
- *   - wk_options and wk_result grow at the end, versioned by struct_size (see each).
+ *   - wk_options, wk_result, wk_wait_options, wk_process_result and wk_tree_result grow at the end, versioned
+ *     by struct_size (see each). Every 4.x library takes the 4.0 sizes.
  *   - Values never change meaning or get reused, removed ones included.
  * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
  * send can take up to the helper timeout (10 s), plus close_end_ms for WK_SIGCLOSE. They start and
@@ -530,8 +531,21 @@ WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
    4.0.0-beta.14. */
 #define WK_TREE_END_BATCH_PROMPT 0x00000002u
 
+/*
+ * The sizes of these structs in 4.0, the layouts a struct_size of 0 asks for, in every 4.x library. Added in
+ * 4.0.0-beta.22.
+ */
+#define WK_WAIT_OPTIONS_SIZE_4_0 16u
+#define WK_PROCESS_RESULT_SIZE_4_0 40u
+#define WK_TREE_RESULT_SIZE_4_0 24u
+
 typedef struct wk_wait_options {
-    uint32_t struct_size; /* sizeof(wk_wait_options), or 0 */
+    /*
+     * sizeof(wk_wait_options), or 0 for the 4.0 layout. Fields past it read as unset. As with wk_options, a
+     * larger struct than the library knows is taken only if every field it doesn't know is 0. A non-zero size
+     * below WK_WAIT_OPTIONS_SIZE_4_0, above 4096, or not a multiple of 4 is WK_ERR_INVALID_ARGUMENT.
+     */
+    uint32_t struct_size;
     /*
      * How long to wait for the process to exit after the signal (WK_NO_WAIT: not at all). With
      * force_after_ms and WK_NO_WAIT, it waits force_after_ms + 5000.
@@ -548,7 +562,11 @@ typedef struct wk_wait_options {
 } wk_wait_options;
 
 typedef struct wk_process_result {
-    uint32_t struct_size; /* sizeof(wk_process_result), or 0; set to the bytes filled */
+    /*
+     * In: sizeof(wk_process_result), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_PROCESS_RESULT_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
     uint32_t pid;
     wk_status status; /* as in wk_result */
     uint32_t method_used;
@@ -575,12 +593,23 @@ WK_API wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const
                                              const wk_wait_options* wait, wk_cancel* cancel, wk_process_result* result);
 
 typedef struct wk_tree_result {
-    uint32_t struct_size; /* sizeof(wk_tree_result), or 0; set to the bytes filled */
-    wk_status status;     /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
+    /*
+     * In: sizeof(wk_tree_result), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_TREE_RESULT_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
+    wk_status status; /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
     uint32_t win32_error;
-    uint32_t count;      /* entries in the array the call returns */
-    uint32_t unopened;   /* descendants found but not openable by this process: not signaled */
-    uint32_t entry_size; /* in: sizeof(wk_process_result), the stride of the returned array (0: this header's) */
+    uint32_t count;    /* entries in the array the call returns */
+    uint32_t unopened; /* descendants found but not openable by this process: not signaled */
+    /*
+     * In: the distance in bytes between two entries of the returned array. Set it to sizeof(wk_process_result) to
+     * index the array: 0 means WK_PROCESS_RESULT_SIZE_4_0, which a later header's struct may be larger than. The
+     * same sizes are refused as for wk_process_result.struct_size, and any above 4096. Out: the distance used.
+     * The only input here besides struct_size, and it stays so: the library doesn't check fields it doesn't know
+     * in this struct, so an older one would ignore a new input. New inputs go in wk_wait_options.
+     */
+    uint32_t entry_size;
 } wk_tree_result;
 
 /*
