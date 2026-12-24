@@ -88,6 +88,7 @@ Still a beta: details may change before 4.0.0.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
 - With `WK_SCENARIOS_REQUIRED` set, the shared scenarios of the Go, Java, npm, Python and PowerShell packages fail without `WK_SCENARIO_TARGETS`, as the .NET ones do. CI and the release set it in every job that has the targets. `api_args_fuzz` also covers `wk_send_tree`, `wk_send_tree_handle` and `wk_stop_service`.
+- `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
 
 ## 4.0.0-beta.21
