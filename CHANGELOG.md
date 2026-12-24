@@ -22,6 +22,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Documentation
 - Java README: an elevated program must also keep JNA's own DLL out of the user's temp folder, with `jna.boot.library.path` and `jna.nounpack=true`, and where to get that DLL.
+- READMEs: the Python one lists `ctrl_c_exit_code` and `end_batch_prompt`, the Java one `Signal.SHUTDOWN` and `endBatchPrompt`, and the PowerShell one the one-hour limit of `-Wait` and `-ForceAfter`.
 
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
