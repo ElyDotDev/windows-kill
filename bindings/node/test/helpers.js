@@ -15,13 +15,12 @@ if (process.env.NODE_V8_COVERAGE) {
  * The environment for a process a test signals or ends: without NODE_V8_COVERAGE, since one ended while writing its
  * coverage leaves an empty file, which fails `node --test` though every test passed. Processes that run the package
  * itself and exit on their own keep it, so their coverage counts.
+ * Set to undefined, not deleted: spawn copies this process's NODE_V8_COVERAGE into an env without that key.
  * @param {NodeJS.ProcessEnv} [extra]
  * @returns {NodeJS.ProcessEnv}
  */
 export function targetEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
-  delete env.NODE_V8_COVERAGE;
-  return env;
+  return { ...process.env, ...extra, NODE_V8_COVERAGE: undefined };
 }
 
 export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', import.meta.url));
