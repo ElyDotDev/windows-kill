@@ -24,6 +24,7 @@ Still a beta: details may change before 4.0.0.
 
 ### .NET package
 - `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
+- `KillAsync` takes a `Process`, as `Kill` and `KillTreeAsync` do, and signals it through its handle.
 
 ### .NET, Go, Java and Rust packages
 - `KillTreeHandle` in Go and `kill_tree_handle` in Rust send to the tree of a process you hold a handle to.
@@ -32,6 +33,28 @@ Still a beta: details may change before 4.0.0.
 ### Go, Java and Rust packages
 - They refuse a `LOCALAPPDATA` that isn't an absolute path, or starts with `\\?\` or `\\.\`, before writing anything. With a relative one, their files went under the current folder, and Go and Java loaded the DLL from there. Go and Java now fail with an error that says so; in Rust the methods that need a helper report it missing, as when `LOCALAPPDATA` isn't set. Java's `-Dwindowskill.dir` follows the same rule, so a relative folder there is refused too.
 - A program with `uiAccess` (an accessibility tool that can control elevated windows) no longer uses the folder in the user's profile, as an elevated one doesn't: other programs of the user could swap the files there. The same goes for a process whose rights can't be read. Give it the files as an elevated program does: next to the program in Go, with `-Dwindowskill.dir` in Java, with `set_helper_dir` in Rust.
+
+### All the language packages
+- After a service stop, the result says how it was done, and a failed one whether the stop was asked for at all: the method is there once it was, and missing if nothing was asked. It is only for results: as an option, the library or the package refuses it.
+  - Go has a name for it, `MethodService`, and .NET `Methods.Service`. The value, 0x40, is the same as before.
+  - **Breaking:** the method was `null` in Java and `None` in Rust. It is `Method.SERVICE` and `Method::Service` now. In Java, `KillOptions.methods(EnumSet.allOf(Method.class))` is refused with `INVALID_ARGUMENT`, since that set now has `SERVICE` in it.
+  - npm's and Python's `StopServiceResult` has a `method`: `'service'`, or `null` (`None`). **Breaking:** Python code that creates a `StopServiceResult` itself must pass it, after `pid`.
+
+### npm package
+- **Breaking:** `wait` with signal `0` is refused on every platform (`ERR_INVALID_ARG_VALUE`), as it was on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
+- `killTree` accepts `allowConsoleWide: false`. It refused the option whatever its value.
+- In TypeScript, checking `ok` narrows the `status` of a `StopServiceResult`, as it does for a `KillResult`. **Breaking:** the type is a union now, so an `interface` can't extend it.
+
+### Python package
+- `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
+
+### Java package
+- `waitFor` and `forceAfter` take up to 4294967294 ms, about 49 days, as the library does. More than an hour was refused.
+
+### PowerShell module
+- `Send-ProcessSignal` has `-Method`, the delivery methods to allow. Where security software blocks the usual one, `-Method helper` sends Ctrl+C and Ctrl+Break without it.
+- `Send-ProcessSignal` and `Send-ServiceStop` have `-Trace`, which shows each delivery attempt: on the information stream, or in the error's message when the command fails. **Breaking:** `-T` and `-Tr` no longer stand for `-Tree`, since they could mean `-Trace` too.
+- `-ForceAfter 0` ends a process, or a service's process, that is still running right after the signal or the stop. It was refused.
 
 ### Documentation
 - docs/recipes.md said that only a job object can reach the children of a wrapper that has exited. A tree send reaches them too while you still hold the wrapper's handle: there is a recipe for it.
