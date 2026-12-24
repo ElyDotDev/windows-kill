@@ -562,6 +562,134 @@ void test_big_tree() {
     end(root);
 }
 
+/*
+ * A forced end finds what was started after the listing. The root, at its Ctrl+C (so after the listing), starts a
+ * node, which starts another. force_after ends the root, then both, in two looks: they weren't signaled, but have
+ * their entries. Before 4.0.0-beta.22 the call returned one entry, and both went on.
+ */
+void test_late_children() {
+    for (const wchar_t* name : {L"swl", L"swll", L"swllc"}) {
+        for (const wchar_t* end : {L".ready", L".signals"}) {
+            DeleteFileW((g_dir + L"\\" + name + end).c_str());
+        }
+    }
+    const Job job;
+    Child root;
+    DWORD pid = 0;
+    if (!job.start(g_node, L"\"" + g_dir + L"\" swl 0 late-on-signal", CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\swl.ready", kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "could not start the late tree\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    const wk_wait_options w = waiting(15000, 5000); /* time for both to start */
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    DWORD late[2] = {0, 0};
+    CHECK(read_pid(g_dir + L"\\swll.ready", 1000, late[0]) && read_pid(g_dir + L"\\swllc.ready", 1000, late[1]));
+    std::printf("late children: count=%u unopened=%u\n", t.count, t.unopened);
+    CHECK(t.count == 3 && t.unopened == 0 && t.win32_error == 0);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        const wk_process_result& r = entries[i];
+        std::printf("  pid=%u status=%d method=%u exited=%d forced=%u\n", r.pid, r.status, r.method_used, r.exited,
+                    r.forced);
+        CHECK(r.pid == (i == 0 ? pid : i < 3 ? late[i - 1] : 0));
+        CHECK(r.status == WK_OK && r.exited == 1 && r.forced == 1 && r.skipped == 0);
+        CHECK((r.method_used == WK_METHOD_TERMINATE) == (i != 0));
+    }
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swll.signals") == 0 && lines_in(g_dir + L"\\swllc.signals") == 0);
+    CHECK(job.empties(5000));
+    release(root);
+}
+
+/*
+ * WK_TREE_DESCENDANTS_ONLY: the root isn't ended, so what it starts once its child is gone is its own business: not
+ * ended, and not in the results.
+ */
+void test_late_children_of_root() {
+    for (const wchar_t* name : {L"swr", L"swrc", L"swrl0"}) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+    }
+    const Job job;
+    Child root;
+    DWORD pid = 0;
+    DWORD child = 0;
+    if (!job.start(g_node, L"\"" + g_dir + L"\" swr 1 late-on-exit=20", CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\swr.ready", kReadyTimeoutMs, pid) ||
+        !read_pid(g_dir + L"\\swrc.ready", kReadyTimeoutMs, child)) {
+        std::fprintf(stderr, "could not start the late root's tree\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+    const wk_wait_options w = waiting(10000, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(pid, WK_SIGKILL, &opts, &w, nullptr, &entries, &t) == WK_OK);
+    CHECK(t.count == 1 && t.unopened == 0 && entries != nullptr && entries[0].pid == child && entries[0].exited == 1);
+    wk_free_results(entries);
+    DWORD late = 0;
+    CHECK(read_pid(g_dir + L"\\swrl0.ready", kReadyTimeoutMs, late));
+    CHECK(alive_after(root.info.hProcess, 0));
+    const HANDLE first = OpenProcess(SYNCHRONIZE, FALSE, late);
+    CHECK(first != nullptr && alive_after(first, 0));
+    if (first != nullptr) {
+        CloseHandle(first);
+    }
+    release(root);
+}
+
+/*
+ * A skipped cmd.exe goes on with its batch file once its child is ended by force: the next command is no leftover.
+ */
+void test_late_batch_command() {
+    for (const wchar_t* name : {L"swb1", L"swb2"}) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+    }
+    const std::wstring script = g_dir + L"\\sw-late.cmd";
+    const std::wstring node = L"\"" + g_node + L"\" \"" + g_dir + L"\" ";
+    const std::wstring wide = L"@echo off\r\n" + node + L"swb1 0 ignore-ctrl-c\r\n" + node + L"swb2 0\r\n";
+    std::string text; /* the paths are ASCII */
+    for (const wchar_t c : wide) {
+        text.push_back(static_cast<char>(c));
+    }
+    const HANDLE file =
+        CreateFileW(script.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD written = 0;
+    const bool saved = file != INVALID_HANDLE_VALUE &&
+                       WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) != FALSE;
+    if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+    }
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const Job job;
+    Child cmd;
+    DWORD first = 0;
+    if (!saved || !job.start(std::wstring(system) + L"\\cmd.exe", L"/c \"" + script + L"\"", CREATE_NEW_CONSOLE, cmd) ||
+        !read_pid(g_dir + L"\\swb1.ready", kReadyTimeoutMs, first)) {
+        std::fprintf(stderr, "could not start the batch file\n");
+        ++failures;
+        release(cmd);
+        return;
+    }
+    const wk_wait_options w = waiting(1000, 500);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(cmd.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    CHECK(t.count == 2 && entries != nullptr && entries[0].pid == first && entries[0].forced == 1 &&
+          entries[1].skipped == 1 && entries[1].forced == 0);
+    wk_free_results(entries);
+    DWORD next = 0;
+    CHECK(read_pid(g_dir + L"\\swb2.ready", kReadyTimeoutMs, next));
+    CHECK(alive_after(cmd.info.hProcess, 200)); /* it waits for swb2, which runs for 30 s */
+    release(cmd);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
@@ -581,6 +709,9 @@ int wmain(int argc, wchar_t* argv[]) {
     test_break_if_ctrl_c_ignored();
     test_tree_break_per_process();
     test_big_tree();
+    test_late_children();
+    test_late_children_of_root();
+    test_late_batch_command();
     test_shutdown();
 
     if (failures != 0) {

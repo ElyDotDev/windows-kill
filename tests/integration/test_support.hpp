@@ -65,6 +65,64 @@ inline bool launch(const std::wstring& exe, const std::wstring& args, DWORD flag
     return true;
 }
 
+/*
+ * A job for a test's own processes: every one started in it, and what they start, is ended when it goes out of scope,
+ * or when the test itself ends in any way.
+ */
+class Job {
+public:
+    Job() : handle_(CreateJobObjectW(nullptr, nullptr)) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        ready_ = handle_ != nullptr &&
+                 SetInformationJobObject(handle_, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) != FALSE;
+    }
+    ~Job() {
+        if (handle_ != nullptr) {
+            CloseHandle(handle_);
+        }
+    }
+    Job(const Job&) = delete;
+    Job& operator=(const Job&) = delete;
+
+    /* launch(), with the process in the job before it runs. */
+    bool start(const std::wstring& exe, const std::wstring& args, DWORD flags, Child& child) const {
+        if (!ready_ || !launch(exe, args, flags | CREATE_SUSPENDED, child)) {
+            return false;
+        }
+        if (AssignProcessToJobObject(handle_, child.info.hProcess) &&
+            ResumeThread(child.info.hThread) != static_cast<DWORD>(-1)) {
+            return true;
+        }
+        (void)TerminateProcess(child.info.hProcess, 1);
+        CloseHandle(child.info.hThread);
+        CloseHandle(child.info.hProcess);
+        child.started = false;
+        return false;
+    }
+
+    /* Whether every process in it has exited within `ms` (a console's host exits soon after its last program). */
+    bool empties(DWORD ms) const {
+        const ULONGLONG deadline = GetTickCount64() + ms;
+        for (;;) {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+            if (QueryInformationJobObject(handle_, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr) &&
+                info.ActiveProcesses == 0) {
+                return true;
+            }
+            if (GetTickCount64() >= deadline) {
+                std::fprintf(stderr, "%lu process(es) left in the job\n", info.ActiveProcesses);
+                return false;
+            }
+            Sleep(50);
+        }
+    }
+
+private:
+    HANDLE handle_ = nullptr;
+    bool ready_ = false;
+};
+
 /* Closes the child's handles. Does not end the process. */
 inline void release(Child& child) {
     if (child.started) {
