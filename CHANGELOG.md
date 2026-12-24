@@ -4,6 +4,10 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Go, Java and Rust packages
+- They refuse a `LOCALAPPDATA` that isn't an absolute path, or starts with `\\?\` or `\\.\`, before writing anything. With a relative one, their files went under the current folder, and Go and Java loaded the DLL from there. Go and Java now fail with an error that says so; in Rust the methods that need a helper report it missing, as when `LOCALAPPDATA` isn't set. Java's `-Dwindowskill.dir` follows the same rule, so a relative folder there is refused too.
+- A process above medium integrity, or one whose level can't be read, no longer uses the folder in the user's profile, as an elevated one doesn't: a program with `uiAccess`, or a service that Windows doesn't report as elevated. Give it the files as an elevated program does: next to the program in Go, with `-Dwindowskill.dir` in Java, with `set_helper_dir` in Rust.
+
 ## 4.0.0-beta.21
 
 Still a beta: details may change before 4.0.0.

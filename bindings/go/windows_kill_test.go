@@ -198,3 +198,33 @@ func TestKillTreeProcessRefusesNil(t *testing.T) {
 		t.Fatalf("nil process: %v", err)
 	}
 }
+
+// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+func TestOnlyAnAbsoluteFolderIsUnpackedTo(t *testing.T) {
+	good := []string{`C:\helpers`, `c:/helpers`, `\\server\share`, `//server/share/helpers/`, `\\.a\share`,
+		`C:\` + strings.Repeat("a", 32763)}
+	for _, path := range good {
+		if !isAbsoluteFolder(path) {
+			t.Errorf("refused: %.40s", path)
+		}
+	}
+	bad := []string{"", `C:`, `1:\helpers`, `relative\helpers`, `\no-drive`, `\\server`, `\\server\`, `\\\share`,
+		`\\?\C:\helpers`, `//?/C:/helpers`, `\\.\C:\helpers`, `\\?\UNC\server\share`, `C:\` + strings.Repeat("a", 32767)}
+	for _, path := range bad {
+		if isAbsoluteFolder(path) {
+			t.Errorf("accepted: %.40s", path)
+		}
+	}
+}
+
+// 0x2010 is a standard user's uiAccess program: Windows doesn't call it elevated.
+func TestAboveMediumIntegrityCountsAsElevated(t *testing.T) {
+	for _, c := range []struct {
+		elevation, level uint32
+		want             bool
+	}{{0, 0x1000, false}, {0, 0x2000, false}, {0, 0x2010, true}, {0, 0x3000, true}, {1, 0x2000, true}} {
+		if got := countsAsElevated(c.elevation, c.level); got != c.want {
+			t.Errorf("elevation %d, level %#x: %v", c.elevation, c.level, got)
+		}
+	}
+}

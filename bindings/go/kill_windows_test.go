@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -333,5 +335,42 @@ func TestErrorTextNamesTheReason(t *testing.T) {
 	text := (&Error{Status: MethodUnavailable, Reason: ReasonNoWindow}).Error()
 	if !strings.Contains(text, ": ") || strings.Contains(text, "reason 5") {
 		t.Fatalf("%q", text)
+	}
+}
+
+// A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written.
+func TestUnpackRefusesARelativeFolder(t *testing.T) {
+	for _, base := range []string{"wk-relative", `\\?\` + t.TempDir()} {
+		t.Setenv("LOCALAPPDATA", base)
+		dir, err := unpack()
+		if err == nil || !strings.Contains(err.Error(), "LOCALAPPDATA is not an absolute path") {
+			t.Errorf("%s: %q %v", base, dir, err)
+		}
+		if _, err := os.Stat(filepath.Join(base, "windows-kill")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was written to: %v", base, err)
+		}
+	}
+}
+
+// The integrity level is the one whoami shows, and an unreadable one is an error.
+func TestIntegrityLevelIsWindowsOwn(t *testing.T) {
+	out, err := exec.Command(system32("whoami.exe"), "/groups").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := regexp.MustCompile(`S-1-16-(\d+)`).FindSubmatch(out)
+	if shown == nil {
+		t.Fatalf("whoami shows no integrity level: %s", out)
+	}
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer token.Close()
+	if level, err := integrityLevel(token); err != nil || strconv.Itoa(int(level)) != string(shown[1]) {
+		t.Errorf("level %d %v, whoami shows %s", level, err, shown[1])
+	}
+	if level, err := integrityLevel(0); err == nil {
+		t.Errorf("no token: level %d", level)
 	}
 }

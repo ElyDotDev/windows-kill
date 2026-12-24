@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.jna.Native;
+import com.sun.jna.ptr.PointerByReference;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -448,5 +450,109 @@ class ProcessKillerTest {
         assertTrue(target.isAlive(), "not forced");
         assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");
         assertTrue(System.nanoTime() - began < TimeUnit.SECONDS.toNanos(5));
+    }
+
+    /** The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp). */
+    @Test
+    void onlyAnAbsoluteFolderIsUnpackedTo() {
+        for (String path : new String[] {
+            "C:\\helpers",
+            "c:/helpers",
+            "\\\\server\\share",
+            "//server/share/helpers/",
+            "\\\\.a\\share",
+            longPath(32763)
+        }) {
+            assertTrue(WkNative.isAbsoluteFolder(path), path);
+        }
+        for (String path : new String[] {
+            "",
+            "C:",
+            "1:\\helpers",
+            "relative\\helpers",
+            "\\no-drive",
+            "\\\\server",
+            "\\\\server\\",
+            "\\\\\\share",
+            "\\\\?\\C:\\helpers",
+            "//?/C:/helpers",
+            "\\\\.\\C:\\helpers",
+            "\\\\?\\UNC\\server\\share",
+            longPath(32767)
+        }) {
+            assertFalse(WkNative.isAbsoluteFolder(path), path);
+        }
+    }
+
+    private static String longPath(int length) {
+        char[] name = new char[length];
+        java.util.Arrays.fill(name, 'a');
+        return "C:\\" + new String(name);
+    }
+
+    /** 0x2010 is a standard user's uiAccess program: Windows doesn't call it elevated. */
+    @Test
+    void aboveMediumIntegrityCountsAsElevated() {
+        assertFalse(WkNative.Elevation.countsAsElevated(0, 0x1000));
+        assertFalse(WkNative.Elevation.countsAsElevated(0, 0x2000));
+        assertTrue(WkNative.Elevation.countsAsElevated(0, 0x2010));
+        assertTrue(WkNative.Elevation.countsAsElevated(0, 0x3000));
+        assertTrue(WkNative.Elevation.countsAsElevated(1, 0x2000));
+    }
+
+    /** A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void unpackRefusesARelativeFolder() {
+        String temp = Paths.get(System.getProperty("java.io.tmpdir"), "wk-relative")
+                .toAbsolutePath()
+                .toString();
+        for (String base : new String[] {"wk-relative", "\\\\?\\" + temp}) {
+            IllegalStateException e = assertThrows(IllegalStateException.class, () -> WkNative.unpack(base));
+            assertTrue(e.getMessage().contains("LOCALAPPDATA is not an absolute path"), e.getMessage());
+        }
+        assertFalse(Files.exists(Paths.get("wk-relative")), "nothing written");
+        assertFalse(Files.exists(Paths.get(temp)), "nothing written");
+    }
+
+    /** The folder in -Dwindowskill.dir follows the same rule: a relative one would be under the current folder. */
+    @Test
+    void aRelativeLibraryFolderIsRefused() {
+        IllegalStateException e =
+                assertThrows(IllegalStateException.class, () -> WkNative.libraryFolder("wk-relative"));
+        assertTrue(e.getMessage().contains("windowskill.dir is not an absolute path"), e.getMessage());
+        assertEquals(Paths.get("C:\\helpers"), WkNative.libraryFolder("C:\\helpers"));
+    }
+
+    /** The integrity level is the one whoami shows, and an unreadable one is null. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void integrityLevelIsWindowsOwn() throws IOException {
+        Process whoami = new ProcessBuilder(
+                        Paths.get(System.getenv("SystemRoot"), "System32", "whoami.exe")
+                                .toString(),
+                        "/groups")
+                .redirectErrorStream(true)
+                .start();
+        StringBuilder out = new StringBuilder();
+        try (BufferedReader reader =
+                new BufferedReader(new InputStreamReader(whoami.getInputStream(), StandardCharsets.UTF_8))) {
+            for (String line; (line = reader.readLine()) != null; ) {
+                out.append(line).append('\n');
+            }
+        }
+        Matcher shown = Pattern.compile("S-1-16-(\\d+)").matcher(out);
+        assertTrue(shown.find(), out.toString());
+        WkNative.Elevation.Kernel32 kernel32 = Native.load("kernel32", WkNative.Elevation.Kernel32.class);
+        WkNative.Elevation.Advapi32 advapi32 = Native.load("advapi32", WkNative.Elevation.Advapi32.class);
+        PointerByReference token = new PointerByReference();
+        assertTrue(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), WkNative.Elevation.TOKEN_QUERY, token));
+        try {
+            assertEquals(
+                    Integer.valueOf(shown.group(1)), WkNative.Elevation.integrityLevel(advapi32, token.getValue()));
+        } finally {
+            kernel32.CloseHandle(token.getValue());
+        }
+        assertNull(WkNative.Elevation.integrityLevel(advapi32, null));
     }
 }

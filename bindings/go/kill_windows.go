@@ -230,17 +230,18 @@ func loadLibrary() error {
 	return open(filepath.Join(dir, "windows_kill.dll"))
 }
 
-// cacheDir unpacks the embedded files to the cache folder, unless this process runs elevated: the cache is in the
-// user's own profile, where their unelevated programs could swap the DLL for one that would then run elevated.
+// cacheDir unpacks the embedded files to the cache folder, unless elevated: the cache is in the user's own profile,
+// where their other programs could swap the DLL for one that would then run with this process's rights.
 func cacheDir() (string, error) {
 	if elevated() {
-		return "", errors.New("windows-kill: this process runs elevated, so it won't load windows_kill.dll from " +
-			"the user's cache folder; put the DLL and its helpers next to the program")
+		return "", errors.New("windows-kill: this process runs elevated or above medium integrity, so it won't load " +
+			"windows_kill.dll from the user's cache folder; put the DLL and its helpers next to the program")
 	}
 	return unpack()
 }
 
-// elevated tells whether this process runs elevated (or that can't be told: then as if it did, the safe side).
+// elevated tells whether this process runs elevated or above medium integrity (or that can't be told: then as if it
+// did, the safe side).
 func elevated() bool {
 	token, err := syscall.OpenCurrentProcessToken()
 	if err != nil {
@@ -252,7 +253,25 @@ func elevated() bool {
 	if err := syscall.GetTokenInformation(token, tokenElevation, (*byte)(unsafe.Pointer(&elevation)), 4, &size); err != nil {
 		return true
 	}
-	return elevation != 0
+	level, err := integrityLevel(token)
+	return err != nil || countsAsElevated(elevation, level)
+}
+
+// integrityLevel reads the token's integrity level: the last number of its SID, 0x2000 for medium.
+func integrityLevel(token syscall.Token) (uint32, error) {
+	const tokenIntegrityLevel = 25
+	// TOKEN_MANDATORY_LABEL, with room after it for the SID it points to (SECURITY_MAX_SID_SIZE).
+	label := &struct {
+		sid        *syscall.SID
+		attributes uint32
+		space      [68]byte
+	}{}
+	var size uint32
+	if err := syscall.GetTokenInformation(token, tokenIntegrityLevel, (*byte)(unsafe.Pointer(label)),
+		uint32(unsafe.Sizeof(*label)), &size); err != nil {
+		return 0, err
+	}
+	return *(*uint32)(unsafe.Add(unsafe.Pointer(label.sid), label.sid.Len()-4)), nil
 }
 
 func open(path string) error {
@@ -317,6 +336,10 @@ func unpack() (string, error) {
 	if base == "" {
 		return "", errors.New("windows-kill: LOCALAPPDATA is not set, so there is no private folder to write " +
 			"windows_kill.dll to; put it next to the program instead")
+	}
+	if !isAbsoluteFolder(base) {
+		return "", errors.New("windows-kill: LOCALAPPDATA is not an absolute path (or starts with \\\\?\\ or \\\\.\\), so " +
+			"there is no private folder to write windows_kill.dll to; put it next to the program instead: " + base)
 	}
 	name := fmt.Sprintf("go-%s-%s-%s", Version, runtime.GOARCH, hex.EncodeToString(sum.Sum(nil))[:12])
 	dir := filepath.Join(base, "windows-kill", name)
