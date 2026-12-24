@@ -121,6 +121,8 @@ Invoke-Test "cli_exists_missing_json" "windows-kill.exe" @("-0", "--json", "4294
 Invoke-Test "cli_no_such_process_tree" "windows-kill.exe" @("-SIGINT", "--tree", "4294967292") "can't signal the tree of 4294967292: no such process" 3
 Invoke-Test "cli_no_such_process_descendants" "windows-kill.exe" @("-SIGINT", "--descendants-only", "4294967292") "process 4294967292 has no child processes, or doesn't exist" 3
 Invoke-Test "cli_no_such_process_tree_json" "windows-kill.exe" @("-SIGINT", "--tree", "--json", "4294967292") '^\{"ok":false,"list_status":"no-such-process","pid":4294967292,.*"processes":\[\]\}' 3
+Invoke-Test "cli_explain_missing" "windows-kill.exe" @("--explain", "-SIGINT", "4294967292") "Would fail: no such process" 3
+Invoke-Test "cli_explain_missing_json" "windows-kill.exe" @("--explain", "-SIGINT", "--json", "4294967292") '^\{"sent":false,"pid":4294967292,"signal":"SIGINT","would_send":null,"status":"no-such-process"' 3
 Invoke-Test "cli_service_missing" "windows-kill.exe" @("--service=wk-no-such-service-here") "could not stop service wk-no-such-service-here: no such process \(win32 error 1060\)" 3
 Invoke-Test "cli_service_force_after_missing" "windows-kill.exe" @("--service=wk-no-such-service-here", "--force-after=100") "could not stop service wk-no-such-service-here: no such process" 3
 Invoke-Test "cli_service_json_escaped" "windows-kill.exe" @("--service=wk\no", "--json") '"service":"wk\\u005cno"' 2
@@ -158,6 +160,7 @@ if (Test-Path (Join-Path $Dir "wk_tree_node_x86.exe")) { $treeArgs += (Join-Path
 Invoke-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null
 Invoke-Test "stress" "wk_stress_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 Invoke-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
+Invoke-Test "explain" "wk_explain_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch) $null
 
 $total = $counts.PASS + $counts.FAIL + $counts.TIMEOUT
 $results.Add(("SUMMARY: {0} passed, {1} failed, {2} timed out, of {3}; {4} with skipped checks; {5:N0} s" -f

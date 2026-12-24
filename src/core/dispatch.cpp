@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdio>
+#include <vector>
 
 #include "process_util.hpp"
 #include "strategies.hpp"
@@ -15,10 +16,10 @@ namespace {
 constexpr std::uint32_t kQueryAndRead = 0x1000 | 0x0010; /* PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ */
 
 constexpr std::array<Strategy, 4> kStrategies{{
-    {WK_METHOD_KERNEL32_LOOKUP, "kernel32-lookup", kernel32_lookup},
-    {WK_METHOD_HELPER_ATTACH, "helper-attach", helper_attach},
-    {WK_METHOD_WINDOW_CLOSE, "window-close", window_close},
-    {WK_METHOD_TERMINATE, "terminate", terminate},
+    {WK_METHOD_KERNEL32_LOOKUP, "kernel32-lookup", kernel32_lookup, kernel32_lookup_check},
+    {WK_METHOD_HELPER_ATTACH, "helper-attach", helper_attach, helper_attach_check},
+    {WK_METHOD_WINDOW_CLOSE, "window-close", window_close, window_close_check},
+    {WK_METHOD_TERMINATE, "terminate", terminate, terminate_check},
 }};
 
 void trace(std::uint32_t flags, const char* name, const Outcome& outcome) {
@@ -30,22 +31,45 @@ void trace(std::uint32_t flags, const char* name, const Outcome& outcome) {
                  static_cast<unsigned long>(outcome.notes));
 }
 
-/* WK_NOTE_CTRL_C_IGNORED if the target ignores Ctrl+C, read before anything is sent; 0 if not or unknown. */
-std::uint32_t ctrl_c_ignored_note(const Request& request) {
-    if (request.process == nullptr) {
+/*
+ * What is settled before any method runs: the methods in the request, and with WK_FLAG_BREAK_IF_CTRL_C_IGNORED the
+ * signal. Returns the notes on Ctrl+C, read before anything is sent.
+ */
+std::uint32_t prepare(Request& request, std::uint32_t methods) {
+    /* A method that reuses another's mechanism checks this list, so a narrowed list holds. */
+    request.methods = methods;
+    if (request.sig != WK_SIGINT || !target_ignores_ctrl_c(request).value_or(false)) {
         return 0;
+    }
+    if ((request.flags & WK_FLAG_BREAK_IF_CTRL_C_IGNORED) == 0) {
+        return WK_NOTE_CTRL_C_IGNORED;
+    }
+    request.sig = WK_SIGBREAK; /* Ctrl+C would do nothing; the caller asked for Ctrl+Break then */
+    /*
+     * Only to the target: others on its console didn't ignore the Ctrl+C they would have got. Only
+     * KERNEL32_LOOKUP addresses the target alone; the helper's Ctrl+Break can reach the whole console (a
+     * target that doesn't lead a group), so a process joining between its check and its send would get it.
+     */
+    request.flags &= ~WK_FLAG_ALLOW_CONSOLE_WIDE;
+    request.methods &= WK_METHOD_KERNEL32_LOOKUP;
+    return WK_NOTE_CTRL_C_IGNORED | WK_NOTE_SENT_BREAK;
+}
+
+} // namespace
+
+std::optional<bool> target_ignores_ctrl_c(const Request& request) {
+    if (request.process == nullptr) {
+        return std::nullopt;
     }
     std::uint32_t error = 0;
     void* readable = open_for(request.pid, request.process, kQueryAndRead, error);
     if (readable == nullptr) {
-        return 0;
+        return std::nullopt;
     }
-    const bool ignored = ignores_ctrl_c(readable);
+    const std::optional<bool> ignored = ignores_ctrl_c(readable);
     close_target(readable);
-    return ignored ? WK_NOTE_CTRL_C_IGNORED : 0;
+    return ignored;
 }
-
-} // namespace
 
 std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags) {
     if ((methods & WK_METHOD_DEFAULT) == 0) {
@@ -92,34 +116,25 @@ wk_result dispatch_send(const Request& request, std::uint32_t methods) {
     return dispatch_send_with(request, methods, table, count);
 }
 
-wk_result dispatch_send_with(const Request& caller_request, std::uint32_t methods, const Strategy* table,
-                             std::size_t count) {
-    /* A method that reuses another's mechanism checks this list, so a narrowed list holds. */
-    Request request = caller_request;
-    request.methods = methods;
+namespace {
+
+/*
+ * Walks the enabled strategies in order, for a prepared request. `attempt` gives the outcome of the strategy with that
+ * index: of its send, or for an explanation of its check.
+ */
+template <typename Attempted>
+wk_result walk(const Request& request, std::uint32_t ctrl_c_note, const Strategy* table, std::size_t count,
+               Attempted attempt) {
     wk_result result{};
     result.status = WK_ERR_METHOD_UNAVAILABLE;
     result.reason = WK_REASON_NOT_SUPPORTED;
     wk_reason best = WK_REASON_NONE;
     bool saw_no_console = false;
     bool helper_error = false; /* result.win32_error is a helper's launch error, not the target's */
-    std::uint32_t ctrl_c_note = request.sig == WK_SIGINT ? ctrl_c_ignored_note(request) : 0;
-    if (ctrl_c_note != 0 && (request.flags & WK_FLAG_BREAK_IF_CTRL_C_IGNORED) != 0) {
-        request.sig = WK_SIGBREAK; /* Ctrl+C would do nothing; the caller asked for Ctrl+Break then */
-        /*
-         * Only to the target: others on its console didn't ignore the Ctrl+C they would have got. Only
-         * KERNEL32_LOOKUP addresses the target alone; the helper's Ctrl+Break can reach the whole console (a
-         * target that doesn't lead a group), so a process joining between its check and its send would get it.
-         */
-        request.flags &= ~WK_FLAG_ALLOW_CONSOLE_WIDE;
-        methods &= WK_METHOD_KERNEL32_LOOKUP;
-        request.methods = methods;
-        ctrl_c_note |= WK_NOTE_SENT_BREAK;
-    }
 
     for (std::size_t i = 0; i < count; ++i) {
         const Strategy& strategy = table[i];
-        if ((methods & static_cast<std::uint32_t>(strategy.method)) == 0) {
+        if ((request.methods & static_cast<std::uint32_t>(strategy.method)) == 0) {
             continue;
         }
 
@@ -128,8 +143,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
         const bool to_gui_program =
             (strategy.method == WK_METHOD_KERNEL32_LOOKUP || strategy.method == WK_METHOD_HELPER_ATTACH) &&
             request.process != nullptr && is_gui_program(request.process);
-        const Outcome outcome = strategy.run(request);
-        trace(request.flags, strategy.name, outcome);
+        const Outcome outcome = attempt(i);
 
         if (outcome.attempt == Attempt::Unknown) {
             /* The helper's outcome is unknown. It may already have sent the signal, so no other method runs. */
@@ -185,6 +199,68 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     /* Why Ctrl+Break was tried (WK_FLAG_BREAK_IF_CTRL_C_IGNORED), though it couldn't be sent. */
     result.notes = ctrl_c_note & WK_NOTE_CTRL_C_IGNORED;
     return result;
+}
+
+/* Where an explanation has a method's check. */
+wk_method_check& check_of(wk_explanation& explanation, wk_method method) {
+    switch (method) {
+        case WK_METHOD_KERNEL32_LOOKUP:
+            return explanation.kernel32;
+        case WK_METHOD_HELPER_ATTACH:
+            return explanation.helper;
+        case WK_METHOD_WINDOW_CLOSE:
+            return explanation.window;
+        default:
+            return explanation.terminate;
+    }
+}
+
+wk_method_check to_check(const Outcome& outcome) {
+    if (outcome.attempt == Attempt::Delivered || outcome.attempt == Attempt::Requested) {
+        return {outcome.unsure ? WK_CHECK_UNSURE : WK_CHECK_PASSED, WK_REASON_NONE, 0};
+    }
+    return {WK_CHECK_REFUSED, outcome.reason, outcome.win32_error};
+}
+
+} // namespace
+
+wk_result dispatch_send_with(const Request& caller_request, std::uint32_t methods, const Strategy* table,
+                             std::size_t count) {
+    Request request = caller_request;
+    const std::uint32_t ctrl_c_note = prepare(request, methods);
+    return walk(request, ctrl_c_note, table, count, [&](std::size_t i) {
+        const Outcome outcome = table[i].run(request);
+        trace(request.flags, table[i].name, outcome);
+        return outcome;
+    });
+}
+
+void dispatch_explain(const Request& request, std::uint32_t methods, wk_explanation& explanation) {
+    std::size_t count = 0;
+    const Strategy* table = strategies(count);
+    dispatch_explain_with(request, methods, table, count, explanation);
+}
+
+void dispatch_explain_with(const Request& caller_request, std::uint32_t methods, const Strategy* table,
+                           std::size_t count, wk_explanation& explanation) {
+    Request request = caller_request;
+    const std::uint32_t ctrl_c_note = prepare(request, methods);
+    /* All of them, also those after the first that would send: a send gets there if that one fails. */
+    std::vector<Outcome> checks(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if ((request.methods & table[i].method) != 0) {
+            checks[i] = table[i].check(request);
+            check_of(explanation, table[i].method) = to_check(checks[i]);
+        }
+    }
+    const wk_result would = walk(request, ctrl_c_note, table, count, [&](std::size_t i) {
+        return checks[i];
+    });
+    explanation.status = would.status;
+    explanation.method = would.method_used;
+    explanation.win32_error = would.win32_error;
+    explanation.reason = would.reason;
+    explanation.notes = would.notes;
 }
 
 } // namespace wk::core
