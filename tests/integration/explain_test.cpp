@@ -316,6 +316,11 @@ void test_cli(const std::wstring& cli) {
                "Would fail: -SIGKILL needs --allow-terminate.\n",
                "Others on its console: not checked.\nNothing was sent.\n"});
     check_cli(cli, L"-SIGKILL --allow-terminate", console, 0, {"Would send SIGKILL with: terminate.\n"});
+    if (readable) { /* a 32-bit caller can't send SIGCLOSE to a 64-bit target */
+        check_cli(cli, L"-SIGCLOSE --close-ends-process=3000", console, 0,
+                  {"Would send SIGCLOSE with: kernel32. Then its process would be ended, once its handler returns or "
+                   "after 3000 ms.\n"});
+    }
     check_cli(cli, L"--method=helper -SIGBREAK", console, 0,
               {"Would try to send SIGBREAK with: helper.\n", "  kernel32   not enabled\n",
                "  helper     would be tried first; only the attempt tells whether it works\n"});

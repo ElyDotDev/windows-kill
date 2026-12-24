@@ -587,8 +587,9 @@ void print_target(const wk_explanation& e, unsigned long pid) {
                                                 : "It doesn't ignore Ctrl+C.");
 }
 
-/* The line on the send as a whole. `unsure`: only the attempt tells whether the first method works. */
-void print_would(const wk_explanation& e, wk_signal sig, bool unsure) {
+/* The line on the send as a whole. `unsure`: only the attempt tells whether the first method works. `close_end_ms`:
+   --close-ends-process, or 0. */
+void print_would(const wk_explanation& e, wk_signal sig, bool unsure, uint32_t close_end_ms) {
     if (!wk_succeeded(e.status)) {
         if (const char* hint = failure_hint(e.reason, sig); hint != nullptr) {
             std::printf("Would fail: %s\n", hint);
@@ -618,6 +619,10 @@ void print_would(const wk_explanation& e, wk_signal sig, bool unsure) {
     if (e.status == WK_REQUESTED) {
         std::printf(" The app may still refuse.");
     }
+    if (close_end_ms != 0) {
+        std::printf(" Then its process would be ended, once its handler returns or after %lu ms.",
+                    static_cast<unsigned long>(close_end_ms));
+    }
     std::printf("\n");
 }
 
@@ -643,7 +648,7 @@ int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
     if (opened) {
         print_target(e, static_cast<unsigned long>(pid));
     }
-    print_would(e, sig, unsure);
+    print_would(e, sig, unsure, opts.close_end_ms);
     if (opened) {
         bool first = true;
         for (const NamedCheck& c : checks) {
