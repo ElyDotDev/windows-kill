@@ -747,7 +747,7 @@ jobs:
           if ($code -ne 5 -or -not $alive) { exit 1 }
           exit 0 # the 5 above was expected; the step would end with it
       # PowerShell 5.1 and 7 stop in their debugger on Ctrl+Break (they keep running, as the README says);
-      # a close request (SIGCLOSE, or SIGTERM through the console window) still ends them.
+      # a close request (SIGCLOSE, or SIGTERM, which starts the same close event) still ends them.
       - name: PowerShell on Ctrl+Break
         shell: pwsh
         run: |
