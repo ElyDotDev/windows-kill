@@ -16,7 +16,7 @@
 # status and time, the checks it skipped, and for a failure its FAILED lines and the end of its output),
 # then an overview line per VM, and the VMs that WK_VMS left out. Each branch has its own folder on the VMs,
 # C:\wk\<branch>-<hash of its name>, emptied at the start of its run; it keeps test-results.txt and every test's full
-# output in test-out-<name>.txt. Exits 1 if a test failed, a VM didn't finish, or its task couldn't be deleted.
+# output in test-out-<name>.txt. Exits 1 if a test failed, a VM didn't finish, or its task may still be there.
 # The suite runs as the scheduled task wk_tests, deleted at the end. After an interrupted run it may go on on the
 # VMs, but never starts by itself; the next run ends and deletes it.
 # One run at a time, across all worktrees of this clone: a second one waits. The suites share each VM's desktop
@@ -52,7 +52,7 @@ while IFS= read -r f; do files+=("$f"); done < <(find "$build" -maxdepth 1 \( -n
 # Ends and deletes the VM's task, of any branch, then ends its test processes and waits until they have exited: they
 # would disturb the next run, and a process lets go of its files only then. The task first, or it starts more.
 # Fails, and says so, if the task is still there or the VM can't be reached.
-task_left="could not delete the task wk_tests"
+task_left="could not confirm that the task wk_tests is deleted"
 # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
 stop_suite() {
     ssh_ "$1" 'schtasks /End /TN wk_tests >nul 2>&1 & schtasks /Delete /TN wk_tests /F >nul 2>&1 & powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Path -like \"C:\wk\*\" }; $p | Stop-Process -Force -ErrorAction SilentlyContinue; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue" & schtasks /Query /TN wk_tests >nul 2>&1 && exit 1 || exit 0' >/dev/null 2>&1 \
@@ -159,7 +159,7 @@ for i in "${!names[@]}"; do
     echo
 done
 # One line per VM: its Windows, then the counts; a VM without a SUMMARY didn't finish. Exits 1 if any VM
-# failed a test, didn't finish or kept its task, so a script can tell.
+# failed a test, didn't finish or may have kept its task, so a script can tell.
 echo "== overview"
 failed=0
 for i in "${!names[@]}"; do

@@ -51,8 +51,8 @@ Each VM's block has `MACHINE:` and `BUILD:` lines, one line per test (`PASS`, `F
 code and time), skipped checks, and for a failure its `FAILED` lines and last output lines; then `SUMMARY:`.
 The `== overview` section has one line per VM.
 
-The exit code alone can't be trusted: 1 means a test failed, a VM didn't finish **or** its task couldn't be
-deleted (2 is a setup error, such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each
+The exit code alone can't be trusted: 1 means a test failed, a VM didn't finish **or** its task may
+still be there (2 is a setup error, such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each
 VM's overview line, and classify each VM:
 
 - **passed:** `SUMMARY: N passed, 0 failed, 0 timed out, of N; K with skipped checks`. Say "passed the VM
@@ -61,8 +61,9 @@ VM's overview line, and classify each VM:
   `FAILED` lines.
 - **unavailable:** `cannot reach`, `<user> is not logged on`, `could not empty`, `copy failed` or `could not start
   the tests`, shown as `did not finish` in the overview. Not a test failure.
-- **task not deleted:** `could not delete the task wk_tests` after a `SUMMARY`: report the test result, and that
-  the task is still on the VM. Without a `SUMMARY` it was an earlier run's, and no test ran: **unavailable**.
+- **cleanup not confirmed:** `could not confirm that the task wk_tests is deleted` after a `SUMMARY`: report the
+  test result, and that the task may still be on the VM (it wasn't deleted, or the connection failed). Without a
+  `SUMMARY` it was the cleanup before the run, and no test ran: **unavailable**.
 - **interrupted:** the run stopped (exit 129, 130 or 143, or no overview): the suite may still be running on the
   VMs, until it ends or the next run ends it. Or a VM printed `not-finished` (no result within about an hour).
 - **not run:** a VM not in the hosts file, or named in the overview's `left out by WK_VMS` line; x86 tests
