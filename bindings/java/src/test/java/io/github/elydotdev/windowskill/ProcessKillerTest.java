@@ -18,7 +18,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -295,7 +298,12 @@ class ProcessKillerTest {
                         .startsWith("java-" + ProcessKiller.VERSION + "-" + WkNative.architecture() + "-"),
                 dir.toString());
         String staged = System.getProperty(WkNative.DIR_PROPERTY);
-        for (String name : new String[] {"windows_kill.dll", "wk-helper-" + WkNative.architecture() + ".exe"}) {
+        List<String> names =
+                new ArrayList<>(Arrays.asList("windows_kill.dll", "wk-helper-" + WkNative.architecture() + ".exe"));
+        if (WkNative.architecture().equals("x64")) {
+            names.add("wk-helper-x86.exe"); // for 32-bit targets
+        }
+        for (String name : names) {
             java.nio.file.Path file = dir.resolve(name);
             assertTrue(Files.isRegularFile(file), file.toString());
             if (staged != null) {

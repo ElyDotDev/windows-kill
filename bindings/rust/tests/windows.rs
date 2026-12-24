@@ -172,7 +172,9 @@ fn an_unknown_tree_is_an_error() {
 #[test]
 fn the_carried_helper_runs() {
     let Some(helpers) = option_env!("WINDOWS_KILL_CARRIES_HELPERS") else {
-        return; // built without helpers: nothing to check
+        // Built without helpers: nothing to check. CI's builds carry them.
+        assert!(std::env::var_os("CI").is_none(), "built without helpers");
+        return;
     };
     windows_kill::set_helper_dir(std::path::Path::new(helpers)).unwrap();
     let child = ping();
