@@ -4,6 +4,16 @@
 
 Still a beta: details may change before 4.0.0.
 
+### npm and Python packages
+- `SIGCLOSE` with `closeEndsProcess` (`close_ends_process`) and a wait: when the process couldn't be ended but then exited within the wait, `kill` failed with `ETIMEDOUT`, and the Python package's command exited with 8 and said "still running". It is now a success.
+
+### npm package
+- On Linux and macOS, `wait` and `forceAfter` took any target with a `once` method for a `ChildProcess`: one without an `exitCode` was reported as exited at once, and `forceAfter` never ended it. Its PID is now polled.
+- The 0.3 interface throws 0.3's errors for a negative PID (`windows-kill ESRCH`) and for 0 (`windows-kill ESYS`) with `'SIGINT'` or `'SIGBREAK'` again. It threw a `RangeError`.
+
+### Command line
+- `-SIGCLOSE` with `--close-ends-process` and `--wait`: when the process couldn't be ended but then exited within the wait, `windows-kill.exe` printed "Error: the process is still running and could not be ended" before "Process N has exited". It no longer prints the error. The exit code, 0, and `--json` are unchanged.
+
 ### Go, .NET, Rust and Java packages
 - Their errors keep the rest of the library's result, as C++, Python, npm and PowerShell do: `Error.Result` in Go, `WindowsKillException.Result` in .NET, `Error::result` in Rust, `WindowsKillException.result()` in Java. It tells which method's outcome is unknown when a system error may have come after the signal was sent (sending again could signal the process twice), whether a service's process was already ended, and whether the process ignores Ctrl+C.
 

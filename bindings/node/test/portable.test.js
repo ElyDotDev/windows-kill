@@ -126,6 +126,38 @@ test('WindowsKillError', () => {
   assert.equal(error.pid, 4);
 });
 
+// In a process of its own, with a stand-in for the addon: nothing is sent, on any platform.
+test('a process that exits after its forced end failed is a success', () => {
+  const script = `
+    import fs from 'node:fs';
+    import Module, { syncBuiltinESMExports } from 'node:module';
+    let exited;
+    const addon = {
+      version: () => ${JSON.stringify(pkg.version)},
+      send: () => ({ pid: 0, skipped: false, status: 0, method: 2, win32Error: 5, reason: 0, notes: 2, exited, forced: false }),
+    };
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    fs.existsSync = () => true;
+    syncBuiltinESMExports();
+    Module._load = () => addon;
+    const { killSync } = await import('windows-kill');
+    const outcomes = [];
+    for (exited of [1, 0, -1]) {
+      try {
+        const result = killSync(${noSuchPid}, 'SIGCLOSE', { closeEndsProcess: true, wait: 10 });
+        outcomes.push([result.processNotEnded, result.exited]);
+      } catch (error) {
+        outcomes.push(error.code);
+      }
+    }
+    console.log(JSON.stringify(outcomes));`;
+  const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    encoding: 'utf8',
+  });
+  assert.equal(stdout.trim(), '[[true,true],"ETIMEDOUT","ETIMEDOUT"]', stderr);
+});
+
 test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) => {
   const stubborn = [
     '-e',
@@ -241,6 +273,25 @@ test('off Windows: a PID number is waited for by polling', { skip: isWindows }, 
       return true;
     },
   );
+});
+
+// process.kill is a stand-in, so nothing is signaled. The target never emits 'exit': only polling sees it end.
+test('off Windows: a target with once() that is no ChildProcess is polled', { skip: isWindows }, async (t) => {
+  let running = true;
+  /** @type {unknown[]} */
+  const sent = [];
+  t.mock.method(process, 'kill', (/** @type {number} */ _pid, /** @type {unknown} */ signal) => {
+    if (!running) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    if (signal !== 0) sent.push(signal);
+    if (signal === 'SIGKILL') running = false;
+    return true;
+  });
+  const target = { pid: noSuchPid, once: () => target, off: () => target };
+  const waited = await wk.kill(target, 'SIGTERM', { wait: 50, reject: false });
+  assert.deepEqual([waited.exited, waited.forced], [false, false]);
+  const forced = await wk.kill(target, 'SIGTERM', { forceAfter: 50 });
+  assert.deepEqual([forced.exited, forced.forced], [true, true]);
+  assert.deepEqual(sent, ['SIGTERM', 'SIGTERM', 'SIGKILL']);
 });
 
 test('off Windows: process.kill', { skip: isWindows }, async (t) => {
