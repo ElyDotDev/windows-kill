@@ -27,17 +27,24 @@ export const childScript = fileURLToPath(new URL('./fixtures/node-child.js', imp
 
 /**
  * Lists processes a test started and is about to signal, for the mutation run's guard (mutation/guard.js): it lets
- * no signal through to any other. A child leaves the list when it exits, as its PID may then be another process's.
+ * no signal through to any other. A child leaves the list when it exits, and the rest in cleanup(), at the end of the
+ * test: a PID may then be another process's.
  * @param {readonly number[]} pids
  * @param {import('node:child_process').ChildProcess} [child]
  */
 export function started(pids, child) {
   process.env.WK_STARTED_PIDS = `${process.env.WK_STARTED_PIDS ?? ''} ${pids.join(' ')} ${child?.pid ?? ''}`;
   child?.once('exit', () => {
-    process.env.WK_STARTED_PIDS = process.env.WK_STARTED_PIDS?.split(' ')
-      .filter((pid) => pid !== String(child.pid))
-      .join(' ');
+    ended([Number(child.pid)]);
   });
+}
+
+/** @param {readonly number[]} pids */
+function ended(pids) {
+  process.env.WK_STARTED_PIDS = (process.env.WK_STARTED_PIDS ?? '')
+    .split(' ')
+    .filter((pid) => !pids.includes(Number(pid)))
+    .join(' ');
 }
 
 export function scratch() {
@@ -126,6 +133,7 @@ export function cleanup(pids) {
       /* already gone */
     }
   }
+  ended(pids);
 }
 
 /**

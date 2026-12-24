@@ -1624,20 +1624,15 @@ jobs:
   # tests; a change no test notices (a surviving mutant) shows a missing test. Reports only: surviving mutants
   # don't fail the run. The full report is the job's artifact; the summary page has the counts.
   mutation-node:
-    name: Mutation testing, npm on ${{ matrix.os }} (Stryker, weekly)
+    name: Mutation testing, npm on Linux (Stryker, weekly)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: msvc
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    defaults:
+    defaults: &mutation-node-defaults
       run:
         shell: pwsh # Git Bash starts Windows programs with Ctrl+C turned off, and the targets would inherit it
         working-directory: bindings/node
-    steps:
+    steps: &mutation-node-steps
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
@@ -1660,13 +1655,22 @@ jobs:
           npx --no stryker run | Tee-Object "$env:RUNNER_TEMP/stryker.txt"
           $code = $LASTEXITCODE
           $table = Get-Content "$env:RUNNER_TEMP/stryker.txt" | Select-String '^(File|All files|[ |]*[a-z]+\.ts|-+\|)'
-          "### npm on ${{ matrix.os }}: mutation testing (Stryker)", '```', $table.Line, '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          "### npm on ${{ runner.os }}: mutation testing (Stryker)", '```', $table.Line, '```' | Add-Content $env:GITHUB_STEP_SUMMARY
           exit $code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutation-node-${{ matrix.os }}
+          name: mutation-node-${{ runner.os }}
           path: bindings/node/reports/mutation/
+
+  mutation-node-windows:
+    name: Mutation testing, npm on Windows (Stryker, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc # its prebuilt addons
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults: *mutation-node-defaults
+    steps: *mutation-node-steps
 
   mutation-dotnet:
     name: Mutation testing, NuGet (Stryker.NET, weekly)
