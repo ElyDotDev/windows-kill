@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace wk::core {
 
@@ -134,6 +135,21 @@ std::uint32_t target_pid(void* process);
 
 /* When `process` started, as a FILETIME in one number, and when it exited (0 while it runs). False if unreadable. */
 bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited = nullptr);
+
+/* When the process with this PID started, as process_start_time gives it; 0 if not known. */
+struct ProcessStart {
+    std::uint32_t pid;
+    std::uint64_t started;
+};
+
+/*
+ * Every process's start time, without opening any: for those this process may not open. False, with `out` empty, if
+ * Windows doesn't tell, or what it says of this process is wrong. Doesn't throw. Windows only.
+ */
+bool list_process_starts(std::vector<ProcessStart>& out) noexcept;
+
+/* True only if `starts` says that `pid` started before `time`; false when its start isn't known. */
+bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, std::uint64_t time);
 
 /*
  * The PID `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) names as its parent's, or 0 if it can't be

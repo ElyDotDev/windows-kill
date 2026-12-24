@@ -26,6 +26,15 @@ bool is_helper_directory_path(const std::wstring& value) {
     return (drive || unc) && value.size() < 32767;
 }
 
+bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, std::uint64_t time) {
+    for (const ProcessStart& start : starts) {
+        if (start.pid == pid) {
+            return start.started != 0 && start.started < time;
+        }
+    }
+    return false;
+}
+
 bool g_self_helper = false;
 
 } // namespace wk::core
@@ -34,7 +43,9 @@ bool g_self_helper = false;
 
 #  include <windows.h>
 
+#  include <algorithm>
 #  include <cstddef>
+#  include <cstring>
 
 namespace wk::core {
 
@@ -461,6 +472,87 @@ bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited
     return true;
 }
 
+namespace {
+
+/*
+ * The start of SYSTEM_PROCESS_INFORMATION, which NtQuerySystemInformation returns for SystemProcessInformation, one
+ * for each process. Microsoft documents the call, the class and the other fields used here, but not create_time: it is
+ * in the bytes called Reserved1, so list_process_starts checks it.
+ */
+struct SystemProcessInformation {
+    ULONG next_entry_offset; /* 0 in the last one */
+    ULONG number_of_threads;
+    std::uint64_t reserved[3];
+    std::uint64_t create_time;
+    std::uint64_t user_time;
+    std::uint64_t kernel_time;
+    USHORT image_name_length;
+    USHORT image_name_maximum_length;
+    void* image_name;
+    LONG base_priority;
+    ULONG_PTR pid;
+};
+static_assert(offsetof(SystemProcessInformation, create_time) == 32);
+static_assert(offsetof(SystemProcessInformation, image_name_length) == 56); /* 8 + Reserved1[48] */
+static_assert(offsetof(SystemProcessInformation, pid) == (sizeof(void*) == 8 ? 80 : 68));
+
+constexpr int kSystemProcessInformation = 5;
+constexpr LONG kInfoLengthMismatch = static_cast<LONG>(0xC0000004); /* STATUS_INFO_LENGTH_MISMATCH */
+
+using NtQuerySystemInformationFn = LONG(WINAPI*)(int, PVOID, ULONG, PULONG);
+
+/* Fills `buffer` with those structures. Returns their length in bytes, 0 if the call fails. */
+ULONG query_processes(std::vector<std::uint64_t>& buffer) {
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto query =
+        ntdll == nullptr
+            ? nullptr
+            : wk::common::function_cast<NtQuerySystemInformationFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
+    /* The first call, with no buffer, asks for the size; processes can start between two calls. */
+    for (int attempt = 0; query != nullptr && attempt < 5; ++attempt) {
+        const auto given = static_cast<ULONG>(buffer.size() * sizeof(std::uint64_t));
+        ULONG size = 0;
+        const LONG status = query(kSystemProcessInformation, buffer.data(), given, &size);
+        if (status != kInfoLengthMismatch) {
+            return status >= 0 && size <= given ? size : 0;
+        }
+        buffer.resize(size / sizeof(std::uint64_t) + 8192); /* 64 KiB more than it needs */
+    }
+    return 0;
+}
+
+} // namespace
+
+bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
+    out.clear();
+    try {
+        std::vector<std::uint64_t> buffer;
+        const ULONG size = query_processes(buffer);
+        const auto* const bytes = reinterpret_cast<const unsigned char*>(buffer.data());
+        SystemProcessInformation info{};
+        for (std::size_t at = 0; at + sizeof(info) <= size; at += info.next_entry_offset) {
+            std::memcpy(&info, bytes + at, sizeof(info));
+            out.push_back(ProcessStart{static_cast<std::uint32_t>(info.pid), info.create_time});
+            if (info.next_entry_offset == 0) {
+                break;
+            }
+        }
+        /* create_time isn't documented: trusted only while it is right about this process. */
+        std::uint64_t self = 0;
+        const auto right = [&self](const ProcessStart& start) {
+            return start.pid == GetCurrentProcessId() && start.started == self;
+        };
+        if (process_start_time(GetCurrentProcess(), self) && std::any_of(out.begin(), out.end(), right)) {
+            return true;
+        }
+    } catch (...) { /* std::bad_alloc: not known, as when the call fails */
+        out.clear();
+        return false;
+    }
+    out.clear();
+    return false;
+}
+
 /* This process's machine and WOW64 state never change, so they are looked up once. */
 bool self_is_wow64() {
     static const bool cached = process_is_wow64(GetCurrentProcess());
@@ -652,6 +744,10 @@ std::uint32_t target_pid(void*) {
     return 0;
 }
 bool process_start_time(void*, std::uint64_t&, std::uint64_t*) {
+    return false;
+}
+bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
+    out.clear();
     return false;
 }
 bool is_console_program(void*) {

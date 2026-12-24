@@ -34,12 +34,25 @@ struct Tree {
     Tree& operator=(Tree&&) = delete;
 };
 
+/* A process in a snapshot. */
+struct Entry {
+    std::uint32_t pid;
+    std::uint32_t parent_pid;
+    bool console_host;
+    bool shell;
+};
+
+/* Fills `out` with every process; false if they couldn't be listed. The functions below take one, so that a unit test
+   can give a parent PID that Windows has reused, which it can't bring about. */
+using ListProcesses = bool (*)(std::vector<Entry>& out);
+bool list_processes(std::vector<Entry>& out);
+
 /* Fills `tree` for `target` (a process handle with PROCESS_QUERY_LIMITED_INFORMATION). Windows only. */
-wk_status walk_tree(void* target, Tree& tree);
+wk_status walk_tree(void* target, Tree& tree, ListProcesses list = list_processes);
 
 /* Whether `process` has a running child now (one started after it), from a fresh snapshot; true when that
    can't be told. Windows only. */
-bool has_running_child(void* process);
+bool has_running_child(void* process, ListProcesses list = list_processes);
 
 /*
  * One look for children that `parents` (held handles) started since they were listed: each running one that isn't in
@@ -49,7 +62,8 @@ bool has_running_child(void* process);
  * std::bad_alloc, with nothing added. Windows only.
  */
 std::uint32_t open_new_children(const std::vector<void*>& parents, const std::vector<void*>& known, void* root,
-                                std::vector<void*>& found, std::size_t room, std::vector<std::uint32_t>& unopened);
+                                std::vector<void*>& found, std::size_t room, std::vector<std::uint32_t>& unopened,
+                                ListProcesses list = list_processes);
 
 } // namespace wk::core
 
