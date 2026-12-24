@@ -66,8 +66,9 @@ def command_lines(files: list[Path], program: list[str | Path], cwd: Path = REPO
                 continue
             args = [NO_SUCH_PID if re.fullmatch(r"\d+|<pid>", a) else a for a in line.split("#")[0].split()[1:]]
             run = subprocess.run([*program, *args], cwd=cwd, capture_output=True, text=True, timeout=60)
-            # Every refused argument says one of these, and nothing else does.
-            bad = "Use -h for help." in run.stderr or "Invalid pid" in run.stderr or run.returncode < 0
+            # Exit code 1 is a refused command line. A service or a tree is refused here too, once its options were read.
+            refused = run.returncode == 1 and "supported on Windows only" not in run.stderr
+            bad = refused or run.returncode < 0
             print(f"{'FAILED' if bad else 'ok    '} {where}: {line}")
             if bad:
                 print(run.stderr)
