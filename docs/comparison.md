@@ -55,7 +55,7 @@ CliWrap's graceful cancellation sends Ctrl+C on Windows, but it starts every com
 
 ## Tools that do the same job
 
-- **dotnet-stop** (a .NET tool): one process, or PIDs piped in; tries `WM_CLOSE`, then Ctrl+C through a helper; `--kill` ends the tree after a timeout. Ctrl+C only, no other signals, no per-process tree send.
+- **dotnet-stop** 2.1.0 (a .NET tool): one process, or PIDs piped in; tries Ctrl+C through a helper, which reaches the target's whole console, then `WM_CLOSE`; waits for the exit, with an optional timeout. No other signals, no forced end, no per-process tree send.
 - **process-terminator** (a Rust crate): Ctrl+C, Ctrl+Break or a window close to one process, through the caller's own console or a helper (the caller's own exe, started again); can also write to the process's stdin. One architecture: the caller's.
 
 windows-kill adds Ctrl+Break, the close and shutdown events, sends across architectures (x64 to 32-bit), whole trees one process at a time, the batch-prompt and Ctrl+C-ignored cases, and the same API in eight languages and a command line.
