@@ -3,8 +3,7 @@ package io.github.elydotdev.windowskill;
 /**
  * A signal that wasn't sent, or a tree that couldn't be listed. With status {@code SYSTEM} the signal may have been sent
  * all the same: the {@link #result()}'s {@link KillResult#method()} is then the method whose outcome is unknown (its
- * helper timed out, say), and sending again could signal the process twice. With a null method, nothing was sent;
- * {@code stopService} never names a method, so there it doesn't tell.
+ * helper timed out, say), and sending again could signal the process twice. With a null method, nothing was sent.
  */
 public final class WindowsKillException extends RuntimeException {
     private static final long serialVersionUID = 1L;
