@@ -49,9 +49,10 @@ while IFS= read -r f; do files+=("$f"); done < <(find "$build" -maxdepth 1 \( -n
 
 # Ends and deletes the VM's task, of any branch, then ends its test processes and waits until they have exited: they
 # would disturb the next run, and a process lets go of its files only then. The task first, or it starts more.
+# Fails if the task is still there, or the VM can't be reached.
 # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
 stop_suite() {
-    ssh_ "$1" 'schtasks /End /TN wk_tests >nul 2>&1 & schtasks /Delete /TN wk_tests /F >nul 2>&1 & powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Path -like \"C:\wk\*\" }; $p | Stop-Process -Force -ErrorAction SilentlyContinue; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue"' >/dev/null 2>&1
+    ssh_ "$1" 'schtasks /End /TN wk_tests >nul 2>&1 & schtasks /Delete /TN wk_tests /F >nul 2>&1 & powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Path -like \"C:\wk\*\" }; $p | Stop-Process -Force -ErrorAction SilentlyContinue; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue" & schtasks /Query /TN wk_tests >nul 2>&1 && exit 1 || exit 0' >/dev/null 2>&1
 }
 
 # One VM: copy, start the suite in its desktop session, wait for the results. Output goes to stdout.
@@ -91,7 +92,7 @@ run_vm() {
     # The run takes a few minutes; poll the results file.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
     ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 600;$i++){ if (Test-Path '"$dir"'\test-results.txt) { if (Select-String -Path '"$dir"'\test-results.txt -Pattern ^CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path '"$dir"'\test-results.txt) { Get-Content '"$dir"'\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
-    stop_suite "$target"
+    stop_suite "$target" || echo "  could not delete the task wk_tests; the next run does"
 }
 
 vms="${WK_VMS:-}"

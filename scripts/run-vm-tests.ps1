@@ -97,7 +97,7 @@ Invoke-Test "unit_tests" "wk_unit_tests.exe" @() $null
 Invoke-Test "cpp_wrapper" "wk_cpp_wrapper_test.exe" @() $null
 Invoke-Test "c_header" "wk_c_header_test.exe" @() $null
 Invoke-Test "abi" "wk_abi_test.exe" @() $null
-Invoke-Test "cli_help" "windows-kill.exe" @("-h") "MIT License"
+Invoke-Test "cli_help" "windows-kill.exe" @("-h") "Copyright \(c\) .*\(ElyDotDev\)\. MIT License"
 Invoke-Test "cli_list" "windows-kill.exe" @("-l") $null
 Invoke-Test "cli_no_arguments" "windows-kill.exe" @() "Not enough argument" 1
 Invoke-Test "cli_bad_signal" "windows-kill.exe" @("-SIGFOO", "1236") "Signal type -SIGFOO not supported" 1
