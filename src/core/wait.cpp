@@ -648,11 +648,13 @@ DWORD service_state(SC_HANDLE service, DWORD* pid = nullptr, bool* own = nullptr
 }
 
 /*
- * Polls the SCM until the service has stopped, or ms pass; a cancel ends it at once. Failed, with GetLastError set,
- * once its status can't be read: polling on would only spin until the deadline.
+ * Polls the SCM until the service has stopped, or ms pass; a cancel ends it at once, after one last read, so a stop
+ * since the poll before wins over it. Failed, with GetLastError set, once its status can't be read: polling on would
+ * only spin until the deadline.
  */
 Waited wait_stopped(SC_HANDLE service, wk_cancel* cancel, DWORD ms) {
     const ULONGLONG deadline = GetTickCount64() + ms;
+    bool cancelled = false;
     for (;;) {
         const DWORD state = service_state(service);
         if (state == 0) {
@@ -661,15 +663,16 @@ Waited wait_stopped(SC_HANDLE service, wk_cancel* cancel, DWORD ms) {
         if (state == SERVICE_STOPPED) {
             return Waited::Exited;
         }
+        if (cancelled) {
+            return Waited::Cancelled;
+        }
         const DWORD left = left_until(deadline);
         if (left == 0) {
             return Waited::Timeout;
         }
         const DWORD step = left < kServicePollMs ? left : kServicePollMs;
         if (cancel != nullptr) {
-            if (WaitForSingleObject(cancel->event, step) == WAIT_OBJECT_0) {
-                return Waited::Cancelled;
-            }
+            cancelled = WaitForSingleObject(cancel->event, step) == WAIT_OBJECT_0;
         } else {
             Sleep(step);
         }
