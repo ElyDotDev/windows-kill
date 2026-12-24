@@ -9,7 +9,10 @@
  *
  *   1. A refusing child: the CLI reports "still running" (exit 8) and the child keeps running.
  *   2. A normal child: the CLI reports "exited" (exit 0) and the child exits.
- *   3. A child the CLI can't open to wait for: refused before sending (exit 4), the child untouched.
+ *   3. A child that no one may open by PID (an empty DACL), as another account's process refuses this one:
+ *      - the debug privilege held but off, as in an elevated cmd.exe: the library is refused and leaves the
+ *        privilege off; the CLI turns it on and reaches the child. Skipped without administrator rights.
+ *      - without the privilege: refused before sending (exit 4), with only the usual message, the child untouched.
  *   4. --wait=0 checks at once: a refusing child is still running (exit 8).
  *   5. --json: a normal child's result as one JSON object on stdout.
  *   6. --force-after: the refusing child is ended once the time is up (exit 0); with --ctrl-c-exit-code, by
@@ -21,6 +24,7 @@
 #include <string>
 
 #include "test_support.hpp"
+#include "windows_kill.h"
 
 using namespace wk_test;
 
@@ -53,6 +57,55 @@ long run_cli(const std::wstring& cli_exe, const std::wstring& args) {
     const long code = wait_for_exit(cli, kExitTimeoutMs + 10000);
     release(cli);
     return code;
+}
+
+/* Runs the CLI as run_cli does, and gives its stdout and stderr, without the last line's end. cmd redirects them. */
+long run_cli_output(const std::wstring& cli_exe, const std::wstring& args, const std::wstring& out, std::string& text) {
+    DeleteFileW(out.c_str());
+    wchar_t cmd[MAX_PATH] = {0};
+    GetEnvironmentVariableW(L"ComSpec", cmd, MAX_PATH);
+    const long code = run_cli(cmd, L"/d /c \"\"" + cli_exe + L"\" " + args + L" > \"" + out + L"\" 2>&1\"");
+    text.clear();
+    const HANDLE file = CreateFileW(out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        char buffer[1024];
+        DWORD read = 0;
+        if (ReadFile(file, buffer, sizeof(buffer), &read, nullptr)) {
+            text.assign(buffer, read);
+        }
+        CloseHandle(file);
+    }
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
+        text.pop_back(); /* stdout in text mode ends a line with \r\n */
+    }
+    return code;
+}
+
+/*
+ * The debug privilege in this process's token, which the processes it starts inherit: 0 turns it off, and
+ * SE_PRIVILEGE_REMOVED takes it away for good. False if this process doesn't have it.
+ */
+bool set_debug_privilege(DWORD attributes) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
+        return false;
+    }
+    TOKEN_PRIVILEGES debug{};
+    debug.PrivilegeCount = 1;
+    debug.Privileges[0].Attributes = attributes;
+    const bool set = LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &debug.Privileges[0].Luid) &&
+                     AdjustTokenPrivileges(token, FALSE, &debug, 0, nullptr, nullptr) &&
+                     GetLastError() == ERROR_SUCCESS; /* ERROR_NOT_ALL_ASSIGNED: not in the token */
+    CloseHandle(token);
+    return set;
+}
+
+bool can_open(DWORD pid) {
+    const HANDLE probe = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (probe != nullptr) {
+        CloseHandle(probe);
+    }
+    return probe != nullptr;
 }
 
 } // namespace
@@ -118,31 +171,15 @@ int wmain(int argc, wchar_t* argv[]) {
         }
     }
 
-    /* 5. --json: the result alone, as JSON, on stdout. cmd redirects it to a file. */
+    /* 5. --json: the result alone, as JSON, with nothing on stderr. */
     {
         Child child;
         DWORD pid = 0;
         const std::wstring out = dir + L"\\wait-json.txt";
-        DeleteFileW(out.c_str());
         if (start_gui(gui_exe, dir + L"\\wait-json-marker.txt", dir + L"\\wait-json-ready.txt", false, child, pid)) {
-            wchar_t cmd[MAX_PATH] = {0};
-            GetEnvironmentVariableW(L"ComSpec", cmd, MAX_PATH);
-            const long cli_code = run_cli(cmd, L"/d /c \"\"" + cli_exe + L"\" -SIGTERM " + std::to_wstring(pid) +
-                                                   L" --wait=5000 --json > \"" + out + L"\"\"");
             std::string json;
-            const HANDLE file =
-                CreateFileW(out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-            if (file != INVALID_HANDLE_VALUE) {
-                char buffer[1024];
-                DWORD read = 0;
-                if (ReadFile(file, buffer, sizeof(buffer), &read, nullptr)) {
-                    json.assign(buffer, read);
-                }
-                CloseHandle(file);
-            }
-            while (!json.empty() && (json.back() == '\n' || json.back() == '\r')) {
-                json.pop_back(); /* one line; stdout in text mode ends it with \r\n */
-            }
+            const long cli_code =
+                run_cli_output(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=5000 --json", out, json);
             const std::string expected =
                 "{\"ok\":true,\"requested\":true,\"pid\":" + std::to_string(pid) +
                 ",\"signal\":\"SIGTERM\",\"method\":\"window\",\"status\":\"requested\","
@@ -163,9 +200,7 @@ int wmain(int argc, wchar_t* argv[]) {
     }
 
     /*
-     * 3. A child that denies every open by PID (an empty DACL): --wait can't hold it, so the CLI
-     *    refuses before sending. WM_CLOSE needs no process handle, so sending first would have
-     *    closed it and then reported a failure.
+     * 3. A child that denies every open by PID (an empty DACL). Last: it gives up this process's debug privilege.
      */
     {
         SECURITY_DESCRIPTOR sd{};
@@ -174,21 +209,58 @@ int wmain(int argc, wchar_t* argv[]) {
         InitializeAcl(&empty_dacl, sizeof(empty_dacl), ACL_REVISION);
         SetSecurityDescriptorDacl(&sd, TRUE, &empty_dacl, FALSE);
         SECURITY_ATTRIBUTES locked{sizeof(locked), &sd, FALSE};
+        const std::wstring marker = dir + L"\\wait-locked-marker.txt";
+        const std::wstring ready = dir + L"\\wait-locked-ready.txt";
+
+        /* A window close, which needs only the open that holds the target, and a thread started in it. */
+        const bool held = set_debug_privilege(0);
+        if (!held) {
+            std::printf("locked child, debug privilege off: skipped, this process doesn't have the privilege\n");
+            CHECK(GetEnvironmentVariableW(L"CI", nullptr, 0) == 0); /* CI runs elevated: not to be skipped there */
+        }
+        for (const wchar_t* send : {L"-SIGTERM ", L"-SIGBREAK --method=kernel32 "}) {
+            if (!held) {
+                break;
+            }
+            Child child;
+            DWORD pid = 0;
+            if (!start_gui(gui_exe, marker, ready, false, child, pid, &locked)) {
+                std::fprintf(stderr, "could not start locked GUI child\n");
+                ++failures;
+                break;
+            }
+            CHECK(!can_open(pid));
+            wk_result r{};
+            CHECK(wk_send(pid, WK_SIGTERM, nullptr, &r) == WK_ERR_PERMISSION);
+            CHECK(!can_open(pid)); /* the library left the privilege off */
+            const long cli_code = run_cli(cli_exe, send + std::to_wstring(pid) + L" --wait=5000");
+            CHECK(cli_code == 0);
+            CHECK(WaitForSingleObject(child.info.hProcess, 0) == WAIT_OBJECT_0);
+            std::printf("locked child, debug privilege off, %ls: library status=%d, cli exit=%ld\n", send, r.status,
+                        cli_code);
+            TerminateProcess(child.info.hProcess, 1);
+            release(child);
+        }
+
+        /*
+         * Without the privilege, --wait can't hold the child, so the CLI refuses before sending. WM_CLOSE needs no
+         * process handle, so sending first would have closed it and then reported a failure.
+         */
+        set_debug_privilege(SE_PRIVILEGE_REMOVED);
         Child child;
         DWORD pid = 0;
-        const std::wstring marker = dir + L"\\wait-locked-marker.txt";
-        if (start_gui(gui_exe, marker, dir + L"\\wait-locked-ready.txt", false, child, pid, &locked)) {
-            const HANDLE probe = OpenProcess(SYNCHRONIZE, FALSE, pid);
-            if (probe != nullptr) {
-                CloseHandle(probe);
-                std::printf("locked child: skipped, this process may open any process\n");
-            } else {
-                const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=3000");
-                CHECK(cli_code == 4);
-                CHECK(alive_after(child.info.hProcess, 1000));
-                CHECK(GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES);
-                std::printf("locked child: cli exit=%ld\n", cli_code);
-            }
+        if (start_gui(gui_exe, marker, ready, false, child, pid, &locked)) {
+            CHECK(!can_open(pid));
+            const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=3000");
+            CHECK(cli_code == 4);
+            std::string text;
+            const long text_code =
+                run_cli_output(cli_exe, L"-SIGTERM " + std::to_wstring(pid), dir + L"\\wait-locked.txt", text);
+            CHECK(text_code == 4);
+            CHECK(text == "Not enough permission to send the signal.");
+            CHECK(alive_after(child.info.hProcess, 1000));
+            CHECK(GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES);
+            std::printf("locked child, no debug privilege: cli exit=%ld, output %s\n", cli_code, text.c_str());
             TerminateProcess(child.info.hProcess, 1);
             release(child);
             DeleteFileW(marker.c_str());

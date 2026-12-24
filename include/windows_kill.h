@@ -136,6 +136,10 @@ static inline int wk_succeeded(wk_status status) {
  *                 method was tried.
  *   Errors: WK_ERR_* values. WK_ERR_METHOD_UNAVAILABLE means no enabled method could run.
  *
+ * Rights: the library and its helpers use the rights the calling process has, and never change them. An elevated
+ * program that gets WK_ERR_PERMISSION for another account's process or a service's can turn on its own debug
+ * privilege (SE_DEBUG_NAME, with AdjustTokenPrivileges) before the send, as windows-kill.exe does.
+ *
  * Delivery methods (wk_method). Bit values; the library tries the enabled ones in this order.
  * Only the target is signaled, unless the caller sets WK_FLAG_ALLOW_CONSOLE_WIDE.
  *
