@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.jna.Native;
+import com.sun.jna.ptr.PointerByReference;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -480,5 +482,95 @@ class ProcessKillerTest {
         assertTrue(target.isAlive(), "not forced");
         assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");
         assertTrue(System.nanoTime() - began < TimeUnit.SECONDS.toNanos(5));
+    }
+
+    /** The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp). */
+    @Test
+    void onlyAnAbsoluteFolderIsUnpackedTo() {
+        for (String path : new String[] {
+            "C:\\helpers",
+            "c:/helpers",
+            "\\\\server\\share",
+            "//server/share/helpers/",
+            "\\\\.a\\share",
+            longPath(32763)
+        }) {
+            assertTrue(WkNative.isAbsoluteFolder(path), path);
+        }
+        for (String path : new String[] {
+            "",
+            "C:",
+            "1:\\helpers",
+            "relative\\helpers",
+            "\\no-drive",
+            "\\\\server",
+            "\\\\server\\",
+            "\\\\\\share",
+            "\\\\?\\C:\\helpers",
+            "//?/C:/helpers",
+            "\\\\.\\C:\\helpers",
+            "\\\\?\\UNC\\server\\share",
+            longPath(32767)
+        }) {
+            assertFalse(WkNative.isAbsoluteFolder(path), path);
+        }
+    }
+
+    private static String longPath(int length) {
+        char[] name = new char[length];
+        java.util.Arrays.fill(name, 'a');
+        return "C:\\" + new String(name);
+    }
+
+    /** An elevated token, one with uiAccess, and one with a flag that can't be read (null). */
+    @Test
+    void uiAccessCountsAsElevated() {
+        final int elevation = 20; // TOKEN_INFORMATION_CLASS
+        final int uiAccess = 26;
+        assertFalse(WkNative.Elevation.countsAsElevated(c -> 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == elevation ? 1 : 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == uiAccess ? 1 : 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == elevation ? null : Integer.valueOf(0)));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == uiAccess ? null : Integer.valueOf(0)));
+    }
+
+    /** A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void unpackRefusesARelativeFolder() throws IOException {
+        java.nio.file.Path relative = Files.createTempDirectory(Paths.get("target"), "wk-relative");
+        java.nio.file.Path device = Files.createTempDirectory("wk-device");
+        for (String base : new String[] {relative.toString(), "\\\\?\\" + device}) {
+            IllegalStateException e = assertThrows(IllegalStateException.class, () -> WkNative.unpack(base));
+            assertTrue(e.getMessage().contains("LOCALAPPDATA is not an absolute path"), e.getMessage());
+        }
+        Files.delete(relative); // fails if anything was written there
+        Files.delete(device);
+    }
+
+    /** The folder in -Dwindowskill.dir follows the same rule: a relative one would be under the current folder. */
+    @Test
+    void aRelativeLibraryFolderIsRefused() {
+        IllegalStateException e =
+                assertThrows(IllegalStateException.class, () -> WkNative.libraryFolder("wk-relative"));
+        assertTrue(e.getMessage().contains("windowskill.dir is not an absolute path"), e.getMessage());
+        assertEquals(Paths.get("C:\\helpers"), WkNative.libraryFolder("C:\\helpers"));
+    }
+
+    /** The uiAccess flag can be read, and this program doesn't have it; an unreadable token counts as elevated. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void theUiAccessFlagIsRead() {
+        final int uiAccess = 26; // TokenUIAccess
+        WkNative.Elevation.Kernel32 kernel32 = Native.load("kernel32", WkNative.Elevation.Kernel32.class);
+        WkNative.Elevation.Advapi32 advapi32 = Native.load("advapi32", WkNative.Elevation.Advapi32.class);
+        PointerByReference token = new PointerByReference();
+        assertTrue(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), WkNative.Elevation.TOKEN_QUERY, token));
+        try {
+            assertEquals(Integer.valueOf(0), WkNative.Elevation.tokenFlag(advapi32, token.getValue(), uiAccess));
+        } finally {
+            kernel32.CloseHandle(token.getValue());
+        }
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> WkNative.Elevation.tokenFlag(advapi32, null, c)));
     }
 }

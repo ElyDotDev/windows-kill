@@ -201,3 +201,43 @@ func TestKillTreeProcessRefusesNil(t *testing.T) {
 		t.Fatalf("nil process: %v", err)
 	}
 }
+
+// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+func TestOnlyAnAbsoluteFolderIsUnpackedTo(t *testing.T) {
+	good := []string{`C:\helpers`, `c:/helpers`, `\\server\share`, `//server/share/helpers/`, `\\.a\share`,
+		`C:\` + strings.Repeat("a", 32763)}
+	for _, path := range good {
+		if !isAbsoluteFolder(path) {
+			t.Errorf("refused: %.40s", path)
+		}
+	}
+	bad := []string{"", `C:`, `1:\helpers`, `relative\helpers`, `\no-drive`, `\\server`, `\\server\`, `\\\share`,
+		`\\?\C:\helpers`, `//?/C:/helpers`, `\\.\C:\helpers`, `\\?\UNC\server\share`, `C:\` + strings.Repeat("a", 32767)}
+	for _, path := range bad {
+		if isAbsoluteFolder(path) {
+			t.Errorf("accepted: %.40s", path)
+		}
+	}
+}
+
+// An elevated token, one with uiAccess, and one with a flag that can't be read.
+func TestUIAccessCountsAsElevated(t *testing.T) {
+	const elevation, uiAccess = 20, 26 // TOKEN_INFORMATION_CLASS
+	for _, c := range []struct {
+		set, unreadable uint32
+		want            bool
+	}{{0, 0, false}, {elevation, 0, true}, {uiAccess, 0, true}, {0, elevation, true}, {0, uiAccess, true}} {
+		got := countsAsElevated(func(class uint32) (uint32, error) {
+			switch class {
+			case c.unreadable:
+				return 0, errors.New("unreadable")
+			case c.set:
+				return 1, nil
+			}
+			return 0, nil
+		})
+		if got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+}
