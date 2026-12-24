@@ -1,6 +1,6 @@
 """The public API: kill, kill_tree, their async forms, the results and WindowsKillError.
 
-Mirrors the npm package (bindings/node/src/index.ts) in Python naming: the same signals, options,
+Mirrors the npm package (bindings/node/src/kill.ts) in Python naming: the same signals, options,
 statuses, reasons and error codes, with `wait` in seconds.
 """
 

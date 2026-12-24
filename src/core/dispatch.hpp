@@ -72,7 +72,7 @@ constexpr std::uint32_t kDefaultMethods = WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_
  */
 std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags);
 
-/* One of the five signals. */
+/* One of the six signals. */
 bool valid_signal(wk_signal sig);
 
 /*

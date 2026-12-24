@@ -620,12 +620,6 @@ jobs:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: dotnet nuget push WindowsKill.*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
 
-  # The Go module has no registry and no install step: `go get` takes it from a tag. So the signed DLL and
-  # helpers, as tested in `release`, go into bindings/go/bin on a commit of their own on the go-releases
-  # branch (never develop: its parents are that branch and this tag's commit), tagged
-  # bindings/go/v<version>. Go's checksum database records a tag the first time it is fetched, so the tag
-  # can never be moved: this runs after review. Gate: the go-releases environment's reviewer. Needs, once:
-  # that environment (v* tags only, the reviewer).
   # Publishes the PowerShell module to the PowerShell Gallery, which has no trusted publishing: an API key
   # (secret PSGALLERY_API_KEY, scoped to the WindowsKill module) in the psgallery environment, whose
   # required reviewer approves the job. Needs, once: the key on powershellgallery.com, and the environment.
@@ -708,6 +702,12 @@ jobs:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
         run: mvn -B -ntp -P release -DskipTests deploy
 
+  # The Go module has no registry and no install step: `go get` takes it from a tag. So the signed DLL and
+  # helpers, as tested in `release`, go into bindings/go/bin on a commit of their own on the go-releases
+  # branch (never develop: its parents are that branch and this tag's commit), tagged
+  # bindings/go/v<version>. Go's checksum database records a tag the first time it is fetched, so the tag
+  # can never be moved: this runs after review. Gate: the go-releases environment's reviewer. Needs, once:
+  # that environment (v* tags only, the reviewer).
   go-module:
     name: Tag the Go module
     needs: verify-arm64

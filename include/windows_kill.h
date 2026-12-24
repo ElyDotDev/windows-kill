@@ -184,9 +184,9 @@ static inline int wk_succeeded(wk_status status) {
  *                             on the console. A GUI program without a visible window is not reached
  *                             (WK_REASON_NO_WINDOW) unless WK_FLAG_ALLOW_END_SESSION (hidden windows) or
  *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies. The console close event starts a
- * thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too (it is by default); without
- * it, a console program gets WK_REASON_NO_WINDOW. When the close event is sent, method_used is WK_METHOD_WINDOW_CLOSE,
- * as for WM_CLOSE.
+ *                             thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too
+ *                             (it is by default); without it, a console program gets WK_REASON_NO_WINDOW. When the
+ *                             close event is sent, method_used is WK_METHOD_WINDOW_CLOSE, as for WM_CLOSE.
  *
  *   WK_METHOD_TERMINATE       (WK_SIGKILL) TerminateProcess. Opt-in with WK_FLAG_ALLOW_TERMINATE. Ends the
  *                             process with no cleanup; its children keep running.
