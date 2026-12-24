@@ -84,6 +84,7 @@ Still a beta: details may change before 4.0.0.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
+- The npm package's weekly mutation testing runs on Windows too, with the tests that send. A guard lets a changed send reach only processes that the tests started. New tests cover what it showed untested in loading the addon and in the 0.3 interface.
 
 ## 4.0.0-beta.21
 
