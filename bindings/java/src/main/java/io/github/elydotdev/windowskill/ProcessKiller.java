@@ -65,7 +65,7 @@ public final class ProcessKiller {
         if (known == KillStatus.NO_SUCH_PROCESS) {
             return false;
         }
-        throw new WindowsKillException(status, pid, r.reason, r.win32Error);
+        throw new WindowsKillException(status, pid, r.reason, r.win32Error, null);
     }
 
     /**
@@ -93,7 +93,8 @@ public final class ProcessKiller {
      * service's process. Usually needs administrator rights. Added in 4.0.0-beta.15.
      *
      * @throws WindowsKillException the stop wasn't sent; status {@code NO_SUCH_PROCESS} for a service that doesn't
-     *     exist or isn't running
+     *     exist or isn't running. Or, with status {@code SYSTEM}, it may have been, and the service's status then
+     *     couldn't be read
      * @throws IllegalArgumentException an empty name, or a time negative or too long
      * @throws UnsupportedOperationException not on Windows
      */
@@ -261,7 +262,7 @@ public final class ProcessKiller {
             }
         }
         if (t.status != WkNative.STATUS_OK) {
-            throw new WindowsKillException(t.status, pid, 0, t.win32Error);
+            throw new WindowsKillException(t.status, pid, 0, t.win32Error, null);
         }
         List<KillTreeEntry> processes = new ArrayList<>();
         for (WkNative.ProcessResult r : list) {
@@ -279,9 +280,9 @@ public final class ProcessKiller {
         return new KillTreeResult(processes, t.unopened);
     }
 
-    private static KillResult outcome(WkNative.ProcessResult r) {
+    static KillResult outcome(WkNative.ProcessResult r) {
         if (r.status != WkNative.STATUS_OK && r.status != WkNative.STATUS_REQUESTED) {
-            throw new WindowsKillException(r.status, r.pid & 0xFFFFFFFFL, r.reason, r.win32Error);
+            throw new WindowsKillException(r.status, r.pid & 0xFFFFFFFFL, r.reason, r.win32Error, new KillResult(r));
         }
         return new KillResult(r);
     }

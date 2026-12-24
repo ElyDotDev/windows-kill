@@ -14,9 +14,18 @@ Still a beta: details may change before 4.0.0.
 ### Command line
 - `-SIGCLOSE` with `--close-ends-process` and `--wait`: when the process couldn't be ended but then exited within the wait, `windows-kill.exe` printed "Error: the process is still running and could not be ended" before "Process N has exited". It no longer prints the error. The exit code, 0, and `--json` are unchanged.
 
+### Go, .NET, Rust and Java packages
+- Their errors keep the rest of the library's result, as C++, Python, npm and PowerShell do: `Error.Result` in Go, `WindowsKillException.Result` in .NET, `Error::result` in Rust, `WindowsKillException.result()` in Java. It tells which method's outcome is unknown when a system error may have come after the signal was sent (sending again could signal the process twice), whether a service's process was already ended, and whether the process ignores Ctrl+C.
+
+### Rust package
+- With MSVC, the C++ library in the crate is compiled with `/EHsc`, as the DLL is. Without it, running out of memory could leak a handle.
+
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
+- CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
+- A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
+- CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.
 
 ## 4.0.0-beta.20
 

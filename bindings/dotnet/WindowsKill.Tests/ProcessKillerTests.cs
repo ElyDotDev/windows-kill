@@ -123,6 +123,27 @@ public sealed class ProcessKillerTests
         Assert.IsType<ArgumentOutOfRangeException>(e.InnerException);
     }
 
+    // An error keeps what the library knows: a helper whose outcome is unknown, a service's process ended before the
+    // read of its status failed.
+    [Fact]
+    public void AnErrorKeepsTheRestOfTheResult()
+    {
+        object r = Activator.CreateInstance(typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+ProcessResult", throwOnError: true)!)!;
+        void Set(string field, object value) => r.GetType().GetField(field)!.SetValue(r, value);
+        Set("Pid", 8u);
+        Set("Status", (int)KillStatus.System);
+        Set("MethodUsed", (uint)Methods.Helper);
+        Set("Win32Error", 1460u);
+        Set("Notes", 0x04u); // the Ctrl+C note
+        Set("Exited", -1);
+        Set("Forced", 1u);
+        var map = typeof(ProcessKiller).GetMethod("Result", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var thrown = Assert.Throws<TargetInvocationException>(() => map.Invoke(null, new[] { r }));
+        var e = Assert.IsType<WindowsKillException>(thrown.InnerException);
+        Assert.Equal((KillStatus.System, 8, 1460), (e.Status, e.ProcessId, e.Win32Error));
+        Assert.Equal(new KillResult { ProcessId = 8, Method = Methods.Helper, Forced = true, CtrlCIgnored = true }, e.Result);
+    }
+
     [Fact]
     public void AnotherVersionsLibraryIsRefused()
     {

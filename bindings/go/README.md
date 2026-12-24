@@ -36,7 +36,7 @@ for _, p := range tree.Processes {
 }
 ```
 
-Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go hands the cancel over from another goroutine, so a cancel at the very moment `ForceAfter` runs out may come too late to stop the force. A `ctx` that is already done sends nothing and returns its error. `err` is an `*windowskill.Error` (with `Status`, `Reason` and `Win32Error`) when the signal wasn't sent. A process still running after the wait is no error: `out.Exited` is false.
+Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go hands the cancel over from another goroutine, so a cancel at the very moment `ForceAfter` runs out may come too late to stop the force. A `ctx` that is already done sends nothing and returns its error. `err` is an `*windowskill.Error` (with `Status`, `Reason`, `Win32Error` and `Result`) when the signal wasn't sent. With `Status` `System` it may have been sent all the same: `Result.Method` is then the method whose outcome is unknown, and sending again could signal the process twice. `Result` has what else is known, as `Forced` for a stopped service whose status then couldn't be read (added in 4.0.0-beta.21). A process still running after the wait is no error: `out.Exited` is false.
 
 For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while the handle is open, its PID can't go to another process.
 

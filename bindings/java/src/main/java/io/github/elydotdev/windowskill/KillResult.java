@@ -1,7 +1,11 @@
 package io.github.elydotdev.windowskill;
 
+import java.io.Serializable;
+
 /** What happened to a process the signal reached. */
-public final class KillResult {
+public final class KillResult implements Serializable { // as a field of WindowsKillException
+    private static final long serialVersionUID = 1L;
+
     private final long pid;
     private final Method method;
     private final boolean requested;
