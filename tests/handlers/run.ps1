@@ -200,7 +200,7 @@ Add-Recipe 'PowerShell script, 7' $probes['PowerShell 7'] $send '^clean; finally
 
 # An encode in real time, so that it is still running when the signal comes. Ended by force, the same check has to
 # fail: it shows that the check can tell.
-$encode = "`"$ffmpeg`" -y -re -f lavfi -i testsrc=size=320x240:rate=30 -t 60 <LOG>.mp4"
+$encode = "`"$ffmpeg`" -y -re -f lavfi -i testsrc=size=320x240:rate=30 -t 60 `"<LOG>.mp4`""
 Add-Recipe 'ffmpeg' $encode (Get-RecipeCommand 'Stop a recording') '^$' @{
     ready = 5; check = { param($log) Test-Video "$log.mp4" }
 }
@@ -246,7 +246,7 @@ Add-Recipe 'MCP, in Python' "`"$python`" mcp.py python $npm save" '' '^SIGINT; .
 Add-Recipe 'a shutdown handler under test' "$recipe `"Test a shutdown handler`"" '' '^SIGINT; saved; recipe done$'
 
 # The dump goes to the JVM's stdout: here, to a file as well.
-$dumping = "`"$java`" -XX:+UnlockDiagnosticVMOptions -XX:+LogVMOutput -XX:LogFile=<LOG>.dump -cp . Probe"
+$dumping = "`"$java`" -XX:+UnlockDiagnosticVMOptions -XX:+LogVMOutput -XX:LogFile=`"<LOG>.dump`" -cp . Probe"
 Add-Recipe 'thread dump' $dumping (Get-RecipeCommand 'Get a thread dump') '^$' @{
     stays = $true; limit = 2; check = { param($log, $target)
         (Select-String -Path "$log.dump" -Pattern 'Full thread dump' -Quiet) -and

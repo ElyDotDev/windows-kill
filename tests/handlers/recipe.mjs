@@ -2,7 +2,6 @@
 // Usage: node recipe.mjs <recipes.md> <start of the recipe's heading> [command [args...]]
 // Without a command, the recipe starts its own child.
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { appendFileSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -36,11 +35,14 @@ try {
     if (pipes) {
       const params = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'probe', version: '0' } };
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params }) + '\n');
-      const answer = once(child.stdout, 'data').then(([data]) => {
-        if (!data.includes('"serverInfo"')) throw new Error('not an MCP answer: ' + data);
-        log('MCP server answered');
-        child.stdout.resume();
-      });
+      const answer = new Promise((resolve, reject) => {
+        let text = '';
+        child.stdout.setEncoding('utf8').on('data', (chunk) => {
+          text += chunk;
+          if (text.includes('"serverInfo"')) resolve();
+        });
+        child.once('exit', () => reject(new Error('exited before an MCP answer: ' + text)));
+      }).then(() => log('MCP server answered'));
       await globalThis.ready(answer);
     } else {
       await globalThis.ready();
