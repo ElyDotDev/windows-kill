@@ -89,7 +89,7 @@ if (!(await exits(child, 2000))) {
 }
 ```
 
-Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send covers the processes it finds when it starts; one started after that isn't seen. A tree is found from its root, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.2). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send covers the processes it finds when it starts; one started after that isn't seen. A tree is found from its root, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.0.0). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
 
 ## Test a shutdown handler on Windows CI
 
