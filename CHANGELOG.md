@@ -45,6 +45,7 @@ Still a beta: details may change before 4.0.0.
 - CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
 - A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
 - CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.
+- `tests/handlers` has a small program per runtime (Python, .NET, Go, Java, PowerShell, Node.js, Rust, Electron) and a script that sends each one every signal on a test VM, and runs the recipes of docs/recipes.md as written there. It's run by hand, not in CI.
 
 ## 4.0.0-beta.20
 

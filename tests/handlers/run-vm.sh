@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Copies out/handlers (build.sh) to one test VM, runs run.ps1 in its desktop session and prints the results. Needs the
+# maintainer's yes before each run.
+#
+# Usage: WK_KEY='<Windows path of the VM key>' tests/handlers/run-vm.sh <vm name> [regex on the case names]
+#
+# As scripts/run-vm-tests.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
+# scp.exe are, and one run goes on at a time. On the VM it uses C:\wk\handlers, emptied first, and the scheduled task
+# wk_handlers, deleted at the end. The folder stays, with results.txt and logs\.
+set -euo pipefail
+name="${1:?usage: run-vm.sh <vm name> [regex]}"
+only="${2:-.}"
+[[ "$only" != *[\"\'%\ ]* ]] || { echo "no quotes, spaces or % in the regex: use . for a space"; exit 2; }
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+key="${WK_KEY:?set WK_KEY to the Windows path of the VM key}"
+ssh_dir="${WK_SSH_DIR:-/mnt/c/Windows/System32/OpenSSH}"
+git_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)"
+hosts="$repo/scripts/vm-hosts.txt"
+[[ -f "$hosts" ]] || hosts="$git_dir/../scripts/vm-hosts.txt"
+target="$(awk -v name="$name" '$1 == name { print $2 }' "$hosts" | tr -d '\r')"
+[[ -n "$target" ]] || { echo "no VM named $name in vm-hosts.txt"; exit 2; }
+[[ -f "$repo/out/handlers/run.ps1" ]] || { echo "nothing in out/handlers: run build.sh first"; exit 2; }
+user="${target%@*}"
+
+on_vm() { "$ssh_dir/ssh.exe" -n -i "$key" -o BatchMode=yes -o ConnectTimeout=10 "$target" "$@" | tr -d '\r'; }
+
+exec 9> "$git_dir/vm-tests.lock"
+flock -n 9 || { echo "another VM run is going on; waiting for it to end"; flock 9; }
+
+on_vm "query user $user 2>nul | findstr /i /r \"Active Disc\" >nul" || { echo "$name: not reached, or $user is not logged on"; exit 1; }
+on_vm "if not exist C:\\runtimes\\ready.txt exit 1" || { echo "$name: no runtimes (install-runtimes.ps1)"; exit 1; }
+# Ending an earlier run's task ends its harness, and with it that run's job objects and all in them.
+on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 && ping -n 4 127.0.0.1 >nul & (if exist C:\wk\handlers rmdir /s /q C:\wk\handlers) & (if exist C:\wk\handlers exit 1) & mkdir C:\wk\handlers' ||
+    { echo "$name: could not empty C:\\wk\\handlers"; exit 1; }
+# From inside the folder: scp.exe takes no WSL path.
+(cd "$repo/out/handlers" && "$ssh_dir/scp.exe" -q -r -i "$key" -o BatchMode=yes ./* "$target:C:/wk/handlers/")
+on_vm "schtasks /Create /TN wk_handlers /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\handlers\\run.ps1 -Only $only\" /SC ONCE /ST 23:59 /RU $user /IT /F >nul && schtasks /Run /TN wk_handlers >nul"
+# shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
+on_vm 'powershell -NoProfile -Command "for ($i = 0; $i -lt 300 -and -not (Test-Path C:\wk\handlers\results.txt); $i++) { Start-Sleep -Seconds 2 }; Start-Sleep -Seconds 1; Get-Content C:\wk\handlers\results.txt"' |
+    tee "$repo/out/handlers-results.txt"
+on_vm 'schtasks /Delete /TN wk_handlers /F >nul'
+grep -q '^DONE:' "$repo/out/handlers-results.txt" || { echo "$name: did not finish"; exit 1; }
