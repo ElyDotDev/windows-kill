@@ -45,6 +45,7 @@ Still a beta: details may change before 4.0.0.
 - CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
 - A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
 - CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.
+- The npm package's Windows job no longer fails now and then with "coverage file is empty" though every test passed. The processes that the tests signal still wrote coverage, and one could end while writing it.
 
 ## 4.0.0-beta.20
 
