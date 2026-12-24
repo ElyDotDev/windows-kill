@@ -464,6 +464,26 @@ class ProcessKillerTest {
         assertEquals(pid, t.processes().get(0).pid());
     }
 
+    /** What an exited process left running is reached: through its handle on Java 8, by its PID on later versions. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aTreeWhoseRootHasExited() throws Exception {
+        Process cmd = new ProcessBuilder("cmd", "/d", "/c", "start", "/b", "ping", "-n", "30", "127.0.0.1")
+                .redirectErrorStream(true)
+                .redirectOutput(new java.io.File("NUL"))
+                .start();
+        cmd.waitFor();
+        boolean java8 = System.getProperty("java.version").startsWith("1.8");
+        assertEquals(java8, ProcessKiller.handleOf(cmd) != null);
+        KillTreeResult t =
+                ProcessKiller.killTree(cmd, Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(5)));
+        assertEquals(2, t.processes().size(), t.toString());
+        assertEquals(Boolean.TRUE, t.processes().get(0).result().exited());
+        assertEquals(ProcessKiller.pidOf(cmd), t.processes().get(1).pid());
+        assertEquals(KillStatus.NO_SUCH_PROCESS, t.processes().get(1).error().status());
+        assertTrue(t.ok(), t.toString());
+    }
+
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void cancellingTheFutureEndsTheWaitAndNothingIsForced() throws Exception {

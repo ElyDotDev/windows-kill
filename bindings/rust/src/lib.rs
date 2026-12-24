@@ -18,7 +18,6 @@
 
 use std::ffi::CStr;
 use std::fmt;
-#[cfg(windows)]
 use std::os::raw::c_void;
 use std::path::Path;
 use std::ptr;
@@ -640,20 +639,41 @@ impl KillTreeResult {
 /// [`Signal::Break`] a `cmd.exe` with children is skipped (see [`KillTreeEntry::skipped`]). `Err` only when
 /// the tree couldn't be listed, with nothing sent; each process's own result is in [`KillTreeResult::processes`].
 pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
-    kill_tree_pid(pid, signal, options)
+    kill_tree_root(ptr::null_mut(), pid, signal, options)
 }
 
-/// [`kill_tree`] for a process you started: while `child` holds its handle (until it is dropped or waited for),
-/// its PID can't go to another process. Added in 4.0.0-beta.16.
+/// [`kill_tree`] for a process you hold a handle to: while the handle is open, its PID can't go to another process, so
+/// the tree is its own, also once it has exited: the children it left running are signaled, and its own entry is
+/// [`ErrorKind::NoSuchProcess`]. The handle needs `PROCESS_QUERY_LIMITED_INFORMATION` and `SYNCHRONIZE`, and
+/// `PROCESS_TERMINATE` to force. It is not closed. One without that access, or to this process, is
+/// [`ErrorKind::InvalidArgument`], and nothing is sent. Added in 4.0.0-beta.22.
+#[cfg(windows)]
+pub fn kill_tree_handle(
+    process: std::os::windows::io::BorrowedHandle<'_>,
+    signal: Signal,
+    options: &Options,
+) -> Result<KillTreeResult, Error> {
+    use std::os::windows::io::AsRawHandle;
+    kill_tree_root(process.as_raw_handle().cast(), 0, signal, options)
+}
+
+/// [`kill_tree`] for a process you started, through its handle, which `child` holds until it is dropped (a wait doesn't
+/// close it): its PID can't go to another process, also once it has exited. The children it left running are then
+/// signaled, as with `kill_tree_handle`. Added in 4.0.0-beta.16.
 pub fn kill_tree_child(
     child: &std::process::Child,
     signal: Signal,
     options: &Options,
 ) -> Result<KillTreeResult, Error> {
-    kill_tree_pid(child.id(), signal, options)
+    #[cfg(windows)]
+    let process = std::os::windows::io::AsRawHandle::as_raw_handle(child).cast();
+    #[cfg(not(windows))]
+    let process = ptr::null_mut();
+    kill_tree_root(process, child.id(), signal, options)
 }
 
-fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
+/// The tree of `process`, a handle, or, when that is null, of `pid`, which is also the PID an [`Error`] names.
+fn kill_tree_root(process: *mut c_void, pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
     ensure_helpers();
     let mut entries: *mut sys::wk_process_result = ptr::null_mut();
@@ -662,16 +682,13 @@ fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTree
         entry_size: std::mem::size_of::<sys::wk_process_result>() as u32,
         ..Default::default()
     };
+    let (sig, cancel) = (signal.raw(), options.raw_cancel());
     unsafe {
-        sys::wk_send_tree(
-            pid,
-            signal.raw(),
-            &opts,
-            &wait,
-            options.raw_cancel(),
-            &mut entries,
-            &mut t,
-        )
+        if process.is_null() {
+            sys::wk_send_tree(pid, sig, &opts, &wait, cancel, &mut entries, &mut t)
+        } else {
+            sys::wk_send_tree_handle(process, sig, &opts, &wait, cancel, &mut entries, &mut t)
+        }
     };
     let list: Vec<sys::wk_process_result> = if entries.is_null() {
         Vec::new()

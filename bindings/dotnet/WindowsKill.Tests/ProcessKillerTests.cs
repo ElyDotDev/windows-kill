@@ -297,6 +297,39 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
+    public void ATreeWhoseRootHasExitedReachesWhatItLeft()
+    {
+        var p = Start("cmd", "/d /c start /b ping -n 30 127.0.0.1");
+        Assert.True(p.WaitForExit(10000));
+        var tree = ProcessKiller.KillTree(p, Signal.Kill, new KillOptions { Wait = TimeSpan.FromSeconds(5) });
+        Assert.Equal(2, tree.Processes.Count);
+        Assert.True(tree.Processes[0].Result?.Exited);
+        Assert.Equal((p.Id, KillStatus.NoSuchProcess), (tree.Processes[1].ProcessId, tree.Processes[1].Error?.Status));
+        Assert.True(tree.Ok);
+        p.Dispose();
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ATreeOfThisProcessIsWhatItStarted()
+    {
+        using var self = Process.GetCurrentProcess();
+        foreach (var isAsync in new[] { false, true })
+        {
+            var p = Process.Start(new ProcessStartInfo("ping", "-n 30 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+            // The window method doesn't send Ctrl+C: this only lists. Nothing is signaled unless the ping is alone.
+            var listed = Assert.Throws<KillTreeException>(() => ProcessKiller.KillTree(self, Signal.Int,
+                new KillOptions { Methods = Methods.Window, DescendantsOnly = true }));
+            Assert.Equal(p.Id, Assert.Single(listed.Result.Processes).ProcessId);
+            var options = new KillOptions { Wait = TimeSpan.FromSeconds(5), DescendantsOnly = true };
+            var tree = isAsync
+                ? await ProcessKiller.KillTreeAsync(self, Signal.Kill, options)
+                : ProcessKiller.KillTree(self, Signal.Kill, options);
+            Assert.Equal((p.Id, (bool?)true), (Assert.Single(tree.Processes).ProcessId, tree.Processes[0].Result?.Exited));
+            End(p);
+        }
+    }
+
+    [Fact]
     public void TheCarriedHelperRuns()
     {
         var p = Ping();

@@ -158,6 +158,8 @@ void test_close_end_ms_needs_sigclose() {
             CHECK(wk_send_wait(kNoSuchPid, sig, &opts, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
             CHECK(wk_send_wait_handle(&not_a_process, sig, &opts, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
             CHECK(wk_send_tree(kNoSuchPid, sig, &opts, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_tree_handle(&not_a_process, sig, &opts, nullptr, nullptr, &entries, &t) ==
+                  WK_ERR_INVALID_ARGUMENT);
         }
         opts.close_end_ms = 0;
         CHECK(send_pid(kNoSuchPid, sig, &opts).status != WK_ERR_INVALID_ARGUMENT);
@@ -1060,6 +1062,14 @@ void test_cancelled_before_the_call() {
         CHECK(wk_send_tree(pid | 2u, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
         CHECK(wk_send_tree(pid, bad_signal, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
 
+        CHECK(wk_send_tree_handle(nullptr, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_tree_handle(&not_a_process, bad_signal, nullptr, wait, cancel, &entries, &t) ==
+              WK_ERR_INVALID_ARGUMENT);
+#if !defined(_WIN32)
+        CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_CANCELLED);
+        CHECK(t.status == WK_ERR_CANCELLED && t.win32_error == 0 && t.count == 0 && entries == nullptr);
+#endif
+
         CHECK(wk_stop_service(service, nullptr, wait, cancel, &r) == WK_ERR_CANCELLED);
         CHECK(r.status == WK_ERR_CANCELLED && r.pid == 0 && r.win32_error == 0 && r.exited == -1);
         CHECK(wk_stop_service(L"", nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
@@ -1253,6 +1263,20 @@ void test_tree_struct_sizes() {
         CHECK(big.extra == 0xABCDu);
     }
     CHECK(entries == nullptr);
+
+    /* wk_send_tree_handle shares these checks: a refused layout, and a NULL handle told in the result. */
+    int not_a_process = 0; /* never looked at: the arguments come first */
+    short_struct.struct_size = 4;
+    CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &short_struct) ==
+          WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) ==
+          WK_ERR_INVALID_ARGUMENT);
+    t = wk_tree_result{};
+    CHECK(wk_send_tree_handle(nullptr, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.count == 0 && entries == nullptr);
+#if !defined(_WIN32)
+    CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_SYSTEM);
+#endif
 }
 
 /* wk_stop_service takes a name, a wait and the trace and Ctrl+C-exit-code flags; anything else is refused. */

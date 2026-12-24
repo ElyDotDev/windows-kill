@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 )
 
 var errNotWindows = errors.New("windows-kill: only on Windows")
@@ -22,6 +23,10 @@ func Exists(pid uint32) (bool, error) {
 
 // KillTree sends sig to process pid and all its descendants; off Windows it returns an error.
 func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
+	return KillTreeResult{}, errNotWindows
+}
+
+func killTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (KillTreeResult, error) {
 	return KillTreeResult{}, errNotWindows
 }
 

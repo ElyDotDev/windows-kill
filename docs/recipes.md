@@ -91,7 +91,31 @@ if (!(await exits(child, 2000))) {
 }
 ```
 
-Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send signals the processes it finds when it starts; one started after that gets no signal. But when a process is ended by force (`SIGKILL`, `forceAfter`), what it started meanwhile is ended too. A tree is found from its root, through each parent, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.0.0). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send signals the processes it finds when it starts; one started after that gets no signal. But when a process is ended by force (`SIGKILL`, `forceAfter`), what it started meanwhile is ended too. A tree is found from its root, through each parent, so this can't reach a server whose wrapper has already exited and left it running, unless you still hold the wrapper's handle: see [Stop what a wrapper left running](#stop-what-a-wrapper-left-running). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+
+## Stop what a wrapper left running
+
+A wrapper (`cmd /c start /b`, a launcher) can exit and leave the program it started running. While something holds a handle to the wrapper, Windows keeps its PID for it, so a tree send still finds the children it left, signals them, and reports the wrapper itself as gone. In C, pass the handle `CreateProcess` gave you, before you close it:
+
+```c
+wk_process_result *entries = NULL;
+wk_tree_result tree = {0};
+tree.entry_size = sizeof(wk_process_result);
+wk_send_tree_handle(pi.hProcess, WK_SIGINT, NULL, NULL, NULL, &entries, &tree);
+/* entries[i].pid and .status for i < tree.count; the wrapper's is WK_ERR_NO_SUCH_PROCESS */
+wk_free_results(entries);
+```
+
+In the packages, pass the object of the process you started, while it still holds its handle:
+
+- .NET: `ProcessKiller.KillTree(process, ...)`, until `process` is disposed.
+- Rust: `kill_tree_child(&child, ...)`, until `child` is dropped. A wait doesn't close its handle.
+- Java: `ProcessKiller.killTree(process, ...)`.
+- Go: `KillTreeProcess(ctx, cmd.Process, ...)`, until `cmd.Wait` or `Release` closes the handle.
+
+With a handle from elsewhere, use C's or C++'s `wk::send_tree_handle`, Rust's `kill_tree_handle` or Go's `KillTreeHandle`. npm and Python send nothing for a child they have seen exit, so they don't reach them.
+
+Only the wrapper's own children, and what is under them, are found: if a child of it has exited too, what that child started isn't. Only a job object that the wrapper was started in reaches those too (planned for 4.0.0).
 
 ## Test a shutdown handler on Windows CI
 

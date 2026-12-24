@@ -17,6 +17,7 @@ Still a beta: details may change before 4.0.0.
   - `SIGKILL` without a wait now takes until the ended processes have exited, at most 1 second in the usual case.
   - It can't find a process whose own parent was started during the call too and exited by itself before the search saw it. That one goes on running, and the result can be ok.
   - A plain signal, what a skipped `cmd.exe` runs next, and what the process left out by `WK_TREE_DESCENDANTS_ONLY` starts, are left alone as before.
+- `wk_send_tree_handle` (C++: `wk::send_tree_handle`) is `wk_send_tree` for a process you hold a handle to. While you hold it, no other process gets its PID, so the tree is that process's, also once it has exited: the children it left running are signaled, waited for and forced as any others, and its own entry has `WK_ERR_NO_SUCH_PROCESS`. A handle that isn't a process's, lacks the access, or is the calling process's own is `WK_ERR_INVALID_ARGUMENT`, and nothing is sent.
 
 ### .NET, Java and Rust packages
 - A zero `CloseEndsProcess` (`closeEndsProcess`, `close_ends_process`) is refused, and nothing is sent: `ArgumentOutOfRangeException` in .NET, `IllegalArgumentException` in Java, `ErrorKind::InvalidArgument` in Rust. It was accepted as 1 ms, so the process was ended almost at once. A positive time under 1 ms is still 1 ms. In Go, zero still means not set.
@@ -24,9 +25,16 @@ Still a beta: details may change before 4.0.0.
 ### .NET package
 - `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
 
+### .NET, Go, Java and Rust packages
+- `KillTreeHandle` in Go and `kill_tree_handle` in Rust send to the tree of a process you hold a handle to.
+- `KillTree(Process)` in .NET, `kill_tree_child` in Rust, `KillTreeProcess` in Go (with Go 1.26 or later) and `killTree(Process)` in Java 8 send through the handle the object holds, not by its PID. What they do with a process that has exited is the same as before, and is now documented and tested: the children it left running get the signal.
+
 ### Go, Java and Rust packages
 - They refuse a `LOCALAPPDATA` that isn't an absolute path, or starts with `\\?\` or `\\.\`, before writing anything. With a relative one, their files went under the current folder, and Go and Java loaded the DLL from there. Go and Java now fail with an error that says so; in Rust the methods that need a helper report it missing, as when `LOCALAPPDATA` isn't set. Java's `-Dwindowskill.dir` follows the same rule, so a relative folder there is refused too.
 - A program with `uiAccess` (an accessibility tool that can control elevated windows) no longer uses the folder in the user's profile, as an elevated one doesn't: other programs of the user could swap the files there. The same goes for a process whose rights can't be read. Give it the files as an elevated program does: next to the program in Go, with `-Dwindowskill.dir` in Java, with `set_helper_dir` in Rust.
+
+### Documentation
+- docs/recipes.md said that only a job object can reach the children of a wrapper that has exited. A tree send reaches them too while you still hold the wrapper's handle: there is a recipe for it.
 
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.

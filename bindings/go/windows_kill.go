@@ -12,11 +12,8 @@ package windowskill
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"runtime"
-	"syscall"
 	"time"
 	"unicode/utf16"
 )
@@ -429,21 +426,15 @@ func (r *processResult) treeProcess() KillTreeEntry {
 }
 
 // KillTreeProcess is KillTree for a process you started: p's handle is kept open for the whole call, so its
-// PID can't go to another process meanwhile. A nil p, or one that no longer holds its handle (waited for, or
-// released), is an *Error with InvalidArgument. Don't call Wait or Release on p from another goroutine until
-// it returns; with Go before 1.23, a released p that wasn't waited for isn't detected. Added in 4.0.0-beta.16.
+// PID can't go to another process meanwhile, also once it has exited: the children it left running are then signaled. A
+// nil p, or one that no longer holds its handle (waited for, or released), is an *Error with InvalidArgument. Don't call
+// Wait or Release on p from another goroutine until it returns; with Go before 1.23, a released p that wasn't waited for
+// isn't detected. Added in 4.0.0-beta.16.
 func KillTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (KillTreeResult, error) {
 	if p == nil || p.Pid <= 0 {
 		return KillTreeResult{}, &Error{Status: InvalidArgument}
 	}
-	// Signal 0 sends nothing; it tells whether p's handle is closed: ErrProcessDone once waited for, EINVAL once
-	// released (Wait releases it too, since Go 1.23).
-	if err := p.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL) {
-		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)}
-	}
-	tree, err := KillTree(ctx, uint32(p.Pid), sig, opts)
-	runtime.KeepAlive(p) // its finalizer would close the handle that holds the PID
-	return tree, err
+	return killTreeProcess(ctx, p, sig, opts)
 }
 
 // countsAsElevated tells whether a token has more rights than the user's ordinary programs: it is elevated, or has the

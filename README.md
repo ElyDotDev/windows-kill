@@ -128,6 +128,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
 - `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
+- `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.
 - `wk_version_string()` returns the version, such as `4.0.0-beta.22`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
