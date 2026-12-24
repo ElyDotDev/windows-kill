@@ -35,6 +35,6 @@ A helper is started with no window and no inherited handles; its command line ca
 ## Tests
 
 - `tests/unit_tests.cpp`, `tests/integration/`: the library and the CLI against real processes (CTest); the CLI's cases are `wk_cli_test` lines in `CMakeLists.txt`.
-- `tests/vectors/`: shared data every package's tests read: `result-names.json`, and `scenarios.json`, the same 15 sends run through the CLI and each package on every architecture.
+- `tests/vectors/`: shared data every package's tests read: `result-names.json`, and `scenarios.json`, the same 15 sends run through the CLI and each package on every architecture (the PowerShell module, which runs the CLI, on x64 and ARM64, and without the send that chooses its method).
 - Each package's own tests, under `bindings/*/test*`.
 - Fuzzing (`fuzz/`): the command-line parser, the C API's argument and struct-size rules, and the helper folder; mutation testing weekly, and the VM runner (`scripts/run-vm-tests.sh`) on Windows 10 and Server 2016 to 2025.

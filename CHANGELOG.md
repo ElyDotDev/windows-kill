@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Contributing
+- Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
+
 ## 4.0.0-beta.21
 
 Still a beta: details may change before 4.0.0.
