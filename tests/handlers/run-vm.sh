@@ -6,7 +6,7 @@
 #
 # As scripts/run-vm-tests.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
 # scp.exe are, and one run goes on at a time. On the VM it uses C:\wk\handlers, emptied first, and the scheduled task
-# wk_handlers, deleted at the end. The folder stays, with results.txt and logs\.
+# wk_handlers, ended and deleted however this script ends. The folder stays, with results.txt and logs\.
 set -euo pipefail
 name="${1:?usage: run-vm.sh <vm name> [regex]}"
 only="${2:-.}"
@@ -22,7 +22,7 @@ target="$(awk -v name="$name" '$1 == name { print $2 }' "$hosts" | tr -d '\r')"
 [[ -f "$repo/out/handlers/run.ps1" ]] || { echo "nothing in out/handlers: run build.sh first"; exit 2; }
 user="${target%@*}"
 
-on_vm() { "$ssh_dir/ssh.exe" -n -i "$key" -o BatchMode=yes -o ConnectTimeout=10 "$target" "$@" | tr -d '\r'; }
+on_vm() { "$ssh_dir/ssh.exe" -n -i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 "$target" "$@" | tr -d '\r'; }
 
 exec 9> "$git_dir/vm-tests.lock"
 flock -n 9 || { echo "another VM run is going on; waiting for it to end"; flock 9; }
@@ -34,9 +34,21 @@ on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 && ping -n 4 127.0.0.1 >nul & (if
     { echo "$name: could not empty C:\\wk\\handlers"; exit 1; }
 # From inside the folder: scp.exe takes no WSL path.
 (cd "$repo/out/handlers" && "$ssh_dir/scp.exe" -q -r -i "$key" -o BatchMode=yes ./* "$target:C:/wk/handlers/")
-on_vm "schtasks /Create /TN wk_handlers /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\handlers\\run.ps1 -Only $only\" /SC ONCE /ST 23:59 /RU $user /IT /F >nul && schtasks /Run /TN wk_handlers >nul"
+# From here on, whatever happens: end the task, which ends run.ps1 and all that it started, then delete it.
+clean_up() {
+    local code=$?
+    trap '' INT TERM HUP
+    on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 & schtasks /Delete /TN wk_handlers /F >nul' ||
+        echo "$name: the task wk_handlers could not be deleted; it may still run: check the VM" >&2
+    exit "$code"
+}
+trap clean_up EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+# 00:00 has passed, so the task never starts by itself, even if the VM can't be reached to delete it.
+on_vm "schtasks /Create /TN wk_handlers /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\handlers\\run.ps1 -Only $only\" /SC ONCE /ST 00:00 /RU $user /IT /F >nul && schtasks /Run /TN wk_handlers >nul"
 # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
 on_vm 'powershell -NoProfile -Command "for ($i = 0; $i -lt 300 -and -not (Test-Path C:\wk\handlers\results.txt); $i++) { Start-Sleep -Seconds 2 }; Start-Sleep -Seconds 1; Get-Content C:\wk\handlers\results.txt"' |
     tee "$repo/out/handlers-results.txt"
-on_vm 'schtasks /Delete /TN wk_handlers /F >nul'
 grep -q '^DONE:' "$repo/out/handlers-results.txt" || { echo "$name: did not finish"; exit 1; }

@@ -269,6 +269,9 @@ function Send-Signal([hashtable]$case) {
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $case.cli = [Diagnostics.Process]::Start($info)
+    # Read while it runs: with a full pipe it would wait for a reader and never exit.
+    $case.stdout = $case.cli.StandardOutput.ReadToEndAsync()
+    $case.stderr = $case.cli.StandardError.ReadToEndAsync()
 }
 
 # Moves a case one step on; $true once it's over.
@@ -296,7 +299,11 @@ function Step-Case([hashtable]$case) {
         return $false
     }
     if ($gone -and -not $case.outcome) { $case.outcome = 'exited 0x{0:X8} after {1:N1} s' -f $case.target.ExitCode, $seconds }
-    if ($case.cli -and -not $case.cli.HasExited) { return $false } # it has a time limit of its own
+    if ($case.cli -and -not $case.cli.HasExited) {
+        # Its own waits end within a minute; one that hangs is ended, and shows as cli -1.
+        if ($seconds -gt $case.limit + 60) { $case.cli.Kill() }
+        return $false
+    }
     # What the target started gets 3 seconds to go, too.
     if ($gone) {
         if (-not $case.goneAt) { $case.goneAt = $seconds }
@@ -313,7 +320,7 @@ function Get-Result([hashtable]$case) {
     $line = "$($case.name) | $($case.outcome) | log: $log"
     if ($left -gt 0) { $line += " | $left left running" }
     if ($case.cli) {
-        $output = ($case.cli.StandardOutput.ReadToEnd() + $case.cli.StandardError.ReadToEnd()).Trim() -replace '\s+', ' '
+        $output = ($case.stdout.Result + $case.stderr.Result).Trim() -replace '\s+', ' '
         $line += " | cli $($case.cli.ExitCode): $output"
     }
     if ($case.name -notlike 'recipe: *') { return $line }
