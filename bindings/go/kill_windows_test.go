@@ -211,6 +211,25 @@ func TestATreeWhoseRootHasExited(t *testing.T) {
 	check(tree, err, cmd.Process.Pid)
 }
 
+// What this process started, through its own os.Process.
+func TestATreeOfThisProcess(t *testing.T) {
+	cmd := ping(t)
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer self.Release()
+	// The window method doesn't send Ctrl+C: this only lists. Nothing is signaled unless the ping is alone.
+	tree, err := KillTreeProcess(context.Background(), self, SigInt, &Options{Methods: []Method{MethodWindow}, DescendantsOnly: true})
+	if err != nil || len(tree.Processes) != 1 || tree.Processes[0].PID != uint32(cmd.Process.Pid) {
+		t.Fatalf("%+v %v", tree, err)
+	}
+	tree, err = KillTreeProcess(context.Background(), self, SigInt, &Options{Wait: 10 * time.Second, DescendantsOnly: true})
+	if err != nil || !tree.OK() || len(tree.Processes) != 1 || !tree.Processes[0].Result.Exited {
+		t.Fatalf("%+v %v", tree, err)
+	}
+}
+
 func TestSigkillEndsIt(t *testing.T) {
 	cmd := ping(t)
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigKill, &Options{Wait: 5 * time.Second})

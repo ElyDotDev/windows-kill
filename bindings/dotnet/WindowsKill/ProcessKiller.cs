@@ -484,16 +484,14 @@ public static class ProcessKiller
     /// handle: while that is open, its PID can't go to another process, also once it has exited. The children it left
     /// running are then signaled, and its own entry is <see cref="KillStatus.NoSuchProcess"/>. A process on another machine
     /// throws <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/>
-    /// does. This process itself is <see cref="KillStatus.InvalidArgument"/>, with nothing sent: use
-    /// <see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> with its ID and
-    /// <see cref="KillOptions.DescendantsOnly"/> for what it started. Added in 4.0.0-beta.16.</summary>
+    /// does. Added in 4.0.0-beta.16.</summary>
     public static KillTreeResult KillTree(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
         _ = Raw(signal, options); // invalid options first, then the token, then the process, as everywhere
         cancellationToken.ThrowIfCancellationRequested();
-        return KillTree(process.Id, HandleOf(process), signal, options, cancellationToken);
+        return KillTree(process.Id, TreeHandleOf(process), signal, options, cancellationToken);
     }
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
@@ -517,7 +515,7 @@ public static class ProcessKiller
         ArgumentNullException.ThrowIfNull(process);
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled<KillTreeResult>(cancellationToken);
-        var handle = HandleOf(process); // read here, so a remote process throws at once
+        var handle = TreeHandleOf(process); // read here, so a remote process throws at once
         var processId = process.Id;
         return Task.Factory.StartNew(() => KillTree(processId, handle, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -568,6 +566,14 @@ public static class ProcessKiller
         {
             throw new WindowsKillException(KillStatus.Permission, process.Id, KillReason.None, 5);
         }
+    }
+
+    // Null for this process, which then goes by its ID, its own while it runs: the library refuses a handle to it, as that
+    // may be a failed call's INVALID_HANDLE_VALUE, but a Process leaves no doubt.
+    private static Microsoft.Win32.SafeHandles.SafeProcessHandle? TreeHandleOf(Process process)
+    {
+        var handle = HandleOf(process); // first: a process on another machine, whose ID may be the same, throws
+        return process.Id == Environment.ProcessId ? null : handle;
     }
 
     // Whole milliseconds, rounded up as the other packages do, so a positive time is never 0.

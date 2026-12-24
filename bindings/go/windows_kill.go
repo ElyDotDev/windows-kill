@@ -427,10 +427,9 @@ func (r *processResult) treeProcess() KillTreeEntry {
 
 // KillTreeProcess is KillTree for a process you started: p's handle is kept open for the whole call, so its
 // PID can't go to another process meanwhile, also once it has exited: the children it left running are then signaled. A
-// nil p, or one that no longer holds its handle (waited for, or released), is an *Error with InvalidArgument. So is this
-// process itself, from os.FindProcess, with Go 1.26 or later: use KillTree with its PID. Don't call Wait or Release on p
-// from another goroutine until it returns; with Go before 1.23, a released p that wasn't waited for isn't detected.
-// Added in 4.0.0-beta.16.
+// nil p, or one that no longer holds its handle (waited for, or released), is an *Error with InvalidArgument. Don't call
+// Wait or Release on p from another goroutine until it returns; with Go before 1.23, a released p that wasn't waited for
+// isn't detected. Added in 4.0.0-beta.16.
 func KillTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (KillTreeResult, error) {
 	if p == nil || p.Pid <= 0 {
 		return KillTreeResult{}, &Error{Status: InvalidArgument}

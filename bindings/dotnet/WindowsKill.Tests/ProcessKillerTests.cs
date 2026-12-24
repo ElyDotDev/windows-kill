@@ -310,11 +310,23 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
-    public void ATreeOfThisProcessIsRefused()
+    public async System.Threading.Tasks.Task ATreeOfThisProcessIsWhatItStarted()
     {
         using var self = Process.GetCurrentProcess();
-        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillTree(self, Signal.Int));
-        Assert.Equal((KillStatus.InvalidArgument, Environment.ProcessId), (e.Status, e.ProcessId));
+        foreach (var isAsync in new[] { false, true })
+        {
+            var p = Process.Start(new ProcessStartInfo("ping", "-n 30 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+            // The window method doesn't send Ctrl+C: this only lists. Nothing is signaled unless the ping is alone.
+            var listed = Assert.Throws<KillTreeException>(() => ProcessKiller.KillTree(self, Signal.Int,
+                new KillOptions { Methods = Methods.Window, DescendantsOnly = true }));
+            Assert.Equal(p.Id, Assert.Single(listed.Result.Processes).ProcessId);
+            var options = new KillOptions { Wait = TimeSpan.FromSeconds(5), DescendantsOnly = true };
+            var tree = isAsync
+                ? await ProcessKiller.KillTreeAsync(self, Signal.Kill, options)
+                : ProcessKiller.KillTree(self, Signal.Kill, options);
+            Assert.Equal((p.Id, (bool?)true), (Assert.Single(tree.Processes).ProcessId, tree.Processes[0].Result?.Exited));
+            End(p);
+        }
     }
 
     [Fact]

@@ -28,7 +28,6 @@ Still a beta: details may change before 4.0.0.
 ### .NET, Go, Java and Rust packages
 - `KillTreeHandle` in Go and `kill_tree_handle` in Rust send to the tree of a process you hold a handle to.
 - `KillTree(Process)` in .NET, `kill_tree_child` in Rust, `KillTreeProcess` in Go (with Go 1.26 or later) and `killTree(Process)` in Java 8 send through the handle the object holds, not by its PID. What they do with a process that has exited is the same as before, and is now documented and tested: the children it left running get the signal.
-- **Breaking:** in .NET and Go (1.26 or later), they refuse the calling process itself, as `Process.GetCurrentProcess()` or from `os.FindProcess`, with `InvalidArgument`, and nothing is sent. To signal what your program started, pass its PID with `DescendantsOnly`.
 
 ### Go, Java and Rust packages
 - They refuse a `LOCALAPPDATA` that isn't an absolute path, or starts with `\\?\` or `\\.\`, before writing anything. With a relative one, their files went under the current folder, and Go and Java loaded the DLL from there. Go and Java now fail with an error that says so; in Rust the methods that need a helper report it missing, as when `LOCALAPPDATA` isn't set. Java's `-Dwindowskill.dir` follows the same rule, so a relative folder there is refused too.

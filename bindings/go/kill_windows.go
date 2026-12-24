@@ -133,9 +133,11 @@ func KillTreeHandle(ctx context.Context, process syscall.Handle, sig Signal, opt
 }
 
 // killTreeProcess is KillTreeProcess for a p that isn't nil: through its handle with Go 1.26 or later, which gives it
-// out, and otherwise by its PID, which the handle p holds keeps from any other process.
+// out, and otherwise by its PID, which the handle p holds keeps from any other process. This process itself always goes by
+// its PID, which is its own while it runs: the library refuses a handle to it, as that may be a failed call's
+// InvalidHandle, but p leaves no doubt.
 func killTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (tree KillTreeResult, err error) {
-	if holder, ok := any(p).(interface{ WithHandle(func(uintptr)) error }); ok {
+	if holder, ok := any(p).(interface{ WithHandle(func(uintptr)) error }); ok && p.Pid != os.Getpid() {
 		if holder.WithHandle(func(h uintptr) { tree, err = killTree(ctx, syscall.Handle(h), uint32(p.Pid), sig, opts) }) != nil {
 			return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)} // waited for, or released
 		}
