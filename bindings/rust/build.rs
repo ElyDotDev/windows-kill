@@ -45,7 +45,8 @@ fn main() {
     let mut build = cc::Build::new();
     build.cpp(true).std("c++20").include(&include);
     // windows-gnu: libstdc++ linked in, not libstdc++-6.dll, which a machine without MinGW doesn't have.
-    let static_cxx = target_os == "windows" && env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu";
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap();
+    let static_cxx = target_os == "windows" && target_env == "gnu";
     if static_cxx {
         build.cpp_link_stdlib(None);
     }
@@ -54,6 +55,11 @@ fn main() {
     }
     if target_os == "windows" {
         build.define("_WIN32_WINNT", "0x0A00");
+    }
+    // cl and clang-cl, not a clang++ for this target. cc doesn't pass it (CMake does): without it, a C++ exception
+    // skips the destructors.
+    if target_env == "msvc" && build.get_compiler().is_like_msvc() {
+        build.flag("/EHsc");
     }
     build.compile("windows_kill");
     if static_cxx {

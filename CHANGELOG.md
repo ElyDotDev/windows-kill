@@ -4,6 +4,12 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Go, .NET, Rust and Java packages
+- Their errors keep the rest of the library's result, as C++, Python, npm and PowerShell do: `Error.Result` in Go, `WindowsKillException.Result` in .NET, `Error::result` in Rust, `WindowsKillException.result()` in Java. It tells which method's outcome is unknown when a system error may have come after the signal was sent (sending again could signal the process twice), whether a service's process was already ended, and whether the process ignores Ctrl+C.
+
+### Rust package
+- With MSVC, the C++ library in the crate is compiled with `/EHsc`, as the DLL is. Without it, running out of memory could leak a handle.
+
 ### Documentation
 - The migration guide recommends `--tree` for a wrapper such as `npm run`. It said `--allow-console-wide`, which changes nothing for most targets.
 - It also lists what changed in the command line's text and PID check and in the library's signal numbers, says that a send no longer waits for the target's handler (`--wait` waits for the program to exit), and has notes for users of ctrlc-windows and dotnet-stop.
@@ -12,6 +18,9 @@ Still a beta: details may change before 4.0.0.
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
+- CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
+- A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
+- CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.
 
 ## 4.0.0-beta.20
 

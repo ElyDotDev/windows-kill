@@ -29,12 +29,12 @@ public final class KillTreeEntry {
         return skipped;
     }
 
-    /** The signal's outcome; null when it wasn't sent (see {@link #error()}). */
+    /** The signal's outcome; null when there is an {@link #error()}, which has its own. */
     public KillResult result() {
         return result;
     }
 
-    /** Why the signal wasn't sent to it; null when it was. */
+    /** Why the signal wasn't sent to it, or may not have been; null when it was. */
     public WindowsKillException error() {
         return error;
     }

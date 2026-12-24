@@ -47,7 +47,7 @@ public enum Methods : uint
     Terminate = 0x20,
 }
 
-/// <summary>Why a signal wasn't sent.</summary>
+/// <summary>Why a call failed.</summary>
 public enum KillStatus
 {
     /// <summary>A bad PID, signal or option: nothing was sent.</summary>
@@ -60,7 +60,8 @@ public enum KillStatus
     NotAttached = 4,
     /// <summary>Every enabled method failed before delivering; <see cref="WindowsKillException.Reason"/> says why.</summary>
     MethodUnavailable = 5,
-    /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>).</summary>
+    /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>). The signal may have been
+    /// sent: see <see cref="WindowsKillException"/>.</summary>
     System = 6,
 }
 
@@ -188,19 +189,23 @@ public sealed record KillResult
     public bool GuiProgram { get; init; }
 }
 
-/// <summary>A signal that wasn't sent, or a tree that couldn't be listed.</summary>
+/// <summary>A signal that wasn't sent, or a tree that couldn't be listed. With <see cref="KillStatus.System"/> the signal
+/// may have been sent all the same: the <see cref="Result"/>'s <see cref="KillResult.Method"/> is then the method whose
+/// outcome is unknown (its helper timed out, say), and sending again could signal the process twice. With
+/// <see cref="Methods.None"/> there, nothing was sent.</summary>
 public sealed class WindowsKillException : Exception
 {
-    internal WindowsKillException(KillStatus status, int processId, KillReason reason, int win32Error)
+    internal WindowsKillException(KillStatus status, int processId, KillReason reason, int win32Error, KillResult? result = null)
         : base(Describe(status, processId, reason, win32Error))
     {
         Status = status;
         ProcessId = processId;
         Reason = reason;
         Win32Error = win32Error;
+        Result = result;
     }
 
-    /// <summary>Why it wasn't sent.</summary>
+    /// <summary>Why it failed.</summary>
     public KillStatus Status { get; }
 
     /// <summary>The process, 0 if none.</summary>
@@ -211,6 +216,12 @@ public sealed class WindowsKillException : Exception
 
     /// <summary>The Windows error behind it, 0 if none.</summary>
     public int Win32Error { get; }
+
+    /// <summary>What else is known about the process: for a stopped service whose status then couldn't be read,
+    /// <see cref="KillResult.Forced"/> tells whether its process was ended; <see cref="KillResult.CtrlCIgnored"/> is set
+    /// for a <see cref="Signal.Int"/> that failed too. Null for a tree that couldn't be listed, for
+    /// <see cref="ProcessKiller.Exists"/>, and for a process .NET couldn't open. Added in 4.0.0-beta.21.</summary>
+    public KillResult? Result { get; }
 
     private static string Describe(KillStatus status, int processId, KillReason reason, int win32Error)
     {
@@ -237,10 +248,10 @@ public sealed record KillTreeEntry
     /// is then ended (<see cref="KillResult.Forced"/>). Only Exited and Forced are meaningful.</summary>
     public bool Skipped { get; init; }
 
-    /// <summary>The signal's outcome; null when it wasn't sent (see <see cref="Error"/>).</summary>
+    /// <summary>The signal's outcome; null when there is an <see cref="Error"/>, which has its own.</summary>
     public KillResult? Result { get; init; }
 
-    /// <summary>Why the signal wasn't sent to it.</summary>
+    /// <summary>Why the signal wasn't sent to it, or may not have been.</summary>
     public WindowsKillException? Error { get; init; }
 }
 
@@ -314,7 +325,8 @@ public static class ProcessKiller
     /// <see cref="KillOptions.Wait"/> or <see cref="KillOptions.ForceAfter"/>) waits for it. A process still
     /// running after the wait is no error: <see cref="KillResult.Exited"/> is false. Cancelling ends the wait at
     /// once, and nothing is forced after it; a token already cancelled sends nothing.</summary>
-    /// <exception cref="WindowsKillException">The signal wasn't sent.</exception>
+    /// <exception cref="WindowsKillException">The signal wasn't sent; or, with
+    /// <see cref="KillStatus.System"/>, may have been.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is
     /// negative or too long.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled before anything was sent.</exception>
@@ -437,7 +449,8 @@ public static class ProcessKiller
     /// and <see cref="KillOptions.Trace"/> apply. <see cref="KillResult.ProcessId"/> is the service's process.
     /// Usually needs administrator rights. Added in 4.0.0-beta.15.</summary>
     /// <exception cref="WindowsKillException">The stop wasn't sent; <see cref="KillStatus.NoSuchProcess"/> for a
-    /// service that doesn't exist or isn't running.</exception>
+    /// service that doesn't exist or isn't running. Or, with <see cref="KillStatus.System"/>, it may have been, and the
+    /// service's status then couldn't be read.</exception>
     public static KillResult StopService(string name, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
@@ -585,9 +598,7 @@ public static class ProcessKiller
 
     private static KillResult Result(Native.ProcessResult r)
     {
-        if (r.Status != Native.StatusOk && r.Status != Native.StatusRequested)
-            throw new WindowsKillException((KillStatus)r.Status, (int)r.Pid, (KillReason)r.Reason, (int)r.Win32Error);
-        return new KillResult
+        var result = new KillResult
         {
             ProcessId = (int)r.Pid,
             Method = (Methods)r.MethodUsed,
@@ -600,5 +611,8 @@ public static class ProcessKiller
             SentBreak = (r.Notes & Native.NoteSentBreak) != 0,
             GuiProgram = (r.Notes & Native.NoteGuiProgram) != 0,
         };
+        if (r.Status != Native.StatusOk && r.Status != Native.StatusRequested)
+            throw new WindowsKillException((KillStatus)r.Status, (int)r.Pid, (KillReason)r.Reason, (int)r.Win32Error, result);
+        return result;
     }
 }
