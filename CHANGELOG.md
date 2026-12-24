@@ -23,6 +23,9 @@ Still a beta: details may change before 4.0.0.
 ### Rust package
 - With MSVC, the C++ library in the crate is compiled with `/EHsc`, as the DLL is. Without it, running out of memory could leak a handle.
 
+### Conan package
+- The static library's package names `user32` and `advapi32`, the Windows libraries it calls, so a program that uses it links them. Before, that relied on the toolchain's default libraries, and could fail with "unresolved external symbol" without them.
+
 ### Documentation
 - The migration guide recommends `--tree` for a wrapper such as `npm run`. It said `--allow-console-wide`, which changes nothing for most targets.
 - It also lists what changed in the command line's text and PID check and in the library's signal numbers, says that a send no longer waits for the target's handler (`--wait` waits for the program to exit), and has notes for users of ctrlc-windows and dotnet-stop.
