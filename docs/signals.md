@@ -22,7 +22,7 @@ Each target was a small program in a console of its own, sent each signal by `wi
 | PowerShell 7.7, a script | `clean` block, then `finally`; exits | **keeps running, in its debugger** | exits, no `finally` | exits, no `finally` | exits, no `finally` |
 | Windows PowerShell 5.1, a script | `finally`; exits | **keeps running, in its debugger** | exits, no `finally` | exits, no `finally` | exits, no `finally` |
 
-The `SIGSHUTDOWN` column was sent the way windows-kill sends it (the target's own `CtrlRoutine`, with the shutdown event); the Generic Host rows on Windows Server 2025. `SIGTERM` to these console programs went through their console window ("method: window"), and reached the same handlers as `SIGCLOSE`. To a program with windows of its own (Electron, WinForms, WPF), `SIGTERM` closes those windows instead, as the user would.
+The `SIGSHUTDOWN` column was sent the way windows-kill sends it (the target's own `CtrlRoutine`, with the shutdown event); the Generic Host rows on Windows Server 2025. `SIGTERM` started the close event in these console programs, in the target alone, so it reached the same handlers as `SIGCLOSE`. The result says "method: window", but nothing is sent to the console window. To a program with windows of its own (Electron, WinForms, WPF), `SIGTERM` closes those windows instead, as the user would.
 
 Things to know:
 
