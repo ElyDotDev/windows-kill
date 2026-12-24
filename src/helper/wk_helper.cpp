@@ -93,21 +93,23 @@ BOOL WINAPI swallow_ctrl(DWORD /*ctrl_type*/) {
  * that long for the handler and ends the process if it is still running.
  */
 DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event, DWORD end_after_ms) {
-    const DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
-                         PROCESS_VM_READ | (end_after_ms != 0 ? SYNCHRONIZE | PROCESS_TERMINATE : 0);
-    const wk::common::UniqueHandle process{OpenProcess(access, FALSE, target_pid)};
+    const wk::common::UniqueHandle process{
+        OpenProcess(wk::common::ctrl_thread_access(end_after_ms), FALSE, target_pid)};
     if (!process) {
         return error_exit(GetLastError());
     }
 
     DWORD error = 0;
-    switch (wk::common::start_ctrl_thread(process.get(), routine, event, end_after_ms, error)) {
-        case wk::common::CtrlThread::Mismatch:
+    switch (wk::common::check_routine_in_target(process.get(), routine, &error)) {
+        case wk::common::RoutineCheck::Different:
             return wk::common::kHelperRoutineMismatch;
-        case wk::common::CtrlThread::Failed:
+        case wk::common::RoutineCheck::Unreadable:
             return error_exit(error);
-        case wk::common::CtrlThread::Started:
+        case wk::common::RoutineCheck::Same:
             break;
+    }
+    if (!wk::common::start_ctrl_thread(process.get(), routine, event, end_after_ms, error)) {
+        return error_exit(error);
     }
     /* The event is delivered either way; a failure to end the process is still reported. */
     return error == 0 ? wk::common::kHelperSent : wk::common::helper_end_failure_code(error);

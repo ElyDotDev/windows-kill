@@ -44,12 +44,6 @@ std::uintptr_t resolve_ctrl_routine() {
     return cached;
 }
 
-constexpr DWORD kAccess =
-    PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ;
-
-/* Ending the process after a close needs these as well; asked for only when the flag is set. */
-constexpr DWORD kEndAccess = SYNCHRONIZE | PROCESS_TERMINATE;
-
 /* The CtrlRoutine parameter for a signal: CTRL_C_EVENT 0, CTRL_BREAK_EVENT 1, CTRL_CLOSE_EVENT 2,
  * CTRL_SHUTDOWN_EVENT 6. */
 DWORD ctrl_event_for(wk_signal sig) {
@@ -70,31 +64,11 @@ std::uint32_t close_end_ms(const Request& request) {
     return request.sig == WK_SIGCLOSE ? request.close_end_ms : 0;
 }
 
-/* Same-bitness path: inject from this process using this process's CtrlRoutine address. */
+/* Same-bitness path: a thread at this process's CtrlRoutine address, which check() has compared with the target's. */
 Outcome inject_in_process(HANDLE process, DWORD event, std::uint32_t end_after_ms) {
-    const std::uintptr_t routine = resolve_ctrl_routine();
-    if (routine == 0) {
-        return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
-    }
-    return inject_at(process, routine, event, end_after_ms);
-}
-
-} // namespace
-
-/*
- * Starts a thread at `address` (a CtrlRoutine address valid for this process's bitness) in `process`,
- * passing the Ctrl event type as the thread parameter. First checks that the target has the same
- * code at that address (check_routine_in_target); if not, nothing is started.
- */
-Outcome inject_at(void* process, std::uintptr_t address, std::uint32_t event, std::uint32_t end_after_ms) {
     DWORD error = 0;
-    switch (wk::common::start_ctrl_thread(static_cast<HANDLE>(process), address, event, end_after_ms, error)) {
-        case wk::common::CtrlThread::Mismatch:
-            return {Attempt::NotAttempted, 0, WK_REASON_ROUTINE_MISMATCH};
-        case wk::common::CtrlThread::Failed:
-            return {Attempt::Failed, error};
-        case wk::common::CtrlThread::Started:
-            break;
+    if (!wk::common::start_ctrl_thread(process, resolve_ctrl_routine(), event, end_after_ms, error)) {
+        return {Attempt::Failed, error};
     }
     /* Delivered either way; a failure to end the process after a close is reported in win32_error. */
     Outcome delivered{Attempt::Delivered, error};
@@ -103,8 +77,6 @@ Outcome inject_at(void* process, std::uintptr_t address, std::uint32_t event, st
     }
     return delivered;
 }
-
-namespace {
 
 /* The helper's <ctrl_event> code for a request (see helper_codes.hpp). */
 unsigned helper_event_for(const Request& request) {
@@ -138,16 +110,18 @@ Outcome inject_via_helper(const Request& request, HelperProgram helper) {
     return helper_run_outcome(run_helper(helper, args, end_ms));
 }
 
-} // namespace
+/* How check() found the thread can be started: through a helper, or from here with `process`. */
+struct Injection {
+    bool via_helper = false;
+    HelperProgram helper = HelperProgram::Native;
+    wk::common::UniqueHandle process;
+};
 
-Outcome kernel32_lookup(const Request& request) {
+/* What comes before the thread is started, for a send and an explanation. Delivered: nothing is in the way. */
+Outcome check(const Request& request, Injection& how) {
     if (!is_ctrl_signal(request.sig) && request.sig != WK_SIGCLOSE && request.sig != WK_SIGSHUTDOWN) {
         return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
     }
-
-    /* CtrlRoutine takes the event type as its parameter. */
-    const DWORD event = ctrl_event_for(request.sig);
-    const std::uint32_t end_after_ms = close_end_ms(request);
 
     /* request.process: the call holds a handle on the target from before any method runs (api.cpp). */
     const TargetRoute route = route_to_target(request.process);
@@ -158,25 +132,73 @@ Outcome kernel32_lookup(const Request& request) {
      */
     switch (route) {
         case TargetRoute::ViaX86Helper:
-            return inject_via_helper(request, HelperProgram::X86);
+            how.via_helper = true;
+            how.helper = HelperProgram::X86;
+            return {Attempt::Delivered, 0};
         case TargetRoute::Unsupported:
             return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
         case TargetRoute::SameMachine:
             break;
     }
 
-    if (resolve_ctrl_routine() == 0) {
+    const std::uintptr_t routine = resolve_ctrl_routine();
+    if (routine == 0) {
         /* Not exported on this Windows build: the native helper finds CtrlRoutine and injects. */
-        return inject_via_helper(request, HelperProgram::Native);
+        how.via_helper = true;
+        how.helper = HelperProgram::Native;
+        return {Attempt::Delivered, 0};
     }
 
-    std::uint32_t error = 0;
-    const wk::common::UniqueHandle process{static_cast<HANDLE>(
-        open_for(request.pid, request.process, kAccess | (end_after_ms != 0 ? kEndAccess : 0), error))};
-    if (!process) {
-        return {Attempt::Failed, error};
+    std::uint32_t open_error = 0;
+    how.process.reset(static_cast<HANDLE>(
+        open_for(request.pid, request.process, wk::common::ctrl_thread_access(close_end_ms(request)), open_error)));
+    if (!how.process) {
+        return {Attempt::Failed, open_error};
     }
-    return inject_in_process(process.get(), event, end_after_ms);
+    /* A thread at an address where the target has other code would crash it. */
+    DWORD error = 0;
+    switch (wk::common::check_routine_in_target(how.process.get(), routine, &error)) {
+        case wk::common::RoutineCheck::Different:
+            return {Attempt::NotAttempted, 0, WK_REASON_ROUTINE_MISMATCH};
+        case wk::common::RoutineCheck::Unreadable:
+            return {Attempt::Failed, error};
+        case wk::common::RoutineCheck::Same:
+            break;
+    }
+    return {Attempt::Delivered, 0};
+}
+
+} // namespace
+
+Outcome kernel32_lookup_check(const Request& request) {
+    Injection how;
+    Outcome checked = check(request, how);
+    if (checked.attempt == Attempt::Delivered && how.via_helper) {
+        /* The helper makes the checks past here. Two show without starting it: its file, and the access it asks for,
+           by PID and with this process's rights, which it inherits. */
+        checked = helper_present(how.helper);
+        if (checked.attempt == Attempt::Delivered) {
+            std::uint32_t error = 0;
+            how.process.reset(static_cast<HANDLE>(
+                open_for(request.pid, nullptr, wk::common::ctrl_thread_access(close_end_ms(request)), error)));
+            if (!how.process) {
+                return {Attempt::Failed, error};
+            }
+        }
+    }
+    return checked;
+}
+
+Outcome kernel32_lookup(const Request& request) {
+    Injection how;
+    if (const Outcome checked = check(request, how); checked.attempt != Attempt::Delivered) {
+        return checked;
+    }
+    if (how.via_helper) {
+        return inject_via_helper(request, how.helper);
+    }
+    /* CtrlRoutine takes the event type as its parameter. */
+    return inject_in_process(how.process.get(), ctrl_event_for(request.sig), close_end_ms(request));
 }
 
 } // namespace wk::core
@@ -185,6 +207,9 @@ Outcome kernel32_lookup(const Request& request) {
 
 namespace wk::core {
 
+Outcome kernel32_lookup_check(const Request&) {
+    return {Attempt::NotAttempted, 0};
+}
 Outcome kernel32_lookup(const Request&) {
     return {Attempt::NotAttempted, 0};
 }

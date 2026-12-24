@@ -68,8 +68,8 @@ extern "C" {
  *   - Reasons, notes, flags and methods may gain values. Treat unknown reasons and notes as opaque:
  *     print wk_reason_string(), ignore note bits you don't know. Passing a flag or method bit this
  *     library doesn't know is WK_ERR_INVALID_ARGUMENT, so a newer caller can tell an older DLL lacks it.
- *   - wk_options, wk_result, wk_wait_options, wk_process_result and wk_tree_result grow at the end, versioned
- *     by struct_size (see each). Every 4.x library takes the 4.0 sizes.
+ *   - wk_options, wk_result, wk_explanation, wk_wait_options, wk_process_result and wk_tree_result grow at the
+ *     end, versioned by struct_size (see each). Every 4.x library takes the 4.0 sizes.
  *   - Values never change meaning or get reused, removed ones included.
  * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
  * send can take up to the helper timeout (10 s), plus close_end_ms for WK_SIGCLOSE. They start and
@@ -437,6 +437,69 @@ WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_o
  * WK_ERR_METHOD_UNAVAILABLE with WK_REASON_NOT_SUPPORTED. Added in 4.0.0-beta.16.
  */
 WK_API wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result);
+
+/*
+ * What a send would do, without doing it: which method would go first, why the others wouldn't, and what is known of
+ * the target. Added in 4.0.0-beta.22.
+ *
+ * Nothing is sent, no helper is started, no console is joined and no process is ended. The target is opened, with the
+ * rights a send would ask for, and read. The checks are the ones wk_send makes before it sends, in the same order. It
+ * is no promise, since the target can change before a send.
+ *
+ * The first six fields are what wk_result would say, as far as that can be known without sending. An error in `status`
+ * is one the send is known to give. WK_OK (WK_REQUESTED where the send would give that) means only that nothing seen
+ * would stop it: look at `method`'s own check, which is WK_CHECK_UNSURE when only the attempt can tell. That is so for
+ *   - WK_METHOD_HELPER_ATTACH: whether the target has a console, and who else is on it, shows only from that console,
+ *     so WK_ERR_NOT_ATTACHED, WK_REASON_SHARED_CONSOLE and WK_REASON_OTHERS_ON_CONSOLE are never foretold;
+ *   - WK_FLAG_ALLOW_THREAD_QUIT: whether a thread has a message queue shows only from posting to it.
+ * What only a started helper can say (its version, a damaged file) isn't foretold either, nor what the target's handler
+ * would do, or whether it has one.
+ */
+typedef uint32_t wk_check;
+#define WK_CHECK_NOT_TRIED 0u /* not enabled for this send, or the target couldn't be opened */
+#define WK_CHECK_PASSED 1u    /* nothing seen that would stop it */
+#define WK_CHECK_UNSURE 2u    /* the same, but only the attempt tells whether it works (see above) */
+#define WK_CHECK_REFUSED 3u   /* it would not send: reason or win32_error says why */
+
+/* One method's check. It never grows: a new fact about a method gets a field in wk_explanation. */
+typedef struct wk_method_check {
+    wk_check check;
+    wk_reason reason;     /* WK_CHECK_REFUSED: why; WK_REASON_NONE if win32_error says it */
+    uint32_t win32_error; /* WK_CHECK_REFUSED: the error, such as ERROR_ACCESS_DENIED; 0 if none */
+} wk_method_check;
+
+/* sizeof(wk_explanation) in 4.0, the layout struct_size 0 asks for. */
+#define WK_EXPLANATION_SIZE_4_0 88u
+
+typedef struct wk_explanation {
+    /*
+     * In: sizeof(wk_explanation), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_EXPLANATION_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
+    wk_status status;     /* the same value wk_explain returns */
+    uint32_t method;      /* the wk_method that would go first, or 0 if none would */
+    uint32_t win32_error; /* as in wk_result, for a send that would fail */
+    wk_reason reason;     /* as in wk_result, for a send that would fail */
+    uint32_t notes;       /* WK_NOTE_CTRL_C_IGNORED, WK_NOTE_SENT_BREAK (Ctrl+Break would go) and WK_NOTE_GUI_PROGRAM */
+    /* The target. Unknown when it can't be opened. */
+    uint32_t machine;          /* what it runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386, _ARM64, ...; 0: unknown */
+    uint32_t subsystem;        /* IMAGE_SUBSYSTEM_WINDOWS_GUI (2), _CUI (3: a console program), ...; 0: unknown */
+    int32_t ignores_ctrl_c;    /* 1: yes; 0: no; -1: unknown. Read for every signal, see WK_NOTE_CTRL_C_IGNORED */
+    int32_t others_on_console; /* -1: not checked. Always so in this version */
+    /* Each method's check, in the order they would be tried. */
+    wk_method_check kernel32;
+    wk_method_check helper;
+    wk_method_check window;
+    wk_method_check terminate;
+} wk_explanation;
+
+/*
+ * Explains wk_send(pid, sig, opts, ...); `explanation` may be NULL. Returns the status that send would give, as above.
+ * The arguments are checked as wk_send checks them (WK_ERR_INVALID_ARGUMENT). WK_FLAG_DEBUG_TRACE does nothing, as
+ * nothing is attempted. Off Windows, WK_ERR_METHOD_UNAVAILABLE with WK_REASON_NOT_SUPPORTED, as wk_send.
+ */
+WK_API wk_status WK_CALL wk_explain(uint32_t pid, wk_signal sig, const wk_options* opts, wk_explanation* explanation);
 
 /* Human-readable name for a status. Never returns NULL. */
 WK_API const char* WK_CALL wk_status_string(wk_status status);

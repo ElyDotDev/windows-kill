@@ -2,6 +2,7 @@
 #define WK_CORE_PROCESS_UTIL_HPP
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -164,20 +165,29 @@ std::uint32_t parent_pid(void* process);
  */
 bool is_console_program(void* process);
 
+/* The subsystem of the image `process` was started from (IMAGE_SUBSYSTEM_*), as loaded; 0 if it can't be read. */
+std::uint32_t image_subsystem(void* process);
+
 /* True only if `process` is known to be a GUI program (IMAGE_SUBSYSTEM_WINDOWS_GUI); false if unreadable. */
 bool is_gui_program(void* process);
 
 /*
  * Whether `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ) ignores
- * Ctrl+C; false when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
+ * Ctrl+C; empty when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
  */
-bool ignores_ctrl_c(void* process);
+std::optional<bool> ignores_ctrl_c(void* process);
 
 /*
  * Launches the helper with the protocol version and `args`, waits for it, and returns its exit code.
  * `extra_wait_ms` is added to the usual helper timeout, for a helper that waits on purpose.
  */
 HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms = 0);
+
+/*
+ * The launch_error run_helper would give because the helper's file isn't where it looks for it; 0 if the file is there,
+ * or that can't be told. Starts nothing.
+ */
+std::uint32_t missing_helper_error(HelperProgram program);
 
 } // namespace wk::core
 

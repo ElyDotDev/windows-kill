@@ -60,6 +60,7 @@ windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
+windows-kill --explain -SIGINT 4320   # what would that do, and why? nothing is sent
 windows-kill -l                 # list the signals
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
@@ -67,6 +68,23 @@ windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 
 ### Ctrl+C that seems to do nothing
 Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead, or, since 4.0.0-beta.12, let windows-kill do it: `--break-if-ctrl-c-ignored` (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `break_if_ctrl_c_ignored` and the like) sends Ctrl+Break when the target ignores Ctrl+C, and `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. Since 4.0.0-beta.16, `gui_program` (and the like) tells you the target was a GUI program; `SIGTERM` asks it to close instead.
+
+### What would it do?
+`--explain` looks at the process and says what the same command without it would do, and sends nothing: no signal, no helper started, no process ended.
+
+```
+> windows-kill --explain -SIGINT 4320
+PID 4320: 64-bit console program. It ignores Ctrl+C.
+Would send SIGINT with: kernel32. Nothing would happen: use -SIGBREAK, or --break-if-ctrl-c-ignored.
+  kernel32   would be tried first
+  helper     would be tried if those before it fail; only the attempt tells whether it works
+  window     would not send (not-supported)
+  terminate  not enabled
+Others on its console: not checked.
+Nothing was sent.
+```
+
+The exit code is the one the send would fail with, 3, 4 or 6, or 0 if nothing seen would stop it. That is no promise: the process can change in between, and some things show only from a real send. Whether the process has a console, and who else is on it, is one, so `--explain` never gives 5, and it calls the helper method's result open. With `--json` it prints one line of JSON with `"sent":false`, and no `ok`. It explains one send, so it doesn't go with `--wait`, `--force-after`, the tree options, `--service`, `--trace` or `-0`. In C it is `wk_explain`, in C++ `wk::explain`; the language packages don't have it yet.
 
 ### Closing a console program
 `SIGCLOSE` runs the program's close handler, exactly as if its console window had been closed, but only in that one process. If the handler says "I'll handle it" and keeps running, add `--close-ends-process`: the tool waits up to 5 seconds (or `--close-ends-process=MS`) for the handler to return, then ends the program if it's still running, just like a real console close. Cleanup has to happen inside the handler. Don't add it for Python or Java, whose cleanup runs after the handler: it ends them first (see [How long a handler has](docs/signals.md#how-long-a-handler-has)).
@@ -126,6 +144,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 
 - `wk_send` signals a process by PID.
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
+- `wk_explain` tells what `wk_send` would do with the same arguments, method by method, without sending anything.
 - `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
 - `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.

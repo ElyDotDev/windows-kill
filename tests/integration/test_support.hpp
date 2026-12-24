@@ -228,6 +228,51 @@ inline bool is_wow64(HANDLE process) {
     return false;
 }
 
+/* Runs the CLI with its stdout in `out` (a file), with no console; returns its exit code (-1 on a timeout). */
+inline long run_cli_to_file(const std::wstring& exe, const std::wstring& args, const std::wstring& out) {
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    const HANDLE file = CreateFileW(out.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return -2;
+    }
+    std::wstring command = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdOutput = file;
+    startup.hStdError = file;
+    PROCESS_INFORMATION info{};
+    const BOOL started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                        nullptr, &startup, &info);
+    CloseHandle(file);
+    if (!started) {
+        return -2;
+    }
+    DWORD code = 0;
+    const bool exited = WaitForSingleObject(info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0;
+    if (!exited) {
+        TerminateProcess(info.hProcess, 1);
+    }
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return exited ? static_cast<long>(code) : -1;
+}
+
+/* The start of a file (up to 1023 bytes), which is then deleted; empty if it can't be read. */
+inline std::string take_text(const std::wstring& path) {
+    char text[1024] = {0};
+    DWORD read = 0;
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        ReadFile(file, text, sizeof(text) - 1, &read, nullptr);
+        CloseHandle(file);
+    }
+    DeleteFileW(path.c_str());
+    return std::string(text, read);
+}
+
 } // namespace wk_test
 
 /* Records a failed check in wk_test::failures and prints the expression. */

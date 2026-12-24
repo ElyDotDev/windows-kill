@@ -16,17 +16,31 @@
 
 namespace wk::core {
 
-Outcome terminate(const Request& request) {
+namespace {
+
+/* What comes before TerminateProcess, for a send and an explanation. Delivered: `process` may be ended. */
+Outcome check(const Request& request, wk::common::UniqueHandle& process) {
     if (request.sig != WK_SIGKILL || (request.flags & WK_FLAG_ALLOW_TERMINATE) == 0) {
         return {Attempt::NotAttempted, 0,
                 request.sig == WK_SIGKILL ? WK_REASON_FLAG_REQUIRED : WK_REASON_NOT_SUPPORTED};
     }
 
     std::uint32_t error = 0;
-    const wk::common::UniqueHandle process{
-        static_cast<HANDLE>(open_for(request.pid, request.process, PROCESS_TERMINATE, error))};
-    if (!process) {
-        return {Attempt::Failed, error};
+    process.reset(static_cast<HANDLE>(open_for(request.pid, request.process, PROCESS_TERMINATE, error)));
+    return process ? Outcome{Attempt::Delivered, 0} : Outcome{Attempt::Failed, error};
+}
+
+} // namespace
+
+Outcome terminate_check(const Request& request) {
+    wk::common::UniqueHandle process;
+    return check(request, process);
+}
+
+Outcome terminate(const Request& request) {
+    wk::common::UniqueHandle process;
+    if (const Outcome checked = check(request, process); checked.attempt != Attempt::Delivered) {
+        return checked;
     }
     const UINT code = (request.flags & WK_FLAG_CTRL_C_EXIT_CODE) != 0 ? static_cast<UINT>(STATUS_CONTROL_C_EXIT) : 1;
     if (!TerminateProcess(process.get(), code)) {
@@ -53,6 +67,9 @@ Outcome terminate(const Request& request) {
 
 namespace wk::core {
 
+Outcome terminate_check(const Request&) {
+    return {Attempt::NotAttempted, 0};
+}
 Outcome terminate(const Request&) {
     return {Attempt::NotAttempted, 0};
 }

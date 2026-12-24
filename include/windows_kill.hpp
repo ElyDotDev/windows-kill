@@ -14,6 +14,8 @@
  *       wk::try_send_handle(h, wk::signal::sigint);
  *   }
  *
+ *   wk::explanation e = wk::explain(pid, wk::signal::sigint);   // what a send would do; sends nothing
+ *
  *   wk::send_wait(pid, wk::signal::sigint, {}, {10000, 5000});  // wait 10 s, end it after 5 s
  *   wk::tree_result t = wk::send_tree(pid, wk::signal::sigint); // one entry per process
  *   wk::send_tree_handle(child_handle, wk::signal::sigint);     // its tree, also once it has exited
@@ -31,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -275,6 +278,72 @@ inline bool process_exists(std::uint32_t pid) {
         return false;
     }
     throw error(r);
+}
+
+/* What an explanation says of one method (wk_check). */
+enum class check : std::uint32_t {
+    not_tried = WK_CHECK_NOT_TRIED,
+    passed = WK_CHECK_PASSED,
+    unsure = WK_CHECK_UNSURE, /* it would be tried, but only the attempt tells whether it works */
+    refused = WK_CHECK_REFUSED,
+};
+
+struct method_check {
+    wk::check check = wk::check::not_tried;
+    wk::reason reason = wk::reason::none; /* refused: why, unless win32_error says it */
+    std::uint32_t win32_error = 0;
+};
+
+/*
+ * What a send would do (wk_explanation). The result part is the one the send is expected to give, method_used the
+ * method that would go first: succeeded() means that nothing seen would stop the send, not that anything was sent.
+ */
+struct explanation : result {
+    std::uint32_t machine = 0;             /* IMAGE_FILE_MACHINE_* of what the target runs; 0: unknown */
+    std::uint32_t subsystem = 0;           /* IMAGE_SUBSYSTEM_*: 2 a GUI program, 3 a console program; 0: unknown */
+    std::optional<bool> ignores_ctrl_c;    /* empty: unknown */
+    std::optional<bool> others_on_console; /* empty: not checked. Always so in this version */
+    method_check kernel32;                 /* the methods, in the order they would be tried */
+    method_check helper;
+    method_check window;
+    method_check terminate;
+};
+
+namespace detail {
+
+inline method_check from_c(const wk_method_check& c) noexcept {
+    return method_check{static_cast<wk::check>(c.check), static_cast<wk::reason>(c.reason), c.win32_error};
+}
+
+/* A yes, no or -1 for not known. */
+inline std::optional<bool> known(std::int32_t value) noexcept {
+    return value < 0 ? std::nullopt : std::optional<bool>(value != 0);
+}
+
+} // namespace detail
+
+/*
+ * What send(pid, sig, opts) would do, as wk_explain tells: nothing is sent. Never throws: a send that would fail is
+ * the answer, not an error of this call, and so is status::invalid_argument. Added in 4.0.0-beta.22.
+ */
+[[nodiscard]] inline explanation explain(std::uint32_t pid, signal sig, const options& opts = {}) noexcept {
+    const wk_options c_opts = detail::to_c(opts);
+    wk_explanation c{};
+    c.struct_size = static_cast<std::uint32_t>(sizeof(wk_explanation));
+    /* Its status is in the explanation as well, which is read below. */
+    static_cast<void>(wk_explain(pid, static_cast<wk_signal>(sig), &c_opts, &c));
+    explanation e;
+    static_cast<result&>(e) = result{static_cast<wk::status>(c.status), static_cast<wk::method>(c.method),
+                                     c.win32_error, static_cast<wk::reason>(c.reason), c.notes};
+    e.machine = c.machine;
+    e.subsystem = c.subsystem;
+    e.ignores_ctrl_c = detail::known(c.ignores_ctrl_c);
+    e.others_on_console = detail::known(c.others_on_console);
+    e.kernel32 = detail::from_c(c.kernel32);
+    e.helper = detail::from_c(c.helper);
+    e.window = detail::from_c(c.window);
+    e.terminate = detail::from_c(c.terminate);
+    return e;
 }
 
 /* What to wait for after a send (wk_wait_options). The defaults: no wait, no force. */

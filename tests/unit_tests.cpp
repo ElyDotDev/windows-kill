@@ -1475,6 +1475,93 @@ void test_process_starts() {
 #endif
 }
 
+/* wk_explain takes the arguments wk_send takes, and fills its struct by the same struct_size rules. */
+void test_explain_arguments() {
+    wk_explanation e{};
+    CHECK(wk_explain(0, WK_SIGINT, nullptr, &e) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(e.status == WK_ERR_INVALID_ARGUMENT && e.struct_size == sizeof(wk_explanation));
+    CHECK(e.method == 0 && e.kernel32.check == WK_CHECK_NOT_TRIED);
+    CHECK(e.ignores_ctrl_c == -1 && e.others_on_console == -1);
+    CHECK(wk_explain(1233, WK_SIGINT, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_explain(1236, static_cast<wk_signal>(0), nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    wk_options close_end{};
+    close_end.methods = WK_METHOD_DEFAULT;
+    close_end.close_end_ms = 1000;
+    CHECK(wk_explain(1236, WK_SIGINT, &close_end, nullptr) == WK_ERR_INVALID_ARGUMENT);
+
+    struct Bigger {
+        wk_explanation base;
+        std::uint32_t future_field;
+    } bigger{};
+    bigger.base.struct_size = sizeof(Bigger);
+    bigger.future_field = 0xABCD;
+    CHECK(wk_explain(0, WK_SIGINT, nullptr, &bigger.base) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(bigger.base.struct_size == sizeof(wk_explanation) && bigger.future_field == 0xABCD);
+
+    wk_explanation too_small{};
+    too_small.struct_size = WK_EXPLANATION_SIZE_4_0 - 4;
+    too_small.status = 77;
+    CHECK(wk_explain(1236, WK_SIGINT, nullptr, &too_small) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(too_small.status == 77); /* untouched */
+
+    /* No process has this PID; off Windows no method runs. */
+    wk_explanation missing{};
+#if defined(_WIN32)
+    CHECK(wk_explain(0x7FFFFFF0u, WK_SIGINT, nullptr, &missing) == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(missing.machine == 0 && missing.kernel32.check == WK_CHECK_NOT_TRIED);
+#else
+    CHECK(wk_explain(0x7FFFFFF0u, WK_SIGINT, nullptr, &missing) == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(missing.reason == WK_REASON_NOT_SUPPORTED);
+#endif
+}
+
+/* An explanation runs the methods' checks, never the methods, and decides as a send whose attempts end that way. */
+void test_explain_only_checks() {
+    using namespace wk::core;
+    const auto denied = [](const Request&) {
+        return Outcome{Attempt::Failed, 5};
+    };
+    const auto unsure = [](const Request&) {
+        Outcome outcome{Attempt::Delivered, 0};
+        outcome.unsure = true;
+        return outcome;
+    };
+    const auto flag_required = [](const Request&) {
+        return Outcome{Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
+    };
+    const auto requested = [](const Request&) {
+        return Outcome{Attempt::Requested, 0};
+    };
+    const Strategy would_send[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "denied", counting_later, denied},
+        {WK_METHOD_HELPER_ATTACH, "unsure", counting_later, unsure},
+        {WK_METHOD_WINDOW_CLOSE, "requested", counting_later, requested},
+        {WK_METHOD_TERMINATE, "not enabled", counting_later, requested},
+    };
+    g_later_calls = 0;
+    wk_explanation e{};
+    dispatch_explain_with(Request{1236, WK_SIGINT, 0}, kDefaultMethods, would_send, 4, e);
+    CHECK(e.status == WK_OK && e.method == WK_METHOD_HELPER_ATTACH && e.win32_error == 0);
+    CHECK(e.kernel32.check == WK_CHECK_REFUSED && e.kernel32.win32_error == 5);
+    CHECK(e.helper.check == WK_CHECK_UNSURE);
+    CHECK(e.window.check == WK_CHECK_PASSED); /* checked too, though the helper goes first */
+    CHECK(e.terminate.check == WK_CHECK_NOT_TRIED);
+
+    const Strategy would_fail[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "denied", counting_later, denied},
+        {WK_METHOD_WINDOW_CLOSE, "flag", counting_later, flag_required},
+    };
+    wk_explanation failing{};
+    dispatch_explain_with(Request{1236, WK_SIGTERM, 0}, kDefaultMethods, would_fail, 2, failing);
+    CHECK(failing.status == WK_ERR_PERMISSION && failing.method == 0 && failing.win32_error == 5);
+    CHECK(failing.window.check == WK_CHECK_REFUSED && failing.window.reason == WK_REASON_FLAG_REQUIRED);
+    wk_explanation flag{};
+    dispatch_explain_with(Request{1236, WK_SIGTERM, 0}, WK_METHOD_WINDOW_CLOSE, would_fail, 2, flag);
+    CHECK(flag.status == WK_ERR_METHOD_UNAVAILABLE && flag.reason == WK_REASON_FLAG_REQUIRED);
+    CHECK(flag.kernel32.check == WK_CHECK_NOT_TRIED);
+    CHECK(g_later_calls == 0);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -1533,6 +1620,8 @@ int main(int argc, char** argv) {
     test_stop_service_arguments();
     test_handle_and_exists_arguments();
     test_process_starts();
+    test_explain_arguments();
+    test_explain_only_checks();
     test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {

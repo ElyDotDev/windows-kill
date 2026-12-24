@@ -138,6 +138,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             const std::uint32_t filled = asked == 0 || asked > sizeof(wk_result) ? sizeof(wk_result) : asked;
             check(field(result, 0) == filled && static_cast<wk_status>(field(result, 4)) == status);
             check(std::memcmp(result.data() + filled, before.data() + filled, result.size() - filled) == 0);
+            check(wk_explain(pid, sig, opts_ptr, nullptr) == status); /* the same rules, and nothing runs here */
         }
     } else {
         std::vector<std::uint8_t> wait_buffer;

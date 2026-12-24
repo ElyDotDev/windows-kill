@@ -30,6 +30,12 @@ namespace wk::core {
  */
 Outcome helper_run_outcome(const HelperResult& run);
 
+/*
+ * For an explanation, which starts no helper: Delivered if the helper's file is there, otherwise what a send reports
+ * for one that can't be started. A send doesn't look first: the start itself tells.
+ */
+Outcome helper_present(HelperProgram program);
+
 } // namespace wk::core
 
 #endif
