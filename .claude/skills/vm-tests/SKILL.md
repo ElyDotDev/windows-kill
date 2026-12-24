@@ -21,7 +21,8 @@ State what will happen and on which VMs, then wait for an explicit yes. A run, o
 - creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
   session (`/IT`). The tests start their own child programs and send them real Ctrl events and window
   closes.
-- leaves the binaries, the outputs (`test-out-<name>.txt` in that folder) and the task in place afterwards.
+- deletes the task and ends what still runs from `C:\wk\` afterwards; the binaries and the outputs
+  (`test-out-<name>.txt` in that folder) stay.
 
 One run at a time: a run started from another worktree waits for the first ("another VM run is going on"). A
 branch without this lock doesn't wait and would end the other run, so merge `release/<version>` or `develop`
@@ -57,14 +58,14 @@ classify each VM:
   subset (N tests)", and list the skipped checks.
 - **failed:** a `SUMMARY` with failures or timeouts; name each `FAIL` or `TIMEOUT` test and quote its
   `FAILED` lines.
-- **unavailable:** `cannot reach`, `<user> is not logged on`, `could not empty` or `copy failed`, shown as `did not finish`
-  in the overview. Not a test failure.
-- **interrupted:** the run stopped (exit 130 or 143, or no overview), or a VM printed `not-finished` (no
-  result within about an hour). Its task may still be running on the VM.
+- **unavailable:** `cannot reach`, `<user> is not logged on`, `could not empty`, `copy failed` or `could not start
+  the tests`, shown as `did not finish` in the overview. Not a test failure.
+- **interrupted:** the run stopped (exit 129, 130 or 143, or no overview): the suite may still be running on the
+  VMs, until it ends or the next run ends it. Or a VM printed `not-finished` (no result within about an hour).
 - **not run:** a VM not in the hosts file, or named in the overview's `left out by WK_VMS` line; x86 tests
   with no line in the output, and everything outside the fixed subset in `scripts/run-vm-tests.ps1`. CTest
-  (`CMakeLists.txt`) also has `stress`, `service`, `scenarios`, `abi`, `c_header` and `cli_*` usage tests that
-  the VM script lacks (compare its `Invoke-Test` lines); every binding's tests are outside it too.
+  (`CMakeLists.txt`) also has `service`, `scenarios`, `cli_version` and `cli_*` usage tests that the VM script
+  leaves out (its description says why); every binding's tests are outside it too.
 
 Never describe a passing run as "all Windows tests passed": it is the VM subset, on those VMs, for that
 build.
