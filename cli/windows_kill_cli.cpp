@@ -61,7 +61,6 @@
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
 #  include "common/helper_codes.hpp"
-#  include "common/unique_handle.hpp"
 #  include "core/process_util.hpp"
 #  include "helper/wk_helper.hpp"
 
@@ -507,15 +506,13 @@ int run_exists(uint32_t pid) {
  */
 void enable_debug_privilege() {
     HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
-        return;
-    }
-    const wk::common::UniqueHandle closer{token};
     TOKEN_PRIVILEGES debug{};
     debug.PrivilegeCount = 1;
     debug.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &debug.Privileges[0].Luid)) {
+    if (LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &debug.Privileges[0].Luid) &&
+        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
         AdjustTokenPrivileges(token, FALSE, &debug, 0, nullptr, nullptr);
+        CloseHandle(token);
     }
 }
 
