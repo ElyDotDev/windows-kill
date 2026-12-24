@@ -127,7 +127,8 @@ $env:POWERSHELL_UPDATECHECK = 'Off'
 function Get-FirstLine([string]$file, [string[]]$arguments) {
     try {
         $ErrorActionPreference = 'Continue' # java -version writes to stderr
-        (& $file $arguments 2>&1 | Select-Object -First 1 | Out-String).Trim()
+        # As text: Windows PowerShell wraps a line from stderr in an error record.
+        "$(& $file $arguments 2>&1 | Select-Object -First 1)".Trim()
     } catch { "not found ($file)" }
 }
 

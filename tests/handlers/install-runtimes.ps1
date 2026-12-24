@@ -3,9 +3,12 @@ Puts the runtimes that run.ps1 tests into one folder on a test VM. Zip archives 
 against the hashes published with them, and unpacked: no installer runs, and no setting, PATH or registry entry
 changes. To remove them, delete the folder.
 
-  powershell -ExecutionPolicy Bypass -File install-runtimes.ps1 [-To C:\runtimes]
+  powershell -ExecutionPolicy Bypass -File install-runtimes.ps1 [-To C:\runtimes] [-From <folder>]
+
+Needs the folder mcp next to it. -From is for a VM without internet: a folder with the same archives, downloaded
+elsewhere, and npm's cache in npm-cache. Every hash is checked here all the same.
 #>
-param([string]$To = 'C:\runtimes')
+param([string]$To = 'C:\runtimes', [string]$From)
 $ErrorActionPreference = 'Stop'
 if (Test-Path $To) { throw "$To exists already. Nothing was changed." }
 
@@ -31,25 +34,29 @@ $downloads = @(
 New-Item -ItemType Directory $To | Out-Null
 foreach ($download in $downloads) {
     $folder, $strip, $url, $hash = $download
-    $url.Split('/')[-1]
-    $zip = Join-Path $To 'download.zip'
+    $name = $url.Split('/')[-1]
+    $name
     # curl.exe and tar.exe come with Windows.
-    & curl.exe -sSfL --retry 3 -o $zip $url
-    if ($LASTEXITCODE -ne 0) { throw "curl failed ($LASTEXITCODE): $url" }
+    if ($From) { $zip = Join-Path $From $name } else {
+        $zip = Join-Path $To 'download.zip'
+        & curl.exe -sSfL --retry 3 -o $zip $url
+        if ($LASTEXITCODE -ne 0) { throw "curl failed ($LASTEXITCODE): $url" }
+    }
     $algorithm = if ($hash.Length -eq 128) { 'SHA512' } else { 'SHA256' }
     if ((Get-FileHash $zip -Algorithm $algorithm).Hash -ne $hash) { throw "The hash of $url is not the published one." }
     New-Item -ItemType Directory -Force (Join-Path $To $folder) | Out-Null
     & tar.exe -xf $zip -C (Join-Path $To $folder) --strip-components $strip
     if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE): $url" }
-    Remove-Item $zip
+    if (-not $From) { Remove-Item $zip }
 }
 
-# A real MCP server for the recipe, from npm; no package's install script runs.
+# A real MCP server for the recipe, from npm, as mcp\package-lock.json has it: npm checks each package's hash. No
+# package's install script runs.
 '@modelcontextprotocol/server-everything'
 $env:PATH = "$To\node;$env:PATH"
-New-Item -ItemType Directory "$To\mcp" | Out-Null
-Set-Content "$To\mcp\package.json" '{"private":true}'
-& "$To\node\npm.cmd" install --prefix "$To\mcp" --ignore-scripts --no-audit --no-fund --save-exact '@modelcontextprotocol/server-everything@2.5.0'
+Copy-Item -Recurse (Join-Path $PSScriptRoot 'mcp') "$To\mcp"
+$offline = if ($From) { '--offline', '--cache', (Join-Path $From 'npm-cache') }
+& "$To\node\npm.cmd" ci --prefix "$To\mcp" --ignore-scripts --no-audit --no-fund @offline
 if ($LASTEXITCODE -ne 0) { throw "npm failed ($LASTEXITCODE)" }
 Set-Content "$To\ready.txt" 'install-runtimes.ps1 finished'
 "done: $To"

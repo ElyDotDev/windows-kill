@@ -10,7 +10,7 @@ It signals only processes that it started itself, by the PID that Windows gave i
 
 ## Running it
 
-1. On the VM, once: `powershell -ExecutionPolicy Bypass -File install-runtimes.ps1`. It unpacks the runtimes into `C:\runtimes`, about 0.75 GB to download and 1.7 GB on disk.
+1. On the VM, once: `powershell -ExecutionPolicy Bypass -File install-runtimes.ps1`. It unpacks the runtimes into `C:\runtimes`, about 0.75 GB to download and 1.7 GB on disk. For a VM without internet, `-From` takes the same files from a folder.
 2. On Linux or WSL: `tests/handlers/build.sh <artifacts>`, with the binaries of a CI run (see the script).
 3. After the maintainer's yes, with the user logged on to the VM's desktop: `WK_KEY='<Windows path of the VM key>' tests/handlers/run-vm.sh <vm name>`. It takes 1 to 3 minutes. A second argument, a regex, picks cases by name.
 
@@ -27,7 +27,7 @@ Test-only, and in no package:
 | Node.js | 26.15.1 | nodejs.org |
 | Electron | 45.8.2 | github.com/electron |
 | ffmpeg, essentials build | 9.0.2 | github.com/GyanD (gyan.dev) |
-| `@modelcontextprotocol/server-everything` | 2.5.0 | npm |
+| `@modelcontextprotocol/server-everything` | 2.5.0 (`mcp/package-lock.json`) | npm |
 | tokio, ctrlc | 1.54.2, 3.5.4 (`rust/Cargo.lock`) | crates.io |
 
 Windows PowerShell 5.1, WinForms and WPF come with Windows. Go and Rust programs need no runtime.
