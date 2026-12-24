@@ -14,7 +14,7 @@ Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its o
 
 ```toml
 [dependencies]
-windows-kill = "4.0.0-beta.20"
+windows-kill = "4.0.0-beta.21"
 ```
 
 Building needs a C++20 compiler: Visual Studio 2022 or later (the one Rust already needs on Windows), or MinGW-w64 for the GNU targets.
@@ -63,6 +63,8 @@ println!("pid {}, stopped: {:?}", outcome.pid, outcome.exited);
 # Ok::<(), windows_kill::Error>(())
 ```
 
+A signal that wasn't sent is an `Error` (with `kind`, `reason`, `win32_error` and `result`). With `ErrorKind::System` it may have been sent all the same: the result's `method` is then the method whose outcome is unknown, and sending again could signal the process twice. `result` has what else is known, as `forced` for a stopped service whose status then couldn't be read; it is `None` for a tree that couldn't be listed (added in 4.0.0-beta.21).
+
 | Signal | On Windows |
 | --- | --- |
 | `Signal::Int` | Ctrl+C. |
@@ -72,7 +74,7 @@ println!("pid {}, stopped: {:?}", outcome.pid, outcome.exited);
 | `Signal::Shutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. |
 | `Signal::Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, add `break_if_ctrl_c_ignored(true)` to have it sent for you (`sent_break` tells), or add `force_after`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `gui_program` tells you the target was a GUI program; `Signal::Term` asks it to close instead.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, add `break_if_ctrl_c_ignored(true)` to have it sent for you (`sent_break` tells), or add `force_after`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `gui_program` tells you the target was a GUI program; `Signal::Term` asks it to close instead.
 
 ### Options
 

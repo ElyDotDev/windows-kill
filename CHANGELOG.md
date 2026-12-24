@@ -1,5 +1,58 @@
 # Changelog
 
+## 4.0.0-beta.21
+
+Still a beta: details may change before 4.0.0.
+
+### Library
+- `wk_stop_service` cancelled just after the service stopped could still say it hadn't (`exited` 0): the wait ended without another look. It now reads the service's state once more after a cancel, which fixes the packages that can cancel a stop too.
+
+### npm and Python packages
+- `SIGCLOSE` with `closeEndsProcess` (`close_ends_process`) and a wait: when the process couldn't be ended but then exited within the wait, `kill` failed with `ETIMEDOUT`, and the Python package's command exited with 8 and said "still running". It is now a success.
+
+### npm package
+- On Linux and macOS, `wait` and `forceAfter` took any target with a `once` method for a `ChildProcess`: one without an `exitCode` was reported as exited at once, and `forceAfter` never ended it. Its PID is now polled.
+- The 0.3 interface throws 0.3's errors for a negative PID (`windows-kill ESRCH`) and for 0 (`windows-kill ESYS`) with `'SIGINT'` or `'SIGBREAK'` again. It threw a `RangeError`.
+
+### Command line
+- `-SIGCLOSE` with `--close-ends-process` and `--wait`: when the process couldn't be ended but then exited within the wait, `windows-kill.exe` printed "Error: the process is still running and could not be ended" before "Process N has exited". It no longer prints the error. The exit code, 0, and `--json` are unchanged.
+- `windows-kill.exe` turns on the debug privilege (`SeDebugPrivilege`) at the start, if its user has it, as v1 did after a refusal. An elevated administrator then reaches another account's process or a service's where Windows answered "Not enough permission". For anyone else nothing changes. The PowerShell module runs `windows-kill.exe`, so it does this too; the library and the other packages, the Python command included, never change their caller's rights. From an elevated prompt a mistyped PID can now reach a system process: see docs/security.md.
+
+### Go, .NET, Rust and Java packages
+- Their errors keep the rest of the library's result, as C++, Python, npm and PowerShell do: `Error.Result` in Go, `WindowsKillException.Result` in .NET, `Error::result` in Rust, `WindowsKillException.result()` in Java. It tells which method's outcome is unknown when a system error may have come after the signal was sent (sending again could signal the process twice), whether a service's process was already ended, and whether the process ignores Ctrl+C.
+
+### Rust package
+- With MSVC, the C++ library in the crate is compiled with `/EHsc`, as the DLL is. Without it, running out of memory could leak a handle.
+
+### Conan package
+- The static library's package names `user32` and `advapi32`, the Windows libraries it calls, so a program that uses it links them. Before, that relied on the toolchain's default libraries, and could fail with "unresolved external symbol" without them.
+
+### Documentation
+- The migration guide recommends `--tree` for a wrapper such as `npm run`. It said `--allow-console-wide`, which changes nothing for most targets.
+- It also lists what changed in the command line's text and PID check and in the library's signal numbers, says that a send no longer waits for the target's handler (`--wait` waits for the program to exit), and has notes for users of ctrlc-windows and dotnet-stop.
+- The roadmap plans the work it had under 4.0.x, 4.1 and 4.2 for 4.0.0. Only the package managers (Chocolatey, Scoop, winget, vcpkg, Conan Center, MSYS2) come after it.
+- docs/comparison.md describes the published dotnet-stop, 2.1.0, which tries Ctrl+C first and has no `--kill`.
+- docs/security.md said that windows-kill never works around a refusal. It now says what happens: when Windows refuses one delivery method, the next one the caller allowed may be tried, with the caller's own rights, and the refusal is reported if none works. The README says the same.
+- docs/signals.md has what Node.js, Rust (tokio, ctrlc) and Electron programs do on each signal, now tested on Windows 11, and the .NET 10 `CancelKeyPress` and `PosixSignalRegistration` results. It corrects Python, whose `SIGBREAK` handler does run on `SIGSHUTDOWN`, and says that `--close-ends-process` ends a Python or Java program before its cleanup runs.
+- The READMEs said that a console signal runs Electron's own signal handlers. Electron 45 ran none of them: Windows ended it at once. `SIGTERM` closes its windows.
+- docs/recipes.md: `node --watch` can end its program before it has saved, and a WinForms app closed by `SIGTERM` sees `CloseReason.TaskManagerClosing`, not `UserClosing`.
+- docs/signals.md said that `SIGTERM` to a console program goes through its console window. It starts the close event in that program alone, as `SIGCLOSE` does.
+- Java README: an elevated program must also keep JNA's own DLL out of the user's temp folder, with `jna.boot.library.path` and `jna.nounpack=true`, and where to get that DLL.
+- READMEs: the Python one lists `ctrl_c_exit_code` and `end_batch_prompt`, the Java one `Signal.SHUTDOWN` and `endBatchPrompt`, and the PowerShell one the one-hour limit of `-Wait` and `-ForceAfter`.
+- The migration guide and the npm README say that v1 and 0.3 turned on the debug privilege after a refusal, and that a program using the 4.0 library or a package must turn it on itself.
+
+### Contributing
+- `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
+- `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
+- `WK_VMS=wk-win11 scripts/run-vm-tests.sh …` runs only the VMs it names. A name that isn't in `vm-hosts.txt` is an error before anything is sent, and the overview names the VMs left out. Without it, every VM runs, as before.
+- `scripts/run-vm-tests.ps1` checks the exit code of the command line's usage errors too, as CTest does, lists only the checks that a test really skipped, and runs more of CTest's tests (`abi`, `c_header`, `stress`, and the command line's answers for a process or service that doesn't exist). Its description names those it leaves out.
+- `scripts/run-vm-tests.sh` deletes its scheduled task from the VMs at the end, and a task that an interrupted run leaves never starts by itself. It could at 23:59.
+- CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
+- A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
+- CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.
+- The npm package's Windows job no longer fails now and then with "coverage file is empty" though every test passed. The processes that the tests signal still wrote coverage, and one could end while writing it.
+- `tests/handlers` has a small program per runtime (Python, .NET, Go, Java, PowerShell, Node.js, Rust, Electron) and a script that sends each one every signal on a test VM, and runs the recipes of docs/recipes.md as written there. It's run by hand, not in CI.
+
 ## 4.0.0-beta.20
 
 Still a beta: details may change before 4.0.0.

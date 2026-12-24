@@ -54,11 +54,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.20" makes this 4.0.0-beta.20; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.21" makes this 4.0.0-beta.21; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.20"
+#define WK_VERSION_PRERELEASE "beta.21"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -136,6 +136,10 @@ static inline int wk_succeeded(wk_status status) {
  *                 method was tried.
  *   Errors: WK_ERR_* values. WK_ERR_METHOD_UNAVAILABLE means no enabled method could run.
  *
+ * Rights: the library and its helpers use the rights the calling process has, and never change them. An elevated
+ * program that gets WK_ERR_PERMISSION for another account's process or a service's can turn on its own debug
+ * privilege (SE_DEBUG_NAME, with AdjustTokenPrivileges) before the send, as windows-kill.exe does.
+ *
  * Delivery methods (wk_method). Bit values; the library tries the enabled ones in this order.
  * Only the target is signaled, unless the caller sets WK_FLAG_ALLOW_CONSOLE_WIDE.
  *
@@ -180,9 +184,9 @@ static inline int wk_succeeded(wk_status status) {
  *                             on the console. A GUI program without a visible window is not reached
  *                             (WK_REASON_NO_WINDOW) unless WK_FLAG_ALLOW_END_SESSION (hidden windows) or
  *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies. The console close event starts a
- * thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too (it is by default); without
- * it, a console program gets WK_REASON_NO_WINDOW. When the close event is sent, method_used is WK_METHOD_WINDOW_CLOSE,
- * as for WM_CLOSE.
+ *                             thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too
+ *                             (it is by default); without it, a console program gets WK_REASON_NO_WINDOW. When the
+ *                             close event is sent, method_used is WK_METHOD_WINDOW_CLOSE, as for WM_CLOSE.
  *
  *   WK_METHOD_TERMINATE       (WK_SIGKILL) TerminateProcess. Opt-in with WK_FLAG_ALLOW_TERMINATE. Ends the
  *                             process with no cleanup; its children keep running.
@@ -439,7 +443,7 @@ WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.20", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.21", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */

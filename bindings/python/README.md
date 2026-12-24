@@ -59,8 +59,8 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 
 | Function | Returns |
 | --- | --- |
-| `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillResult` |
-| `kill_tree(target, signal="SIGTERM", *, descendants_only=False, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False)` | `KillTreeResult` |
+| `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False, ctrl_c_exit_code=False)` | `KillResult` |
+| `kill_tree(target, signal="SIGTERM", *, descendants_only=False, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False, ctrl_c_exit_code=False, end_batch_prompt=False)` | `KillTreeResult` |
 | `stop_service(name, *, wait=None, force_after=None, reject=True, ctrl_c_exit_code=False, trace=False)` | Stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name (as `sc query` shows). `wait` waits for it to stop; `force_after` ends its process if it hasn't by then (only a service with a process of its own; refused, with nothing sent, for a shared `svchost` process, a driver, or a service already starting or stopping). Returns a `StopServiceResult` (`ok`, `service`, `pid`, `status`, `win32_error`, `exited`, `forced`). Usually needs administrator rights. Windows only; added in 4.0.0b15. |
 | `kill_async(...)`, `kill_tree_async(...)` | The same, awaitable. |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
@@ -96,10 +96,12 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `allow_end_session` | `bool` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `"flag-required"`. |
 | `allow_thread_quit` | `bool` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `"no-window"`. Added in 4.0.0b15. |
 | `break_if_ctrl_c_ignored` | `bool` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `"SIGCLOSE"` or `"SIGTERM"` to end it. |
+| `ctrl_c_exit_code` | `bool` | `SIGKILL` and `force_after` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. Added in 4.0.0b14. |
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
 | `methods` | `Sequence[KillMethod]` | Delivery methods to allow: `"kernel32"`, `"helper"`, `"window"`, `"terminate"`. The default is right for nearly everyone. |
 | `trace` | `bool` | Write each delivery attempt to stderr. |
 | `descendants_only` | `bool` | Trees only: `True` signals the descendants alone, not the process itself; with none, `ESRCH` (`list_status` `"no-such-process"`). Default `False`. Renamed from `include_root` (its opposite) in 4.0.0b16. |
+| `end_batch_prompt` | `bool` | Trees only: end a skipped `cmd.exe` that asks "Terminate batch job (Y/N)?" after a child of it ended by Ctrl+C. Not for an interactive `cmd.exe`, which it would close. See [Process trees](#process-trees). Added in 4.0.0b14. |
 
 Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited for with its own `wait()`, and forced with its own `send_signal()`. On Linux, a call with `wait` or `force_after` signals, waits for and forces any other process through a pidfd opened before the signal, so a PID reused after that is never hit (an `asyncio` subprocess already reaped by its child watcher, but not yet marked as exited, is the gap before it); a call without them signals by PID, as `os.kill` does. Where no pidfd can be opened (a kernel before 5.3, or a sandbox that blocks it), and on macOS, it goes by PID: polling and `os.kill`.
 
@@ -137,7 +139,7 @@ A signal that wasn't delivered raises a `WindowsKillError`, an `OSError` with `c
 | `"ENOTSUP"` | | Not possible on this platform. |
 | `"ERR_WINDOWS_KILL_NOT_ATTACHED"` | | No console it can reach. |
 | `"ERR_WINDOWS_KILL_NO_METHOD"` | | No method could deliver it; see `error.reason`. |
-| `"ERR_WINDOWS_KILL_SYSTEM"` | | A Windows call failed; see `error.win32_error`. |
+| `"ERR_WINDOWS_KILL_SYSTEM"` | | A Windows call failed; see `error.win32_error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
 So `except ProcessLookupError` and `except PermissionError` work as they do around `os.kill`. Invalid arguments raise `TypeError` or `ValueError`, `reject=False` or not.
 

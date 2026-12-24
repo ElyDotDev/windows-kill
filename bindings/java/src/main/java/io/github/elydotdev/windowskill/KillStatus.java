@@ -1,6 +1,6 @@
 package io.github.elydotdev.windowskill;
 
-/** Why a signal wasn't sent. */
+/** Why a call failed. */
 public enum KillStatus {
     /** A bad PID, signal or option: nothing was sent. */
     INVALID_ARGUMENT,
@@ -12,7 +12,10 @@ public enum KillStatus {
     NOT_ATTACHED,
     /** Every enabled method failed before delivering; {@link WindowsKillException#reason()} says why. */
     METHOD_UNAVAILABLE,
-    /** An unexpected Windows error ({@link WindowsKillException#win32Error()}), or a status this version doesn't know. */
+    /**
+     * An unexpected Windows error ({@link WindowsKillException#win32Error()}), or a status this version doesn't know.
+     * The signal may have been sent: see {@link WindowsKillException}.
+     */
     SYSTEM;
 
     static KillStatus of(int status) {

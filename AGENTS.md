@@ -26,6 +26,20 @@ fits): rules for `src/`, `include/` and `cli/` in `.claude/rules/native.md`, and
 - Windows tests (real processes) run in CI, on a Windows desktop session with `ctest`, or on the test VMs
   (skill `vm-tests`). Off Windows, `check.sh` runs only the tests that don't need Windows.
 
+## Parallel work
+
+- **One worktree and branch per task,** made from the branch the pull request will target:
+  `git worktree add ../windows-kill-<topic> -b <type>/<topic> origin/<base>`. During a beta the base is
+  `release/<version>`, not `develop`.
+- `scripts/check.sh` writes only inside its own worktree. Don't run it twice at once in one worktree (the parts
+  share `dist/`, `artifacts/` and `native/`), and avoid running `check.sh c` in several worktrees at once: each
+  starts one clang-tidy per CPU.
+- **Update a branch by merging its base** (`git merge origin/<base>`), not by rebasing: force pushes are denied.
+- **One task at a time** changes `include/`, `tests/vectors/` or the version. Merge a C API change first, then
+  start the bindings' work from it.
+- `CHANGELOG.md` conflicts most: write its line last, and on a conflict keep both sides' lines.
+- VM runs wait for each other (skill `vm-tests`); each still needs the maintainer's approval.
+
 ## Before a pull request
 
 1. `scripts/format.sh` for the languages you touched.

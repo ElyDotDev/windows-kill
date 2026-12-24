@@ -6,45 +6,50 @@ The short version: **`SIGINT` (Ctrl+C) is the one every runtime treats as "stop 
 
 ## Tested
 
-Each target was a small program in a console of its own, sent each signal by `windows-kill` 4.0.0-beta.13 on Windows 11 (build 26300). "Exits" means it was gone within 10 seconds.
+Each target was a small program in a console of its own (Electron has none), sent each signal by `windows-kill` 4.0.0-beta.21 (x64) on Windows 11 26H2 (build 26300.10251). "Exits" means that the program ended because of the signal; "exits at once", that Windows ended it with exit code 0xC000013A and none of its code ran.
+
+The versions: Python 3.14.11, .NET 8.0.34 and 10.0.16, Go 1.27.5, Java 21.0.13 (Temurin), PowerShell 7.7.1, Windows PowerShell 5.1.26100, Node.js 26.15.1, Rust 1.100.1 with tokio 1.54.2 and ctrlc 3.5.4, Electron 45.8.2. The programs are in [tests/handlers](../tests/handlers).
 
 | Target | `SIGINT` (Ctrl+C) | `SIGBREAK` (Ctrl+Break) | `SIGCLOSE` (console close) | `SIGTERM` | `SIGSHUTDOWN` |
 |---|---|---|---|---|---|
 | Python 3.14, no handlers | `KeyboardInterrupt`, then `atexit`; exits | exits at once, no `atexit` | exits at once, no `atexit` | exits at once, no `atexit` | exits at once, no `atexit` |
-| Python 3.14, `signal.signal()` for `SIGINT` and `SIGBREAK` | the `SIGINT` handler, then `atexit`; exits | the `SIGBREAK` handler, **but only once `time.sleep(30)` returned** (see below) | the `SIGBREAK` handler, the same way | the `SIGBREAK` handler, the same way | **keeps running**; no handler runs |
+| Python 3.14, `signal.signal()` for `SIGINT`, `SIGBREAK` and `SIGTERM` | the `SIGINT` handler, then `atexit`; exits | the `SIGBREAK` handler, **but only once `time.sleep()` returned** (see below) | the `SIGBREAK` handler, the same way | the `SIGBREAK` handler, the same way | the `SIGBREAK` handler, the same way |
 | .NET 8, `Console.CancelKeyPress` | `CancelKeyPress` (`ControlC`); exits | `CancelKeyPress` (`ControlBreak`); exits | `ProcessExit`; exits | `ProcessExit`; exits | `ProcessExit`; exits |
 | .NET 8, `PosixSignalRegistration` | `SIGINT`; exits | `SIGQUIT`; exits | `SIGHUP`, then `ProcessExit`; exits | `SIGHUP`, then `ProcessExit`; exits | `SIGTERM`, then `ProcessExit`; exits |
 | .NET 8, a Generic Host app (ASP.NET Core, worker services) | graceful stop: `ApplicationStopping`, `StopAsync`; exits | graceful stop; exits | `ProcessExit` only, no graceful stop; exits | `ProcessExit` only, no graceful stop; exits | graceful stop; exits |
+| .NET 10, `Console.CancelKeyPress` | `CancelKeyPress` (`ControlC`); exits | `CancelKeyPress` (`ControlBreak`); exits | **nothing runs**; exits | **nothing runs**; exits | **nothing runs**; exits |
+| .NET 10, `PosixSignalRegistration` | `SIGINT`; exits | `SIGQUIT`; exits | `SIGHUP`, no `ProcessExit`; exits | `SIGHUP`, no `ProcessExit`; exits | `SIGTERM`, no `ProcessExit`; exits |
 | .NET 10, a Generic Host app | graceful stop; exits | graceful stop; exits | **nothing runs**; exits | **nothing runs**; exits | graceful stop; exits |
-| Go 1.27, no `signal.Notify` | exits | exits | exits | exits | exits |
+| Go 1.27, no `signal.Notify` | exits at once | exits at once | exits at once | exits at once | exits at once |
 | Go 1.27, `signal.Notify(c, os.Interrupt, syscall.SIGTERM)` | `os.Interrupt` | `os.Interrupt` | `syscall.SIGTERM` | `syscall.SIGTERM` | `syscall.SIGTERM` |
 | Java 21, a shutdown hook | the hook runs; exits | **keeps running** (HotSpot prints a thread dump) | the hook runs; exits | the hook runs; exits | the hook runs; exits |
 | PowerShell 7.7, a script | `clean` block, then `finally`; exits | **keeps running, in its debugger** | exits, no `finally` | exits, no `finally` | exits, no `finally` |
 | Windows PowerShell 5.1, a script | `finally`; exits | **keeps running, in its debugger** | exits, no `finally` | exits, no `finally` | exits, no `finally` |
+| Node.js 26, no listeners | exits at once, no `'exit'` event | exits at once | exits at once | exits at once | exits at once |
+| Node.js 26, `process.on()` for `SIGINT`, `SIGBREAK`, `SIGHUP` and `SIGTERM` | `'SIGINT'` | `'SIGBREAK'` | `'SIGHUP'` | `'SIGHUP'` | **exits at once**; no listener runs |
+| Rust 1.100, no handler | exits at once | exits at once | exits at once | exits at once | exits at once |
+| Rust, `tokio::signal::windows` | `ctrl_c()` | `ctrl_break()` | `ctrl_close()` | `ctrl_close()` | `ctrl_shutdown()` |
+| Rust, the `ctrlc` crate | its handler | its handler | its handler | its handler | its handler |
+| Electron 45, a window, with or without `process.on()` for those signals | **exits at once**; no listener runs | exits at once | exits at once | the window's `close`, `window-all-closed`, `before-quit`, then the `'exit'` event; exits | exits at once |
 
-The `SIGSHUTDOWN` column was sent the way windows-kill sends it (the target's own `CtrlRoutine`, with the shutdown event); the Generic Host rows on Windows Server 2025. `SIGTERM` to these console programs went through their console window ("method: window"), and reached the same handlers as `SIGCLOSE`. To a program with windows of its own (Electron, WinForms, WPF), `SIGTERM` closes those windows instead, as the user would.
+The `SIGSHUTDOWN` column was sent the way windows-kill sends it (the target's own `CtrlRoutine`, with the shutdown event). `SIGTERM` started the close event in these console programs, in the target alone, so it reached the same handlers as `SIGCLOSE`. The result says "method: window", but nothing is sent to the console window. To a program with windows of its own (Electron, WinForms, WPF), `SIGTERM` closes those windows instead, as the user would.
 
 Things to know:
 
-- **Python runs a signal handler only when its main thread next runs Python code.** `time.sleep()` and most blocking calls are cut short by Ctrl+C, but not by the others: with a `SIGBREAK` handler installed, Ctrl+Break and the close event waited for the 30-second sleep to end. Without any handler, Ctrl+Break and the close event end Python at once, without `atexit`. So for Python, send `SIGINT`.
+- **Python runs a signal handler only when its main thread next runs Python code.** `time.sleep()` and most blocking calls are cut short by Ctrl+C, but not by the others: with a `SIGBREAK` handler installed, Ctrl+Break, the close event and the shutdown event waited for a 15-second sleep to end. Without any handler, Ctrl+Break and the close event end Python at once, without `atexit`. So for Python, send `SIGINT`.
 - **PowerShell enters its debugger on Ctrl+Break** and waits at a `[DBG]` prompt: `--break-if-ctrl-c-ignored` doesn't end a PowerShell target. The close event and `SIGTERM` end it without running `finally` or `clean`. Send `SIGINT` to run them.
 - **Java prints a thread dump on Ctrl+Break and keeps running** (unless started with `-Xrs`). That makes `windows-kill -SIGBREAK <pid>` a way to get a thread dump of a JVM running in the background.
-- **.NET reports the close event as `SIGHUP`**, not `SIGTERM`, through `PosixSignalRegistration`; `ProcessExit` follows. `Console.CancelKeyPress` sees Ctrl+C and Ctrl+Break only.
-- **.NET 10 apps on the Generic Host (ASP.NET Core, worker services) get no cleanup at all from the close event or `SIGTERM`.** .NET 10 dropped the runtime's default handlers for the close and shutdown events; the host listens for `SIGTERM`, which on Windows is the shutdown event, not the close event. Send `SIGINT`, `SIGBREAK` or `SIGSHUTDOWN` to a .NET app: each runs the host's graceful stop on .NET 8 and 10. `SIGSHUTDOWN` is the one to use when the app ignores Ctrl+C or must not take Ctrl+Break. The .NET 10 rows were tested on Windows Server 2025 with self-contained builds.
+- **.NET reports the close event as `SIGHUP`**, not `SIGTERM`, through `PosixSignalRegistration`; `ProcessExit` follows on .NET 8, not on .NET 10. `Console.CancelKeyPress` sees Ctrl+C and Ctrl+Break only.
+- **.NET 10 apps on the Generic Host (ASP.NET Core, worker services) get no cleanup at all from the close event or `SIGTERM`.** .NET 10 dropped the runtime's default handlers for the close and shutdown events; the host listens for `SIGTERM`, which on Windows is the shutdown event, not the close event. Send `SIGINT`, `SIGBREAK` or `SIGSHUTDOWN` to a .NET app: each runs the host's graceful stop on .NET 8 and 10. `SIGSHUTDOWN` is the one to use when the app ignores Ctrl+C or must not take Ctrl+Break. The .NET 10 host did the same on Windows Server 2025, as a self-contained build.
 - **Go** delivers Ctrl+C and Ctrl+Break as `os.Interrupt`, and the close event as `syscall.SIGTERM`. Without `signal.Notify`, each one ends the program.
-
-## From the documentation, not tested here
-
-| Target | `SIGINT` | `SIGBREAK` | `SIGCLOSE` |
-|---|---|---|---|
-| Node.js | `process.on('SIGINT')`; without a listener, exits | `process.on('SIGBREAK')`; without a listener, exits | `process.on('SIGHUP')` |
-| Rust with tokio | `tokio::signal::ctrl_c()` or `windows::ctrl_c()` | `tokio::signal::windows::ctrl_break()` | `tokio::signal::windows::ctrl_close()` |
-
-Node.js can listen for `'SIGTERM'` on Windows, but Windows never raises it: windows-kill's `SIGTERM` to a Node.js console program arrives as `SIGHUP`, like `SIGCLOSE`.
+- **Node.js** can listen for `'SIGTERM'` on Windows, but Windows never raises it: windows-kill's `SIGTERM` to a Node.js console program arrives as `'SIGHUP'`, like `SIGCLOSE`. `SIGSHUTDOWN` reaches no listener, so don't send it to Node.js. Under `node --watch`, Ctrl+C sent to the whole tree ran the program's `'SIGINT'` listener, but the program was gone before the listener's save of 1 second was done.
+- **Electron** ran none of its main process's `process.on()` signal listeners: a console signal ended it at once. Send `SIGTERM`, which closes its windows.
 
 ## How long a handler has
 
-A real console close gives the program's handler a few seconds, then Windows ends the program. windows-kill's `SIGCLOSE` runs the handler in that one process only, and Windows doesn't end the program afterwards: a handler that says "I'll handle it" can keep it running (Python above kept running until its sleep was over). Add `--close-ends-process` (`closeEndsProcess`) to end the program once its handler returns, or after 5 seconds if it hasn't, as a real console close would: a handler that hands its cleanup to another thread and returns gets no more time; `--close-ends-process=MS` (`closeEndsProcess: MS`) sets another limit.
+A real console close gives the program's handler a few seconds, then Windows ends the program. windows-kill's `SIGCLOSE` runs the handler in that one process only, and Windows doesn't end the program afterwards: a handler that says "I'll handle it" can keep it running (Python above kept running until its sleep was over, and Java until its shutdown hook was done). Add `--close-ends-process` (`closeEndsProcess`) to end the program once its handler returns, or after 5 seconds if it hasn't, as a real console close would: a handler that hands its cleanup to another thread and returns gets no more time; `--close-ends-process=MS` (`closeEndsProcess: MS`) sets another limit.
+
+**Don't add it for Python or Java**: the handler that Windows calls in them returns at once, so the program was ended before Python's `signal.signal()` handler or Java's shutdown hook ran. Without it, both ran. The .NET, Go, Node.js and tokio programs above got the same handler with it as without.
 
 Ctrl+C and Ctrl+Break have no time limit: the program decides when, or whether, to exit. `--wait` (`wait`) waits for the exit you asked for, and `--force-after` (`forceAfter`) ends a program that hasn't exited by then. Both start only once the signal went through: if it couldn't be sent, windows-kill reports that and ends nothing.
 

@@ -325,9 +325,10 @@ int exit_for(wk_status status) {
     return kSystem;
 }
 
-/* -SIGCLOSE with --close-ends-process: the close was delivered, but ending the process failed. */
+/* -SIGCLOSE with --close-ends-process: the close was delivered, but ending the process failed, and it wasn't seen
+   to exit within the wait either. */
 bool close_end_failed(const wk_process_result& result) {
-    return result.status == WK_OK && (result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0;
+    return result.status == WK_OK && (result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0 && result.exited != 1;
 }
 
 /* The signal that went out: SIGBREAK instead of SIGINT with --break-if-ctrl-c-ignored (WK_NOTE_SENT_BREAK). */
@@ -498,6 +499,23 @@ int run_exists(uint32_t pid) {
 }
 
 #if defined(_WIN32)
+/*
+ * Turns on the debug privilege (SeDebugPrivilege) for this process, if its user has it (administrators, elevated):
+ * without it, Windows refuses them another account's process or a service's. Without the privilege nothing changes,
+ * and the send reports what it can't open. Only here: the library never changes its caller's rights.
+ */
+void enable_debug_privilege() {
+    HANDLE token = nullptr;
+    TOKEN_PRIVILEGES debug{};
+    debug.PrivilegeCount = 1;
+    debug.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &debug.Privileges[0].Luid) &&
+        OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
+        AdjustTokenPrivileges(token, FALSE, &debug, 0, nullptr, nullptr);
+        CloseHandle(token);
+    }
+}
+
 /* --json for --tree and --descendants-only; returns code. list_status is about listing the tree, as in the packages. */
 int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened,
                 std::span<const wk_process_result> entries) {
@@ -853,6 +871,12 @@ int run(int argc, char* argv[]) {
         pid_text = arg;
     }
 
+#if defined(_WIN32)
+    /* Once, before anything is opened: a retry after a refusal could send twice with --tree. For -0 too, so that it
+       says "can't be opened" only of a process a send couldn't open either. */
+    enable_debug_privilege();
+#endif
+
     if (service != nullptr) {
         if (signal != nullptr || pid_text != nullptr || tree || children || end_prompt || close_end_ms != 0 ||
             methods != WK_METHOD_DEFAULT || (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0) {
@@ -969,7 +993,7 @@ int run(int argc, char* argv[]) {
         print_result(result, signal->sig, static_cast<unsigned long>(pid));
     }
     int code = exit_for(result.status);
-    if (close_end_failed(result) && result.exited != 1) { /* it may still have exited within the wait */
+    if (close_end_failed(result)) {
         code = kStillRunning;
     } else if (wait_requested) {
         if (wk_succeeded(result.status)) {

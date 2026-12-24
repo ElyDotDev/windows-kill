@@ -12,7 +12,7 @@ Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process,
 Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work, and this package loads it without cgo, so no C compiler is needed.
 
 ```sh
-go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.20
+go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.21
 ```
 
 ## Use
@@ -36,7 +36,7 @@ for _, p := range tree.Processes {
 }
 ```
 
-Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go hands the cancel over from another goroutine, so a cancel at the very moment `ForceAfter` runs out may come too late to stop the force. A `ctx` that is already done sends nothing and returns its error. `err` is an `*windowskill.Error` (with `Status`, `Reason` and `Win32Error`) when the signal wasn't sent. A process still running after the wait is no error: `out.Exited` is false.
+Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go hands the cancel over from another goroutine, so a cancel at the very moment `ForceAfter` runs out may come too late to stop the force. A `ctx` that is already done sends nothing and returns its error. `err` is an `*windowskill.Error` (with `Status`, `Reason`, `Win32Error` and `Result`) when the signal wasn't sent. With `Status` `System` it may have been sent all the same: `Result.Method` is then the method whose outcome is unknown, and sending again could signal the process twice. `Result` has what else is known, as `Forced` for a stopped service whose status then couldn't be read (added in 4.0.0-beta.21). A process still running after the wait is no error: `out.Exited` is false.
 
 For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while the handle is open, its PID can't go to another process.
 
@@ -51,7 +51,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | `SigShutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. |
 | `SigKill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `SigBreak` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GUIProgram` tells you the target was a GUI program; `SigTerm` asks it to close instead.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `SigBreak` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GUIProgram` tells you the target was a GUI program; `SigTerm` asks it to close instead.
 
 ### Options
 

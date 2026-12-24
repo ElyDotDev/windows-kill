@@ -1,6 +1,6 @@
 # Builds and tests every push to develop or master, and every pull request: the library, the command
-# line tool, the npm package (bindings/node) and the Python package (bindings/python). Also weekly on develop, so a
-# new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
+# line tool, the package of each language in bindings/, and the package-manager packages in packaging/. Also weekly
+# on develop, so a new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
 name: CI
 
 on:
@@ -206,8 +206,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Only the variant that is used: the mingw-w64 package brings the posix one too, twice the download. A
+      # stalled mirror is cut off and tried once more.
       - name: Install MinGW-w64
-        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+        run: |
+          install() {
+            sudo timeout -k 10 60 apt-get update &&
+              sudo timeout -k 10 180 apt-get install -y g++-mingw-w64-x86-64-win32 g++-mingw-w64-i686-win32
+          }
+          install || install
       - name: Build x64
         run: |
           cmake -S . -B build-x64 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON \
@@ -495,9 +502,6 @@ jobs:
           python -m coverage xml -o "$env:RUNNER_TEMP/python-coverage.xml"
           exit $code
 
-  # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
-  # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
-  # process (through wk-helper-x86.exe).
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.coverage && !cancelled()
         with:
@@ -516,6 +520,9 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+  # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
+  # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
+  # process (through wk-helper-x86.exe).
   node-windows:
     name: npm package on Windows (Node ${{ matrix.node }} ${{ matrix.arch }})
     needs: msvc
@@ -593,9 +600,6 @@ jobs:
           '```' >> $env:GITHUB_STEP_SUMMARY
           exit $code
 
-  # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
-  # Electron's main process, and in an Electron app packaged by electron-builder with the README's
-  # asarUnpack, so the helper programs run from app.asar.unpacked.
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.coverage && !cancelled()
         with:
@@ -614,6 +618,9 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+  # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
+  # Electron's main process, and in an Electron app packaged by electron-builder with the README's
+  # asarUnpack, so the helper programs run from app.asar.unpacked.
   node-runtimes:
     name: npm package in Bun and Electron
     needs: msvc
@@ -689,7 +696,6 @@ jobs:
           Get-Content "$env:RUNNER_TEMP/packaged.txt", "$env:RUNNER_TEMP/packaged-err.txt"
           if ($app.ExitCode -ne 0) { throw "the packaged app exited with $($app.ExitCode)" }
 
-  # ARM64 built and tested on an ARM64 machine.
   # The library's unit and integration tests on the previous Windows Server (windows-latest is the newest):
   # console behavior changes between Windows versions.
   msvc-2022:
@@ -740,7 +746,7 @@ jobs:
           if ($code -ne 5 -or -not $alive) { exit 1 }
           exit 0 # the 5 above was expected; the step would end with it
       # PowerShell 5.1 and 7 stop in their debugger on Ctrl+Break (they keep running, as the README says);
-      # a close request (SIGCLOSE, or SIGTERM through the console window) still ends them.
+      # a close request (SIGCLOSE, or SIGTERM, which starts the same close event) still ends them.
       - name: PowerShell on Ctrl+Break
         shell: pwsh
         run: |
@@ -801,6 +807,7 @@ jobs:
           Copy-Item (Join-Path (Split-Path $cl) clang_rt.asan_dynamic-x86_64.dll) "$env:SystemRoot\System32"
           ctest --test-dir build-asan -C Release --output-on-failure --timeout 600
 
+  # ARM64 built and tested on an ARM64 machine.
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
@@ -966,7 +973,11 @@ jobs:
       - name: windows-gnu needs no MinGW DLL
         if: success() || failure()
         run: |
-          sudo apt-get update && sudo apt-get install -y mingw-w64
+          # As in the mingw job, x64 only.
+          install() {
+            sudo timeout -k 10 60 apt-get update && sudo timeout -k 10 180 apt-get install -y g++-mingw-w64-x86-64-win32
+          }
+          install || install
           rustup target add x86_64-pc-windows-gnu
           cargo test --no-run --target x86_64-pc-windows-gnu
           found=0
@@ -1152,6 +1163,7 @@ jobs:
         include:
           - { arch: x64, os: windows-latest, coverage: true }
           - { arch: arm64, os: windows-11-arm }
+          - { arch: x86, os: windows-latest } # a 32-bit test process, on the runner image's 32-bit .NET 8
     defaults:
       run:
         working-directory: bindings/dotnet
@@ -1188,6 +1200,14 @@ jobs:
           }
           dotnet pack WindowsKill -c Release -o artifacts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ('${{ matrix.arch }}' -eq 'x86') {
+            dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal" -- RunConfiguration.TargetPlatform=x86 |
+              Tee-Object -Variable log
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # The test adapter names its process: "xUnit.net VSTest Adapter ... (32-bit .NET 8.0.34)".
+            if (-not ($log -match '\(32-bit \.NET')) { 'The tests did not run in a 32-bit process.'; exit 1 }
+            exit 0
+          }
           if ('${{ matrix.coverage }}' -ne 'true') { dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal"; exit $LASTEXITCODE }
           # Coverage of the packed WindowsKill.dll (Microsoft.CodeCoverage, part of the test SDK), on the run's summary page.
           dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal" --collect "Code Coverage;Format=cobertura" --results-directory "$env:RUNNER_TEMP/dotnet-cover"

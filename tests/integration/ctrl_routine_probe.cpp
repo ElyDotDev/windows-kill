@@ -79,7 +79,7 @@ int wmain(int argc, wchar_t** argv) {
     CloseHandle(info.hProcess);
 
     if (exit_code == kNoExport) {
-        std::printf("CtrlRoutine is not exported here; nothing to compare against\n");
+        std::printf("CtrlRoutine is not exported here: comparison skipped\n");
         return 0;
     }
     if (exit_code != 0) {

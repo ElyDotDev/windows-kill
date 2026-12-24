@@ -1,6 +1,6 @@
 """The public API: kill, kill_tree, their async forms, the results and WindowsKillError.
 
-Mirrors the npm package (bindings/node/src/index.ts) in Python naming: the same signals, options,
+Mirrors the npm package (bindings/node/src/kill.ts) in Python naming: the same signals, options,
 statuses, reasons and error codes, with `wait` in seconds.
 """
 
@@ -640,7 +640,7 @@ def _error_for(result: KillResult) -> WindowsKillError | None:
     if not result.ok:
         code = _ERROR_CODES[result.status] or "ERR_WINDOWS_KILL_SYSTEM"
         return _error(code, f"kill {code}: {_describe(result)}", result.pid, result)
-    if result.process_not_ended:
+    if result.process_not_ended and not result.exited:  # it may still have exited within the wait
         return _error(
             "ETIMEDOUT",
             f"kill ETIMEDOUT: process {result.pid} was still running after "

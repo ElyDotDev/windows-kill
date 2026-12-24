@@ -40,7 +40,7 @@ foreach (var p in tree.Processes)
 
 `ProcessKiller.Kill(process, …)` takes a `Process` and signals it through its handle: while that is open, its PID can't go to another process.
 
-A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason` and `Win32Error`). A process still running after the wait is no error: `outcome.Exited` is false. Cancelling the `CancellationToken` ends the wait at once and returns the outcome, and nothing is forced after it; a token already cancelled throws `OperationCanceledException` before anything is sent.
+A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`, `Win32Error` and `Result`). With `KillStatus.System` it may have been sent all the same: `Result.Method` is then the method whose outcome is unknown, and sending again could signal the process twice. `Result` has what else is known, as `Forced` for a stopped service whose status then couldn't be read; it is null for a tree that couldn't be listed (added in 4.0.0-beta.21). A process still running after the wait is no error: `outcome.Exited` is false. Cancelling the `CancellationToken` ends the wait at once and returns the outcome, and nothing is forced after it; a token already cancelled throws `OperationCanceledException` before anything is sent.
 
 | Signal | On Windows |
 | --- | --- |
@@ -51,7 +51,7 @@ A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`
 | `Signal.Shutdown` | The shutdown event, as when Windows shuts down or a Windows container stops. .NET apps on the Generic Host stop gracefully on it. A program without a handler for it is ended. On .NET 10, a Generic Host app gets no cleanup from `Signal.Close` or `Signal.Term`: use this or `Signal.Int`. |
 | `Signal.Kill` | Ends the process at once (`TerminateProcess`), with no cleanup. Its children keep running. |
 
-> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `Signal.Break` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (Electron, Node.js and Python signal handlers do); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GuiProgram` tells you the target was a GUI program; `Signal.Term` asks it to close instead.
+> A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `Signal.Break` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GuiProgram` tells you the target was a GUI program; `Signal.Term` asks it to close instead.
 
 ### Options
 

@@ -24,7 +24,7 @@ Programs such as ffmpeg treat Ctrl+C as "stop, and finish the file": they write 
 windows-kill -SIGINT --wait=60000 --force-after=55000 <pid>
 ```
 
-Many console servers (game servers, databases, build daemons) save their state when they get Ctrl+C in their window. This sends Ctrl+C to the server only, not to the other programs on its console, waits up to a minute for it to exit, and ends it after 55 seconds if it's still running. The forced end goes through a handle held from before the signal, so it can't hit another process that got the same PID meanwhile. If the Ctrl+C can't be sent at all (an elevated server, say), windows-kill exits with an error and forces nothing: check its exit code. For a server that only saves on a console close, use `-SIGCLOSE --close-ends-process=60000` instead.
+Many console servers (game servers, databases, build daemons) save their state when they get Ctrl+C in their window. This sends Ctrl+C to the server only, not to the other programs on its console, waits up to a minute for it to exit, and ends it after 55 seconds if it's still running. The forced end goes through a handle held from before the signal, so it can't hit another process that got the same PID meanwhile. If the Ctrl+C can't be sent at all (an elevated server, say), windows-kill exits with an error and forces nothing: check its exit code. For a server that only saves on a console close, use `-SIGCLOSE --close-ends-process=60000` instead, but not for a Python or Java server, which it ends before the cleanup runs: `-SIGCLOSE --wait=60000` lets that finish (see [How long a handler has](signals.md#how-long-a-handler-has)).
 
 ## Close a desktop app (Electron, WinForms, WPF) the way the user would
 
@@ -32,7 +32,7 @@ Many console servers (game servers, databases, build daemons) save their state w
 windows-kill -SIGTERM --wait=10000 --force-after=8000 <pid>
 ```
 
-`SIGTERM` closes the app's windows, as clicking X would, so the app's own close path runs: Electron's window `close` event (and `window-all-closed`), a WinForms `FormClosing`. Ctrl+C doesn't reach them: a GUI app has no console to take it. The app may ask "Save changes?" or refuse; `--force-after` ends it if it hasn't exited by then. If no window could be asked to close, windows-kill exits with an error and forces nothing. A tray app with no visible window needs `--allow-end-session`.
+`SIGTERM` closes the app's windows, much as clicking X would, so the app's own close path runs: Electron's window `close` event (and `window-all-closed`), a WinForms `FormClosing`. Its `CloseReason` is `TaskManagerClosing`, not `UserClosing`: a WinForms app that asks or saves only for `UserClosing` won't do so here. Don't send Ctrl+C: it runs none of this, and can end the app at once. The app may ask "Save changes?" or refuse; `--force-after` ends it if it hasn't exited by then. If no window could be asked to close, windows-kill exits with an error and forces nothing. A tray app with no visible window needs `--allow-end-session`.
 
 ## Stop a whole tree: `npm run`, `npx`, `cmd /c`, file watchers
 
@@ -41,6 +41,8 @@ windows-kill -SIGINT --tree --force-after=5000 <pid>
 ```
 
 The PID you have often belongs to a wrapper, not the program doing the work: `npm run dev` starts `cmd.exe`, which starts `node`, which may start more. `--tree` signals every process under it, deepest first, each one alone, and skips a `cmd.exe` running a batch file.
+
+A file watcher gets the Ctrl+C too, and may end its program before that has saved: under `node --watch`, a server that needs a second to save was gone before it had. If the save matters, signal the program itself first, by its own PID and without `--tree`.
 
 A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone. It's watched for within the wait: `--wait`, or with only `--force-after` that time plus 5 seconds (10 seconds below); without either, for up to 5 seconds:
 
@@ -89,7 +91,7 @@ if (!(await exits(child, 2000))) {
 }
 ```
 
-Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send covers the processes it finds when it starts; one started after that isn't seen. A tree is found from its root, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.2). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
+Pass `child`, not `child.pid`: `killTree` then refuses a child that has already exited, whose PID Windows may have given to another program. In Python, the same steps are `windows_kill.kill_tree(proc, "SIGINT", force_after=3, end_batch_prompt=True)`, and `kill_tree(proc, "SIGKILL", wait=5, reject=False)` if that raises, checking its `ok`. A tree send covers the processes it finds when it starts; one started after that isn't seen. A tree is found from its root, so this can't reach a server whose wrapper has already exited and left it running; only a job object the server was started in could (planned for 4.0.0). Close stdin first: a server killed before it reads end-of-file never runs its own shutdown.
 
 ## Test a shutdown handler on Windows CI
 

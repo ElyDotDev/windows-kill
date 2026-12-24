@@ -29,7 +29,7 @@ npm install windows-kill@next
 - **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) can't use the helper method on native ARM64 processes; use an ARM64 build to reach them all.
 - Everything comes prebuilt in the package: nothing compiles, nothing downloads, no install script runs. One build works on every Node.js version and in Electron.
 
-4.x is in beta under the `next` tag, and `latest` stays on 0.3.3 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md).
+4.x is in beta under the `next` tag, and `latest` stays on 0.3.4 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md).
 
 ## Usage
 
@@ -143,7 +143,7 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 | `ENOTSUP` | Not possible on this platform. |
 | `ERR_WINDOWS_KILL_NOT_ATTACHED` | No console it can reach. |
 | `ERR_WINDOWS_KILL_NO_METHOD` | No method could deliver it; see `error.reason`. |
-| `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. |
+| `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
 `ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_OUT_OF_RANGE`, ...), `reject: false` or not.
 
@@ -216,7 +216,11 @@ The warnings, each printed once:
 
 Node's `--no-deprecation` silences them, and `--throw-deprecation` makes them errors, to find every call. Kept from 0.3 but changed: the replaced `process.kill` returns `true`, as Node's does, and its errors carry `code` and the `WindowsKillError` as `cause`.
 
-One difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`.
+0.3 waited until the target's Ctrl handler had returned; 4.x returns once the signal is sent, through the replaced `process.kill` too. If you need the program gone, `await kill(pid, 'SIGINT', { wait: 5000 })`. It waits for the program to exit, not for its handler, and rejects with `ETIMEDOUT` if it is still running. `killSync` takes `wait` on Windows only.
+
+0.3 turned on the debug privilege (`SeDebugPrivilege`) when Windows refused access, and tried again; 4.x never changes your process's rights. So an elevated program that signals another account's process or a service's can now get `EPERM`. Run [`windows-kill.exe`](https://github.com/ElyDotDev/windows-kill#readme) for those: it turns the privilege on, if its user has it.
+
+Another difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`.
 
 ## Code signing policy
 

@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
-const Version = "4.0.0-beta.20"
+const Version = "4.0.0-beta.21"
 
 // Signal is what to send.
 type Signal int32
@@ -156,7 +156,7 @@ type KillResult struct {
 	GUIProgram bool
 }
 
-// Status is why a signal wasn't sent.
+// Status is why a call failed.
 type Status int32
 
 const (
@@ -165,7 +165,7 @@ const (
 	Permission        Status = 3
 	NotAttached       Status = 4 // the target has no console the console methods can reach
 	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
-	System            Status = 6 // an unexpected Windows error (Error.Win32Error)
+	System            Status = 6 // an unexpected Windows error (Error.Win32Error); the signal may have been sent (see Error)
 )
 
 // Reason is why no method could deliver the signal.
@@ -183,7 +183,9 @@ const (
 	ReasonRoutineMismatch Reason = 8
 )
 
-// Error is a signal that wasn't sent, or a tree that couldn't be listed.
+// Error is a signal that wasn't sent, or a tree that couldn't be listed. With Status System the signal may have
+// been sent all the same: Result.Method is then the method whose outcome is unknown (its helper timed out, say),
+// and sending again could signal the process twice. With Result.Method 0, nothing was sent.
 type Error struct {
 	Status Status
 	PID    uint32
@@ -191,6 +193,12 @@ type Error struct {
 
 	// Win32Error is the Windows error behind it, 0 if none.
 	Win32Error uint32
+
+	// Result is what else is known about the process: for a stopped service whose status then couldn't be read,
+	// Forced tells whether its process was ended; CtrlCIgnored is set for a SigInt that failed too. Zero for a tree
+	// that couldn't be listed, for Exists, and for a call refused before it reached the library. Added in
+	// 4.0.0-beta.21.
+	Result KillResult
 }
 
 func (e *Error) Error() string {
@@ -219,7 +227,8 @@ type KillTreeEntry struct {
 
 	Result KillResult
 
-	// Err is why the signal wasn't sent to it (then Result is zero).
+	// Err is why the signal wasn't sent to it, or may not have been: an *Error, with a Result of its own (this
+	// entry's is then zero).
 	Err error
 }
 
@@ -387,10 +396,7 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 }
 
 func (r *processResult) result() (KillResult, error) {
-	if r.status != statusOK && r.status != statusRequested {
-		return KillResult{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
-	}
-	return KillResult{
+	out := KillResult{
 		PID:                   r.pid,
 		Method:                Method(r.methodUsed),
 		Requested:             r.status == statusRequested,
@@ -402,7 +408,11 @@ func (r *processResult) result() (KillResult, error) {
 		CtrlCIgnored:          r.notes&noteCtrlCIgnored != 0,
 		SentBreak:             r.notes&noteSentBreak != 0,
 		GUIProgram:            r.notes&noteGUIProgram != 0,
-	}, nil
+	}
+	if r.status != statusOK && r.status != statusRequested {
+		return KillResult{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error, Result: out}
+	}
+	return out, nil
 }
 
 func (r *processResult) treeProcess() KillTreeEntry {

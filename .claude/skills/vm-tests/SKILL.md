@@ -5,22 +5,28 @@ description: Run windows-kill's existing Windows VM test workflow (scripts/run-v
 
 # VM tests
 
-Use the existing scripts as they are. There is no option to pick VMs or tests: don't invent one, and don't
-edit `scripts/vm-hosts.txt`, SSH settings, keys or the VMs' setup.
+Use the existing scripts as they are. `WK_VMS` picks the VMs; there is no option to pick tests: don't invent
+one, and don't edit `scripts/vm-hosts.txt`, SSH settings, keys or the VMs' setup.
 
 ## Before a run: ask
 
-State what will happen, then wait for an explicit yes. A run, on every VM listed in
-`scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`):
+State what will happen and on which VMs, then wait for an explicit yes. A run, on every VM listed in
+`scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`), or only on those that
+`WK_VMS` names:
 
-- creates `C:\wk` (and `C:\wk\x86`, `C:\wk\test-scratch`);
-- ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`;
-- copies the binaries and `run-vm-tests.ps1` there, overwriting the old ones, and deletes the old
-  `C:\wk\test-results.txt`;
+- creates `C:\wk\<branch>`, the current branch's own folder (`feat/x` is `feat-x`), or empties the one an
+  earlier run left;
+- ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`, any branch's;
+- copies the binaries and `run-vm-tests.ps1` there;
 - creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
   session (`/IT`). The tests start their own child programs and send them real Ctrl events and window
   closes.
-- leaves the binaries, the outputs (`C:\wk\test-out-<name>.txt`) and the task in place afterwards.
+- deletes the task and ends what still runs from `C:\wk\` afterwards; the binaries and the outputs
+  (`test-out-<name>.txt` in that folder) stay.
+
+One run at a time: a run started from another worktree waits for the first ("another VM run is going on"). A
+branch without this lock doesn't wait and would end the other run, so merge `release/<version>` or `develop`
+into it first.
 
 ## The run
 
@@ -31,8 +37,9 @@ State what will happen, then wait for an explicit yes. A run, on every VM listed
    `WK_KEY='<Windows path of the VM key>' scripts/run-vm-tests.sh out/check-mingw out/check-mingw32`
    - `WK_KEY` comes from the maintainer or their environment. Never read, print or copy the key itself.
    - `WK_SSH_DIR` (where `ssh.exe` and `scp.exe` are) and `WK_VM_JOBS` (how many VMs at once) are optional.
-   - Without the x86 tree, no x86 files are copied, but those an earlier run left in `C:\wk\` still run: go by
-     the output, and say that such x86 tests ran an older build.
+   - `WK_VMS=wk-win11` runs only that VM; separate several names with commas or spaces. A name that isn't in
+     the hosts file is an error, and nothing is sent. A release needs a run on every VM, without `WK_VMS`.
+   - Without the x86 tree, no x86 test runs: say so.
 3. It takes several minutes. Run it in the background and wait for it to exit; don't poll it.
 
 Print VM names and outcomes, not addresses or account details, unless the maintainer asks.
@@ -44,20 +51,21 @@ code and time), skipped checks, and for a failure its `FAILED` lines and last ou
 The `== overview` section has one line per VM.
 
 The exit code alone can't be trusted: 1 means a test failed **or** a VM didn't finish (2 is a setup error,
-such as no hosts file or no binaries). Quote each VM's overview line, and classify each VM:
+such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each VM's overview line, and
+classify each VM:
 
 - **passed:** `SUMMARY: N passed, 0 failed, 0 timed out, of N; K with skipped checks`. Say "passed the VM
   subset (N tests)", and list the skipped checks.
 - **failed:** a `SUMMARY` with failures or timeouts; name each `FAIL` or `TIMEOUT` test and quote its
   `FAILED` lines.
-- **unavailable:** `cannot reach`, `<user> is not logged on`, or `copy failed`, shown as `did not finish`
-  in the overview. Not a test failure.
-- **interrupted:** the run stopped (exit 130 or 143, or no overview), or a VM printed `not-finished` (no
-  result within about an hour). Its task may still be running on the VM.
-- **not run:** a VM not in the hosts file, x86 tests with no line in the output, and everything outside the
-  fixed subset in `scripts/run-vm-tests.ps1`. CTest (`CMakeLists.txt`) also has `stress`, `service`,
-  `scenarios`, `abi`, `c_header` and `cli_*` usage tests that the VM script lacks (compare its
-  `Invoke-Test` lines); every binding's tests are outside it too.
+- **unavailable:** `cannot reach`, `<user> is not logged on`, `could not empty`, `copy failed` or `could not start
+  the tests`, shown as `did not finish` in the overview. Not a test failure.
+- **interrupted:** the run stopped (exit 129, 130 or 143, or no overview): the suite may still be running on the
+  VMs, until it ends or the next run ends it. Or a VM printed `not-finished` (no result within about an hour).
+- **not run:** a VM not in the hosts file, or named in the overview's `left out by WK_VMS` line; x86 tests
+  with no line in the output, and everything outside the fixed subset in `scripts/run-vm-tests.ps1`. CTest
+  (`CMakeLists.txt`) also has `service`, `scenarios`, `cli_version` and `cli_*` usage tests that the VM script
+  leaves out (its description says why); every binding's tests are outside it too.
 
 Never describe a passing run as "all Windows tests passed": it is the VM subset, on those VMs, for that
 build.
