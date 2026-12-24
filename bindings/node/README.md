@@ -25,9 +25,11 @@ await kill(pid, 'SIGINT');
 npm install windows-kill@next
 ```
 
-- **Node.js 22.12** or newer, Electron (packaged apps too, see [Compatibility](#compatibility)), and Bun.
+The package has no install script, so npm 12, which blocks install scripts by default, has nothing to block or to ask you to approve.
+
+- **Node.js 22.12** or newer, Electron (packaged apps too, see [Compatibility](#compatibility)), and Bun. A later 4.x may drop a Node.js version whose support has ended.
 - **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) can't use the helper method on native ARM64 processes; use an ARM64 build to reach them all.
-- Everything comes prebuilt in the package: nothing compiles, nothing downloads, no install script runs. One build works on every Node.js version and in Electron.
+- Everything comes prebuilt in the package: nothing compiles and nothing downloads. One build works on every Node.js version and in Electron.
 
 4.x is in beta under the `next` tag, and `latest` stays on 0.3.4 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md).
 

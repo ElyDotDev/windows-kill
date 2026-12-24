@@ -75,6 +75,8 @@ Still a beta: details may change before 4.0.0.
 
 ### Documentation
 - docs/recipes.md said that only a job object can reach the children of a wrapper that has exited. A tree send reaches them too while you still hold the wrapper's handle: there is a recipe for it.
+- The README says that Windows Server 2016 stays supported for all of 4.x. It and the npm README say that a later 4.x may drop a Node.js version whose support has ended.
+- The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
@@ -82,6 +84,7 @@ Still a beta: details may change before 4.0.0.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
 - With `WK_SCENARIOS_REQUIRED` set, the shared scenarios of the Go, Java, npm, Python and PowerShell packages fail without `WK_SCENARIO_TARGETS`, as the .NET ones do. CI and the release set it in every job that has the targets. `api_args_fuzz` also covers `wk_send_tree`, `wk_send_tree_handle` and `wk_stop_service`.
+- `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
 
 ## 4.0.0-beta.21
 
