@@ -42,6 +42,8 @@ Still a beta: details may change before 4.0.0.
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
 - `WK_VMS=wk-win11 scripts/run-vm-tests.sh …` runs only the VMs it names. A name that isn't in `vm-hosts.txt` is an error before anything is sent, and the overview names the VMs left out. Without it, every VM runs, as before.
+- `scripts/run-vm-tests.ps1` checks the exit code of the command line's usage errors too, as CTest does, lists only the checks that a test really skipped, and runs more of CTest's tests (`abi`, `c_header`, `stress`, and the command line's answers for a process or service that doesn't exist). Its description names those it leaves out.
+- `scripts/run-vm-tests.sh` deletes its scheduled task from the VMs at the end, and a task that an interrupted run leaves never starts by itself. It could at 23:59.
 - CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
 - A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
 - CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.

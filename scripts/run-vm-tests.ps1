@@ -1,8 +1,18 @@
 <#
 Runs the Windows integration and unit tests from a folder holding the built binaries.
 
-It runs the tests CTest registers (same arguments, same pass rules), plus x86 runs when the x86 binaries are
+It runs the tests that CMakeLists.txt registers, with the same arguments, plus x86 runs when the x86 binaries are
 there. Each test is run here, so use an interactive desktop session: the console tests send real Ctrl events.
+
+A test passes when it exits with the expected code (0 if none is given) and its output matches every expected text,
+as the command line's tests do in CTest (tests/cli_expect.cmake). CTest's own PASS_REGULAR_EXPRESSION, which
+cli_help uses there, ignores the exit code. A test gets -TimeoutSec seconds here; CTest allows 600 or more.
+
+Left out:
+- service: with administrator rights it installs services on the machine.
+- scenarios: it needs tests/scenarios.ps1 and tests/vectors, not only the binaries.
+- cli_version, cli_version_copyright: the BUILD line shows the version, and cli_help checks the license line.
+- most of the command line's usage errors, and cli_list_shutdown: Windows isn't asked anything, and CI runs them.
 
 Usage (in the folder with the binaries, or pass -Dir):
   powershell -ExecutionPolicy Bypass -File run-vm-tests.ps1 -Dir C:\wk [-TimeoutSec 120]
@@ -31,7 +41,7 @@ if (Test-Path $cli) { $results.Add("BUILD: $(@(& $cli --version)[0])") }
 
 function Quote([string]$s) { if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s } }
 
-function Invoke-Test($name, $exe, [string[]]$testArgs, $regex) {
+function Invoke-Test($name, $exe, [string[]]$testArgs, [string[]]$expect, $exitCode = 0) {
     $exePath = Join-Path $Dir $exe
     $outFile = Join-Path $Dir "test-out-$name.txt"
     $errFile = Join-Path $Dir "test-err-$name.txt"
@@ -64,17 +74,19 @@ function Invoke-Test($name, $exe, [string[]]$testArgs, $regex) {
     $out | Set-Content $outFile
     Remove-Item $errFile -ErrorAction SilentlyContinue
     $text = $out -join "`n"
-    $ok = if (-not $finished) { $false } elseif ($regex) { $text -match $regex } else { $code -eq 0 }
-    $status = if (-not $finished) { 'TIMEOUT' } elseif ($ok) { 'PASS' } else { 'FAIL' }
+    $missing = @($expect | Where-Object { $text -cnotmatch $_ })
+    $status = if (-not $finished) { 'TIMEOUT' } elseif ($code -eq $exitCode -and $missing.Count -eq 0) { 'PASS' } else { 'FAIL' }
     $script:counts[$status]++
     $script:results.Add(("{0}: {1} (exit {2}, {3:N1} s)" -f $name, $status, $code, $watch.Elapsed.TotalSeconds))
-    # A test program's own "... skipped" lines; the CLI's help text uses the word too, so not for its runs.
-    $skips = if ($exe -eq 'windows-kill.exe') { @() } else { @($out | Where-Object { $_ -match 'skipped' }) }
+    # A test program says "<check>: skipped, <why>" or "<why>: <check> skipped". Not the "skipped" of the CLI's JSON,
+    # which a test may print, nor its help text, where a line ends with the word.
+    $skips = if ($exe -eq 'windows-kill.exe') { @() } else { @($out | Where-Object { $_ -cmatch ': skipped, | skipped$' }) }
     if ($skips.Count -gt 0) { $script:withSkips++ }
     foreach ($line in $skips) { $script:results.Add("    skipped: $($line.Trim())") }
     if ($status -ne 'PASS') {
         foreach ($line in @($out | Where-Object { $_ -match '^FAILED ' })) { $script:results.Add("    $line") }
-        if ($regex) { $script:results.Add("    expected output matching: $regex") }
+        if ($finished -and $code -ne $exitCode) { $script:results.Add("    expected exit $exitCode") }
+        foreach ($pattern in $missing) { $script:results.Add("    expected output matching: $pattern") }
         foreach ($line in @($out | Select-Object -Last 15)) { $script:results.Add("    | $line") }
     }
     # Written as it goes: a run cut short still shows how far it got.
@@ -83,17 +95,35 @@ function Invoke-Test($name, $exe, [string[]]$testArgs, $regex) {
 
 Invoke-Test "unit_tests" "wk_unit_tests.exe" @() $null
 Invoke-Test "cpp_wrapper" "wk_cpp_wrapper_test.exe" @() $null
-Invoke-Test "cli_help" "windows-kill.exe" @("-h") $null
+Invoke-Test "c_header" "wk_c_header_test.exe" @() $null
+Invoke-Test "abi" "wk_abi_test.exe" @() $null
+Invoke-Test "cli_help" "windows-kill.exe" @("-h") "MIT License"
 Invoke-Test "cli_list" "windows-kill.exe" @("-l") $null
-Invoke-Test "cli_no_arguments" "windows-kill.exe" @() "Not enough argument"
-Invoke-Test "cli_bad_signal" "windows-kill.exe" @("-SIGFOO", "1236") "Signal type -SIGFOO not supported"
-Invoke-Test "cli_bad_method" "windows-kill.exe" @("--method=bogus", "-SIGINT", "1236") "Unknown method in --method=bogus"
-Invoke-Test "cli_zero_pid" "windows-kill.exe" @("-SIGINT", "0") "Invalid pid: 0"
-Invoke-Test "cli_unaligned_pid" "windows-kill.exe" @("-SIGINT", "1233") "never has its two low bits set"
-Invoke-Test "cli_signal_without_pid" "windows-kill.exe" @("-SIGINT") "Not enough argument"
-Invoke-Test "cli_negative_wait" "windows-kill.exe" @("-SIGTERM", "1236", "--wait=-1") "Invalid --wait=-1"
-Invoke-Test "cli_zero_close_end" "windows-kill.exe" @("-SIGCLOSE", "1236", "--close-ends-process=0") "Invalid --close-ends-process=0"
-Invoke-Test "cli_close_end_needs_sigclose" "windows-kill.exe" @("-SIGINT", "1236", "--close-ends-process") "applies to -SIGCLOSE only"
+Invoke-Test "cli_no_arguments" "windows-kill.exe" @() "Not enough argument" 1
+Invoke-Test "cli_bad_signal" "windows-kill.exe" @("-SIGFOO", "1236") "Signal type -SIGFOO not supported" 1
+Invoke-Test "cli_bad_method" "windows-kill.exe" @("--method=bogus", "-SIGINT", "1236") "Unknown method in --method=bogus" 1
+Invoke-Test "cli_zero_pid" "windows-kill.exe" @("-SIGINT", "0") "Invalid pid: 0" 1
+Invoke-Test "cli_unaligned_pid" "windows-kill.exe" @("-SIGINT", "1233") "never has its two low bits set" 1
+Invoke-Test "cli_signal_without_pid" "windows-kill.exe" @("-SIGINT") "Not enough argument" 1
+Invoke-Test "cli_negative_wait" "windows-kill.exe" @("-SIGTERM", "1236", "--wait=-1") "Invalid --wait=-1" 1
+Invoke-Test "cli_zero_close_end" "windows-kill.exe" @("-SIGCLOSE", "1236", "--close-ends-process=0") "Invalid --close-ends-process=0" 1
+Invoke-Test "cli_close_end_needs_sigclose" "windows-kill.exe" @("-SIGINT", "1236", "--close-ends-process") "applies to -SIGCLOSE only" 1
+
+# These ask Windows: a PID no process has, and services that don't exist.
+$noPid = "Error: Pid doesn't exist"
+Invoke-Test "cli_no_such_process" "windows-kill.exe" @("-SIGINT", "--wait=100", "4294967292") @($noPid, "--wait not applied: the signal was not sent") 3
+Invoke-Test "cli_exists_missing" "windows-kill.exe" @("-0", "4294967292") $noPid 3
+Invoke-Test "cli_signal_by_number" "windows-kill.exe" @("-2", "4294967292") $noPid 3
+Invoke-Test "cli_sigterm_flags" "windows-kill.exe" @("-SIGTERM", "--allow-end-session", "--allow-thread-quit", "4294967292") $noPid 3
+Invoke-Test "cli_close_end_value" "windows-kill.exe" @("-SIGCLOSE", "--close-ends-process=1000", "4294967292") $noPid 3
+Invoke-Test "cli_method_list" "windows-kill.exe" @("--method=kernel32,helper,window", "-SIGINT", "4294967292") $noPid 3
+Invoke-Test "cli_exists_missing_json" "windows-kill.exe" @("-0", "--json", "4294967292") '^\{"ok":false,"requested":false,"pid":4294967292,"signal":"0","method":null,"status":"no-such-process"' 3
+Invoke-Test "cli_no_such_process_tree" "windows-kill.exe" @("-SIGINT", "--tree", "4294967292") "can't signal the tree of 4294967292: no such process" 3
+Invoke-Test "cli_no_such_process_descendants" "windows-kill.exe" @("-SIGINT", "--descendants-only", "4294967292") "process 4294967292 has no child processes, or doesn't exist" 3
+Invoke-Test "cli_no_such_process_tree_json" "windows-kill.exe" @("-SIGINT", "--tree", "--json", "4294967292") '^\{"ok":false,"list_status":"no-such-process","pid":4294967292,.*"processes":\[\]\}' 3
+Invoke-Test "cli_service_missing" "windows-kill.exe" @("--service=wk-no-such-service-here") "could not stop service wk-no-such-service-here: no such process \(win32 error 1060\)" 3
+Invoke-Test "cli_service_force_after_missing" "windows-kill.exe" @("--service=wk-no-such-service-here", "--force-after=100") "could not stop service wk-no-such-service-here: no such process" 3
+Invoke-Test "cli_service_json_escaped" "windows-kill.exe" @("--service=wk\no", "--json") '"service":"wk\\u005cno"' 2
 
 Invoke-Test "ctrl_routine_probe" "wk_ctrl_routine_probe.exe" @() $null
 if (Test-Path (Join-Path $Dir "wk_ctrl_routine_probe_x86.exe")) {
@@ -126,6 +156,7 @@ Invoke-Test "cli_single" "wk_cli_single_test.exe" @((Join-Path $Dir "windows-kil
 $treeArgs = @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch)
 if (Test-Path (Join-Path $Dir "wk_tree_node_x86.exe")) { $treeArgs += (Join-Path $Dir "wk_tree_node_x86.exe") }
 Invoke-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null
+Invoke-Test "stress" "wk_stress_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 Invoke-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
 
 $total = $counts.PASS + $counts.FAIL + $counts.TIMEOUT
