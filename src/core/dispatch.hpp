@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+
 #include "windows_kill.h"
 
 namespace wk::core {
@@ -54,6 +56,7 @@ struct Outcome {
     wk_reason reason = WK_REASON_NONE; /* set when a method is NotAttempted, to explain why */
     bool not_attached = false;         /* the console attach failed; win32_error is its error */
     std::uint32_t notes = 0;           /* WK_NOTE_* for a delivered send, copied to wk_result.notes */
+    bool unsure = false;               /* a check's only: Delivered, but only the send tells whether it works */
 };
 
 using StrategyFn = Outcome (*)(const Request&);
@@ -62,6 +65,7 @@ struct Strategy {
     wk_method method;
     const char* name;
     StrategyFn run;
+    StrategyFn check = nullptr; /* the checks `run` makes before it sends, alone (strategies.hpp) */
 };
 
 /*
@@ -110,6 +114,19 @@ wk_result dispatch_send(const Request& request, std::uint32_t methods);
 
 /* Same as dispatch_send, but with the strategy table given. Unit tests use it to inject strategies. */
 wk_result dispatch_send_with(const Request& request, std::uint32_t methods, const Strategy* table, std::size_t count);
+
+/*
+ * What dispatch_send would do, with each method's check in place of the method: nothing is sent. Fills the result
+ * fields and the methods' checks of `explanation`; the rest is the caller's. May throw std::bad_alloc.
+ */
+void dispatch_explain(const Request& request, std::uint32_t methods, wk_explanation& explanation);
+
+/* Same as dispatch_explain, but with the strategy table given, for unit tests. */
+void dispatch_explain_with(const Request& request, std::uint32_t methods, const Strategy* table, std::size_t count,
+                           wk_explanation& explanation);
+
+/* Whether the target ignores Ctrl+C; empty if that can't be read. */
+std::optional<bool> target_ignores_ctrl_c(const Request& request);
 
 /*
  * wk_send, but for its result struct; may throw std::bad_alloc, with nothing sent. `cancelled` (may be null) is looked

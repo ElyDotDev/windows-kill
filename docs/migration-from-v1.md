@@ -114,6 +114,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `--service=NAME` | Stop a Windows service, as `sc stop` does, instead of signaling a PID |
 | `--json` | Print the result as one JSON object on stdout |
 | `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |
+| `--explain` | Say what the send would do and why, and send nothing |
 | `--trace` | Print each delivery attempt to stderr |
 | `--version` | Print the versions |
 

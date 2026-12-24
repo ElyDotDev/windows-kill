@@ -56,6 +56,27 @@ FROZEN(offsetof(wk_tree_result, count) == 12);
 FROZEN(offsetof(wk_tree_result, unopened) == 16);
 FROZEN(offsetof(wk_tree_result, entry_size) == 20);
 
+FROZEN(sizeof(wk_method_check) == 12);
+FROZEN(offsetof(wk_method_check, check) == 0);
+FROZEN(offsetof(wk_method_check, reason) == 4);
+FROZEN(offsetof(wk_method_check, win32_error) == 8);
+
+FROZEN(sizeof(wk_explanation) == 88);
+FROZEN(offsetof(wk_explanation, struct_size) == 0);
+FROZEN(offsetof(wk_explanation, status) == 4);
+FROZEN(offsetof(wk_explanation, method) == 8);
+FROZEN(offsetof(wk_explanation, win32_error) == 12);
+FROZEN(offsetof(wk_explanation, reason) == 16);
+FROZEN(offsetof(wk_explanation, notes) == 20);
+FROZEN(offsetof(wk_explanation, machine) == 24);
+FROZEN(offsetof(wk_explanation, subsystem) == 28);
+FROZEN(offsetof(wk_explanation, ignores_ctrl_c) == 32);
+FROZEN(offsetof(wk_explanation, others_on_console) == 36);
+FROZEN(offsetof(wk_explanation, kernel32) == 40);
+FROZEN(offsetof(wk_explanation, helper) == 52);
+FROZEN(offsetof(wk_explanation, window) == 64);
+FROZEN(offsetof(wk_explanation, terminate) == 76);
+
 FROZEN(WK_SIGBREAK == 1);
 FROZEN(WK_SIGINT == 2);
 FROZEN(WK_SIGCLOSE == 3);
@@ -105,6 +126,11 @@ FROZEN(WK_RESULT_SIZE_4_0 == 24u);
 FROZEN(WK_WAIT_OPTIONS_SIZE_4_0 == 16u);
 FROZEN(WK_PROCESS_RESULT_SIZE_4_0 == 40u);
 FROZEN(WK_TREE_RESULT_SIZE_4_0 == 24u);
+FROZEN(WK_EXPLANATION_SIZE_4_0 == 88u);
+FROZEN(WK_CHECK_NOT_TRIED == 0u);
+FROZEN(WK_CHECK_PASSED == 1u);
+FROZEN(WK_CHECK_UNSURE == 2u);
+FROZEN(WK_CHECK_REFUSED == 3u);
 FROZEN(WK_NO_WAIT == 0xFFFFFFFFu);
 FROZEN(WK_NO_FORCE == 0xFFFFFFFFu);
 FROZEN(WK_MAX_WAIT == 0xFFFFFFFEu);
@@ -135,6 +161,7 @@ int main(void) {
         "wk_send_tree_handle",
         "wk_free_results",
         "wk_stop_service",
+        "wk_explain",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {
