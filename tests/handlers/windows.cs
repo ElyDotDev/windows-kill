@@ -24,7 +24,7 @@ static class Program
             }
             else
             {
-                var window = new System.Windows.Window { Width = 300, Height = 200 };
+                var window = new System.Windows.Window { Width = 300, Height = 200, Content = "probe" }; // ContentRendered needs content
                 window.ContentRendered += (s, e) => Ready();
                 window.Closing += (s, e) => Log("Closing");
                 new System.Windows.Application().Run(window);

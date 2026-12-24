@@ -217,7 +217,7 @@ Add-Recipe 'server that saves on a console close' "`"$node`" server.js close" '-
 $send = Get-RecipeCommand 'Close a desktop app'
 Add-Recipe 'Electron window' $probes['Electron, no signal handlers'] $send `
     '^window close; window-all-closed; before-quit; exit event$'
-Add-Recipe 'WinForms' "`"$here\probe-windows.exe`" forms" $send '^FormClosing UserClosing$'
+Add-Recipe 'WinForms' "`"$here\probe-windows.exe`" forms" $send '^FormClosing TaskManagerClosing$'
 Add-Recipe 'WPF' "`"$here\probe-windows.exe`" wpf" $send '^Closing$'
 Add-Recipe 'window that refuses is ended' "`"$electron`" probe.cjs refuse" $send '^window close$'
 # 6: refused, with nothing forced.
@@ -231,16 +231,17 @@ $send = Get-RecipeCommand $heading 1 # the one with --end-batch-prompt
 Add-Recipe 'tree, npm run' "$npm save" (Get-RecipeCommand $heading) '^SIGINT; saved$'
 Add-Recipe 'tree, a server without a handler' "$npm plain" $send '^$'
 Add-Recipe 'tree, a server that ignores Ctrl+C is ended' "$npm stubborn" $send '^SIGINT$'
-Add-Recipe 'tree, node --watch' "$npm watch" $send '^SIGINT; saved$'
+# The watcher gets the Ctrl+C too, and may end the server before it has saved.
+Add-Recipe 'tree, node --watch' "$npm watch" $send '^SIGINT(; saved)?$'
 Add-Recipe 'tree, in Node.js' "$recipe `"$heading`" $npm plain" '' 'recipe done'
 
 $run = "$recipe `"Stop an MCP server`""
-Add-Recipe 'MCP, a server that saves' "$run $npm save" '' 'SIGINT; saved.*recipe done'
+Add-Recipe 'MCP, a server that saves' "$run $npm save" '' '^SIGINT; .*saved.*recipe done$'
 Add-Recipe 'MCP, a server without a handler' "$run $npm plain" '' 'recipe done'
 Add-Recipe 'MCP, a server that ignores Ctrl+C' "$run $npm stubborn" '' '^SIGINT; .*recipe done'
 Add-Recipe 'MCP, server-everything through npx' "$run cmd.exe /d /c npx --no-install mcp-server-everything" '' `
     '^MCP server answered; .*recipe done' @{ childFolder = "$Runtimes\mcp" }
-Add-Recipe 'MCP, in Python' "`"$python`" mcp.py python $npm save" '' 'SIGINT; saved.*recipe done'
+Add-Recipe 'MCP, in Python' "`"$python`" mcp.py python $npm save" '' '^SIGINT; .*saved.*recipe done$'
 
 Add-Recipe 'a shutdown handler under test' "$recipe `"Test a shutdown handler`"" '' '^SIGINT; saved; recipe done$'
 

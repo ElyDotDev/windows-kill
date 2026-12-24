@@ -3,7 +3,7 @@
 // Without a command, the recipe starts its own child.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const [doc, heading, ...command] = process.argv.slice(2);
@@ -29,7 +29,9 @@ try {
   if (command.length > 0) {
     const pipes = heading.startsWith('Stop an MCP server');
     const cwd = process.env.PROBE_CWD || undefined;
-    const child = spawn(command[0], command.slice(1), { cwd, stdio: pipes ? ['pipe', 'pipe', 'inherit'] : 'inherit' });
+    // Its stderr goes to a file next to the log: the only trace of a server that never answers.
+    const stdio = pipes ? ['pipe', 'pipe', openSync(process.env.PROBE_LOG + '.stderr', 'a')] : 'inherit';
+    const child = spawn(command[0], command.slice(1), { cwd, stdio });
     child.once('exit', (exit) => log('root exited ' + exit));
     if (pipes) {
       const params = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'probe', version: '0' } };
