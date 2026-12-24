@@ -1,0 +1,74 @@
+// Finding and loading the addon (src/native.ts), on every OS: a copy of dist/ next to an addon that is only a stand-in.
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import Module from 'node:module';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { version } from '../dist/version.js';
+import { scratch } from './helpers.js';
+
+const { _extensions: extensions } =
+  /** @type {{ _extensions: Record<'.node', (module: { exports: unknown }, file: string) => void> }} */ (
+    /** @type {unknown} */ (Module)
+  );
+
+/**
+ * loadNative of an installed copy whose addon, if any, says it is `addonVersion`; and the files it loaded.
+ * @param {import('node:test').TestContext} t
+ * @param {string} [addonVersion]
+ */
+async function installed(t, addonVersion) {
+  const dir = realpathSync(scratch()); // import() resolves links, and macOS's temporary folder is behind one
+  const loadAddon = extensions['.node'];
+  t.after(() => {
+    extensions['.node'] = loadAddon;
+    rmSync(dir, { recursive: true });
+  });
+  cpSync(fileURLToPath(new URL('../dist', import.meta.url)), join(dir, 'dist'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
+  const file = join(dir, 'prebuilds', `win32-${process.arch}`, 'windows_kill.node');
+  if (addonVersion !== undefined) {
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, '');
+  }
+  /** @type {string[]} */
+  const loaded = [];
+  extensions['.node'] = (module, from) => {
+    loaded.push(from);
+    module.exports = { version: () => addonVersion };
+  };
+  const { loadNative } = /** @type {typeof import('../dist/native.js')} */ (
+    await import(pathToFileURL(join(dir, 'dist', 'native.js')).href)
+  );
+  return { loadNative, loaded, file };
+}
+
+test('an install without the addon for this architecture says which one and where', async (t) => {
+  const { loadNative, loaded, file } = await installed(t);
+  assert.throws(loadNative, {
+    code: 'ERR_WINDOWS_KILL_NO_ADDON',
+    message:
+      `windows-kill has no prebuilt addon for win32-${process.arch} (looked for ${file}). ` +
+      'The package supports x64, ia32 and arm64.',
+  });
+  assert.deepEqual(loaded, []);
+});
+
+test("an addon of another version is refused, each time it's asked for", async (t) => {
+  const { loadNative } = await installed(t, '3.9.9');
+  for (let i = 0; i < 2; i++) {
+    assert.throws(loadNative, {
+      code: 'ERR_WINDOWS_KILL_ADDON_VERSION',
+      message: `windows-kill: the addon is version 3.9.9 but the package is ${version}; reinstall it.`,
+    });
+  }
+});
+
+test('the addon is loaded and checked once', async (t) => {
+  const { loadNative, loaded, file } = await installed(t, version);
+  const native = loadNative();
+  native.version = () => 'not read again';
+  assert.equal(loadNative(), native);
+  assert.deepEqual(loaded, [file]);
+});

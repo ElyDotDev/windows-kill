@@ -1,18 +1,12 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
-  "mutate": [
-    "src/**/*.ts",
-    "!src/index.ts"
-  ],
+  "mutate": ["src/**/*.ts", "!src/index.ts"],
   "testRunner": "command",
+  "buildCommand": "npm run build",
   "commandRunner": {
-    "command": "setsid --wait sh -c 'npm run build && node --test --test-concurrency=1 --test-skip-pattern=result-names.json test/portable.test.js test/properties.test.js'"
+    "command": "node test/mutation/run.js"
   },
-  "reporters": [
-    "clear-text",
-    "html",
-    "json"
-  ],
+  "reporters": ["clear-text", "html", "json"],
   "concurrency": 1,
   "tsconfigFile": "",
   "inPlace": true

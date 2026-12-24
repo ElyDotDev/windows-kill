@@ -74,6 +74,11 @@ test('options: replaceNodeKill defaults to true, only an exact true counts, the 
     assert.deepEqual(warned, ['WK_DEP0001', 'WK_DEP0001']);
   }
   {
+    const { host } = fakeHost();
+    const legacyKill = createLegacy(host)({ replaceNodeKill: true });
+    assert.equal(host.process.kill, legacyKill);
+  }
+  {
     const { host, warned } = fakeHost();
     createLegacy(host)({ replaceNodeKill: false, warmUp: true });
     assert.deepEqual(warned, ['WK_DEP0001', 'WK_DEP0003']);
@@ -122,9 +127,9 @@ test("errors: 0.3's messages, with code and cause", () => {
     );
   }
   // killSync, a stand-in here, isn't called for these. -1234 is a process group elsewhere.
-  for (const [pid, legacy] of /** @type {const} */ ([
-    [-1234, 'ESRCH'],
-    [0, 'ESYS'],
+  for (const [pid, legacy, code, message] of /** @type {const} */ ([
+    [-1234, 'ESRCH', 'ESRCH', 'kill ESRCH: no process -1234'],
+    [0, 'ESYS', 'ERR_WINDOWS_KILL_SYSTEM', "kill ERR_WINDOWS_KILL_SYSTEM: can't open process 0"],
   ])) {
     for (const signal of ['SIGINT', 'SIGBREAK']) {
       const { host, calls } = fakeHost();
@@ -136,6 +141,8 @@ test("errors: 0.3's messages, with code and cause", () => {
           assert.equal(/** @type {{ code?: unknown }} */ (error).code, legacy);
           assert.ok(error.cause instanceof wk.WindowsKillError);
           assert.equal(error.cause.pid, pid);
+          assert.equal(error.cause.code, code);
+          assert.equal(error.cause.message, message);
           return true;
         },
       );
@@ -192,4 +199,23 @@ test('WK_DEP0001 is printed once, and --no-deprecation silences it', () => {
   const silent = run('--no-deprecation');
   assert.equal(silent.status, 0, silent.stderr);
   assert.doesNotMatch(silent.stderr, /WK_DEP/);
+});
+
+test('each deprecation warning says what to use instead', () => {
+  const script = `
+    process.on('warning', ({ code, message }) => console.log(code + ' ' + message));
+    import('windows-kill').then(({ default: wk }) => wk({ warmUp: true }));`;
+  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  const run = spawnSync(process.execPath, ['-e', script], { cwd, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const removed = 'It will be removed in windows-kill 5.0.0.';
+  const expected = [
+    "WK_DEP0001 require('windows-kill')(options), the 0.3 interface, is deprecated: " +
+      `call kill() or killSync() from windows-kill instead. ${removed}`,
+    "WK_DEP0002 windows-kill's replaceNodeKill (on by default) replaces process.kill, and is deprecated: " +
+      `call kill() or killSync() from windows-kill instead of process.kill. ${removed}`,
+    `WK_DEP0003 windows-kill's warmUp option does nothing since 4.0.0. ${removed}`,
+  ];
+  // Off Windows the factory returns process.kill before it looks at the options.
+  assert.deepEqual(run.stdout.trim().split(/\r?\n/), process.platform === 'win32' ? expected : expected.slice(0, 1));
 });

@@ -15,6 +15,7 @@ import {
   scratch,
   rejection,
   startInOwnConsole,
+  started,
   startReady,
   targetEnv,
 } from './helpers.js';
@@ -657,6 +658,7 @@ test('a detached child ignores Ctrl+C, and the result says so', options, async (
     stdio: 'ignore',
     env: targetEnv(),
   });
+  started([], child);
   t.after(() => {
     child.kill();
   });
@@ -675,6 +677,7 @@ test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs
   const script =
     "process.on('SIGBREAK', () => process.exit(42)); require('fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 30000)";
   const child = spawn(process.execPath, ['-e', script, ready], { detached: true, stdio: 'ignore', env: targetEnv() });
+  started([], child);
   const exitCode = new Promise((resolve) => {
     child.on('exit', (code) => {
       resolve(code);

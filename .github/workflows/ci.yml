@@ -1678,14 +1678,15 @@ jobs:
   # tests; a change no test notices (a surviving mutant) shows a missing test. Reports only: surviving mutants
   # don't fail the run. The full report is the job's artifact; the summary page has the counts.
   mutation-node:
-    name: Mutation testing, npm (Stryker, weekly)
+    name: Mutation testing, npm on Linux (Stryker, weekly)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 240
-    defaults:
+    defaults: &mutation-node-defaults
       run:
+        shell: pwsh # Git Bash starts Windows programs with Ctrl+C turned off, and the targets would inherit it
         working-directory: bindings/node
-    steps:
+    steps: &mutation-node-steps
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
@@ -1696,16 +1697,34 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
-      # The portable and property tests (stryker.config.json): the off-Windows paths and the argument checks.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: node-prebuilds
+          path: bindings/node/prebuilds
+      # Off Windows, the off-Windows paths and the argument checks; on Windows, the real sends too, which
+      # test/mutation/guard.js lets reach only processes the tests started.
       - name: Stryker
         run: |
-          ./node_modules/.bin/stryker run | tee "$RUNNER_TEMP/stryker.txt"
-          { echo '### npm: mutation testing (Stryker)'; echo '```'; grep -E '^(File|All files|[ |]*[a-z]+\.ts|-+\|)' "$RUNNER_TEMP/stryker.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          npx --no stryker run | Tee-Object "$env:RUNNER_TEMP/stryker.txt"
+          $code = $LASTEXITCODE
+          $table = Get-Content "$env:RUNNER_TEMP/stryker.txt" | Select-String '^(File|All files|[ |]*[a-z]+\.ts|-+\|)'
+          "### npm on ${{ runner.os }}: mutation testing (Stryker)", '```', $table.Line, '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          exit $code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutation-node
+          name: mutation-node-${{ runner.os }}
           path: bindings/node/reports/mutation/
+
+  mutation-node-windows:
+    name: Mutation testing, npm on Windows (Stryker, weekly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: msvc # its prebuilt addons
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults: *mutation-node-defaults
+    steps: *mutation-node-steps
 
   mutation-dotnet:
     name: Mutation testing, NuGet (Stryker.NET, weekly)
