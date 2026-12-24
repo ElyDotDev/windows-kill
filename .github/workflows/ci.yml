@@ -36,6 +36,38 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  # The code samples of the READMEs and docs/recipes.md, compiled, type-checked or parsed against this commit, never
+  # run (scripts/check-samples.py): a renamed or removed option that a sample still uses fails here.
+  samples:
+    name: Code samples in the docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Build what the samples are checked against
+        run: |
+          cmake -S . -B out/check-linux -DWK_BUILD_TESTS=OFF
+          cmake --build out/check-linux --parallel
+          (cd bindings/node && npm ci --ignore-scripts && npm run build)
+          (cd bindings/java && mvn -B -ntp -q compile)
+          rustup target add x86_64-pc-windows-gnu
+      - name: Samples
+        run: scripts/check-samples.py
+
   # libFuzzer with the address and undefined-behavior sanitizers, a minute per target: the command
   # line's arguments (on Linux the library sends nothing, so only parsing runs) and the helper-folder check.
   fuzz:
@@ -442,6 +474,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/python
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -538,6 +572,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/node
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -817,6 +853,8 @@ jobs:
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -893,6 +931,8 @@ jobs:
     name: x64 npm and Python packages emulated on ARM64
     needs: msvc
     runs-on: windows-11-arm
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1031,6 +1071,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/rust
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1124,6 +1166,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/go
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1188,6 +1232,8 @@ jobs:
     defaults:
       run:
         working-directory: bindings/dotnet
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1211,8 +1257,6 @@ jobs:
         run: dotnet format WindowsKill/WindowsKill.csproj --verify-no-changes
       - name: Pack and test
         shell: pwsh
-        env:
-          WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
         run: |
           dotnet --list-sdks
           dotnet --info | Select-String 'RID:'
@@ -1263,6 +1307,8 @@ jobs:
         include:
           - { arch: x64, os: windows-latest, coverage: true }
           - { arch: arm64, os: windows-11-arm }
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -1320,6 +1366,8 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
