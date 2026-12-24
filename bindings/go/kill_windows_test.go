@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -251,8 +252,20 @@ func TestUnpackWritesTheEmbeddedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"windows_kill.dll"} {
-		want, _ := embedded.ReadFile(embeddedDir + "/" + name)
+	// What each architecture carries, as the Python wheels and the NuGet package do.
+	names := map[string][]string{
+		"amd64": {"windows_kill.dll", "wk-helper-x64.exe", "wk-helper-x86.exe"},
+		"386":   {"windows_kill.dll", "wk-helper-x86.exe"},
+		"arm64": {"windows_kill.dll", "wk-helper-arm64.exe"},
+	}[runtime.GOARCH]
+	if len(names) == 0 {
+		t.Fatalf("no list of files for %s", runtime.GOARCH)
+	}
+	for _, name := range names {
+		want, err := embedded.ReadFile(embeddedDir + "/" + name)
+		if err != nil {
+			t.Fatalf("not carried: %v", err)
+		}
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s: %v", name, err)
