@@ -12,7 +12,7 @@ It signals only processes that it started itself, by the PID that Windows gave i
 
 1. On the VM, once: `powershell -ExecutionPolicy Bypass -File install-runtimes.ps1`. It unpacks the runtimes into `C:\runtimes`, about 0.75 GB to download and 1.7 GB on disk. For a VM without internet, `-From` takes the same files from a folder.
 2. On Linux or WSL: `tests/handlers/build.sh <artifacts>`, with the binaries of a CI run (see the script).
-3. After the maintainer's yes, with the user logged on to the VM's desktop: `WK_KEY='<Windows path of the VM key>' tests/handlers/run-vm.sh <vm name>`. It takes 1 to 3 minutes. A second argument, a regex, picks cases by name.
+3. After the maintainer's yes, with the user logged on to the VM's desktop: `WK_KEY='<Windows path of the VM key>' tests/handlers/run-vm.sh <vm name>`. It takes 1 to 3 minutes. A second argument, a regex, picks cases by name. It exits with 0 only if every picked case finished and no recipe failed.
 
 ## What it uses
 

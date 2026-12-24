@@ -7,6 +7,7 @@
 # As scripts/run-vm-tests.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
 # scp.exe are, and one run goes on at a time. On the VM it uses C:\wk\handlers, emptied first, and the scheduled task
 # wk_handlers, ended and deleted however this script ends. The folder stays, with results.txt and logs\.
+# Exits 0 only if every selected case finished, no recipe failed, and the task was deleted.
 set -euo pipefail
 name="${1:?usage: run-vm.sh <vm name> [regex]}"
 only="${2:-.}"
@@ -38,8 +39,10 @@ on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 && ping -n 4 127.0.0.1 >nul & (if
 clean_up() {
     local code=$?
     trap '' INT TERM HUP
-    on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 & schtasks /Delete /TN wk_handlers /F >nul' ||
+    on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 & schtasks /Delete /TN wk_handlers /F >nul' || {
         echo "$name: the task wk_handlers could not be deleted; it may still run: check the VM" >&2
+        [[ "$code" -ne 0 ]] || code=1
+    }
     exit "$code"
 }
 trap clean_up EXIT
@@ -51,4 +54,6 @@ on_vm "schtasks /Create /TN wk_handlers /TR \"powershell -NoProfile -ExecutionPo
 # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
 on_vm 'powershell -NoProfile -Command "for ($i = 0; $i -lt 300 -and -not (Test-Path C:\wk\handlers\results.txt); $i++) { Start-Sleep -Seconds 2 }; Start-Sleep -Seconds 1; Get-Content C:\wk\handlers\results.txt"' |
     tee "$repo/out/handlers-results.txt"
-grep -q '^DONE:' "$repo/out/handlers-results.txt" || { echo "$name: did not finish"; exit 1; }
+# run.ps1 writes its DONE line also when it stops early.
+grep -Eq '^DONE: ([1-9][0-9]*) of \1 cases, 0 recipes failed,' "$repo/out/handlers-results.txt" ||
+    { echo "$name: a recipe failed, or not every case finished"; exit 1; }
