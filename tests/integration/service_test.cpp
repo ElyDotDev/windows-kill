@@ -7,10 +7,11 @@
  *     while the service is still stopping: exited 0, and nothing forced.
  *   - one that never stops: force_after ends its process, and the SCM then reports it stopped.
  *   - with windows-kill.exe given: its --service on a service that stops (--wait: exit 0), one that hangs
- *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended).
+ *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended), and the --json line of the
+ *     first and the last.
  * Installing a service needs administrator rights: without them the test says so and passes (CI runs it elevated).
  *
- * Usage: wk_service_test.exe <wk_test_service.exe> [windows-kill.exe]
+ * Usage: wk_service_test.exe <wk_test_service.exe> [windows-kill.exe <scratch dir>]
  */
 #include <windows.h>
 
@@ -62,6 +63,14 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
     }
     release(cli);
     return code;
+}
+
+/* Whether `json` is the command line's --json of a stop of `name` that worked: every field, and a pid that isn't 0. */
+bool stopped_json(const std::string& json, const std::string& name, bool forced) {
+    const std::string start = R"({"ok":true,"requested":true,"service":")" + name + R"(","pid":)";
+    const std::string rest = R"(,"method":"service","status":"requested","win32_error":0,"exited":true,"forced":)" +
+                             std::string(forced ? "true}" : "false}");
+    return json.starts_with(start) && !json.starts_with(start + "0") && json.find(rest) != std::string::npos;
 }
 
 void uninstall(SC_HANDLE manager, const std::wstring& name) {
@@ -139,8 +148,8 @@ void test_cancel_in_state(SC_HANDLE manager, const std::wstring& name, const std
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
-    if (argc != 2 && argc != 3) {
-        std::fprintf(stderr, "usage: wk_service_test <wk_test_service.exe> [windows-kill.exe]\n");
+    if (argc != 2 && argc != 4) {
+        std::fprintf(stderr, "usage: wk_service_test <wk_test_service.exe> [windows-kill.exe <scratch dir>]\n");
         return 2;
     }
     wk_process_result r{};
@@ -229,13 +238,17 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     uninstall(manager, stuck);
 
-    if (argc == 3) { /* the command line's --service, on services of its own names */
+    if (argc == 4) { /* the command line's --service, on services of its own names */
         const std::wstring cli = argv[2];
+        const std::wstring json_out = std::wstring(argv[3]) + L"\\service-json.txt";
+        const std::string narrow_tag = std::to_string(GetCurrentProcessId());
         const std::wstring cli_stops = L"wk-test-cli-stops-" + tag;
         if (install(manager, cli_stops, exe + L" stops")) {
-            const long code = run_cli(cli, L"--service=" + cli_stops + L" --wait=10000");
-            std::printf("--service --wait on a service that stops: exit=%ld\n", code);
+            const long code = run_cli_to_file(cli, L"--json --service=" + cli_stops + L" --wait=10000", json_out);
+            const std::string json = take_text(json_out);
+            std::printf("--service --wait on a service that stops: exit=%ld %s", code, json.c_str());
             CHECK(code == 0);
+            CHECK(stopped_json(json, "wk-test-cli-stops-" + narrow_tag, false));
         } else {
             ++failures;
         }
@@ -255,9 +268,12 @@ int wmain(int argc, wchar_t* argv[]) {
         uninstall(manager, cli_hangs);
         const std::wstring cli_forced = L"wk-test-cli-forced-" + tag;
         if (install(manager, cli_forced, exe + L" hangs")) {
-            const long code = run_cli(cli, L"--service=" + cli_forced + L" --force-after=1000");
-            std::printf("--service --force-after on a service that hangs: exit=%ld\n", code);
+            const long code =
+                run_cli_to_file(cli, L"--json --service=" + cli_forced + L" --force-after=1000", json_out);
+            const std::string json = take_text(json_out);
+            std::printf("--service --force-after on a service that hangs: exit=%ld %s", code, json.c_str());
             CHECK(code == 0);
+            CHECK(stopped_json(json, "wk-test-cli-forced-" + narrow_tag, true));
         } else {
             ++failures;
         }
