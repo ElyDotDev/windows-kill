@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `wk_wait_options`, `wk_process_result` and `wk_tree_result` can get new fields in 4.x without breaking a program built for 4.0, as `wk_options` and `wk_result` already could. The library takes their 4.0 sizes, the new `WK_WAIT_OPTIONS_SIZE_4_0`, `WK_PROCESS_RESULT_SIZE_4_0` and `WK_TREE_RESULT_SIZE_4_0`, and a `struct_size` or `entry_size` of 0 means that size. Nothing changes for programs built today; one that indexes the array from `wk_send_tree` should set `entry_size` to `sizeof(wk_process_result)`, since 0 stays the 4.0 size when the struct grows.
+
 ### Go, Java and Rust packages
 - They refuse a `LOCALAPPDATA` that isn't an absolute path, or starts with `\\?\` or `\\.\`, before writing anything. With a relative one, their files went under the current folder, and Go and Java loaded the DLL from there. Go and Java now fail with an error that says so; in Rust the methods that need a helper report it missing, as when `LOCALAPPDATA` isn't set. Java's `-Dwindowskill.dir` follows the same rule, so a relative folder there is refused too.
 - A process above medium integrity, or one whose level can't be read, no longer uses the folder in the user's profile, as an elevated one doesn't: a program with `uiAccess`, or a service that Windows doesn't report as elevated. Give it the files as an elevated program does: next to the program in Go, with `-Dwindowskill.dir` in Java, with `set_helper_dir` in Rust.
