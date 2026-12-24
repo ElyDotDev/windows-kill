@@ -1,6 +1,6 @@
 # Builds and tests every push to develop or master, and every pull request: the library, the command
-# line tool, the npm package (bindings/node) and the Python package (bindings/python). Also weekly on develop, so a
-# new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
+# line tool, the package of each language in bindings/, and the package-manager packages in packaging/. Also weekly
+# on develop, so a new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
 name: CI
 
 on:
@@ -502,9 +502,6 @@ jobs:
           python -m coverage xml -o "$env:RUNNER_TEMP/python-coverage.xml"
           exit $code
 
-  # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
-  # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
-  # process (through wk-helper-x86.exe).
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.coverage && !cancelled()
         with:
@@ -523,6 +520,9 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+  # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
+  # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
+  # process (through wk-helper-x86.exe).
   node-windows:
     name: npm package on Windows (Node ${{ matrix.node }} ${{ matrix.arch }})
     needs: msvc
@@ -600,9 +600,6 @@ jobs:
           '```' >> $env:GITHUB_STEP_SUMMARY
           exit $code
 
-  # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
-  # Electron's main process, and in an Electron app packaged by electron-builder with the README's
-  # asarUnpack, so the helper programs run from app.asar.unpacked.
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.coverage && !cancelled()
         with:
@@ -621,6 +618,9 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+  # Bun and Electron: the packed package installed in an app, and test/runtime-smoke.js run in Bun, in
+  # Electron's main process, and in an Electron app packaged by electron-builder with the README's
+  # asarUnpack, so the helper programs run from app.asar.unpacked.
   node-runtimes:
     name: npm package in Bun and Electron
     needs: msvc
@@ -696,7 +696,6 @@ jobs:
           Get-Content "$env:RUNNER_TEMP/packaged.txt", "$env:RUNNER_TEMP/packaged-err.txt"
           if ($app.ExitCode -ne 0) { throw "the packaged app exited with $($app.ExitCode)" }
 
-  # ARM64 built and tested on an ARM64 machine.
   # The library's unit and integration tests on the previous Windows Server (windows-latest is the newest):
   # console behavior changes between Windows versions.
   msvc-2022:
@@ -808,6 +807,7 @@ jobs:
           Copy-Item (Join-Path (Split-Path $cl) clang_rt.asan_dynamic-x86_64.dll) "$env:SystemRoot\System32"
           ctest --test-dir build-asan -C Release --output-on-failure --timeout 600
 
+  # ARM64 built and tested on an ARM64 machine.
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
