@@ -186,7 +186,10 @@ wk_status deliver(const wk_result& r, wk_result* out) {
     return r.status;
 }
 
-wk_result send_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
+} // namespace
+
+wk_result wk::core::send_by_pid(std::uint32_t pid, wk_signal sig, const wk_options* opts,
+                                const std::atomic<bool>* cancelled) {
     if (!wk::core::valid_pid(pid) || !valid_signal(sig)) {
         return invalid();
     }
@@ -215,11 +218,16 @@ wk_result send_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
     if (process != nullptr && wk::core::target_exited(process)) {
         return no_such_process();
     }
+    if (cancelled != nullptr && *cancelled) {
+        return with_status(WK_ERR_CANCELLED);
+    }
 
     wk::core::Request request{pid, sig, flags, close_end_ms};
     request.process = process;
     return wk::core::dispatch_send(request, methods);
 }
+
+namespace {
 
 /* wk_process_exists: open the process as a send would, and see that it hasn't exited. Nothing is sent. */
 wk_result exists_by_pid(uint32_t pid) {
@@ -285,7 +293,7 @@ wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, w
      * a method sends: a method that sent ends the chain at once. So an error is a truthful answer.
      */
     try {
-        return deliver(send_by_pid(pid, sig, opts), result);
+        return deliver(wk::core::send_by_pid(pid, sig, opts), result);
     } catch (...) {
         return deliver(out_of_memory(), result);
     }

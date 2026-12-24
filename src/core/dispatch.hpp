@@ -1,6 +1,7 @@
 #ifndef WK_CORE_DISPATCH_HPP
 #define WK_CORE_DISPATCH_HPP
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include "windows_kill.h"
@@ -40,6 +41,11 @@ struct Request {
      * WINDOW_CLOSE uses KERNEL32_LOOKUP's for console programs, does so only if that one is enabled.
      */
     std::uint32_t methods = 0;
+    /*
+     * TERMINATE, for a caller that holds a lock: set to true if the process can't be ended because it is exiting
+     * already, instead of waiting for it here. nullptr: wait.
+     */
+    bool* exiting = nullptr;
 };
 
 struct Outcome {
@@ -104,6 +110,13 @@ wk_result dispatch_send(const Request& request, std::uint32_t methods);
 
 /* Same as dispatch_send, but with the strategy table given. Unit tests use it to inject strategies. */
 wk_result dispatch_send_with(const Request& request, std::uint32_t methods, const Strategy* table, std::size_t count);
+
+/*
+ * wk_send, but for its result struct; may throw std::bad_alloc, with nothing sent. `cancelled` (may be null) is looked
+ * at once the target is open, last before the send: WK_ERR_CANCELLED if it is set.
+ */
+wk_result send_by_pid(std::uint32_t pid, wk_signal sig, const wk_options* opts,
+                      const std::atomic<bool>* cancelled = nullptr);
 
 } // namespace wk::core
 

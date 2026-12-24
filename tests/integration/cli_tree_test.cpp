@@ -583,6 +583,16 @@ void late_children_case(const std::wstring& cli, int burst, int until, bool all_
                 code, text.size());
     CHECK(text.find("\"pid\":" + std::to_string(pid) + ",") != std::string::npos);
     if (all_ended) {
+        if (code != 0) { /* what kept it from being ok */
+            std::printf("  %s\n", text.substr(0, text.find(",\"processes\"")).c_str());
+            for (std::size_t at = text.find("{\"ok\":", 1); at != std::string::npos;
+                 at = text.find("{\"ok\":", at + 1)) {
+                const std::string entry = text.substr(at, text.find('}', at) + 1 - at);
+                if (entry.find("{\"ok\":true,") != 0 || entry.find("\"exited\":true") == std::string::npos) {
+                    std::printf("  %s\n", entry.c_str());
+                }
+            }
+        }
         CHECK(code == 0 && text.find("{\"ok\":true,") == 0);
         CHECK(text.find("\"pid\":" + std::to_string(late) + ",") != std::string::npos);
         CHECK(job.empties(10000));

@@ -2,7 +2,7 @@
  * Test process tree for the --tree / --descendants-only tests: each node starts the next one on the same
  * console, so a tree of depth 2 is root -> child -> grandchild, all sharing one console.
  *
- * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit | ignore-ctrl-c | late-on-signal |
+ * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit | ignore-ctrl-c | late-on-signal[=<n>] |
  *                                                 late-locked | late-on-exit=<n> | late-then-exit=<n>]
  *
  * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
@@ -15,7 +15,7 @@
  *
  * The others start processes later, for the tests of a forced end, and but for the last don't exit by themselves
  * before the 30 seconds:
- *   late-on-signal: at its first signal, a node <name>l with a child of its own (<name>lc).
+ *   late-on-signal[=<n>]: at its first signal, a node <name>l with a chain of n (default 1) below it (<name>lc, ...).
  *   late-locked: at its first signal, a node <name>l that no one may open by PID (an empty DACL).
  *   late-on-exit=<n>: once its child has exited, n nodes <name>l0, <name>l1, ... one right after the other.
  *   late-then-exit=<n>: the same, and then it exits with 0.
@@ -109,10 +109,12 @@ int wmain(int argc, wchar_t* argv[]) {
 
     const std::wstring mode = argc == 5 ? argv[4] : L"";
     const bool locked = mode == L"late-locked";
-    const bool late_on_signal = mode == L"late-on-signal" || locked;
+    const bool late_on_signal = mode.rfind(L"late-on-signal", 0) == 0 || locked;
+    const std::size_t value = mode.find(L'=');
+    const int late_depth = locked ? 0 : value != std::wstring::npos ? _wtoi(mode.c_str() + value + 1) : 1;
     const bool then_exit = mode.rfind(L"late-then-exit=", 0) == 0;
     const bool late_on_exit = mode.rfind(L"late-on-exit=", 0) == 0 || then_exit;
-    int late = late_on_signal ? 1 : late_on_exit ? _wtoi(mode.c_str() + mode.find(L'=') + 1) : 0;
+    int late = late_on_signal ? 1 : late_on_exit ? late_depth : 0;
 
     HANDLE child = nullptr;
     if (depth > 0) {
@@ -136,7 +138,7 @@ int wmain(int argc, wchar_t* argv[]) {
                     !SetSecurityDescriptorDacl(&sd, TRUE, &empty_dacl, FALSE)) {
                     return 6;
                 }
-                start_node(dir, name + L"l", locked ? 0 : 1, locked ? &no_one : nullptr);
+                start_node(dir, name + L"l", late_depth, locked ? &no_one : nullptr);
             } else if (late > 0 && late_on_exit && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
                 for (int i = 0; i < late; ++i) {
                     start_node(dir, name + L"l" + std::to_wstring(i), 0);

@@ -30,7 +30,19 @@ Outcome terminate(const Request& request) {
     }
     const UINT code = (request.flags & WK_FLAG_CTRL_C_EXIT_CODE) != 0 ? static_cast<UINT>(STATUS_CONTROL_C_EXIT) : 1;
     if (!TerminateProcess(process.get(), code)) {
-        return {Attempt::Failed, GetLastError()};
+        const DWORD refused = GetLastError();
+        /*
+         * The right to end it was granted above, so access denied now means that it is exiting already. Given time to
+         * finish, it is reported as gone (see dispatch), not as one that may not be ended.
+         */
+        if (refused == ERROR_ACCESS_DENIED && request.process != nullptr) {
+            if (request.exiting != nullptr) {
+                *request.exiting = true;
+            } else if (WaitForSingleObject(static_cast<HANDLE>(request.process), kExitingWaitMs) == WAIT_OBJECT_0) {
+                return {Attempt::Failed, 0};
+            }
+        }
+        return {Attempt::Failed, refused};
     }
     return {Attempt::Delivered, 0};
 }
