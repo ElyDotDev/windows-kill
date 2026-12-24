@@ -53,16 +53,21 @@ wk::core::Tree::~Tree() {
 
 wk::core::Tree::~Tree() = default;
 
-wk_status wk::core::walk_tree(void*, Tree&) {
+bool wk::core::list_processes(std::vector<Entry>&) {
+    return false;
+}
+
+wk_status wk::core::walk_tree(void*, Tree&, ListProcesses) {
     return WK_ERR_SYSTEM; /* no processes to look through off Windows */
 }
 
-bool wk::core::has_running_child(void*) {
+bool wk::core::has_running_child(void*, ListProcesses) {
     return true;
 }
 
 std::uint32_t wk::core::open_new_children(const std::vector<void*>&, const std::vector<void*>&, void*,
-                                          std::vector<void*>&, std::size_t, std::vector<std::uint32_t>&) {
+                                          std::vector<void*>&, std::size_t, std::vector<std::uint32_t>&,
+                                          ListProcesses) {
     return 0;
 }
 
@@ -109,13 +114,7 @@ public:
     bool root_untracked = false;
 };
 
-/* A process in a snapshot. */
-struct Entry {
-    DWORD pid;
-    DWORD parent_pid;
-    bool console_host;
-    bool shell;
-};
+using wk::core::Entry;
 
 /* The programs a console runs in: never signaled as a descendant (see the top of the file). */
 bool is_console_host(const wchar_t* exe) {
@@ -162,7 +161,8 @@ private:
  * order found (breadth first), with `kept` false for those the second snapshot dropped. One pass over
  * each snapshot: the children of each parent come from a map built once.
  */
-wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::uint32_t>& unopened) {
+wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::uint32_t>& unopened,
+                           wk::core::ListProcesses list) {
     unopened.clear();
     const DWORD target_pid = GetProcessId(target);
     std::uint64_t target_start = 0;
@@ -174,7 +174,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
     const bool self_start_known = wk::core::process_start_time(GetCurrentProcess(), self_start);
 
     std::vector<Entry> first;
-    if (!Snapshot().read(first)) {
+    if (!list(first)) {
         return WK_ERR_SYSTEM;
     }
     std::unordered_map<DWORD, std::vector<std::size_t>> children_of;
@@ -252,7 +252,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
         return WK_OK;
     }
     std::vector<Entry> second;
-    if (!Snapshot().read(second)) {
+    if (!list(second)) {
         return WK_ERR_SYSTEM;
     }
     std::unordered_map<DWORD, std::size_t> in_second;
@@ -353,12 +353,16 @@ void clear_outputs(std::uint32_t* count, std::uint32_t* unopened) {
 
 #if defined(_WIN32)
 
-bool wk::core::has_running_child(void* process) {
+bool wk::core::list_processes(std::vector<Entry>& out) {
+    return Snapshot().read(out);
+}
+
+bool wk::core::has_running_child(void* process, ListProcesses list_all) {
     const DWORD pid = GetProcessId(static_cast<HANDLE>(process));
     std::uint64_t start = 0;
     std::vector<Entry> list;
     try {
-        if (!Snapshot().read(list)) {
+        if (!list_all(list)) {
             return true;
         }
     } catch (...) { /* out of memory: called after a send, so say "running" rather than lose the results */
@@ -391,9 +395,9 @@ bool wk::core::has_running_child(void* process) {
 
 std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, const std::vector<void*>& known,
                                           void* root, std::vector<void*>& found, std::size_t room,
-                                          std::vector<std::uint32_t>& unopened) {
+                                          std::vector<std::uint32_t>& unopened, ListProcesses list_all) {
     std::vector<Entry> list;
-    if (!Snapshot().read(list)) {
+    if (!list_all(list)) {
         const DWORD error = GetLastError();
         return error != 0 ? error : ERROR_GEN_FAILURE;
     }
@@ -450,9 +454,9 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
     return 0;
 }
 
-wk_status wk::core::walk_tree(void* target, Tree& tree) {
+wk_status wk::core::walk_tree(void* target, Tree& tree, ListProcesses list) {
     OpenedNodes opened;
-    const wk_status status = find_descendants(static_cast<HANDLE>(target), opened, tree.unopened);
+    const wk_status status = find_descendants(static_cast<HANDLE>(target), opened, tree.unopened, list);
     if (status != WK_OK) {
         return status;
     }
