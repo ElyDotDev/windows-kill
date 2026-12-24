@@ -291,7 +291,7 @@ def _run_one(
         wait = None if wait_ms is None else wait_ms / 1000
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]
     code = _EXIT_CODES[result.status]
-    if _not_ended(result) or (result.ok and result.exited is False):
+    if _not_ended(result) or (wait_ms is not None and result.ok and result.exited is False):
         code = _STILL_RUNNING
     if as_json:
         print(_json(result, result.ok))
@@ -356,7 +356,7 @@ def _run_tree(
     for entry in result.processes:
         if code == 0 and not entry.skipped and entry.status != "no-such-process":
             code = _STILL_RUNNING if _not_ended(entry) else _EXIT_CODES[entry.status]
-    if code == 0 and any(p.exited is False for p in result.processes):
+    if code == 0 and wait_ms is not None and any(p.exited is False for p in result.processes):
         code = _STILL_RUNNING
     if as_json:
         print(_json(result, code == 0))

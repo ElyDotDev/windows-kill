@@ -599,7 +599,8 @@ def test_the_command_reports_the_wait(
 def test_the_command_exit_codes(monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], code: int) -> None:
     monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: a_result(**changes))
     assert main(["-SIGINT", "--wait=10", "4"]) == code
-    assert main(["-SIGINT", "--json", "4"]) == code
+    # Without --wait, still running is no failure.
+    assert main(["-SIGINT", "--json", "4"]) == (0 if changes == {"exited": False} else code)
 
 
 def test_a_process_that_exits_after_its_forced_end_failed_is_a_success(
@@ -651,6 +652,22 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
         (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="no-such-process")), 0, "already exited", ""),
         (["--tree"], a_tree("ok", 0, an_entry(pid=5, process_not_ended=True)), 8, "Signal sent.", "could not be ended"),
         (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="permission")), 4, "", "Error: "),
+        # A forced end that couldn't look for later children: an entry for no process.
+        (
+            ["--tree", "--force-after=5"],
+            a_tree("ok", 0, an_entry(pid=0, ok=False, status="system", method=None, win32_error=1223)),
+            7,
+            "",
+            "Error: can't look for children started later, so some may still be running (win32 error 1223).",
+        ),
+        # Still running, but no wait was asked for: a cmd.exe ended at its batch prompt that takes its time to exit.
+        (
+            ["--tree", "--end-batch-prompt"],
+            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=False)),
+            0,
+            "Ending process 5",
+            "",
+        ),
         (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=False)), 8, "still running after 10 ms", ""),
         (["--tree", "--wait=10"], a_tree("ok", 0, an_entry(pid=5, exited=True)), 0, "Process 5 has exited.", ""),
         # A cmd.exe ended at its batch prompt: its exit, or that it is still running, but no force line.
@@ -789,6 +806,19 @@ def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
     assert not noted.process_not_ended
     assert not noted.others_may_have_received
     assert not _api._from_native(request, _native.Outcome(pid=4)).ctrl_c_ignored
+
+
+def test_a_tree_entry_for_no_process_keeps_pid_0() -> None:
+    request = _api._prepare(4, "SIGINT", wait=None, force_after=1, methods=None, trace=False, tree=True)
+    ended = _native.Outcome(pid=4, method=0x20, exited=1, forced=True)
+    no_look = _native.Outcome(pid=0, status=6, win32_error=1223)
+    tree = _api._from_native_tree(request, _native.TreeOutcome(entries=[ended, no_look]))
+    assert [(p.pid, p.status) for p in tree.processes] == [(4, "ok"), (0, "system")]
+    assert not tree.ok
+    with pytest.raises(wk.WindowsKillError, match="can't look for children started later") as caught:
+        _api._finish_tree(tree, True, True)
+    assert caught.value.code == "ERR_WINDOWS_KILL_SYSTEM"
+    assert _api._from_native(request, no_look).pid == 4  # a single send falls back to the PID it was given
 
 
 def test_the_break_fallback_flag_and_note_match_the_header() -> None:
@@ -1053,6 +1083,14 @@ def test_a_tree_and_its_entries_are_logged(caplog: pytest.LogCaptureFixture) -> 
     assert caplog.messages[0] == "kill_tree pid 4 signal SIGINT: list ok, ok True, 2 processes, 1 unopened"
     assert caplog.messages[1].startswith("kill_tree entry pid 5")
     assert caplog.messages[2].startswith("kill_tree entry (skipped) pid 6")
+
+
+def test_signal_0_takes_no_wait() -> None:
+    for wait in (0, 1):
+        with pytest.raises(ValueError, match="wait does not apply to signal 0"):
+            wk.kill(NO_SUCH_PID, 0, wait=wait)
+        with pytest.raises(ValueError, match="wait does not apply to signal 0"):
+            asyncio.run(wk.kill_async(NO_SUCH_PID, 0, wait=wait))
 
 
 @pytest.mark.skipif(not IS_WINDOWS, reason="signal 0 is Windows' own number")

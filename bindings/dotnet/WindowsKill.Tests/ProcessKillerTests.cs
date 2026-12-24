@@ -280,6 +280,46 @@ public sealed class ProcessKillerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(none, Signal.Int, negative, cancelled));
     }
 
+    // Wrong arguments come before a cancelled token: the ones the package checks, and the library's own rules.
+    [Fact]
+    public async System.Threading.Tasks.Task WrongArgumentsComeBeforeACancelledToken()
+    {
+        const int missing = 0x7FFFFFF0;
+        var cancelled = new CancellationToken(true);
+        using var none = new Process();
+        var calls = new Func<Signal, KillOptions, System.Threading.Tasks.Task>[]
+        {
+            (s, o) => System.Threading.Tasks.Task.FromResult(ProcessKiller.Kill(missing, s, o, cancelled)),
+            (s, o) => System.Threading.Tasks.Task.FromResult(ProcessKiller.Kill(none, s, o, cancelled)),
+            (s, o) => System.Threading.Tasks.Task.FromResult(ProcessKiller.KillTree(missing, s, o, cancelled)),
+            (s, o) => System.Threading.Tasks.Task.FromResult(ProcessKiller.KillTree(none, s, o, cancelled)),
+            (s, o) => ProcessKiller.KillAsync(missing, s, o, cancelled),
+            (s, o) => ProcessKiller.KillAsync(none, s, o, cancelled),
+            (s, o) => ProcessKiller.KillTreeAsync(missing, s, o, cancelled),
+            (s, o) => ProcessKiller.KillTreeAsync(none, s, o, cancelled),
+            (_, o) => System.Threading.Tasks.Task.FromResult(ProcessKiller.StopService("wk-no-such-service", o, cancelled)),
+            (_, o) => ProcessKiller.StopServiceAsync("wk-no-such-service", o, cancelled),
+        };
+        var second = TimeSpan.FromSeconds(1);
+        foreach (var call in calls)
+        {
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => call(Signal.Int, new KillOptions { Wait = -second }));
+            foreach (var wrong in new[] { new KillOptions { Methods = Methods.None }, new KillOptions { Wait = second, ForceAfter = 2 * second } })
+            {
+                var e = await Assert.ThrowsAsync<WindowsKillException>(() => call(Signal.Int, wrong));
+                Assert.Equal(KillStatus.InvalidArgument, e.Status);
+            }
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call(Signal.Int, new KillOptions { Wait = second }));
+        }
+        var pid = await Assert.ThrowsAsync<WindowsKillException>(() => ProcessKiller.KillAsync(missing + 1, Signal.Int, null, cancelled));
+        Assert.Equal(KillStatus.InvalidArgument, pid.Status);
+
+        // A cancelled task, not a failed one.
+        var task = ProcessKiller.KillAsync(missing, Signal.Int, null, cancelled);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.True(task.IsCanceled);
+    }
+
     [Fact]
     public void ATreeSkipsItsCmdAndEndsWithItsChild()
     {

@@ -85,10 +85,14 @@ test('argument checks', async () => {
 });
 
 // The same call without the option fails the same way: false changes nothing.
-test('killTree accepts allowConsoleWide: false', async () => {
+test('killTree accepts allowConsoleWide: false and closeEndsProcess: false', async () => {
   const code = isWindows ? 'ESRCH' : 'ENOTSUP';
-  await assert.rejects(wk.killTree(noSuchPid, 'SIGINT', { allowConsoleWide: false }), { code });
-  assert.throws(() => wk.killTreeSync(noSuchPid, 'SIGINT', { allowConsoleWide: false }), { code });
+  for (const off of /** @type {const} */ ([{ allowConsoleWide: false }, { closeEndsProcess: false }])) {
+    for (const signal of /** @type {const} */ (['SIGINT', 'SIGCLOSE'])) {
+      await assert.rejects(wk.killTree(noSuchPid, signal, off), { code });
+      assert.throws(() => wk.killTreeSync(noSuchPid, signal, off), { code });
+    }
+  }
 });
 
 test('cancelSignal aborted before the call: nothing is sent', async () => {
@@ -163,7 +167,7 @@ function withAddon(members, body) {
     fs.existsSync = () => true;
     syncBuiltinESMExports();
     Module._load = () => addon;
-    const { killSync, stopServiceSync } = await import('windows-kill');
+    const { kill, killSync, killTree, killTreeSync, stopServiceSync } = await import('windows-kill');
     ${body}`;
   const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
@@ -218,6 +222,73 @@ test('a service stop names its method once the stop was asked for', () => {
       [false, 'system', null],
       [code, null],
     ],
+    stderr,
+  );
+});
+
+test('a tree entry for no process keeps PID 0', () => {
+  const { stdout, stderr } = withAddon(
+    `tree: () => ({ status: 0, win32Error: 0, unopened: 0, entries: [
+      { pid: ${noSuchPid}, skipped: false, status: 0, method: 0x20, win32Error: 0, reason: 0, notes: 0, exited: 1, forced: true },
+      { pid: 0, skipped: false, status: 6, method: 0, win32Error: 1223, reason: 0, notes: 0, exited: -1, forced: false },
+    ] }),
+    send: () => ({ pid: 0, skipped: false, status: 0, method: 2, win32Error: 0, reason: 0, notes: 0, exited: -1, forced: false })`,
+    `
+    const { ok, processes } = killTreeSync(${noSuchPid}, 'SIGINT', { forceAfter: 1, reject: false });
+    const outcomes = [ok, processes.map((p) => [p.pid, p.status])];
+    try {
+      killTreeSync(${noSuchPid}, 'SIGINT', { forceAfter: 1 });
+    } catch (error) {
+      outcomes.push(error.code, error.message);
+    }
+    console.log(JSON.stringify([...outcomes, killSync(${noSuchPid}, 'SIGINT').pid]));`,
+  );
+  assert.deepEqual(
+    JSON.parse(stdout || 'null'),
+    [
+      false,
+      [
+        [noSuchPid, 'ok'],
+        [0, 'system'],
+      ],
+      'ERR_WINDOWS_KILL_SYSTEM',
+      "kill ERR_WINDOWS_KILL_SYSTEM: can't look for children started later, so some may still be running " +
+        '(win32 error 1223)',
+      noSuchPid, // a single send falls back to the PID it was given
+    ],
+    stderr,
+  );
+});
+
+test('aborted before the call: the library is asked with its cancel set, and wrong arguments win', () => {
+  // As the library answers with a set cancel: 1 (invalid argument) for a PID Windows never gives out, else 9.
+  const { stdout, stderr } = withAddon(
+    `send: (...args) => answer(args, { skipped: false, method: 0, reason: 0, notes: 0, exited: -1, forced: false }),
+    tree: (...args) => answer(args, { unopened: 0, entries: [] }),
+    exists: (pid) => ({ pid, skipped: false, status: pid % 4 ? 1 : 0, method: 0, win32Error: 0, reason: 0, notes: 0, exited: -1, forced: false })`,
+    `
+    function answer(args, rest) {
+      if (args[7] !== true || args[8] !== true) throw new Error('not cancelled from the start');
+      return Promise.resolve({ pid: args[0], status: args[0] % 4 ? 1 : 9, win32Error: 0, ...rest });
+    }
+    const cancelSignal = AbortSignal.abort();
+    const outcomes = [];
+    for (const [call, signals] of [[kill, ['SIGINT', 'SIGHUP', 0]], [killTree, ['SIGINT', 'SIGHUP']]]) {
+      for (const signal of signals) {
+        for (const target of [${noSuchPid}, { pid: ${noSuchPid}, exitCode: 0 }, 5]) {
+          outcomes.push(await call(target, signal, { cancelSignal }).then(() => 'sent', (error) => error.code));
+        }
+      }
+    }
+    outcomes.push((await kill(5, 'SIGINT', { cancelSignal, reject: false })).status);
+    outcomes.push((await killTree(5, 'SIGINT', { cancelSignal, reject: false })).listStatus);
+    console.log(JSON.stringify(outcomes));`,
+  );
+  const abort = ['ABORT_ERR', 'ABORT_ERR', 'EINVAL'];
+  const unsupported = ['EINVAL', 'EINVAL', 'EINVAL'];
+  assert.deepEqual(
+    JSON.parse(stdout || 'null'),
+    [...abort, ...unsupported, ...abort, ...abort, ...unsupported, 'invalid-argument', 'invalid-argument'],
     stderr,
   );
 });
