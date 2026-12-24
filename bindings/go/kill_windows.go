@@ -120,6 +120,41 @@ func StopService(ctx context.Context, name string, opts *Options) (KillResult, e
 // with children is skipped (see KillTreeEntry.Skipped). The error is an *Error only when the tree couldn't be
 // listed, with nothing sent; each process's own result is in KillTreeResult.Processes.
 func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
+	return killTree(ctx, 0, pid, sig, opts)
+}
+
+// KillTreeHandle is KillTree for a process you hold a handle to: while the handle is open, its PID can't go to another
+// process, so the tree is its own, also once it has exited: the children it left running are signaled, and its own
+// entry has NoSuchProcess. The handle needs PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, and PROCESS_TERMINATE to
+// force. It is not closed. One without that access, or to this process, is an *Error with InvalidArgument, and nothing
+// is sent. Added in 4.0.0-beta.22.
+func KillTreeHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (KillTreeResult, error) {
+	return killTree(ctx, process, 0, sig, opts)
+}
+
+// killTreeProcess is KillTreeProcess for a p that isn't nil: through its handle with Go 1.26 or later, which gives it
+// out, and otherwise by its PID, which the handle p holds keeps from any other process. This process itself always goes by
+// its PID, which is its own while it runs: the library refuses a handle to it, as that may be a failed call's
+// InvalidHandle, but p leaves no doubt.
+func killTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (tree KillTreeResult, err error) {
+	if holder, ok := any(p).(interface{ WithHandle(func(uintptr)) error }); ok && p.Pid != os.Getpid() {
+		if holder.WithHandle(func(h uintptr) { tree, err = killTree(ctx, syscall.Handle(h), uint32(p.Pid), sig, opts) }) != nil {
+			return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)} // waited for, or released
+		}
+		return tree, err
+	}
+	// Signal 0 sends nothing; it tells whether p's handle is closed: ErrProcessDone once waited for, EINVAL once
+	// released (Wait releases it too, since Go 1.23).
+	if err := p.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL) {
+		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)}
+	}
+	tree, err = killTree(ctx, 0, uint32(p.Pid), sig, opts)
+	runtime.KeepAlive(p) // its finalizer would close the handle that holds the PID
+	return tree, err
+}
+
+// killTree sends to the tree of process, or, when that is 0, of pid, which is also the PID an *Error names.
+func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
 		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: pid}
@@ -129,8 +164,12 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillT
 	}
 	var entries *processResult
 	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
+	send, root := procSendTree, uintptr(pid)
+	if process != 0 {
+		send, root = procSendTreeHandle, uintptr(process)
+	}
 	err := withCancel(ctx, func(cancel uintptr) uintptr {
-		status, _, _ := procSendTree.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+		status, _, _ := send.Call(root, uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
 			uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
 		return status
 	})
@@ -198,6 +237,7 @@ var (
 	procSendWait       *syscall.Proc
 	procSendWaitHandle *syscall.Proc
 	procSendTree       *syscall.Proc
+	procSendTreeHandle *syscall.Proc
 	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
 	procProcessExists  *syscall.Proc
@@ -267,6 +307,7 @@ func open(path string) error {
 		"wk_send_wait":        &procSendWait,
 		"wk_send_wait_handle": &procSendWaitHandle,
 		"wk_send_tree":        &procSendTree,
+		"wk_send_tree_handle": &procSendTreeHandle,
 		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
 		"wk_process_exists":   &procProcessExists,

@@ -517,12 +517,12 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * may come too late, and a tree that has begun to get the signal gets all of it. A signal already sent can't
  * be taken back: that includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part
  * of the signal.
- * wk_send_wait, wk_send_wait_handle, wk_send_tree and wk_stop_service check in one order, since 4.0.0-beta.22:
+ * wk_send_wait, wk_send_tree, their _handle forms and wk_stop_service check in one order, since 4.0.0-beta.22:
  *   1. the arguments themselves (a PID, signal or options that can't be right, a NULL handle, no service name):
  *      WK_ERR_INVALID_ARGUMENT, cancel set or not;
  *   2. the cancel: if it is set, WK_ERR_CANCELLED, also when the process or service doesn't exist or can't be opened;
- *   3. the target, and what only a look at it tells: a handle that isn't a process's or lacks the access, a service
- *      whose process force_after_ms can't end.
+ *   3. the target, and what only a look at it tells: a handle that isn't a process's or lacks the access (for a
+ *      tree, also one to the calling process), a service whose process force_after_ms can't end.
  * The cancel is looked at again right before the send.
  * wk_cancel_create returns NULL if it can't be made (GetLastError says why). Free it once no call uses it.
  */
@@ -668,7 +668,33 @@ typedef struct wk_tree_result {
 WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
                                       wk_cancel* cancel, wk_process_result** entries, wk_tree_result* result);
 
-/* Frees an array wk_send_tree returned. NULL is ignored. */
+/*
+ * wk_send_tree for a root given by a handle the caller holds (a Windows HANDLE, not closed; keep it open until the call
+ * returns) instead of a PID: the same work, options and results, so everything above goes for it too. For a caller that
+ * started the process or was given its handle: while the handle is open the PID can't be reused, so the tree is that
+ * process's, also once it has exited. Added in 4.0.0-beta.22.
+ *
+ * The handle needs PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, and PROCESS_TERMINATE to force, as for
+ * wk_send_wait_handle. NULL, a handle that isn't a process's or lacks one of the first two, and a handle to the calling
+ * process are WK_ERR_INVALID_ARGUMENT, with nothing sent to any process. The calling process is refused with
+ * WK_TREE_DESCENDANTS_ONLY too: INVALID_HANDLE_VALUE, what a failed call may have returned, is also what
+ * GetCurrentProcess() returns. wk_send_tree with its PID signals its descendants. A cancel set before the call comes
+ * after a NULL handle and before the others (see wk_cancel).
+ *
+ * A root that had exited before the call is no error: the children it left running are found, signaled, waited for and
+ * forced as any others, and the root's own entry (without WK_TREE_DESCENDANTS_ONLY) has WK_ERR_NO_SUCH_PROCESS and
+ * exited -1, with nothing sent to it. This is how to reach what a wrapper left behind. What a descendant started isn't
+ * found if that descendant had exited too: nothing holds it. wk_send_tree does the same by PID, but only a held handle
+ * (the caller's own, say) makes sure that the PID still is that process's.
+ *
+ * A forced end then looks for later children as for any tree: under each descendant it ended. The exited root can't
+ * have started more, so what it left was all in the listing.
+ */
+WK_API wk_status WK_CALL wk_send_tree_handle(void* process, wk_signal sig, const wk_options* opts,
+                                             const wk_wait_options* wait, wk_cancel* cancel,
+                                             wk_process_result** entries, wk_tree_result* result);
+
+/* Frees an array wk_send_tree or wk_send_tree_handle returned. NULL is ignored. */
 WK_API void WK_CALL wk_free_results(wk_process_result* entries);
 
 /*

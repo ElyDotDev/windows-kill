@@ -102,6 +102,11 @@ internal static partial class Native
 
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_send_tree_handle(SafeProcessHandle process, int sig, ref Options opts, ref WaitOptions wait,
+        IntPtr cancel, out IntPtr entries, ref TreeResult result);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int wk_process_exists(uint pid, ref Result result);
 
     [LibraryImport(Library)]

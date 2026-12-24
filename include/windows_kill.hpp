@@ -16,6 +16,7 @@
  *
  *   wk::send_wait(pid, wk::signal::sigint, {}, {10000, 5000});  // wait 10 s, end it after 5 s
  *   wk::tree_result t = wk::send_tree(pid, wk::signal::sigint); // one entry per process
+ *   wk::send_tree_handle(child_handle, wk::signal::sigint);     // its tree, also once it has exited
  *   wk::stop_service(L"MyService", {}, {30000, 20000});         // usually needs administrator rights
  *
  * send() returns normally for wk::status::ok and wk::status::requested. A requested result
@@ -305,7 +306,8 @@ private:
     wk::process_result process_result_;
 };
 
-/* What send_tree did: one entry per process, deepest first, then the root, then children a forced end found later. */
+/* What send_tree or send_tree_handle did: one entry per process, deepest first, then the root, then children a forced
+ * end found later. */
 struct tree_result {
     std::vector<process_result> entries;
     std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled, not ended */
@@ -426,12 +428,11 @@ inline process_result send_wait_handle(void* process, signal sig, const options&
     return detail::checked(try_send_wait_handle(process, sig, opts, wait, cancel_by));
 }
 
-/*
- * Sends to a process tree (wk_send_tree). Throws wk::error when the tree can't be listed (nothing was sent
- * then); each process's own outcome is in its entry, so check them.
- */
-inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts = {}, const wait_options& wait = {},
-                             const cancel* cancel_by = nullptr) {
+namespace detail {
+
+/* What send_tree and send_tree_handle share: `send` is the C call, given the arguments after the root's. */
+template <typename Send>
+tree_result tree_send(signal sig, const options& opts, const wait_options& wait, const cancel* cancel_by, Send send) {
     const wk_options c_opts = detail::to_c(opts);
     const wk_wait_options c_wait = detail::to_c(wait);
     wk_tree_result c_tree{};
@@ -440,7 +441,7 @@ inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts 
     wk_process_result* c_entries = nullptr;
     /* Its status is in the result as well, which is read below. */
     static_cast<void>(
-        wk_send_tree(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &c_entries, &c_tree));
+        send(static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &c_entries, &c_tree));
     /* Freed however this ends, a bad_alloc below included. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(c_entries, wk_free_results);
     if (c_tree.status != WK_OK) {
@@ -456,6 +457,30 @@ inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts 
         out.entries.push_back(detail::from_c(c_entries[i]));
     }
     return out;
+}
+
+} // namespace detail
+
+/*
+ * Sends to a process tree (wk_send_tree). Throws wk::error when the tree can't be listed (nothing was sent
+ * then); each process's own outcome is in its entry, so check them.
+ */
+inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts = {}, const wait_options& wait = {},
+                             const cancel* cancel_by = nullptr) {
+    return detail::tree_send(sig, opts, wait, cancel_by, [pid](auto... rest) {
+        return wk_send_tree(pid, rest...);
+    });
+}
+
+/*
+ * send_tree for a root given by a process handle you hold (not closed), as wk_send_tree_handle: also for one that has
+ * exited and left children running. Added in 4.0.0-beta.22.
+ */
+inline tree_result send_tree_handle(void* process, signal sig, const options& opts = {}, const wait_options& wait = {},
+                                    const cancel* cancel_by = nullptr) {
+    return detail::tree_send(sig, opts, wait, cancel_by, [process](auto... rest) {
+        return wk_send_tree_handle(process, rest...);
+    });
 }
 
 /* Stops a Windows service by its service name (wk_stop_service). Never throws, so check the result. */

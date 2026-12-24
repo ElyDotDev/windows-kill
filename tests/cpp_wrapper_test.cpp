@@ -202,6 +202,14 @@ void test_wait_tree_service() {
 
     threw = false;
     try {
+        (void)wk::send_tree_handle(nullptr, wk::signal::sigint);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+
+    threw = false;
+    try {
         wk::set_helper_dir(L"relative\\folder");
     } catch (const wk::error& e) {
         threw = e.status() == wk::status::invalid_argument;
