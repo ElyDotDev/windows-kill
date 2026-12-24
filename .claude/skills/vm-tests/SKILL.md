@@ -15,8 +15,9 @@ State what will happen and on which VMs, then wait for an explicit yes. A run, o
 `WK_VMS` names:
 
 - creates `C:\wk\<branch>-<hash>`, the current branch's own folder (`feat/x` is `feat-x-` and 8 hex digits of
-  the name's SHA-256), or empties the one an earlier run left. Folders without the hash are from older versions of
-  the script: no run uses or empties them, and only the maintainer deletes them;
+  the name's SHA-256), or empties the one an earlier run left. Folders without the hash are from older
+  versions of the script, and no run uses or empties them, except `C:\wk\handlers`: `tests/handlers/run-vm.sh`
+  uses it. Only the maintainer deletes any of them;
 - ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`, any branch's;
 - copies the binaries and `run-vm-tests.ps1` there;
 - creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
