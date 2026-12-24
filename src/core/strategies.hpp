@@ -22,6 +22,9 @@ Outcome kernel32_lookup(const Request& request);
 Outcome window_close(const Request& request);
 Outcome terminate(const Request& request);
 
+/* How long `terminate` lets a process finish that can't be ended because it is exiting already. */
+constexpr std::uint32_t kExitingWaitMs = 1000;
+
 } // namespace wk::core
 
 #endif
