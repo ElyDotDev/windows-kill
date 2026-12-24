@@ -108,6 +108,20 @@ void check(bool ok) {
     }
 }
 
+/* An output struct after a call: nothing written when its size was refused; else its size and the returned status, and
+   its tail left alone. */
+void check_output(const std::vector<std::uint8_t>& result, const std::vector<std::uint8_t>& before,
+                  std::uint32_t size_4_0, std::uint32_t own, std::size_t status_offset, wk_status status) {
+    const std::uint32_t asked = field(before, 0);
+    if (!out_size_ok(asked, size_4_0)) {
+        check(result == before);
+        return;
+    }
+    const std::uint32_t filled = asked == 0 ? size_4_0 : std::min(asked, own);
+    check(field(result, 0) == filled && static_cast<wk_status>(field(result, status_offset)) == status);
+    check(std::memcmp(result.data() + filled, before.data() + filled, result.size() - filled) == 0);
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -142,18 +156,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (call == Send) {
         /* wk_send: "A non-zero size below WK_RESULT_SIZE_4_0, or not a multiple of 4": nothing written. */
         std::vector<std::uint8_t> result = make_struct(in, struct_size(sizeof(wk_result)), sizeof(wk_result));
-        const std::uint32_t asked = field(result, 0);
-        const bool result_ok = out_size_ok(asked, WK_RESULT_SIZE_4_0);
+        const bool result_ok = out_size_ok(field(result, 0), WK_RESULT_SIZE_4_0);
         const std::vector<std::uint8_t> before = result;
         const wk_status status = wk_send(pid, sig, opts_ptr, reinterpret_cast<wk_result*>(result.data()));
         check((status == WK_ERR_INVALID_ARGUMENT) == !(result_ok && pid_ok && sig_ok && options_valid(opts, sig)));
-        if (!result_ok) {
-            check(result == before);
-        } else {
-            const std::uint32_t filled = asked == 0 || asked > sizeof(wk_result) ? sizeof(wk_result) : asked;
-            check(field(result, 0) == filled && static_cast<wk_status>(field(result, 4)) == status);
-            check(std::memcmp(result.data() + filled, before.data() + filled, result.size() - filled) == 0);
-        }
+        check_output(result, before, WK_RESULT_SIZE_4_0, sizeof(wk_result), offsetof(wk_result, status), status);
         return 0;
     }
 
@@ -167,7 +174,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     if (call == Tree || call == TreeHandle) {
         std::vector<std::uint8_t> result = make_struct(in, struct_size(sizeof(wk_tree_result)), sizeof(wk_tree_result));
-        const std::uint32_t asked = field(result, 0);
         const std::uint32_t entry_size = field(result, offsetof(wk_tree_result, entry_size));
         const std::vector<std::uint8_t> before = result;
         const bool with_process = in.ConsumeBool();
@@ -178,7 +184,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const wk_status status = call == Tree ? wk_send_tree(pid, sig, opts_ptr, wait_ptr, nullptr, &entries, tree)
                                               : wk_send_tree_handle(with_process ? &not_a_handle : nullptr, sig,
                                                                     opts_ptr, wait_ptr, nullptr, &entries, tree);
-        const bool result_ok = out_size_ok(asked, WK_TREE_RESULT_SIZE_4_0);
+        const bool result_ok = out_size_ok(field(before, 0), WK_TREE_RESULT_SIZE_4_0);
         /* "opts' close_end_ms and WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees" */
         const bool opts_ok =
             options_valid(opts, sig) &&
@@ -189,23 +195,19 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                            wait_valid(wait, sig, WK_TREE_DESCENDANTS_ONLY | WK_TREE_END_BATCH_PROMPT);
         check(status == (valid ? WK_ERR_SYSTEM : WK_ERR_INVALID_ARGUMENT)); /* "WK_ERR_SYSTEM off Windows" */
         check(entries == nullptr);
-        if (!result_ok) {
-            check(result == before);
-        } else {
-            const std::uint32_t filled =
-                asked == 0 ? WK_TREE_RESULT_SIZE_4_0 : std::min<std::uint32_t>(asked, sizeof(wk_tree_result));
-            check(field(result, 0) == filled && static_cast<wk_status>(field(result, 4)) == status);
-            check(std::memcmp(result.data() + filled, before.data() + filled, result.size() - filled) == 0);
-        }
+        check_output(result, before, WK_TREE_RESULT_SIZE_4_0, sizeof(wk_tree_result), offsetof(wk_tree_result, status),
+                     status);
         return 0;
     }
 
     std::vector<std::uint8_t> result =
         make_struct(in, struct_size(sizeof(wk_process_result)), sizeof(wk_process_result));
     const bool result_ok = out_size_ok(field(result, 0), WK_PROCESS_RESULT_SIZE_4_0);
+    const std::vector<std::uint8_t> before = result;
     auto* result_ptr = reinterpret_cast<wk_process_result*>(result.data());
+    wk_status status = WK_OK;
     if (call == SendWait) {
-        const wk_status status = wk_send_wait(pid, sig, opts_ptr, wait_ptr, nullptr, result_ptr);
+        status = wk_send_wait(pid, sig, opts_ptr, wait_ptr, nullptr, result_ptr);
         const bool valid = result_ok && pid_ok && sig_ok && options_valid(opts, sig) && wait_valid(wait, sig);
         check((status == WK_ERR_INVALID_ARGUMENT) == !valid);
     } else {
@@ -213,8 +215,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::vector<wchar_t> name(in.ConsumeIntegralInRange<std::size_t>(0, 300), L'a');
         name.push_back(L'\0');
         const bool with_name = in.ConsumeBool();
-        const wk_status status =
-            wk_stop_service(with_name ? name.data() : nullptr, opts_ptr, wait_ptr, nullptr, result_ptr);
+        status = wk_stop_service(with_name ? name.data() : nullptr, opts_ptr, wait_ptr, nullptr, result_ptr);
         /* "methods must be WK_METHOD_DEFAULT and close_end_ms 0; of the flags, only ..." */
         const bool opts_ok =
             options_valid(opts, WK_SIGTERM) &&
@@ -224,5 +225,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const bool valid = result_ok && with_name && name.size() > 1 && opts_ok && wait_valid(wait, WK_SIGTERM);
         check(status == (valid ? WK_ERR_SYSTEM : WK_ERR_INVALID_ARGUMENT)); /* off Windows there is no service */
     }
+    check_output(result, before, WK_PROCESS_RESULT_SIZE_4_0, sizeof(wk_process_result),
+                 offsetof(wk_process_result, status), status);
     return 0;
 }

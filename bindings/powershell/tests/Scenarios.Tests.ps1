@@ -10,7 +10,10 @@ BeforeDiscovery {
 }
 
 BeforeAll {
-    if (-not $env:WK_SCENARIO_TARGETS) { throw 'WK_SCENARIO_TARGETS is not set' }
+    if (-not $env:WK_SCENARIO_TARGETS) {
+        if ($env:WK_SCENARIOS_REQUIRED) { throw 'WK_SCENARIO_TARGETS is not set' }
+        return # all skipped; older Pester versions run this all the same
+    }
     Import-Module (Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1') -Force
     $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
     $arch = switch ($native) { 'ARM64' { 'arm64' } 'AMD64' { 'x64' } default { 'x86' } }
