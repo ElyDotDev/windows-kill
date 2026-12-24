@@ -76,7 +76,7 @@ public final class ProcessKiller {
      * @throws WindowsKillException the tree couldn't be listed; nothing was sent
      */
     public static KillTreeResult killTree(long pid, Signal signal, KillOptions options) {
-        return killTreeWith(pid, signal, options, null);
+        return killTreeWith(pid, null, signal, options, null);
     }
 
     /** {@link #killTree(long, Signal, KillOptions)} with the default options: no wait. */
@@ -125,7 +125,7 @@ public final class ProcessKiller {
 
     /** {@link #killTree(long, Signal, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
     public static CompletableFuture<KillTreeResult> killTreeAsync(long pid, Signal signal, KillOptions options) {
-        return Cancelable.run(cancel -> killTreeWith(pid, signal, options, cancel));
+        return Cancelable.run(cancel -> killTreeWith(pid, null, signal, options, cancel));
     }
 
     /**
@@ -149,11 +149,16 @@ public final class ProcessKiller {
         return kill(process, signal, KillOptions.defaults());
     }
 
-    /** {@link #killTree(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
+    /**
+     * {@link #killTree(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}:
+     * also once it has exited, when the children it left running are signaled and its own entry is {@code
+     * NO_SUCH_PROCESS}. On Java 8 the send goes through the handle Java keeps, since 4.0.0-beta.22; later versions don't
+     * give it out, so there it goes by the PID, which that handle keeps from any other process.
+     */
     public static KillTreeResult killTree(Process process, Signal signal, KillOptions options) {
         long pid = pidOf(process);
         try {
-            return killTreeWith(pid, signal, options, null);
+            return killTreeWith(pid, handleOf(process), signal, options, null);
         } finally {
             keepAlive(process);
         }
@@ -181,7 +186,7 @@ public final class ProcessKiller {
         long pid = pidOf(process);
         return Cancelable.run(cancel -> {
             try {
-                return killTreeWith(pid, signal, options, cancel);
+                return killTreeWith(pid, handleOf(process), signal, options, cancel);
             } finally {
                 keepAlive(process);
             }
@@ -210,6 +215,16 @@ public final class ProcessKiller {
             throw new IllegalArgumentException("windows-kill: this Process has no PID", e.getCause());
         } catch (IllegalAccessException e) {
             throw new IllegalArgumentException("windows-kill: this Process has no PID", e);
+        }
+    }
+
+    /** A Process's handle on Java 8; null on Java 9+, which keeps it to itself. */
+    static Pointer handleOf(Process process) {
+        try {
+            Process.class.getMethod("pid");
+            return null;
+        } catch (NoSuchMethodException e) {
+            return WkNative.processHandle(process);
         }
     }
 
@@ -242,14 +257,19 @@ public final class ProcessKiller {
         return outcome(r);
     }
 
-    static KillTreeResult killTreeWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+    /** The tree of {@code process}, a handle, or, when that is null, of {@code pid}, which exceptions name. */
+    static KillTreeResult killTreeWith(long pid, Pointer process, Signal signal, KillOptions options, Pointer cancel) {
         int id = pid32(pid);
         WkNative.Options o = options.raw(signal);
         WkNative.WaitOptions w = options.rawWait();
         WkNative.Wk lib = WkNative.lib();
         WkNative.TreeResult t = new WkNative.TreeResult();
         PointerByReference entries = new PointerByReference();
-        lib.wk_send_tree(id, signal.value, o, w, cancel, entries, t);
+        if (process == null) {
+            lib.wk_send_tree(id, signal.value, o, w, cancel, entries, t);
+        } else {
+            lib.wk_send_tree_handle(process, signal.value, o, w, cancel, entries, t);
+        }
         List<WkNative.ProcessResult> list = new ArrayList<>();
         Pointer array = entries.getValue();
         if (array != null) {

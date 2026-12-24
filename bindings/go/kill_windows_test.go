@@ -168,6 +168,49 @@ func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
 	}
 }
 
+// exitedCmd starts a cmd.exe that starts a ping and exits, and returns a handle to it. It isn't waited for with
+// cmd.Wait, which would close cmd.Process's own.
+func exitedCmd(t *testing.T) (*exec.Cmd, syscall.Handle) {
+	t.Helper()
+	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "start", "/b", system32("ping.exe"), "-n", "30", "127.0.0.1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE|0x1000, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		syscall.CloseHandle(h)
+		cmd.Wait()
+	})
+	if r, _ := syscall.WaitForSingleObject(h, 10000); r != syscall.WAIT_OBJECT_0 {
+		t.Fatal("cmd.exe didn't exit")
+	}
+	return cmd, h
+}
+
+// The children an exited process left running are reached through its handle.
+func TestATreeWhoseRootHasExited(t *testing.T) {
+	opts := &Options{Wait: 5 * time.Second}
+	check := func(tree KillTreeResult, err error, pid int) {
+		t.Helper()
+		if err != nil || len(tree.Processes) != 2 || !tree.OK() || !tree.Processes[0].Result.Exited {
+			t.Fatalf("%+v %v", tree, err)
+		}
+		var e *Error
+		if p := tree.Processes[1]; p.PID != uint32(pid) || !errors.As(p.Err, &e) || e.Status != NoSuchProcess {
+			t.Fatalf("%+v", tree)
+		}
+	}
+	cmd, h := exitedCmd(t)
+	tree, err := KillTreeHandle(context.Background(), h, SigKill, opts)
+	check(tree, err, cmd.Process.Pid)
+	cmd, _ = exitedCmd(t)
+	tree, err = KillTreeProcess(context.Background(), cmd.Process, SigKill, opts)
+	check(tree, err, cmd.Process.Pid)
+}
+
 func TestSigkillEndsIt(t *testing.T) {
 	cmd := ping(t)
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigKill, &Options{Wait: 5 * time.Second})
@@ -350,6 +393,11 @@ func TestBadArgumentsSendNothing(t *testing.T) {
 	}
 	if _, err := KillHandle(ctx, syscall.Handle(0), SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("KillHandle without a handle: %v", err)
+	}
+	for _, h := range []syscall.Handle{0, syscall.InvalidHandle} { // InvalidHandle is also this process's own
+		if _, err := KillTreeHandle(ctx, h, SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("KillTreeHandle(%v): %v", h, err)
+		}
 	}
 }
 

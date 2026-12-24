@@ -297,6 +297,27 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
+    public void ATreeWhoseRootHasExitedReachesWhatItLeft()
+    {
+        var p = Start("cmd", "/d /c start /b ping -n 30 127.0.0.1");
+        Assert.True(p.WaitForExit(10000));
+        var tree = ProcessKiller.KillTree(p, Signal.Kill, new KillOptions { Wait = TimeSpan.FromSeconds(5) });
+        Assert.Equal(2, tree.Processes.Count);
+        Assert.True(tree.Processes[0].Result?.Exited);
+        Assert.Equal((p.Id, KillStatus.NoSuchProcess), (tree.Processes[1].ProcessId, tree.Processes[1].Error?.Status));
+        Assert.True(tree.Ok);
+        p.Dispose();
+    }
+
+    [Fact]
+    public void ATreeOfThisProcessIsRefused()
+    {
+        using var self = Process.GetCurrentProcess();
+        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillTree(self, Signal.Int));
+        Assert.Equal((KillStatus.InvalidArgument, Environment.ProcessId), (e.Status, e.ProcessId));
+    }
+
+    [Fact]
     public void TheCarriedHelperRuns()
     {
         var p = Ping();

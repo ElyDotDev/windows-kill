@@ -393,6 +393,13 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(processId);
+        return KillTree(processId, null, signal, options, cancellationToken);
+    }
+
+    // The tree of the handle's process, or, without one, of processId, which is also the ID the exceptions name.
+    private static KillTreeResult KillTree(int processId, Microsoft.Win32.SafeHandles.SafeProcessHandle? handle, Signal signal,
+        KillOptions? options, CancellationToken cancellationToken)
+    {
         var (opts, wait) = Raw(signal, options);
         var t = new Native.TreeResult
         {
@@ -400,7 +407,9 @@ public static class ProcessKiller
             EntrySize = (uint)Marshal.SizeOf<Native.ProcessResult>(),
         };
         var entries = IntPtr.Zero;
-        WithCancel(cancel => Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t), cancellationToken);
+        WithCancel(cancel => handle == null
+            ? Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t)
+            : Native.wk_send_tree_handle(handle, (int)signal, ref opts, ref wait, cancel, out entries, ref t), cancellationToken);
         var list = new List<Native.ProcessResult>();
         if (entries != IntPtr.Zero)
         {
@@ -471,21 +480,20 @@ public static class ProcessKiller
         Task.Factory.StartNew(() => StopService(name, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> for a process you started: its handle
-    /// is held for the whole call, so its PID can't go to another process meanwhile. Don't dispose
-    /// <paramref name="process"/> before the call returns. A process on another machine throws
-    /// <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/> does.
-    /// Added in 4.0.0-beta.16.</summary>
+    /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> for a process you started, through its
+    /// handle: while that is open, its PID can't go to another process, also once it has exited. The children it left
+    /// running are then signaled, and its own entry is <see cref="KillStatus.NoSuchProcess"/>. A process on another machine
+    /// throws <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/>
+    /// does. This process itself is <see cref="KillStatus.InvalidArgument"/>, with nothing sent: use
+    /// <see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> with its ID and
+    /// <see cref="KillOptions.DescendantsOnly"/> for what it started. Added in 4.0.0-beta.16.</summary>
     public static KillTreeResult KillTree(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
         _ = Raw(signal, options); // invalid options first, then the token, then the process, as everywhere
         cancellationToken.ThrowIfCancellationRequested();
-        var handle = HandleOf(process); // open, it keeps the PID from being reused while the library opens it by PID
-        var result = KillTree(process.Id, signal, options, cancellationToken);
-        GC.KeepAlive(handle);
-        return result;
+        return KillTree(process.Id, HandleOf(process), signal, options, cancellationToken);
     }
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
@@ -501,7 +509,7 @@ public static class ProcessKiller
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary><see cref="KillTree(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own. Don't
-    /// dispose <paramref name="process"/> before the task completes: its handle is what keeps the PID. Added in
+    /// dispose <paramref name="process"/> before the task completes: the send needs its handle. Added in
     /// 4.0.0-beta.16.</summary>
     public static Task<KillTreeResult> KillTreeAsync(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -509,14 +517,10 @@ public static class ProcessKiller
         ArgumentNullException.ThrowIfNull(process);
         if (cancellationToken.IsCancellationRequested)
             return Task.FromCanceled<KillTreeResult>(cancellationToken);
-        var handle = HandleOf(process); // read here, so a remote process throws at once; referenced until the send ends
+        var handle = HandleOf(process); // read here, so a remote process throws at once
         var processId = process.Id;
-        return Task.Factory.StartNew(() =>
-        {
-            var result = KillTree(processId, signal, options, cancellationToken);
-            GC.KeepAlive(handle);
-            return result;
-        }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        return Task.Factory.StartNew(() => KillTree(processId, handle, signal, options, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     private static void ThrowIfVersionProblem()
