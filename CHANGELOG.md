@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `wk_stop_service` cancelled just after the service stopped could still say it hadn't (`exited` 0): the wait ended without another look. It now reads the service's state once more after a cancel, which fixes the packages that can cancel a stop too.
+
 ### npm and Python packages
 - `SIGCLOSE` with `closeEndsProcess` (`close_ends_process`) and a wait: when the process couldn't be ended but then exited within the wait, `kill` failed with `ETIMEDOUT`, and the Python package's command exited with 8 and said "still running". It is now a success.
 
