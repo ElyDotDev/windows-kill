@@ -1,6 +1,6 @@
 //! The shared scenarios (tests/vectors/scenarios.json), each a real send through this crate's API. They run where
-//! WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere,
-//! and in the published crate (no tests/), they're skipped. Each runs the target of its own architecture: a caller
+//! WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs, with
+//! --include-ignored); elsewhere they're ignored: a Rust test can't skip itself when it runs. Each runs the target of its own architecture: a caller
 //! of another one takes other paths.
 #![cfg(windows)]
 
@@ -39,10 +39,9 @@ fn kebab(debug: String) -> String {
 }
 
 #[test]
+#[ignore = "needs WK_SCENARIO_TARGETS"]
 fn every_shared_scenario() {
-    let Ok(targets) = std::env::var("WK_SCENARIO_TARGETS") else {
-        return;
-    };
+    let targets = std::env::var("WK_SCENARIO_TARGETS").expect("WK_SCENARIO_TARGETS");
     let arch = if cfg!(target_arch = "x86") {
         "x86"
     } else if cfg!(target_arch = "aarch64") {
