@@ -87,6 +87,7 @@ Still a beta: details may change before 4.0.0.
 - `scripts/run-vm-tests.sh` fails a VM unless its scheduled task is confirmed deleted, before the run and after it; it only said so, or nothing. Two branches no longer share a folder on the VMs (`feat/x` and `feat-x` did): it is `C:\wk\<branch>-<hash>`. The folders with the old names stay there unused.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
+- `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
 
 ## 4.0.0-beta.21
