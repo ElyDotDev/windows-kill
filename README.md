@@ -23,11 +23,11 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **A polite close request (`SIGTERM`)**: closes the app's windows, the way clicking X would. The app may say no.
 - **Ending a process (`SIGKILL`)**, when you really mean it.
 - **Whole process trees** (`--tree`), for when the PID you have belongs to `cmd /c`, `npm run` or a file watcher rather than the program itself.
-- **x86, x64 and ARM64**, on Windows 10 / Server 2016 and newer.
+- **x86, x64 and ARM64**, on Windows 10 / Server 2016 and newer. Server 2016 stays supported for all of 4.x, also after Microsoft's own support for it ends.
 
 ## Get it
 - **Command line:** download the zip for your machine from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). `windows-kill.exe` runs on its own, so you can copy just that file wherever you like. (On x64, keep `wk-helper-x86.exe` next to it if you want to signal 32-bit programs.)
-- **Node.js and Electron:** `npm install windows-kill@next`. See [bindings/node](bindings/node#readme).
+- **Node.js and Electron:** `npm install windows-kill@next`, for Node.js 22.12 or newer. It has no install script. A later 4.x may drop a Node.js version whose support has ended. See [bindings/node](bindings/node#readme).
 - **Python:** `pip install --pre windows-kill`. This also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
 - **Rust:** the `windows-kill` crate on crates.io. See [bindings/rust](bindings/rust#readme).
 - **Go:** `github.com/ElyDotDev/windows-kill/bindings/go/v4`, without cgo. See [bindings/go](bindings/go#readme).
