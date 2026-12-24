@@ -615,7 +615,7 @@ pub struct KillTreeEntry {
     pub result: Result<KillResult, Error>,
 }
 
-/// A tree's outcome, deepest process first, the process itself last.
+/// A tree's outcome, deepest process first, then the process itself, then children that a forced end found later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct KillTreeResult {

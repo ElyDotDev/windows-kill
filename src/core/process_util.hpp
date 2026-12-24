@@ -132,8 +132,14 @@ bool target_exited(void* process);
 /* The PID of `process` (a HANDLE), or 0 if it can't be read (needs PROCESS_QUERY_LIMITED_INFORMATION). */
 std::uint32_t target_pid(void* process);
 
-/* When `process` started, as a FILETIME in one number. False if it can't be read. */
-bool process_start_time(void* process, std::uint64_t& out);
+/* When `process` started, as a FILETIME in one number, and when it exited (0 while it runs). False if unreadable. */
+bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited = nullptr);
+
+/*
+ * The PID `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) names as its parent's, or 0 if it can't be
+ * read. Read through the handle, so it is this process's, not one of an earlier process with its PID.
+ */
+std::uint32_t parent_pid(void* process);
 
 /*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console

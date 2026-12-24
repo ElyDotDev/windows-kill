@@ -20,6 +20,10 @@
  *     `cmd /c b.cmd`. Node a exits 0, so a.cmd goes on; node b exits with STATUS_CONTROL_C_EXIT, so b.cmd asks.
  *     --end-batch-prompt --wait ends b's cmd.exe and then outer's (which asks once b's cmd.exe exits), and leaves
  *     a's alone: one shell's watch never holds up or ends a sibling's.
+ *   - -SIGKILL --tree on a root that starts processes one after the other while it is being ended: every one is ended
+ *     too, and in the --json output; with more than the library ends in one call, the rest is reported, exit 7. Also
+ *     when the root has exited by itself before its turn.
+ *   - -SIGINT --tree --force-after on a root that starts two processes at its Ctrl+C: ended too, each with its line.
  *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool, and
  *     -SIGSHUTDOWN to a 32-bit node, whose handler must get CTRL_SHUTDOWN_EVENT (the helper's event 4).
  *
@@ -497,6 +501,135 @@ void force_after_last_send_case(const std::wstring& cli) {
     release(root);
 }
 
+/*
+ * -SIGKILL --tree while the tree goes on starting processes. The root starts `burst` nodes, one right after the
+ * other, once its child has exited, and the child is the first to be ended. The CLI is held right then: with --trace
+ * it writes a line after each end, here to a pipe that is already full. Once the node number `until` runs, the pipe
+ * is closed and the CLI goes on, ending the root in the middle of its burst. So the late nodes are always started
+ * after the listing, whatever the machine's speed. With root_exits, the root starts them all and exits first.
+ * Before 4.0.0-beta.22 they all went on running, with exit code 0.
+ */
+void late_children_case(const std::wstring& cli, int burst, int until, bool all_ended, bool root_exits = false) {
+    DeleteFileW((g_dir + L"\\burst.ready").c_str());
+    DeleteFileW((g_dir + L"\\burstc.ready").c_str());
+    for (int i = 0; i < burst; ++i) {
+        DeleteFileW((g_dir + L"\\burstl" + std::to_wstring(i) + L".ready").c_str());
+    }
+    const Job job;
+    Child root;
+    DWORD pid = 0;
+    DWORD child = 0;
+    if (!job.start(g_node_exe,
+                   L"\"" + g_dir + L"\" burst 1 " + (root_exits ? L"late-then-exit=" : L"late-on-exit=") +
+                       std::to_wstring(burst),
+                   CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\burst.ready", kReadyTimeoutMs, pid) ||
+        !read_pid(g_dir + L"\\burstc.ready", kReadyTimeoutMs, child)) {
+        std::fprintf(stderr, "the burst tree did not start\n");
+        ++failures;
+        release(root);
+        return;
+    }
+
+    SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    HANDLE read_end = nullptr;
+    HANDLE write_end = nullptr;
+    const std::wstring json = g_dir + L"\\burst.json";
+    const HANDLE out = CreateFileW(json.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherited, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(out != INVALID_HANDLE_VALUE);
+    CHECK(CreatePipe(&read_end, &write_end, &inherited, 0));
+    CHECK(SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0));
+    DWORD mode = PIPE_NOWAIT; /* fill it: a write that finds no room returns at once */
+    CHECK(SetNamedPipeHandleState(write_end, &mode, nullptr, nullptr));
+    for (DWORD written = 1; written != 0;) {
+        if (!WriteFile(write_end, ".", 1, &written, nullptr)) {
+            break;
+        }
+    }
+    mode = PIPE_WAIT; /* and from here on such a write waits */
+    CHECK(SetNamedPipeHandleState(write_end, &mode, nullptr, nullptr));
+
+    std::wstring command = L"\"" + cli + L"\" -SIGKILL --allow-terminate --method=terminate --trace --json --tree " +
+                           L"--wait=20000 " + std::to_wstring(pid);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdOutput = out;
+    startup.hStdError = write_end;
+    Child killer;
+    killer.started = CreateProcessW(cli.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                    nullptr, &startup, &killer.info) != FALSE;
+    CHECK(killer.started);
+    CloseHandle(write_end);
+    CloseHandle(out);
+    DWORD late = 0;
+    CHECK(killer.started && read_pid(g_dir + L"\\burstl" + std::to_wstring(until) + L".ready", 25000, late));
+    CHECK(killer.started && alive_after(killer.info.hProcess, 0)); /* held: the root isn't ended yet */
+    if (root_exits) {
+        CHECK(wait_for_exit(root, kExitTimeoutMs) == 0); /* before its turn: not ended by the CLI */
+    }
+    CloseHandle(read_end);
+    long code = -1;
+    if (killer.started) {
+        code = wait_for_exit(killer, 40000);
+        if (code == -1) {
+            TerminateProcess(killer.info.hProcess, 1);
+        }
+        release(killer);
+    }
+    const std::string text = read_text(json);
+    std::printf("-SIGKILL --tree, %d late processes, held until number %d: exit=%ld, %zu bytes of json\n", burst, until,
+                code, text.size());
+    CHECK(text.find("\"pid\":" + std::to_string(pid) + ",") != std::string::npos);
+    if (all_ended) {
+        CHECK(code == 0 && text.find("{\"ok\":true,") == 0);
+        CHECK(text.find("\"pid\":" + std::to_string(late) + ",") != std::string::npos);
+        CHECK(job.empties(10000));
+    } else {
+        CHECK(code == 7 && text.find("{\"ok\":false,") == 0);
+        CHECK(text.find("\"status\":\"system\",\"reason\":null,\"win32_error\":1460") != std::string::npos);
+    }
+    release(root);
+}
+
+/* The text for two processes started after the listing, under a root that --force-after ends. */
+void late_text_case(const std::wstring& cli) {
+    for (const wchar_t* name : {L"lt", L"ltl", L"ltlc"}) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+    }
+    const Job job;
+    Child root;
+    DWORD pid = 0;
+    if (!job.start(g_node_exe, L"\"" + g_dir + L"\" lt 0 late-on-signal", CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\lt.ready", kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "the late text tree did not start\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring file = g_dir + L"\\late.txt";
+    const long code =
+        run_cli(std::wstring(system) + L"\\cmd.exe", L"/c \"\"" + cli + L"\" -SIGINT --tree --force-after=5000 " +
+                                                         std::to_wstring(pid) + L" > \"" + file + L"\"\"");
+    const std::string text = read_text(file);
+    std::printf("--tree --force-after with late processes: exit=%ld\n%s", code, text.c_str());
+    CHECK(code == 0);
+    for (const wchar_t* name : {L"ltl", L"ltlc"}) {
+        DWORD late = 0;
+        CHECK(read_pid(g_dir + L"\\" + name + L".ready", 1000, late));
+        const std::string process = "Process " + std::to_string(late);
+        CHECK(text.find(process + " was started during the call by one that was ended: ending it.") !=
+              std::string::npos);
+        CHECK(text.find(process + " has exited.") != std::string::npos);
+        CHECK(text.find(process + " was still running") == std::string::npos);
+    }
+    CHECK(job.empties(5000));
+    release(root);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4 && argc != 5) {
         std::fprintf(stderr, "usage: wk_cli_tree_test <windows-kill.exe> <wk_tree_node.exe> <scratch dir> "
@@ -523,6 +656,10 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     side_by_side_case(cli);
     force_after_last_send_case(cli);
+    late_children_case(cli, 60, 5, true);
+    late_children_case(cli, 20, 19, true, true);
+    late_text_case(cli);
+    late_children_case(cli, 150, 135, false); /* the library ends 127 at most */
     if (argc == 5) {
         x86_case(cli, argv[4]);
     } else {

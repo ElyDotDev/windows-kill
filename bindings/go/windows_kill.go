@@ -234,7 +234,8 @@ type KillTreeEntry struct {
 	Err error
 }
 
-// KillTreeResult is a tree's outcome, deepest process first, the process itself last.
+// KillTreeResult is a tree's outcome, deepest process first, then the process itself, then children that a
+// forced end found later.
 type KillTreeResult struct {
 	Processes []KillTreeEntry
 
