@@ -11,6 +11,12 @@ Still a beta: details may change before 4.0.0.
   - an invalid PID or signal without a wait, an invalid signal with a handle, and a `NULL` handle gave `WK_ERR_CANCELLED`. They are `WK_ERR_INVALID_ARGUMENT` now.
 - `wk_stop_service` with `force_after_ms` checks once more, right before the stop, that the service has its process to itself. It read that and didn't use it.
 - `close_end_ms` with a signal other than `WK_SIGCLOSE` is `WK_ERR_INVALID_ARGUMENT`, and nothing is sent. It was accepted and ignored. 0 still means off, with any signal. The same goes for `close_end_ms` in C++, `CloseEndsProcess` in .NET and Go, `closeEndsProcess` in Java and `close_ends_process` in Rust; the command line and the npm, Python and PowerShell packages refused it already.
+- A forced end of a tree looks for processes started after the tree was listed, and ends those it finds. After `WK_SIGKILL`, or once `force_after_ms` has ended a process, `wk_send_tree` looks for children they started meanwhile, ends those too, and repeats until it finds none. Before, they went on running, and the result could still be ok. This goes for every package and the command line, where `--force-after` says "was started during the call by one that was ended". In the results:
+  - Each such process comes after the listed ones, so the process itself is no longer always the last entry. Its `method_used` is `WK_METHOD_TERMINATE`.
+  - At most 127 are ended, within 5 seconds. One that is found and left running has an entry with `WK_ERR_SYSTEM`, and one that can't be opened counts in `unopened`. If the search itself fails, an entry with PID 0 says so. In each case the result isn't ok.
+  - `SIGKILL` without a wait now takes until the ended processes have exited, at most 1 second in the usual case.
+  - It can't find a process whose own parent was started during the call too and exited by itself before the search saw it. That one goes on running, and the result can be ok.
+  - A plain signal, what a skipped `cmd.exe` runs next, and what the process left out by `WK_TREE_DESCENDANTS_ONLY` starts, are left alone as before.
 
 ### .NET, Java and Rust packages
 - A zero `CloseEndsProcess` (`closeEndsProcess`, `close_ends_process`) is refused, and nothing is sent: `ArgumentOutOfRangeException` in .NET, `IllegalArgumentException` in Java, `ErrorKind::InvalidArgument` in Rust. It was accepted as 1 ms, so the process was ended almost at once. A positive time under 1 ms is still 1 ms. In Go, zero still means not set.

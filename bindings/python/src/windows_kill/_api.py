@@ -155,7 +155,7 @@ class KillTreeResult:
     unopened: int
     """Descendants this process can't open (an elevated process, say): not signaled."""
     processes: tuple[KillTreeEntry, ...]
-    """Deepest first; the process itself last (unless descendants_only)."""
+    """Deepest first, then the process itself (unless descendants_only), then children a forced end found later."""
 
 
 _ERRNOS: dict[str, int] = {

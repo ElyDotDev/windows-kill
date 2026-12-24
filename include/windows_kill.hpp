@@ -305,10 +305,10 @@ private:
     wk::process_result process_result_;
 };
 
-/* What send_tree did: one entry per process, deepest first, the root last. */
+/* What send_tree did: one entry per process, deepest first, then the root, then children a forced end found later. */
 struct tree_result {
     std::vector<process_result> entries;
-    std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled */
+    std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled, not ended */
 };
 
 /*

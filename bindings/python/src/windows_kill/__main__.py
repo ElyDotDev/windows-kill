@@ -109,7 +109,8 @@ Options:
   --tree             signal the process and all its descendants (children, their
                      children...), deepest first, each to it alone. Exit 0 only if all
                      got it. A cmd.exe with child processes is skipped for Ctrl+C
-                     and Ctrl+Break (it goes on when they exit). Not with
+                     and Ctrl+Break (it goes on when they exit). When one is ended by
+                     force, what it started meanwhile is ended too. Not with
                      --allow-console-wide or --close-ends-process
   --descendants-only signal its descendants only; exit 3 if it has none
   --end-batch-prompt  with --tree or --descendants-only: if a child of a skipped cmd.exe
@@ -221,6 +222,11 @@ def _report(result: KillResult) -> None:
         )
     else:
         print(f"Error: {_describe(result)}.", file=sys.stderr)
+
+
+def _late(result: KillResult) -> bool:
+    """Started after the tree was listed, under a process --force-after ended: ended too, never sent the signal."""
+    return result.ok and result.method == "terminate" and result.signal != "SIGKILL"
 
 
 def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -> None:
@@ -378,12 +384,14 @@ def _run_tree(
                 )
         elif entry.status == "no-such-process":
             print(f"Process {entry.pid} has already exited.")
+        elif _late(entry):
+            print(f"Process {entry.pid} was started during the call by one that was ended: ending it.")
         else:
             _report(entry)
     if wait_ms is not None:
         for entry in result.processes:
             if entry.exited is not None:  # a skipped cmd.exe is never forced at force_after_ms
-                _report_wait(entry, wait_ms, None if entry.skipped else force_after_ms)
+                _report_wait(entry, wait_ms, None if entry.skipped or _late(entry) else force_after_ms)
     return code
 
 
