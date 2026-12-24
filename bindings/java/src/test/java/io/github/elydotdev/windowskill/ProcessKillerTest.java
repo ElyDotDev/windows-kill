@@ -61,6 +61,7 @@ class ProcessKillerTest {
                 new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
         assertEquals(headerValue(header, "WK_NOTE_CTRL_C_IGNORED"), WkNative.NOTE_CTRL_C_IGNORED);
         assertEquals(headerValue(header, "WK_NOTE_GUI_PROGRAM"), WkNative.NOTE_GUI_PROGRAM);
+        assertEquals(headerValue(header, "WK_METHOD_SERVICE_CONTROL"), Method.SERVICE.bit);
         assertEquals(headerValue(header, "WK_FLAG_ALLOW_END_SESSION"), WkNative.FLAG_ALLOW_END_SESSION);
         assertTrue((KillOptions.defaults().allowEndSession().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION)
                 != 0);
@@ -90,8 +91,7 @@ class ProcessKillerTest {
 
     /**
      * An error keeps what the library knows (a helper whose outcome is unknown, a service's process ended before the
-     * read of its status failed), serialized too. The library, which names the status, is a stand-in: it loads only on
-     * Windows.
+     * read of its status failed), serialized too.
      */
     @Test
     void anErrorKeepsTheRestOfTheResult() throws Exception {
@@ -103,21 +103,7 @@ class ProcessKillerTest {
         r.notes = WkNative.NOTE_CTRL_C_IGNORED;
         r.exited = -1;
         r.forced = 1;
-        java.lang.reflect.Field lib = WkNative.class.getDeclaredField("lib");
-        lib.setAccessible(true);
-        Object loaded = lib.get(null);
-        lib.set(
-                null,
-                java.lang.reflect.Proxy.newProxyInstance(
-                        WkNative.Wk.class.getClassLoader(),
-                        new Class<?>[] {WkNative.Wk.class},
-                        (proxy, method, args) -> method.getName()));
-        WindowsKillException thrown;
-        try {
-            thrown = assertThrows(WindowsKillException.class, () -> ProcessKiller.outcome(r));
-        } finally {
-            lib.set(null, loaded);
-        }
+        WindowsKillException thrown = failure(r);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         new ObjectOutputStream(bytes).writeObject(thrown);
         WindowsKillException read = (WindowsKillException)
@@ -132,6 +118,35 @@ class ProcessKillerTest {
             assertTrue(e.result().ctrlCIgnored());
             assertFalse(e.result().requested());
         }
+    }
+
+    /** The exception for a failed result, with a stand-in for the library, which names the status: it loads only on Windows. */
+    private static WindowsKillException failure(WkNative.ProcessResult r) throws Exception {
+        java.lang.reflect.Field lib = WkNative.class.getDeclaredField("lib");
+        lib.setAccessible(true);
+        Object loaded = lib.get(null);
+        lib.set(
+                null,
+                java.lang.reflect.Proxy.newProxyInstance(
+                        WkNative.Wk.class.getClassLoader(),
+                        new Class<?>[] {WkNative.Wk.class},
+                        (proxy, method, args) -> method.getName()));
+        try {
+            return assertThrows(WindowsKillException.class, () -> ProcessKiller.outcome(r));
+        } finally {
+            lib.set(null, loaded);
+        }
+    }
+
+    /** A service stop that failed names its method once the stop was asked for, and none before that. */
+    @Test
+    void aFailedServiceStopTellsWhetherItWasAskedFor() throws Exception {
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        r.status = 6;
+        r.methodUsed = 0x40;
+        assertEquals(Method.SERVICE, failure(r).result().method());
+        r.methodUsed = 0;
+        assertNull(failure(r).result().method());
     }
 
     @Test
@@ -452,7 +467,17 @@ class ProcessKillerTest {
                 assertThrows(WindowsKillException.class, () -> ProcessKiller.stopService("wk-no-such-service-here"));
         assertEquals(KillStatus.NO_SUCH_PROCESS, e.status());
         assertEquals(1060, e.win32Error());
+        assertNull(e.result().method(), "nothing was asked");
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopService(""));
+        KillOptions service = KillOptions.defaults().methods(EnumSet.of(Method.SERVICE)); // only for results
+        for (org.junit.jupiter.api.function.Executable call : new org.junit.jupiter.api.function.Executable[] {
+            () -> ProcessKiller.stopService("wk-no-such-service-here", service),
+            () -> ProcessKiller.kill(0x7FFFFFF0L, Signal.INT, service)
+        }) {
+            assertEquals(
+                    KillStatus.INVALID_ARGUMENT,
+                    assertThrows(WindowsKillException.class, call).status());
+        }
     }
 
     @Test

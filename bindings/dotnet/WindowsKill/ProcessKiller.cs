@@ -45,6 +45,11 @@ public enum Methods : uint
     Window = 0x10,
     /// <summary>TerminateProcess (<see cref="Signal.Kill"/>).</summary>
     Terminate = 0x20,
+    /// <summary>The stop asked of the Service Control Manager. Only for results: that of
+    /// <see cref="ProcessKiller.StopService"/> has it once the stop was asked for, a
+    /// <see cref="WindowsKillException.Result"/> too. In <see cref="KillOptions.Methods"/> the library refuses it, with
+    /// <see cref="KillStatus.InvalidArgument"/>. Added in 4.0.0-beta.22.</summary>
+    Service = 0x40,
 }
 
 /// <summary>Why a call failed.</summary>

@@ -342,6 +342,7 @@ const bitMethods = new Map<number, KillMethod>(
   Object.entries(methodBits).map(([name, bit]) => [bit, name as KillMethod]),
 );
 const methodDefault = 0x80000000;
+const methodService = 0x40; // results only, so not in methodBits
 const flagTrace = 0x01;
 const flagAllowTerminate = 0x08;
 const flagAllowConsoleWide = 0x10;
@@ -1231,6 +1232,11 @@ interface StopServiceResultCommon {
   service: string;
   /** The service's process, 0 if it couldn't be read. */
   pid: number;
+  /**
+   * 'service' once the stop was asked for, also when the call then failed; null: nothing was asked. Only for results:
+   * it is no KillMethod, and methods refuses it (added in 4.0.0-beta.22).
+   */
+  method: 'service' | null;
   win32Error: number;
   /** With wait: whether the service reached the stopped state in time; undefined without wait. */
   exited: boolean | undefined;
@@ -1292,6 +1298,7 @@ function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolea
     ok,
     service: request.name,
     pid: o.pid,
+    method: o.method === methodService ? 'service' : null,
     status,
     win32Error: o.win32Error,
     exited: o.exited < 0 ? undefined : o.exited === 1,

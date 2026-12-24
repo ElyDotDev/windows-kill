@@ -126,6 +126,8 @@ async function refused(): Promise<void> {
   await killTree(1234, 'SIGCLOSE', { closeEndsProcess: 1000 });
   // @ts-expect-error unknown method
   await kill(1234, 'SIGINT', { methods: ['stackwalk'] });
+  // @ts-expect-error a service stop's method, only for results
+  await kill(1234, 'SIGINT', { methods: ['service'] });
   // @ts-expect-error the Sync forms take no cancelSignal
   killSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
   // @ts-expect-error the Sync forms take no cancelSignal

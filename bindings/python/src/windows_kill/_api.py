@@ -260,6 +260,7 @@ _CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT
 _METHOD_BITS: dict[str, int] = {"helper": 0x01, "kernel32": 0x02, "window": 0x10, "terminate": 0x20}
 _BIT_METHODS: dict[int, KillMethod] = {0x01: "helper", 0x02: "kernel32", 0x10: "window", 0x20: "terminate"}
 _METHOD_DEFAULT = 0x80000000
+_METHOD_SERVICE = 0x40  # results only, so not in _METHOD_BITS
 _FLAG_TRACE = 0x01
 _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
@@ -1275,6 +1276,9 @@ class StopServiceResult:
     service: str
     pid: int
     """The service's process, 0 if it couldn't be read."""
+    method: Literal["service"] | None
+    """'service' once the stop was asked for, also when the call then failed; None: nothing was asked. Only for
+    results: it is no KillMethod, and the methods option refuses it (added in 4.0.0b22)."""
     status: KillStatus
     """'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running."""
     win32_error: int
@@ -1313,6 +1317,7 @@ def _finish_service(name: str, o: _native.Outcome, reject: bool) -> StopServiceR
         ok=status in ("ok", "requested"),
         service=name,
         pid=o.pid,
+        method="service" if o.method == _METHOD_SERVICE else None,
         status=status,
         win32_error=o.win32_error,
         exited=None if o.exited < 0 else o.exited == 1,

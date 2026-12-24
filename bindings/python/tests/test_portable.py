@@ -67,6 +67,7 @@ BAD_ARGUMENTS: list[tuple[type[Exception], tuple[Any, ...], dict[str, Any]]] = [
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"methods": []}),
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"methods": ["bogus"]}),
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"methods": "helper"}),
+    (ValueError, (NO_SUCH_PID, "SIGINT"), {"methods": ["service"]}),
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"wait": -1}),
     (ValueError, (NO_SUCH_PID, "SIGINT"), {"wait": float("nan")}),
     (TypeError, (NO_SUCH_PID, "SIGINT"), {"wait": "1"}),
@@ -825,6 +826,20 @@ def test_stop_service_checks_its_arguments_first(stop: Callable[..., wk.StopServ
         with pytest.raises(wk.WindowsKillError) as raised:
             stop("Spooler")
         assert raised.value.code == "ENOTSUP"
+
+
+def test_a_service_stop_names_its_method_once_it_was_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _header_value("WK_METHOD_SERVICE_CONTROL") == 0x40
+    outcome = _native.Outcome(pid=4, status=7, method=0x40)
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "stop_service", lambda *_: outcome)
+    assert wk.stop_service("x").method == "service"
+    for used, method in ((0x40, "service"), (0, None)):
+        outcome = _native.Outcome(pid=4, status=6, method=used)
+        with pytest.raises(wk.WindowsKillError) as raised:
+            wk.stop_service("x")
+        assert isinstance(raised.value.result, wk.StopServiceResult)
+        assert raised.value.result.method == method
 
 
 def test_cancelling_a_service_stop_ends_its_wait(monkeypatch: pytest.MonkeyPatch) -> None:
