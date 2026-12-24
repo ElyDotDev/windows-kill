@@ -30,7 +30,7 @@ const addon = loaded.exports;
 test('the mutation guard refuses a process the tests did not start', () => {
   process.env.WK_STARTED_PIDS = ' 400 ';
   for (const call of [addon.send, addon.tree]) {
-    for (const pid of [4, 0, -1, -400, 40, 4000, 4.5, NaN, '', '400', undefined]) {
+    for (const pid of [4, 0, -1, -400, 40, 4000, 4.5, 2 ** 32 + 4, NaN, '', '400', undefined]) {
       assert.throws(() => call(pid, 1, 1, 0), /mutation guard/, String(pid));
     }
     for (const flags of [0x10, 0x11, -1, undefined]) {
@@ -38,16 +38,17 @@ test('the mutation guard refuses a process the tests did not start', () => {
     }
   }
   assert.throws(() => addon.stopService('Spooler'), /mutation guard/);
-  for (const pid of [4, 5, 0, -400, process.pid, process.ppid]) {
+  for (const pid of [4, 5, 0, -400, 2 ** 32 + 5, process.pid, process.ppid]) {
     assert.throws(() => process.kill(pid), /mutation guard/, String(pid));
     assert.throws(() => process.kill(pid, 'SIGKILL'), /mutation guard/, String(pid));
   }
   assert.deepEqual(reached, []);
 
   addon.send(400, 1, 1, 1);
+  addon.send(0x3ffffffc, 1, 1, 0);
   addon.tree(5, 1, 1, 0);
   addon.stopService('wk-no-such-service-here');
   process.kill(400, 'SIGKILL');
   process.kill(process.pid, 0);
-  assert.equal(reached.length, 5);
+  assert.equal(reached.length, 6);
 });

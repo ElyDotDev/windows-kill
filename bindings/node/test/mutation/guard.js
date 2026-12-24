@@ -13,6 +13,11 @@ function started(pid) {
   return typeof pid === 'number' && (process.env.WK_STARTED_PIDS ?? '').split(' ').includes(String(pid));
 }
 
+/** Nobody's PID. From 2 ** 31 on, the addon or Node could wrap it around to a real one. @param {unknown} pid */
+function nobodys(pid) {
+  return typeof pid === 'number' && Number.isInteger(pid) && pid >= noSuchPid && pid < 2 ** 31;
+}
+
 /** @param {string} what */
 function refuse(what) {
   throw new Error(`mutation guard: ${what}`);
@@ -21,8 +26,8 @@ function refuse(what) {
 /** @param {unknown} pid @param {unknown} flags */
 function check(pid, flags) {
   // The library refuses a PID with its low bits set, before it opens anything.
-  const harmless = typeof pid === 'number' && Number.isInteger(pid) && (pid >= noSuchPid || (pid > 0 && pid % 4 !== 0));
-  if (!harmless && !started(pid)) refuse(`the tests started no process ${String(pid)}`);
+  const lowBits = typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid % 4 !== 0;
+  if (!lowBits && !nobodys(pid) && !started(pid)) refuse(`the tests started no process ${String(pid)}`);
   if (typeof flags !== 'number' || (flags & flagAllowConsoleWide) !== 0) refuse(`flags ${String(flags)}`);
 }
 
@@ -57,7 +62,7 @@ extensions['.node'] = (module, file) => {
 const nodeKill = process.kill.bind(process);
 process.kill = function kill(pid, signal) {
   // Signal 0 sends nothing. No low bits here: Windows opens the process they are left out of.
-  if (signal !== 0 && !started(pid) && !(Number.isInteger(pid) && pid >= noSuchPid)) {
+  if (signal !== 0 && !nobodys(pid) && !started(pid)) {
     refuse(`the tests started no process ${pid}`);
   }
   return nodeKill(pid, signal);
