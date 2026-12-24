@@ -29,6 +29,9 @@ Still a beta: details may change before 4.0.0.
   - With `--json` the line has `"sent":false`, and no `ok`. `--explain` doesn't go with `--wait`, `--force-after`, `--tree`, `--descendants-only`, `--end-batch-prompt`, `--service`, `--trace` or `-0`.
   - The language packages, and Python's `windows-kill` command, don't have it yet.
 
+### Command line, Python package and PowerShell module
+- `--service=NAME --json`, in `windows-kill.exe` and in Python's `windows-kill` command, has a new field `method`, as the result of a send has: `"service"` once the stop was asked for, also when the command then failed, and `null` if nothing was asked. `Send-ServiceStop` shows it as `Method`. The other fields are unchanged.
+
 ### .NET, Java and Rust packages
 - A zero `CloseEndsProcess` (`closeEndsProcess`, `close_ends_process`) is refused, and nothing is sent: `ArgumentOutOfRangeException` in .NET, `IllegalArgumentException` in Java, `ErrorKind::InvalidArgument` in Rust. It was accepted as 1 ms, so the process was ended almost at once. A positive time under 1 ms is still 1 ms. In Go, zero still means not set.
 

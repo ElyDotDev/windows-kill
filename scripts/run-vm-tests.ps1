@@ -124,6 +124,7 @@ Invoke-Test "cli_no_such_process_tree_json" "windows-kill.exe" @("-SIGINT", "--t
 Invoke-Test "cli_explain_missing" "windows-kill.exe" @("--explain", "-SIGINT", "4294967292") "Would fail: no such process" 3
 Invoke-Test "cli_explain_missing_json" "windows-kill.exe" @("--explain", "-SIGINT", "--json", "4294967292") '^\{"sent":false,"pid":4294967292,"signal":"SIGINT","would_send":null,"status":"no-such-process"' 3
 Invoke-Test "cli_service_missing" "windows-kill.exe" @("--service=wk-no-such-service-here") "could not stop service wk-no-such-service-here: no such process \(win32 error 1060\)" 3
+Invoke-Test "cli_service_missing_json" "windows-kill.exe" @("--service=wk-no-such-service-here", "--json") '"pid":0,"method":null,"status":"no-such-process","win32_error":1060,' 3
 Invoke-Test "cli_service_force_after_missing" "windows-kill.exe" @("--service=wk-no-such-service-here", "--force-after=100") "could not stop service wk-no-such-service-here: no such process" 3
 Invoke-Test "cli_service_json_escaped" "windows-kill.exe" @("--service=wk\no", "--json") '"service":"wk\\u005cno"' 2
 

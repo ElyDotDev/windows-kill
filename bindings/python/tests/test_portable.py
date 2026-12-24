@@ -1029,7 +1029,14 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
         ({"exited": True}, ["--wait=100"], 0, "Service x stopped.", ""),
         ({"exited": False}, ["--wait=100"], 8, "Stop requested. service: x", "has not stopped after 100 ms"),
         ({}, [], 0, "Stop requested. service: x | pid: 4", ""),
-        ({"ok": False, "status": "permission", "win32_error": 5}, [], 4, "", "permission (win32 error 5)"),
+        (
+            {"ok": False, "method": None, "status": "permission", "win32_error": 5},
+            [],
+            4,
+            "",
+            "permission (win32 error 5)",
+        ),
+        ({"ok": False, "status": "system", "win32_error": 1072}, ["--wait=100"], 7, "", "system (win32 error 1072)"),
     ],
 )
 def test_the_command_reports_a_service(
@@ -1043,9 +1050,10 @@ def test_the_command_reports_a_service(
 ) -> None:
     asked: list[dict[str, object]] = []
 
-    def stand_in(name: str, **options: object) -> wk.KillResult:
+    def stand_in(name: str, **options: object) -> wk.StopServiceResult:
         asked.append(options)
-        return a_result(**changes)
+        result = wk.StopServiceResult(True, name, 4, "service", "requested", 0, None, False)
+        return dataclasses.replace(result, **changes)
 
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(cli, "stop_service", stand_in)
@@ -1059,6 +1067,12 @@ def test_the_command_reports_a_service(
     shown = json.loads(capsys.readouterr().out)
     assert shown["service"] == "x"
     assert shown["ok"] is changes.get("ok", True)
+    assert shown["method"] == changes.get("method", "service")  # None: nothing was asked
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+    start = source.index("if (g_json)", source.index("int run_service("))
+    exe = _c_text(source, start, source.index("return code;", start))
+    assert list(shown) == re.findall(r'"([a-z0-9_]+)":', exe), "the fields of windows-kill.exe, in its order"
+    assert '"method":service,' in exe, "and its name for the method"
 
 
 def test_the_command_reports_a_service_without_its_library(

@@ -252,8 +252,9 @@ function Send-ServiceStop {
     Asks the service to stop, as Stop-Service and sc stop do, by its service name (as sc query shows it). -Wait waits
     for it to stop; a service that shares its process (svchost) stops without the process exiting. -ForceAfter ends
     its process if it has not stopped by then, only for a service with a process of its own. It runs
-    windows-kill.exe --service with --json, and returns its result: Ok, Requested, Service, Pid, Status, Win32Error,
-    Exited, Forced. -Trace shows what was done, as Send-ProcessSignal's does. Usually needs an elevated PowerShell.
+    windows-kill.exe --service with --json, and returns its result: Ok, Requested, Service, Pid, Method, Status,
+    Win32Error, Exited, Forced. Method is 'service' once the stop was asked for, also when the command then failed,
+    and $null if nothing was asked (added in 4.0.0-beta.22). -Trace shows what was done, as Send-ProcessSignal's does. Usually needs an elevated PowerShell.
     Added in 4.0.0-beta.15.
 
     .EXAMPLE

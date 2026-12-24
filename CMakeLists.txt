@@ -322,6 +322,8 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_service_empty 1 ARGS --service= EXPECT "--service needs a service name")
     if(WIN32)
         wk_cli_test(cli_service_missing 3 ARGS --service=wk-no-such-service-here EXPECT "could not stop service wk-no-such-service-here: no such process \\(win32 error 1060\\)")
+        wk_cli_test(cli_service_missing_json 3 ARGS --service=wk-no-such-service-here --json
+                    EXPECT "\"pid\":0,\"method\":null,\"status\":\"no-such-process\",\"win32_error\":1060,")
         # Caller text in --json is escaped: a backslash (an invalid name, win32 error 123) prints as \u005c.
         wk_cli_test(cli_service_json_escaped 2 ARGS --service=wk\\\\no --json EXPECT "\"service\":\"wk\\\\u005cno\"")
     endif()
@@ -472,7 +474,7 @@ if(WK_BUILD_TESTS)
         add_test(NAME stress COMMAND wk_stress_test ${WK_CHILD} ${WK_TEST_SCRATCH})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
-        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI})
+        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
         # The shared scenarios (tests/vectors/scenarios.json) through the CLI; every package runs them too.
         # Not where there's no PowerShell to run it: a cross-build on Linux, which runs no integration test.
         find_program(WK_POWERSHELL NAMES powershell pwsh HINTS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")

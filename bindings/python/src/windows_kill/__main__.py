@@ -424,6 +424,7 @@ def _run_service(
                     "requested": r.status == "requested",
                     "service": name,
                     "pid": r.pid,
+                    "method": r.method,
                     "status": r.status,
                     "win32_error": r.win32_error,
                     "exited": r.exited,

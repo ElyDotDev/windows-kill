@@ -770,9 +770,11 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         std::printf("{\"ok\":%s,\"requested\":%s,\"service\":", json_bool(wk_succeeded(r.status)),
                     json_bool(r.status == WK_REQUESTED));
         print_json_wide(wide); /* caller text: escaped */
-        std::printf(",\"pid\":%lu,\"status\":\"%s\",\"win32_error\":%lu,\"exited\":%s,\"forced\":%s}\n",
-                    static_cast<unsigned long>(r.pid), status_key(r.status), static_cast<unsigned long>(r.win32_error),
-                    r.exited < 0 ? "null" : json_bool(r.exited == 1), json_bool(r.forced != 0));
+        std::printf(",\"pid\":%lu,\"method\":", static_cast<unsigned long>(r.pid));
+        print_json_text(r.method_used == WK_METHOD_SERVICE_CONTROL ? "service" : nullptr); /* no --method: not listed */
+        std::printf(",\"status\":\"%s\",\"win32_error\":%lu,\"exited\":%s,\"forced\":%s}\n", status_key(r.status),
+                    static_cast<unsigned long>(r.win32_error), r.exited < 0 ? "null" : json_bool(r.exited == 1),
+                    json_bool(r.forced != 0));
         return code;
     }
     if (!wk_succeeded(r.status)) {
