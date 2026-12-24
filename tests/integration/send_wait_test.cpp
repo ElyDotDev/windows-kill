@@ -1,5 +1,5 @@
 /*
- * Integration test for wk_send_wait, wk_send_wait_handle, wk_send_tree and wk_cancel. Windows only.
+ * Integration test for wk_send_wait, wk_send_tree, their _handle forms and wk_cancel. Windows only.
  *
  * Usage: send_wait_test.exe <wk_gui_child.exe> <wk_tree_node.exe> <scratch directory>
  */
@@ -691,6 +691,341 @@ void test_late_batch_command() {
 }
 
 /*
+ * A root that has exited with two children left running, its handle still held in `root`: `<name>` with a child that
+ * is ended here, after which it starts `<name>l0` and `<name>l1` and exits by itself.
+ */
+bool start_exited_root(const Job& job, const std::wstring& name, Child& root, DWORD (&left)[2]) {
+    for (const wchar_t* suffix : {L"", L"c", L"l0", L"l1"}) {
+        for (const wchar_t* end : {L".ready", L".signals"}) {
+            DeleteFileW((g_dir + L"\\" + name + suffix + end).c_str());
+        }
+    }
+    DWORD child = 0;
+    if (!job.start(g_node, L"\"" + g_dir + L"\" " + name + L" 1 late-then-exit=2", CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\" + name + L"c.ready", kReadyTimeoutMs, child)) {
+        return false;
+    }
+    const HANDLE first = OpenProcess(PROCESS_TERMINATE, FALSE, child); /* the root holds it: the PID is still its own */
+    if (first == nullptr) {
+        return false;
+    }
+    TerminateProcess(first, 1);
+    CloseHandle(first);
+    return wait_for_exit(root, kExitTimeoutMs) == 0 &&
+           read_pid(g_dir + L"\\" + name + L"l0.ready", kReadyTimeoutMs, left[0]) &&
+           read_pid(g_dir + L"\\" + name + L"l1.ready", kReadyTimeoutMs, left[1]);
+}
+
+/* The entries of a tree whose root had exited: its two children, in either order, then the root itself. */
+void check_exited_root(const wk_process_result* entries, const wk_tree_result& t, DWORD root, const DWORD (&left)[2]) {
+    std::printf("exited root: count=%u unopened=%u\n", t.count, t.unopened);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        std::printf("  pid=%u status=%d method=%u exited=%d forced=%u skipped=%u\n", entries[i].pid, entries[i].status,
+                    entries[i].method_used, entries[i].exited, entries[i].forced, entries[i].skipped);
+    }
+    CHECK(t.status == WK_OK && t.count == 3 && t.unopened == 0 && entries != nullptr);
+    if (entries == nullptr || t.count != 3) {
+        return;
+    }
+    CHECK((entries[0].pid == left[0] && entries[1].pid == left[1]) ||
+          (entries[0].pid == left[1] && entries[1].pid == left[0]));
+    CHECK(entries[0].status == WK_OK && entries[0].exited == 1 && entries[1].status == WK_OK && entries[1].exited == 1);
+    CHECK(entries[2].pid == root && entries[2].status == WK_ERR_NO_SUCH_PROCESS && entries[2].method_used == 0);
+    CHECK(entries[2].exited == -1 && entries[2].forced == 0 && entries[2].skipped == 0);
+}
+
+/* The tree of `root`, by its handle or by its PID. */
+wk_status send_root(const Child& root, bool by_handle, wk_signal sig, const wk_options* opts, const wk_wait_options& w,
+                    wk_process_result*& entries, wk_tree_result& t) {
+    return by_handle ? wk_send_tree_handle(root.info.hProcess, sig, opts, &w, nullptr, &entries, &t)
+                     : wk_send_tree(root.info.dwProcessId, sig, opts, &w, nullptr, &entries, &t);
+}
+
+/* The root has exited, but its handle is still held: the children it left get the signal, once each. */
+void test_exited_root(bool by_handle) {
+    const Job job;
+    Child root;
+    DWORD left[2] = {0, 0};
+    if (!start_exited_root(job, L"swe", root, left)) {
+        std::fprintf(stderr, "could not start the exited root's tree\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(send_root(root, by_handle, WK_SIGINT, nullptr, w, entries, t) == WK_OK);
+    check_exited_root(entries, t, root.info.dwProcessId, left);
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swel0.signals") == 1 && lines_in(g_dir + L"\\swel1.signals") == 1);
+    release(root);
+}
+
+/* The same with SIGKILL: both are ended, unsignaled, and the search for later children adds nothing. */
+void test_exited_root_killed() {
+    const Job job;
+    Child root;
+    DWORD left[2] = {0, 0};
+    if (!start_exited_root(job, L"swf", root, left)) {
+        std::fprintf(stderr, "could not start the exited root's tree to end\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(send_root(root, true, WK_SIGKILL, &opts, w, entries, t) == WK_OK);
+    check_exited_root(entries, t, root.info.dwProcessId, left);
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swfl0.signals") == 0 && lines_in(g_dir + L"\\swfl1.signals") == 0);
+    CHECK(job.empties(5000));
+    release(root);
+}
+
+/* A cmd.exe that starts a node on its console, with `/b`, and exits while the node runs. Its handle stays in `cmd`. */
+bool start_exited_cmd(const Job& job, const std::wstring& name, const std::wstring& mode, Child& cmd, DWORD& left) {
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    return job.start(std::wstring(system) + L"\\cmd.exe",
+                     L"/c start \"\" /b \"" + g_node + L"\" \"" + g_dir + L"\" " + name + L" 0 " + mode,
+                     CREATE_NEW_CONSOLE, cmd) &&
+           read_pid(g_dir + L"\\" + name + L".ready", kReadyTimeoutMs, left) &&
+           wait_for_exit(cmd, kExitTimeoutMs) != -1;
+}
+
+/* The same for a wrapper: a cmd.exe that has exited is no longer one to skip. */
+void test_exited_cmd(bool by_handle) {
+    for (const wchar_t* end : {L".ready", L".signals"}) {
+        DeleteFileW((g_dir + L"\\swq" + end).c_str());
+    }
+    const Job job;
+    Child cmd;
+    DWORD left = 0;
+    if (!start_exited_cmd(job, L"swq", L"", cmd, left)) {
+        std::fprintf(stderr, "could not start the exited cmd.exe's tree\n");
+        ++failures;
+        release(cmd);
+        return;
+    }
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(send_root(cmd, by_handle, WK_SIGINT, nullptr, w, entries, t) == WK_OK);
+    CHECK(t.count == 2 && t.unopened == 0 && entries != nullptr);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        std::printf("exited cmd.exe: pid=%u status=%d exited=%d skipped=%u\n", entries[i].pid, entries[i].status,
+                    entries[i].exited, entries[i].skipped);
+    }
+    if (entries != nullptr && t.count == 2) {
+        CHECK(entries[0].pid == left && entries[0].status == WK_OK && entries[0].exited == 1);
+        CHECK(entries[1].pid == cmd.info.dwProcessId && entries[1].status == WK_ERR_NO_SUCH_PROCESS &&
+              entries[1].skipped == 0);
+    }
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swq.signals") == 1);
+    release(cmd);
+}
+
+/*
+ * A forced end under a root that had exited: what the child it left started at the signal is found and ended, as
+ * under a running root (test_late_children). With WK_TREE_DESCENDANTS_ONLY: the exited root has no entry.
+ */
+void test_exited_root_late_children() {
+    for (const wchar_t* name : {L"swg", L"swgl", L"swglc"}) {
+        for (const wchar_t* end : {L".ready", L".signals"}) {
+            DeleteFileW((g_dir + L"\\" + name + end).c_str());
+        }
+    }
+    const Job job;
+    Child cmd;
+    DWORD left = 0;
+    if (!start_exited_cmd(job, L"swg", L"late-on-signal", cmd, left)) {
+        std::fprintf(stderr, "could not start the exited root's late tree\n");
+        ++failures;
+        release(cmd);
+        return;
+    }
+    const wk_wait_options w = waiting(15000, 5000, WK_TREE_DESCENDANTS_ONLY); /* time for both to start */
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(send_root(cmd, true, WK_SIGINT, nullptr, w, entries, t) == WK_OK);
+    DWORD late[2] = {0, 0};
+    CHECK(read_pid(g_dir + L"\\swgl.ready", 1000, late[0]) && read_pid(g_dir + L"\\swglc.ready", 1000, late[1]));
+    std::printf("exited root, late children: count=%u unopened=%u\n", t.count, t.unopened);
+    CHECK(t.count == 3 && t.unopened == 0);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        CHECK(entries[i].pid == (i == 0 ? left : i < 3 ? late[i - 1] : 0));
+        CHECK(entries[i].status == WK_OK && entries[i].exited == 1 && entries[i].forced == 1);
+    }
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swg.signals") == 1);
+    CHECK(job.empties(5000));
+    release(cmd);
+}
+
+/* A handle to the process with just `access`, or nullptr. */
+HANDLE open_with(const Child& child, DWORD access) {
+    return OpenProcess(access, FALSE, child.info.dwProcessId); /* `child` holds it: the PID is its own */
+}
+
+/*
+ * wk_send_tree_handle on a running tree. The handles it must refuse, and a set cancel, send nothing, not even to the
+ * descendants, which come before the root. Then the least access it asks for is enough.
+ */
+void test_tree_handle() {
+    for (const wchar_t* name : {L"swh", L"swhc"}) {
+        for (const wchar_t* end : {L".ready", L".signals"}) {
+            DeleteFileW((g_dir + L"\\" + name + end).c_str());
+        }
+    }
+    const Job job;
+    Child root;
+    DWORD pid = 0;
+    DWORD child = 0;
+    if (!job.start(g_node, L"\"" + g_dir + L"\" swh 1", CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\swh.ready", kReadyTimeoutMs, pid) ||
+        !read_pid(g_dir + L"\\swhc.ready", kReadyTimeoutMs, child)) {
+        std::fprintf(stderr, "could not start the tree for its handle\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    const HANDLE no_wait = open_with(root, PROCESS_QUERY_LIMITED_INFORMATION);
+    const HANDLE no_query = open_with(root, SYNCHRONIZE);
+    const HANDLE enough = open_with(root, PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE);
+    const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(no_wait != nullptr && no_query != nullptr && enough != nullptr && event != nullptr);
+    wk_cancel* const cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    wk_cancel_set(cancel);
+
+    const wk_wait_options w = waiting(10000);
+    const wk_wait_options below = waiting(10000, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    for (const wk_wait_options* wait : {&w, &below}) {
+        for (const HANDLE refused : {HANDLE{nullptr}, no_wait, no_query, event}) {
+            CHECK(wk_send_tree_handle(refused, WK_SIGINT, nullptr, wait, nullptr, &entries, &t) ==
+                  WK_ERR_INVALID_ARGUMENT);
+            CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.count == 0 && entries == nullptr);
+        }
+        for (const HANDLE cancelled : {no_wait, event, enough}) { /* the cancel comes before a look at the handle */
+            CHECK(wk_send_tree_handle(cancelled, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_CANCELLED);
+            CHECK(t.status == WK_ERR_CANCELLED && t.count == 0 && entries == nullptr);
+        }
+    }
+    CHECK(wk_send_tree_handle(nullptr, WK_SIGINT, nullptr, &w, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(alive_after(root.info.hProcess, 2500)); /* the fixture exits ~1.5 s after a Ctrl+C: it got none */
+    CHECK(lines_in(g_dir + L"\\swh.signals") == 0 && lines_in(g_dir + L"\\swhc.signals") == 0);
+
+    CHECK(wk_send_tree_handle(enough, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    CHECK(t.count == 2 && t.unopened == 0 && entries != nullptr);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        std::printf("tree by handle: pid=%u status=%d exited=%d\n", entries[i].pid, entries[i].status,
+                    entries[i].exited);
+        CHECK(entries[i].pid == (i == 0 ? child : pid) && entries[i].status == WK_OK && entries[i].exited == 1);
+    }
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swh.signals") == 1 && lines_in(g_dir + L"\\swhc.signals") == 1);
+    DWORD flags = 0;
+    CHECK(GetHandleInformation(enough, &flags)); /* not closed */
+
+    wk_cancel_free(cancel);
+    for (const HANDLE handle : {no_wait, no_query, enough, event}) {
+        if (handle != nullptr) {
+            CloseHandle(handle);
+        }
+    }
+    release(root);
+}
+
+/*
+ * A handle to this process, real or GetCurrentProcess() (which INVALID_HANDLE_VALUE equals): refused, with nothing
+ * sent to the child it started.
+ */
+void test_tree_handle_to_self() {
+    for (const wchar_t* end : {L".ready", L".signals"}) {
+        DeleteFileW((g_dir + L"\\sws" + end).c_str());
+    }
+    const Job job;
+    Child child;
+    DWORD pid = 0;
+    if (!job.start(g_node, L"\"" + g_dir + L"\" sws 0", CREATE_NEW_CONSOLE, child) ||
+        !read_pid(g_dir + L"\\sws.ready", kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "could not start this process's child\n");
+        ++failures;
+        release(child);
+        return;
+    }
+    const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
+    for (const uint32_t tree_flags : {0u, WK_TREE_DESCENDANTS_ONLY}) {
+        const wk_wait_options w = waiting(WK_NO_WAIT, WK_NO_FORCE, tree_flags);
+        for (const HANDLE handle : {self, GetCurrentProcess(), INVALID_HANDLE_VALUE}) {
+            wk_process_result* entries = nullptr;
+            wk_tree_result t{};
+            CHECK(wk_send_tree_handle(handle, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) ==
+                  WK_ERR_INVALID_ARGUMENT);
+            CHECK(t.count == 0 && entries == nullptr);
+        }
+    }
+    if (self != nullptr) {
+        CloseHandle(self);
+    }
+    CHECK(alive_after(child.info.hProcess, 2500) && lines_in(g_dir + L"\\sws.signals") == 0);
+    release(child);
+}
+
+/*
+ * While the root's handle is held, no other process gets its PID, though it has exited: started and ended, up to 300
+ * others don't. The send then finds the exited root alone. Without a handle (the control, only printed, as Windows
+ * promises no reuse either), a PID comes back.
+ */
+void test_held_pid_is_not_reused() {
+    const Job job;
+    const auto run = [&job](Child& child) { /* a node without arguments: it exits at once */
+                                            return job.start(g_node, L"", DETACHED_PROCESS, child) &&
+                                                   wait_for_exit(child, kExitTimeoutMs) == 2;
+    };
+    Child root;
+    Child control;
+    if (!run(root) || !run(control)) {
+        std::fprintf(stderr, "could not start the processes for the PID test\n");
+        ++failures;
+        release(root);
+        release(control);
+        return;
+    }
+    const DWORD freed = control.info.dwProcessId;
+    release(control);
+    int back = 0;
+    int started = 0;
+    for (; started < 300 && (back == 0 || started < 100); ++started) {
+        Child other;
+        if (!run(other)) {
+            std::fprintf(stderr, "could not start process %d for the PID test\n", started);
+            ++failures;
+            break;
+        }
+        CHECK(other.info.dwProcessId != root.info.dwProcessId);
+        back = back == 0 && other.info.dwProcessId == freed ? started + 1 : back;
+        release(other);
+    }
+    std::printf("held pid: not reused by %d processes; a freed one came back at %d (0: never)\n", started, back);
+    const wk_wait_options w = waiting(1000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(send_root(root, true, WK_SIGINT, nullptr, w, entries, t) == WK_OK);
+    CHECK(t.count == 1 && t.unopened == 0 && entries != nullptr && entries[0].pid == root.info.dwProcessId &&
+          entries[0].status == WK_ERR_NO_SUCH_PROCESS);
+    wk_free_results(entries);
+    release(root);
+}
+
+/*
  * A child started after the listing that this process can't open: not ended, and counted, so the result isn't ok.
  * Last: it gives up this process's debug privilege, which would open it.
  */
@@ -743,6 +1078,15 @@ int wmain(int argc, wchar_t* argv[]) {
     test_late_children();
     test_late_children_of_root();
     test_late_batch_command();
+    test_tree_handle();
+    test_tree_handle_to_self();
+    for (const bool by_handle : {false, true}) {
+        test_exited_root(by_handle);
+        test_exited_cmd(by_handle);
+    }
+    test_exited_root_killed();
+    test_exited_root_late_children();
+    test_held_pid_is_not_reused();
     test_shutdown();
     test_late_locked_child();
 

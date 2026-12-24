@@ -132,6 +132,7 @@ int main(void) {
         "wk_send_wait",
         "wk_send_wait_handle",
         "wk_send_tree",
+        "wk_send_tree_handle",
         "wk_free_results",
         "wk_stop_service",
     };

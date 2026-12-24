@@ -7,7 +7,9 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use windows_kill::{exists, kill, kill_handle, kill_tree, kill_tree_child, Cancel, ErrorKind, Options, Signal};
+use windows_kill::{
+    exists, kill, kill_handle, kill_tree, kill_tree_child, kill_tree_handle, Cancel, ErrorKind, Options, Signal,
+};
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -138,6 +140,44 @@ fn a_tree_skips_its_cmd_and_ends_with_its_child() {
     assert!(!ping.skipped);
     assert!(tree.ok(), "{tree:?}");
     end(child);
+}
+
+/// The children an exited process left running are reached through its handle, which a waited-for `Child` keeps.
+#[test]
+fn a_tree_whose_root_has_exited() {
+    let options = Options::new().wait(Duration::from_secs(5));
+    for by_handle in [true, false] {
+        let mut child = Command::new("cmd")
+            .args(["/d", "/c", "start", "/b", "ping", "-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start cmd");
+        child.wait().unwrap();
+        let tree = if by_handle {
+            kill_tree_handle(child.as_handle(), Signal::Kill, &options)
+        } else {
+            kill_tree_child(&child, Signal::Kill, &options)
+        }
+        .unwrap();
+        assert_eq!(tree.processes.len(), 2, "{tree:?}");
+        assert_eq!(tree.processes[0].result.as_ref().unwrap().exited, Some(true));
+        assert_eq!(tree.processes[1].pid, child.id());
+        assert_eq!(
+            tree.processes[1].result.as_ref().unwrap_err().kind,
+            ErrorKind::NoSuchProcess
+        );
+        assert!(tree.ok(), "{tree:?}");
+    }
+}
+
+#[test]
+fn a_handle_to_this_process_is_refused() {
+    use std::os::windows::io::BorrowedHandle;
+    // GetCurrentProcess(), which INVALID_HANDLE_VALUE equals.
+    let this = unsafe { BorrowedHandle::borrow_raw(-1isize as _) };
+    let error = kill_tree_handle(this, Signal::Int, &Options::new()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidArgument);
 }
 
 #[test]

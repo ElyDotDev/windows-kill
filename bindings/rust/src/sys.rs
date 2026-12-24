@@ -137,6 +137,15 @@ extern "C" {
         entries: *mut *mut wk_process_result,
         result: *mut wk_tree_result,
     ) -> wk_status;
+    pub fn wk_send_tree_handle(
+        process: *mut c_void,
+        sig: wk_signal,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        cancel: *mut wk_cancel,
+        entries: *mut *mut wk_process_result,
+        result: *mut wk_tree_result,
+    ) -> wk_status;
     pub fn wk_stop_service(
         name: *const u16,
         opts: *const wk_options,

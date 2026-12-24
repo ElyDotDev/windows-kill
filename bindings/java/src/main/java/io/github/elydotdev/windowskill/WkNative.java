@@ -64,6 +64,15 @@ final class WkNative {
                 PointerByReference entries,
                 TreeResult result);
 
+        int wk_send_tree_handle(
+                Pointer process,
+                int sig,
+                Options opts,
+                WaitOptions wait,
+                Pointer cancel,
+                PointerByReference entries,
+                TreeResult result);
+
         int wk_stop_service(WString name, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
 
         int wk_process_exists(int pid, Result result);
@@ -430,19 +439,24 @@ final class WkNative {
         int GetProcessId(Pointer process);
     }
 
-    /** The PID of a Java 8 Process (java.lang.ProcessImpl), from the handle it keeps. Windows only. */
+    /** The PID of a Java 8 Process, from the handle it keeps. Windows only. */
     static long processId(Process process) {
+        int pid = Native.load("kernel32", ProcessIds.class).GetProcessId(processHandle(process));
+        if (pid == 0) {
+            throw new IllegalArgumentException("windows-kill: this Process has no PID");
+        }
+        return pid & 0xFFFFFFFFL;
+    }
+
+    /** The handle a Java 8 Process (java.lang.ProcessImpl) keeps until it is collected. Windows only. */
+    static Pointer processHandle(Process process) {
         if (!Platform.isWindows()) {
             throw new UnsupportedOperationException("windows-kill works on Windows only");
         }
         try {
             java.lang.reflect.Field handle = process.getClass().getDeclaredField("handle");
             handle.setAccessible(true);
-            int pid = Native.load("kernel32", ProcessIds.class).GetProcessId(new Pointer(handle.getLong(process)));
-            if (pid == 0) {
-                throw new IllegalArgumentException("windows-kill: this Process has no PID");
-            }
-            return pid & 0xFFFFFFFFL;
+            return new Pointer(handle.getLong(process));
         } catch (ReflectiveOperationException e) {
             throw new IllegalArgumentException("windows-kill: this Process has no PID", e);
         }
