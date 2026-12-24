@@ -159,10 +159,23 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const bool result_ok = out_size_ok(field(result, 0), WK_RESULT_SIZE_4_0);
         const std::vector<std::uint8_t> before = result;
         const wk_status status = wk_send(pid, sig, opts_ptr, reinterpret_cast<wk_result*>(result.data()));
-        check((status == WK_ERR_INVALID_ARGUMENT) == !(result_ok && pid_ok && sig_ok && options_valid(opts, sig)));
+        const bool args_ok = pid_ok && sig_ok && options_valid(opts, sig);
+        check((status == WK_ERR_INVALID_ARGUMENT) == !(result_ok && args_ok));
         check_output(result, before, WK_RESULT_SIZE_4_0, sizeof(wk_result), offsetof(wk_result, status), status);
+
+        /* wk_explain: the same rules, and nothing runs here. */
+        std::vector<std::uint8_t> explanation =
+            make_struct(in, struct_size(sizeof(wk_explanation)), sizeof(wk_explanation));
+        const bool explanation_ok = out_size_ok(field(explanation, 0), WK_EXPLANATION_SIZE_4_0);
+        const std::vector<std::uint8_t> explanation_before = explanation;
+        const wk_status explained =
+            wk_explain(pid, sig, opts_ptr, reinterpret_cast<wk_explanation*>(explanation.data()));
+        check((explained == WK_ERR_INVALID_ARGUMENT) == !(explanation_ok && args_ok));
+        check(!result_ok || !explanation_ok || explained == status);
+        check_output(explanation, explanation_before, WK_EXPLANATION_SIZE_4_0, sizeof(wk_explanation),
+                     offsetof(wk_explanation, status), explained);
         if (result_ok) {
-            check(wk_explain(pid, sig, opts_ptr, nullptr) == status); /* the same rules, and nothing runs here */
+            check(wk_explain(pid, sig, opts_ptr, nullptr) == status);
         }
         return 0;
     }
