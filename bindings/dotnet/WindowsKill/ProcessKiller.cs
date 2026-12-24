@@ -278,7 +278,7 @@ public sealed class KillTreeException : AggregateException
 /// <summary>A tree's outcome.</summary>
 public sealed record KillTreeResult
 {
-    /// <summary>Deepest process first, the process itself last.</summary>
+    /// <summary>Deepest process first, then the process itself, then children that a forced end found later.</summary>
     public IReadOnlyList<KillTreeEntry> Processes { get; init; } = Array.Empty<KillTreeEntry>();
 
     /// <summary>Descendants found but not openable by this process (an elevated one, say): not signaled.</summary>

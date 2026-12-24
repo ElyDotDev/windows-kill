@@ -486,7 +486,7 @@ WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
  * process is never returned. The calling process is never returned, nor anything under it, nor a
  * console host (conhost.exe, OpenConsole.exe: since Windows 10 a console's host is a child of the
  * process that made the console, and signaling it would end the console). A process started after the
- * call has looked is not found.
+ * call has looked is not found (wk_send_tree looks again after a forced end).
  *
  * Signaling a tree with these handles: a cmd.exe running a batch file (`cmd /c`, npm.cmd and other
  * .cmd wrappers) that gets Ctrl+C or Ctrl+Break asks "Terminate batch job (Y/N)?" once its child
@@ -607,9 +607,10 @@ typedef struct wk_tree_result {
      */
     uint32_t struct_size;
     wk_status status; /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
+    /* Why, when it is an error. With WK_OK, not 0 only if a forced end couldn't look for new children. */
     uint32_t win32_error;
     uint32_t count;    /* entries in the array the call returns */
-    uint32_t unopened; /* descendants found but not openable by this process: not signaled */
+    uint32_t unopened; /* descendants found but not openable by this process: not signaled, not ended */
     /*
      * In: the distance in bytes between two entries of the returned array. Set it to sizeof(wk_process_result) to
      * index the array: 0 means WK_PROCESS_RESULT_SIZE_4_0, which a later header's struct may be larger than. The
@@ -626,6 +627,20 @@ typedef struct wk_tree_result {
  * WK_SIGINT and WK_SIGBREAK, a cmd.exe with children is skipped. With a wait, first every process still
  * running at force_after_ms is ended (one deadline for all, counted from the last send; skipped ones never),
  * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
+ *
+ * The descendants are listed once, before the first send: one started after that isn't signaled. A forced end looks
+ * again, since 4.0.0-beta.22: once WK_SIGKILL or force_after_ms has ended a process, the call waits for the ended ones
+ * to exit (1000 ms at most), looks for children they started since the listing, ends those too, and repeats until a
+ * look finds none. That comes before the wait, also when there is no wait, and holds each child by a handle first.
+ *   - Each child found has an entry after the listed ones (so after the process itself): method_used is
+ *     WK_METHOD_TERMINATE, and after force_after_ms forced is 1. One that can't be opened counts in unopened.
+ *   - It ends at most 127 of them, within 5000 ms. Past that, and after a cancel, each one it has found and leaves
+ *     running (at the 127, there may be more) has an entry with WK_ERR_SYSTEM, method_used 0 and win32_error 1460
+ *     (ERROR_TIMEOUT), or 1223 (ERROR_CANCELLED).
+ *   - It looks only under what the call ended (with WK_SIGKILL, also under one that exited just before its turn). What
+ *     a skipped cmd.exe starts next, or the process WK_TREE_DESCENDANTS_ONLY leaves alone, is their own work going on:
+ *     not ended, and not in the results. The same for one that exited by itself before force_after_ms.
+ *   - A cancel stops it after force_after_ms, but not for WK_SIGKILL, which goes to all of the tree.
  *
  * A skipped cmd.exe running a batch file still asks "Terminate batch job (Y/N)?" when a child of its exits with
  * STATUS_CONTROL_C_EXIT, which most programs ended by Ctrl+C do, and waits for an answer when its input is a

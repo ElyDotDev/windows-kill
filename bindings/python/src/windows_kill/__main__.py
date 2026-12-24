@@ -109,7 +109,8 @@ Options:
   --tree             signal the process and all its descendants (children, their
                      children...), deepest first, each to it alone. Exit 0 only if all
                      got it. A cmd.exe with child processes is skipped for Ctrl+C
-                     and Ctrl+Break (it goes on when they exit). Not with
+                     and Ctrl+Break (it goes on when they exit). When one is ended by
+                     force, what it started meanwhile is ended too. Not with
                      --allow-console-wide or --close-ends-process
   --descendants-only signal its descendants only; exit 3 if it has none
   --end-batch-prompt  with --tree or --descendants-only: if a child of a skipped cmd.exe
