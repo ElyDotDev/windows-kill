@@ -1340,6 +1340,11 @@ bool made_up_list(std::vector<wk::core::Entry>& out) {
     out = g_processes;
     return true;
 }
+
+bool failed_list(std::vector<wk::core::Entry>&) {
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return false;
+}
 #endif
 
 /*
@@ -1372,21 +1377,22 @@ void test_reused_parent_pid() {
         const Entry opened{child.dwProcessId, pid, false, false};
         const Entry reused{older.dwProcessId, pid, false, false};
         const Entry real{newer.dwProcessId, pid, false, false};
+        const Entry exited{kNoSuchPid, pid, false, false}; /* since the list was made: no child, and not counted */
         const std::vector<std::uint32_t> none;
         const std::vector<std::uint32_t> only_newer{newer.dwProcessId};
 
-        g_processes = {root, reused};
+        g_processes = {root, reused, exited};
         Tree alone;
         CHECK(walk_tree(parent.hProcess, alone, made_up_list) == WK_OK);
         CHECK(alone.handles.empty() && alone.unopened == none && !alone.root_untracked_children);
         CHECK(!has_running_child(parent.hProcess, made_up_list));
 
-        g_processes = {root, opened, reused}; /* with a child held, the walk looks at a second list */
+        g_processes = {root, opened, reused, exited}; /* with a child held, the walk looks at a second list */
         Tree without;
         CHECK(walk_tree(parent.hProcess, without, made_up_list) == WK_OK);
         CHECK(without.handles.size() == 1 && without.unopened == none && !without.root_untracked_children);
 
-        g_processes = {root, opened, reused, real};
+        g_processes = {root, opened, reused, real, exited};
         Tree with;
         CHECK(walk_tree(parent.hProcess, with, made_up_list) == WK_OK);
         CHECK(with.handles.size() == 1 && with.unopened == only_newer && with.root_untracked_children);
@@ -1399,6 +1405,13 @@ void test_reused_parent_pid() {
 
         g_processes = {root, reused, real};
         CHECK(has_running_child(parent.hProcess, made_up_list));
+
+        /* Without a list nothing is known: an error, and "running" rather than none. */
+        Tree unlisted;
+        CHECK(walk_tree(parent.hProcess, unlisted, failed_list) == WK_ERR_SYSTEM);
+        CHECK(has_running_child(parent.hProcess, failed_list));
+        CHECK(open_new_children({parent.hProcess}, {}, parent.hProcess, found, 8, unopened, failed_list) ==
+              ERROR_NOT_ENOUGH_MEMORY);
     }
     for (PROCESS_INFORMATION* process : {&older, &parent, &child, &newer}) {
         if (process->hProcess != nullptr) {

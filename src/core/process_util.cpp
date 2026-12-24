@@ -501,30 +501,24 @@ constexpr LONG kInfoLengthMismatch = static_cast<LONG>(0xC0000004); /* STATUS_IN
 
 using NtQuerySystemInformationFn = LONG(WINAPI*)(int, PVOID, ULONG, PULONG);
 
-/* Fills `buffer` with those structures and `size` with their length in bytes. */
-bool query_processes(std::vector<std::uint64_t>& buffer, ULONG& size) {
+/* Fills `buffer` with those structures. Returns their length in bytes, 0 if the call fails. */
+ULONG query_processes(std::vector<std::uint64_t>& buffer) {
     const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     const auto query =
         ntdll == nullptr
             ? nullptr
             : wk::common::function_cast<NtQuerySystemInformationFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
-    if (query == nullptr) {
-        return false;
-    }
-    size = 256 * 1024;
-    for (int attempt = 0; attempt < 5; ++attempt) { /* processes can start between a too small buffer and the next */
-        buffer.resize(size / sizeof(std::uint64_t));
-        const ULONG given = size;
+    /* The first call, with no buffer, asks for the size; processes can start between two calls. */
+    for (int attempt = 0; query != nullptr && attempt < 5; ++attempt) {
+        const auto given = static_cast<ULONG>(buffer.size() * sizeof(std::uint64_t));
+        ULONG size = 0;
         const LONG status = query(kSystemProcessInformation, buffer.data(), given, &size);
-        if (status >= 0) {
-            return size <= given;
-        }
         if (status != kInfoLengthMismatch) {
-            return false;
+            return status >= 0 && size <= given ? size : 0;
         }
-        size = ((size > given ? size : given) / 8 + 8 * 1024) * 8; /* what it needs, and 64 KiB more */
+        buffer.resize(size / sizeof(std::uint64_t) + 8192); /* 64 KiB more than it needs */
     }
-    return false;
+    return 0;
 }
 
 } // namespace
@@ -533,10 +527,7 @@ bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
     out.clear();
     try {
         std::vector<std::uint64_t> buffer;
-        ULONG size = 0;
-        if (!query_processes(buffer, size)) {
-            return false;
-        }
+        const ULONG size = query_processes(buffer);
         const auto* const bytes = reinterpret_cast<const unsigned char*>(buffer.data());
         SystemProcessInformation info{};
         for (std::size_t at = 0; at + sizeof(info) <= size; at += info.next_entry_offset) {
