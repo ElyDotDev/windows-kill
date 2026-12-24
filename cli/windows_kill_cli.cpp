@@ -325,9 +325,10 @@ int exit_for(wk_status status) {
     return kSystem;
 }
 
-/* -SIGCLOSE with --close-ends-process: the close was delivered, but ending the process failed. */
+/* -SIGCLOSE with --close-ends-process: the close was delivered, but ending the process failed, and it wasn't seen
+   to exit within the wait either. */
 bool close_end_failed(const wk_process_result& result) {
-    return result.status == WK_OK && (result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0;
+    return result.status == WK_OK && (result.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0 && result.exited != 1;
 }
 
 /* The signal that went out: SIGBREAK instead of SIGINT with --break-if-ctrl-c-ignored (WK_NOTE_SENT_BREAK). */
@@ -969,7 +970,7 @@ int run(int argc, char* argv[]) {
         print_result(result, signal->sig, static_cast<unsigned long>(pid));
     }
     int code = exit_for(result.status);
-    if (close_end_failed(result) && result.exited != 1) { /* it may still have exited within the wait */
+    if (close_end_failed(result)) {
         code = kStillRunning;
     } else if (wait_requested) {
         if (wk_succeeded(result.status)) {

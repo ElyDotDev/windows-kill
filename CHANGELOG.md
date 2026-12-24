@@ -4,6 +4,16 @@
 
 Still a beta: details may change before 4.0.0.
 
+### npm and Python packages
+- `SIGCLOSE` with `closeEndsProcess` (`close_ends_process`) and a wait: when the process couldn't be ended but then exited within the wait, `kill` failed with `ETIMEDOUT`, and the Python package's command exited with 8 and said "still running". It is now a success.
+
+### npm package
+- On Linux and macOS, `wait` and `forceAfter` took any target with a `once` method for a `ChildProcess`: one without an `exitCode` was reported as exited at once, and `forceAfter` never ended it. Its PID is now polled.
+- The 0.3 interface throws 0.3's errors for a negative PID (`windows-kill ESRCH`) and for 0 (`windows-kill ESYS`) with `'SIGINT'` or `'SIGBREAK'` again. It threw a `RangeError`.
+
+### Command line
+- `-SIGCLOSE` with `--close-ends-process` and `--wait`: when the process couldn't be ended but then exited within the wait, `windows-kill.exe` printed "Error: the process is still running and could not be ended" before "Process N has exited". It no longer prints the error. The exit code, 0, and `--json` are unchanged.
+
 ### Go, .NET, Rust and Java packages
 - Their errors keep the rest of the library's result, as C++, Python, npm and PowerShell do: `Error.Result` in Go, `WindowsKillException.Result` in .NET, `Error::result` in Rust, `WindowsKillException.result()` in Java. It tells which method's outcome is unknown when a system error may have come after the signal was sent (sending again could signal the process twice), whether a service's process was already ended, and whether the process ignores Ctrl+C.
 
@@ -18,6 +28,7 @@ Still a beta: details may change before 4.0.0.
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
+- `WK_VMS=wk-win11 scripts/run-vm-tests.sh …` runs only the VMs it names. A name that isn't in `vm-hosts.txt` is an error before anything is sent, and the overview names the VMs left out. Without it, every VM runs, as before.
 - CI installs only the MinGW-w64 variant it uses, about half the download, with a time limit and one retry.
 - A release waits up to 2 hours for Maven Central to publish the Java package. It gave up after 30 minutes, and the job failed although the package was published.
 - CI tests the .NET package in a 32-bit process too, and fails if the process wasn't 32-bit.

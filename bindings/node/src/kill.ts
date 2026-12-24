@@ -743,7 +743,8 @@ function errorFor(result: KillResult): WindowsKillError | undefined {
     const code = errorCodes[result.status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     return new WindowsKillError(code, `kill ${code}: ${describe(result)}`, result.pid, result);
   }
-  if (result.processNotEnded) {
+  // It may still have exited within the wait: then it's a success.
+  if (result.processNotEnded && result.exited !== true) {
     return new WindowsKillError(
       'ETIMEDOUT',
       `kill ETIMEDOUT: process ${result.pid} was still running after closeEndsProcess ` +
@@ -816,7 +817,8 @@ function isRunning(pid: number): boolean {
 }
 
 /**
- * Off Windows: resolves whether the process exited within ms. A ChildProcess is watched for 'exit'.
+ * Off Windows: resolves whether the process exited within ms. A ChildProcess (it has an exitCode) is watched
+ * for 'exit'; for any other target, one with a once() of its own too, the PID is polled.
  * Rejects with an AbortError when cancelSignal aborts.
  */
 async function waitOffWindows(
@@ -826,12 +828,14 @@ async function waitOffWindows(
   cancelSignal: AbortSignal | undefined,
 ): Promise<boolean> {
   throwIfAborted(cancelSignal);
+  if (hasExited(target)) {
+    return true;
+  }
   const child =
-    typeof target === 'object' && target !== null && 'once' in target ? (target as ChildProcess) : undefined;
+    typeof target === 'object' && target !== null && 'once' in target && 'exitCode' in target
+      ? (target as ChildProcess)
+      : undefined;
   if (child !== undefined) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      return true;
-    }
     return new Promise((resolve, reject) => {
       const done = (): void => {
         clearTimeout(timer);
