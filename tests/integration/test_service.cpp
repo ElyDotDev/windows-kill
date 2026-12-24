@@ -1,6 +1,7 @@
 /*
  * A Windows service for service_test. Usage (as the service's command line): wk_test_service.exe <mode>
  *   stops  on SERVICE_CONTROL_STOP, reports SERVICE_STOPPED and exits
+ *   slow   as stops, but half a second after SERVICE_CONTROL_STOP: a wait for it is polling by then
  *   hangs  on SERVICE_CONTROL_STOP, reports SERVICE_STOP_PENDING and never stops (for force_after)
  */
 #include <windows.h>
@@ -12,6 +13,7 @@ namespace {
 SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 HANDLE g_stop = nullptr;
 bool g_hangs = false;
+bool g_slow = false;
 
 void report(DWORD state, DWORD wait_hint = 0) {
     SERVICE_STATUS status{};
@@ -39,6 +41,9 @@ void WINAPI service_main(DWORD, LPWSTR*) {
     }
     report(SERVICE_RUNNING);
     WaitForSingleObject(g_stop, INFINITE);
+    if (g_slow) {
+        Sleep(500);
+    }
     report(SERVICE_STOPPED);
 }
 
@@ -46,6 +51,7 @@ void WINAPI service_main(DWORD, LPWSTR*) {
 
 int wmain(int argc, wchar_t* argv[]) {
     g_hangs = argc >= 2 && std::wcscmp(argv[1], L"hangs") == 0;
+    g_slow = argc >= 2 && std::wcscmp(argv[1], L"slow") == 0;
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     wchar_t name[] = L"";
     const SERVICE_TABLE_ENTRYW table[] = {{name, service_main}, {nullptr, nullptr}};

@@ -3,6 +3,7 @@
  *   - a service that doesn't exist: WK_ERR_NO_SUCH_PROCESS; bad arguments: WK_ERR_INVALID_ARGUMENT.
  *   - one that stops: WK_REQUESTED with its pid, and with a wait, exited 1; stopping it again:
  *     WK_ERR_NO_SUCH_PROCESS (ERROR_SERVICE_NOT_ACTIVE).
+ *   - a wait cancelled once the service has stopped, before the library's next poll sees it: exited 1.
  *   - one that never stops: force_after ends its process, and the SCM then reports it stopped.
  *   - with windows-kill.exe given: its --service on a service that stops (--wait: exit 0), one that hangs
  *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended).
@@ -81,6 +82,57 @@ void uninstall(SC_HANDLE manager, const std::wstring& name) {
     CloseServiceHandle(service);
 }
 
+struct CancelOn {
+    wk_cancel* cancel;
+    SC_HANDLE service;
+    bool stopped;
+};
+
+/* Sets the cancel as soon as the SCM says the service has stopped (or after 20 s, with stopped false). */
+DWORD WINAPI cancel_once_stopped(LPVOID param) {
+    auto* on = static_cast<CancelOn*>(param);
+    const ULONGLONG deadline = GetTickCount64() + 20000;
+    SERVICE_STATUS status{};
+    while (!on->stopped && GetTickCount64() < deadline && QueryServiceStatus(on->service, &status)) {
+        on->stopped = status.dwCurrentState == SERVICE_STOPPED;
+    }
+    wk_cancel_set(on->cancel);
+    return 0;
+}
+
+/*
+ * A cancel just after the service stopped. The library polls every 100 ms, so the cancel nearly always comes before
+ * its next poll; exited is 1 whichever comes first, as the service has stopped before the cancel is set.
+ */
+void test_cancel_as_it_stops(SC_HANDLE manager, const std::wstring& name, const std::wstring& command,
+                             uint32_t force_after_ms) {
+    if (!install(manager, name, command)) {
+        ++failures;
+        uninstall(manager, name);
+        return;
+    }
+    CancelOn on{wk_cancel_create(), OpenServiceW(manager, name.c_str(), SERVICE_QUERY_STATUS), false};
+    CHECK(on.cancel != nullptr && on.service != nullptr);
+    const HANDLE thread = CreateThread(nullptr, 0, cancel_once_stopped, &on, 0, nullptr);
+    CHECK(thread != nullptr);
+    const wk_wait_options wait{sizeof(wk_wait_options), 30000, force_after_ms, 0};
+    wk_process_result r{};
+    const wk_status status = wk_stop_service(name.c_str(), nullptr, &wait, on.cancel, &r);
+    if (thread != nullptr) {
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+    std::printf("cancel as a service stops: status=%d stopped=%d exited=%d forced=%u\n", status, on.stopped ? 1 : 0,
+                r.exited, r.forced);
+    CHECK(on.stopped);
+    CHECK(status == WK_REQUESTED && r.exited == 1 && r.forced == 0);
+    if (on.service != nullptr) {
+        CloseServiceHandle(on.service);
+    }
+    wk_cancel_free(on.cancel);
+    uninstall(manager, name);
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
@@ -132,6 +184,10 @@ int wmain(int argc, wchar_t* argv[]) {
         ++failures;
     }
     uninstall(manager, stops);
+
+    /* Both of the library's waits: the only one, and the one before a force. */
+    test_cancel_as_it_stops(manager, L"wk-test-cancel-" + tag, exe + L" slow", WK_NO_FORCE);
+    test_cancel_as_it_stops(manager, L"wk-test-cancel-force-" + tag, exe + L" slow", 25000);
 
     if (install(manager, hangs, exe + L" hangs")) {
         const wk_wait_options wait{sizeof(wk_wait_options), 10000, 1000, 0};
