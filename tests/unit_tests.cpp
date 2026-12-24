@@ -1039,6 +1039,9 @@ void test_cancelled_before_the_call() {
     int not_a_process = 0; /* never looked at: the cancel comes before the handle */
     wk_cancel* cancel = wk_cancel_create();
     CHECK(cancel != nullptr);
+    wk_process_result unset{}; /* one that isn't set changes nothing */
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, cancel, &unset) == send_pid(pid, WK_SIGINT, nullptr).status);
+    CHECK(unset.status != WK_ERR_CANCELLED && unset.pid == pid && unset.exited == -1);
     wk_cancel_set(cancel);
     const wk_wait_options waiting{sizeof(wk_wait_options), 100, WK_NO_FORCE, 0};
     const wk_wait_options forcing{sizeof(wk_wait_options), 200, 100, 0};

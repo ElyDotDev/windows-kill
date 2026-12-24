@@ -17,6 +17,7 @@
 #include "descendants.hpp"
 #include "dispatch.hpp"
 #include "process_util.hpp"
+#include "strategies.hpp"
 
 #include "../common/unique_handle.hpp"
 
@@ -399,8 +400,9 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
             return;
         }
         const bool killing = sig == WK_SIGKILL; /* a tree that has begun to get it gets all of it, cancelled or not */
-        /* The last end is early enough for the wait after it to be over within kLateChildrenMs. */
-        const ULONGLONG limit = GetTickCount64() + kLateChildrenMs - kForceGraceMs;
+        /* The last end is early enough for it (one refused takes kExitingWaitMs), and the wait after it, to be over
+           within kLateChildrenMs. */
+        const ULONGLONG limit = GetTickCount64() + kLateChildrenMs - kForceGraceMs - wk::core::kExitingWaitMs;
         std::size_t waited_for = 0; /* of `gone`: each gets one grace, so one that never exits can't use up the limit */
         for (bool left = false; !left && !cancelled;) {
             /* Until it has exited, a process can still be starting a child. */

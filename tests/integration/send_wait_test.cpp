@@ -7,6 +7,7 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,13 @@ bool all_opened(const wk_tree_result& t, const wk_process_result* entries, DWORD
     }
     print_unopened(parents);
     return false;
+}
+
+/* The tree of `root`, by its handle or by its PID. */
+wk_status send_root(const Child& root, bool by_handle, wk_signal sig, const wk_options* opts, const wk_wait_options& w,
+                    wk_process_result*& entries, wk_tree_result& t) {
+    return by_handle ? wk_send_tree_handle(root.info.hProcess, sig, opts, &w, nullptr, &entries, &t)
+                     : wk_send_tree(root.info.dwProcessId, sig, opts, &w, nullptr, &entries, &t);
 }
 
 /* A window app that closes when asked: the wait sees it exit, nothing forced. */
@@ -759,17 +767,22 @@ public:
     ExitHolder(
         DWORD pid, std::function<bool()> may_exit, std::function<void()> on_end = [] {})
         : pid_(pid), may_exit_(std::move(may_exit)), on_end_(std::move(on_end)),
-          ready_(CreateEventW(nullptr, TRUE, FALSE, nullptr)), stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-          thread_(CreateThread(nullptr, 0, run, this, 0, nullptr)) {
-        CHECK(ready_ != nullptr && stop_ != nullptr && thread_ != nullptr);
-        WaitForSingleObject(ready_, INFINITE);
-        CHECK(attached_);
+          ready_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+          thread_(ready_ != nullptr ? CreateThread(nullptr, 0, run, this, 0, nullptr) : nullptr) {
+        CHECK(thread_ != nullptr);
+        if (thread_ != nullptr) {
+            WaitForSingleObject(ready_, INFINITE);
+            CHECK(attached_);
+        }
     }
     ~ExitHolder() {
-        SetEvent(stop_);
-        WaitForSingleObject(thread_, INFINITE);
-        for (const HANDLE handle : {thread_, stop_, ready_}) {
-            CloseHandle(handle);
+        stop_ = true;
+        if (thread_ != nullptr) {
+            WaitForSingleObject(thread_, INFINITE);
+            CloseHandle(thread_);
+        }
+        if (ready_ != nullptr) {
+            CloseHandle(ready_);
         }
     }
     ExitHolder(const ExitHolder&) = delete;
@@ -786,13 +799,13 @@ private:
         SetEvent(ready_);
         DWORD held = 0; /* the thread of the last event, not answered yet */
         while (attached_) {
-            const bool stop = WaitForSingleObject(stop_, 0) == WAIT_OBJECT_0;
+            const bool stop = stop_;
             if (held != 0 && (stop || may_exit_())) {
                 ContinueDebugEvent(pid_, held, DBG_CONTINUE);
                 held = 0;
             }
             if (stop) {
-                return;
+                return; /* a process still debugged by this thread ends with it, Windows' default */
             }
             DEBUG_EVENT event{};
             if (!WaitForDebugEvent(&event, 10)) {
@@ -824,8 +837,8 @@ private:
     std::function<bool()> may_exit_;
     std::function<void()> on_end_;
     bool attached_ = false;
+    std::atomic<bool> stop_{false};
     HANDLE ready_;
-    HANDLE stop_;
     HANDLE thread_; /* last: it uses the others */
 };
 
@@ -880,6 +893,73 @@ void test_cancelled_search() {
             CHECK(entries[1].exited == -1 && entries[1].forced == 0);
         }
         wk_free_results(entries);
+        return;
+    }
+}
+
+/*
+ * SIGKILL to a process that is exiting already, which Windows refuses with the error of one that may not be ended. If
+ * it finishes soon it is gone, like one that exited just before its turn; if not, the refusal stands. It can't finish
+ * here before the call has run for 300 ms, and then has 700 ms more: a machine that stalls for longer gets another try.
+ */
+void test_kill_an_exiting_process(bool by_tree, bool finishes) {
+    for (int tries = 1;; ++tries) {
+        DeleteFileW((g_dir + L"\\swy.ready").c_str());
+        const Job job;
+        Child root;
+        DWORD pid = 0;
+        if (!job.start(g_node, L"\"" + g_dir + L"\" swy 0", CREATE_NEW_CONSOLE, root) ||
+            !read_pid(g_dir + L"\\swy.ready", kReadyTimeoutMs, pid)) {
+            std::fprintf(stderr, "could not start the process that is to be exiting\n");
+            ++failures;
+            release(root);
+            return;
+        }
+        const HANDLE exiting = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        CHECK(exiting != nullptr);
+        std::atomic<ULONGLONG> began{0};
+        wk_status status = WK_OK;
+        uint32_t error = 0;
+        {
+            const ExitHolder holder(
+                pid,
+                [&began, finishes] {
+                    return finishes && began != 0 && GetTickCount64() >= began + 300;
+                },
+                [exiting] {
+                    SetEvent(exiting);
+                });
+            CHECK(TerminateProcess(root.info.hProcess, 1));
+            CHECK(WaitForSingleObject(exiting, kExitTimeoutMs) == WAIT_OBJECT_0);
+            CHECK(alive_after(root.info.hProcess, 0));
+            const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+            began = GetTickCount64();
+            if (by_tree) {
+                const wk_wait_options none = waiting(WK_NO_WAIT);
+                wk_process_result* entries = nullptr;
+                wk_tree_result t{};
+                CHECK(send_root(root, true, WK_SIGKILL, &opts, none, entries, t) == WK_OK);
+                CHECK(all_opened(t, entries, pid) && t.count == 1 && entries != nullptr);
+                if (entries != nullptr) {
+                    status = entries[0].status;
+                    error = entries[0].win32_error;
+                }
+                wk_free_results(entries);
+            } else {
+                wk_result r{};
+                status = wk_send_handle(root.info.hProcess, WK_SIGKILL, &opts, &r);
+                error = r.win32_error;
+            }
+        }
+        CloseHandle(exiting);
+        release(root);
+        std::printf("kill an exiting process%s that %s, try %d: status=%d win32=%u\n", by_tree ? "'s tree" : "",
+                    finishes ? "finishes" : "doesn't finish", tries, status, error);
+        if (finishes && status == WK_ERR_PERMISSION && tries < 3) {
+            continue;
+        }
+        CHECK(status == (finishes ? WK_ERR_NO_SUCH_PROCESS : WK_ERR_PERMISSION));
+        CHECK(error == (finishes ? 0u : static_cast<uint32_t>(ERROR_ACCESS_DENIED)));
         return;
     }
 }
@@ -1023,13 +1103,6 @@ void check_exited_root(const wk_process_result* entries, const wk_tree_result& t
     CHECK(entries[0].status == WK_OK && entries[0].exited == 1 && entries[1].status == WK_OK && entries[1].exited == 1);
     CHECK(entries[2].pid == root && entries[2].status == WK_ERR_NO_SUCH_PROCESS && entries[2].method_used == 0);
     CHECK(entries[2].exited == -1 && entries[2].forced == 0 && entries[2].skipped == 0);
-}
-
-/* The tree of `root`, by its handle or by its PID. */
-wk_status send_root(const Child& root, bool by_handle, wk_signal sig, const wk_options* opts, const wk_wait_options& w,
-                    wk_process_result*& entries, wk_tree_result& t) {
-    return by_handle ? wk_send_tree_handle(root.info.hProcess, sig, opts, &w, nullptr, &entries, &t)
-                     : wk_send_tree(root.info.dwProcessId, sig, opts, &w, nullptr, &entries, &t);
 }
 
 /* The root has exited, but its handle is still held: the children it left get the signal, once each. */
@@ -1375,6 +1448,10 @@ int wmain(int argc, wchar_t* argv[]) {
         test_batch_prompt_after_search(time_left);
     }
     test_batch_prompt_without_a_wait();
+    for (const bool by_tree : {false, true}) {
+        test_kill_an_exiting_process(by_tree, true);
+        test_kill_an_exiting_process(by_tree, false);
+    }
     test_tree_handle();
     test_tree_handle_to_self();
     for (const bool by_handle : {false, true}) {
