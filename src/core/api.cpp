@@ -1,6 +1,7 @@
 #include "windows_kill.h"
 
 #include <cstddef>
+#include <optional>
 
 #include "abi.hpp"
 #include "dispatch.hpp"
@@ -127,6 +128,7 @@ using wk::core::resolve_options;
 using wk::core::valid_signal;
 
 static_assert(sizeof(wk_result) == WK_RESULT_SIZE_4_0, "wk_result grew: add a WK_RESULT_SIZE_ for the new layout");
+static_assert(sizeof(wk_explanation) == WK_EXPLANATION_SIZE_4_0 && sizeof(wk_method_check) == 12);
 
 wk_result with_status(wk_status status) {
     wk_result r{};
@@ -186,10 +188,11 @@ wk_status deliver(const wk_result& r, wk_result* out) {
     return r.status;
 }
 
-} // namespace
-
-wk_result wk::core::send_by_pid(std::uint32_t pid, wk_signal sig, const wk_options* opts,
-                                const std::atomic<bool>* cancelled) {
+/*
+ * What a send by PID and its explanation share: the arguments, then the target, opened and running. `then` gets the
+ * request, with the target held until it returns, and the methods; its result is the call's.
+ */
+template <typename Then> wk_result with_target(std::uint32_t pid, wk_signal sig, const wk_options* opts, Then then) {
     if (!wk::core::valid_pid(pid) || !valid_signal(sig)) {
         return invalid();
     }
@@ -218,16 +221,38 @@ wk_result wk::core::send_by_pid(std::uint32_t pid, wk_signal sig, const wk_optio
     if (process != nullptr && wk::core::target_exited(process)) {
         return no_such_process();
     }
-    if (cancelled != nullptr && *cancelled) {
-        return with_status(WK_ERR_CANCELLED);
-    }
 
     wk::core::Request request{pid, sig, flags, close_end_ms};
     request.process = process;
-    return wk::core::dispatch_send(request, methods);
+    return then(request, methods);
+}
+
+} // namespace
+
+wk_result wk::core::send_by_pid(std::uint32_t pid, wk_signal sig, const wk_options* opts,
+                                const std::atomic<bool>* cancelled) {
+    return with_target(pid, sig, opts, [cancelled](const Request& request, std::uint32_t methods) {
+        return cancelled != nullptr && *cancelled ? with_status(WK_ERR_CANCELLED) : dispatch_send(request, methods);
+    });
 }
 
 namespace {
+
+/* wk_explain: what send_by_pid would do. `out` is zeroed but for what starts as unknown. */
+void explain_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts, wk_explanation& out) {
+    const wk_result result =
+        with_target(pid, sig, opts, [&out](const wk::core::Request& request, std::uint32_t methods) {
+            out.machine = wk::core::running_machine(request.process);
+            out.subsystem = wk::core::image_subsystem(request.process);
+            if (const std::optional<bool> ignored = wk::core::target_ignores_ctrl_c(request)) {
+                out.ignores_ctrl_c = *ignored ? 1 : 0;
+            }
+            wk::core::dispatch_explain(request, methods, out);
+            return wk_result{0, out.status, out.method, out.win32_error, out.reason, out.notes};
+        });
+    out.status = result.status; /* or why the target never got as far */
+    out.win32_error = result.win32_error;
+}
 
 /* wk_process_exists: open the process as a send would, and see that it hasn't exited. Nothing is sent. */
 wk_result exists_by_pid(uint32_t pid) {
@@ -304,6 +329,26 @@ wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result) {
         return WK_ERR_INVALID_ARGUMENT;
     }
     return deliver(exists_by_pid(pid), result);
+}
+
+wk_status WK_CALL wk_explain(uint32_t pid, wk_signal sig, const wk_options* opts, wk_explanation* explanation) {
+    if (explanation != nullptr && !wk::core::size_ok(explanation->struct_size, WK_EXPLANATION_SIZE_4_0)) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    wk_explanation own{};
+    own.ignores_ctrl_c = -1;
+    own.others_on_console = -1;
+    try {
+        explain_by_pid(pid, sig, opts, own);
+    } catch (...) { /* std::bad_alloc */
+        const wk_result failed = out_of_memory();
+        own.status = failed.status;
+        own.win32_error = failed.win32_error;
+    }
+    if (explanation != nullptr) {
+        wk::core::copy_out(own, explanation, explanation->struct_size, WK_EXPLANATION_SIZE_4_0);
+    }
+    return own.status;
 }
 
 wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result) {

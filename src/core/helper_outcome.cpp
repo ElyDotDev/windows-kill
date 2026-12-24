@@ -87,4 +87,9 @@ Outcome helper_run_outcome(const HelperResult& run) {
     return {Attempt::Unknown, code};
 }
 
+Outcome helper_present(HelperProgram program) {
+    const std::uint32_t error = missing_helper_error(program);
+    return error == 0 ? Outcome{Attempt::Delivered, 0} : helper_run_outcome(HelperResult{false, error, 0});
+}
+
 } // namespace wk::core

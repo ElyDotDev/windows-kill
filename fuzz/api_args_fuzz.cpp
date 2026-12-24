@@ -161,6 +161,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         const wk_status status = wk_send(pid, sig, opts_ptr, reinterpret_cast<wk_result*>(result.data()));
         check((status == WK_ERR_INVALID_ARGUMENT) == !(result_ok && pid_ok && sig_ok && options_valid(opts, sig)));
         check_output(result, before, WK_RESULT_SIZE_4_0, sizeof(wk_result), offsetof(wk_result, status), status);
+        if (result_ok) {
+            check(wk_explain(pid, sig, opts_ptr, nullptr) == status); /* the same rules, and nothing runs here */
+        }
         return 0;
     }
 

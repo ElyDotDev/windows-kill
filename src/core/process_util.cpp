@@ -342,10 +342,7 @@ NtQueryInformationProcessFn query_process_fn() {
 
 } // namespace
 
-namespace {
-
-/* The subsystem of the image `process` was started from, as loaded; 0 if it can't be read. */
-ULONG image_subsystem(void* process) {
+std::uint32_t image_subsystem(void* process) {
     const NtQueryInformationProcessFn query = query_process_fn();
     if (query == nullptr) {
         return 0;
@@ -356,8 +353,6 @@ ULONG image_subsystem(void* process) {
     }
     return info.subsystem_type;
 }
-
-} // namespace
 
 bool is_console_program(void* process) {
     return image_subsystem(process) == IMAGE_SUBSYSTEM_WINDOWS_CUI;
@@ -401,11 +396,11 @@ constexpr ULONG kIgnoreCtrlC = 0x1;
 
 } // namespace
 
-bool ignores_ctrl_c(void* process) {
+std::optional<bool> ignores_ctrl_c(void* process) {
     const HANDLE handle = static_cast<HANDLE>(process);
     const NtQueryInformationProcessFn query = query_process_fn();
     if (query == nullptr) {
-        return false;
+        return std::nullopt;
     }
     ULONG flags = 0;
     switch (route_to_target(process)) {
@@ -413,14 +408,14 @@ bool ignores_ctrl_c(void* process) {
             /* Our own pointer size: a WOW64 caller gets a WOW64 target's 32-bit PEB here. */
             ProcessBasicInformation info{};
             if (query(handle, kProcessBasicInformation, &info, sizeof(info), nullptr) < 0) {
-                return false;
+                return std::nullopt;
             }
             const std::uintptr_t peb = reinterpret_cast<std::uintptr_t>(info.peb);
             constexpr bool wide = sizeof(void*) == 8;
             std::uintptr_t parameters = 0;
             if (!read_remote(handle, peb + (wide ? kPebParameters64 : kPebParameters32), parameters) ||
                 !read_remote(handle, parameters + (wide ? kConsoleFlags64 : kConsoleFlags32), flags)) {
-                return false;
+                return std::nullopt;
             }
             break;
         }
@@ -428,17 +423,17 @@ bool ignores_ctrl_c(void* process) {
             /* A 32-bit target of this 64-bit process: its 32-bit PEB, which its 32-bit kernelbase reads. */
             ULONG_PTR peb32 = 0;
             if (query(handle, kProcessWow64Information, &peb32, sizeof(peb32), nullptr) < 0) {
-                return false;
+                return std::nullopt;
             }
             std::uint32_t parameters = 0;
             if (!read_remote(handle, peb32 + kPebParameters32, parameters) ||
                 !read_remote(handle, std::uintptr_t{parameters} + kConsoleFlags32, flags)) {
-                return false;
+                return std::nullopt;
             }
             break;
         }
         case TargetRoute::Unsupported:
-            return false;
+            return std::nullopt;
     }
     return (flags & kIgnoreCtrlC) != 0;
 }
@@ -635,9 +630,10 @@ TargetRoute route_to_target(void* process) {
     return TargetRoute::Unsupported;
 }
 
-HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
-    std::wstring path;
-    std::wstring mode_argument;
+namespace {
+
+/* The helper's file, and the arguments that make it a helper. Returns 0, or the error that kept it from being found. */
+std::uint32_t find_helper(HelperProgram program, std::wstring& path, std::wstring& mode_argument) {
     if (g_self_helper && program == HelperProgram::Native) {
         /*
          * The command-line tool is its own native helper: the same build, so the protocol always
@@ -645,7 +641,7 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
          */
         static const PathOrError self = module_path(nullptr);
         if (self.error != 0) {
-            return {false, self.error, 0};
+            return self.error;
         }
         path = self.path;
         mode_argument = std::wstring(wk::common::kHelperModeArgument) + L" ";
@@ -653,9 +649,33 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
     if (path.empty()) {
         std::wstring directory;
         if (const std::uint32_t error = helper_directory(directory); error != 0) {
-            return {false, error, 0};
+            return error;
         }
         path = directory + (program == HelperProgram::X86 ? L"wk-helper-x86.exe" : native_helper_name());
+    }
+    return 0;
+}
+
+} // namespace
+
+std::uint32_t missing_helper_error(HelperProgram program) {
+    std::wstring path;
+    std::wstring mode_argument;
+    if (const std::uint32_t error = find_helper(program, path, mode_argument); error != 0) {
+        return error;
+    }
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return 0;
+    }
+    const DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? error : 0;
+}
+
+HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
+    std::wstring path;
+    std::wstring mode_argument;
+    if (const std::uint32_t error = find_helper(program, path, mode_argument); error != 0) {
+        return {false, error, 0};
     }
     /* The protocol version goes first, so a helper from another version refuses (helper_codes.hpp). */
     std::wstring command_line =
@@ -756,8 +776,14 @@ bool is_console_program(void*) {
 bool is_gui_program(void*) {
     return false;
 }
-bool ignores_ctrl_c(void*) {
-    return false;
+std::uint32_t image_subsystem(void*) {
+    return 0;
+}
+std::optional<bool> ignores_ctrl_c(void*) {
+    return std::nullopt;
+}
+std::uint32_t missing_helper_error(HelperProgram) {
+    return 0;
 }
 HelperResult run_helper(HelperProgram, const std::wstring&, std::uint32_t) {
     return {false, 0, 0};
