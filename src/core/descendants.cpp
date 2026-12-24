@@ -16,7 +16,8 @@
  *      with everything found under it.
  *
  * A descendant that can't be opened (an elevated process, say) is counted in `unopened`, and its own
- * children aren't looked for: without its start time, they can't be told from an older process's.
+ * children aren't looked for: with no handle to hold it, its PID can be reused meanwhile. Its start time comes
+ * from a list of every process's instead (UnopenedStarts); if it isn't there, the process counts.
  * The caller itself is never returned, nor anything under it. Nor is a console host (conhost.exe,
  * OpenConsole.exe): since Windows 10 the host of a console is a child of the process that made the
  * console, and a Ctrl+C sent to it ends the console, not a program. A process started after the first
@@ -53,16 +54,21 @@ wk::core::Tree::~Tree() {
 
 wk::core::Tree::~Tree() = default;
 
-wk_status wk::core::walk_tree(void*, Tree&) {
+bool wk::core::list_processes(std::vector<Entry>&) {
+    return false;
+}
+
+wk_status wk::core::walk_tree(void*, Tree&, ListProcesses) {
     return WK_ERR_SYSTEM; /* no processes to look through off Windows */
 }
 
-bool wk::core::has_running_child(void*) {
+bool wk::core::has_running_child(void*, ListProcesses) {
     return true;
 }
 
 std::uint32_t wk::core::open_new_children(const std::vector<void*>&, const std::vector<void*>&, void*,
-                                          std::vector<void*>&, std::size_t, std::vector<std::uint32_t>&) {
+                                          std::vector<void*>&, std::size_t, std::vector<std::uint32_t>&,
+                                          ListProcesses) {
     return 0;
 }
 
@@ -109,13 +115,7 @@ public:
     bool root_untracked = false;
 };
 
-/* A process in a snapshot. */
-struct Entry {
-    DWORD pid;
-    DWORD parent_pid;
-    bool console_host;
-    bool shell;
-};
+using wk::core::Entry;
 
 /* The programs a console runs in: never signaled as a descendant (see the top of the file). */
 bool is_console_host(const wchar_t* exe) {
@@ -158,11 +158,34 @@ private:
 };
 
 /*
+ * The start times of processes that can't be opened. Read once, when first asked for, so for one snapshot, and after
+ * it: if a PID in the snapshot has been reused since, its new process started later still, and isn't taken for an older
+ * one.
+ */
+class UnopenedStarts {
+public:
+    /* Whether `pid` is known to have started before its parent did: a child of an older process that had the parent's
+       PID. */
+    bool before_parent(DWORD pid, std::uint64_t parent_start) {
+        if (!read_) {
+            read_ = true;
+            (void)wk::core::list_process_starts(starts_); /* empty if it fails: nothing is known */
+        }
+        return wk::core::started_before(starts_, pid, parent_start);
+    }
+
+private:
+    std::vector<wk::core::ProcessStart> starts_;
+    bool read_ = false;
+};
+
+/*
  * Finds the target's descendants (see the top of the file). `nodes` gets every one opened, in the
  * order found (breadth first), with `kept` false for those the second snapshot dropped. One pass over
  * each snapshot: the children of each parent come from a map built once.
  */
-wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::uint32_t>& unopened) {
+wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::uint32_t>& unopened,
+                           wk::core::ListProcesses list) {
     unopened.clear();
     const DWORD target_pid = GetProcessId(target);
     std::uint64_t target_start = 0;
@@ -174,7 +197,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
     const bool self_start_known = wk::core::process_start_time(GetCurrentProcess(), self_start);
 
     std::vector<Entry> first;
-    if (!Snapshot().read(first)) {
+    if (!list(first)) {
         return WK_ERR_SYSTEM;
     }
     std::unordered_map<DWORD, std::vector<std::size_t>> children_of;
@@ -185,6 +208,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
         }
     }
 
+    UnopenedStarts first_starts;
     std::vector<Node>& nodes = opened.nodes;
     std::vector<std::uint64_t> starts;
     std::unordered_set<DWORD> found;
@@ -226,7 +250,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
             }
             HANDLE handle = OpenProcess(kDescendantAccess, FALSE, entry.pid);
             if (handle == nullptr) {
-                if (GetLastError() != ERROR_INVALID_PARAMETER) {
+                if (GetLastError() != ERROR_INVALID_PARAMETER && !first_starts.before_parent(entry.pid, parent_start)) {
                     unopened.push_back(entry.pid); /* it exists, but this process can't open it */
                     mark_parent();
                 }
@@ -252,7 +276,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
         return WK_OK;
     }
     std::vector<Entry> second;
-    if (!Snapshot().read(second)) {
+    if (!list(second)) {
         return WK_ERR_SYSTEM;
     }
     std::unordered_map<DWORD, std::size_t> in_second;
@@ -280,10 +304,12 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
         }
     }
     /* A child only if it started after the parent: a process can outlive its parent, whose PID is then reused. */
-    const auto started_after = [](DWORD pid, std::uint64_t parent_start) {
+    UnopenedStarts second_starts;
+    const auto started_after = [&second_starts](DWORD pid, std::uint64_t parent_start) {
         HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         if (handle == nullptr) {
-            return GetLastError() != ERROR_INVALID_PARAMETER; /* exited: no child; can't see it: assume one */
+            /* Exited: no child. Not known when it started: assume one. */
+            return GetLastError() != ERROR_INVALID_PARAMETER && !second_starts.before_parent(pid, parent_start);
         }
         std::uint64_t started = 0;
         const bool known = wk::core::process_start_time(handle, started);
@@ -353,12 +379,16 @@ void clear_outputs(std::uint32_t* count, std::uint32_t* unopened) {
 
 #if defined(_WIN32)
 
-bool wk::core::has_running_child(void* process) {
+bool wk::core::list_processes(std::vector<Entry>& out) {
+    return Snapshot().read(out);
+}
+
+bool wk::core::has_running_child(void* process, ListProcesses list_all) {
     const DWORD pid = GetProcessId(static_cast<HANDLE>(process));
     std::uint64_t start = 0;
     std::vector<Entry> list;
     try {
-        if (!Snapshot().read(list)) {
+        if (!list_all(list)) {
             return true;
         }
     } catch (...) { /* out of memory: called after a send, so say "running" rather than lose the results */
@@ -367,16 +397,17 @@ bool wk::core::has_running_child(void* process) {
     if (pid == 0 || !wk::core::process_start_time(process, start)) {
         return true;
     }
+    UnopenedStarts starts;
     for (const Entry& entry : list) {
         if (entry.parent_pid != pid || entry.pid == 0 || entry.console_host) {
             continue;
         }
         HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, entry.pid);
         if (handle == nullptr) {
-            if (GetLastError() != ERROR_INVALID_PARAMETER) {
+            if (GetLastError() != ERROR_INVALID_PARAMETER && !starts.before_parent(entry.pid, start)) {
                 return true; /* there, but can't be looked at */
             }
-            continue; /* exited since the snapshot */
+            continue; /* exited since the snapshot, or older */
         }
         std::uint64_t started = 0;
         const bool known = wk::core::process_start_time(handle, started);
@@ -391,9 +422,9 @@ bool wk::core::has_running_child(void* process) {
 
 std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, const std::vector<void*>& known,
                                           void* root, std::vector<void*>& found, std::size_t room,
-                                          std::vector<std::uint32_t>& unopened) {
+                                          std::vector<std::uint32_t>& unopened, ListProcesses list_all) {
     std::vector<Entry> list;
-    if (!Snapshot().read(list)) {
+    if (!list_all(list)) {
         const DWORD error = GetLastError();
         return error != 0 ? error : ERROR_GEN_FAILURE;
     }
@@ -411,6 +442,7 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
             unopened.push_back(pid);
         }
     };
+    UnopenedStarts starts;
     for (const Entry& entry : list) {
         const auto parent = parent_of.find(entry.parent_pid);
         if (parent == parent_of.end() || entry.console_host || skip.count(entry.pid) != 0) {
@@ -421,7 +453,10 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
         }
         HANDLE handle = OpenProcess(kDescendantAccess, FALSE, entry.pid);
         if (handle == nullptr) {
-            if (GetLastError() != ERROR_INVALID_PARAMETER) {
+            const DWORD error = GetLastError();
+            std::uint64_t parent_start = 0; /* if it can't be read: nothing is known to have started before it */
+            (void)process_start_time(parent->second, parent_start);
+            if (error != ERROR_INVALID_PARAMETER && !starts.before_parent(entry.pid, parent_start)) {
                 refused(entry.pid);
             }
             continue; /* ERROR_INVALID_PARAMETER: it has exited since the snapshot */
@@ -450,9 +485,9 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
     return 0;
 }
 
-wk_status wk::core::walk_tree(void* target, Tree& tree) {
+wk_status wk::core::walk_tree(void* target, Tree& tree, ListProcesses list) {
     OpenedNodes opened;
-    const wk_status status = find_descendants(static_cast<HANDLE>(target), opened, tree.unopened);
+    const wk_status status = find_descendants(static_cast<HANDLE>(target), opened, tree.unopened, list);
     if (status != WK_OK) {
         return status;
     }
