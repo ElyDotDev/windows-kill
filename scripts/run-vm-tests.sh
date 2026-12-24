@@ -38,7 +38,7 @@ hosts="$here/vm-hosts.txt"
 # characters.
 branch="$(git -C "$here" branch --show-current)"
 [[ -n "$branch" ]] || branch="$(git -C "$here" rev-parse --short HEAD)" # a detached HEAD
-slug="$(printf '%s' "$branch" | tr -c 'A-Za-z0-9' '-' | cut -c1-31)-$(printf '%s' "$branch" | sha1sum | cut -c1-8)"
+slug="$(printf '%s' "$branch" | tr -c 'A-Za-z0-9' '-' | cut -c1-31)-$(printf '%s' "$branch" | sha256sum | cut -c1-8)"
 dir="C:\\wk\\$slug"
 scp_dir="C:/wk/$slug"
 
