@@ -77,9 +77,10 @@ bool valid_signal(wk_signal sig);
 
 /*
  * Checks a caller's options (NULL allowed) and fills the methods to try (expanded, never the
- * WK_METHOD_DEFAULT marker), the flags and close_end_ms. False if the options are invalid.
+ * WK_METHOD_DEFAULT marker), the flags and close_end_ms. False if the options are invalid, or not for `sig`.
  */
-bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags, std::uint32_t& close_end_ms);
+bool resolve_options(const wk_options* opts, wk_signal sig, std::uint32_t& methods, std::uint32_t& flags,
+                     std::uint32_t& close_end_ms);
 
 /*
  * The last WK_REASON_* value. wk_reason is an integer, not an enum, so no compiler warns about a

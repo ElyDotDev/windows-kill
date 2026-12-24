@@ -89,8 +89,9 @@ bool wk::core::valid_signal(wk_signal sig) {
            sig == WK_SIGKILL;
 }
 
-/* Returns false if the options struct is malformed; the outputs are filled otherwise. */
-bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags,
+/* Returns false if the options struct is malformed or asks for what `sig` can't do; the outputs are filled otherwise.
+ */
+bool wk::core::resolve_options(const wk_options* opts, wk_signal sig, std::uint32_t& methods, std::uint32_t& flags,
                                std::uint32_t& close_end_ms) {
     close_end_ms = 0;
     if (opts == nullptr) {
@@ -107,7 +108,7 @@ bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, s
         return false;
     }
     if (opts->struct_size >= offsetof(wk_options, close_end_ms) + sizeof(opts->close_end_ms)) {
-        if (opts->close_end_ms > WK_CLOSE_END_MS_MAX) {
+        if (opts->close_end_ms > WK_CLOSE_END_MS_MAX || (opts->close_end_ms != 0 && sig != WK_SIGCLOSE)) {
             return false;
         }
         close_end_ms = opts->close_end_ms;
@@ -193,7 +194,7 @@ wk_result send_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
     std::uint32_t methods = 0;
     std::uint32_t flags = 0;
     std::uint32_t close_end_ms = 0;
-    if (!resolve_options(opts, methods, flags, close_end_ms)) {
+    if (!resolve_options(opts, sig, methods, flags, close_end_ms)) {
         return invalid();
     }
 
@@ -248,7 +249,7 @@ wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
     std::uint32_t methods = 0;
     std::uint32_t flags = 0;
     std::uint32_t close_end_ms = 0;
-    if (!resolve_options(opts, methods, flags, close_end_ms)) {
+    if (!resolve_options(opts, sig, methods, flags, close_end_ms)) {
         return invalid();
     }
 

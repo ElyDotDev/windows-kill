@@ -6,6 +6,17 @@ Still a beta: details may change before 4.0.0.
 
 ### Library
 - `wk_wait_options`, `wk_process_result` and `wk_tree_result` can get new fields in 4.x without breaking a program built for 4.0, as `wk_options` and `wk_result` already could. The library takes their 4.0 sizes, the new `WK_WAIT_OPTIONS_SIZE_4_0`, `WK_PROCESS_RESULT_SIZE_4_0` and `WK_TREE_RESULT_SIZE_4_0`, and a `struct_size` or `entry_size` of 0 means that size. Nothing changes for programs built today; one that indexes the array from `wk_send_tree` should set `entry_size` to `sizeof(wk_process_result)`, since 0 stays the 4.0 size when the struct grows.
+- A cancel set before the call now gives the same result everywhere. `wk_send_wait`, `wk_send_wait_handle`, `wk_send_tree` and `wk_stop_service` check the arguments first, then the cancel, then the target. Before, with a cancel already set:
+  - a missing or protected process, or a service that couldn't be stopped, gave its own error from a call with a wait, a tree send or a service stop. It is `WK_ERR_CANCELLED` now. The Rust package shows this too, as `ErrorKind::Cancelled`.
+  - an invalid PID or signal without a wait, an invalid signal with a handle, and a `NULL` handle gave `WK_ERR_CANCELLED`. They are `WK_ERR_INVALID_ARGUMENT` now.
+- `wk_stop_service` with `force_after_ms` checks once more, right before the stop, that the service has its process to itself. It read that and didn't use it.
+- `close_end_ms` with a signal other than `WK_SIGCLOSE` is `WK_ERR_INVALID_ARGUMENT`, and nothing is sent. It was accepted and ignored. 0 still means off, with any signal. The same goes for `close_end_ms` in C++, `CloseEndsProcess` in .NET and Go, `closeEndsProcess` in Java and `close_ends_process` in Rust; the command line and the npm, Python and PowerShell packages refused it already.
+
+### .NET, Java and Rust packages
+- A zero `CloseEndsProcess` (`closeEndsProcess`, `close_ends_process`) is refused, and nothing is sent: `ArgumentOutOfRangeException` in .NET, `IllegalArgumentException` in Java, `ErrorKind::InvalidArgument` in Rust. It was accepted as 1 ms, so the process was ended almost at once. A positive time under 1 ms is still 1 ms. In Go, zero still means not set.
+
+### .NET package
+- `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
 
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.

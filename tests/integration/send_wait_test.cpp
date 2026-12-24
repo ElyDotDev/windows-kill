@@ -164,11 +164,22 @@ void test_cancel() {
     WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
 
-    /* Still set: the next calls send nothing. */
+    /* Still set: the next calls send nothing, with a wait or without. The child would write its file again. */
+    CHECK(DeleteFileW(on.file.c_str()));
+    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
+    CHECK(wk_send_wait_handle(child.info.hProcess, WK_SIGTERM, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
     CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
     CHECK(r.pid == pid && r.method_used == 0 && r.exited == -1 && r.forced == 0);
     CHECK(wk_send_wait_handle(child.info.hProcess, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED);
     CHECK(r.pid == pid && r.method_used == 0 && r.exited == -1 && r.forced == 0);
+    CHECK(alive_after(child.info.hProcess, 1500));
+    CHECK(GetFileAttributesW(on.file.c_str()) == INVALID_FILE_ATTRIBUTES);
+    /* A handle that isn't a process's: seen only once it is looked at, after the cancel. */
+    const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(event != nullptr);
+    CHECK(wk_send_wait_handle(event, WK_SIGTERM, nullptr, &forcing, cancel, &r) == WK_ERR_CANCELLED && r.pid == 0);
+    CHECK(wk_send_wait_handle(event, WK_SIGTERM, nullptr, &forcing, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CloseHandle(event);
     wk_cancel_free(cancel);
     end(child);
 }

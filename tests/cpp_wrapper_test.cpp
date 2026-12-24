@@ -128,6 +128,15 @@ void test_empty_method_list() {
     CHECK(wk::try_send(0xFFFFFFF0u, wk::signal::sigint, opts).status == wk::status::invalid_argument);
 }
 
+/* close_end_ms goes with sigclose only; with another signal the error says invalid argument. */
+void test_close_end_needs_sigclose() {
+    wk::options opts;
+    opts.close_end_ms = 1000;
+    CHECK(wk::try_send(0x7FFFFFF0u, wk::signal::sigint, opts).status == wk::status::invalid_argument);
+    CHECK(wk::try_send(0x7FFFFFF0u, wk::signal::sigclose, opts).status != wk::status::invalid_argument);
+    CHECK(wk::try_send_wait(0x7FFFFFF0u, wk::signal::sigterm, opts).status == wk::status::invalid_argument);
+}
+
 /* The error message names the status, the reason, and the Win32 error. */
 void test_error_message() {
     wk::result r;
@@ -230,6 +239,7 @@ int main() {
     test_invalid_pid();
     test_null_handle();
     test_empty_method_list();
+    test_close_end_needs_sigclose();
     test_error_message();
     test_open_descendants_errors();
 

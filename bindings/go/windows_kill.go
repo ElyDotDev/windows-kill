@@ -98,8 +98,9 @@ type Options struct {
 	CtrlCExitCode bool
 
 	// CloseEndsProcess (SigClose only): wait up to this long (at most an hour) for the close handler to
-	// return, then end the process if it's still running, as Windows does on a real console close. Not for
-	// trees.
+	// return, then end the process if it's still running, as Windows does on a real console close. Zero is not
+	// set: the process isn't ended. A positive time under 1 ms is 1 ms. With another signal, or for a tree, a
+	// time is an *Error with InvalidArgument, and nothing is sent.
 	CloseEndsProcess time.Duration
 
 	// Methods are the delivery methods to try, in the library's order; nil for the default.

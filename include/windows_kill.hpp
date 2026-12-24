@@ -116,7 +116,10 @@ constexpr flag operator&(flag a, flag b) noexcept {
 struct options {
     method methods = method::defaults;
     flag flags = flag::none;
-    /* wk_options.close_end_ms: for sigclose, end the process after waiting this long for its handler. */
+    /*
+     * wk_options.close_end_ms: for sigclose, end the process after waiting this long for its handler. 0: don't.
+     * Any other value with another signal is status::invalid_argument, and nothing is sent.
+     */
     std::uint32_t close_end_ms = 0;
 };
 
@@ -310,7 +313,8 @@ struct tree_result {
 
 /*
  * Ends a wait from another thread (wk_cancel): set() wakes it at once, and nothing is forced after it. A call
- * whose cancel is set before its signal is sent sends nothing: status::cancelled.
+ * whose cancel is set before its signal is sent sends nothing: status::cancelled, also for a target that doesn't
+ * exist. An invalid argument is said first.
  * Owns the C object; move-only. Keep it alive while a call uses it. Throws wk::error (system) if it
  * can't be made.
  */

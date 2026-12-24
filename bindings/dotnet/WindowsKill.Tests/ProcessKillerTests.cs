@@ -123,6 +123,25 @@ public sealed class ProcessKillerTests
         Assert.IsType<ArgumentOutOfRangeException>(e.InnerException);
     }
 
+    // Zero is refused, by a tree and a service stop too; a positive time under 1 ms is 1 ms; another signal is refused
+    // by the library.
+    [Fact]
+    public void CloseEndsProcessNeedsATimeAndSignalClose()
+    {
+        const int missing = 0x7FFFFFF0;
+        var zero = new KillOptions { CloseEndsProcess = TimeSpan.Zero };
+        var e = Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(missing, Signal.Close, zero));
+        Assert.Equal("CloseEndsProcess", e.ParamName);
+        Assert.Contains("above 0", e.Message);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(missing, Signal.Close, zero));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.StopService("wk-no-such-service", zero));
+
+        var tick = new KillOptions { CloseEndsProcess = TimeSpan.FromTicks(1) };
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(missing, Signal.Close, tick)).Status);
+        foreach (var signal in new[] { Signal.Int, Signal.Break, Signal.Shutdown, Signal.Term, Signal.Kill })
+            Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(missing, signal, tick)).Status);
+    }
+
     // An error keeps what the library knows: a helper whose outcome is unknown, a service's process ended before the
     // read of its status failed.
     [Fact]
@@ -216,6 +235,26 @@ public sealed class ProcessKillerTests
         Assert.False(p.HasExited, "forced after the cancel");
         Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(p.Id, Signal.Int, null, cts.Token));
         End(p);
+    }
+
+    // Already cancelled, a call says so before it looks at the process: a missing one, or one with no handle to open.
+    [Fact]
+    public async System.Threading.Tasks.Task ACancelledTokenComesBeforeTheProcess()
+    {
+        const int missing = 0x7FFFFFF0;
+        var cancelled = new CancellationToken(true);
+        var options = new KillOptions { Wait = TimeSpan.FromSeconds(1) };
+        using var none = new Process();
+        Assert.Throws<InvalidOperationException>(() => ProcessKiller.Kill(none, Signal.Int, options));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(missing, Signal.Int, options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.KillTree(missing, Signal.Int, options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.StopService("wk-no-such-service", options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(none, Signal.Int, options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.KillTree(none, Signal.Int, options, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ProcessKiller.KillTreeAsync(none, Signal.Int, options, cancelled));
+        var negative = new KillOptions { Wait = TimeSpan.FromSeconds(-1) };
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(none, Signal.Int, negative, cancelled));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(none, Signal.Int, negative, cancelled));
     }
 
     [Fact]
