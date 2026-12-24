@@ -991,14 +991,58 @@ void test_wait_arguments() {
     CHECK(cancel != nullptr);
     wk_cancel_set(cancel);
     wk_cancel_set(cancel);
-    /* Already cancelled: nothing is sent, and invalid options are still said first. */
     CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
     CHECK(r.status == WK_ERR_CANCELLED && r.pid == pid && r.method_used == 0 && r.exited == -1);
-    CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
-    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &short_wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
     wk_cancel_free(cancel);
     wk_cancel_set(nullptr);
     wk_cancel_free(nullptr);
+}
+
+/*
+ * With a cancel already set, every call checks in one order: invalid arguments, then the cancel, then the target,
+ * which is missing here. The same with a wait, a force and neither.
+ */
+void test_cancelled_before_the_call() {
+    const uint32_t pid = kNoSuchPid;
+    const auto bad_signal = static_cast<wk_signal>(99);
+    const wchar_t* service = L"wk-unit-no-such-service";
+    int not_a_process = 0; /* never looked at: the cancel comes before the handle */
+    wk_cancel* cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    wk_cancel_set(cancel);
+    const wk_wait_options waiting{sizeof(wk_wait_options), 100, WK_NO_FORCE, 0};
+    const wk_wait_options forcing{sizeof(wk_wait_options), 200, 100, 0};
+    const wk_wait_options* const waits[] = {nullptr, &waiting, &forcing};
+    for (const wk_wait_options* wait : waits) {
+        wk_process_result r{};
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_CANCELLED);
+        CHECK(r.status == WK_ERR_CANCELLED && r.pid == pid && r.win32_error == 0 && r.exited == -1);
+        CHECK(wk_send_wait(0, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait(pid | 1u, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait(pid, bad_signal, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+
+        CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait_handle(&not_a_process, bad_signal, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+#if !defined(_WIN32) /* a made-up handle; send_wait_test has real ones */
+        CHECK(wk_send_wait_handle(&not_a_process, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_CANCELLED);
+#endif
+
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_CANCELLED);
+        CHECK(t.status == WK_ERR_CANCELLED && t.win32_error == 0 && t.count == 0 && entries == nullptr);
+        CHECK(wk_send_tree(pid | 2u, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_tree(pid, bad_signal, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+
+        CHECK(wk_stop_service(service, nullptr, wait, cancel, &r) == WK_ERR_CANCELLED);
+        CHECK(r.status == WK_ERR_CANCELLED && r.pid == 0 && r.win32_error == 0 && r.exited == -1);
+        CHECK(wk_stop_service(L"", nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_stop_service(nullptr, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+    }
+    const wk_wait_options short_wait{sizeof(wk_wait_options), 100, 200, 0};
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &short_wait, cancel, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_stop_service(service, nullptr, &short_wait, cancel, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    wk_cancel_free(cancel);
 }
 
 /* Every status has its own text, and so does "no reason". */
@@ -1272,6 +1316,7 @@ int main(int argc, char** argv) {
     test_set_helper_dir();
     test_helper_directory_path();
     test_wait_arguments();
+    test_cancelled_before_the_call();
     test_process_exists();
     test_routine_mismatch_is_reported();
     test_helper_launch_denied_is_not_permission();

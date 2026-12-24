@@ -176,7 +176,8 @@ int wmain(int argc, wchar_t* argv[]) {
         CHECK(cancel != nullptr);
         wk_cancel_set(cancel);
         CHECK(wk_stop_service(stops.c_str(), nullptr, &wait, cancel, &r) == WK_ERR_CANCELLED);
-        CHECK(r.pid != 0 && r.method_used == 0 && r.exited == -1);
+        CHECK(r.pid == 0 && r.method_used == 0 && r.exited == -1); /* the service was not looked at */
+        CHECK(wk_stop_service(L"wk-no-such-service-here", nullptr, &wait, cancel, &r) == WK_ERR_CANCELLED);
         wk_cancel_free(cancel);
         const wk_status status = wk_stop_service(stops.c_str(), nullptr, &wait, nullptr, &r);
         std::printf("stop a service: status=%d pid=%u method=%u exited=%d\n", status, r.pid, r.method_used, r.exited);

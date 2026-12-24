@@ -96,10 +96,14 @@ bool check_options(const wk_options* opts, bool tree, std::uint32_t& flags) {
 bool single_args_ok(const wk_process_result* result, const wk_wait_options* wait, wk_signal sig, const wk_options* opts,
                     Wait& w, std::uint32_t& flags) {
     return (result == nullptr || size_ok(result->struct_size, WK_PROCESS_RESULT_SIZE_4_0)) &&
-           resolve_wait(wait, sig, w) && w.tree_flags == 0 && check_options(opts, false, flags);
+           wk::core::valid_signal(sig) && resolve_wait(wait, sig, w) && w.tree_flags == 0 &&
+           check_options(opts, false, flags);
 }
 
-/* Checked last before a send: a cancel set by then sends nothing (WK_ERR_CANCELLED). */
+/*
+ * A set cancel sends nothing (WK_ERR_CANCELLED). Checked once the arguments are, before the target is looked at, and
+ * again last before a send that had to open or read the target first.
+ */
 bool is_set(const wk_cancel* cancel) {
     return cancel != nullptr && cancel->set;
 }
@@ -539,14 +543,14 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
     try {
         Wait w;
         std::uint32_t flags = 0;
-        if (!single_args_ok(result, wait, sig, opts, w, flags)) {
+        if (!wk::core::valid_pid(pid) || !single_args_ok(result, wait, sig, opts, w, flags)) {
             return deliver(with_status(WK_ERR_INVALID_ARGUMENT, pid), result);
+        }
+        if (is_set(cancel)) {
+            return deliver(with_status(WK_ERR_CANCELLED, pid), result);
         }
 #if defined(_WIN32)
         if (w.wait_ms != WK_NO_WAIT) {
-            if (!wk::core::valid_pid(pid) || !wk::core::valid_signal(sig)) {
-                return deliver(with_status(WK_ERR_INVALID_ARGUMENT, pid), result);
-            }
             DWORD error = 0;
             Held held;
             held.handles.reserve(1); /* allocated before the open: a handle is never left without an owner */
@@ -565,9 +569,6 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
             return deliver(r, result);
         }
 #endif
-        if (is_set(cancel)) {
-            return deliver(with_status(WK_ERR_CANCELLED, pid), result);
-        }
         wk_result sent{};
         wk_send(pid, sig, opts, &sent);
         return deliver(from_send(sent, pid), result);
@@ -582,11 +583,11 @@ wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_opt
                                       wk_cancel* cancel, wk_process_result* result) {
     Wait w;
     std::uint32_t flags = 0;
-    if (!single_args_ok(result, wait, sig, opts, w, flags)) {
+    if (process == nullptr || !single_args_ok(result, wait, sig, opts, w, flags)) {
         return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
     }
 #if defined(_WIN32)
-    const std::uint32_t pid = process != nullptr ? GetProcessId(static_cast<HANDLE>(process)) : 0;
+    const std::uint32_t pid = GetProcessId(static_cast<HANDLE>(process)); /* 0: wk_send_handle refuses it */
 #else
     const std::uint32_t pid = 0;
 #endif
@@ -697,6 +698,13 @@ wk_process_result service_failed(DWORD error, std::uint32_t pid = 0) {
     return r;
 }
 
+/* A force refused: ending svchost would end every service in it; pid 0: no process. */
+wk_process_result not_its_own(DWORD pid) {
+    wk_process_result r = with_status(WK_ERR_INVALID_ARGUMENT, pid);
+    r.win32_error = ERROR_INVALID_PARAMETER;
+    return r;
+}
+
 wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const Wait& w, wk_cancel* cancel) {
     const ScHandle manager{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
     if (manager.handle == nullptr) {
@@ -716,10 +724,8 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid);
     }
     const bool to_force = w.force_ms != WK_NO_FORCE;
-    if (to_force && (!own || pid == 0)) { /* ending svchost would end every service in it; pid 0: no process */
-        wk_process_result r = with_status(WK_ERR_INVALID_ARGUMENT, pid);
-        r.win32_error = ERROR_INVALID_PARAMETER;
-        return r;
+    if (to_force && (!own || pid == 0)) {
+        return not_its_own(pid);
     }
     /* QueryServiceStatusEx: the PID may not be valid while the service is starting or stopping. */
     const auto pid_valid = [](DWORD s) {
@@ -731,7 +737,8 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
     /*
      * Held from before the stop, so a force never reaches another process given its PID. Read again once held, the
      * service must name the same PID in a state where it is valid: the held handle keeps that PID from any other
-     * process, so it is the service's. Otherwise nothing is sent.
+     * process, so it is the service's. It must still be the service's alone: the first read may have been of an
+     * earlier process with that PID. Otherwise nothing is sent.
      */
     DWORD error = 0;
     const wk::common::UniqueHandle process{to_force ? open_held(pid, true, error) : nullptr};
@@ -747,6 +754,9 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         }
         if (held == SERVICE_STOPPED || held_pid != pid) {
             return service_failed(ERROR_SERVICE_NOT_ACTIVE, pid); /* stopped or restarted meanwhile */
+        }
+        if (!held_own) {
+            return not_its_own(pid);
         }
         if (!pid_valid(held)) {
             return service_failed(ERROR_SERVICE_CANNOT_ACCEPT_CTRL, pid); /* began stopping meanwhile */
@@ -821,10 +831,12 @@ wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, c
             (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0) {
             return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
         }
+        if (is_set(cancel)) {
+            return deliver(with_status(WK_ERR_CANCELLED), result);
+        }
 #if defined(_WIN32)
         return deliver(stop_service(name, flags, w, cancel), result);
 #else
-        (void)cancel;
         return deliver(with_status(WK_ERR_SYSTEM), result);
 #endif
     } catch (...) { /* std::bad_alloc */
@@ -852,13 +864,14 @@ wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* op
             !wk::core::valid_signal(sig) || !size_ok(stride, WK_PROCESS_RESULT_SIZE_4_0) ||
             stride > wk::core::kMaxStructSize) {
             t.status = WK_ERR_INVALID_ARGUMENT;
+        } else if (is_set(cancel)) {
+            t.status = WK_ERR_CANCELLED;
         } else {
 #if defined(_WIN32)
             unsigned char* array = nullptr;
             send_tree(pid, sig, opts, flags, w, cancel, array, stride, t);
             *entries = reinterpret_cast<wk_process_result*>(array);
 #else
-            (void)cancel;
             t.status = WK_ERR_SYSTEM;
 #endif
         }

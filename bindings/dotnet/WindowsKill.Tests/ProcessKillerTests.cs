@@ -218,6 +218,26 @@ public sealed class ProcessKillerTests
         End(p);
     }
 
+    // Already cancelled, a call says so before it looks at the process: a missing one, or one with no handle to open.
+    [Fact]
+    public async System.Threading.Tasks.Task ACancelledTokenComesBeforeTheProcess()
+    {
+        const int missing = 0x7FFFFFF0;
+        var cancelled = new CancellationToken(true);
+        var options = new KillOptions { Wait = TimeSpan.FromSeconds(1) };
+        using var none = new Process();
+        Assert.Throws<InvalidOperationException>(() => ProcessKiller.Kill(none, Signal.Int, options));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(missing, Signal.Int, options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.KillTree(missing, Signal.Int, options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.StopService("wk-no-such-service", options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(none, Signal.Int, options, cancelled));
+        Assert.Throws<OperationCanceledException>(() => ProcessKiller.KillTree(none, Signal.Int, options, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ProcessKiller.KillTreeAsync(none, Signal.Int, options, cancelled));
+        var negative = new KillOptions { Wait = TimeSpan.FromSeconds(-1) };
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(none, Signal.Int, negative, cancelled));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(none, Signal.Int, negative, cancelled));
+    }
+
     [Fact]
     public void ATreeSkipsItsCmdAndEndsWithItsChild()
     {

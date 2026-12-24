@@ -6,6 +6,13 @@ Still a beta: details may change before 4.0.0.
 
 ### Library
 - `wk_wait_options`, `wk_process_result` and `wk_tree_result` can get new fields in 4.x without breaking a program built for 4.0, as `wk_options` and `wk_result` already could. The library takes their 4.0 sizes, the new `WK_WAIT_OPTIONS_SIZE_4_0`, `WK_PROCESS_RESULT_SIZE_4_0` and `WK_TREE_RESULT_SIZE_4_0`, and a `struct_size` or `entry_size` of 0 means that size. Nothing changes for programs built today; one that indexes the array from `wk_send_tree` should set `entry_size` to `sizeof(wk_process_result)`, since 0 stays the 4.0 size when the struct grows.
+- A cancel set before the call now gives the same result everywhere. `wk_send_wait`, `wk_send_wait_handle`, `wk_send_tree` and `wk_stop_service` check the arguments first, then the cancel, then the target. Before, with a cancel already set:
+  - a missing or protected process, or a service that couldn't be stopped, gave its own error from a call with a wait, a tree send or a service stop. It is `WK_ERR_CANCELLED` now. The Rust package shows this too, as `ErrorKind::Cancelled`.
+  - an invalid PID or signal without a wait, an invalid signal with a handle, and a `NULL` handle gave `WK_ERR_CANCELLED`. They are `WK_ERR_INVALID_ARGUMENT` now.
+- `wk_stop_service` with `force_after_ms` checks once more, right before the stop, that the service has its process to itself. It read that and didn't use it.
+
+### .NET package
+- `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
 
 ## 4.0.0-beta.21
 

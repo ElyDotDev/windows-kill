@@ -370,6 +370,7 @@ public static class ProcessKiller
         ArgumentNullException.ThrowIfNull(process);
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
+        cancellationToken.ThrowIfCancellationRequested(); // before the handle: one it can't open is no other answer
         var handle = HandleOf(process);
         WithCancel(cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
@@ -478,6 +479,8 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
+        _ = Raw(signal, options); // invalid options first, then the token, then the process, as everywhere
+        cancellationToken.ThrowIfCancellationRequested();
         var handle = HandleOf(process); // open, it keeps the PID from being reused while the library opens it by PID
         var result = KillTree(process.Id, signal, options, cancellationToken);
         GC.KeepAlive(handle);
@@ -503,6 +506,8 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<KillTreeResult>(cancellationToken);
         var handle = HandleOf(process); // read here, so a remote process throws at once; referenced until the send ends
         var processId = process.Id;
         return Task.Factory.StartNew(() =>
