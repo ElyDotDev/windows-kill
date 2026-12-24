@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as wk from 'windows-kill';
-import { childScript, cleanup, noSuchPid, logged, scratch, startReady } from './helpers.js';
+import { childScript, cleanup, noSuchPid, logged, scratch, startReady, targetEnv } from './helpers.js';
 
 const isWindows = process.platform === 'win32';
 const pkg = /** @type {{ version: string }} */ (
@@ -97,6 +97,19 @@ test('cancelSignal aborted before the call: nothing is sent', async () => {
   await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { reject: false, cancelSignal: AbortSignal.abort() }), {
     name: 'AbortError',
   });
+});
+
+test('a process a test signals or ends writes no coverage', (t) => {
+  const saved = process.env.NODE_V8_COVERAGE;
+  t.after(() => {
+    if (saved === undefined) delete process.env.NODE_V8_COVERAGE;
+  });
+  process.env.NODE_V8_COVERAGE ??= scratch();
+  const run = spawnSync(process.execPath, ['-p', "'NODE_V8_COVERAGE' in process.env"], {
+    encoding: 'utf8',
+    env: targetEnv(),
+  });
+  assert.equal(run.stdout.trim(), 'false', run.stderr);
 });
 
 test('NODE_DEBUG=windows-kill logs each call', () => {
