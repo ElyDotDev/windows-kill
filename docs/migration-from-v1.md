@@ -46,6 +46,10 @@ This waits for the program to **exit**, not for its handler: if the handler runs
 
 With `--tree` or `--descendants-only`, the exit code is 0 when every process got the signal, except those it leaves out on purpose: a process that exited before its turn, and a `cmd.exe` skipped for Ctrl+C or Ctrl+Break, which got nothing. Otherwise it's 4 if a child couldn't be opened, or else the first failure's code; with `--wait`, 8 if a process is still running, a skipped `cmd.exe` included (it is waited for too). `--descendants-only` with no descendants is 3. A script that read the printed text should check the exit code instead, or read `--json`: [the text changed](#the-text-and-the-pid-check).
 
+**The debug privilege: the command line turns it on, the library doesn't.** When Windows refused access, v1 turned on the debug privilege (`SeDebugPrivilege`, which elevated administrators have) and tried again, in the library too. In 4.0, `windows-kill.exe` turns it on at the start, if its user has it, so an elevated script still reaches another account's process or a service's. The PowerShell module runs `windows-kill.exe`, so it does too.
+
+The 4.0 library never changes the rights of the program that calls it, so such a program can now get `WK_ERR_PERMISSION` where v1 worked. If yours needs the privilege, turn it on yourself before the send, with `AdjustTokenPrivileges` and `SE_DEBUG_NAME`: Microsoft has [an example](https://learn.microsoft.com/windows/win32/secauthz/enabling-and-disabling-privileges-in-c--). The same goes for the packages that call the library: npm, Python (its `windows-kill` command too), .NET, Go, Java and Rust. With the privilege on, a mistyped PID can reach a system process: see [Security](security.md#what-it-doesnt-promise).
+
 **Windows 10 / Server 2016 or newer.** v1 ran on Windows 7. 4.0 needs Windows 10, Windows Server 2016, or newer.
 
 ## Deployment: ship the helpers

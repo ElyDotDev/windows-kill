@@ -27,7 +27,7 @@ Removes what 4.x keeps only for old users: the npm package's 0.3 interface (depr
 
 ## What windows-kill won't do
 
-- **Work around Windows security.** It acts only on processes the caller can already open; it won't elevate, inject drivers, or take privileges it wasn't given.
+- **Work around Windows security.** It acts only with rights the caller already has; it won't elevate, inject drivers, or take privileges it wasn't given. The command line turns on the debug privilege only if its user has it, and the library never does.
 - **Signals Windows doesn't have.** It sends Ctrl+C, Ctrl+Break, the console close and shutdown events, a window close, and a forced end. There's no `SIGUSR1` or `SIGHUP` of its own on Windows.
 - **Replace the OS elsewhere.** The library is for Windows. On Linux and macOS the npm and Python packages call the system's own `kill`; the others report that they work on Windows only.
 - **Support Windows before 10 / Server 2016**, or the 0.3 and 1.x versions.

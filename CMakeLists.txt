@@ -410,7 +410,7 @@ if(WK_BUILD_TESTS)
         wk_test_program(wk_gui_child GUI SOURCES tests/integration/gui_child.cpp)
         target_link_libraries(wk_gui_child PRIVATE user32)
         wk_test_program(wk_gui_test LIBRARY SOURCES tests/integration/gui_test.cpp DEPENDS wk_gui_child wk_ctrl_child)
-        wk_test_program(wk_cli_wait_test SOURCES tests/integration/cli_wait_test.cpp DEPENDS wk-cli wk_gui_child)
+        wk_test_program(wk_cli_wait_test LIBRARY SOURCES tests/integration/cli_wait_test.cpp DEPENDS wk-cli wk_gui_child)
         wk_test_program(wk_sibling_host SOURCES tests/integration/sibling_host.cpp DEPENDS wk_ctrl_child)
         wk_test_program(wk_sibling_test LIBRARY SOURCES tests/integration/sibling_test.cpp
                         DEPENDS wk_ctrl_child wk-cli wk_sibling_host)
