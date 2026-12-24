@@ -666,6 +666,14 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
             "Process 5 is still running after 10 ms.",
             "",
         ),
+        # Started during the call, under a process ended by force: ended too, with no word of a signal or a wait for it.
+        (
+            ["--tree", "--force-after=5"],
+            a_tree("ok", 0, an_entry(pid=5, method="terminate", forced=True, exited=True)),
+            0,
+            "Process 5 was started during the call by one that was ended: ending it.\nProcess 5 has exited.",
+            "",
+        ),
     ],
 )
 def test_the_command_reports_a_tree(
