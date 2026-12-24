@@ -14,7 +14,7 @@ Each process in the tree gets the signal on its own, children first. A `cmd.exe`
 
 **`--allow-console-wide` is not for wrappers.** It matters only when no allowed method can signal the target alone. Then Ctrl+C goes to every process on the target's console, and so does Ctrl+Break, unless the target leads a process group: then only that group gets it. Without the flag, the send is refused if other processes share that console (`WK_REASON_OTHERS_ON_CONSOLE`). For any other target the flag changes nothing. In the library it is `WK_FLAG_ALLOW_CONSOLE_WIDE` in `wk_options.flags` (C++: `wk::flag::allow_console_wide`).
 
-To send Ctrl+C to a whole console on purpose, name the helper method too, and run windows-kill from another console:
+To send Ctrl+C to a whole console on purpose, name the helper method too, and run windows-kill from another console. The helper always refuses if the caller is on the target's console (`WK_REASON_SHARED_CONSOLE`), even with the flag:
 
 ```bash
 windows-kill --method=helper --allow-console-wide -SIGINT 1236
@@ -28,7 +28,7 @@ windows-kill --method=helper --allow-console-wide -SIGINT 1236
 windows-kill -SIGINT --wait=5000 1236
 ```
 
-This waits for the program to **exit**, not for its handler: if the handler runs but the program goes on, the exit code is 8. In the library, call `wk_send_wait` (C++: `wk::send_wait`); in npm, `await kill(pid, 'SIGINT', { wait: 5000 })`. Nothing in 4.0 waits for the handler alone. v1's wait often didn't cover the cleanup either: in Node.js, Python and Go, the handler Windows calls only passes the signal on and returns, and your code runs after that.
+This waits for the program to **exit**, not for its handler: if the handler runs but the program goes on, the exit code is 8. With `--json`, check `exited`: for a single process, `ok` only says that the signal was sent. In the library, call `wk_send_wait` (C++: `wk::send_wait`); in npm, `await kill(pid, 'SIGINT', { wait: 5000 })`. Nothing in 4.0 waits for the handler alone. v1's wait often didn't cover the cleanup either: in Node.js, Python and Go, the handler Windows calls only passes the signal on and returns, and your code runs after that.
 
 **The exit code means something now.** v1's `windows-kill.exe` always exited 0, even on errors. 4.0 exits with:
 
@@ -178,7 +178,7 @@ Compared with version 2.1.0 of the NuGet package `stop`. The windows-kill comman
 |---|---|
 | `dnx stop 1236 --timeout 5000` | `windows-kill -SIGINT --wait=5000 1236` |
 | No `--timeout`: waits until the process exits | No `--wait`: doesn't wait. The longest wait is one hour (`--wait=3600000`) |
-| `--kill`, not in 2.1.0 yet: ends what is left after the timeout | `--force-after=5000`, with `--tree` for the child processes |
+| `--kill`, not in 2.1.0 yet: ends what is left after the timeout | `--force-after=5000`, with `--tree` for the child processes. It ends only processes that got the signal, so not a skipped `cmd.exe` |
 | Ctrl+C reaches every process on the target's console, and is sent twice | Reaches the target only, once. For its children too, add `--tree` |
 | Chooses between Ctrl+C and closing the program's windows | You choose: `-SIGINT` is Ctrl+C, `-SIGTERM` closes the windows |
 | `Get-Process foo \| dnx stop` | One PID per run. The PowerShell module takes a pipe: `Get-Process foo \| Send-ProcessSignal -Signal SIGINT -Wait 10` |
