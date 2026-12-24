@@ -533,6 +533,7 @@ def an_entry(**changes: Any) -> wk.KillTreeEntry:
     [
         ({"requested": True, "status": "requested"}, "Request sent (the app may still refuse).", ""),
         ({"process_not_ended": True, "win32_error": 5}, "Signal sent. type", "could not be ended (win32 error 5)"),
+        ({"process_not_ended": True, "win32_error": 5, "exited": True}, "Signal sent successfully.", ""),
         ({"others_may_have_received": True}, "Signal sent successfully.", "another process joined"),
         (
             {"ok": False, "status": "method-unavailable", "reason": "flag-required", "signal": "SIGKILL"},
@@ -586,6 +587,8 @@ def test_the_command_reports_the_wait(
     [
         ({}, 0),
         ({"process_not_ended": True}, 8),
+        ({"process_not_ended": True, "exited": False}, 8),
+        ({"process_not_ended": True, "exited": True}, 0),
         ({"exited": False}, 8),
         ({"ok": False, "status": "permission"}, 4),
         ({"ok": False, "status": "system"}, 7),
@@ -595,6 +598,23 @@ def test_the_command_exit_codes(monkeypatch: pytest.MonkeyPatch, changes: dict[s
     monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: a_result(**changes))
     assert main(["-SIGINT", "--wait=10", "4"]) == code
     assert main(["-SIGINT", "--json", "4"]) == code
+
+
+def test_a_process_that_exits_after_its_forced_end_failed_is_a_success(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exited = a_result(signal="SIGCLOSE", process_not_ended=True, win32_error=5, exited=True)
+    assert _api._finish(exited, reject=True) is exited
+    for still_there in (False, None):  # after the wait, or with no wait
+        with pytest.raises(wk.WindowsKillError, match="could not be ended") as caught:
+            _api._finish(dataclasses.replace(exited, exited=still_there), reject=True)
+        assert caught.value.code == "ETIMEDOUT"
+
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: exited)
+    assert main(["-SIGCLOSE", "--close-ends-process", "--wait=10", "4"]) == 0
+    said, warned = capsys.readouterr()
+    assert "Process 4 has exited." in said
+    assert warned == ""
 
 
 def test_sigkill_without_allow_terminate_is_refused_for_a_running_process(

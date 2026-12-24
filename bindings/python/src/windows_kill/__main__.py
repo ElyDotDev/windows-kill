@@ -164,13 +164,18 @@ def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
     return json.dumps(data, separators=(",", ":"))
 
 
+def _not_ended(result: KillResult) -> bool:
+    """--close-ends-process couldn't end the process, and it wasn't seen to exit within the wait either."""
+    return result.process_not_ended and not result.exited
+
+
 def _report(result: KillResult) -> None:
     """One process's line, as the exe prints it."""
     sent = "SIGBREAK" if result.sent_break else result.signal
     line = f"type: {sent} | pid: {result.pid} | method: {result.method or 'none'}"
     if result.requested:
         print(f"Request sent (the app may still refuse). {line}")
-    elif result.ok and result.process_not_ended:
+    elif result.ok and _not_ended(result):
         print(f"Signal sent. {line}")
         print(
             f"Error: the process is still running and could not be ended (win32 error {result.win32_error}).",
@@ -280,13 +285,13 @@ def _run_one(
         wait = None if wait_ms is None else wait_ms / 1000
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]
     code = _EXIT_CODES[result.status]
-    if result.process_not_ended or (result.ok and result.exited is False):
+    if _not_ended(result) or (result.ok and result.exited is False):
         code = _STILL_RUNNING
     if as_json:
         print(_json(result, result.ok))
         return code
     _report(result)
-    if wait_ms is not None and result.ok and not result.process_not_ended:
+    if wait_ms is not None and result.ok and not _not_ended(result):
         _report_wait(result, wait_ms, force_after_ms)
     return code
 
@@ -344,7 +349,7 @@ def _run_tree(
         code = _EXIT_CODES["no-such-process"]
     for entry in result.processes:
         if code == 0 and not entry.skipped and entry.status != "no-such-process":
-            code = _STILL_RUNNING if entry.process_not_ended else _EXIT_CODES[entry.status]
+            code = _STILL_RUNNING if _not_ended(entry) else _EXIT_CODES[entry.status]
     if code == 0 and any(p.exited is False for p in result.processes):
         code = _STILL_RUNNING
     if as_json:
