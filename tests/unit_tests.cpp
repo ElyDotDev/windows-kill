@@ -14,6 +14,7 @@
 #include "../src/common/console_join.hpp"
 #include "../src/common/helper_codes.hpp"
 #include "../src/core/abi.hpp"
+#include "../src/core/descendants.hpp"
 #include "../src/core/dispatch.hpp"
 #include "../src/core/process_util.hpp"
 #include "../src/core/strategies.hpp"
@@ -1332,6 +1333,121 @@ void test_handle_and_exists_arguments() {
 #endif
 }
 
+#if defined(_WIN32)
+std::vector<wk::core::Entry> g_processes;
+
+bool made_up_list(std::vector<wk::core::Entry>& out) {
+    out = g_processes;
+    return true;
+}
+
+bool failed_list(std::vector<wk::core::Entry>&) {
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return false;
+}
+#endif
+
+/*
+ * A process keeps its parent's PID after the parent has exited, and Windows gives that PID to a new process. The list
+ * says so of `older`, which started before the `parent` it names, and can't be opened: it is no child, so not one that
+ * couldn't be opened. `newer`, which can't be opened either, started after the parent, and counts.
+ */
+void test_reused_parent_pid() {
+#if defined(_WIN32)
+    using namespace wk::core;
+    HANDLE token = nullptr; /* without its privileges, an elevated run can't open the locked ones either */
+    CHECK(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token));
+    CHECK(AdjustTokenPrivileges(token, TRUE, nullptr, 0, nullptr, nullptr));
+    CloseHandle(token);
+
+    PROCESS_INFORMATION older{};
+    PROCESS_INFORMATION parent{};
+    PROCESS_INFORMATION child{};
+    PROCESS_INFORMATION newer{};
+    const bool older_started = start_locked_target(L"D:", older);
+    Sleep(100); /* start times have the clock's resolution, 16 ms at worst */
+    const bool parent_started = start_locked_target(L"D:", parent);
+    Sleep(100);
+    const bool child_started = start_locked_target(L"D:(A;;0x101000;;;WD)", child); /* SYNCHRONIZE and query */
+    const bool newer_started = start_locked_target(L"D:", newer);
+    if (older_started && parent_started && child_started && newer_started) {
+        CHECK(!opens_everything(older.dwProcessId) && !opens_everything(newer.dwProcessId));
+        const std::uint32_t pid = parent.dwProcessId;
+        const Entry root{pid, GetCurrentProcessId(), false, false};
+        const Entry opened{child.dwProcessId, pid, false, false};
+        const Entry reused{older.dwProcessId, pid, false, false};
+        const Entry real{newer.dwProcessId, pid, false, false};
+        const Entry exited{kNoSuchPid, pid, false, false}; /* since the list was made: no child, and not counted */
+        const std::vector<std::uint32_t> none;
+        const std::vector<std::uint32_t> only_newer{newer.dwProcessId};
+
+        g_processes = {root, reused, exited};
+        Tree alone;
+        CHECK(walk_tree(parent.hProcess, alone, made_up_list) == WK_OK);
+        CHECK(alone.handles.empty() && alone.unopened == none && !alone.root_untracked_children);
+        CHECK(!has_running_child(parent.hProcess, made_up_list));
+
+        g_processes = {root, opened, reused, exited}; /* with a child held, the walk looks at a second list */
+        Tree without;
+        CHECK(walk_tree(parent.hProcess, without, made_up_list) == WK_OK);
+        CHECK(without.handles.size() == 1 && without.unopened == none && !without.root_untracked_children);
+
+        g_processes = {root, opened, reused, real, exited};
+        Tree with;
+        CHECK(walk_tree(parent.hProcess, with, made_up_list) == WK_OK);
+        CHECK(with.handles.size() == 1 && with.unopened == only_newer && with.root_untracked_children);
+
+        /* A forced end's look. `opened` itself names another parent, this process, so it isn't handed out. */
+        std::vector<void*> found;
+        std::vector<std::uint32_t> unopened;
+        CHECK(open_new_children({parent.hProcess}, {}, parent.hProcess, found, 8, unopened, made_up_list) == 0);
+        CHECK(found.empty() && unopened == only_newer);
+
+        g_processes = {root, reused, real};
+        CHECK(has_running_child(parent.hProcess, made_up_list));
+
+        /* Without a list nothing is known: an error, and "running" rather than none. */
+        Tree unlisted;
+        CHECK(walk_tree(parent.hProcess, unlisted, failed_list) == WK_ERR_SYSTEM);
+        CHECK(has_running_child(parent.hProcess, failed_list));
+        CHECK(open_new_children({parent.hProcess}, {}, parent.hProcess, found, 8, unopened, failed_list) ==
+              ERROR_NOT_ENOUGH_MEMORY);
+    }
+    for (PROCESS_INFORMATION* process : {&older, &parent, &child, &newer}) {
+        if (process->hProcess != nullptr) {
+            end_target(*process);
+        }
+    }
+#endif
+}
+
+/* A process whose start isn't known never counts as started before another, so no real child is left out. */
+void test_process_starts() {
+    using namespace wk::core;
+    const std::vector<ProcessStart> starts{{8, 100}, {12, 0}};
+    CHECK(started_before(starts, 8, 101));
+    CHECK(!started_before(starts, 8, 100) && !started_before(starts, 8, 99) && !started_before(starts, 8, 0));
+    CHECK(!started_before(starts, 12, 101)); /* listed, without a start time */
+    CHECK(!started_before(starts, 16, 101) && !started_before({}, 8, 101));
+
+    std::vector<ProcessStart> listed{{8, 100}};
+#if defined(_WIN32)
+    /* The list, from a field Microsoft doesn't document, agrees with GetProcessTimes on another process too. */
+    PROCESS_INFORMATION child{};
+    if (!start_locked_target(L"D:", child)) {
+        return;
+    }
+    std::uint64_t started = 0;
+    CHECK(process_start_time(child.hProcess, started));
+    CHECK(list_process_starts(listed));
+    CHECK(started_before(listed, child.dwProcessId, started + 1) &&
+          !started_before(listed, child.dwProcessId, started));
+    end_target(child);
+#else
+    CHECK(!list_process_starts(listed) && listed.empty());
+#endif
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -1388,6 +1504,8 @@ int main(int argc, char** argv) {
     test_tree_struct_sizes();
     test_stop_service_arguments();
     test_handle_and_exists_arguments();
+    test_process_starts();
+    test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

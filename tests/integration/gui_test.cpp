@@ -319,35 +319,40 @@ int wmain(int argc, wchar_t* argv[]) {
     }
 
     /*
-     * A console event to a GUI program is delivered, with WK_NOTE_GUI_PROGRAM. With a Ctrl handler of its own, as
-     * Electron or a Python signal handler has, the handler runs and it exits cleanly; without one, Windows ends it at
+     * A console event to a GUI program is delivered, with WK_NOTE_GUI_PROGRAM. With a Ctrl handler of its own, as a
+     * Python signal handler has, the handler runs and it exits cleanly; without one, Windows ends it at
      * once (0xC000013A), with no WM_CLOSE: its window refuses that here, so the end can't come from one. Only
      * KERNEL32_LOOKUP reaches a program without a console, and a 32-bit caller can't start a thread in a 64-bit one:
-     * there the helper finds no console to attach to, WK_ERR_NOT_ATTACHED, and nothing is sent.
+     * there the helper finds no console to attach to, WK_ERR_NOT_ATTACHED (a close event has no helper to try:
+     * WK_ERR_METHOD_UNAVAILABLE), and nothing is sent. SIGCLOSE with close_end_ms returns once the program has ended:
+     * the note is there all the same.
      */
-    for (const bool handler : {true, false}) {
+    const auto console_event = [&](bool handler, wk_signal sig) {
+        const char* const name = sig == WK_SIGCLOSE ? "SIGCLOSE with close_end_ms" : "SIGBREAK";
+        const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, sig == WK_SIGCLOSE ? 5000u : 0u};
         Child child;
         DWORD pid = 0;
         std::wstring marker;
         if (start_gui(gui_exe, dir, !handler, child, pid, marker, handler ? L"ctrl-handler" : nullptr)) {
-            wk_result r = send_pid(pid, WK_SIGBREAK, nullptr);
+            wk_result r = send_pid(pid, sig, &opts);
             const bool unreachable = is_wow64(GetCurrentProcess()) && !is_wow64(child.info.hProcess);
             if (unreachable) {
-                std::printf("SIGBREAK to a GUI program %s a Ctrl handler (32-bit caller, 64-bit target): status=%d "
+                std::printf("%s to a GUI program %s a Ctrl handler (32-bit caller, 64-bit target): status=%d "
                             "notes=0x%x\n",
-                            handler ? "with" : "without", r.status, r.notes);
-                CHECK(r.status == WK_ERR_NOT_ATTACHED && r.notes == 0);
+                            name, handler ? "with" : "without", r.status, r.notes);
+                CHECK(r.status == (sig == WK_SIGCLOSE ? WK_ERR_METHOD_UNAVAILABLE : WK_ERR_NOT_ATTACHED));
+                CHECK(r.notes == 0);
                 CHECK(alive_after(child.info.hProcess, 1000));
                 TerminateProcess(child.info.hProcess, 1);
                 release(child);
                 DeleteFileW(marker.c_str());
-                continue;
+                return;
             }
             CHECK(WaitForSingleObject(child.info.hProcess, 10000) == WAIT_OBJECT_0);
             DWORD code = 99;
             GetExitCodeProcess(child.info.hProcess, &code);
             const bool marked = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
-            std::printf("SIGBREAK to a GUI program %s a Ctrl handler: status=%d notes=0x%x exit=0x%lX marker=%d\n",
+            std::printf("%s to a GUI program %s a Ctrl handler: status=%d notes=0x%x exit=0x%lX marker=%d\n", name,
                         handler ? "with" : "without", r.status, r.notes, code, marked ? 1 : 0);
             CHECK(r.status == WK_OK && (r.notes & WK_NOTE_GUI_PROGRAM) != 0);
             CHECK(handler ? code == 0 && marked : code == 0xC000013A && !marked);
@@ -356,6 +361,10 @@ int wmain(int argc, wchar_t* argv[]) {
         } else {
             ++failures;
         }
+    };
+    for (const wk_signal sig : {WK_SIGBREAK, WK_SIGCLOSE}) {
+        console_event(true, sig);
+        console_event(false, sig);
     }
 
     /* 4. SIGKILL without the opt-in flag: refused, process keeps running. */
