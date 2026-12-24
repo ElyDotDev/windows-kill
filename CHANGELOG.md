@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `wk_wait_options`, `wk_process_result` and `wk_tree_result` can get new fields in 4.x without breaking a program built for 4.0, as `wk_options` and `wk_result` already could. The library takes their 4.0 sizes, the new `WK_WAIT_OPTIONS_SIZE_4_0`, `WK_PROCESS_RESULT_SIZE_4_0` and `WK_TREE_RESULT_SIZE_4_0`, and a `struct_size` or `entry_size` of 0 means that size. Nothing changes for programs built today; one that indexes the array from `wk_send_tree` should set `entry_size` to `sizeof(wk_process_result)`, since 0 stays the 4.0 size when the struct grows.
+
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
 

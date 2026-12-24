@@ -146,6 +146,7 @@ TreeOutcome run_tree(const TreeRequest& request) {
     TreeOutcome out;
     wk_process_result* entries = nullptr;
     wk_tree_result tree{};
+    tree.entry_size = sizeof(wk_process_result); /* the array is indexed */
     wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
                  &entries, &tree);
     out.entries.reset(entries);

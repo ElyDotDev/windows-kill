@@ -13,6 +13,7 @@
 
 #include "../src/common/console_join.hpp"
 #include "../src/common/helper_codes.hpp"
+#include "../src/core/abi.hpp"
 #include "../src/core/dispatch.hpp"
 #include "../src/core/process_util.hpp"
 #include "../src/core/strategies.hpp"
@@ -1025,7 +1026,44 @@ void test_every_status_has_text() {
 }
 
 /*
- * The struct sizes the wait functions take: 0 or at least this library's, in whole fields, with an unknown tail of
+ * A later 4.x library, whose structs have a field more than its caller's: a 4.0 caller (its size, or 0) gets the 4.0
+ * fields and nothing after them, in a struct of its own and in an array it steps through by the 4.0 size.
+ */
+template <typename T> void check_newer_library(std::uint32_t size_4_0) {
+    struct Newer : T {
+        std::uint32_t added;
+    };
+    CHECK(sizeof(Newer) > size_4_0);
+    Newer from{};
+    from.status = WK_ERR_SYSTEM;
+    from.added = 0x5555u;
+    for (const std::uint32_t asked : {0u, size_4_0}) {
+        CHECK(wk::core::size_ok(asked, size_4_0));
+        std::vector<std::uint32_t> array(size_4_0 / 4 * 2 + 1, 0xABCDu); /* two entries and a field after them */
+        wk::core::copy_out(from, array.data(), asked, size_4_0);
+        CHECK(array[0] == size_4_0);
+        for (std::size_t i = size_4_0 / 4; i < array.size(); ++i) {
+            CHECK(array[i] == 0xABCDu);
+        }
+    }
+    /* Its own callers get the new field. */
+    Newer to{};
+    wk::core::copy_out(from, &to, sizeof(Newer), size_4_0);
+    CHECK(to.struct_size == sizeof(Newer) && to.status == WK_ERR_SYSTEM && to.added == 0x5555u);
+}
+
+void test_newer_library_older_caller() {
+    check_newer_library<wk_result>(WK_RESULT_SIZE_4_0);
+    check_newer_library<wk_process_result>(WK_PROCESS_RESULT_SIZE_4_0);
+    check_newer_library<wk_tree_result>(WK_TREE_RESULT_SIZE_4_0);
+
+    /* An input: the bytes after a 4.0 caller's struct are not read as an unknown field. */
+    const std::uint32_t options[] = {WK_WAIT_OPTIONS_SIZE_4_0, 0, 0, 0, 1};
+    CHECK(wk::core::tail_is_zero(options, WK_WAIT_OPTIONS_SIZE_4_0, sizeof(options)));
+}
+
+/*
+ * The struct sizes the wait functions take: 0 or at least the 4.0 size, in whole fields, with an unknown tail of
  * zeros. A result struct they refuse is left as the caller had it; a larger one is filled as far as this library knows.
  */
 void test_wait_struct_sizes() {
@@ -1044,14 +1082,34 @@ void test_wait_struct_sizes() {
         wk_process_result r;
         uint32_t extra;
     } big{};
+    /* The 4.0 size, or 0 for it: filled, and nothing after it. One field less is refused. */
+    for (const uint32_t size : {0u, WK_PROCESS_RESULT_SIZE_4_0}) {
+        big.r = wk_process_result{};
+        big.r.struct_size = size;
+        big.extra = 0xABCDu;
+        CHECK(wk_send_wait(pid, WK_SIGKILL, nullptr, nullptr, nullptr, &big.r) != WK_ERR_INVALID_ARGUMENT);
+        CHECK(big.r.struct_size == WK_PROCESS_RESULT_SIZE_4_0 && big.r.pid == pid && big.extra == 0xABCDu);
+    }
+    short_struct.struct_size = WK_PROCESS_RESULT_SIZE_4_0 - 4;
+    CHECK(wk_send_wait(pid, WK_SIGKILL, nullptr, nullptr, nullptr, &short_struct) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(short_struct.pid == 0);
+
     big.r.struct_size = sizeof(big);
     big.extra = 0xABCDu;
     CHECK(wk_send_wait(0, WK_SIGINT, nullptr, nullptr, nullptr, &big.r) == WK_ERR_INVALID_ARGUMENT); /* pid 0 */
     CHECK(big.r.struct_size == sizeof(wk_process_result) && big.r.status == WK_ERR_INVALID_ARGUMENT);
     CHECK(big.extra == 0xABCDu);
 
-    const wk_wait_options tiny{4, WK_NO_WAIT, WK_NO_FORCE, 0};
-    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &tiny, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    for (const uint32_t size : {4u, WK_WAIT_OPTIONS_SIZE_4_0 - 4, WK_WAIT_OPTIONS_SIZE_4_0 + 2}) {
+        const wk_wait_options bad_size{size, WK_NO_WAIT, WK_NO_FORCE, 0};
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &bad_size, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
+    for (const uint32_t size : {0u, WK_WAIT_OPTIONS_SIZE_4_0}) {
+        wk_wait_options w{size, WK_NO_WAIT, WK_NO_FORCE, 0};
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &w, nullptr, nullptr) != WK_ERR_INVALID_ARGUMENT);
+        w.tree_flags = WK_TREE_DESCENDANTS_ONLY; /* the last 4.0 field is read: not for wk_send_wait */
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &w, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
     struct {
         wk_wait_options w;
         uint32_t extra;
@@ -1084,8 +1142,17 @@ void test_tree_struct_sizes() {
     short_struct.struct_size = 4;
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &short_struct) == WK_ERR_INVALID_ARGUMENT);
     CHECK(short_struct.struct_size == 4 && entries == nullptr);
+    for (const uint32_t size : {WK_TREE_RESULT_SIZE_4_0 - 4, WK_TREE_RESULT_SIZE_4_0 + 2}) {
+        short_struct.struct_size = size;
+        CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &short_struct) ==
+              WK_ERR_INVALID_ARGUMENT);
+        CHECK(short_struct.struct_size == size && short_struct.status == WK_OK); /* untouched */
+    }
 
     wk_tree_result t{};
+    t.entry_size = WK_PROCESS_RESULT_SIZE_4_0 - 4;
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    t = wk_tree_result{};
     t.entry_size = sizeof(wk_process_result) + 2; /* not whole fields */
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
@@ -1106,6 +1173,15 @@ void test_tree_struct_sizes() {
     big.extra = 0xABCDu;
     CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &big.t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(big.t.struct_size == sizeof(wk_tree_result) && big.extra == 0xABCDu);
+    /* The 4.0 sizes, or 0 for them: taken, and nothing written after the result. */
+    for (const bool zero : {true, false}) {
+        big.t = wk_tree_result{};
+        big.t.struct_size = zero ? 0 : WK_TREE_RESULT_SIZE_4_0;
+        big.t.entry_size = zero ? 0 : WK_PROCESS_RESULT_SIZE_4_0;
+        CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &big.t) != WK_ERR_INVALID_ARGUMENT);
+        CHECK(big.t.struct_size == WK_TREE_RESULT_SIZE_4_0 && big.t.entry_size == WK_PROCESS_RESULT_SIZE_4_0);
+        CHECK(big.extra == 0xABCDu);
+    }
     CHECK(entries == nullptr);
 }
 
@@ -1211,6 +1287,7 @@ int main(int argc, char** argv) {
     test_options_unknown_tail();
     test_open_descendants_arguments();
     test_every_status_has_text();
+    test_newer_library_older_caller();
     test_wait_struct_sizes();
     test_tree_struct_sizes();
     test_stop_service_arguments();

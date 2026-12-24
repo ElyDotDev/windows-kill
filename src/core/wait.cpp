@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <new>
 #include <vector>
@@ -40,8 +39,11 @@ constexpr std::uint32_t kWaitPastForceMs = 5000;
 /* How long a tree send without a wait watches for a skipped cmd.exe left at its batch prompt. */
 constexpr std::uint32_t kBatchPromptWatchMs = 5000;
 
-static_assert(sizeof(wk_wait_options) == 16 && sizeof(wk_process_result) == 40 && sizeof(wk_tree_result) == 24,
-              "these layouts are ABI");
+static_assert(sizeof(wk_wait_options) == WK_WAIT_OPTIONS_SIZE_4_0,
+              "wk_wait_options grew: read a new field only when struct_size covers it (0: the 4.0 size)");
+static_assert(sizeof(wk_process_result) == WK_PROCESS_RESULT_SIZE_4_0 &&
+                  sizeof(wk_tree_result) == WK_TREE_RESULT_SIZE_4_0,
+              "a result struct grew: add a _SIZE_ constant for the new layout");
 
 struct Wait {
     std::uint32_t wait_ms = WK_NO_WAIT;
@@ -49,17 +51,16 @@ struct Wait {
     std::uint32_t tree_flags = 0;
 };
 
-/* A caller's struct size: 0 (this header's), or at least this library's and made of whole fields. */
-bool size_ok(std::uint32_t size, std::size_t own) {
-    return size == 0 || (size >= own && wk::core::whole_fields(size));
-}
+using wk::core::copy_out;
+using wk::core::size_ok;
 
 bool resolve_wait(const wk_wait_options* in, wk_signal sig, Wait& out) {
     out = Wait{};
     if (in == nullptr) {
         return true;
     }
-    if (!size_ok(in->struct_size, sizeof(*in)) || !wk::core::tail_is_zero(in, in->struct_size, sizeof(*in))) {
+    if (!size_ok(in->struct_size, WK_WAIT_OPTIONS_SIZE_4_0) ||
+        !wk::core::tail_is_zero(in, in->struct_size, sizeof(*in))) {
         return false;
     }
     out.wait_ms = in->wait_ms;
@@ -94,8 +95,8 @@ bool check_options(const wk_options* opts, bool tree, std::uint32_t& flags) {
 /* The checks wk_send_wait and wk_send_wait_handle share; false: an invalid argument. */
 bool single_args_ok(const wk_process_result* result, const wk_wait_options* wait, wk_signal sig, const wk_options* opts,
                     Wait& w, std::uint32_t& flags) {
-    return (result == nullptr || size_ok(result->struct_size, sizeof(*result))) && resolve_wait(wait, sig, w) &&
-           w.tree_flags == 0 && check_options(opts, false, flags);
+    return (result == nullptr || size_ok(result->struct_size, WK_PROCESS_RESULT_SIZE_4_0)) &&
+           resolve_wait(wait, sig, w) && w.tree_flags == 0 && check_options(opts, false, flags);
 }
 
 /* Checked last before a send: a cancel set by then sends nothing (WK_ERR_CANCELLED). */
@@ -121,18 +122,9 @@ wk_process_result from_send(const wk_result& sent, std::uint32_t pid) {
     return r;
 }
 
-/* Copies r out as far as both sides know it, with struct_size the bytes filled. */
-void copy_out(const wk_process_result& r, void* out, std::uint32_t asked) {
-    const std::uint32_t own = sizeof(wk_process_result);
-    const std::uint32_t filled = asked == 0 || asked > own ? own : asked;
-    wk_process_result copy = r;
-    copy.struct_size = filled;
-    std::memcpy(out, &copy, filled);
-}
-
 wk_status deliver(const wk_process_result& r, wk_process_result* out) {
-    if (out != nullptr && size_ok(out->struct_size, sizeof(*out))) { /* a layout it refused is left alone */
-        copy_out(r, out, out->struct_size);
+    if (out != nullptr && size_ok(out->struct_size, WK_PROCESS_RESULT_SIZE_4_0)) { /* a refused layout: left alone */
+        copy_out(r, out, out->struct_size, WK_PROCESS_RESULT_SIZE_4_0);
     }
     return r.status;
 }
@@ -487,7 +479,7 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     }
 
     for (std::size_t i = 0; i < n; ++i) {
-        copy_out(results[i], array.get() + i * stride, stride);
+        copy_out(results[i], array.get() + i * stride, stride, WK_PROCESS_RESULT_SIZE_4_0);
     }
     t.count = static_cast<uint32_t>(n);
     entries = array.release();
@@ -822,7 +814,7 @@ wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, c
         std::uint32_t methods = 0;
         std::uint32_t close_end_ms = 0;
         if (name == nullptr || name[0] == L'\0' ||
-            (result != nullptr && !size_ok(result->struct_size, sizeof(*result))) ||
+            (result != nullptr && !size_ok(result->struct_size, WK_PROCESS_RESULT_SIZE_4_0)) ||
             !resolve_wait(wait, WK_SIGTERM, w) || w.tree_flags != 0 ||
             !wk::core::resolve_options(opts, methods, flags, close_end_ms) ||
             (opts != nullptr && opts->methods != WK_METHOD_DEFAULT) || close_end_ms != 0 ||
@@ -847,17 +839,17 @@ wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* op
     if (entries != nullptr) {
         *entries = nullptr;
     }
-    if (entries == nullptr || result == nullptr || !size_ok(result->struct_size, sizeof(*result))) {
+    if (entries == nullptr || result == nullptr || !size_ok(result->struct_size, WK_TREE_RESULT_SIZE_4_0)) {
         return WK_ERR_INVALID_ARGUMENT;
     }
     const std::uint32_t asked = result->struct_size;
-    const std::uint32_t stride = result->entry_size == 0 ? sizeof(wk_process_result) : result->entry_size;
+    const std::uint32_t stride = result->entry_size == 0 ? WK_PROCESS_RESULT_SIZE_4_0 : result->entry_size;
     wk_tree_result t{};
     try {
         Wait w;
         std::uint32_t flags = 0;
         if (!resolve_wait(wait, sig, w) || !check_options(opts, true, flags) || !wk::core::valid_pid(pid) ||
-            !wk::core::valid_signal(sig) || !size_ok(stride, sizeof(wk_process_result)) ||
+            !wk::core::valid_signal(sig) || !size_ok(stride, WK_PROCESS_RESULT_SIZE_4_0) ||
             stride > wk::core::kMaxStructSize) {
             t.status = WK_ERR_INVALID_ARGUMENT;
         } else {
@@ -874,10 +866,8 @@ wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* op
         t.status = WK_ERR_SYSTEM;
         t.win32_error = 8;
     }
-    const std::uint32_t own = sizeof(wk_tree_result);
-    t.struct_size = asked == 0 || asked > own ? own : asked;
     t.entry_size = stride;
-    std::memcpy(result, &t, t.struct_size);
+    copy_out(t, result, asked, WK_TREE_RESULT_SIZE_4_0);
     return t.status;
 }
 
