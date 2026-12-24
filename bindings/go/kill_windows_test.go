@@ -211,6 +211,20 @@ func TestATreeWhoseRootHasExited(t *testing.T) {
 	check(tree, err, cmd.Process.Pid)
 }
 
+// The handle of an os.FindProcess can't end the process: the library opens one that can.
+func TestATreeOfAFoundProcessIsForced(t *testing.T) {
+	cmd := ping(t)
+	p, err := os.FindProcess(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release()
+	tree, err := KillTreeProcess(context.Background(), p, SigKill, &Options{Wait: 10 * time.Second})
+	if err != nil || !tree.OK() || len(tree.Processes) != 1 || !tree.Processes[0].Result.Exited {
+		t.Fatalf("%+v %v", tree, err)
+	}
+}
+
 // What this process started, through its own os.Process.
 func TestATreeOfThisProcess(t *testing.T) {
 	cmd := ping(t)
