@@ -90,6 +90,7 @@ public sealed class ProcessKillerTests
         Assert.Equal(Value(header, @"#define WK_TREE_END_BATCH_PROMPT (0x[0-9A-Fa-f]+)u"), Built("TreeEndBatchPrompt"));
         Assert.Equal(Value(header, @"#define WK_FLAG_CTRL_C_EXIT_CODE (0x[0-9A-Fa-f]+)u"), Built("FlagCtrlCExitCode"));
         Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_THREAD_QUIT (0x[0-9A-Fa-f]+)u"), Built("FlagAllowThreadQuit"));
+        Assert.Equal((uint)Methods.Service, Value(header, @"#define WK_METHOD_SERVICE_CONTROL (0x[0-9A-Fa-f]+)u"));
         Assert.Equal((uint)Signal.Shutdown, Value(header, @"WK_SIGSHUTDOWN = (\d+),")); // one digit: hex and decimal agree
     }
 
@@ -163,6 +164,20 @@ public sealed class ProcessKillerTests
         Assert.Equal(new KillResult { ProcessId = 8, Method = Methods.Helper, Forced = true, CtrlCIgnored = true }, e.Result);
     }
 
+    // A service stop that failed names its method once the stop was asked for, and none before that.
+    [Theory]
+    [InlineData(0x40u, Methods.Service)]
+    [InlineData(0u, Methods.None)]
+    public void AFailedServiceStopTellsWhetherItWasAskedFor(uint used, Methods method)
+    {
+        object r = Activator.CreateInstance(typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+ProcessResult", throwOnError: true)!)!;
+        r.GetType().GetField("Status")!.SetValue(r, (int)KillStatus.System);
+        r.GetType().GetField("MethodUsed")!.SetValue(r, used);
+        var map = typeof(ProcessKiller).GetMethod("Result", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var thrown = Assert.Throws<TargetInvocationException>(() => map.Invoke(null, new[] { r }));
+        Assert.Equal(method, Assert.IsType<WindowsKillException>(thrown.InnerException).Result!.Method);
+    }
+
     [Fact]
     public void AnotherVersionsLibraryIsRefused()
     {
@@ -213,12 +228,18 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
-    public void ThroughTheProcessHandle()
+    public async System.Threading.Tasks.Task ThroughTheProcessHandle()
     {
-        var p = Ping();
-        var outcome = ProcessKiller.Kill(p, Signal.Break, new KillOptions { Wait = TimeSpan.FromSeconds(5), ForceAfter = TimeSpan.FromMilliseconds(300) });
-        Assert.Equal((p.Id, true, (bool?)true), (outcome.ProcessId, outcome.Forced, outcome.Exited));
-        End(p);
+        var options = new KillOptions { Wait = TimeSpan.FromSeconds(5), ForceAfter = TimeSpan.FromMilliseconds(300) };
+        foreach (var isAsync in new[] { false, true })
+        {
+            var p = Ping();
+            var outcome = isAsync
+                ? await ProcessKiller.KillAsync(p, Signal.Break, options)
+                : ProcessKiller.Kill(p, Signal.Break, options);
+            Assert.Equal((p.Id, true, (bool?)true), (outcome.ProcessId, outcome.Forced, outcome.Exited));
+            End(p);
+        }
     }
 
     [Fact]
@@ -251,7 +272,9 @@ public sealed class ProcessKillerTests
         Assert.Throws<OperationCanceledException>(() => ProcessKiller.StopService("wk-no-such-service", options, cancelled));
         Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(none, Signal.Int, options, cancelled));
         Assert.Throws<OperationCanceledException>(() => ProcessKiller.KillTree(none, Signal.Int, options, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ProcessKiller.KillAsync(none, Signal.Int, options, cancelled));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ProcessKiller.KillTreeAsync(none, Signal.Int, options, cancelled));
+        Assert.Throws<InvalidOperationException>(() => { _ = ProcessKiller.KillAsync(none, Signal.Int, options); }); // at once, not in the task
         var negative = new KillOptions { Wait = TimeSpan.FromSeconds(-1) };
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(none, Signal.Int, negative, cancelled));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(none, Signal.Int, negative, cancelled));
@@ -351,6 +374,7 @@ public sealed class ProcessKillerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(-4, Signal.Int)); // not 0xFFFFFFFC
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(-4, Signal.Int));
         Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillTree((Process)null!, Signal.Int));
+        Assert.Throws<ArgumentNullException>(() => { _ = ProcessKiller.KillAsync((Process)null!, Signal.Int); });
     }
 
     [Fact]
@@ -368,6 +392,10 @@ public sealed class ProcessKillerTests
     {
         var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.StopService("wk-no-such-service-here"));
         Assert.Equal((KillStatus.NoSuchProcess, 1060), (e.Status, e.Win32Error));
+        Assert.Equal(Methods.None, e.Result!.Method); // nothing was asked
+        var service = new KillOptions { Methods = Methods.Service }; // only for results
+        Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.StopService("wk-no-such-service-here", service)).Status);
+        Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(0x7FFFFFF0, Signal.Int, service)).Status);
         Assert.Throws<ArgumentException>(() => ProcessKiller.StopService(""));
         Assert.Throws<ArgumentException>(() => ProcessKiller.StopService("wk\0x"));
         var later = Assert.Throws<AggregateException>(() => ProcessKiller.StopServiceAsync("wk-no-such-service-here").Wait());

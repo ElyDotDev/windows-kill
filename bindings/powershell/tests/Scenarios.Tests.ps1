@@ -1,7 +1,6 @@
 # The shared scenarios (tests/vectors/scenarios.json), each a real send through this module. They run where
 # WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
-# they're skipped. The target is the machine's architecture, as the module's windows-kill.exe is. The module has no
-# method choice, so a scenario with methods is skipped too.
+# they're skipped. The target is the machine's architecture, as the module's windows-kill.exe is.
 
 BeforeDiscovery {
     $vectors = Get-Content (Join-Path $PSScriptRoot '..\..\..\tests\vectors\scenarios.json') -Raw | ConvertFrom-Json
@@ -19,10 +18,6 @@ BeforeAll {
 # No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
 Describe 'Shared scenarios' {
     It '<Name>' -ForEach $script:scenarios -Skip:($script:noTarget) {
-        if ($S.PSObject.Properties['methods']) {
-            Set-ItResult -Skipped -Because 'the module has no method choice'
-            return
-        }
         $tpid = [int]((& $script:target $S.target) | Select-Object -First 1)
         $LASTEXITCODE | Should -Be 0
         $actual = @{}
@@ -32,6 +27,7 @@ Describe 'Shared scenarios' {
             $params = @{ Id = $tpid; Signal = $S.signal; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'failed' }
             if ($null -ne $S.wait_ms) { $params.Wait = $S.wait_ms / 1000 }
             if ($null -ne $S.force_after_ms) { $params.ForceAfter = $S.force_after_ms / 1000 }
+            if ($S.methods) { $params.Method = $S.methods -split ',' }
             if ($S.break_if_ctrl_c_ignored) { $params.BreakIfCtrlCIgnored = $true }
             if ($S.call -eq 'tree') { if ($S.descendants_only) { $params.DescendantsOnly = $true } else { $params.Tree = $true } }
             $r = Send-ProcessSignal @params 3>$null

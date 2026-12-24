@@ -44,6 +44,7 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 'SIGINT', { methods: [] }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { methods: ['bogus'] }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { methods: ['toString'] }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 'SIGINT', { methods: ['service'] }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
   await assert.rejects(wk.kill(4, 'SIGINT', { trace: 1 }), { code: 'ERR_INVALID_ARG_TYPE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { endBatchPrompt: 1 }), { code: 'ERR_INVALID_ARG_TYPE' });
@@ -51,6 +52,7 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 'SIGINT', { closeEndsProcess: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGCLOSE', { closeEndsProcess: 0 }), { code: 'ERR_OUT_OF_RANGE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { allowConsoleWide: true }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.killTree(4, 'SIGINT', { allowConsoleWide: 1 }), { code: 'ERR_INVALID_ARG_TYPE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
   // The beta name, which would otherwise be ignored and signal the root it meant to spare (removed in 5.0.0).
   const renamed = /** @type {import('windows-kill').KillTreeOptions} */ (
@@ -71,6 +73,8 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 'SIGKILL', { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 9, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 0, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 0, { wait: 0 }), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
+  assert.throws(() => wk.killSync(4, 0, { wait: 1000 }), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
   await assert.rejects(wk.kill(4, 'SIGINT', { cancelSignal: {} }), { code: 'ERR_INVALID_ARG_TYPE' });
   assert.throws(() => wk.killSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }), {
     code: 'ERR_INVALID_ARG_VALUE',
@@ -78,6 +82,13 @@ test('argument checks', async () => {
   assert.throws(() => wk.killTreeSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }), {
     code: 'ERR_INVALID_ARG_VALUE',
   });
+});
+
+// The same call without the option fails the same way: false changes nothing.
+test('killTree accepts allowConsoleWide: false', async () => {
+  const code = isWindows ? 'ESRCH' : 'ENOTSUP';
+  await assert.rejects(wk.killTree(noSuchPid, 'SIGINT', { allowConsoleWide: false }), { code });
+  assert.throws(() => wk.killTreeSync(noSuchPid, 'SIGINT', { allowConsoleWide: false }), { code });
 });
 
 test('cancelSignal aborted before the call: nothing is sent', async () => {
@@ -139,21 +150,33 @@ test('WindowsKillError', () => {
   assert.equal(error.pid, 4);
 });
 
-// In a process of its own, with a stand-in for the addon: nothing is sent, on any platform.
-test('a process that exits after its forced end failed is a success', () => {
+/**
+ * Runs body in a process of its own, with members as a stand-in for the addon: nothing is sent, on any platform.
+ * @param {string} members @param {string} body
+ */
+function withAddon(members, body) {
   const script = `
     import fs from 'node:fs';
     import Module, { syncBuiltinESMExports } from 'node:module';
-    let exited;
-    const addon = {
-      version: () => ${JSON.stringify(pkg.version)},
-      send: () => ({ pid: 0, skipped: false, status: 0, method: 2, win32Error: 5, reason: 0, notes: 2, exited, forced: false }),
-    };
+    const addon = { version: () => ${JSON.stringify(pkg.version)}, ${members} };
     Object.defineProperty(process, 'platform', { value: 'win32' });
     fs.existsSync = () => true;
     syncBuiltinESMExports();
     Module._load = () => addon;
-    const { killSync } = await import('windows-kill');
+    const { killSync, stopServiceSync } = await import('windows-kill');
+    ${body}`;
+  const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)),
+    encoding: 'utf8',
+  });
+  return { stdout: stdout.trim(), stderr };
+}
+
+test('a process that exits after its forced end failed is a success', () => {
+  const { stdout, stderr } = withAddon(
+    'send: () => ({ pid: 0, skipped: false, status: 0, method: 2, win32Error: 5, reason: 0, notes: 2, exited, forced: false })',
+    `
+    var exited;
     const outcomes = [];
     for (exited of [1, 0, -1]) {
       try {
@@ -163,12 +186,40 @@ test('a process that exits after its forced end failed is a success', () => {
         outcomes.push(error.code);
       }
     }
-    console.log(JSON.stringify(outcomes));`;
-  const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: fileURLToPath(new URL('..', import.meta.url)),
-    encoding: 'utf8',
-  });
-  assert.equal(stdout.trim(), '[[true,true],"ETIMEDOUT","ETIMEDOUT"]', stderr);
+    console.log(JSON.stringify(outcomes));`,
+  );
+  assert.equal(stdout, '[[true,true],"ETIMEDOUT","ETIMEDOUT"]', stderr);
+});
+
+test('a service stop names its method once the stop was asked for', () => {
+  const { stdout, stderr } = withAddon(
+    'stopService: () => ({ pid: 4, skipped: false, ...next, win32Error: 5, reason: 0, notes: 0, exited: -1, forced: false })',
+    `
+    var next;
+    const outcomes = [];
+    for (next of [{ status: 7, method: 0x40 }, { status: 6, method: 0x40 }, { status: 6, method: 0 }]) {
+      const { ok, status, method } = stopServiceSync('x', { reject: false });
+      outcomes.push([ok, status, method]);
+      try {
+        stopServiceSync('x');
+      } catch (error) {
+        outcomes.push([error.code, error.result.method]);
+      }
+    }
+    console.log(JSON.stringify(outcomes));`,
+  );
+  const code = 'ERR_WINDOWS_KILL_SYSTEM';
+  assert.deepEqual(
+    JSON.parse(stdout || 'null'),
+    [
+      [true, 'requested', 'service'],
+      [false, 'system', 'service'],
+      [code, 'service'],
+      [false, 'system', null],
+      [code, null],
+    ],
+    stderr,
+  );
 });
 
 test('off Windows: forceAfter and cancelSignal', { skip: isWindows }, async (t) => {

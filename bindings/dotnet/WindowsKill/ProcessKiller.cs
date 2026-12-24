@@ -45,6 +45,11 @@ public enum Methods : uint
     Window = 0x10,
     /// <summary>TerminateProcess (<see cref="Signal.Kill"/>).</summary>
     Terminate = 0x20,
+    /// <summary>The stop asked of the Service Control Manager. Only for results: that of
+    /// <see cref="ProcessKiller.StopService"/> has it once the stop was asked for, a
+    /// <see cref="WindowsKillException.Result"/> too. In <see cref="KillOptions.Methods"/> the library refuses it, with
+    /// <see cref="KillStatus.InvalidArgument"/>. Added in 4.0.0-beta.22.</summary>
+    Service = 0x40,
 }
 
 /// <summary>Why a call failed.</summary>
@@ -369,10 +374,16 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
+        _ = Raw(signal, options); // invalid options first, then the token, then the process, as everywhere
+        cancellationToken.ThrowIfCancellationRequested();
+        return Kill(HandleOf(process), signal, options, cancellationToken);
+    }
+
+    private static KillResult Kill(Microsoft.Win32.SafeHandles.SafeProcessHandle handle, Signal signal, KillOptions? options,
+        CancellationToken cancellationToken)
+    {
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
-        cancellationToken.ThrowIfCancellationRequested(); // before the handle: one it can't open is no other answer
-        var handle = HandleOf(process);
         WithCancel(cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
     }
@@ -499,6 +510,20 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default) =>
         Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), cancellationToken,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary><see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own. Don't
+    /// dispose <paramref name="process"/> before the task completes: the send needs its handle. Added in
+    /// 4.0.0-beta.22.</summary>
+    public static Task<KillResult> KillAsync(Process process, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromCanceled<KillResult>(cancellationToken);
+        var handle = HandleOf(process); // read here, so a remote process throws at once
+        return Task.Factory.StartNew(() => Kill(handle, signal, options, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
 
     /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillTreeResult> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,

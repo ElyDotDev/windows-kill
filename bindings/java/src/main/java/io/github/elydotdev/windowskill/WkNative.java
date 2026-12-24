@@ -46,7 +46,7 @@ final class WkNative {
     static final int TREE_DESCENDANTS_ONLY = 0x01;
     static final int TREE_END_BATCH_PROMPT = 0x02;
     static final int NO_WAIT = 0xFFFFFFFF;
-    static final long MAX_WAIT_MS = 3_600_000L;
+    static final long MAX_WAIT_MS = 0xFFFFFFFEL; // WK_MAX_WAIT
     static final long CLOSE_END_MS_MAX = 3_600_000L;
 
     /** The system property naming a folder with windows_kill.dll and its helpers, used instead of the cache. */

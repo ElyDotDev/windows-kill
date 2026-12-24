@@ -300,8 +300,15 @@ func TestErrors(t *testing.T) {
 		t.Fatalf("SigKill with ForceAfter: %v", err)
 	}
 	_, err = StopService(context.Background(), "wk-no-such-service-here", nil)
-	if !errors.As(err, &e) || e.Status != NoSuchProcess || e.Win32Error != 1060 {
+	if !errors.As(err, &e) || e.Status != NoSuchProcess || e.Win32Error != 1060 || e.Result.Method != 0 {
 		t.Fatalf("a missing service: %v", err)
+	}
+	service := &Options{Methods: []Method{MethodService}} // only for results
+	if _, err = StopService(context.Background(), "wk-no-such-service-here", service); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("MethodService for a service stop: %v", err)
+	}
+	if _, err = Kill(context.Background(), 0x7FFFFFF0, SigInt, service); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("MethodService for a signal: %v", err)
 	}
 	if _, err = StopService(context.Background(), "", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("an empty name: %v", err)

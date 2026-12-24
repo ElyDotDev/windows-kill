@@ -446,7 +446,11 @@ def test_stop_service_of_a_missing_service() -> None:
         wk.stop_service("wk-no-such-service-here")
     assert isinstance(raised.value, ProcessLookupError)
     assert raised.value.win32_error == 1060
+    with pytest.raises(ProcessLookupError):
+        asyncio.run(wk.stop_service_async("wk-no-such-service-here"))
     result = wk.stop_service("wk-no-such-service-here", reject=False)
+    assert asyncio.run(wk.stop_service_async("wk-no-such-service-here", reject=False)) == result
     assert not result.ok
     assert result.status == "no-such-process"
+    assert result.method is None, "nothing was asked"
     assert result.win32_error == 1060

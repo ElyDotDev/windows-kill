@@ -63,9 +63,9 @@ public final class KillOptions {
     }
 
     /**
-     * Wait up to this long (at most an hour) for the process to exit; {@link KillResult#exited()} tells whether it
-     * did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile is never
-     * mistaken for it.
+     * Wait up to this long (at most 4294967294 ms, about 49 days) for the process to exit; {@link KillResult#exited()}
+     * tells whether it did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile
+     * is never mistaken for it.
      */
     public KillOptions waitFor(Duration wait) {
         return new KillOptions(

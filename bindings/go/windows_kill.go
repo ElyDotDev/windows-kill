@@ -55,6 +55,10 @@ const (
 	MethodWindow Method = 0x10
 	// MethodTerminate: TerminateProcess (SigKill).
 	MethodTerminate Method = 0x20
+	// MethodService: the stop asked of the Service Control Manager. Only for results: StopService's has it once the
+	// stop was asked for, an *Error's Result too. In Options.Methods the library refuses it, with InvalidArgument.
+	// Added in 4.0.0-beta.22.
+	MethodService Method = 0x40
 )
 
 // Options says how to send, and what to do after. A nil *Options sends with the default methods and

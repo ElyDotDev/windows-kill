@@ -704,6 +704,7 @@ test('stopService of a missing service', options, async () => {
   const result = wk.stopServiceSync('wk-no-such-service-here', { reject: false });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'no-such-process');
+  assert.equal(result.method, null, 'nothing was asked');
   assert.equal(result.win32Error, 1060);
   assert.equal(result.exited, undefined, 'not waited for: undefined, as in kill');
 

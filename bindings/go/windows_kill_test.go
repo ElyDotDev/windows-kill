@@ -140,6 +140,17 @@ func TestAnErrorKeepsTheRestOfTheResult(t *testing.T) {
 	}
 }
 
+// A service stop that failed names its method once the stop was asked for, and none before that.
+func TestAFailedServiceStopTellsWhetherItWasAskedFor(t *testing.T) {
+	for used, method := range map[uint32]Method{0x40: MethodService, 0: 0} {
+		_, err := (&processResult{status: int32(System), methodUsed: used, exited: -1}).result()
+		var e *Error
+		if !errors.As(err, &e) || e.Status != System || e.Result.Method != method {
+			t.Fatalf("%#x: %+v", used, err)
+		}
+	}
+}
+
 // Every status and reason in tests/vectors/result-names.json, shared by every package's tests, has the constant of
 // that name and value (NoSuchProcess for no-such-process, ReasonOthersOnConsole for others-on-console).
 func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {

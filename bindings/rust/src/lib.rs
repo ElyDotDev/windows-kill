@@ -74,6 +74,10 @@ pub enum Method {
     Window,
     /// `TerminateProcess` ([`Signal::Kill`]).
     Terminate,
+    /// The stop asked of the Service Control Manager. Only for results: [`stop_service`]'s has it once the stop was
+    /// asked for, an [`Error::result`] too. In [`Options::methods`] the library refuses it, with
+    /// [`ErrorKind::InvalidArgument`]. Added in 4.0.0-beta.22.
+    Service,
 }
 
 impl Method {
@@ -83,6 +87,7 @@ impl Method {
             Method::Kernel32 => sys::WK_METHOD_KERNEL32_LOOKUP,
             Method::Window => sys::WK_METHOD_WINDOW_CLOSE,
             Method::Terminate => sys::WK_METHOD_TERMINATE,
+            Method::Service => sys::WK_METHOD_SERVICE_CONTROL,
         }
     }
 
@@ -92,6 +97,7 @@ impl Method {
             sys::WK_METHOD_KERNEL32_LOOKUP => Some(Method::Kernel32),
             sys::WK_METHOD_WINDOW_CLOSE => Some(Method::Window),
             sys::WK_METHOD_TERMINATE => Some(Method::Terminate),
+            sys::WK_METHOD_SERVICE_CONTROL => Some(Method::Service),
             _ => None,
         }
     }
@@ -399,8 +405,7 @@ pub enum Reason {
 
 /// A signal that wasn't sent, or a tree that couldn't be listed. With [`ErrorKind::System`] the signal may have been
 /// sent all the same: the result's `method` is then the method whose outcome is unknown (its helper timed out, say),
-/// and sending again could signal the process twice. With `method: None`, nothing was sent; [`stop_service`] never
-/// names a method, so there it doesn't tell.
+/// and sending again could signal the process twice. With `method: None`, nothing was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
@@ -1170,6 +1175,31 @@ mod tests {
         assert_eq!((result.pid, result.method), (8, Some(Method::Helper)));
         assert_eq!((result.requested, result.exited, result.forced), (false, None, true));
         assert!(result.ctrl_c_ignored && !result.sent_break);
+    }
+
+    /// A service stop that failed names its method once the stop was asked for, and none before that.
+    #[test]
+    fn a_failed_service_stop_tells_whether_it_was_asked_for() {
+        for (method_used, method) in [(0x40, Some(Method::Service)), (0, None)] {
+            let err = outcome(&sys::wk_process_result {
+                method_used,
+                ..raw_result(sys::WK_ERR_SYSTEM, 0, -1)
+            })
+            .unwrap_err();
+            assert_eq!((err.kind, err.result.unwrap().method), (ErrorKind::System, method));
+        }
+    }
+
+    /// `Method::Service` is only for results: the library refuses it as an option, before it looks for anything.
+    #[test]
+    fn the_service_method_is_refused_as_an_option() {
+        let options = Options::new().methods(&[Method::Service]);
+        for err in [
+            kill(0x7FFF_FFF0, Signal::Int, &options).unwrap_err(),
+            stop_service("wk-no-such-service-here", &options).unwrap_err(),
+        ] {
+            assert_eq!(err.kind, ErrorKind::InvalidArgument);
+        }
     }
 
     /// A tree is ok when nothing was unopened and each process got the signal (or had exited) and, waited

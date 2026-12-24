@@ -26,6 +26,7 @@ from ._api import (
     kill_tree,
     kill_tree_async,
     stop_service,
+    stop_service_async,
 )
 from ._version import __version__
 
@@ -49,4 +50,5 @@ __all__ = [
     "kill_tree",
     "kill_tree_async",
     "stop_service",
+    "stop_service_async",
 ]
