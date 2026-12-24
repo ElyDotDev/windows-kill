@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import types
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -35,7 +36,7 @@ from windows_kill._version import LIBRARY_VERSION
 
 
 def test_exports() -> None:
-    for name in ("kill", "kill_tree", "kill_async", "kill_tree_async"):
+    for name in ("kill", "kill_tree", "stop_service", "kill_async", "kill_tree_async", "stop_service_async"):
         assert callable(getattr(wk, name)), name
     assert issubclass(wk.WindowsKillError, OSError)
     assert sorted(wk.__all__) == sorted(name for name in wk.__all__ if hasattr(wk, name))
@@ -804,19 +805,54 @@ def test_the_break_fallback_flag_and_note_match_the_header() -> None:
     assert not _api._from_native(flagged, _native.Outcome(pid=4)).sent_break
 
 
-def test_stop_service_checks_its_arguments_first() -> None:
+def _stop_service_awaited(name: str, **options: Any) -> wk.StopServiceResult:
+    return asyncio.run(wk.stop_service_async(name, **options))
+
+
+@pytest.mark.parametrize("stop", [wk.stop_service, _stop_service_awaited])
+def test_stop_service_checks_its_arguments_first(stop: Callable[..., wk.StopServiceResult]) -> None:
     with pytest.raises(TypeError):
-        wk.stop_service("")
+        stop("")
     with pytest.raises(ValueError, match="NUL"):
-        wk.stop_service("Spooler\0other")
+        stop("Spooler\0other")
     with pytest.raises(ValueError, match="less than force_after"):
-        wk.stop_service("Spooler", wait=1, force_after=2)
+        stop("Spooler", wait=1, force_after=2)
     with pytest.raises(TypeError):
-        wk.stop_service("Spooler", trace=1)  # type: ignore[arg-type]
+        stop("Spooler", trace=1)
+    with pytest.raises(TypeError):
+        stop("Spooler", reject=1)
     if sys.platform != "win32":
         with pytest.raises(wk.WindowsKillError) as raised:
-            wk.stop_service("Spooler")
+            stop("Spooler")
         assert raised.value.code == "ENOTSUP"
+
+
+def test_cancelling_a_service_stop_ends_its_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[tuple[object, ...]] = []
+    ended = threading.Event()
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        began = asyncio.Event()
+
+        def stand_in(name: str, flags: int, wait_ms: int, force_ms: int, cancel: _native.Cancel) -> _native.Outcome:
+            asked.append((name, flags, wait_ms, force_ms))
+            loop.call_soon_threadsafe(began.set)
+            if cancel.flag.wait(10):
+                ended.set()
+            return _native.Outcome(pid=4, status=7)
+
+        monkeypatch.setattr(_native, "stop_service", stand_in)
+        task = asyncio.ensure_future(wk.stop_service_async("x", force_after=1, trace=True))
+        await asyncio.wait_for(began.wait(), 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    asyncio.run(run())
+    assert ended.wait(5)
+    assert asked == [("x", 1, 6000, 1000)]
 
 
 def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]) -> None:

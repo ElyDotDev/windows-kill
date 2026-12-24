@@ -122,7 +122,7 @@ export interface KillOptions {
   closeEndsProcess?: number | boolean | undefined;
   /**
    * Wait up to this many milliseconds for the process to exit after the signal. With forceAfter, it defaults
-   * to forceAfter + 5000 and must be at least forceAfter.
+   * to forceAfter + 5000 and must be at least forceAfter. Not with signal 0.
    */
   wait?: number | undefined;
   /**
@@ -151,6 +151,8 @@ export interface KillOptions {
 }
 
 export interface KillTreeOptions extends Omit<KillOptions, 'allowConsoleWide' | 'closeEndsProcess'> {
+  /** Not for trees, which signal each process alone: only false is accepted. */
+  allowConsoleWide?: false | undefined;
   /** Signal the process's descendants only, not the process itself. Default false. Renamed from includeRoot (its
    *  opposite) in 4.0.0-beta.16. */
   descendantsOnly?: boolean | undefined;
@@ -522,6 +524,9 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
       throw argError('ERR_INVALID_ARG_VALUE', `forceAfter does not apply to signal ${String(given)}`);
     }
   }
+  if (given === 0 && wait >= 0) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'wait does not apply to signal 0');
+  }
   const request: Request = {
     pid,
     signal: given,
@@ -544,7 +549,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
       'The "includeRoot" option was renamed in 4.0.0-beta.16: use descendantsOnly: true for includeRoot: false',
     );
   }
-  if (tree && options.allowConsoleWide !== undefined) {
+  if (tree && checkBool('allowConsoleWide', options.allowConsoleWide)) {
     throw argError(
       'ERR_INVALID_ARG_VALUE',
       "killTree signals each process alone: allowConsoleWide would signal a console's processes twice",
@@ -594,9 +599,6 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   if (isWindows) {
     if (given === 0) {
       request.exists = true; // nothing is sent: wk_process_exists, which refuses a PID with its low bits set
-      if (wait >= 0) {
-        throw argError('ERR_INVALID_ARG_VALUE', 'wait does not apply to signal 0');
-      }
       if (tree) {
         throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
       }
@@ -1225,20 +1227,28 @@ export interface StopServiceOptions {
   reject?: boolean | undefined;
 }
 
-export interface StopServiceResult {
-  /** The stop was asked for. The service decides how to stop, so it may still be running. */
-  ok: boolean;
+interface StopServiceResultCommon {
   service: string;
   /** The service's process, 0 if it couldn't be read. */
   pid: number;
-  /** 'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running. */
-  status: KillStatus;
   win32Error: number;
   /** With wait: whether the service reached the stopped state in time; undefined without wait. */
   exited: boolean | undefined;
   /** With forceAfter: it hadn't stopped by then, and its process was ended. */
   forced: boolean;
 }
+
+/**
+ * The outcome of a stopService. ok: the stop was asked for (the service decides how to stop, so it may still be
+ * running); it narrows status.
+ */
+export type StopServiceResult =
+  | (StopServiceResultCommon & { ok: true; status: 'ok' | 'requested' })
+  | (StopServiceResultCommon & {
+      ok: false;
+      /** 'no-such-process' for a service that doesn't exist or isn't running. */
+      status: Exclude<KillStatus, 'ok' | 'requested'>;
+    });
 
 interface ServiceRequest {
   name: string;
@@ -1278,7 +1288,7 @@ function prepareService(name: unknown, rawOptions: unknown, sync: boolean): Serv
 function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolean): StopServiceResult {
   const status = statusNames[o.status] ?? 'system';
   const ok = status === 'ok' || status === 'requested';
-  const result: StopServiceResult = {
+  const result = {
     ok,
     service: request.name,
     pid: o.pid,
@@ -1286,7 +1296,7 @@ function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolea
     win32Error: o.win32Error,
     exited: o.exited < 0 ? undefined : o.exited === 1,
     forced: o.forced,
-  };
+  } as StopServiceResult;
   if (reject && !ok) {
     const code = errorCodes[status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     throw new WindowsKillError(

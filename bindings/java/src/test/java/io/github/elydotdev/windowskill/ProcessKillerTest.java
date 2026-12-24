@@ -242,7 +242,7 @@ class ProcessKillerTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> ProcessKiller.kill(
-                        1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofHours(2))));
+                        1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofMillis(0xFFFFFFFFL))));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(0, Signal.INT));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(1L << 32, Signal.INT));
     }
@@ -277,6 +277,13 @@ class ProcessKillerTest {
         assertEquals(1, o.rawWait().waitMs);
         assertEquals(2, o.rawWait().forceAfterMs);
         assertEquals(WkNative.NO_WAIT, KillOptions.defaults().rawWait().waitMs);
+        Duration longest = Duration.ofMillis(0xFFFFFFFEL); // WK_MAX_WAIT: the most the library takes
+        KillOptions most = KillOptions.defaults().waitFor(longest).forceAfter(longest);
+        assertEquals(0xFFFFFFFE, most.rawWait().waitMs);
+        assertEquals(0xFFFFFFFE, most.rawWait().forceAfterMs);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> KillOptions.defaults().waitFor(longest.plusNanos(1)).rawWait());
         assertEquals(WkNative.FLAG_ALLOW_TERMINATE, KillOptions.defaults().raw(Signal.KILL).flags);
         assertEquals(
                 0x02,

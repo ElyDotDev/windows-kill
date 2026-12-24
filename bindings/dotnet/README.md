@@ -38,7 +38,7 @@ foreach (var p in tree.Processes)
 
 `ProcessKiller.Exists(pid)` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything: true also for one this account can't open (another user's, or an elevated one). Added in 4.0.0-beta.16.
 
-`ProcessKiller.Kill(process, …)` takes a `Process` and signals it through its handle: while that is open, its PID can't go to another process.
+`ProcessKiller.Kill(process, …)` takes a `Process` and signals it through its handle: while that is open, its PID can't go to another process. So does `KillAsync(process, …)` (added in 4.0.0-beta.22): don't dispose the `Process` before the task completes.
 
 A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`, `Win32Error` and `Result`). With `KillStatus.System` it may have been sent all the same: `Result.Method` is then the method whose outcome is unknown, and sending again could signal the process twice. `Result` has what else is known, as `Forced` for a stopped service whose status then couldn't be read; it is null for a tree that couldn't be listed (added in 4.0.0-beta.21). A process still running after the wait is no error: `outcome.Exited` is false. Cancelling the `CancellationToken` ends the wait at once and returns the outcome, and nothing is forced after it; a token already cancelled throws `OperationCanceledException` before anything is sent.
 

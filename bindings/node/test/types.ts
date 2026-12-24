@@ -68,6 +68,15 @@ async function accepted(): Promise<void> {
     const none: 0 = tr.unopened;
     use(listed, none);
   }
+  await killTree(1234, 'SIGINT', { allowConsoleWide: false });
+  const stopped = windowsKill.stopServiceSync('Spooler', { reject: false });
+  if (stopped.ok) {
+    const asked: 'ok' | 'requested' = stopped.status;
+    use(asked);
+  } else {
+    const why: Exclude<wk.KillStatus, 'ok' | 'requested'> = stopped.status;
+    use(why);
+  }
   const cancelled: KillResult = await kill(1234, 'SIGINT', { wait: 5000, cancelSignal: AbortSignal.timeout(1000) });
   const treeCancelled: KillTreeResult = await killTree(1234, 'SIGINT', { cancelSignal: new AbortController().signal });
   use(forced, cancelled, treeCancelled);

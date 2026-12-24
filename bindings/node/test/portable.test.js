@@ -51,6 +51,7 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 'SIGINT', { closeEndsProcess: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 'SIGCLOSE', { closeEndsProcess: 0 }), { code: 'ERR_OUT_OF_RANGE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { allowConsoleWide: true }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.killTree(4, 'SIGINT', { allowConsoleWide: 1 }), { code: 'ERR_INVALID_ARG_TYPE' });
   await assert.rejects(wk.killTree(4, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
   // The beta name, which would otherwise be ignored and signal the root it meant to spare (removed in 5.0.0).
   const renamed = /** @type {import('windows-kill').KillTreeOptions} */ (
@@ -71,6 +72,8 @@ test('argument checks', async () => {
   await assert.rejects(wk.kill(4, 'SIGKILL', { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 9, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
   await assert.rejects(wk.kill(4, 0, { forceAfter: 1000 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  await assert.rejects(wk.kill(4, 0, { wait: 0 }), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
+  assert.throws(() => wk.killSync(4, 0, { wait: 1000 }), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
   await assert.rejects(wk.kill(4, 'SIGINT', { cancelSignal: {} }), { code: 'ERR_INVALID_ARG_TYPE' });
   assert.throws(() => wk.killSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }), {
     code: 'ERR_INVALID_ARG_VALUE',
@@ -78,6 +81,13 @@ test('argument checks', async () => {
   assert.throws(() => wk.killTreeSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }), {
     code: 'ERR_INVALID_ARG_VALUE',
   });
+});
+
+// The same call without the option fails the same way: false changes nothing.
+test('killTree accepts allowConsoleWide: false', async () => {
+  const code = isWindows ? 'ESRCH' : 'ENOTSUP';
+  await assert.rejects(wk.killTree(noSuchPid, 'SIGINT', { allowConsoleWide: false }), { code });
+  assert.throws(() => wk.killTreeSync(noSuchPid, 'SIGINT', { allowConsoleWide: false }), { code });
 });
 
 test('cancelSignal aborted before the call: nothing is sent', async () => {

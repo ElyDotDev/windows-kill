@@ -1284,26 +1284,14 @@ class StopServiceResult:
     """With force_after: it hadn't stopped by then, and its process was ended."""
 
 
-def stop_service(
-    name: str,
-    *,
-    wait: float | None = None,
-    force_after: float | None = None,
-    reject: bool = True,
-    ctrl_c_exit_code: bool = False,
-    trace: bool = False,
-) -> StopServiceResult:
-    """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
-    as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
-    (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
-    stopped by then; only for a service with a process of its own. Usually needs administrator rights. Raises a
-    WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still running after the wait),
-    unless reject is False. Windows only (added in 4.0.0b15)."""
+def _prepare_service(
+    name: object, wait: object, force_after: object, ctrl_c_exit_code: object, trace: object
+) -> tuple[int, int, int]:
+    """The arguments, checked: the flags, and the two times in milliseconds (-1: none)."""
     if not isinstance(name, str) or not name:
         raise TypeError("The service name must be a non-empty str")
     if "\0" in name:
         raise ValueError("The service name must not contain NUL")  # C would read only up to it
-    reject = _check_bool("reject", reject)
     wait_ms = -1 if wait is None else _check_ms("wait", wait, _MAX_WAIT_MS)
     force_ms = -1 if force_after is None else _check_ms("force_after", force_after, _MAX_WAIT_MS)
     if force_ms >= 0:
@@ -1316,7 +1304,10 @@ def stop_service(
     )
     if not _IS_WINDOWS:
         raise _error("ENOTSUP", f"stop_service ENOTSUP: Windows services on {sys.platform}")
-    o = _interruptible(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel), wait_ms >= 0)
+    return flags, wait_ms, force_ms
+
+
+def _finish_service(name: str, o: _native.Outcome, reject: bool) -> StopServiceResult:
     status = _status_name(o.status)
     result = StopServiceResult(
         ok=status in ("ok", "requested"),
@@ -1340,3 +1331,42 @@ def stop_service(
             "ETIMEDOUT", f"stop_service ETIMEDOUT: service {name} has not stopped after the wait", o.pid, result
         )
     return result
+
+
+def stop_service(
+    name: str,
+    *,
+    wait: float | None = None,
+    force_after: float | None = None,
+    reject: bool = True,
+    ctrl_c_exit_code: bool = False,
+    trace: bool = False,
+) -> StopServiceResult:
+    """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
+    as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
+    (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
+    stopped by then; only for a service with a process of its own. Usually needs administrator rights. Raises a
+    WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still running after the wait),
+    unless reject is False. Windows only (added in 4.0.0b15)."""
+    reject = _check_bool("reject", reject)
+    flags, wait_ms, force_ms = _prepare_service(name, wait, force_after, ctrl_c_exit_code, trace)
+    o = _interruptible(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel), wait_ms >= 0)
+    return _finish_service(name, o, reject)
+
+
+async def stop_service_async(
+    name: str,
+    *,
+    wait: float | None = None,
+    force_after: float | None = None,
+    reject: bool = True,
+    ctrl_c_exit_code: bool = False,
+    trace: bool = False,
+) -> StopServiceResult:
+    """stop_service(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts.
+    Cancelling the task ends a wait at once, and nothing is forced after it; the stop was asked for already (added in
+    4.0.0b22)."""
+    reject = _check_bool("reject", reject)
+    flags, wait_ms, force_ms = _prepare_service(name, wait, force_after, ctrl_c_exit_code, trace)
+    o = await _on_own_thread(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel))
+    return _finish_service(name, o, reject)

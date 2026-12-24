@@ -213,12 +213,18 @@ public sealed class ProcessKillerTests
     }
 
     [Fact]
-    public void ThroughTheProcessHandle()
+    public async System.Threading.Tasks.Task ThroughTheProcessHandle()
     {
-        var p = Ping();
-        var outcome = ProcessKiller.Kill(p, Signal.Break, new KillOptions { Wait = TimeSpan.FromSeconds(5), ForceAfter = TimeSpan.FromMilliseconds(300) });
-        Assert.Equal((p.Id, true, (bool?)true), (outcome.ProcessId, outcome.Forced, outcome.Exited));
-        End(p);
+        var options = new KillOptions { Wait = TimeSpan.FromSeconds(5), ForceAfter = TimeSpan.FromMilliseconds(300) };
+        foreach (var isAsync in new[] { false, true })
+        {
+            var p = Ping();
+            var outcome = isAsync
+                ? await ProcessKiller.KillAsync(p, Signal.Break, options)
+                : ProcessKiller.Kill(p, Signal.Break, options);
+            Assert.Equal((p.Id, true, (bool?)true), (outcome.ProcessId, outcome.Forced, outcome.Exited));
+            End(p);
+        }
     }
 
     [Fact]
@@ -251,7 +257,9 @@ public sealed class ProcessKillerTests
         Assert.Throws<OperationCanceledException>(() => ProcessKiller.StopService("wk-no-such-service", options, cancelled));
         Assert.Throws<OperationCanceledException>(() => ProcessKiller.Kill(none, Signal.Int, options, cancelled));
         Assert.Throws<OperationCanceledException>(() => ProcessKiller.KillTree(none, Signal.Int, options, cancelled));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ProcessKiller.KillAsync(none, Signal.Int, options, cancelled));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ProcessKiller.KillTreeAsync(none, Signal.Int, options, cancelled));
+        Assert.Throws<InvalidOperationException>(() => { _ = ProcessKiller.KillAsync(none, Signal.Int, options); }); // at once, not in the task
         var negative = new KillOptions { Wait = TimeSpan.FromSeconds(-1) };
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(none, Signal.Int, negative, cancelled));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(none, Signal.Int, negative, cancelled));
@@ -351,6 +359,7 @@ public sealed class ProcessKillerTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(-4, Signal.Int)); // not 0xFFFFFFFC
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(-4, Signal.Int));
         Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillTree((Process)null!, Signal.Int));
+        Assert.Throws<ArgumentNullException>(() => { _ = ProcessKiller.KillAsync((Process)null!, Signal.Int); });
     }
 
     [Fact]
