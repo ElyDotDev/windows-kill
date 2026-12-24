@@ -138,7 +138,7 @@ export interface KillOptions {
    * reason as cause), even with reject: false. Aborted before the call, nothing is sent; during the wait,
    * the signal was sent already, the wait ends at once, and nothing is forced after it. The error's result is
    * what the call would have given with reject: false, and is read the same way; undefined if the abort kept it
-   * from sending (added in 4.0.0-beta.20).
+   * from sending (added in 4.0.0-beta.20). Wrong arguments give their own error, aborted or not.
    */
   cancelSignal?: AbortSignal | undefined;
   /** Write each delivery attempt to stderr. Windows only. */
@@ -153,6 +153,8 @@ export interface KillOptions {
 export interface KillTreeOptions extends Omit<KillOptions, 'allowConsoleWide' | 'closeEndsProcess'> {
   /** Not for trees, which signal each process alone: only false is accepted. */
   allowConsoleWide?: false | undefined;
+  /** Not for trees: only false is accepted (added in 4.0.0-beta.22). */
+  closeEndsProcess?: false | undefined;
   /** Signal the process's descendants only, not the process itself. Default false. Renamed from includeRoot (its
    *  opposite) in 4.0.0-beta.16. */
   descendantsOnly?: boolean | undefined;
@@ -216,6 +218,10 @@ export interface KillNotDelivered extends KillResultCommon {
 /** The outcome of a kill: check ok, which narrows status and reason. */
 export type KillResult = KillDelivered | KillNotDelivered;
 
+/**
+ * One process of a tree. pid is 0 in an entry for no process: a forced end couldn't look for children started
+ * later, so some may still be running (status 'system', added in 4.0.0-beta.22).
+ */
 export type KillTreeEntry = KillResult & {
   /**
    * Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it
@@ -556,7 +562,8 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
       "killTree signals each process alone: allowConsoleWide would signal a console's processes twice",
     );
   }
-  if (tree && options.closeEndsProcess !== undefined) {
+  const closeEndsProcess: unknown = options.closeEndsProcess;
+  if (tree && closeEndsProcess !== undefined && closeEndsProcess !== false) {
     throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take closeEndsProcess');
   }
   if (checkBool('trace', options.trace)) request.flags |= flagTrace;
@@ -590,12 +597,12 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   request.wkSignal = isWindows ? wkSignal : undefined;
   // SIGKILL terminates, as process.kill does; naming it is the opt-in the library's flag stands for.
   if (wkSignal === signalNumbers.SIGKILL) request.flags |= flagAllowTerminate;
-  if (options.closeEndsProcess !== undefined && options.closeEndsProcess !== false) {
+  if (closeEndsProcess !== undefined && closeEndsProcess !== false) {
     if (wkSignal !== signalNumbers.SIGCLOSE) {
       throw argError('ERR_INVALID_ARG_VALUE', 'closeEndsProcess applies to SIGCLOSE only');
     }
     request.closeEndMs =
-      options.closeEndsProcess === true ? 5000 : checkMs('closeEndsProcess', options.closeEndsProcess, 1, maxCloseEnd);
+      closeEndsProcess === true ? 5000 : checkMs('closeEndsProcess', closeEndsProcess, 1, maxCloseEnd);
   }
   if (isWindows) {
     if (given === 0) {
@@ -648,7 +655,12 @@ function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
 
 function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
   const listed = treeStatus(statusNames[t.status]);
-  const processes = t.entries.map((e): KillTreeEntry => ({ ...fromNative(request, e), skipped: e.skipped }));
+  // The library's own pid, 0 too: that entry is no process, least of all the root.
+  const processes = t.entries.map((e): KillTreeEntry => ({
+    ...fromNative(request, e),
+    pid: e.pid,
+    skipped: e.skipped,
+  }));
   const ok =
     listed === 'ok' &&
     t.unopened === 0 &&
@@ -716,6 +728,9 @@ const reasonText: Readonly<Record<KillReason, string>> = {
 };
 
 function describe(result: KillResult): string {
+  if (result.pid === 0) {
+    return `can't look for children started later, so some may still be running (win32 error ${result.win32Error})`;
+  }
   switch (result.status) {
     case 'no-such-process':
       return `no process ${result.pid}`;
@@ -893,12 +908,14 @@ function notOnThisPlatform(what: string, pid: number): WindowsKillError {
 
 // ---- The API -----------------------------------------------------------------------------------
 
+/** WK_ERR_INVALID_ARGUMENT: the library checks the arguments before the cancel, and sent nothing. */
+const statusInvalidArgument = 1;
 /** WK_ERR_CANCELLED: the abort came before the library sent anything. */
 const statusCancelled = 9;
 
 /**
  * Awaits a native Promise form, cancelling its wait if cancelSignal aborts; then rejects with an AbortError
- * if it did, with toResult's result unless nothing was sent.
+ * if it did, with toResult's result unless nothing was sent. Refused arguments are the outcome, aborted or not.
  */
 async function cancelable<T extends { status: number }>(
   call: Cancelable<T>,
@@ -916,7 +933,7 @@ async function cancelable<T extends { status: number }>(
     // A native failure (out of memory) is thrown as it is, aborted or not: the signal may have been sent.
     cancelSignal?.removeEventListener('abort', onAbort);
   }
-  if (cancelSignal?.aborted === true) {
+  if (cancelSignal?.aborted === true && outcome.status !== statusInvalidArgument) {
     throw abortError(cancelSignal, outcome.status === statusCancelled ? undefined : toResult(outcome));
   }
   return outcome;
@@ -956,17 +973,23 @@ async function sendAsync(
   options: KillOptions | undefined,
 ): Promise<KillResult> {
   const request = prepare(target, signal, options, false, false);
-  throwIfAborted(request.cancelSignal);
-  if (hasExited(target)) {
+  // Wrong arguments first, then an abort, then the process: the library's order, so it is asked when aborted too.
+  const aborted = request.cancelSignal?.aborted === true;
+  if (!aborted && hasExited(target)) {
     return posixResult(request, 'no-such-process');
   }
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
   }
   if (request.exists) {
-    return fromNative(request, loadNative().exists(request.pid));
+    const result = fromNative(request, loadNative().exists(request.pid));
+    if (result.status !== 'invalid-argument') {
+      throwIfAborted(request.cancelSignal);
+    }
+    return result;
   }
   if (request.wkSignal === undefined) {
+    throwIfAborted(request.cancelSignal);
     const result = viaProcessKill(request);
     if (result.ok && request.waitMs >= 0) {
       try {
@@ -990,6 +1013,7 @@ async function sendAsync(
       request.waitMs,
       request.forceAfterMs,
       true,
+      aborted,
     ),
     request.cancelSignal,
     (o) => fromNative(request, o),
@@ -1119,11 +1143,13 @@ function checkTree(target: KillTarget, request: Request): KillTreeResult | numbe
     unopened: 0,
     processes: [],
   });
-  // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it.
-  if (hasExited(target)) {
+  // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it. Aborted, the
+  // library looks at no process.
+  if (request.cancelSignal?.aborted !== true && hasExited(target)) {
     return nothingSent('no-such-process');
   }
   if (!isWindows) {
+    throwIfAborted(request.cancelSignal);
     throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
   }
   return request.wkSignal ?? nothingSent('invalid-argument');
@@ -1160,7 +1186,6 @@ export async function killTree(
 ): Promise<KillTreeResult> {
   const reject = rejects(options);
   const request = prepare(target, signal, options, true, false);
-  throwIfAborted(request.cancelSignal);
   const wkSignal = checkTree(target, request);
   if (typeof wkSignal !== 'number') {
     return finishTree('killTree', wkSignal, reject, request.includeRoot);
@@ -1175,6 +1200,7 @@ export async function killTree(
       request.waitMs,
       request.forceAfterMs,
       true,
+      request.cancelSignal?.aborted === true,
     ),
     request.cancelSignal,
     (t) => fromNativeTree(request, t),

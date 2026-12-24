@@ -50,6 +50,8 @@ export interface Native {
     waitMs: number,
     forceAfterMs: number,
     async: true,
+    /** Cancelled from the start: the library checks the arguments, and sends nothing. */
+    cancelled: boolean,
   ): Cancelable<NativeOutcome>;
   tree(
     pid: number,
@@ -70,6 +72,7 @@ export interface Native {
     waitMs: number,
     forceAfterMs: number,
     async: true,
+    cancelled: boolean,
   ): Cancelable<NativeTree>;
   stopService(name: string, flags: number, waitMs: number, forceAfterMs: number, async: false): NativeOutcome;
   stopService(

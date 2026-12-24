@@ -699,6 +699,17 @@ test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs
   assert.equal(await exitCode, 42, 'the SIGBREAK handler ran');
 });
 
+test('wrong arguments with a cancelSignal already aborted', options, async () => {
+  const cancelSignal = AbortSignal.abort();
+  for (const call of [wk.kill, wk.killTree]) {
+    await assert.rejects(call(noSuchPid + 1, 'SIGINT', { cancelSignal }), { code: 'EINVAL' });
+    await assert.rejects(call(noSuchPid, 'SIGHUP', { cancelSignal }), { code: 'EINVAL' });
+    await assert.rejects(call(noSuchPid, 'SIGINT', { cancelSignal, wait: 1000 }), { code: 'ABORT_ERR' });
+  }
+  await assert.rejects(wk.kill(noSuchPid + 1, 0, { cancelSignal }), { code: 'EINVAL' });
+  await assert.rejects(wk.kill(noSuchPid, 0, { cancelSignal }), { code: 'ABORT_ERR' });
+});
+
 test('stopService of a missing service', options, async () => {
   await assert.rejects(wk.stopService('wk-no-such-service-here'), { code: 'ESRCH', win32Error: 1060 });
   const result = wk.stopServiceSync('wk-no-such-service-here', { reject: false });

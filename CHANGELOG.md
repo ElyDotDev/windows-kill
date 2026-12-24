@@ -46,13 +46,24 @@ Still a beta: details may change before 4.0.0.
   - **Breaking:** the method was `null` in Java and `None` in Rust. It is `Method.SERVICE` and `Method::Service` now. In Java, `KillOptions.methods(EnumSet.allOf(Method.class))` is refused with `INVALID_ARGUMENT`, since that set now has `SERVICE` in it.
   - npm's and Python's `StopServiceResult` has a `method`: `'service'`, or `null` (`None`). **Breaking:** Python code that creates a `StopServiceResult` itself must pass it, after `pid`.
 
+### .NET, Go and npm packages
+- **Breaking:** wrong arguments give their own error also when the token, context or `cancelSignal` was cancelled before the call, as in the library: the arguments are checked first, then the cancel, then the process. The answer was "cancelled" before:
+  - in .NET, for the library's own rules (the methods, a `Wait` shorter than `ForceAfter`, a PID that can't be right), and in the `Async` methods for every wrong option;
+  - in Go, for the library's own rules;
+  - in npm, for a signal that Windows doesn't have (`EINVAL`) and a PID that isn't a multiple of 4.
+
+### npm and Python packages
+- When a forced end of a tree couldn't look for children started later (the entry with PID 0, see Library), the entry's `pid` is `0` here too, and the error, the Python command's included, says that some may still be running.
+
 ### npm package
 - **Breaking:** `wait` with signal `0` is refused on every platform (`ERR_INVALID_ARG_VALUE`), as it was on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
-- `killTree` accepts `allowConsoleWide: false`. It refused the option whatever its value.
+- `killTree` accepts `allowConsoleWide: false` and `closeEndsProcess: false`. It refused both options whatever their value.
 - In TypeScript, checking `ok` narrows the `status` of a `StopServiceResult`, as it does for a `KillResult`. **Breaking:** the type is a union now, so an `interface` can't extend it.
 
 ### Python package
 - `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
+- **Breaking:** `wait` with signal `0` raises `ValueError` on every platform, as it did on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
+- The `windows-kill` command exits with 8 for a process that is still running only when `--wait` or `--force-after` asked for a wait, as `windows-kill.exe` does. With `--end-batch-prompt` and no wait, it could exit with 8 for a `cmd.exe` that it had just ended.
 
 ### Java package
 - `waitFor` and `forceAfter` take up to 4294967294 ms, about 49 days, as the library does. More than an hour was refused.

@@ -134,7 +134,7 @@ func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
 	if _, err := Kill(ctx, uint32(cmd.Process.Pid), SigInt, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a done context sent anyway: %v", err)
 	}
-	// Done after withCancel's own check: the library sends nothing, and its status is the context's error.
+	// Done once the call has begun: the library sends nothing, and its status is the context's error.
 	late, cancelLate := context.WithCancel(context.Background())
 	err = withCancel(late, func(cancel uintptr) uintptr {
 		cancelLate()
@@ -145,6 +145,42 @@ func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled before the send: %v", err)
+	}
+}
+
+// Done already, the library still checks the arguments first, and then sends nothing: no process has this PID.
+func TestWrongArgumentsComeBeforeADoneContext(t *testing.T) {
+	const missing = 0x7FFFFFF0
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := map[string]func(pid uint32, sig Signal, opts *Options) error{
+		"Kill": func(pid uint32, sig Signal, opts *Options) error { _, err := Kill(done, pid, sig, opts); return err },
+		"KillTree": func(pid uint32, sig Signal, opts *Options) error {
+			_, err := KillTree(done, pid, sig, opts)
+			return err
+		},
+	}
+	for name, call := range calls {
+		if err := call(missing, SigInt, &Options{Wait: time.Second}); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: right arguments: %v", name, err)
+		}
+		for what, err := range map[string]error{
+			"a PID Windows never gives out": call(missing+1, SigInt, nil),
+			"an unknown signal":             call(missing, 99, nil),
+			"no methods":                    call(missing, SigInt, &Options{Methods: []Method{}}),
+			"a wait below ForceAfter":       call(missing, SigInt, &Options{Wait: time.Second, ForceAfter: 2 * time.Second}),
+		} {
+			if e := (*Error)(nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+				t.Errorf("%s: %s: %v", name, what, err)
+			}
+		}
+	}
+	if _, err := StopService(done, "wk-no-such-service", nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("StopService: right arguments: %v", err)
+	}
+	_, err := StopService(done, "wk-no-such-service", &Options{Methods: []Method{MethodHelper}})
+	if e := (*Error)(nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Errorf("StopService: methods: %v", err)
 	}
 }
 
