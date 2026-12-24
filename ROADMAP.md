@@ -4,7 +4,7 @@ What windows-kill plans for the next year or so, and what it won't do. Plans cha
 
 ## 4.0.0
 
-The first stable release of the rewrite: the C library, the command line, and the npm, Python, Rust, Go, .NET, Java and PowerShell packages, all released together and equally supported. After 4.0.0 the API follows semantic versioning: no breaking change before 5.0.0.
+The first stable release of the rewrite: the C library, the command line, and the npm, Python, Rust, Go, .NET, Java and PowerShell packages, all released together and equally supported. After 4.0.0 the API follows semantic versioning: no breaking change before 5.0.0. A later 4.x may still drop a Node.js version whose support has ended; Windows Server 2016 stays supported for all of 4.x.
 
 Also planned for 4.0.0, but not certain, as some designs aren't settled yet. Each new feature is opt-in.
 

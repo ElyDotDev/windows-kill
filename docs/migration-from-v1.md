@@ -163,7 +163,7 @@ The npm package `windows-kill` jumps from 0.3 to 4.0, and 0.3's code keeps worki
 
 ### ctrlc-windows (npm)
 
-Compared with ctrlc-windows 2.2.0. `windows-kill` needs Node.js 22.12 or newer.
+Compared with ctrlc-windows 2.2.0. `windows-kill` needs Node.js 22.12 or newer. It has no install script, so npm 12, which blocks install scripts by default, has nothing to block.
 
 | ctrlc-windows | windows-kill |
 |---|---|

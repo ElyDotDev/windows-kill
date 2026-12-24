@@ -46,6 +46,8 @@ See [Build from source](README.md#build-from-source-cmake) for the basics. The C
 - `WK_FUZZ=ON` (clang, off Windows) builds the libFuzzer targets in [fuzz](fuzz): `cli_args_fuzz` (run it with `-close_fd_mask=3` to hide the tool's messages) and `helper_dir_fuzz`.
 - `WK_BUILD_NODE=ON` (Visual Studio only) also builds the Node.js addon; `build-msvc.ps1 -Node` turns it on. Either way, run `npm ci` in `bindings/node` first.
 
+The MinGW-w64 build fails in a folder with an apostrophe in its path (`it's/`): its resource compiler, windres, stops with "Unterminated quoted string". Seen when cross-compiling on Linux. Use a folder without one.
+
 `ctest` in a build folder runs the tests (`ctest -C Release` for a Visual Studio build). Some of them send real Ctrl+C to real processes, so run them from a normal desktop session, not over SSH or as a service. To test a folder of binaries on a machine without CMake:
 
 ```powershell
