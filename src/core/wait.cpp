@@ -343,8 +343,8 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
     if (n == 0 && t.unopened == 0) {
         return t.status = WK_ERR_NO_SUCH_PROCESS;
     }
-    /* What a forced end may add: children the listing couldn't see. */
-    const std::size_t room = n + (sig == WK_SIGKILL || wait.force_ms != WK_NO_FORCE ? kLateChildren : 0);
+    /* What a forced end may add: children the listing couldn't see, and a look that failed. */
+    const std::size_t room = n + (sig == WK_SIGKILL || wait.force_ms != WK_NO_FORCE ? kLateChildren + 1 : 0);
     /* The caller's array, allocated before anything is sent; handed over only at the end. */
     std::unique_ptr<unsigned char, decltype(&std::free)> array(nullptr, &std::free);
     if (n != 0) {
@@ -395,7 +395,8 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
      * A forced end: children that the processes in `gone` started since the listing are ended too, then theirs,
      * until a look finds none. `gone` holds only processes this call ended (or that exited just before it could),
      * so not a root left out by WK_TREE_DESCENDANTS_ONLY, nor a skipped cmd.exe: what those start is no leftover.
-     * Each found one is added to `results`; one left running, at a limit or by a cancel, with an error.
+     * Each found one is added to `results`; one left running, at a limit or by a cancel, with an error. So is a look
+     * that failed, with PID 0: what is left is then unknown, and the result must not be ok.
      */
     const auto end_late_children = [&](bool& cancelled) {
         const bool killing = sig == WK_SIGKILL; /* a tree that has begun to get it gets all of it, cancelled or not */
@@ -449,7 +450,8 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
                 results.push_back(r);
             }
             if (look_error != 0) {
-                t.win32_error = look_error;
+                results.push_back(with_status(WK_ERR_SYSTEM));
+                results.back().win32_error = look_error;
                 return;
             }
             if (late.handles.size() == before) {
@@ -457,14 +459,16 @@ wk_status send_tree(std::uint32_t pid, wk_signal sig, const wk_options* opts, st
             }
         }
     };
-    if (sig == WK_SIGKILL && !waited.empty()) { /* it ended something */
+    if (sig == WK_SIGKILL) {
         for (std::size_t i = 0; i < n; ++i) {
             if (wk_succeeded(results[i].status) || results[i].status == WK_ERR_NO_SUCH_PROCESS) {
                 gone.push_back(targets[i]);
             }
         }
         bool cancelled = false;
-        end_late_children(cancelled);
+        if (!gone.empty()) {
+            end_late_children(cancelled);
+        }
     }
 
     /*

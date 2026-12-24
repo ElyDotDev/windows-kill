@@ -2,7 +2,8 @@
  * Test process tree for the --tree / --descendants-only tests: each node starts the next one on the same
  * console, so a tree of depth 2 is root -> child -> grandchild, all sharing one console.
  *
- * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit | ignore-ctrl-c | late-on-signal | late-on-exit=<n>]
+ * Usage: wk_tree_node.exe <dir> <name> <depth> [ctrl-c-exit | ignore-ctrl-c | late-on-signal |
+ *                                                 late-locked | late-on-exit=<n> | late-then-exit=<n>]
  *
  * Each node installs a Ctrl handler, starts its child (if depth > 0, named <name>c, depth - 1), and
  * then writes its PID to <dir>\<name>.ready. Every Ctrl+C, Ctrl+Break or close event it gets adds a
@@ -12,9 +13,12 @@
  * ended by Ctrl+C does. Without a signal, it exits with 3 after 30 seconds. With ignore-ctrl-c it ignores Ctrl+C
  * (SetConsoleCtrlHandler(NULL, TRUE)), as a detached process does.
  *
- * Two start processes later, for the tests of a forced end, and don't exit by themselves before the 30 seconds:
+ * The others start processes later, for the tests of a forced end, and but for the last don't exit by themselves
+ * before the 30 seconds:
  *   late-on-signal: at its first signal, a node <name>l with a child of its own (<name>lc).
+ *   late-locked: at its first signal, a node <name>l that no one may open by PID (an empty DACL).
  *   late-on-exit=<n>: once its child has exited, n nodes <name>l0, <name>l1, ... one right after the other.
+ *   late-then-exit=<n>: the same, and then it exits with 0.
  */
 #include <windows.h>
 
@@ -69,7 +73,8 @@ void write_pid(const std::wstring& path) {
 }
 
 /* Starts a node of this program on this console; its process handle, or nullptr. */
-HANDLE start_node(const std::wstring& dir, const std::wstring& name, int depth) {
+HANDLE start_node(const std::wstring& dir, const std::wstring& name, int depth,
+                  SECURITY_ATTRIBUTES* security = nullptr) {
     wchar_t self[MAX_PATH] = {0};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     std::wstring command = L"\"" + std::wstring(self) + L"\" \"" + dir + L"\" " + name + L" " + std::to_wstring(depth);
@@ -77,7 +82,7 @@ HANDLE start_node(const std::wstring& dir, const std::wstring& name, int depth) 
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};
     /* No flags: the child shares this console. */
-    if (!CreateProcessW(self, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info)) {
+    if (!CreateProcessW(self, command.data(), security, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info)) {
         return nullptr;
     }
     CloseHandle(info.hThread);
@@ -102,10 +107,12 @@ int wmain(int argc, wchar_t* argv[]) {
         return 4;
     }
 
-    const bool late_on_signal = argc == 5 && std::wcscmp(argv[4], L"late-on-signal") == 0;
-    const wchar_t* const on_exit = L"late-on-exit=";
-    const bool late_on_exit = argc == 5 && std::wcsncmp(argv[4], on_exit, std::wcslen(on_exit)) == 0;
-    int late = late_on_signal ? 1 : late_on_exit ? _wtoi(argv[4] + std::wcslen(on_exit)) : 0;
+    const std::wstring mode = argc == 5 ? argv[4] : L"";
+    const bool locked = mode == L"late-locked";
+    const bool late_on_signal = mode == L"late-on-signal" || locked;
+    const bool then_exit = mode.rfind(L"late-then-exit=", 0) == 0;
+    const bool late_on_exit = mode.rfind(L"late-on-exit=", 0) == 0 || then_exit;
+    int late = late_on_signal ? 1 : late_on_exit ? _wtoi(mode.c_str() + mode.find(L'=') + 1) : 0;
 
     HANDLE child = nullptr;
     if (depth > 0) {
@@ -121,12 +128,23 @@ int wmain(int argc, wchar_t* argv[]) {
         if (late_on_signal || late_on_exit) {
             if (late > 0 && late_on_signal && signaled) {
                 late = 0;
-                start_node(dir, name + L"l", 1);
+                SECURITY_DESCRIPTOR sd{};
+                ACL empty_dacl{};
+                SECURITY_ATTRIBUTES no_one{sizeof(no_one), &sd, FALSE};
+                if (!InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION) ||
+                    !InitializeAcl(&empty_dacl, sizeof(empty_dacl), ACL_REVISION) ||
+                    !SetSecurityDescriptorDacl(&sd, TRUE, &empty_dacl, FALSE)) {
+                    return 6;
+                }
+                start_node(dir, name + L"l", locked ? 0 : 1, locked ? &no_one : nullptr);
             } else if (late > 0 && late_on_exit && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
                 for (int i = 0; i < late; ++i) {
                     start_node(dir, name + L"l" + std::to_wstring(i), 0);
                 }
                 late = 0;
+                if (then_exit) {
+                    return 0;
+                }
             }
         } else if (signaled) {
             Sleep(1500);

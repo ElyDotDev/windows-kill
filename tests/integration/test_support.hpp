@@ -185,6 +185,25 @@ inline long wait_for_exit(Child& child, DWORD timeout_ms) {
     return static_cast<long>(code);
 }
 
+/*
+ * The debug privilege in this process's token, which the processes it starts inherit: 0 turns it off, and
+ * SE_PRIVILEGE_REMOVED takes it away for good. False if this process doesn't have it.
+ */
+inline bool set_debug_privilege(DWORD attributes) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
+        return false;
+    }
+    TOKEN_PRIVILEGES debug{};
+    debug.PrivilegeCount = 1;
+    debug.Privileges[0].Attributes = attributes;
+    const bool set = LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &debug.Privileges[0].Luid) &&
+                     AdjustTokenPrivileges(token, FALSE, &debug, 0, nullptr, nullptr) &&
+                     GetLastError() == ERROR_SUCCESS; /* ERROR_NOT_ALL_ASSIGNED: not in the token */
+    CloseHandle(token);
+    return set;
+}
+
 /* True if the process runs under WOW64. IsWow64Process2 is looked up at runtime: it's missing on some Server 2016
  * builds. */
 inline bool is_wow64(HANDLE process) {

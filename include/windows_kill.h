@@ -607,7 +607,6 @@ typedef struct wk_tree_result {
      */
     uint32_t struct_size;
     wk_status status; /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
-    /* Why, when it is an error. With WK_OK, not 0 only if a forced end couldn't look for new children. */
     uint32_t win32_error;
     uint32_t count;    /* entries in the array the call returns */
     uint32_t unopened; /* descendants found but not openable by this process: not signaled, not ended */
@@ -629,14 +628,15 @@ typedef struct wk_tree_result {
  * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
  *
  * The descendants are listed once, before the first send: one started after that isn't signaled. A forced end looks
- * again, since 4.0.0-beta.22: once WK_SIGKILL or force_after_ms has ended a process, the call waits for the ended ones
+ * again, since 4.0.0-beta.22: after WK_SIGKILL, or once force_after_ms has ended a process, the call waits for them
  * to exit (1000 ms at most), looks for children they started since the listing, ends those too, and repeats until a
  * look finds none. That comes before the wait, also when there is no wait, and holds each child by a handle first.
  *   - Each child found has an entry after the listed ones (so after the process itself): method_used is
  *     WK_METHOD_TERMINATE, and after force_after_ms forced is 1. One that can't be opened counts in unopened.
  *   - It ends at most 127 of them, within 5000 ms. Past that, and after a cancel, each one it has found and leaves
  *     running (at the 127, there may be more) has an entry with WK_ERR_SYSTEM, method_used 0 and win32_error 1460
- *     (ERROR_TIMEOUT), or 1223 (ERROR_CANCELLED).
+ *     (ERROR_TIMEOUT), or 1223 (ERROR_CANCELLED). If it can't look, an entry with pid 0, WK_ERR_SYSTEM and the look's
+ *     win32_error says that some may be left.
  *   - It looks only under what the call ended (with WK_SIGKILL, also under one that exited just before its turn). What
  *     a skipped cmd.exe starts next, or the process WK_TREE_DESCENDANTS_ONLY leaves alone, is their own work going on:
  *     not ended, and not in the results. The same for one that exited by itself before force_after_ms.

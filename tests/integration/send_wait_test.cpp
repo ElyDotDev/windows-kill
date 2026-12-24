@@ -590,7 +590,7 @@ void test_late_children() {
     DWORD late[2] = {0, 0};
     CHECK(read_pid(g_dir + L"\\swll.ready", 1000, late[0]) && read_pid(g_dir + L"\\swllc.ready", 1000, late[1]));
     std::printf("late children: count=%u unopened=%u\n", t.count, t.unopened);
-    CHECK(t.count == 3 && t.unopened == 0 && t.win32_error == 0);
+    CHECK(t.count == 3 && t.unopened == 0);
     for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
         const wk_process_result& r = entries[i];
         std::printf("  pid=%u status=%d method=%u exited=%d forced=%u\n", r.pid, r.status, r.method_used, r.exited,
@@ -690,6 +690,37 @@ void test_late_batch_command() {
     release(cmd);
 }
 
+/*
+ * A child started after the listing that this process can't open: not ended, and counted, so the result isn't ok.
+ * Last: it gives up this process's debug privilege, which would open it.
+ */
+void test_late_locked_child() {
+    for (const wchar_t* name : {L"swk", L"swkl"}) {
+        DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+    }
+    set_debug_privilege(SE_PRIVILEGE_REMOVED);
+    const Job job;
+    Child root;
+    DWORD pid = 0;
+    if (!job.start(g_node, L"\"" + g_dir + L"\" swk 0 late-locked", CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\swk.ready", kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "could not start the locked child's tree\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    const wk_wait_options w = waiting(10000, 3000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    DWORD late = 0;
+    CHECK(read_pid(g_dir + L"\\swkl.ready", 1000, late));
+    std::printf("late locked child: count=%u unopened=%u\n", t.count, t.unopened);
+    CHECK(t.count == 1 && t.unopened == 1 && entries != nullptr && entries[0].pid == pid && entries[0].forced == 1);
+    wk_free_results(entries);
+    release(root);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 4) {
         std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
@@ -713,6 +744,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_late_children_of_root();
     test_late_batch_command();
     test_shutdown();
+    test_late_locked_child();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
