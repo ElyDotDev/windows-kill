@@ -691,6 +691,108 @@ void test_late_batch_command() {
 }
 
 /*
+ * A root that has exited with two children left running, its handle still held in `root`: `<name>` with a child that
+ * is ended here, after which it starts `<name>l0` and `<name>l1` and exits by itself.
+ */
+bool start_exited_root(const Job& job, const std::wstring& name, Child& root, DWORD (&left)[2]) {
+    for (const wchar_t* suffix : {L"", L"c", L"l0", L"l1"}) {
+        for (const wchar_t* end : {L".ready", L".signals"}) {
+            DeleteFileW((g_dir + L"\\" + name + suffix + end).c_str());
+        }
+    }
+    DWORD child = 0;
+    if (!job.start(g_node, L"\"" + g_dir + L"\" " + name + L" 1 late-then-exit=2", CREATE_NEW_CONSOLE, root) ||
+        !read_pid(g_dir + L"\\" + name + L"c.ready", kReadyTimeoutMs, child)) {
+        return false;
+    }
+    const HANDLE first = OpenProcess(PROCESS_TERMINATE, FALSE, child); /* the root holds it: the PID is still its own */
+    if (first == nullptr) {
+        return false;
+    }
+    TerminateProcess(first, 1);
+    CloseHandle(first);
+    return wait_for_exit(root, kExitTimeoutMs) == 0 &&
+           read_pid(g_dir + L"\\" + name + L"l0.ready", kReadyTimeoutMs, left[0]) &&
+           read_pid(g_dir + L"\\" + name + L"l1.ready", kReadyTimeoutMs, left[1]);
+}
+
+/* The entries of a tree whose root had exited: its two children, in either order, then the root itself. */
+void check_exited_root(const wk_process_result* entries, const wk_tree_result& t, DWORD root, const DWORD (&left)[2]) {
+    std::printf("exited root: count=%u unopened=%u\n", t.count, t.unopened);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        std::printf("  pid=%u status=%d method=%u exited=%d forced=%u skipped=%u\n", entries[i].pid, entries[i].status,
+                    entries[i].method_used, entries[i].exited, entries[i].forced, entries[i].skipped);
+    }
+    CHECK(t.status == WK_OK && t.count == 3 && t.unopened == 0 && entries != nullptr);
+    if (entries == nullptr || t.count != 3) {
+        return;
+    }
+    CHECK((entries[0].pid == left[0] && entries[1].pid == left[1]) ||
+          (entries[0].pid == left[1] && entries[1].pid == left[0]));
+    CHECK(entries[0].status == WK_OK && entries[0].exited == 1 && entries[1].status == WK_OK && entries[1].exited == 1);
+    CHECK(entries[2].pid == root && entries[2].status == WK_ERR_NO_SUCH_PROCESS && entries[2].method_used == 0);
+    CHECK(entries[2].exited == -1 && entries[2].forced == 0 && entries[2].skipped == 0);
+}
+
+/* The root has exited, but its handle is still held: the children it left get the signal, once each. */
+void test_exited_root() {
+    const Job job;
+    Child root;
+    DWORD left[2] = {0, 0};
+    if (!start_exited_root(job, L"swe", root, left)) {
+        std::fprintf(stderr, "could not start the exited root's tree\n");
+        ++failures;
+        release(root);
+        return;
+    }
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(root.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    check_exited_root(entries, t, root.info.dwProcessId, left);
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swel0.signals") == 1 && lines_in(g_dir + L"\\swel1.signals") == 1);
+    release(root);
+}
+
+/* The same for a wrapper: a cmd.exe that has exited is no longer one to skip. */
+void test_exited_cmd() {
+    for (const wchar_t* end : {L".ready", L".signals"}) {
+        DeleteFileW((g_dir + L"\\swq" + end).c_str());
+    }
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const Job job;
+    Child cmd;
+    DWORD left = 0;
+    if (!job.start(std::wstring(system) + L"\\cmd.exe",
+                   L"/c start \"\" /b \"" + g_node + L"\" \"" + g_dir + L"\" swq 0", CREATE_NEW_CONSOLE, cmd) ||
+        !read_pid(g_dir + L"\\swq.ready", kReadyTimeoutMs, left) || wait_for_exit(cmd, kExitTimeoutMs) == -1) {
+        std::fprintf(stderr, "could not start the exited cmd.exe's tree\n");
+        ++failures;
+        release(cmd);
+        return;
+    }
+    const wk_wait_options w = waiting(10000);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(cmd.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+    CHECK(t.count == 2 && t.unopened == 0 && entries != nullptr);
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        std::printf("exited cmd.exe: pid=%u status=%d exited=%d skipped=%u\n", entries[i].pid, entries[i].status,
+                    entries[i].exited, entries[i].skipped);
+    }
+    if (entries != nullptr && t.count == 2) {
+        CHECK(entries[0].pid == left && entries[0].status == WK_OK && entries[0].exited == 1);
+        CHECK(entries[1].pid == cmd.info.dwProcessId && entries[1].status == WK_ERR_NO_SUCH_PROCESS &&
+              entries[1].skipped == 0);
+    }
+    wk_free_results(entries);
+    CHECK(lines_in(g_dir + L"\\swq.signals") == 1);
+    release(cmd);
+}
+
+/*
  * A child started after the listing that this process can't open: not ended, and counted, so the result isn't ok.
  * Last: it gives up this process's debug privilege, which would open it.
  */
@@ -743,6 +845,8 @@ int wmain(int argc, wchar_t* argv[]) {
     test_late_children();
     test_late_children_of_root();
     test_late_batch_command();
+    test_exited_root();
+    test_exited_cmd();
     test_shutdown();
     test_late_locked_child();
 
