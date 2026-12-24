@@ -16,6 +16,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Command line
 - `-SIGCLOSE` with `--close-ends-process` and `--wait`: when the process couldn't be ended but then exited within the wait, `windows-kill.exe` printed "Error: the process is still running and could not be ended" before "Process N has exited". It no longer prints the error. The exit code, 0, and `--json` are unchanged.
+- `windows-kill.exe` turns on the debug privilege (`SeDebugPrivilege`) at the start, if its user has it, as v1 did after a refusal. An elevated administrator then reaches another account's process or a service's where Windows answered "Not enough permission". For anyone else nothing changes. The PowerShell module runs `windows-kill.exe`, so it does this too; the library and the other packages, the Python command included, never change their caller's rights. From an elevated prompt a mistyped PID can now reach a system process: see docs/security.md.
 
 ### Go, .NET, Rust and Java packages
 - Their errors keep the rest of the library's result, as C++, Python, npm and PowerShell do: `Error.Result` in Go, `WindowsKillException.Result` in .NET, `Error::result` in Rust, `WindowsKillException.result()` in Java. It tells which method's outcome is unknown when a system error may have come after the signal was sent (sending again could signal the process twice), whether a service's process was already ended, and whether the process ignores Ctrl+C.
@@ -34,6 +35,7 @@ Still a beta: details may change before 4.0.0.
 - docs/signals.md said that `SIGTERM` to a console program goes through its console window. It starts the close event in that program alone, as `SIGCLOSE` does.
 - Java README: an elevated program must also keep JNA's own DLL out of the user's temp folder, with `jna.boot.library.path` and `jna.nounpack=true`, and where to get that DLL.
 - READMEs: the Python one lists `ctrl_c_exit_code` and `end_batch_prompt`, the Java one `Signal.SHUTDOWN` and `endBatchPrompt`, and the PowerShell one the one-hour limit of `-Wait` and `-ForceAfter`.
+- The migration guide and the npm README say that v1 and 0.3 turned on the debug privilege after a refusal, and that a program using the 4.0 library or a package must turn it on itself.
 
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.

@@ -218,6 +218,8 @@ Node's `--no-deprecation` silences them, and `--throw-deprecation` makes them er
 
 0.3 waited until the target's Ctrl handler had returned; 4.x returns once the signal is sent, through the replaced `process.kill` too. If you need the program gone, `await kill(pid, 'SIGINT', { wait: 5000 })`. It waits for the program to exit, not for its handler, and rejects with `ETIMEDOUT` if it is still running. `killSync` takes `wait` on Windows only.
 
+0.3 turned on the debug privilege (`SeDebugPrivilege`) when Windows refused access, and tried again; 4.x never changes your process's rights. So an elevated program that signals another account's process or a service's can now get `EPERM`. Run [`windows-kill.exe`](https://github.com/ElyDotDev/windows-kill#readme) for those: it turns the privilege on, if its user has it.
+
 Another difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`.
 
 ## Code signing policy
