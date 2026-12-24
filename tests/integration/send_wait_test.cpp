@@ -4,7 +4,9 @@
  * Usage: send_wait_test.exe <wk_gui_child.exe> <wk_tree_node.exe> <scratch directory>
  */
 #include <windows.h>
+#include <tlhelp32.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -48,6 +50,44 @@ void end(Child& child) {
 
 wk_wait_options waiting(uint32_t wait_ms, uint32_t force_ms = WK_NO_FORCE, uint32_t tree_flags = 0) {
     return wk_wait_options{sizeof(wk_wait_options), wait_ms, force_ms, tree_flags};
+}
+
+/* Prints the processes that name one of `parents` as their parent and that this one can't open: PID and name. */
+void print_unopened(const std::vector<DWORD>& parents) {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (entry.th32ProcessID == 0 ||
+            std::find(parents.begin(), parents.end(), entry.th32ParentProcessID) == parents.end()) {
+            continue;
+        }
+        const HANDLE opened = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, entry.th32ProcessID);
+        if (opened != nullptr) {
+            CloseHandle(opened);
+        } else {
+            std::printf("  couldn't open pid=%lu name=%ls parent=%lu win32_error=%lu\n", entry.th32ProcessID,
+                        entry.szExeFile, entry.th32ParentProcessID, GetLastError());
+        }
+    }
+    if (snapshot != INVALID_HANDLE_VALUE) {
+        CloseHandle(snapshot);
+    }
+}
+
+/* Whether a tree send could open every process; if not, prints the ones it couldn't. */
+bool all_opened(const wk_tree_result& t, const wk_process_result* entries, DWORD root) {
+    if (t.unopened == 0) {
+        return true;
+    }
+    std::vector<DWORD> parents{root};
+    const std::size_t stride = t.entry_size != 0 ? t.entry_size : WK_PROCESS_RESULT_SIZE_4_0;
+    for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+        parents.push_back(
+            reinterpret_cast<const wk_process_result*>(reinterpret_cast<const char*>(entries) + i * stride)->pid);
+    }
+    print_unopened(parents);
+    return false;
 }
 
 /* A window app that closes when asked: the wait sees it exit, nothing forced. */
@@ -220,7 +260,7 @@ void test_tree() {
     wk_tree_result t{};
     t.entry_size = sizeof(Larger);
     CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
-    CHECK(t.count == 3 && t.unopened == 0 && t.entry_size == sizeof(Larger) && entries != nullptr);
+    CHECK(all_opened(t, entries, pids[0]) && t.count == 3 && t.entry_size == sizeof(Larger) && entries != nullptr);
     if (entries != nullptr && t.count == 3) {
         const Larger* const larger = reinterpret_cast<const Larger*>(entries);
         for (uint32_t i = 0; i < t.count; ++i) {
@@ -533,8 +573,15 @@ void test_big_tree() {
     const wk_status listed = wk_open_descendants(root.info.dwProcessId, handles.data(),
                                                  static_cast<uint32_t>(handles.size()), &found, &unopened);
     const ULONGLONG walk = GetTickCount64() - walk_began;
-    wk_close_handles(handles.data(), found);
     std::printf("big tree walk: status=%d found=%u unopened=%u took=%llu ms\n", listed, found, unopened, walk);
+    if (unopened != 0) {
+        std::vector<DWORD> parents{root.info.dwProcessId};
+        for (uint32_t i = 0; i < found && i < handles.size(); ++i) {
+            parents.push_back(GetProcessId(handles[i]));
+        }
+        print_unopened(parents);
+    }
+    wk_close_handles(handles.data(), found);
     CHECK(listed == WK_OK && found == kDepth && unopened == 0);
     CHECK(walk < 5000);
 
@@ -545,7 +592,8 @@ void test_big_tree() {
     const wk_status status = wk_send_tree(root.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t);
     const ULONGLONG took = GetTickCount64() - started;
     std::printf("big tree: status=%d count=%u took=%llu ms\n", status, t.count, took);
-    CHECK(status == WK_OK && t.count == kDepth + 1 && entries != nullptr);
+    CHECK(all_opened(t, entries, root.info.dwProcessId) && status == WK_OK && t.count == kDepth + 1 &&
+          entries != nullptr);
     if (entries != nullptr && t.count == kDepth + 1) {
         CHECK(entries[0].pid == leaf && entries[kDepth].pid == root.info.dwProcessId); /* deepest first */
         for (uint32_t i = 0; i < t.count; ++i) {
@@ -590,7 +638,7 @@ void test_late_children() {
     DWORD late[2] = {0, 0};
     CHECK(read_pid(g_dir + L"\\swll.ready", 1000, late[0]) && read_pid(g_dir + L"\\swllc.ready", 1000, late[1]));
     std::printf("late children: count=%u unopened=%u\n", t.count, t.unopened);
-    CHECK(t.count == 3 && t.unopened == 0);
+    CHECK(all_opened(t, entries, pid) && t.count == 3);
     for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
         const wk_process_result& r = entries[i];
         std::printf("  pid=%u status=%d method=%u exited=%d forced=%u\n", r.pid, r.status, r.method_used, r.exited,
@@ -630,7 +678,8 @@ void test_late_children_of_root() {
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
     CHECK(wk_send_tree(pid, WK_SIGKILL, &opts, &w, nullptr, &entries, &t) == WK_OK);
-    CHECK(t.count == 1 && t.unopened == 0 && entries != nullptr && entries[0].pid == child && entries[0].exited == 1);
+    CHECK(all_opened(t, entries, pid) && t.count == 1 && entries != nullptr && entries[0].pid == child &&
+          entries[0].exited == 1);
     wk_free_results(entries);
     DWORD late = 0;
     CHECK(read_pid(g_dir + L"\\swrl0.ready", kReadyTimeoutMs, late));
@@ -723,7 +772,7 @@ void check_exited_root(const wk_process_result* entries, const wk_tree_result& t
         std::printf("  pid=%u status=%d method=%u exited=%d forced=%u skipped=%u\n", entries[i].pid, entries[i].status,
                     entries[i].method_used, entries[i].exited, entries[i].forced, entries[i].skipped);
     }
-    CHECK(t.status == WK_OK && t.count == 3 && t.unopened == 0 && entries != nullptr);
+    CHECK(all_opened(t, entries, root) && t.status == WK_OK && t.count == 3 && entries != nullptr);
     if (entries == nullptr || t.count != 3) {
         return;
     }
@@ -814,7 +863,7 @@ void test_exited_cmd(bool by_handle) {
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
     CHECK(send_root(cmd, by_handle, WK_SIGINT, nullptr, w, entries, t) == WK_OK);
-    CHECK(t.count == 2 && t.unopened == 0 && entries != nullptr);
+    CHECK(all_opened(t, entries, cmd.info.dwProcessId) && t.count == 2 && entries != nullptr);
     for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
         std::printf("exited cmd.exe: pid=%u status=%d exited=%d skipped=%u\n", entries[i].pid, entries[i].status,
                     entries[i].exited, entries[i].skipped);
@@ -855,7 +904,7 @@ void test_exited_root_late_children() {
     DWORD late[2] = {0, 0};
     CHECK(read_pid(g_dir + L"\\swgl.ready", 1000, late[0]) && read_pid(g_dir + L"\\swglc.ready", 1000, late[1]));
     std::printf("exited root, late children: count=%u unopened=%u\n", t.count, t.unopened);
-    CHECK(t.count == 3 && t.unopened == 0);
+    CHECK(all_opened(t, entries, cmd.info.dwProcessId) && t.count == 3);
     for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
         CHECK(entries[i].pid == (i == 0 ? left : i < 3 ? late[i - 1] : 0));
         CHECK(entries[i].status == WK_OK && entries[i].exited == 1 && entries[i].forced == 1);
@@ -922,7 +971,7 @@ void test_tree_handle() {
     CHECK(lines_in(g_dir + L"\\swh.signals") == 0 && lines_in(g_dir + L"\\swhc.signals") == 0);
 
     CHECK(wk_send_tree_handle(enough, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
-    CHECK(t.count == 2 && t.unopened == 0 && entries != nullptr);
+    CHECK(all_opened(t, entries, pid) && t.count == 2 && entries != nullptr);
     for (uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
         std::printf("tree by handle: pid=%u status=%d exited=%d\n", entries[i].pid, entries[i].status,
                     entries[i].exited);
@@ -1019,8 +1068,8 @@ void test_held_pid_is_not_reused() {
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
     CHECK(send_root(root, true, WK_SIGINT, nullptr, w, entries, t) == WK_OK);
-    CHECK(t.count == 1 && t.unopened == 0 && entries != nullptr && entries[0].pid == root.info.dwProcessId &&
-          entries[0].status == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(all_opened(t, entries, root.info.dwProcessId) && t.count == 1 && entries != nullptr &&
+          entries[0].pid == root.info.dwProcessId && entries[0].status == WK_ERR_NO_SUCH_PROCESS);
     wk_free_results(entries);
     release(root);
 }
@@ -1051,6 +1100,7 @@ void test_late_locked_child() {
     DWORD late = 0;
     CHECK(read_pid(g_dir + L"\\swkl.ready", 1000, late));
     std::printf("late locked child: count=%u unopened=%u\n", t.count, t.unopened);
+    CHECK(!all_opened(t, entries, pid)); /* prints the locked one */
     CHECK(t.count == 1 && t.unopened == 1 && entries != nullptr && entries[0].pid == pid && entries[0].forced == 1);
     wk_free_results(entries);
     release(root);

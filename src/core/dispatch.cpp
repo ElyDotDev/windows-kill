@@ -123,6 +123,11 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
             continue;
         }
 
+        /* The console methods: a GUI program with a console of its own gets the helper's event too. Asked before the
+           send, which can end the target: the image of a process that has exited can't be read. */
+        const bool to_gui_program =
+            (strategy.method == WK_METHOD_KERNEL32_LOOKUP || strategy.method == WK_METHOD_HELPER_ATTACH) &&
+            request.process != nullptr && is_gui_program(request.process);
         const Outcome outcome = strategy.run(request);
         trace(request.flags, strategy.name, outcome);
 
@@ -141,9 +146,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
             result.win32_error = outcome.win32_error;
             result.reason = WK_REASON_NONE;
             result.notes = outcome.notes | ctrl_c_note;
-            /* The console methods: a GUI program with a console of its own gets the helper's event too. */
-            if ((strategy.method == WK_METHOD_KERNEL32_LOOKUP || strategy.method == WK_METHOD_HELPER_ATTACH) &&
-                request.process != nullptr && is_gui_program(request.process)) {
+            if (to_gui_program) {
                 result.notes |= WK_NOTE_GUI_PROGRAM;
             }
             return result;
