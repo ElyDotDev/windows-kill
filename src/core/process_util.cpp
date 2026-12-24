@@ -432,19 +432,32 @@ bool ignores_ctrl_c(void* process) {
     return (flags & kIgnoreCtrlC) != 0;
 }
 
+std::uint32_t parent_pid(void* process) {
+    const NtQueryInformationProcessFn query = query_process_fn();
+    ProcessBasicInformation info{};
+    if (query == nullptr ||
+        query(static_cast<HANDLE>(process), kProcessBasicInformation, &info, sizeof(info), nullptr) < 0) {
+        return 0;
+    }
+    return static_cast<std::uint32_t>(info.parent_pid);
+}
+
 std::uint32_t target_pid(void* process) {
     return GetProcessId(static_cast<HANDLE>(process));
 }
 
-bool process_start_time(void* process, std::uint64_t& out) {
+bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited) {
     FILETIME created{};
-    FILETIME exited{};
+    FILETIME ended{};
     FILETIME kernel{};
     FILETIME user{};
-    if (!GetProcessTimes(static_cast<HANDLE>(process), &created, &exited, &kernel, &user)) {
+    if (!GetProcessTimes(static_cast<HANDLE>(process), &created, &ended, &kernel, &user)) {
         return false;
     }
     out = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+    if (exited != nullptr) {
+        *exited = (static_cast<std::uint64_t>(ended.dwHighDateTime) << 32) | ended.dwLowDateTime;
+    }
     return true;
 }
 
@@ -632,10 +645,13 @@ WaitState poll_target(void*) {
 bool target_exited(void*) {
     return false;
 }
+std::uint32_t parent_pid(void*) {
+    return 0;
+}
 std::uint32_t target_pid(void*) {
     return 0;
 }
-bool process_start_time(void*, std::uint64_t&) {
+bool process_start_time(void*, std::uint64_t&, std::uint64_t*) {
     return false;
 }
 bool is_console_program(void*) {

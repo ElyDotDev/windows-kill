@@ -24,7 +24,7 @@ struct Tree {
     /* Per handle: the index in `handles` of its parent, or kTarget for the target's own children. */
     std::vector<std::size_t> parent;
     static constexpr std::size_t kTarget = static_cast<std::size_t>(-1);
-    std::uint32_t unopened = 0;
+    std::vector<std::uint32_t> unopened; /* the PIDs of descendants it couldn't open */
 
     Tree() = default;
     ~Tree();
@@ -40,6 +40,16 @@ wk_status walk_tree(void* target, Tree& tree);
 /* Whether `process` has a running child now (one started after it), from a fresh snapshot; true when that
    can't be told. Windows only. */
 bool has_running_child(void* process);
+
+/*
+ * One look for children that `parents` (held handles) started since they were listed: each running one that isn't in
+ * `known` (held handles), the process `root` or this process is opened, checked and added to `found`, up to `room`
+ * handles in all, which the caller has reserved and closes. One that can't be opened, or not told from another
+ * process, has its PID added to `unopened`, once. Returns 0, or the Win32 error that kept it from looking. Throws
+ * std::bad_alloc, with nothing added. Windows only.
+ */
+std::uint32_t open_new_children(const std::vector<void*>& parents, const std::vector<void*>& known, void* root,
+                                std::vector<void*>& found, std::size_t room, std::vector<std::uint32_t>& unopened);
 
 } // namespace wk::core
 

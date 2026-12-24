@@ -81,25 +81,6 @@ long run_cli_output(const std::wstring& cli_exe, const std::wstring& args, const
     return code;
 }
 
-/*
- * The debug privilege in this process's token, which the processes it starts inherit: 0 turns it off, and
- * SE_PRIVILEGE_REMOVED takes it away for good. False if this process doesn't have it.
- */
-bool set_debug_privilege(DWORD attributes) {
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
-        return false;
-    }
-    TOKEN_PRIVILEGES debug{};
-    debug.PrivilegeCount = 1;
-    debug.Privileges[0].Attributes = attributes;
-    const bool set = LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &debug.Privileges[0].Luid) &&
-                     AdjustTokenPrivileges(token, FALSE, &debug, 0, nullptr, nullptr) &&
-                     GetLastError() == ERROR_SUCCESS; /* ERROR_NOT_ALL_ASSIGNED: not in the token */
-    CloseHandle(token);
-    return set;
-}
-
 bool can_open(DWORD pid) {
     const HANDLE probe = OpenProcess(SYNCHRONIZE, FALSE, pid);
     if (probe != nullptr) {

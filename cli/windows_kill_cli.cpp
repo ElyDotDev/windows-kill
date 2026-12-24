@@ -248,7 +248,8 @@ void print_help() {
                 "  --tree             signal the process and all its descendants (children, their\n"
                 "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
                 "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
-                "                     and Ctrl+Break (it goes on when they exit). Not with\n"
+                "                     and Ctrl+Break (it goes on when they exit). When one is ended by\n"
+                "                     force, what it started meanwhile is ended too. Not with\n"
                 "                     --allow-console-wide or --close-ends-process\n"
                 "  --descendants-only signal its descendants only; exit 3 if it has none\n"
                 "  --end-batch-prompt  with --tree or --descendants-only: if a child of a skipped cmd.exe\n"
@@ -665,6 +666,10 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     const auto waited_for = [](const wk_process_result& e) {
         return e.skipped != 0 || wk_succeeded(e.status);
     };
+    /* Started after the listing, under a process --force-after ended: ended too, never sent the signal. */
+    const auto late = [sig](const wk_process_result& e) {
+        return sig != WK_SIGKILL && e.status == WK_OK && e.method_used == WK_METHOD_TERMINATE;
+    };
     for (const wk_process_result& entry : entries) {
         const unsigned long entry_pid = entry.pid;
         if (entry.skipped != 0) {
@@ -687,6 +692,12 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
             }
             continue;
         }
+        if (late(entry)) {
+            if (!g_json) {
+                std::printf("Process %lu was started during the call by one that was ended: ending it.\n", entry_pid);
+            }
+            continue;
+        }
         if (!g_json) {
             print_result(entry, sig, entry_pid);
         }
@@ -698,7 +709,7 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     if (wait_requested) {
         if (force_after_ms >= 0) {
             for (const wk_process_result& entry : entries) {
-                if (waited_for(entry)) {
+                if (waited_for(entry) && !late(entry)) {
                     report_force(entry, static_cast<unsigned long>(force_after_ms));
                 }
             }

@@ -226,7 +226,7 @@ export type KillTreeEntry = KillResult & {
 interface KillTreeResultCommon {
   pid: number;
   signal: string | number;
-  /** Deepest first; the process itself last (unless descendantsOnly). */
+  /** Deepest first, then the process itself (unless descendantsOnly), then children a forced end found later. */
   processes: KillTreeEntry[];
 }
 
