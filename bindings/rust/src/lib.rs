@@ -18,6 +18,8 @@
 
 use std::ffi::CStr;
 use std::fmt;
+#[cfg(windows)]
+use std::os::raw::c_void;
 use std::path::Path;
 use std::ptr;
 use std::sync::{Arc, OnceLock};
@@ -749,8 +751,8 @@ fn set_library_helper_dir(_dir: &Path) -> Result<(), Error> {
 
 /// Once per process: the carried helpers, written to a cache folder (each checked byte for byte, and
 /// replaced if it differs), and the library pointed there. If that fails, the methods that need a helper
-/// report it missing; the others still work. Not in an elevated process: the cache is in the user's own
-/// profile, where their unelevated programs could swap a helper for one that would then run elevated.
+/// report it missing; the others still work. Not if elevated: the cache is in the user's own profile, where
+/// their other programs could swap a helper for one that would then run with this process's rights.
 fn ensure_helpers() {
     HELPERS_READY.get_or_init(|| {
         if let Some(dir) = helper_cache() {
@@ -759,7 +761,8 @@ fn ensure_helpers() {
     });
 }
 
-/// The cache folder with the carried helpers written to it, or None: none carried, elevated, or not writable.
+/// The cache folder with the carried helpers written to it, or None: none carried, elevated, no absolute
+/// LOCALAPPDATA, or not writable.
 fn helper_cache() -> Option<std::path::PathBuf> {
     if HELPERS.is_empty() || elevated() {
         return None;
@@ -767,32 +770,40 @@ fn helper_cache() -> Option<std::path::PathBuf> {
     write_helpers()
 }
 
-/// Whether this process runs elevated (or that can't be told: then as if it did, the safe side).
+#[cfg(windows)]
+#[link(name = "advapi32")]
+extern "system" {
+    fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+    fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
+}
+#[cfg(windows)]
+extern "system" {
+    fn GetCurrentProcess() -> *mut c_void;
+    fn CloseHandle(handle: *mut c_void) -> i32;
+}
+#[cfg(windows)]
+const TOKEN_QUERY: u32 = 0x0008;
+
+/// Whether this process runs elevated or with uiAccess (or that can't be told: then as if it did, the safe side).
 #[cfg(windows)]
 fn elevated() -> bool {
-    use std::os::raw::c_void;
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
-        fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32)
-            -> i32;
-    }
-    extern "system" {
-        fn GetCurrentProcess() -> *mut c_void;
-        fn CloseHandle(handle: *mut c_void) -> i32;
-    }
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_ELEVATION: u32 = 20;
     let mut token = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return true;
     }
-    let mut elevation = 0u32;
-    let mut size = 0u32;
-    let info = (&mut elevation as *mut u32).cast();
-    let ok = unsafe { GetTokenInformation(token, TOKEN_ELEVATION, info, 4, &mut size) };
+    let elevated = counts_as_elevated(|class| token_flag(token, class));
     unsafe { CloseHandle(token) };
-    ok == 0 || elevation != 0
+    elevated
+}
+
+/// A DWORD of the token's, such as TokenElevation. None if it can't be read.
+#[cfg(windows)]
+fn token_flag(token: *mut c_void, class: u32) -> Option<u32> {
+    let mut value = 0u32;
+    let mut size = 0u32;
+    let info = (&mut value as *mut u32).cast();
+    let ok = unsafe { GetTokenInformation(token, class, info, 4, &mut size) };
+    (ok != 0).then_some(value)
 }
 
 #[cfg(not(windows))]
@@ -800,9 +811,45 @@ fn elevated() -> bool {
     false
 }
 
+/// Whether a token has more rights than the user's ordinary programs: it is elevated, or has the uiAccess flag,
+/// which lets a program control elevated windows. A flag that can't be read (None) counts as set.
+#[cfg(any(windows, test))]
+fn counts_as_elevated(token_flag: impl Fn(u32) -> Option<u32>) -> bool {
+    const TOKEN_ELEVATION: u32 = 20;
+    const TOKEN_UI_ACCESS: u32 = 26;
+    [TOKEN_ELEVATION, TOKEN_UI_ACCESS]
+        .iter()
+        .any(|class| token_flag(*class) != Some(0))
+}
+
+/// Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
+/// rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+fn is_absolute_folder(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let path = text.as_bytes();
+    let separator = |c: u8| c == b'\\' || c == b'/';
+    let drive = path.len() >= 3 && path[0].is_ascii_alphabetic() && path[1] == b':' && separator(path[2]);
+    let mut unc = path.len() >= 5 && separator(path[0]) && separator(path[1]) && !separator(path[2]);
+    if unc {
+        let i = path[2..]
+            .iter()
+            .position(|c| separator(*c))
+            .map_or(path.len(), |n| n + 2);
+        let device = i == 3 && (path[2] == b'?' || path[2] == b'.');
+        unc = !device && i + 1 < path.len() && !separator(path[i + 1]);
+    }
+    (drive || unc) && text.encode_utf16().count() < 32767
+}
+
 fn write_helpers() -> Option<std::path::PathBuf> {
+    write_helpers_in(Path::new(&std::env::var_os("LOCALAPPDATA")?))
+}
+
+fn write_helpers_in(base: &Path) -> Option<std::path::PathBuf> {
     // Never the temp folder: other users may write there, and swap a helper before it runs.
-    let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    if !is_absolute_folder(base) {
+        return None;
+    }
     let dir = base.join("windows-kill").join(format!(
         "{}-{}-{HELPERS_HASH}",
         env!("CARGO_PKG_VERSION"),
@@ -1176,6 +1223,78 @@ mod tests {
         if !HELPERS.is_empty() {
             assert_eq!(helper_cache().is_none(), elevated());
         }
+    }
+
+    /// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+    #[test]
+    fn only_an_absolute_folder_is_written_to() {
+        let long = |length| format!("C:\\{}", "a".repeat(length));
+        for path in [
+            r"C:\helpers",
+            "c:/helpers",
+            r"\\server\share",
+            "//server/share/helpers/",
+            r"\\.a\share",
+            &long(32763),
+        ] {
+            assert!(is_absolute_folder(Path::new(path)), "{path}");
+        }
+        for path in [
+            "",
+            "C:",
+            r"1:\helpers",
+            r"relative\helpers",
+            r"\no-drive",
+            r"\\server",
+            r"\\server\",
+            r"\\\share",
+            r"\\?\C:\helpers",
+            "//?/C:/helpers",
+            r"\\.\C:\helpers",
+            r"\\?\UNC\server\share",
+            &long(32767),
+        ] {
+            assert!(!is_absolute_folder(Path::new(path)), "{path}");
+        }
+    }
+
+    /// A relative LOCALAPPDATA would put the helpers under the current folder: refused, with nothing written.
+    #[test]
+    fn a_relative_folder_is_not_written_to() {
+        let relative = format!("wk-relative-{}", std::process::id()); // no other run's folder
+        let device = format!(r"\\?\{}", std::env::temp_dir().join(&relative).display());
+        for base in [&relative, &device] {
+            assert!(!Path::new(base).exists(), "{base} is there already");
+            assert_eq!(write_helpers_in(Path::new(base)), None);
+            assert!(!Path::new(base).exists(), "{base}");
+        }
+    }
+
+    /// An elevated token, one with uiAccess, and one with a flag that can't be read (None).
+    #[test]
+    fn ui_access_counts_as_elevated() {
+        assert!(!counts_as_elevated(|_| Some(0)));
+        // TokenElevation and TokenUIAccess
+        for class in [20, 26] {
+            assert!(counts_as_elevated(|c| Some(u32::from(c == class))), "{class} set");
+            assert!(counts_as_elevated(|c| (c != class).then_some(0)), "{class} unreadable");
+        }
+    }
+
+    /// The uiAccess flag can be read, and this program doesn't have it; an unreadable token counts as elevated.
+    #[cfg(windows)]
+    #[test]
+    fn the_ui_access_flag_is_read() {
+        const UI_ACCESS: u32 = 26; // TokenUIAccess
+        let mut token = ptr::null_mut();
+        assert_ne!(
+            unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) },
+            0
+        );
+        let flag = token_flag(token, UI_ACCESS);
+        unsafe { CloseHandle(token) };
+        assert_eq!(flag, Some(0));
+        assert!(counts_as_elevated(|class| token_flag(ptr::null_mut(), class)));
     }
 
     #[cfg(windows)]
