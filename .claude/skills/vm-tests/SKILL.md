@@ -5,13 +5,14 @@ description: Run windows-kill's existing Windows VM test workflow (scripts/run-v
 
 # VM tests
 
-Use the existing scripts as they are. There is no option to pick VMs or tests: don't invent one, and don't
-edit `scripts/vm-hosts.txt`, SSH settings, keys or the VMs' setup.
+Use the existing scripts as they are. `WK_VMS` picks the VMs; there is no option to pick tests: don't invent
+one, and don't edit `scripts/vm-hosts.txt`, SSH settings, keys or the VMs' setup.
 
 ## Before a run: ask
 
-State what will happen, then wait for an explicit yes. A run, on every VM listed in
-`scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`):
+State what will happen and on which VMs, then wait for an explicit yes. A run, on every VM listed in
+`scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`), or only on those that
+`WK_VMS` names:
 
 - creates `C:\wk\<branch>`, the current branch's own folder (`feat/x` is `feat-x`), or empties the one an
   earlier run left;
@@ -35,6 +36,8 @@ into it first.
    `WK_KEY='<Windows path of the VM key>' scripts/run-vm-tests.sh out/check-mingw out/check-mingw32`
    - `WK_KEY` comes from the maintainer or their environment. Never read, print or copy the key itself.
    - `WK_SSH_DIR` (where `ssh.exe` and `scp.exe` are) and `WK_VM_JOBS` (how many VMs at once) are optional.
+   - `WK_VMS=wk-win11` runs only that VM; separate several names with commas or spaces. A name that isn't in
+     the hosts file is an error, and nothing is sent. A release needs a run on every VM, without `WK_VMS`.
    - Without the x86 tree, no x86 test runs: say so.
 3. It takes several minutes. Run it in the background and wait for it to exit; don't poll it.
 
@@ -47,7 +50,8 @@ code and time), skipped checks, and for a failure its `FAILED` lines and last ou
 The `== overview` section has one line per VM.
 
 The exit code alone can't be trusted: 1 means a test failed **or** a VM didn't finish (2 is a setup error,
-such as no hosts file or no binaries). Quote each VM's overview line, and classify each VM:
+such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each VM's overview line, and
+classify each VM:
 
 - **passed:** `SUMMARY: N passed, 0 failed, 0 timed out, of N; K with skipped checks`. Say "passed the VM
   subset (N tests)", and list the skipped checks.
@@ -57,10 +61,10 @@ such as no hosts file or no binaries). Quote each VM's overview line, and classi
   in the overview. Not a test failure.
 - **interrupted:** the run stopped (exit 130 or 143, or no overview), or a VM printed `not-finished` (no
   result within about an hour). Its task may still be running on the VM.
-- **not run:** a VM not in the hosts file, x86 tests with no line in the output, and everything outside the
-  fixed subset in `scripts/run-vm-tests.ps1`. CTest (`CMakeLists.txt`) also has `stress`, `service`,
-  `scenarios`, `abi`, `c_header` and `cli_*` usage tests that the VM script lacks (compare its
-  `Invoke-Test` lines); every binding's tests are outside it too.
+- **not run:** a VM not in the hosts file, or named in the overview's `left out by WK_VMS` line; x86 tests
+  with no line in the output, and everything outside the fixed subset in `scripts/run-vm-tests.ps1`. CTest
+  (`CMakeLists.txt`) also has `stress`, `service`, `scenarios`, `abi`, `c_header` and `cli_*` usage tests that
+  the VM script lacks (compare its `Invoke-Test` lines); every binding's tests are outside it too.
 
 Never describe a passing run as "all Windows tests passed": it is the VM subset, on those VMs, for that
 build.

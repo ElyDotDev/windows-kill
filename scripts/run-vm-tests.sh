@@ -9,13 +9,14 @@
 #   WK_SSH_DIR   folder with ssh.exe and scp.exe   (default /mnt/c/Windows/System32/OpenSSH)
 #   WK_KEY       Windows path of the private key    (default C:\Users\<you>\.ssh\wk_vm_key)
 #   WK_VM_JOBS   how many VMs run at once            (default: all of them; 1 runs them one by one)
+#   WK_VMS       the VMs to run on, by name, separated by commas or spaces (default: every VM in the file)
 # The VMs are listed in scripts/vm-hosts.txt (not committed), one per line: "<name> <user>@<ip>". A worktree
 # without the file uses the main checkout's.
 # The VMs run in parallel. Results are printed per VM, in the file's order, once all are done (each test's
 # status and time, the checks it skipped, and for a failure its FAILED lines and the end of its output),
-# then an overview line per VM. Each branch has its own folder on the VMs, C:\wk\<branch>, emptied at the start of
-# its run; it keeps test-results.txt and every test's full output in test-out-<name>.txt. Exits 1 if a test
-# failed or a VM didn't finish.
+# then an overview line per VM, and the VMs that WK_VMS left out. Each branch has its own folder on the VMs,
+# C:\wk\<branch>, emptied at the start of its run; it keeps test-results.txt and every test's full output in
+# test-out-<name>.txt. Exits 1 if a test failed or a VM didn't finish.
 # One run at a time, across all worktrees of this clone: a second one waits. The suites share each VM's desktop
 # session, and some tests measure time.
 
@@ -84,15 +85,27 @@ run_vm() {
     ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 600;$i++){ if (Test-Path '"$dir"'\test-results.txt) { if (Select-String -Path '"$dir"'\test-results.txt -Pattern CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path '"$dir"'\test-results.txt) { Get-Content '"$dir"'\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
 }
 
+vms="${WK_VMS:-}"
+read -rd "" -a wanted <<< "${vms//,/ }" # -d "": to the end, not only the first line
 names=()
 targets=()
+left_out=()
+known=" "
 while read -r name target <&3; do
     [[ -z "${name:-}" ]] && continue
     case "$name" in \#*) continue ;; esac
+    known+="$name "
+    if [[ -n "$vms" && " ${wanted[*]} " != *" $name "* ]]; then
+        left_out+=("$name")
+        continue
+    fi
     names+=("$name")
     targets+=("$target")
 done 3< "$hosts"
-[[ "${#names[@]}" -gt 0 ]] || { echo "no VMs in $hosts"; exit 2; }
+for name in "${wanted[@]}"; do
+    [[ "$known" == *" $name "* ]] || { echo "WK_VMS: no VM named $name in $hosts; it has:$known"; exit 2; }
+done
+[[ "${#names[@]}" -gt 0 ]] || { echo "no VMs: none in $hosts, or no name in WK_VMS"; exit 2; }
 
 jobs_max="${WK_VM_JOBS:-${#names[@]}}"
 case "$jobs_max" in '' | *[!0-9]*) echo "WK_VM_JOBS must be a positive number"; exit 2 ;; esac
@@ -140,4 +153,5 @@ for i in "${!names[@]}"; do
     printf '  %-16s %-55s %s\n' "${names[$i]}" "${machine:-?}" "${summary:-did not finish}"
     if [[ -z "$summary" ]] || ! grep -q ' 0 failed, 0 timed out,' <<< "$summary"; then failed=1; fi
 done
+[[ "${#left_out[@]}" -eq 0 ]] || echo "  not run, left out by WK_VMS: ${left_out[*]}"
 exit "$failed"
