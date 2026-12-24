@@ -7,6 +7,7 @@ Still a beta: details may change before 4.0.0.
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
+- `WK_VMS=wk-win11 scripts/run-vm-tests.sh …` runs only the VMs it names. A name that isn't in `vm-hosts.txt` is an error before anything is sent, and the overview names the VMs left out. Without it, every VM runs, as before.
 
 ## 4.0.0-beta.20
 
