@@ -1,14 +1,16 @@
 # The shared scenarios (tests/vectors/scenarios.json), each a real send through this module. They run where
 # WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
-# they're skipped. The target is the machine's architecture, as the module's windows-kill.exe is.
+# they're skipped, or fail with WK_SCENARIOS_REQUIRED. The target is the machine's architecture, as the
+# module's windows-kill.exe is.
 
 BeforeDiscovery {
     $vectors = Get-Content (Join-Path $PSScriptRoot '..\..\..\tests\vectors\scenarios.json') -Raw | ConvertFrom-Json
     $script:scenarios = @($vectors.scenarios | ForEach-Object { @{ S = $_; Name = $_.name } })
-    $script:noTarget = -not $env:WK_SCENARIO_TARGETS
+    $script:skip = -not $env:WK_SCENARIO_TARGETS -and -not $env:WK_SCENARIOS_REQUIRED
 }
 
 BeforeAll {
+    if (-not $env:WK_SCENARIO_TARGETS) { throw 'WK_SCENARIO_TARGETS is not set' }
     Import-Module (Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1') -Force
     $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
     $arch = switch ($native) { 'ARM64' { 'arm64' } 'AMD64' { 'x64' } default { 'x86' } }
@@ -17,7 +19,7 @@ BeforeAll {
 
 # No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
 Describe 'Shared scenarios' {
-    It '<Name>' -ForEach $script:scenarios -Skip:($script:noTarget) {
+    It '<Name>' -ForEach $script:scenarios -Skip:($script:skip) {
         $tpid = [int]((& $script:target $S.target) | Select-Object -First 1)
         $LASTEXITCODE | Should -Be 0
         $actual = @{}
