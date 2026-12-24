@@ -101,3 +101,5 @@ class WindowsKillConan(ConanFile):
         elif stdcpp_library(self):
             # The static library is C++ inside: a C program links the C++ runtime for it.
             self.cpp_info.system_libs.append(stdcpp_library(self))
+        if self.settings.os == "Windows" and not self.options.shared:
+            self.cpp_info.system_libs.extend(["user32", "advapi32"])  # WK_CORE_SYSTEM_LIBS in CMakeLists.txt
