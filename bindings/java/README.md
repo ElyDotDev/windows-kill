@@ -44,6 +44,13 @@ A process started in a new process group without a console of its own (and anyth
 
 The JAR carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`) for each architecture, and loads them through [JNA](https://github.com/java-native-access/jna). On first use it writes the ones for your JVM's architecture to `%LOCALAPPDATA%\windows-kill\java-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there. A process running elevated never uses that folder, since the user's unelevated programs can write there and could swap the DLL for one that would then run elevated: give it a folder only administrators can write, holding the DLL and helpers, with `-Dwindowskill.dir=<folder>`. That property also works for anyone who keeps the files elsewhere.
 
+JNA has a DLL of its own, `jnidispatch.dll`, and by default it unpacks that one to the user's temp folder, where the user's unelevated programs can write too. An elevated process needs two more settings, on the `java` command line, since JNA reads them when it loads:
+
+- `-Djna.boot.library.path=<folder>`: JNA loads `jnidispatch.dll` from this folder. Only administrators should be able to write there; it can be the same folder as above.
+- `-Djna.nounpack=true`: if the DLL isn't there or can't be loaded, JNA fails instead of unpacking its own copy.
+
+Copy `jnidispatch.dll` from the `jna-<version>.jar` your program uses (a JAR is a zip file), and again when you update JNA. In the JAR it is in `com/sun/jna/win32-x86-64/` for x64 Java, `com/sun/jna/win32-x86/` for x86 and `com/sun/jna/win32-aarch64/` for ARM64.
+
 On Java 24 and later, JNA's native access prints a warning unless the JVM runs with `--enable-native-access=ALL-UNNAMED`.
 
 ## Code signing policy
