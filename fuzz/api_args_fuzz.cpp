@@ -68,17 +68,18 @@ bool options_valid(const std::vector<std::uint8_t>* o) {
     return methods != WK_METHOD_NONE && (methods & ~kKnownMethods) == 0 && (flags & ~kKnownFlags) == 0;
 }
 
-/* An input struct: 0 or its own size and up, whole fields, at most 4096, unknown fields 0. */
-bool sized(const std::vector<std::uint8_t>& s, std::size_t own) {
+/* An input struct: 0 or its 4.0 size and up, whole fields, at most 4096, unknown fields 0. */
+bool sized(const std::vector<std::uint8_t>& s, std::uint32_t size_4_0, std::size_t own) {
     const std::uint32_t size = field(s, 0);
-    return size == 0 || (size >= own && size <= 4096 && size % 4 == 0 && tail_zero(s, size, own));
+    return size == 0 || (size >= size_4_0 && size <= 4096 && size % 4 == 0 && tail_zero(s, size, own));
 }
 
 bool wait_valid(const std::vector<std::uint8_t>* w, wk_signal sig) {
     if (w == nullptr) {
         return true;
     }
-    if (!sized(*w, sizeof(wk_wait_options)) || field(*w, offsetof(wk_wait_options, tree_flags)) != 0) {
+    if (!sized(*w, WK_WAIT_OPTIONS_SIZE_4_0, sizeof(wk_wait_options)) ||
+        field(*w, offsetof(wk_wait_options, tree_flags)) != 0) {
         return false;
     }
     const std::uint32_t wait = field(*w, offsetof(wk_wait_options, wait_ms));
@@ -148,8 +149,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             pid, sig, opts_ptr, with_wait ? reinterpret_cast<const wk_wait_options*>(wait_buffer.data()) : nullptr,
             nullptr, reinterpret_cast<wk_process_result*>(result.data()));
         const std::uint32_t asked = field(result, 0); /* an output: no upper bound, its tail is the caller's */
-        const bool valid = (asked == 0 || (asked >= sizeof(wk_process_result) && asked % 4 == 0)) && pid_ok && sig_ok &&
-                           options_valid(opts) && wait_valid(with_wait ? &wait_buffer : nullptr, sig);
+        const bool valid = (asked == 0 || (asked >= WK_PROCESS_RESULT_SIZE_4_0 && asked % 4 == 0)) && pid_ok &&
+                           sig_ok && options_valid(opts) && wait_valid(with_wait ? &wait_buffer : nullptr, sig);
         check((status == WK_ERR_INVALID_ARGUMENT) == !valid);
     }
     return 0;
