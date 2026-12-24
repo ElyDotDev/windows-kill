@@ -20,6 +20,9 @@ Still a beta: details may change before 4.0.0.
 ### Rust package
 - With MSVC, the C++ library in the crate is compiled with `/EHsc`, as the DLL is. Without it, running out of memory could leak a handle.
 
+### Documentation
+- docs/security.md said that windows-kill never works around a refusal. It now says what happens: when Windows refuses one delivery method, the next one the caller allowed may be tried, with the caller's own rights, and the refusal is reported if none works. The README says the same.
+
 ### Contributing
 - `AGENTS.md` says how to work on several branches at once: one worktree per task, which work can't overlap, and how to update a branch.
 - `scripts/run-vm-tests.sh` gives each branch its own folder on the VMs (`C:\wk\<branch>`), emptied before a run, so no test of an older build runs. A second run waits for the first instead of ending it, and a worktree uses the main checkout's `vm-hosts.txt`.
