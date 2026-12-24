@@ -356,7 +356,7 @@ pub struct KillResult {
     pub gui_program: bool,
 }
 
-/// Why a signal wasn't sent.
+/// Why a call failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
@@ -368,7 +368,8 @@ pub enum ErrorKind {
     NotAttached,
     /// Every enabled method failed before delivering; [`Error::reason`] says why.
     MethodUnavailable,
-    /// An unexpected Windows error ([`Error::win32_error`]), or not on Windows.
+    /// An unexpected Windows error ([`Error::win32_error`]), or not on Windows. The signal may have been sent: see
+    /// [`Error`].
     System,
     /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
     Cancelled,
@@ -392,7 +393,10 @@ pub enum Reason {
     Other(i32),
 }
 
-/// A signal that wasn't sent, or a tree that couldn't be listed.
+/// A signal that wasn't sent, or a tree that couldn't be listed. With [`ErrorKind::System`] the signal may have been
+/// sent all the same: the result's `method` is then the method whose outcome is unknown (its helper timed out, say),
+/// and sending again could signal the process twice. With `method: None`, nothing was sent; [`stop_service`] never
+/// names a method, so there it doesn't tell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
@@ -400,6 +404,11 @@ pub struct Error {
     pub reason: Option<Reason>,
     /// The Windows error behind it, 0 if none.
     pub win32_error: u32,
+    /// What else is known about the process: for a stopped service whose status then couldn't be read, `forced`
+    /// tells whether its process was ended; `ctrl_c_ignored` is set for a [`Signal::Int`] that failed too. `None` for
+    /// a tree that couldn't be listed, for [`exists`], and for a call refused before it reached the library. Added in
+    /// 4.0.0-beta.21.
+    pub result: Option<KillResult>,
     status: sys::wk_status,
 }
 
@@ -431,6 +440,7 @@ impl Error {
             pid,
             reason,
             win32_error,
+            result: None,
             status,
         }
     }
@@ -477,10 +487,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 fn outcome(r: &sys::wk_process_result) -> Result<KillResult, Error> {
-    if r.status != sys::WK_OK && r.status != sys::WK_REQUESTED {
-        return Err(Error::new(r.status, r.pid, r.reason, r.win32_error));
-    }
-    Ok(KillResult {
+    let result = KillResult {
         pid: r.pid,
         method: Method::from_bit(r.method_used),
         requested: r.status == sys::WK_REQUESTED,
@@ -491,12 +498,19 @@ fn outcome(r: &sys::wk_process_result) -> Result<KillResult, Error> {
         ctrl_c_ignored: r.notes & sys::WK_NOTE_CTRL_C_IGNORED != 0,
         sent_break: r.notes & sys::WK_NOTE_SENT_BREAK != 0,
         gui_program: r.notes & sys::WK_NOTE_GUI_PROGRAM != 0,
-    })
+    };
+    if r.status != sys::WK_OK && r.status != sys::WK_REQUESTED {
+        return Err(Error {
+            result: Some(result),
+            ..Error::new(r.status, r.pid, r.reason, r.win32_error)
+        });
+    }
+    Ok(result)
 }
 
 /// Sends `signal` to process `pid`, then (with [`Options::wait`] or [`Options::force_after`]) waits for it.
 /// `Err` when no method reported the signal sent; with [`ErrorKind::System`] from the helper method, it may
-/// have arrived all the same (the helper ended before it could say). A process still running after the wait
+/// have arrived all the same (the helper ended before it could say; see [`Error`]). A process still running after the wait
 /// is `Ok` with `exited: Some(false)`.
 pub fn kill(pid: u32, signal: Signal, options: &Options) -> Result<KillResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
@@ -1052,6 +1066,24 @@ mod tests {
                 assert_eq!(field, notes == *bit, "notes {notes:#x}, bit {bit:#x}");
             }
         }
+    }
+
+    /// An error keeps what the library knows: a helper whose outcome is unknown, a service's process ended before the
+    /// read of its status failed.
+    #[test]
+    fn an_error_keeps_the_rest_of_the_result() {
+        let err = outcome(&sys::wk_process_result {
+            method_used: sys::WK_METHOD_HELPER_ATTACH,
+            win32_error: 1460,
+            forced: 1,
+            ..raw_result(sys::WK_ERR_SYSTEM, sys::WK_NOTE_CTRL_C_IGNORED, -1)
+        })
+        .unwrap_err();
+        assert_eq!((err.kind, err.pid, err.win32_error), (ErrorKind::System, 8, 1460));
+        let result = err.result.unwrap();
+        assert_eq!((result.pid, result.method), (8, Some(Method::Helper)));
+        assert_eq!((result.requested, result.exited, result.forced), (false, None, true));
+        assert!(result.ctrl_c_ignored && !result.sent_break);
     }
 
     /// A tree is ok when nothing was unopened and each process got the signal (or had exited) and, waited
