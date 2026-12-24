@@ -9,7 +9,6 @@ The first stable release of the rewrite: the C library, the command line, and th
 ## 4.0.x: fixes and docs
 
 - More recipes: game servers that save on Ctrl+C, kiosk and SCADA restarts, task runners that wait for their tree, services' child processes.
-- Migration notes for users of ctrlc-windows (npm) and dotnet-stop.
 - The packages in more places: Chocolatey, Scoop, winget, vcpkg, Conan Center, MSYS2.
 
 ## 4.1: small library features, each opt-in
