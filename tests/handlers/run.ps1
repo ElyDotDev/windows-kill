@@ -310,6 +310,10 @@ Add-Recipe 'game server, Luanti, ended by force instead' $server '-SIGKILL --all
 Add-Recipe 'game server, Luanti ignores Ctrl+Break' $server '-SIGBREAK --wait=5000' '^$' @{
     ready = $up; exit = 8; stays = $true; limit = 3
 }
+Add-Recipe 'game server, Luanti --console' "$server --console" $send '^$' @{ ready = $up; check = $saved; limit = 70 }
+Add-Recipe 'game server, Luanti --console ignores Ctrl+Break' "$server --console" '-SIGBREAK --wait=5000' '^$' @{
+    ready = $up; exit = 8; stays = $true; limit = 3
+}
 
 $send = Get-RecipeCommand 'Stop a program that has no window'
 $want = '^SIGINT handler; atexit$'
@@ -359,7 +363,7 @@ $answered = {
 }
 $cached = { param($log) @(Get-ChildItem "$log.cache" -File | Where-Object Extension -NE '.lock').Count -gt 0 }
 $llamaCase = @{ before = $cacheFolder; ready = $answered; check = $cached; limit = 70 }
-$group = 0x210 # a console of its own, and a new process group, which turns Ctrl+C off
+$group = 0x200 # a new process group on this script's console, which turns Ctrl+C off
 Add-Recipe 'llama-server' $llamaServer $send '^$' $llamaCase
 Add-Recipe 'llama-server, Ctrl+C' $llamaServer $send.Replace('-SIGBREAK', '-SIGINT') '^$' $llamaCase
 Add-Recipe 'llama-server, new process group' $llamaServer $send '^$' ($llamaCase + @{ console = $group })
