@@ -3,6 +3,7 @@
  *   stops  on SERVICE_CONTROL_STOP, reports SERVICE_STOPPED and exits
  *   slow   as stops, but half a second after SERVICE_CONTROL_STOP: a wait for it is polling by then
  *   hangs  on SERVICE_CONTROL_STOP, reports SERVICE_STOP_PENDING and never stops (for force_after)
+ *   refuses  runs, and accepts no stop
  *   dies   on SERVICE_CONTROL_STOP, its process ends in the handler
  *   blocks         its handler returns from SERVICE_CONTROL_STOP, and the service stops, only once the event
  *                  Global\\<service name> is set: until then the stop has no answer. The same for control 200. Each
@@ -22,6 +23,7 @@ bool g_hangs = false;
 bool g_slow = false;
 bool g_blocks = false;
 bool g_dies = false;
+bool g_refuses = false;
 constexpr DWORD kBusyControl = 200; /* one of the user's own: 128 to 255 */
 DWORD g_type = SERVICE_WIN32_OWN_PROCESS;
 std::wstring g_name;
@@ -30,7 +32,7 @@ void report(DWORD state, DWORD wait_hint = 0) {
     SERVICE_STATUS status{};
     status.dwServiceType = g_type;
     status.dwCurrentState = state;
-    status.dwControlsAccepted = state == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP : 0;
+    status.dwControlsAccepted = state == SERVICE_RUNNING && !g_refuses ? SERVICE_ACCEPT_STOP : 0;
     status.dwWaitHint = wait_hint;
     SetServiceStatus(g_status_handle, &status);
 }
@@ -97,6 +99,7 @@ int wmain(int argc, wchar_t* argv[]) {
     g_hangs = mode == L"hangs";
     g_slow = mode == L"slow";
     g_dies = mode == L"dies";
+    g_refuses = mode == L"refuses";
     g_blocks = mode.starts_with(L"blocks");
     const bool shared = argc == 4 && mode == L"blocks-shared";
     if (shared) {

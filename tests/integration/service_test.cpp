@@ -12,6 +12,8 @@
  *   - with windows-kill.exe given: its --service on a service that stops (--wait: exit 0), one that hangs
  *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended), and the --json line of the
  *     first and the last.
+ *   - one that accepts no stop: WK_ERR_METHOD_UNAVAILABLE, with no wait and no force. One already stopping:
+ *     WK_REQUESTED, or refused with a force.
  * With "unanswered" for the last arguments, only services whose control handler doesn't return from the stop, all at
  * once, since Windows holds each stop up for its own time limit (30 s; 120 s on GitHub's runners), and twice that when
  * the service is alone in its process:
@@ -508,10 +510,26 @@ int wmain(int argc, wchar_t* argv[]) {
                     r.forced);
         CHECK(second == WK_ERR_METHOD_UNAVAILABLE && r.win32_error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL &&
               r.forced == 0);
+        const wk_status third = wk_stop_service(stuck.c_str(), nullptr, &brief, nullptr, &r); /* asked before */
+        CHECK(third == WK_REQUESTED && r.method_used == WK_METHOD_SERVICE_CONTROL && r.win32_error == 0 &&
+              r.exited == 0);
     } else {
         ++failures;
     }
     uninstall(manager, stuck);
+
+    const std::wstring refuses = L"wk-test-refuses-" + tag;
+    if (install(manager, refuses, exe + L" refuses")) {
+        const wk_wait_options wait{sizeof(wk_wait_options), 10000, 1000, 0};
+        const wk_status status = wk_stop_service(refuses.c_str(), nullptr, &wait, nullptr, &r);
+        std::printf("force a service that accepts no stop: status=%d win32_error=%u forced=%u\n", status, r.win32_error,
+                    r.forced);
+        CHECK(status == WK_ERR_METHOD_UNAVAILABLE && r.win32_error == ERROR_INVALID_SERVICE_CONTROL);
+        CHECK(r.method_used == 0 && r.exited == -1 && r.forced == 0); /* nothing asked, so no wait and no force */
+    } else {
+        ++failures;
+    }
+    uninstall(manager, refuses);
 
     if (argc == 4) { /* the command line's --service, on services of its own names */
         const std::wstring cli = argv[2];
@@ -553,19 +571,26 @@ int wmain(int argc, wchar_t* argv[]) {
             ++failures;
         }
         uninstall(manager, cli_forced);
-        const std::wstring cli_dies = L"wk-test-cli-dies-" + tag;
-        if (install(manager, cli_dies, exe + L" dies")) {
-            const long code = run_cli_to_file(cli, L"--json --service=" + cli_dies + L" --wait=10000", json_out);
-            const std::string json = take_text(json_out);
-            std::printf("--service --wait on a service whose process ends in its handler: exit=%ld %s", code,
-                        json.c_str());
-            CHECK(code == 0);
-            CHECK(json.find(R"("status":"requested","win32_error":109,"exited":true,"forced":false})") !=
-                  std::string::npos);
-        } else {
-            ++failures;
+        for (const bool as_json : {true, false}) {
+            const std::wstring cli_dies = (as_json ? L"wk-test-cli-dies-json-" : L"wk-test-cli-dies-") + tag;
+            if (install(manager, cli_dies, exe + L" dies")) {
+                const long code = run_cli_to_file(cli,
+                                                  (as_json ? L"--json --service=" : L"--service=") + cli_dies +
+                                                      L" --wait=10000 --force-after=5000",
+                                                  json_out);
+                const std::string said = take_text(json_out);
+                std::printf("--service on a service whose process ends in its handler: exit=%ld %s", code,
+                            said.c_str());
+                CHECK(code == 0);
+                CHECK(said.find(as_json ? R"("status":"requested","win32_error":109,"exited":true,"forced":false})"
+                                        : " ended its process while it handled the stop (win32 error 109).") !=
+                      std::string::npos);
+                CHECK(said.find("Nothing was ended") == std::string::npos);
+            } else {
+                ++failures;
+            }
+            uninstall(manager, cli_dies);
         }
-        uninstall(manager, cli_dies);
         const long shared = run_cli(cli, L"--service=RpcSs --force-after=1000");
         std::printf("--service --force-after on a shared service: exit=%ld\n", shared);
         CHECK(shared == 2);
