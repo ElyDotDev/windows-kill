@@ -783,6 +783,10 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         return code;
     }
     std::printf("Stop requested. service: %s | pid: %lu\n", shown.c_str(), static_cast<unsigned long>(r.pid));
+    if (r.win32_error != 0) { /* ERROR_SERVICE_REQUEST_TIMEOUT */
+        std::fprintf(stderr, "Service %s did not answer the stop in time (win32 error %lu).\n", shown.c_str(),
+                     static_cast<unsigned long>(r.win32_error));
+    }
     if (r.forced != 0) {
         std::printf("Service %s had not stopped after %ld ms: its process was ended.\n", shown.c_str(), force_after_ms);
     }

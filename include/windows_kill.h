@@ -552,7 +552,8 @@ enum {
  *   1. An attempt to send with one method. A send has one for each method it tries, a tree send that for each process.
  *   2. A forced end, when force_after_ms has passed: signal WK_SIGKILL, method WK_METHOD_TERMINATE.
  *   3. The end of a cmd.exe at its question (WK_TREE_END_BATCH_PROMPT): the same two values.
- *   4. A service stop that was asked for: signal 0, method WK_METHOD_SERVICE_CONTROL, outcome WK_TRACE_REQUESTED.
+ *   4. A service stop that was asked for: signal 0, method WK_METHOD_SERVICE_CONTROL, outcome WK_TRACE_REQUESTED, and
+ *      win32_error ERROR_SERVICE_REQUEST_TIMEOUT if the service didn't answer it in time.
  */
 typedef struct wk_trace_event {
     /*
@@ -663,7 +664,7 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * call, say), nothing is sent: WK_ERR_CANCELLED, since 4.0.0-beta.20. One set at the very moment of the send
  * may come too late, and a tree that has begun to get the signal gets all of it. A signal already sent can't
  * be taken back: that includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part
- * of the signal.
+ * of the signal, and the time a service takes to answer its stop (see wk_stop_service).
  * wk_send_wait, wk_send_tree, their _handle forms and wk_stop_service check in one order, since 4.0.0-beta.22:
  *   1. the arguments themselves (a PID, signal or options that can't be right, a NULL handle, no service name):
  *      WK_ERR_INVALID_ARGUMENT, cancel set or not;
@@ -865,6 +866,19 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * can't be read during the wait (the service deleted, say), the wait ends there with WK_ERR_SYSTEM, though the stop
  * was asked for: exited -1, win32_error says why, and nothing is forced from then on (forced is 1 if its process was
  * ended before that read failed).
+ *
+ * A service that doesn't answer: Windows gives its control handler 30 seconds to return, or what the machine's
+ * ServicesPipeTimeout setting says, and the call can't return before. Seen on Windows Server 2022 and 2025: it takes
+ * twice as long for a service with a process of its own, which Windows then ends by itself, and longer still while the
+ * service's process is busy with another control. A hanging service in another process doesn't hold it up. Such a stop
+ * was asked for, but whether the service acts on it isn't known. Since 4.0.0-beta.22 it is WK_REQUESTED as any other,
+ * with win32_error ERROR_SERVICE_REQUEST_TIMEOUT (1053), and the wait and the force follow; before, it was
+ * WK_ERR_SYSTEM, with neither. So:
+ *   - wait_ms and force_after_ms count from when Windows has taken the stop or given up on it, and the call can take
+ *     that much longer than they say. Without a wait too.
+ *   - A cancel doesn't end that time. One set during it ends the wait as soon as it starts, and nothing is forced.
+ *   - Reading the service's status, before the stop and during the wait, is held up in the same way while another
+ *     program's stop of it is unanswered.
  *
  * opts (may be NULL): methods must be WK_METHOD_DEFAULT and close_end_ms 0; of the flags, only WK_FLAG_DEBUG_TRACE
  * and WK_FLAG_CTRL_C_EXIT_CODE are taken. Anything else is WK_ERR_INVALID_ARGUMENT.

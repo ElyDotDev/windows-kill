@@ -475,6 +475,13 @@ if(WK_BUILD_TESTS)
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
+        # Services that don't answer their stop: 4 minutes on GitHub's runners, 1 with Windows' own time limit. So once,
+        # in the 64-bit build, and it skips itself on a pull request: a push, the scheduled runs and one by hand run it.
+        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+            add_test(NAME service_unanswered COMMAND wk_service_test $<TARGET_FILE:wk_test_service> unanswered)
+            set_tests_properties(service_unanswered PROPERTIES RUN_SERIAL TRUE TIMEOUT 900 SKIP_RETURN_CODE 77
+                                 LABELS integration)
+        endif()
         # The shared scenarios (tests/vectors/scenarios.json) through the CLI; every package runs them too.
         # Not where there's no PowerShell to run it: a cross-build on Linux, which runs no integration test.
         find_program(WK_POWERSHELL NAMES powershell pwsh HINTS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")

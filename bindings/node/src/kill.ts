@@ -1246,7 +1246,10 @@ export interface StopServiceOptions {
   forceAfter?: number | undefined;
   /** forceAfter ends the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT) instead of 1. */
   ctrlCExitCode?: boolean | undefined;
-  /** Promise form only: aborting it ends the wait at once, and the call rejects with an AbortError. */
+  /**
+   * Promise form only: aborting it ends the wait, and the call rejects with an AbortError. At once, but for a service
+   * that doesn't answer the stop: only when Windows gives up on it (30 seconds, on some machines minutes).
+   */
   cancelSignal?: AbortSignal | undefined;
   /** Write what was done to stderr. */
   trace?: boolean | undefined;

@@ -953,22 +953,30 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         return with_status(WK_ERR_CANCELLED, pid);
     }
     SERVICE_STATUS status{};
-    if (!ControlService(service.handle, SERVICE_CONTROL_STOP, &status)) {
-        error = GetLastError();
-        DWORD now_pid = 0;
-        bool now_own = false;
-        if (!(error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL &&
-              service_state(service.handle, &now_pid, &now_own) == SERVICE_STOP_PENDING)) {
-            return service_failed(error, pid); /* nothing was asked */
-        }
+    error = ControlService(service.handle, SERVICE_CONTROL_STOP, &status) ? 0 : GetLastError();
+    if (error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL && service_state(service.handle) == SERVICE_STOP_PENDING) {
+        error = 0; /* asked before, by another */
+    }
+    /*
+     * ERROR_SERVICE_REQUEST_TIMEOUT: no answer from the service's control handler in the time Windows gives it. It was
+     * asked, and may stop yet. A force is safe then: only the service's own process held its stop up, never another
+     * service's (tried on Windows Server 2022 and 2025), and a service to force has its process to itself.
+     */
+    if (error != 0 && error != ERROR_SERVICE_REQUEST_TIMEOUT) {
+        return service_failed(error, pid); /* nothing was asked */
     }
     if ((flags & WK_FLAG_DEBUG_TRACE) != 0) {
         char text[wk::core::kTraceText];
-        std::snprintf(text, sizeof(text), "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=%lu", pid);
-        wk::core::trace({0, pid, 0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED, 0, 0, text});
+        const int n =
+            std::snprintf(text, sizeof(text), "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=%lu", pid);
+        if (error != 0) {
+            std::snprintf(text + n, sizeof(text) - static_cast<std::size_t>(n), " win32_error=%lu (no answer)", error);
+        }
+        wk::core::trace({0, pid, 0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED, error, 0, text});
     }
     wk_process_result r = with_status(WK_REQUESTED, pid);
     r.method_used = WK_METHOD_SERVICE_CONTROL;
+    r.win32_error = error;
     if (w.wait_ms == WK_NO_WAIT) {
         return r;
     }
