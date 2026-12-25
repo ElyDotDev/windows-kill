@@ -120,6 +120,8 @@ Still a beta: details may change before 4.0.0.
 - A pull request that changes only docs runs only the CI jobs that read them. The MSYS2, vcpkg, Conan, Chocolatey, Scoop and winget packages are tested when the recipes, `CMakeLists.txt`, `cmake/`, `include/` or `resources/` change, and on every push to `develop`.
 - All of CI runs each night on the branch in work, and a pull request leaves out the jobs that repeat the same tests on one more version. The nightly run has AddressSanitizer, which was weekly, and longer fuzzing. CONTRIBUTING.md says what runs when.
 - CI tests three more versions: the Rust crate on `x86_64-pc-windows-gnu` (nightly), the Go module on Go 1.21, the oldest that `go.mod` allows, and the Java package on Java 25.
+- A release starts only when all of CI has passed on its commit, and waits for a run that is still going. Before anything is published, every package is tested on ARM64 as shipped; before, only the zip, the npm package and the wheel were. Its jobs have time limits too.
+- The tool that builds the Python wheels is checked by its hash (`hatchling`, and what it needs), like CI's other Python tools. Before, the release downloaded it by its version only.
 
 ## 4.0.0-beta.21
 
