@@ -280,7 +280,7 @@ jobs:
             python -m build --wheel --no-isolation --outdir wheels
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          python -m pip install --force-reinstall (Get-Item wheels/*-win_amd64.whl).FullName
+          python -m pip install --force-reinstall --no-deps --only-binary :all: (Get-Item wheels/*-win_amd64.whl).FullName # nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -540,7 +540,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item ../../shipped/*-win_arm64.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item ../../shipped/*-win_arm64.whl).FullName # nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
       # The files that the publish jobs take, in their places. The crate builds the library from its own copy.
