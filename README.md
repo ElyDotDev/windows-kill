@@ -54,15 +54,15 @@ It works like POSIX `kill`: a signal and a PID. It tells you whether the signal 
 
 ```bash
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2)
-windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -1)
+windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -21)
 windows-kill -SIGCLOSE 4320     # console close
-windows-kill -SIGSHUTDOWN 4320  # shutdown event (or -6)
+windows-kill -SIGSHUTDOWN 4320  # shutdown event
 windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill --explain -SIGINT 4320   # what would that do, and why? nothing is sent
-windows-kill -l                 # list the signals
+windows-kill -l                 # list the signals and their numbers (see docs/signals.md)
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
@@ -104,7 +104,7 @@ windows-kill --service=MyService --wait=30000 --force-after=20000
 ```
 
 ### Process trees
-Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--descendants-only` does only what's under it.
+Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--descendants-only` does only what's under it. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program: see [this recipe](docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin).
 
 ```bash
 windows-kill -SIGINT --tree 4320
@@ -121,7 +121,7 @@ You get one line per process. A process that got a reused PID is never mistaken 
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program may refuse that, say), `--allow-console-wide` lets windows-kill try to send it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell then get it too. If Windows refuses that as well, the result is `permission`. windows-kill itself is never on that console.
 
 ### Which signal to send
-Each language runtime turns these events into its own signals, and acts on them differently: [Which handler each signal reaches](docs/signals.md) has a table for Python, .NET, Go, Java, PowerShell, Node.js and Rust. [Recipes](docs/recipes.md) covers common jobs: stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, an MCP server, testing a shutdown handler in CI, and a JVM thread dump.
+Each language runtime turns these events into its own signals, and acts on them differently: [Which handler each signal reaches](docs/signals.md) has a table for Python, .NET, Go, Java, PowerShell, Node.js and Rust. [Recipes](docs/recipes.md) covers common jobs: stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, an MCP server, testing a shutdown handler in CI, and a JVM thread dump. Writing the program being stopped? [Make your program stop cleanly on Windows](docs/stoppable-programs.md) says which handler to add in C, C++, .NET, Go, Java, Node.js, Python, Rust and PowerShell.
 
 ## How it works
 For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread inside the target at Windows' own Ctrl handler, so the program reacts exactly as it would to the real key press, and nothing else on its console notices. A 64-bit windows-kill reaches 32-bit programs through a small helper, `wk-helper-x86.exe`. This needs permission to create a thread in the target, so a program running as administrator can't be reached this way from one that isn't. From an elevated prompt, `windows-kill.exe` turns on the debug privilege, so it also reaches other accounts' processes and services'; there, [a mistyped PID can hit a system process](docs/security.md#what-it-doesnt-promise). The library never changes its caller's rights.

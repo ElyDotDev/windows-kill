@@ -15,15 +15,15 @@ namespace WindowsKill;
 public enum Signal
 {
     /// <summary>Ctrl+Break (CTRL_BREAK_EVENT).</summary>
-    Break = 1,
+    Break = 21,
     /// <summary>Ctrl+C (CTRL_C_EVENT).</summary>
     Int = 2,
     /// <summary>The console close event, as when the target's console window is closed; to the target only.</summary>
-    Close = 3,
+    Close = 0x101,
     /// <summary>The shutdown event (CTRL_SHUTDOWN_EVENT), as when Windows shuts down or a Windows container stops;
     /// to the target only. .NET apps on the Generic Host run their graceful stop on it (PosixSignal.SIGTERM).
     /// A program without a handler for it is ended. Added in 4.0.0-beta.14.</summary>
-    Shutdown = 6,
+    Shutdown = 0x102,
     /// <summary>Ends the process at once (TerminateProcess), with no cleanup. Its children keep running.</summary>
     Kill = 9,
     /// <summary>Asks the program to close: WM_CLOSE to its windows, or the close event for a console program
