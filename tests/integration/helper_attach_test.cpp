@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 
 #include "windows_kill.h"
@@ -208,11 +209,22 @@ void test_cpp_wrapper(const std::wstring& child_exe, const std::wstring& dir) {
     }
     const auto pid = static_cast<std::uint32_t>(child.info.dwProcessId);
     try {
-        const wk::result r = wk::send(pid, wk::signal::sigint, {wk::method::helper_attach});
+        /* Traced to a function that throws: the send isn't disturbed. */
+        int traced = 0;
+        wk::set_trace([&traced, pid](const wk::trace_event& e) {
+            traced += e.pid == pid && e.signal == wk::signal::sigint && e.method == wk::method::helper_attach &&
+                              e.outcome == wk::trace_outcome::delivered
+                          ? 1
+                          : 0;
+            throw std::runtime_error("from the trace's callback");
+        });
+        const wk::result r = wk::try_send(pid, wk::signal::sigint, {wk::method::helper_attach, wk::flag::debug_trace});
+        wk::set_trace(nullptr);
         CHECK(r.status == wk::status::ok);
         CHECK(r.method_used == wk::method::helper_attach);
-    } catch (const wk::error& e) {
-        std::fprintf(stderr, "wk::send threw: %s\n", e.what());
+        CHECK(traced == 1);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "the traced send threw: %s\n", e.what());
         ++failures;
     }
     CHECK(wait_for_exit(child, 10000) == 0);
