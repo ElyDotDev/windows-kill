@@ -24,6 +24,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 - **Ending a process (`SIGKILL`)**, when you really mean it.
 - **Whole process trees** (`--tree`), for when the PID you have belongs to `cmd /c`, `npm run` or a file watcher rather than the program itself.
 - **x86, x64 and ARM64**, on Windows 10 / Server 2016 and newer. Server 2016 stays supported for all of 4.x, also after Microsoft's own support for it ends.
+- **Nano Server containers** (ltsc2022, ltsc2025): the x64 command line runs there and sends Ctrl+C and Ctrl+Break, through both kernel32 and the helper. 32-bit builds don't start, since Nano Server has no WoW64. ARM64, Hyper-V isolation and the language packages haven't been tried there.
 
 ## Get it
 - **Command line:** download the zip for your machine from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). `windows-kill.exe` runs on its own, so you can copy just that file wherever you like. (On x64, keep `wk-helper-x86.exe` next to it if you want to signal 32-bit programs.)
