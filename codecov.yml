@@ -1,5 +1,5 @@
-# Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language; Python's also from
-# its Linux and macOS jobs.
+# Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language; npm's and
+# Python's also from their Linux jobs.
 codecov:
   # Its statuses wait for CI to pass: judged before every upload has come in, the total is too low.
   require_ci_to_pass: true
