@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 workflow = Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
-jobs = re.findall(r"^  ([\w-]+):$", workflow.read_text(encoding="utf-8").split("\njobs:\n", 1)[1], re.MULTILINE)
+jobs = re.findall(r"^  ([^\s#:]+):", workflow.read_text(encoding="utf-8").split("\njobs:\n", 1)[1], re.MULTILINE)
 results = {name: job["result"] for name, job in json.loads(os.environ["NEEDS"]).items()}
 
 problems = [f"{name}: {result}" for name, result in results.items() if result not in ("success", "skipped")]
