@@ -153,6 +153,13 @@ test('the command says its version, and refuses a bad PID, with the exe exit cod
   const bad = run(cliJs, ['-SIGINT', '\uFFFD']);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /^Argument 2 is not valid UTF-16\. Use -h for help\.\r?\n$/);
+  // A timer from a preloaded module doesn't keep it running.
+  const preload = pathToFileURL(fixture('cli-preload.js')).href;
+  const kept = spawnSync(process.execPath, ['--import', preload, cliJs, '--version'], {
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+  assert.equal(kept.status, 0, kept.error?.message);
 });
 
 test('without its addon, the command says why and exits with 7', options, () => {

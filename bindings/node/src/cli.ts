@@ -18,7 +18,9 @@ function main(): number {
   // With a listener, from a module NODE_OPTIONS preloads, Node.js would take Ctrl+C and Ctrl+Break for itself, and they
   // would do nothing while the command waits. Without one, they end the process at once, as they end windows-kill.exe.
   for (const signal of ['SIGINT', 'SIGBREAK', 'SIGHUP'] as const) process.removeAllListeners(signal);
-  return native.cli(process.argv.slice(2));
+  // Exits at once: a timer or server that a preloaded module started would keep Node.js running. Nothing is left to
+  // write: the addon has flushed the command's output.
+  process.exit(native.cli(process.argv.slice(2)));
 }
 
 process.exitCode = main();
