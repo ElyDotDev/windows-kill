@@ -55,10 +55,38 @@ bool process_is_wow64(void* process);
 /* True if this process is running under WOW64. */
 bool self_is_wow64();
 
-/* IMAGE_FILE_MACHINE_ARM64, kept here so the portable code below does not need windows.h. */
+/* IMAGE_FILE_MACHINE_ARM64, AMD64 and I386, kept here so the portable code below does not need windows.h. */
 constexpr unsigned short kMachineArm64 = 0xAA64;
+constexpr unsigned short kMachineAmd64 = 0x8664;
+constexpr unsigned short kMachineI386 = 0x014C;
 
-/* The system's native machine type (from IsWow64Process2), or 0 if the system cannot tell. */
+/* GetNativeSystemInfo's wProcessorArchitecture as a machine type (x86, x64 or ARM64), or 0 for any other. */
+constexpr unsigned short machine_of_architecture(unsigned short architecture) {
+    switch (architecture) {
+        case 0: /* PROCESSOR_ARCHITECTURE_INTEL */
+            return kMachineI386;
+        case 9: /* PROCESSOR_ARCHITECTURE_AMD64 */
+            return kMachineAmd64;
+        case 12: /* PROCESSOR_ARCHITECTURE_ARM64 */
+            return kMachineArm64;
+        default:
+            return 0;
+    }
+}
+
+/*
+ * A process's machine type from the native one and IsWow64Process, where kernel32.dll has no
+ * IsWow64Process2 (Windows Server 2016, build 14393). Exact on x64 and x86 Windows; 0 on
+ * any other, as on ARM64 Windows a WOW64 process may be x86 or ARM32, and x64 runs emulated.
+ */
+constexpr unsigned short machine_from_wow64(unsigned short native, bool wow64) {
+    if (native == kMachineAmd64) {
+        return wow64 ? kMachineI386 : kMachineAmd64;
+    }
+    return native == kMachineI386 && !wow64 ? kMachineI386 : 0;
+}
+
+/* The system's native machine type (IsWow64Process2, or GetNativeSystemInfo), or 0 if the system cannot tell. */
 unsigned short native_machine();
 
 /*
@@ -66,9 +94,13 @@ unsigned short native_machine();
  * Uses GetProcessInformation(ProcessMachineTypeInfo) where it exists (Windows 11 and later), which
  * tells an x64 process under ARM64 emulation from a native ARM64 one. Elsewhere it uses
  * IsWow64Process2, which cannot tell those apart on ARM64 Windows, so a non-WOW64 process there
- * is reported as 0.
+ * is reported as 0; and without it, IsWow64Process (machine_from_wow64).
  */
 unsigned short running_machine(void* process);
+
+/* What native_machine and running_machine fall back to without IsWow64Process2 (the unit tests compare them). */
+unsigned short native_machine_without_wow64_2();
+unsigned short running_machine_without_wow64_2(void* process);
 
 /* running_machine of this process, looked up once. */
 unsigned short self_machine();
@@ -76,8 +108,8 @@ unsigned short self_machine();
 /*
  * Whether two processes run the same machine code, from their machine types (0 = unknown), the
  * native machine, and their WOW64 flags. Known types are compared; if only one is known, the other
- * couldn't be queried, so the answer is false (never assume a match). With both unknown (Windows
- * without IsWow64Process2), ARM64 Windows gives false (x64 emulation makes the WOW64 flags
+ * couldn't be queried, so the answer is false (never assume a match). With both unknown (both
+ * queries failed), ARM64 Windows gives false (x64 emulation makes the WOW64 flags
  * unreliable there); other systems compare the WOW64 flags, since they run only x64 and x86 code.
  */
 constexpr bool machines_match(unsigned short self, unsigned short target, unsigned short native, bool self_wow64,
