@@ -45,7 +45,6 @@ jobs:
   test-arm64:
     name: Test ARM64 on ARM64
     runs-on: windows-11-arm
-    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -76,7 +75,6 @@ jobs:
     name: Build and draft the release
     needs: test-arm64
     runs-on: windows-latest
-    timeout-minutes: 120 # about 13 without signing, which waits up to an hour for its approval
     permissions:
       contents: write     # create the release
       id-token: write     # sign the provenance attestation
@@ -425,7 +423,6 @@ jobs:
     name: Test the shipped ARM64 files on ARM64
     needs: release
     runs-on: windows-11-arm
-    timeout-minutes: 30
     env:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
@@ -521,7 +518,6 @@ jobs:
     name: Stage the npm package
     needs: verify-arm64
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     environment: ${{ github.event_name == 'push' && 'npm' || '' }}
     permissions:
       contents: read
@@ -562,7 +558,6 @@ jobs:
     name: Publish to PyPI
     needs: verify-arm64
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'pypi' || '' }}
       url: https://pypi.org/project/windows-kill/
@@ -592,7 +587,6 @@ jobs:
     name: Publish to crates.io
     needs: verify-arm64
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'crates-io' || '' }}
       url: https://crates.io/crates/windows-kill
@@ -628,7 +622,6 @@ jobs:
     name: Publish to NuGet
     needs: verify-arm64
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'nuget' || '' }}
       url: https://www.nuget.org/packages/WindowsKill
@@ -663,7 +656,6 @@ jobs:
     name: Publish to the PowerShell Gallery
     needs: verify-arm64
     runs-on: windows-latest
-    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'psgallery' || '' }}
       url: https://www.powershellgallery.com/packages/WindowsKill
@@ -697,7 +689,6 @@ jobs:
     name: Publish to Maven Central
     needs: verify-arm64
     runs-on: ubuntu-latest
-    timeout-minutes: 150 # pom.xml waits up to 2 hours for Central to publish
     environment:
       name: ${{ github.event_name == 'push' && 'maven-central' || '' }}
       url: https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill
@@ -750,7 +741,6 @@ jobs:
     name: Tag the Go module
     needs: verify-arm64
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     environment: ${{ github.event_name == 'push' && 'go-releases' || '' }}
     permissions:
       contents: write # the go-releases branch and the module's tag
@@ -801,7 +791,6 @@ jobs:
       !cancelled() && ((github.event_name == 'push' && contains(needs.*.result, 'success'))
       || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
     runs-on: windows-latest
-    timeout-minutes: 180 # up to 20 for each registry (retry.ps1)
     env:
       TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.smoke }}
     defaults:
