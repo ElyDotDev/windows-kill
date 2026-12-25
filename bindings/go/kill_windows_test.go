@@ -28,7 +28,15 @@ func system32(name string) string {
 
 func ping(t *testing.T) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(system32("ping.exe"), "-n", "30", "127.0.0.1")
+	return start(t, "ping.exe", "-n", "30", "127.0.0.1")
+}
+
+// start starts ping, or a cmd.exe that runs it, in a console of its own, and returns once ping printed its first
+// reply: it sets its Ctrl handler after its header, the first line that isn't empty, and before that reply. Without
+// the handler, Ctrl+Break ends it.
+func start(t *testing.T, name string, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(system32(name), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -38,13 +46,27 @@ func ping(t *testing.T) *exec.Cmd {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		KillTreeProcess(context.Background(), cmd.Process, SigKill, nil) // and what it started
 		cmd.Process.Kill()
 		cmd.Wait()
 	})
-	// Its first line comes after it set its Ctrl handler; a fixed sleep was sometimes too short on CI, and
-	// Ctrl+Break then ended it through the default handler.
-	if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
-		t.Fatal(err)
+	replied := make(chan bool, 1)
+	go func() {
+		texts := 0
+		for lines := bufio.NewScanner(out); texts < 2 && lines.Scan(); {
+			if len(lines.Bytes()) > 0 {
+				texts++
+			}
+		}
+		replied <- texts == 2
+	}()
+	select {
+	case ok := <-replied:
+		if !ok {
+			t.Fatalf("%s ended before ping printed a reply", name)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("ping printed no reply within 30 s")
 	}
 	return cmd
 }
@@ -185,16 +207,7 @@ func TestWrongArgumentsComeBeforeADoneContext(t *testing.T) {
 }
 
 func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
-	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "ping -n 30 127.0.0.1 >nul")
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		cmd.Process.Kill()
-		cmd.Wait()
-	}()
-	time.Sleep(time.Second)
+	cmd := start(t, "cmd.exe", "/d", "/c", system32("ping.exe"), "-n", "30", "127.0.0.1")
 	tree, err := KillTreeProcess(context.Background(), cmd.Process, SigInt, &Options{Wait: 10 * time.Second})
 	if err != nil || len(tree.Processes) != 2 || !tree.OK() {
 		t.Fatalf("%+v %v", tree, err)

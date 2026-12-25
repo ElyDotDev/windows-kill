@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.jna.Native;
@@ -41,17 +42,26 @@ class ProcessKillerTest {
     /**
      * ping, sharing this console: the default method starts the Ctrl handler in the target alone, so this process
      * isn't signaled. It ends on Ctrl+C; on Ctrl+Break it prints its statistics and goes on, so it is a process that
-     * ignores the signal. Returned once it printed its first line, which comes after it set its Ctrl handler.
+     * ignores the signal. Returned once it printed its first reply: it sets its Ctrl handler after its header, the
+     * first line that isn't empty, and before that reply.
      */
     private long startTarget() throws IOException {
         target = new ProcessBuilder("ping", "-n", "60", "127.0.0.1")
                 .redirectErrorStream(true)
                 .start();
         BufferedReader out = new BufferedReader(new InputStreamReader(target.getInputStream(), StandardCharsets.UTF_8));
-        String line;
-        do {
-            line = out.readLine();
-        } while (line != null && line.isEmpty());
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(30),
+                () -> {
+                    for (int texts = 0; texts < 2; ) {
+                        String line = out.readLine();
+                        assertNotNull(line, "ping ended before it printed a reply");
+                        if (!line.isEmpty()) {
+                            texts++;
+                        }
+                    }
+                },
+                "ping printed no reply");
         return ProcessKiller.pidOf(target);
     }
 
