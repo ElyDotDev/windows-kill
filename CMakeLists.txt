@@ -77,6 +77,12 @@ endif()
 if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
+# Identical files from the same sources: /Brepro puts a hash of the content where cl and link would write the
+# build time. Only in the configurations without /INCREMENTAL, which needs the time; the release builds Release.
+if(MSVC)
+    add_compile_options($<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release,MinSizeRel>>:/Brepro>)
+    add_link_options($<$<CONFIG:Release,MinSizeRel>:/Brepro>)
+endif()
 
 option(WK_BUILD_TESTS "Build unit tests" ON)
 option(WK_WERROR "Treat compiler warnings as errors" OFF)
