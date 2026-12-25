@@ -40,6 +40,8 @@ Still a beta: details may change before 4.0.0.
 ### .NET package
 - `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
 - `KillAsync` takes a `Process`, as `Kill` and `KillTreeAsync` do, and signals it through its handle.
+- `Kill`, `KillTree` and their `Async` forms with a `Process` that has exited, and that .NET had no open handle to (one from `Process.GetProcessById`, say), throw `WindowsKillException` with `NoSuchProcess`, as `Kill` does with a process ID. They threw .NET's `InvalidOperationException`, which a `Process` that was never started still gives. Nothing is sent, to the children it left either: that needs a handle from before the exit. As before, .NET opens such a process by its ID, so once that ID is another process's, the signal goes to that one: read `SafeHandle` while the process runs to rule that out.
+- `KillAsync` and `KillTreeAsync` with a `Process` check the options before they open its handle, as `Kill` and `KillTree` do. A wrong time (`Wait`, `ForceAfter`, `CloseEndsProcess`) throws at once, not in the task.
 
 ### .NET, Go, Java and Rust packages
 - `KillTreeHandle` in Go and `kill_tree_handle` in Rust send to the tree of a process you hold a handle to.
