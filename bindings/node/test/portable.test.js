@@ -95,6 +95,20 @@ test('killTree accepts allowConsoleWide: false and closeEndsProcess: false', asy
   }
 });
 
+// Ignored, descendantsOnly: true would signal the process it means to spare.
+test('kill refuses the tree options, unless they are off', async () => {
+  for (const name of ['descendantsOnly', 'endBatchPrompt']) {
+    const error = { code: 'ERR_INVALID_ARG_VALUE', message: /killTree/ };
+    await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { [name]: true }), error);
+    await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { [name]: true, reject: false }), error);
+    assert.throws(() => wk.killSync(noSuchPid, 'SIGINT', { [name]: true }), error);
+    for (const off of [false, undefined]) {
+      await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { [name]: off }), { code: 'ESRCH' });
+      assert.throws(() => wk.killSync(noSuchPid, 'SIGINT', { [name]: off }), { code: 'ESRCH' });
+    }
+  }
+});
+
 test('cancelSignal aborted before the call: nothing is sent', async () => {
   const reason = new Error('stop');
   // A PID with no process: had anything been sent, this would be ESRCH.
@@ -477,6 +491,69 @@ test('an exited ChildProcess is not signaled', async () => {
   await assert.rejects(wk.killTree(child, 'SIGINT'), { code: 'ESRCH' });
   assert.equal((await wk.killTree(child, 'SIGINT', { reject: false })).listStatus, 'no-such-process');
   assert.throws(() => wk.killTreeSync(child, 'SIGINT'), { code: 'ESRCH' });
+});
+
+// Wrong arguments, then an abort, then the process. Real child, and off Windows a process.kill that only takes notes.
+test('a signal that is not supported comes before an exited ChildProcess', async (t) => {
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' });
+  await new Promise((resolve) => child.once('exit', resolve));
+  const sent = t.mock.method(process, 'kill', () => true);
+  const cancelSignal = AbortSignal.abort();
+  const wrong = isWindows ? 'SIGHUP' : 'SIGCLOSE';
+  for (const [call, callSync, unsupported, status] of /** @type {const} */ ([
+    [wk.kill, wk.killSync, [wrong, 'SIGNOPE'], 'status'],
+    [wk.killTree, wk.killTreeSync, ['SIGHUP', 'SIGNOPE', 1], 'listStatus'], // Windows' signals, on every platform
+  ])) {
+    for (const signal of unsupported) {
+      await assert.rejects(call(child, signal), { name: 'WindowsKillError', code: 'EINVAL' });
+      assert.throws(() => callSync(child, signal), { name: 'WindowsKillError', code: 'EINVAL' });
+      await assert.rejects(call(child, signal, { cancelSignal }), { code: 'EINVAL' });
+      assert.equal((await call(child, signal, { reject: false }))[status], 'invalid-argument');
+      assert.equal(callSync(child, signal, { reject: false })[status], 'invalid-argument');
+    }
+    for (const signal of ['SIGINT', 9]) {
+      await assert.rejects(call(child, signal), { code: 'ESRCH' });
+      assert.throws(() => callSync(child, signal), { code: 'ESRCH' });
+      await assert.rejects(call(child, signal, { cancelSignal }), { code: 'ABORT_ERR' });
+      assert.equal((await call(child, signal, { reject: false }))[status], 'no-such-process');
+      assert.equal(callSync(child, signal, { reject: false })[status], 'no-such-process');
+    }
+  }
+  assert.equal(sent.mock.callCount(), 0);
+});
+
+test('on Windows, the addon is not asked for an exited ChildProcess', () => {
+  const { stdout, stderr } = withAddon(
+    '', // no send and no tree: a call would throw
+    `
+    const child = { pid: ${noSuchPid}, exitCode: 0 };
+    const reject = false;
+    const outcomes = [];
+    for (const signal of ['SIGHUP', 1, 'SIGINT', 'SIGKILL']) {
+      outcomes.push([
+        (await kill(child, signal, { reject })).status,
+        killSync(child, signal, { reject }).status,
+        (await killTree(child, signal, { reject })).listStatus,
+        killTreeSync(child, signal, { reject }).listStatus,
+      ]);
+    }
+    console.log(JSON.stringify(outcomes));`,
+  );
+  const all = (/** @type {string} */ status) => [status, status, status, status];
+  assert.deepEqual(
+    JSON.parse(stdout || 'null'),
+    [all('invalid-argument'), all('invalid-argument'), all('no-such-process'), all('no-such-process')],
+    stderr,
+  );
+});
+
+test('killTree refuses signal 0, and names the signal it does not take', async () => {
+  await assert.rejects(wk.killTree(noSuchPid, 0), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
+  assert.throws(() => wk.killTreeSync(noSuchPid, 0), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
+  // Off Windows any PID will do: one that isn't a multiple of 4 is not what is wrong.
+  const pid = isWindows ? noSuchPid : noSuchPid + 1;
+  await assert.rejects(wk.killTree(pid, 'SIGHUP'), { code: 'EINVAL', message: /signal SIGHUP is not supported/ });
 });
 
 test("the package's bits for the Ctrl+C note and the end-session flag are the header's", () => {
