@@ -791,7 +791,8 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
                                                           : "did not answer the stop in time",
                      static_cast<unsigned long>(r.win32_error));
         if (!tried && force_after_ms >= 0 && r.forced == 0 && r.exited == 0) {
-            std::fprintf(stderr, "Its process was not ended: the service does not report that it is stopping.\n");
+            std::fprintf(stderr,
+                         "Nothing was ended: the service does not report that it is stopping in that process.\n");
         }
     }
     if (r.forced != 0) {

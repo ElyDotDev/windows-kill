@@ -982,6 +982,7 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         return r;
     }
     const ULONGLONG deadline = GetTickCount64() + w.wait_ms;
+    bool gone = false; /* the force came as the process exited by itself */
     if (to_force) {
         const Waited first = wait_stopped(service.handle, cancel, w.force_ms);
         if (first == Waited::Failed) {
@@ -1003,6 +1004,7 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         if (now == SERVICE_STOP_PENDING && now_pid == pid) {
             const wk_result ended = force(process.get(), flags, cancel);
             r.forced = wk_succeeded(ended.status) ? 1 : 0;
+            gone = error != 0 && ended.status == WK_ERR_NO_SUCH_PROCESS;
             if (error != 0 && ended.win32_error != 0) {
                 r.win32_error = ended.win32_error; /* not `error`: that says it wasn't tried */
             }
@@ -1014,7 +1016,7 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         }
     }
     DWORD left = left_until(deadline);
-    if (r.forced != 0 && left < kForceGraceMs) {
+    if ((r.forced != 0 || gone) && left < kForceGraceMs) {
         left = kForceGraceMs;
     }
     const Waited waited = wait_stopped(service.handle, cancel, left);

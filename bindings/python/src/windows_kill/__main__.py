@@ -448,7 +448,9 @@ def _run_service(
         )
         print(f"Service {name} {what} (win32 error {r.win32_error}).", file=sys.stderr)
         if r.win32_error in (1053, 109) and force_after_ms is not None and not r.forced and r.exited is False:
-            print("Its process was not ended: the service does not report that it is stopping.", file=sys.stderr)
+            print(
+                "Nothing was ended: the service does not report that it is stopping in that process.", file=sys.stderr
+            )
     if r.forced:
         print(f"Service {name} had not stopped after {force_after_ms} ms: its process was ended.")
     if wait_ms is not None:
