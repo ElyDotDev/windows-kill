@@ -277,7 +277,7 @@ jobs:
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             $env:WK_WHEEL_PLATFORM = $pair[1] # '' (the pure wheel) unsets it
-            python -m build --wheel --outdir wheels
+            python -m build --wheel --no-isolation --outdir wheels
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           python -m pip install --force-reinstall (Get-Item wheels/*-win_amd64.whl).FullName
