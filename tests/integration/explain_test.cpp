@@ -370,6 +370,14 @@ void test_higher_integrity(const std::wstring& cli) {
         std::printf("a caller with a lower integrity level: skipped, no token for one (error %lu)\n", GetLastError());
         return;
     }
+    /* Microsoft doesn't say whether a standard user may start one. Only that refusal is a skip. */
+    const std::wstring probe = g_dir + L"\\explain-lower.txt";
+    if (run_cli_to_file(cli, L"--version", probe, lower) != 0 && GetLastError() == ERROR_PRIVILEGE_NOT_HELD) {
+        std::printf("a caller with a lower integrity level: skipped, this user may not start one\n");
+        CloseHandle(lower);
+        return;
+    }
+    DeleteFileW(probe.c_str());
     const struct {
         const Kind& kind;
         std::wstring args;

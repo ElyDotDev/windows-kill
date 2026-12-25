@@ -123,15 +123,17 @@ bool is_console_host(const wchar_t* exe) {
     return _wcsicmp(exe, L"conhost.exe") == 0 || _wcsicmp(exe, L"OpenConsole.exe") == 0;
 }
 
-/* Whether `process` runs one of them; false if its image can't be read. */
-bool runs_console_host(HANDLE process) {
-    wchar_t path[MAX_PATH]; /* a console host's fits */
-    DWORD size = MAX_PATH;
-    if (!QueryFullProcessImageNameW(process, 0, path, &size)) {
+constexpr std::size_t kLongestPath = 32768;
+
+/* Whether `process` runs one of them. False if it has no image name to read, which a console host has. `path` is room
+   for kLongestPath characters: the caller's, so that nothing here throws. */
+bool runs_console_host(HANDLE process, std::vector<wchar_t>& path) {
+    auto size = static_cast<DWORD>(path.size());
+    if (!QueryFullProcessImageNameW(process, 0, path.data(), &size)) {
         return false;
     }
-    const wchar_t* const slash = std::wcsrchr(path, L'\\');
-    return is_console_host(slash != nullptr ? slash + 1 : path);
+    const wchar_t* const slash = std::wcsrchr(path.data(), L'\\');
+    return is_console_host(slash != nullptr ? slash + 1 : path.data());
 }
 
 class Snapshot {
@@ -449,6 +451,7 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
         skip.insert(GetProcessId(process));
     }
     unopened.reserve(unopened.size() + list.size()); /* no push_back below throws */
+    std::vector<wchar_t> path(kLongestPath);
     const auto refused = [&](DWORD pid) {
         if (std::find(unopened.begin(), unopened.end(), pid) == unopened.end()) {
             unopened.push_back(pid);
@@ -485,7 +488,7 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
         const bool readable = named != 0 && process_start_time(handle, started) &&
                               process_start_time(parent->second, parent_started, &parent_exited);
         if (readable && named == entry.parent_pid && started >= parent_started &&
-            (!parent_over || started <= parent_exited) && !runs_console_host(handle)) {
+            (!parent_over || started <= parent_exited) && !runs_console_host(handle, path)) {
             found.push_back(handle);
             continue;
         }
