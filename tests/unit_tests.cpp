@@ -112,10 +112,13 @@ void test_rejects_pid_with_low_bits() {
 void test_rejects_unknown_signal() {
     wk_result r = send_pid(kNoSuchPid, 42, nullptr);
     CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
-    for (const wk_signal unknown : {0, 4, 5, 7}) { /* around WK_SIGSHUTDOWN */
+    /* 1, 3 and 6 were SIGBREAK, SIGCLOSE and SIGSHUTDOWN before 4.0.0-beta.22; the rest are around the others. */
+    for (const wk_signal unknown : {0, 1, 3, 6, 20, 22, 0x100, 0x103}) {
         CHECK(send_pid(kNoSuchPid, unknown, nullptr).status == WK_ERR_INVALID_ARGUMENT);
     }
-    CHECK(send_pid(kNoSuchPid, WK_SIGSHUTDOWN, nullptr).status != WK_ERR_INVALID_ARGUMENT);
+    for (const wk_signal known : {WK_SIGBREAK, WK_SIGCLOSE, WK_SIGSHUTDOWN}) {
+        CHECK(send_pid(kNoSuchPid, known, nullptr).status != WK_ERR_INVALID_ARGUMENT);
+    }
 }
 
 void test_rejects_short_options_struct() {

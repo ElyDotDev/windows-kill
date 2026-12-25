@@ -54,15 +54,15 @@ It works like POSIX `kill`: a signal and a PID. It tells you whether the signal 
 
 ```bash
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2)
-windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -1)
+windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -21)
 windows-kill -SIGCLOSE 4320     # console close
-windows-kill -SIGSHUTDOWN 4320  # shutdown event (or -6)
+windows-kill -SIGSHUTDOWN 4320  # shutdown event
 windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill --explain -SIGINT 4320   # what would that do, and why? nothing is sent
-windows-kill -l                 # list the signals
+windows-kill -l                 # list the signals and their numbers (see docs/signals.md)
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
