@@ -95,15 +95,12 @@ jobs:
   # process.kill here). 22.12.0 is the oldest Node it supports (engines): the first where require()
   # loads ES modules, which a test uses.
   node-linux:
-    name: npm package on ${{ matrix.os == 'macos-latest' && 'macOS' || 'Linux' }} (Node ${{ matrix.node }})
-    runs-on: ${{ matrix.os }}
+    name: npm package on Linux (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         node: ['22.12.0', 22, 24, 26]
-        include:
-          - { os: macos-latest, node: 24 }
     defaults:
       run:
         working-directory: bindings/node
@@ -131,7 +128,7 @@ jobs:
             --test-coverage-include='dist/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov \
             "--test-reporter-destination=$RUNNER_TEMP/node.lcov" --test-reporter=junit \
             "--test-reporter-destination=$RUNNER_TEMP/node-junit.xml" test/*.test.js
-          sed -i.bak -E 's#^SF:(.*/)?src/#SF:bindings/node/src/#' "$RUNNER_TEMP/node.lcov"
+          sed -i -E 's#^SF:(.*/)?src/#SF:bindings/node/src/#' "$RUNNER_TEMP/node.lcov"
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.node == 24 && !cancelled()
         with:
@@ -158,19 +155,16 @@ jobs:
       - name: Package checks
         run: npm run check
 
-  # The Python package (bindings/python) off Windows: lint, format, types (checked as on Windows too),
+  # The Python package (bindings/python) off Windows: lint, format, types (checked as on Windows and macOS too),
   # the version matching include/windows_kill.h, the pure wheel, and the tests that run everywhere (kill
   # is os.kill here). 3.10 is the oldest Python it supports.
   python:
-    name: Python package on ${{ matrix.os == 'macos-latest' && 'macOS' || 'Linux' }} (Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+    name: Python package on Linux (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         python: ['3.10', '3.x']
-        include:
-          - { os: macos-latest, python: '3.x' }
     defaults:
       run:
         working-directory: bindings/python
@@ -196,6 +190,7 @@ jobs:
       - run: ruff format --check .
       - run: mypy
       - run: mypy --platform win32
+      - run: mypy --platform darwin
       - run: python -m build --wheel
       - run: twine check --strict dist/*
       # The wheel just built, by its own hash: nothing from PyPI, and nothing else under its name.
@@ -205,7 +200,7 @@ jobs:
           python -m pip install --no-deps --require-hashes -r "$RUNNER_TEMP/wheel.txt"
       - run: python -m pytest
         if: matrix.python == '3.10' # coverage needs 3.11 or later
-      # The off-Windows paths (os.kill, pidfd, kqueue), as installed; Codecov merges them with the Windows run's.
+      # The off-Windows paths (os.kill, pidfd), as installed; Codecov merges them with the Windows run's.
       - run: |
           python -m coverage run --source=windows_kill -m pytest "--junitxml=$RUNNER_TEMP/python-junit.xml"
           python -m coverage xml -o "$RUNNER_TEMP/python-coverage.xml"
@@ -1872,3 +1867,55 @@ jobs:
         with:
           name: mutation-rust
           path: bindings/rust/mutants.out/
+
+  # The one check of this workflow that the rulesets require (scripts/ci-result.py), so a renamed or new job needs no
+  # change there. always(): without it GitHub skips this job when another one fails, and a skipped check counts as passed.
+  result:
+    name: CI result
+    if: always()
+    needs:
+      - linux
+      - samples
+      - fuzz
+      - node-linux
+      - python
+      - mingw
+      - mingw-windows
+      - msvc
+      - python-windows
+      - node-windows
+      - node-runtimes
+      - msvc-2022
+      - msvc-asan
+      - msvc-arm64
+      - x64-on-arm64
+      - rust
+      - rust-windows
+      - go
+      - go-windows
+      - dotnet
+      - powershell
+      - java
+      - msys2
+      - packages
+      - winget
+      - vcpkg
+      - conan
+      - mutation-node
+      - mutation-node-windows
+      - mutation-dotnet
+      - mutation-java
+      - mutation-rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci-result.py

@@ -28,6 +28,7 @@ Still a beta: details may change before 4.0.0.
   - It is no promise: the process can change before the send, and some things show only from an attempt. Whether the process has a console, and who else is on it, isn't looked at, so exit code 5 is never foretold.
   - With `--json` the line has `"sent":false`, and no `ok`. `--explain` doesn't go with `--wait`, `--force-after`, `--tree`, `--descendants-only`, `--end-batch-prompt`, `--service`, `--trace` or `-0`.
   - The language packages, and Python's `windows-kill` command, don't have it yet.
+- `wk_set_trace` (C++: `wk::set_trace`) gives the lines of the debug trace to a function of yours instead of stderr, which a GUI program or a service doesn't have. Each comes as a `wk_trace_event`: the process, the signal, the method, what the attempt came to, the Win32 error, the notes, and the text stderr would get. `WK_FLAG_DEBUG_TRACE` still says which calls are traced, and without a function set nothing changes. The header says what the function may not do, and how long its context must live. In C++, an exception from it is dropped, and the send goes on. The language packages and `--trace` still write to stderr.
 
 ### Command line, Python package and PowerShell module
 - `--service=NAME --json`, in `windows-kill.exe` and in Python's `windows-kill` command, has a new field `method`, as the result of a send has: `"service"` once the stop was asked for, also when the command then failed, and `null` if nothing was asked. `Send-ServiceStop` shows it as `Method`. The other fields are unchanged.
@@ -97,6 +98,9 @@ Still a beta: details may change before 4.0.0.
 - `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
 - The npm package's weekly mutation testing runs on Windows too, with the tests that send. A guard lets a changed send through only to a PID that the tests started or that no process has. On Windows it runs only in CI, as a PID can be another process's once the test's own has exited. New tests cover what it showed untested in loading the addon and in the 0.3 interface.
+- CI has one check that says whether all of its jobs passed, `CI result`. A new or renamed job fails it until it is in that job's list (`scripts/ci-result.py`).
+- The npm and Python tests on macOS are a workflow of their own, once a week. Often no macOS runner came, and CI was then red though every job that ran had passed. Every pull request still checks the Python package's types for macOS.
+- `scripts/check-commit-msg.sh` doesn't count the ` (#123)` that GitHub adds to the title of a squash merge, so a title of 100 characters still passes after the merge.
 
 ## 4.0.0-beta.21
 

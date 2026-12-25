@@ -21,6 +21,8 @@
  *   wk::send_tree_handle(child_handle, wk::signal::sigint);     // its tree, also once it has exited
  *   wk::stop_service(L"MyService", {}, {30000, 20000});         // usually needs administrator rights
  *
+ *   wk::set_trace([](const wk::trace_event& e) { log(e.text); }); // flag::debug_trace's lines, not on stderr
+ *
  * send() returns normally for wk::status::ok and wk::status::requested. A requested result
  * (WK_SIGTERM) means the request was posted but the target may still refuse it, so check
  * r.requested() when that matters. Everything else throws wk::error, which carries the result.
@@ -32,7 +34,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -581,6 +585,94 @@ inline void set_helper_dir(const wchar_t* directory) {
         r.status = static_cast<wk::status>(status);
         throw error(r);
     }
+}
+
+/* What a traced attempt came to (wk_trace_outcome). */
+enum class trace_outcome : int {
+    delivered = WK_TRACE_DELIVERED,
+    not_attempted = WK_TRACE_NOT_ATTEMPTED,
+    failed = WK_TRACE_FAILED,
+    requested = WK_TRACE_REQUESTED,
+    unknown = WK_TRACE_UNKNOWN,
+};
+
+/* One line of the debug trace (wk_trace_event, which says what each field holds for each kind of line). */
+struct trace_event {
+    std::uint32_t pid = 0;
+    std::optional<wk::signal> signal; /* empty: a service stop, which sends none */
+    wk::method method = wk::method::none;
+    trace_outcome outcome = trace_outcome::delivered;
+    std::uint32_t win32_error = 0;
+    std::uint32_t notes = 0;
+    const char* text = ""; /* the line, without its end; valid only until the callback returns */
+};
+
+using trace_callback = std::function<void(const trace_event&)>;
+
+namespace detail {
+
+struct trace_state {
+    std::mutex lock;
+    std::shared_ptr<const trace_callback> callback;
+};
+
+/* Never destroyed: another thread may still send while the program ends. */
+inline trace_state& the_trace() {
+    static trace_state& state = *new trace_state;
+    return state;
+}
+
+/* What the library calls. No exception leaves it: its caller is the library, in the middle of a send. */
+inline void WK_CALL on_trace(const wk_trace_event* c, void* context) noexcept {
+    try {
+        trace_state& state = *static_cast<trace_state*>(context);
+        std::shared_ptr<const trace_callback> callback;
+        {
+            const std::lock_guard<std::mutex> locked(state.lock);
+            callback = state.callback; /* keeps it alive for this call, whatever set_trace does meanwhile */
+        }
+        if (callback == nullptr) {
+            return; /* taken away since this line began */
+        }
+        trace_event e;
+        e.pid = c->pid;
+        if (c->signal != 0) {
+            e.signal = static_cast<wk::signal>(c->signal);
+        }
+        e.method = static_cast<wk::method>(c->method);
+        e.outcome = static_cast<trace_outcome>(c->outcome);
+        e.win32_error = c->win32_error;
+        e.notes = c->notes;
+        e.text = c->text;
+        (*callback)(e);
+    } catch (...) { // NOLINT(bugprone-empty-catch): dropped, as set_trace says
+    }
+}
+
+} // namespace detail
+
+/*
+ * Sets the function that gets the debug trace's lines instead of stderr (wk_set_trace, whose rules on threads and on
+ * calling the library hold here too). An empty one, or nullptr, goes back to stderr. Added in 4.0.0-beta.22.
+ *
+ *   - An exception the function throws is caught and dropped: that line is lost, and the send goes on as without it.
+ *   - The function object is kept until its last call has returned, so replacing it is safe at any time. What it only
+ *     refers to (a captured reference or pointer) isn't: a send that was running already may still call the former
+ *     function after set_trace returns. Let the function own what it uses (a captured shared_ptr), or keep that alive.
+ *   - Its destructor may run on a thread that sends.
+ *   - A line under way while the function is taken away can be lost.
+ *
+ * Throws std::bad_alloc, or what copying the function throws; nothing changes then.
+ */
+inline void set_trace(trace_callback callback) {
+    std::shared_ptr<const trace_callback> next;
+    if (callback) {
+        next = std::make_shared<const trace_callback>(std::move(callback));
+    }
+    detail::trace_state& state = detail::the_trace();
+    const std::lock_guard<std::mutex> locked(state.lock); /* both together, or two calls at once could mix */
+    state.callback.swap(next);
+    wk_set_trace(state.callback != nullptr ? detail::on_trace : nullptr, &state);
 }
 
 class descendants;
