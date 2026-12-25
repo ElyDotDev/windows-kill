@@ -7,6 +7,8 @@ there. Each test is run here, so use an interactive desktop session: the console
 A test passes when it exits with the expected code (0 if none is given) and its output matches every expected text,
 as the command line's tests do in CTest (tests/cli_expect.cmake). CTest's own PASS_REGULAR_EXPRESSION, which
 cli_help uses there, ignores the exit code. A test gets -TimeoutSec seconds here; CTest allows 600 or more.
+cli_tree gets 600, as in CTest: it starts some 300 processes, and takes four times as long as on a CI runner (where
+Microsoft Defender's real-time scan is off) or more.
 
 Left out:
 - service: with administrator rights it installs services on the machine.
@@ -18,9 +20,9 @@ Usage (in the folder with the binaries, or pass -Dir):
   powershell -ExecutionPolicy Bypass -File run-vm-tests.ps1 -Dir C:\wk [-TimeoutSec 120]
 
 Results: <Dir>\test-results.txt. First a line about the machine, then one line per test
-("name: PASS|FAIL|TIMEOUT (exit N, S s)"), each followed by indented details: the checks it skipped, and for a
-failure its FAILED lines and the end of its output; then a SUMMARY line and CTEST DONE. Each test's full
-output is in <Dir>\test-out-<name>.txt.
+("name: PASS|FAIL|TIMEOUT (exit N, S s)"), each followed by indented details: the checks it skipped, the time of
+each part where a test gives it ("[part: N ms]"), and for a failure its FAILED lines and the end of its output;
+then a SUMMARY line and CTEST DONE. Each test's full output is in <Dir>\test-out-<name>.txt.
 #>
 param([string]$Dir = "C:\wk", [int]$TimeoutSec = 120)
 $ErrorActionPreference = "Continue"
@@ -41,7 +43,7 @@ if (Test-Path $cli) { $results.Add("BUILD: $(@(& $cli --version)[0])") }
 
 function Quote([string]$s) { if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s } }
 
-function Invoke-Test($name, $exe, [string[]]$testArgs, [string[]]$expect, $exitCode = 0) {
+function Invoke-Test($name, $exe, [string[]]$testArgs, [string[]]$expect, $exitCode = 0, [int]$timeout = $TimeoutSec) {
     $exePath = Join-Path $Dir $exe
     $outFile = Join-Path $Dir "test-out-$name.txt"
     $errFile = Join-Path $Dir "test-err-$name.txt"
@@ -61,7 +63,7 @@ function Invoke-Test($name, $exe, [string[]]$testArgs, [string[]]$expect, $exitC
         return
     }
     $null = $process.Handle # so ExitCode can be read after it exits
-    $finished = $process.WaitForExit($TimeoutSec * 1000)
+    $finished = $process.WaitForExit($timeout * 1000)
     if (-not $finished) {
         # It hangs: end it and whatever it started, so the next test starts clean.
         & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null
@@ -83,6 +85,7 @@ function Invoke-Test($name, $exe, [string[]]$testArgs, [string[]]$expect, $exitC
     $skips = if ($exe -eq 'windows-kill.exe') { @() } else { @($out | Where-Object { $_ -cmatch ': skipped, | skipped$' }) }
     if ($skips.Count -gt 0) { $script:withSkips++ }
     foreach ($line in $skips) { $script:results.Add("    skipped: $($line.Trim())") }
+    foreach ($line in @($out | Where-Object { $_ -cmatch '^\[[^\]]+: \d+ ms\]$' })) { $script:results.Add("    time: $line") }
     if ($status -ne 'PASS') {
         foreach ($line in @($out | Where-Object { $_ -match '^FAILED ' })) { $script:results.Add("    $line") }
         if ($finished -and $code -ne $exitCode) { $script:results.Add("    expected exit $exitCode") }
@@ -158,7 +161,7 @@ Invoke-Test "cli_single" "wk_cli_single_test.exe" @((Join-Path $Dir "windows-kil
 
 $treeArgs = @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch)
 if (Test-Path (Join-Path $Dir "wk_tree_node_x86.exe")) { $treeArgs += (Join-Path $Dir "wk_tree_node_x86.exe") }
-Invoke-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null
+Invoke-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null 0 ([Math]::Max($TimeoutSec, 600))
 Invoke-Test "stress" "wk_stress_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
 Invoke-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
 Invoke-Test "explain" "wk_explain_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch) $null

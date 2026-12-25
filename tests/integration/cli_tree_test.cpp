@@ -510,6 +510,7 @@ void force_after_last_send_case(const std::wstring& cli) {
  * Before 4.0.0-beta.22 they all went on running, with exit code 0.
  */
 void late_children_case(const std::wstring& cli, int burst, int until, bool all_ended, bool root_exits = false) {
+    const int failed_before = failures;
     DeleteFileW((g_dir + L"\\burst.ready").c_str());
     DeleteFileW((g_dir + L"\\burstc.ready").c_str());
     for (int i = 0; i < burst; ++i) {
@@ -530,6 +531,8 @@ void late_children_case(const std::wstring& cli, int burst, int until, bool all_
         release(root);
         return;
     }
+    /* Held, so its exit code can be read once the CLI has ended it. */
+    const HANDLE child_process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, child);
 
     SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE read_end = nullptr;
@@ -563,8 +566,31 @@ void late_children_case(const std::wstring& cli, int burst, int until, bool all_
     CHECK(killer.started);
     CloseHandle(write_end);
     CloseHandle(out);
+    /* The CLI ends the child first (exit code 1; 3 would be the child's own exit, after 30 s), and the root's burst
+       starts only then. */
+    DWORD child_code = 0;
+    CHECK(child_process != nullptr && WaitForSingleObject(child_process, 25000) == WAIT_OBJECT_0 &&
+          GetExitCodeProcess(child_process, &child_code) && child_code == 1);
+    if (child_process != nullptr) {
+        CloseHandle(child_process);
+    }
     DWORD late = 0;
-    CHECK(killer.started && read_pid(g_dir + L"\\burstl" + std::to_wstring(until) + L".ready", 25000, late));
+    const bool late_ready =
+        killer.started && read_pid(g_dir + L"\\burstl" + std::to_wstring(until) + L".ready", 25000, late);
+    CHECK(late_ready);
+    if (!late_ready) { /* how far the burst got, and whether the root is still there to go on with it */
+        int started = 0;
+        for (int i = 0; i < burst; ++i) {
+            started += GetFileAttributesW((g_dir + L"\\burstl" + std::to_wstring(i) + L".ready").c_str()) !=
+                               INVALID_FILE_ATTRIBUTES
+                           ? 1
+                           : 0;
+        }
+        DWORD root_code = 0;
+        GetExitCodeProcess(root.info.hProcess, &root_code);
+        std::printf("  the child's exit code %lu, %d of %d late processes ready, the root %s %lu\n", child_code,
+                    started, burst, root_code == STILL_ACTIVE ? "still running, code" : "exited with", root_code);
+    }
     CHECK(killer.started && alive_after(killer.info.hProcess, 0)); /* held: the root isn't ended yet */
     if (root_exits) {
         CHECK(wait_for_exit(root, kExitTimeoutMs) == 0); /* before its turn: not ended by the CLI */
@@ -599,6 +625,9 @@ void late_children_case(const std::wstring& cli, int burst, int until, bool all_
     } else {
         CHECK(code == 7 && text.find("{\"ok\":false,") == 0);
         CHECK(text.find("\"status\":\"system\",\"reason\":null,\"win32_error\":1460") != std::string::npos);
+    }
+    if (failures != failed_before && text.size() < 4000) {
+        std::printf("  %s", text.c_str());
     }
     release(root);
 }
@@ -655,23 +684,40 @@ int wmain(int argc, wchar_t* argv[]) {
         }
     }
     CreateDirectoryW(g_dir.c_str(), nullptr);
+    std::setvbuf(stdout, nullptr, _IONBF, 0); /* a test that times out still shows how far it got */
 
+    /* Each part's time: the whole takes some 30 s on a CI runner, and much longer on a machine where starting a
+       process is slow (it starts some 300). */
+    ULONGLONG since = GetTickCount64();
+    const auto took = [&since](const char* part) {
+        const ULONGLONG now = GetTickCount64();
+        std::printf("[%s: %llu ms]\n", part, now - since);
+        since = now;
+    };
     library_case();
     tree_case(cli);
     children_case(cli);
     leaf_case(cli);
+    took("tree, children, leaf");
     for (const Batch mode : {Batch::Exits0, Batch::CtrlCExitLeft, Batch::CtrlCExitEndWait, Batch::CtrlCExitEndNoWait,
                              Batch::IgnoresForced}) {
         batch_case(cli, mode);
     }
     side_by_side_case(cli);
+    took("batch files");
     force_after_last_send_case(cli);
+    took("force after the last send");
     late_children_case(cli, 60, 5, true);
+    took("60 late processes");
     late_children_case(cli, 20, 19, true, true);
+    took("20 late processes, root exits");
     late_text_case(cli);
+    took("late processes' text");
     late_children_case(cli, 150, 135, false); /* the library ends 127 at most */
+    took("150 late processes");
     if (argc == 5) {
         x86_case(cli, argv[4]);
+        took("32-bit tree");
     } else {
         std::printf("no 32-bit wk_tree_node.exe given: 32-bit tree check skipped\n");
     }

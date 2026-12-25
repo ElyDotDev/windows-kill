@@ -39,6 +39,7 @@ Still a beta: details may change before 4.0.0.
 - `wk_open_descendants` and `wk_send_tree` set `unopened` to 0 when the processes couldn't be listed. It could be a count from the unfinished listing.
 - A forced end's look for later children checks the program it has opened too, so it can't end a console's host (`conhost.exe`) that got the PID of a child that had just exited.
 - C++: the `wk::error` from `wk::cancel`'s constructor has the Windows error, as the C API does. It was 0.
+- `wk_explain` on Windows Server 2016 knows the process's architecture (`machine`, and the `--explain` text and `--json`). It was 0 there, for every process: that build's `kernel32.dll` has no `IsWow64Process2`. The library now falls back to `IsWow64Process` and `GetNativeSystemInfo`, which is exact on x64 and x86 Windows.
 
 ### Command line
 - `--tree` says "can't look for children started later, so some may still be running" when a forced end couldn't look for them, as the npm and Python packages do. It said only "system error".

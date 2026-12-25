@@ -49,8 +49,8 @@ Print VM names and outcomes, not addresses or account details, unless the mainta
 ## Reading the result
 
 Each VM's block has `MACHINE:` and `BUILD:` lines, one line per test (`PASS`, `FAIL` or `TIMEOUT`, with exit
-code and time), skipped checks, and for a failure its `FAILED` lines and last output lines; then `SUMMARY:`.
-The `== overview` section has one line per VM.
+code and time), skipped checks, `time:` lines with the time of each part (`cli_tree` gives them), and for a
+failure its `FAILED` lines and last output lines; then `SUMMARY:`. The `== overview` section has one line per VM.
 
 The exit code alone can't be trusted: 1 means a test failed, a VM didn't finish **or** its task may
 still be there (2 is a setup error, such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each

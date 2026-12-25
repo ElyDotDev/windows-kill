@@ -53,6 +53,7 @@ namespace {
 
 using IsWow64Process2Fn = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
 using IsWow64ProcessFn = BOOL(WINAPI*)(HANDLE, PBOOL);
+using GetNativeSystemInfoFn = void(WINAPI*)(LPSYSTEM_INFO);
 
 /*
  * A kernel32 function that not every supported Windows has, looked up at run time; nullptr if
@@ -591,10 +592,29 @@ unsigned short native_machine_uncached() {
             return native;
         }
     }
-    return 0;
+    return native_machine_without_wow64_2();
 }
 
 } // namespace
+
+unsigned short native_machine_without_wow64_2() {
+    static const auto get_native_fn = load_kernel32<GetNativeSystemInfoFn>("GetNativeSystemInfo");
+    if (const auto get_native = get_native_fn) {
+        SYSTEM_INFO info{};
+        get_native(&info);
+        return machine_of_architecture(info.wProcessorArchitecture);
+    }
+    return 0;
+}
+
+unsigned short running_machine_without_wow64_2(void* process) {
+    static const auto is_wow64_fn = load_kernel32<IsWow64ProcessFn>("IsWow64Process");
+    BOOL wow64 = FALSE;
+    if (is_wow64_fn != nullptr && is_wow64_fn(static_cast<HANDLE>(process), &wow64)) {
+        return machine_from_wow64(native_machine_without_wow64_2(), wow64 != FALSE);
+    }
+    return 0;
+}
 
 unsigned short native_machine() {
     static const unsigned short cached = native_machine_uncached();
@@ -630,7 +650,7 @@ unsigned short running_machine(void* process) {
          */
         return native == kMachineArm64 ? 0 : native;
     }
-    return 0;
+    return running_machine_without_wow64_2(handle);
 }
 
 unsigned short self_machine() {
@@ -642,7 +662,7 @@ TargetRoute route_to_target(void* process) {
     const unsigned short caller = self_machine();
     const unsigned short target = running_machine(process);
     const unsigned short native = native_machine();
-    /* WOW64 state matters only when neither machine type is known (Windows without IsWow64Process2). */
+    /* WOW64 state matters only when neither machine type is known (both queries failed). */
     const bool types_known = caller != 0 || target != 0;
     const bool caller_wow64 = !types_known && self_is_wow64();
     const bool target_wow64 = !types_known && process_is_wow64(process);
@@ -760,6 +780,12 @@ unsigned short native_machine() {
     return 0;
 }
 unsigned short running_machine(void*) {
+    return 0;
+}
+unsigned short native_machine_without_wow64_2() {
+    return 0;
+}
+unsigned short running_machine_without_wow64_2(void*) {
     return 0;
 }
 unsigned short self_machine() {
