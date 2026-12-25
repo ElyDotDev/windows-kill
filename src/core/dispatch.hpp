@@ -77,10 +77,11 @@ constexpr std::uint32_t kDefaultMethods = WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_
 /*
  * The methods to try, from the caller's list and flags. With the default set (the WK_METHOD_DEFAULT
  * marker), the marker is replaced by kDefaultMethods, other bits add to it, and each
- * WK_FLAG_ALLOW_* also adds its method, so the flag alone is enough. A list without the marker was
- * narrowed by the caller and is used as given: a flag then only permits a method already listed.
+ * WK_FLAG_ALLOW_* also adds its method, so the flag alone is enough. WK_SIGKILL adds its one method too, which says
+ * itself that the flag is missing. A list without the marker was narrowed by the caller and is used as given: a flag
+ * then only permits a method already listed.
  */
-std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags);
+std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags, wk_signal sig);
 
 /* One of the six signals. */
 bool valid_signal(wk_signal sig);

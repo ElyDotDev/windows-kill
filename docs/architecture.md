@@ -30,7 +30,7 @@ With `WK_FLAG_DEBUG_TRACE` (`--trace`) the library writes a line for each attemp
 
 ## An explanation
 
-`wk_explain` (`--explain`) goes the same way up to the point where something would be sent. Each delivery method has two parts: its checks, and its sending. A send runs the checks and then sends; an explanation runs the same checks of every enabled method, and has no code that sends. The same walk over the methods then turns what the checks found into the result, as it turns attempts into one. What shows only from an attempt (whether the target has a console, who is on it, whether a thread has a message queue) is reported as unsure, not guessed. A new rule about when a method may send belongs in its checks, so that both follow it; `tests/integration/explain_test.cpp` compares the two for each signal and kind of target.
+`wk_explain` (`--explain`) goes the same way up to the point where something would be sent. Each delivery method has two parts: its checks, and its sending. A send runs the checks and then sends; an explanation runs the same checks of every enabled method, and has no code that sends. The same walk over the methods then turns what the checks found into the result, as it turns attempts into one. What shows only from an attempt is reported as unsure, not guessed: whether the target has a console and who is on it, whether a thread has a message queue, whether the routine a helper would start is at the same address in the target, and whether Windows lets a window message through to a program with a higher integrity level. A new rule about when a method may send belongs in its checks, so that both follow it; `tests/integration/explain_test.cpp` compares the two for each signal and kind of target.
 
 ## Trees
 

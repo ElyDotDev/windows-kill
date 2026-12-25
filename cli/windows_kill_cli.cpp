@@ -420,6 +420,13 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
             }
             break;
         default:
+            if (pid == 0) { /* a tree's entry for no process (see wk_send_tree) */
+                std::fprintf(stderr,
+                             "Error: can't look for children started later, so some may still be running (win32 error "
+                             "%lu).\n",
+                             static_cast<unsigned long>(result.win32_error));
+                break;
+            }
             std::fprintf(stderr, "Error: %s (win32 error %lu)\n", wk_status_string(result.status),
                          static_cast<unsigned long>(result.win32_error));
             break;

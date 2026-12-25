@@ -172,6 +172,12 @@ std::uint32_t image_subsystem(void* process);
 bool is_gui_program(void* process);
 
 /*
+ * Whether Windows may refuse this process's window messages to `process` (UIPI): true if its integrity level is higher
+ * than this process's (an elevated one, say), or if either can't be read.
+ */
+bool may_refuse_messages(void* process);
+
+/*
  * Whether `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ) ignores
  * Ctrl+C; empty when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
  */

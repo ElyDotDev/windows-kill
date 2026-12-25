@@ -97,7 +97,7 @@ bool wk::core::resolve_options(const wk_options* opts, wk_signal sig, std::uint3
     close_end_ms = 0;
     if (opts == nullptr) {
         flags = 0;
-        methods = wk::core::enabled_methods(WK_METHOD_DEFAULT, flags);
+        methods = wk::core::enabled_methods(WK_METHOD_DEFAULT, flags, sig);
         return true;
     }
     /*
@@ -119,7 +119,7 @@ bool wk::core::resolve_options(const wk_options* opts, wk_signal sig, std::uint3
         return false;
     }
     flags = opts->flags;
-    methods = wk::core::enabled_methods(opts->methods, flags);
+    methods = wk::core::enabled_methods(opts->methods, flags, sig);
     return true;
 }
 

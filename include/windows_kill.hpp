@@ -45,6 +45,11 @@
 
 #include "windows_kill.h"
 
+#if defined(_WIN32)
+/* As windows.h declares it, which this header doesn't include. */
+extern "C" __declspec(dllimport) unsigned long __stdcall GetLastError(void);
+#endif
+
 namespace wk {
 
 enum class signal : int {
@@ -399,6 +404,9 @@ public:
         if (handle_ == nullptr) {
             wk::result r;
             r.status = wk::status::system;
+#if defined(_WIN32)
+            r.win32_error = GetLastError(); /* wk_cancel_create's */
+#endif
             throw error(r);
         }
     }

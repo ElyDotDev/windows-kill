@@ -146,9 +146,14 @@ if(WIN32)
 
     # Only x64 builds use the 32-bit helper (for 32-bit targets).
     if(WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
-        add_custom_command(TARGET windows_kill POST_BUILD
+        # A target of its own, for the library and the command line both: two builds at once don't write the same file.
+        add_custom_target(wk-copy-helper-x86
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:windows_kill>" "$<TARGET_FILE_DIR:wk-cli>"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WK_HELPER_X86}"
-                    "$<TARGET_FILE_DIR:windows_kill>/wk-helper-x86.exe")
+                    "$<TARGET_FILE_DIR:windows_kill>/wk-helper-x86.exe"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WK_HELPER_X86}"
+                    "$<TARGET_FILE_DIR:wk-cli>/wk-helper-x86.exe")
+        add_dependencies(windows_kill wk-copy-helper-x86)
     endif()
 endif()
 
@@ -225,6 +230,9 @@ target_include_directories(wk-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${
 if(WIN32)
     target_sources(wk-cli PRIVATE src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
     target_compile_definitions(wk-cli PRIVATE WK_SELF_HELPER _WIN32_WINNT=0x0A00)
+    if(TARGET wk-copy-helper-x86)
+        add_dependencies(wk-cli wk-copy-helper-x86)
+    endif()
     if(MINGW)
         target_link_options(wk-cli PRIVATE -municode) # wmain: the arguments as typed
     endif()
@@ -246,6 +254,15 @@ if(WK_BUILD_TESTS)
         target_compile_definitions(wk_unit_tests PRIVATE _WIN32_WINNT=0x0A00)
     endif()
     add_test(NAME unit_tests COMMAND wk_unit_tests)
+
+    # What the command line says for a result that no test can bring about.
+    add_executable(wk_cli_text_test tests/cli_text_test.cpp $<TARGET_OBJECTS:wk_core>)
+    target_link_libraries(wk_cli_text_test PRIVATE ${WK_CORE_SYSTEM_LIBS})
+    target_include_directories(wk_cli_text_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(wk_cli_text_test PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
+    add_test(NAME cli_text_not_looked COMMAND wk_cli_text_test)
+    set_tests_properties(cli_text_not_looked PROPERTIES PASS_REGULAR_EXPRESSION
+        "^Error: can't look for children started later, so some may still be running \\(win32 error 8\\)\\.[\r\n]+$")
 
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
@@ -590,7 +607,7 @@ if(WK_FUZZ)
     endforeach()
 endif()
 
-foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
+foreach(t wk-cli wk-helper wk_unit_tests wk_cli_text_test wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
         wk_handle_caller wk_stuck_helper wk_old_helper wk_end_failed_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
         wk_scenario_target wk_explain_test)
     if(TARGET ${t})

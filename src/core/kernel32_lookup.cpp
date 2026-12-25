@@ -175,7 +175,8 @@ Outcome kernel32_lookup_check(const Request& request) {
     Outcome checked = check(request, how);
     if (checked.attempt == Attempt::Delivered && how.via_helper) {
         /* The helper makes the checks past here. Two show without starting it: its file, and the access it asks for,
-           by PID and with this process's rights, which it inherits. */
+           by PID and with this process's rights, which it inherits. The third, whether the target has the routine at
+           the helper's address, doesn't. */
         checked = helper_present(how.helper);
         if (checked.attempt == Attempt::Delivered) {
             std::uint32_t error = 0;
@@ -184,6 +185,7 @@ Outcome kernel32_lookup_check(const Request& request) {
             if (!how.process) {
                 return {Attempt::Failed, error};
             }
+            checked.unsure = true;
         }
     }
     return checked;
