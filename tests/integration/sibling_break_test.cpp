@@ -62,11 +62,12 @@ int wmain(int argc, wchar_t* argv[]) {
         DeleteFileW(path->c_str());
     }
 
+    const Job job; /* ends whatever is left of the host and its two children */
     Child host;
     const std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready + L"\" \"" +
                                    sibling_marker + L"\" \"" + sibling_ready + L"\" " +
                                    (own_group ? L"group" : L"nogroup");
-    if (!launch(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
+    if (!job.start(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
         std::fprintf(stderr, "could not start the host\n");
         return 1;
     }
@@ -76,7 +77,6 @@ int wmain(int argc, wchar_t* argv[]) {
     if (!read_pid(target_ready, kReadyTimeoutMs, target_pid) ||
         !read_pid(sibling_ready, kReadyTimeoutMs, sibling_pid)) {
         std::fprintf(stderr, "target or sibling did not start\n");
-        TerminateProcess(host.info.hProcess, 1);
         release(host);
         return 1;
     }
@@ -106,14 +106,6 @@ int wmain(int argc, wchar_t* argv[]) {
     CHECK(target_got);
     CHECK(sibling_got == !own_group);
 
-    for (DWORD pid : {target_pid, sibling_pid}) {
-        HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-        if (p != nullptr) {
-            TerminateProcess(p, 1);
-            CloseHandle(p);
-        }
-    }
-    TerminateProcess(host.info.hProcess, 1);
     release(host);
     return failures == 0 ? 0 : 1;
 }

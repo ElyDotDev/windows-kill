@@ -222,7 +222,8 @@ Add-Recipe 'WPF' "`"$here\probe-windows.exe`" wpf" $send '^Closing$'
 Add-Recipe 'window that refuses is ended' "`"$electron`" probe.cjs refuse" $send '^window close$'
 # 6: refused, with nothing forced.
 Add-Recipe 'tray app is refused' "`"$electron`" probe.cjs tray" $send '^$' @{ exit = 6; stays = $true; limit = 3 }
-Add-Recipe 'tray app, --allow-end-session' "`"$electron`" probe.cjs tray" "$send --allow-end-session" ''
+# Electron tells the window, then ends its process at once: nothing more is logged. One ended by force logs nothing.
+Add-Recipe 'tray app, --allow-end-session' "`"$electron`" probe.cjs tray" "$send --allow-end-session" '^session-end$'
 
 $npm = 'cmd.exe /d /c npm run -s' # as a shell starts npm: cmd.exe, node, cmd.exe, node
 $recipe = "`"$node`" recipe.mjs recipes.md"

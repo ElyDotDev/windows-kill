@@ -18,6 +18,7 @@ from helpers import (
     IS_WINDOWS,
     NO_SUCH_PID,
     PYTHON,
+    cleanup,
     logged,
     scratch,
     start_child,
@@ -43,6 +44,16 @@ def test_the_library_and_its_helpers_are_in_place() -> None:
     }[sysconfig.get_platform()]
     directory = Path(wk.__file__).parent / "_bin"
     assert sorted(p.name for p in directory.iterdir()) == sorted(["windows_kill.dll", *helpers])
+
+
+def test_cleanup_ends_a_process_known_only_by_its_pid() -> None:
+    _, started, _ = start_child(depth=1)
+    assert all(is_running(pid) for pid in started)
+    cleanup(started)
+    deadline = time.monotonic() + 5
+    while any(is_running(pid) for pid in started) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not any(is_running(pid) for pid in started)
 
 
 def test_sigint_reaches_the_target_once(pids: list[int]) -> None:

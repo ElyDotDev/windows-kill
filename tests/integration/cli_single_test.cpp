@@ -68,13 +68,6 @@ bool start_cmd32(const std::wstring& cmd32, const std::wstring& ready, Child& ta
     Sleep(kSettleMs); /* and back at its prompt */
     return true;
 }
-
-void end_process(DWORD pid) {
-    if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid)) {
-        TerminateProcess(p, 1);
-        CloseHandle(p);
-    }
-}
 #endif
 
 } // namespace
@@ -200,7 +193,7 @@ int wmain(int argc, wchar_t* argv[]) {
         CHECK(kernel32_exit == 6);
         CHECK(alive);
         CHECK(default_exit == 0);
-        end_process(target.info.dwProcessId);
+        TerminateProcess(target.info.hProcess, 1);
         release(target);
 
         /* The close event sent, but the process not ended: the stand-in helper leaves it running with 1, and has ended
@@ -228,7 +221,7 @@ int wmain(int argc, wchar_t* argv[]) {
         CHECK(gone.find("Signal sent successfully.") != std::string::npos);
         CHECK(gone.find("has exited.") != std::string::npos);
         CHECK(gone.find("could not be ended") == std::string::npos);
-        end_process(close_target.info.dwProcessId);
+        TerminateProcess(close_target.info.hProcess, 1);
         release(close_target);
         DeleteFileW(stand_in.c_str());
 
@@ -258,7 +251,7 @@ int wmain(int argc, wchar_t* argv[]) {
             std::printf("32-bit target through a link: --method=kernel32 exit=%ld\n", link_exit);
             CHECK(link_exit == 0);
             DeleteFileW(link.c_str());
-            end_process(link_target.info.dwProcessId);
+            TerminateProcess(link_target.info.hProcess, 1);
             release(link_target);
         }
     }
