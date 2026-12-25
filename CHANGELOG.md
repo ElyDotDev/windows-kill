@@ -80,6 +80,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Java package
 - `waitFor` and `forceAfter` take up to 4294967294 ms, about 49 days, as the library does. More than an hour was refused.
+- **Breaking:** `killAsync`, `killTreeAsync` and `stopServiceAsync` throw wrong arguments (a PID of 0, an empty service name, a negative time, `null`) from the call itself, with the same exceptions as `kill`, `killTree` and `stopService`. They completed the future with them, so a caller who didn't look at it never saw the mistake. A `WindowsKillException` still completes the future: no such process, permission denied, and what the library refuses, such as a `forceAfter` longer than the `waitFor`.
 
 ### PowerShell module
 - `Send-ProcessSignal` has `-Method`, the delivery methods to allow. Where security software blocks the usual one, `-Method helper` sends Ctrl+C and Ctrl+Break without it.
