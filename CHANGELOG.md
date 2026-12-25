@@ -29,6 +29,7 @@ Still a beta: details may change before 4.0.0.
   - With `--json` the line has `"sent":false`, and no `ok`. `--explain` doesn't go with `--wait`, `--force-after`, `--tree`, `--descendants-only`, `--end-batch-prompt`, `--service`, `--trace` or `-0`.
   - The language packages, and Python's `windows-kill` command, don't have it yet.
 - `wk_set_trace` (C++: `wk::set_trace`) gives the lines of the debug trace to a function of yours instead of stderr, which a GUI program or a service doesn't have. Each comes as a `wk_trace_event`: the process, the signal, the method, what the attempt came to, the Win32 error, the notes, and the text stderr would get. `WK_FLAG_DEBUG_TRACE` still says which calls are traced, and without a function set nothing changes. The header says what the function may not do, and how long its context must live. In C++, an exception from it is dropped, and the send goes on. The language packages and `--trace` still write to stderr.
+- `INVALID_HANDLE_VALUE` is `WK_ERR_INVALID_ARGUMENT` in every function that takes a process handle, and nothing is sent. A failed Windows call may return it, and it is also what `GetCurrentProcess()` returns, so `wk_send_handle` and `wk_send_wait_handle` signaled the calling program itself, and `wk_open_descendants_handle` listed what it had started. The same goes for C++, `KillHandle` in Go and `kill_handle` in Rust. **Breaking:** to mean your own process, pass its PID, or a handle from `OpenProcess`.
 
 ### Command line, Python package and PowerShell module
 - `--service=NAME --json`, in `windows-kill.exe` and in Python's `windows-kill` command, has a new field `method`, as the result of a send has: `"service"` once the stop was asked for, also when the command then failed, and `null` if nothing was asked. `Send-ServiceStop` shows it as `Method`. The other fields are unchanged.
@@ -39,6 +40,8 @@ Still a beta: details may change before 4.0.0.
 ### .NET package
 - `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
 - `KillAsync` takes a `Process`, as `Kill` and `KillTreeAsync` do, and signals it through its handle.
+- `Kill`, `KillTree` and their `Async` forms with a `Process` that has exited, and that .NET had no open handle to (one from `Process.GetProcessById`, say), throw `WindowsKillException` with `NoSuchProcess`, as `Kill` does with a process ID. They threw .NET's `InvalidOperationException`, which a `Process` that was never started still gives. Nothing is sent, to the children it left either: that needs a handle from before the exit. As before, .NET opens such a process by its ID, so once that ID is another process's, the signal goes to that one: read `SafeHandle` while the process runs to rule that out.
+- `KillAsync` and `KillTreeAsync` with a `Process` check the options before they open its handle, as `Kill` and `KillTree` do. A wrong time (`Wait`, `ForceAfter`, `CloseEndsProcess`) throws at once, not in the task.
 
 ### .NET, Go, Java and Rust packages
 - `KillTreeHandle` in Go and `kill_tree_handle` in Rust send to the tree of a process you hold a handle to.
@@ -62,8 +65,11 @@ Still a beta: details may change before 4.0.0.
 
 ### npm and Python packages
 - When a forced end of a tree couldn't look for children started later (the entry with PID 0, see Library), the entry's `pid` is `0` here too, and the error, the Python command's included, says that some may still be running.
+- **Breaking:** a signal that isn't supported is `invalid-argument` (`EINVAL`) also for a process object that has exited, as it is for a PID and in the library: wrong arguments first, then an abort, then the process. It was `no-such-process` (`ESRCH`). On Linux and macOS a tree send answers so too, instead of `ENOTSUP`, for a signal that Windows doesn't have, and refuses signal `0` as on Windows.
 
 ### npm package
+- **Breaking:** in an Electron app whose addon is packed inside the `.asar`, the first call fails with `ERR_WINDOWS_KILL_ADDON_IN_ASAR`, which says what to unpack; the 0.3 interface does too. Before, Electron loaded the addon from a copy in the user's temp folder, and the library ran a helper that any program of the user could have put there, with administrator rights if the app was elevated. An app that unpacks the `prebuilds` folder, as the README says, works as before, and so does one that unpacks only the `.node` file, without what needs a helper.
+- **Breaking:** `kill` and `killSync` refuse `descendantsOnly: true` and `endBatchPrompt: true` (`ERR_INVALID_ARG_VALUE`), which are for trees, as the library and the other packages do. TypeScript refused them already; in JavaScript they were ignored, so `descendantsOnly` signaled the one process it was meant to spare.
 - **Breaking:** `wait` with signal `0` is refused on every platform (`ERR_INVALID_ARG_VALUE`), as it was on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - `killTree` accepts `allowConsoleWide: false` and `closeEndsProcess: false`. It refused both options whatever their value.
 - In TypeScript, checking `ok` narrows the `status` of a `StopServiceResult`, as it does for a `KillResult`. **Breaking:** the type is a union now, so an `interface` can't extend it.
@@ -72,9 +78,12 @@ Still a beta: details may change before 4.0.0.
 - `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
 - **Breaking:** `wait` with signal `0` raises `ValueError` on every platform, as it did on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - The `windows-kill` command exits with 8 for a process that is still running only when `--wait` or `--force-after` asked for a wait, as `windows-kill.exe` does. With `--end-batch-prompt` and no wait, it could exit with 8 for a `cmd.exe` that it had just ended.
+- **Breaking:** the fields of `KillResult`, `KillTreeEntry`, `KillTreeResult` and `StopServiceResult` go by name only, to create one or in a `match` pattern, so that a later 4.x can add fields anywhere. Reading them is unchanged.
+- `windows-kill --service=NAME` prints `?` for a character that the output's encoding doesn't have. It ended with a `UnicodeEncodeError` after the stop was asked for. `--json` is unchanged.
 
 ### Java package
 - `waitFor` and `forceAfter` take up to 4294967294 ms, about 49 days, as the library does. More than an hour was refused.
+- **Breaking:** `killAsync`, `killTreeAsync` and `stopServiceAsync` throw wrong arguments (a PID of 0, an empty service name, a negative time, `null`) from the call itself, with the same exceptions as `kill`, `killTree` and `stopService`. They completed the future with them, so a caller who didn't look at it never saw the mistake. A `WindowsKillException` still completes the future: no such process, permission denied, and what the library refuses, such as a `forceAfter` longer than the `waitFor`.
 
 ### PowerShell module
 - `Send-ProcessSignal` has `-Method`, the delivery methods to allow. Where security software blocks the usual one, `-Method helper` sends Ctrl+C and Ctrl+Break without it.
@@ -84,10 +93,12 @@ Still a beta: details may change before 4.0.0.
 ### Documentation
 - docs/recipes.md said that only a job object can reach the children of a wrapper that has exited. A tree send reaches them too while you still hold the wrapper's handle: there is a recipe for it.
 - The README says that Windows Server 2016 stays supported for all of 4.x. It and the npm README say that a later 4.x may drop a Node.js version whose support has ended.
+- The npm README had the limits of an x64 Node.js on ARM64 Windows the wrong way round: the helper method is the only one that reaches a native ARM64 console program, for Ctrl+C and Ctrl+Break. It also lists the errors of an install whose addon can't be used.
 - The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
+- CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 - `scripts/run-vm-tests.sh` fails a VM unless its scheduled task is confirmed deleted, before the run and after it; it only said so, or nothing. Two branches no longer share a folder on the VMs (`feat/x` and `feat-x` did): it is `C:\wk\<branch>-<hash>`. The folders with the old names stay there unused.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
@@ -95,11 +106,11 @@ Still a beta: details may change before 4.0.0.
 - `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
 - The npm package's weekly mutation testing runs on Windows too, with the tests that send. A guard lets a changed send through only to a PID that the tests started or that no process has. On Windows it runs only in CI, as a PID can be another process's once the test's own has exited. New tests cover what it showed untested in loading the addon and in the 0.3 interface.
+- The Java package's cancel test passed also when the cancel never reached the library: it stopped looking long before `forceAfter` was over. It now looks until after that.
 - CI has one check that says whether all of its jobs passed, `CI result`. A new or renamed job fails it until it is in that job's list (`scripts/ci-result.py`).
 - The npm and Python tests on macOS are a workflow of their own, once a week. Often no macOS runner came, and CI was then red though every job that ran had passed. Every pull request still checks the Python package's types for macOS.
 - `scripts/check-commit-msg.sh` doesn't count the ` (#123)` that GitHub adds to the title of a squash merge, so a title of 100 characters still passes after the merge.
 - CI's MSVC build no longer runs the tests itself. They are two jobs of their own, x64 and x86, on the files it built, so the packages' jobs start as soon as it has built. The integration tests had grown to over 6 minutes.
-- CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 - CI fails if the Rust crate lacks the C library's files. The check was there, but it could never fail.
 - When the library's tests fail in CI, the run keeps every test's output and files as an artifact. Every job in CI and the release has a time limit; GitHub's own is 6 hours.
 - A pull request that changes only docs runs only the CI jobs that read them. The MSYS2, vcpkg, Conan, Chocolatey, Scoop and winget packages are tested when the recipes, `CMakeLists.txt`, `cmake/`, `include/` or `resources/` change, and on every push to `develop`.

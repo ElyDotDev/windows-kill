@@ -28,7 +28,7 @@ npm install windows-kill@next
 The package has no install script, so npm 12, which blocks install scripts by default, has nothing to block or to ask you to approve.
 
 - **Node.js 22.12** or newer, Electron (packaged apps too, see [Compatibility](#compatibility)), and Bun. A later 4.x may drop a Node.js version whose support has ended.
-- **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) can't use the helper method on native ARM64 processes; use an ARM64 build to reach them all.
+- **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) reaches a native ARM64 console program only through the helper method: `SIGINT` and `SIGBREAK` work if it has a console, and `SIGCLOSE`, `SIGSHUTDOWN` and a `SIGTERM` to a console program without a window don't. It is the same the other way round, from an ARM64 build to x64 and 32-bit programs, so use the build of the target's architecture.
 - Everything comes prebuilt in the package: nothing compiles and nothing downloads. One build works on every Node.js version and in Electron.
 
 4.x is in beta under the `next` tag, and `latest` stays on 0.3.4 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md).
@@ -69,7 +69,7 @@ Importing the package changes nothing on its own: `process.kill` stays Node's.
 | `stopService(name, options?)`, `stopServiceSync(name, options?)` | `Promise<StopServiceResult>`, `StopServiceResult`: stops a Windows service through the Service Control Manager, as `sc stop` does (`name` as `sc query` shows it). Options: `wait`, `forceAfter` (only a service with a process of its own; refused, with nothing sent, for a shared `svchost` process, a driver, or a service already starting or stopping), `ctrlCExitCode`, `cancelSignal` (`stopService` only), `trace`, `reject`. The result has `ok`, `service`, `pid`, `method`, `status`, `win32Error`, `exited`, `forced`. `method` is `'service'` once the stop was asked for, also when the call then failed, and `null` if nothing was asked; it is only for results, and the `methods` option refuses it (added in 4.0.0-beta.22). Usually needs administrator rights. Windows only; added in 4.0.0-beta.15. |
 | `version` | The package's version, the same as the library's. |
 
-`target` is a PID or anything with a `pid`, such as a `ChildProcess`. A `ChildProcess` that has exited is never signaled, since Windows may already have given its PID to another process: `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then.
+`target` is a PID or anything with a `pid`, such as a `ChildProcess`. A `ChildProcess` that has exited is never signaled, since Windows may already have given its PID to another process: `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then. A signal that isn't supported is `EINVAL` all the same: wrong arguments come first (since 4.0.0-beta.22).
 
 The Promise forms run each call on a thread of its own, so a slow send or a long `wait` never holds up file, DNS or crypto work elsewhere in your app.
 
@@ -105,9 +105,9 @@ Off Windows, every signal `process.kill` accepts.
 | `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees (`false` is accepted). |
 | `methods` | `KillMethod[]` | Delivery methods to allow: `'kernel32'`, `'helper'`, `'window'`, `'terminate'`. The default is right for nearly everyone. |
 | `trace` | `boolean` | Write each delivery attempt to stderr. `NODE_DEBUG=windows-kill` turns it on for every call, and logs each call's outcome. |
-| `descendantsOnly` | `boolean` | Trees only: `true` signals the descendants alone, not the process itself; with none, `ESRCH` (`listStatus: 'no-such-process'`). Default `false`. Renamed from `includeRoot` (its opposite) in 4.0.0-beta.16: passing `includeRoot` throws, until 5.0.0. |
+| `descendantsOnly` | `boolean` | Trees only (`kill` and `killSync` refuse `true`, since 4.0.0-beta.22): `true` signals the descendants alone, not the process itself; with none, `ESRCH` (`listStatus: 'no-such-process'`). Default `false`. Renamed from `includeRoot` (its opposite) in 4.0.0-beta.16: passing `includeRoot` throws, until 5.0.0. |
 
-Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There the blocking functions don't take `wait` or `forceAfter`, because a child of this process can't be seen to exit while the event loop is blocked: they throw `ENOTSUP`.
+Off Windows, only `wait`, `forceAfter`, `cancelSignal` and `reject` apply. There the blocking functions don't take `wait` or `forceAfter`, because a child of this process can't be seen to exit while the event loop is blocked: they throw `ENOTSUP`. `forceAfter` sends its `SIGKILL` by PID there: a plain PID could be another process's by then, if its own exited and the PID was given out again during the wait. That can't happen with a `ChildProcess`: Node.js holds its PID until it has seen it exit, and then nothing is sent.
 
 ### Results
 
@@ -147,13 +147,21 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 | `ERR_WINDOWS_KILL_NO_METHOD` | No method could deliver it; see `error.reason`. |
 | `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
-`ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_OUT_OF_RANGE`, ...), `reject: false` or not.
+`ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`), `reject: false` or not.
+
+On Windows, an install whose addon can't be used gives a plain `Error` at the first call, `reject: false` or not, with one of these codes:
+
+| `code` | |
+| --- | --- |
+| `ERR_WINDOWS_KILL_NO_ADDON` | The package has no addon for this architecture, or its `prebuilds/` folder is missing (a bundled app, say). |
+| `ERR_WINDOWS_KILL_ADDON_VERSION` | The addon is from another version of the package: reinstall it. |
+| `ERR_WINDOWS_KILL_ADDON_IN_ASAR` | Electron: the addon is packed inside an `.asar`. Unpack it, as [Compatibility](#compatibility) shows (added in 4.0.0-beta.22). |
 
 ### Process trees
 
-`killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `forceAfter`), it is ended too (since 4.0.0-beta.22). It then comes after the given process in `processes`, with the method `'terminate'`. Windows only: elsewhere it rejects with `ENOTSUP`.
+`killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `forceAfter`), it is ended too (since 4.0.0-beta.22). It then comes after the given process in `processes`, with the method `'terminate'`. Windows only: elsewhere it rejects with `ENOTSUP`, or with `EINVAL` for a signal that Windows doesn't have.
 
-A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Node.js without a `SIGINT` listener does), and waits. With `endBatchPrompt: true`, `killTree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced: true`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
+A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Node.js without a `SIGINT` listener does), and waits. With `endBatchPrompt: true` (trees only, as `descendantsOnly`), `killTree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced: true`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
 It resolves `{ ok, listStatus, pid, signal, unopened, processes }`:
 
@@ -177,13 +185,13 @@ Types are included, named after the functions: `KillOptions` (`KillSyncOptions` 
 - **Jest:** run it in ESM mode (`NODE_OPTIONS=--experimental-vm-modules`). In its default CommonJS mode, Babel must transform the package, `import.meta` included: add `windows-kill` to `transformIgnorePatterns`' exceptions and use `babel-plugin-transform-import-meta`.
 - **Deno 2:** `import { kill } from 'npm:windows-kill@next'` works, addon and all. Deno must be allowed to load native addons and read the package's files (`--allow-ffi --allow-read`, or `-A`). Tested with Deno 2.9.9 and `-A`: Ctrl+C to a Deno program ran its `Deno.addSignalListener('SIGINT', ...)` handler.
 - **Bundlers:** the package finds its addon next to its own files (`prebuilds/` beside `dist/`), so it must stay a separate package. When bundling an app with webpack, esbuild, Rollup or Vite, mark `windows-kill` as external.
-- **Electron:** the addon loads as it is, but its helper programs can't run from inside an `.asar` archive, so unpack them. With electron-builder:
+- **Electron:** the addon and its helper programs can't be used from inside an `.asar` archive, so unpack them. Otherwise the first call fails with `ERR_WINDOWS_KILL_ADDON_IN_ASAR` (since 4.0.0-beta.22): Electron would load a copy of the addon from the user's temp folder, and the library would run any helper that another program put there. With electron-builder:
 
   ```json
   "asarUnpack": ["**/node_modules/windows-kill/prebuilds/**"]
   ```
 
-  With Electron Forge, `@electron-forge/plugin-auto-unpack-natives` unpacks only the `.node` file, not the helpers next to it. Unpack the whole folder instead:
+  With Electron Forge, `@electron-forge/plugin-auto-unpack-natives` unpacks only the `.node` file, not the helpers next to it. The package then works without them: what needs a helper fails with the reason `'helper-missing'`. Unpack the whole folder instead:
 
   ```js
   packagerConfig: { asar: { unpack: '**/node_modules/windows-kill/prebuilds/**' } }

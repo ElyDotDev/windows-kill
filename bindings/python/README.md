@@ -65,7 +65,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `kill_async(...)`, `kill_tree_async(...)`, `stop_service_async(...)` | The same, awaitable (`stop_service_async` added in 4.0.0b22). |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
 
-`target` is a PID or anything with a `pid`, such as a `subprocess.Popen` or an `asyncio.subprocess.Process`. One whose `returncode` is set is never signaled, since Windows may already have given its PID to another process: `kill` raises `ESRCH` instead. Its `poll()` is not called for you.
+`target` is a PID or anything with a `pid`, such as a `subprocess.Popen` or an `asyncio.subprocess.Process`. One whose `returncode` is set is never signaled, since Windows may already have given its PID to another process: `kill` raises `ESRCH` instead. A signal that isn't supported is `EINVAL` all the same: wrong arguments come first (since 4.0.0b22). Its `poll()` is not called for you.
 
 `kill` and `kill_tree` block until done, `wait` included. The async forms run each call on a thread of its own, so a long `wait` never holds up the event loop or its default executor. Cancelling the task (`task.cancel()`, `asyncio.timeout`) ends its wait at once, and nothing is forced after it. A signal already on its way still arrives, and so does `close_ends_process`'s end after the close handler, which is part of the signal.
 
@@ -107,7 +107,7 @@ Off Windows, only `wait`, `force_after` and `reject` apply. A `Popen` is waited 
 
 ### Results
 
-Frozen dataclasses. `kill` returns a `KillResult` when the signal was delivered (for `SIGTERM`, requested) and, with `wait`, once the process has exited:
+Frozen dataclasses. Read their fields by name, and give them by name to create one or in a `match` pattern (`case KillResult(ok=True)`): by position isn't possible, since a later version can add fields anywhere (since 4.0.0b22). `kill` returns a `KillResult` when the signal was delivered (for `SIGTERM`, requested) and, with `wait`, once the process has exited:
 
 | Field | |
 | --- | --- |
@@ -145,11 +145,11 @@ So `except ProcessLookupError` and `except PermissionError` work as they do arou
 
 ### Process trees
 
-`kill_tree` is for a program started through `cmd /c`, a launcher or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `force_after`), it is ended too (since 4.0.0b22). It then comes after the given process in `processes`, with the method `"terminate"`. Windows only: elsewhere it raises `ENOTSUP`.
+`kill_tree` is for a program started through `cmd /c`, a launcher or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `force_after`), it is ended too (since 4.0.0b22). It then comes after the given process in `processes`, with the method `"terminate"`. Windows only: elsewhere it raises `ENOTSUP`, or `EINVAL` for a signal that Windows doesn't have.
 
 A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python's `KeyboardInterrupt` does), and waits. With `end_batch_prompt=True`, `kill_tree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced=True`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
-It returns a `KillTreeResult(ok, list_status, pid, signal, unopened, processes)`:
+It returns a `KillTreeResult` (`ok`, `list_status`, `pid`, `signal`, `unopened`, `processes`):
 
 | Field | |
 | --- | --- |
@@ -189,7 +189,7 @@ windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
 windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
 ```
 
-`windows-kill -h` lists every option.
+`windows-kill -h` lists every option. A character of a service's name that the output's encoding doesn't have is printed as `?`; `--json` has it as a `\u` escape.
 
 ## How it works
 
