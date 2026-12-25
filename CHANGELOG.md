@@ -110,6 +110,8 @@ Still a beta: details may change before 4.0.0.
 - The npm README had the limits of an x64 Node.js on ARM64 Windows the wrong way round: the helper method is the only one that reaches a native ARM64 console program, for Ctrl+C and Ctrl+Break. It also lists the errors of an install whose addon can't be used.
 - The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 - docs/comparison.md covers winp, swift-subprocess, send_ctrlc and killport, and the problems reported with scripting `taskkill`: the WMI load of `/T`, Git Bash rewriting `/PID`, and translated output.
+- The README, docs/recipes.md and the packages' READMEs say what a tree send misses under Git Bash, MSYS2 or Cygwin: an MSYS program that bash started (`sh`, a script, npm's `npm`) and everything under it, since its Windows parent has exited. docs/recipes.md says what to do instead, and a test in CI checks it.
+- The notes for ctrlc-windows users say how the npm package does with two of ctrlc-windows' open bugs: its helper runs in a packaged Electron app, with the prebuilds unpacked, and no console window flashes.
 
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.

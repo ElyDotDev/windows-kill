@@ -103,7 +103,7 @@ windows-kill --service=MyService --wait=30000 --force-after=20000
 ```
 
 ### Process trees
-Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--descendants-only` does only what's under it.
+Often the PID you have isn't the program you care about. It's `cmd /c`, `npm run` or nodemon, and the real program is a child of it. `--tree` signals the process and everything under it, each one on its own, deepest first. `--descendants-only` does only what's under it. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program: see [this recipe](docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin).
 
 ```bash
 windows-kill -SIGINT --tree 4320

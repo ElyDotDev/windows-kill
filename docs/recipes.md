@@ -40,7 +40,7 @@ windows-kill -SIGTERM --wait=10000 --force-after=8000 <pid>
 windows-kill -SIGINT --tree --force-after=5000 <pid>
 ```
 
-The PID you have often belongs to a wrapper, not the program doing the work: `npm run dev` starts `cmd.exe`, which starts `node`, which may start more. `--tree` signals every process under it, deepest first, each one alone, and skips a `cmd.exe` running a batch file.
+The PID you have often belongs to a wrapper, not the program doing the work: `npm run dev` starts `cmd.exe`, which starts `node`, which may start more. `--tree` signals every process under it, deepest first, each one alone, and skips a `cmd.exe` running a batch file. Under Git Bash, see [A tree started from Git Bash, MSYS2 or Cygwin](#a-tree-started-from-git-bash-msys2-or-cygwin).
 
 A file watcher gets the Ctrl+C too, and may end its program before that has saved: under `node --watch`, a server that needs a second to save was gone before it had. If the save matters, signal the program itself first, by its own PID and without `--tree`.
 
@@ -115,7 +115,27 @@ In the packages, pass the object of the process you started, while it still hold
 
 With a handle from elsewhere, use C's or C++'s `wk::send_tree_handle`, Rust's `kill_tree_handle` or Go's `KillTreeHandle`. npm and Python send nothing for a child they have seen exit, so they don't reach them.
 
-Only the wrapper's own children, and what is under them, are found: if a child of it has exited too, what that child started isn't. Only a job object that the wrapper was started in reaches those too (planned for 4.0.0).
+Only the wrapper's own children, and what is under them, are found: if a child of it has exited too, what that child started isn't. Only a job object that the wrapper was started in reaches those too, and windows-kill doesn't make one yet. A tree started from Git Bash has such gaps all the time: see the next section.
+
+## A tree started from Git Bash, MSYS2 or Cygwin
+
+A tree is found from its root, through each process's Windows parent, and Git Bash breaks that chain. To start a program, bash first starts a copy of itself, which then starts the program. For a Windows program (`node`, `python`, an `.exe`), that copy waits for it, so it stays the program's parent, and `--tree` from bash finds it. For an MSYS program (`sh`, `sleep`, a shell script, or a wrapper such as npm's `npm`, which is a bash script), the copy exits as soon as the program has started. That program's parent is gone, so `--tree` from bash misses it and everything under it, Windows programs included. Git Bash runs on MSYS2's runtime, which comes from Cygwin's: they start programs the same way, but only Git Bash was tried.
+
+On GitHub's Windows runner with Git for Windows, `--tree` from bash reached a program that bash started itself, and missed one that bash started through `sh -c`. A test in CI checks this.
+
+What to do instead:
+
+- **Start from the wrapper, not from bash.** The MSYS program is still the parent of what it started, so `--tree` from its Windows PID finds the program behind it. In bash, `$!` isn't the Windows PID: read it from `/proc/<pid>/winpid`, or from the `WINPID` column of `ps`, once the program has started (until then it is the PID of bash's copy).
+
+  ```sh
+  sh -c 'node server.js' &
+  pid=$!
+  cat /proc/$pid/winpid    # once node runs, say 4320
+  windows-kill -SIGINT --tree 4320
+  ```
+
+- **Start Windows programs from bash itself** (`node server.js &`), not through `sh -c` or a script; or start the tree from PowerShell or `cmd`.
+- **Signal an MSYS program from bash**, with bash's `kill -INT <pid>`. A Ctrl+C from windows-kill reaches it, but the MSYS runtime decides what it does with it: a `sleep` started with `&` kept running after it, and after Ctrl+Break too.
 
 ## Test a shutdown handler on Windows CI
 
