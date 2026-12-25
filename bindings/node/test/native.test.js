@@ -119,6 +119,19 @@ test('an addon unpacked from an .asar is loaded from the unpacked folder', async
   assert.deepEqual(loaded, [unpacked]);
 });
 
+test('an unpacked addon is found also when the app has turned .asar support off', async (t) => {
+  const { loadNative, loaded, file } = await installed(t, version, inAsar);
+  asInElectron(t, file);
+  const electron = /** @type {{ noAsar?: boolean }} */ (/** @type {unknown} */ (process));
+  electron.noAsar = true;
+  const unpacked = file.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+  mkdirSync(join(unpacked, '..'), { recursive: true });
+  writeFileSync(unpacked, '');
+  assert.equal(loadNative().version(), version);
+  assert.deepEqual(loaded, [unpacked]);
+  assert.equal(electron.noAsar, true, "the app's own setting is kept");
+});
+
 test('a folder that is only named .asar is a folder', async (t) => {
   const { loadNative, loaded, file } = await installed(t, version, inAsar);
   assert.equal(loadNative().version(), version);
