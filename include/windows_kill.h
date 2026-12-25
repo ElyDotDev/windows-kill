@@ -455,6 +455,12 @@ WK_API wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result);
  * would stop it: look at `method`'s own check, which is WK_CHECK_UNSURE when only the attempt can tell. That is so for
  *   - WK_METHOD_HELPER_ATTACH: whether the target has a console, and who else is on it, shows only from that console,
  *     so WK_ERR_NOT_ATTACHED, WK_REASON_SHARED_CONSOLE and WK_REASON_OTHERS_ON_CONSOLE are never foretold;
+ *   - WK_METHOD_KERNEL32_LOOKUP through a helper (a 32-bit target of a 64-bit caller, or a Windows build that doesn't
+ *     export CtrlRoutine), also for the close event WK_SIGTERM sends a console program: only the started helper can
+ *     compare the routine's address with the target's, so WK_REASON_ROUTINE_MISMATCH isn't foretold there;
+ *   - WK_SIGTERM to the windows of a program whose integrity level is higher than this process's (an elevated one, from
+ *     one that isn't), or can't be read: Windows may refuse WM_CLOSE and the end-session messages to it, which gives
+ *     WK_ERR_PERMISSION with win32_error 5;
  *   - WK_FLAG_ALLOW_THREAD_QUIT: whether a thread has a message queue shows only from posting to it.
  * What only a started helper can say (its version, a damaged file) isn't foretold either, nor what the target's handler
  * would do, or whether it has one.
@@ -821,8 +827,8 @@ typedef struct wk_tree_result {
  * unopened either), WK_ERR_NO_SUCH_PROCESS, and nothing is sent. *entries is set to an array of result->count results
  * the library allocates, entry_size bytes apart (NULL when there are none); free it with wk_free_results. It is
  * allocated before anything is sent: if that fails, WK_ERR_SYSTEM and nothing is sent. opts' close_end_ms and
- * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required.
- * WK_ERR_SYSTEM off Windows.
+ * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required; without
+ * entries, result is still filled. WK_ERR_SYSTEM off Windows.
  */
 WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
                                       wk_cancel* cancel, wk_process_result** entries, wk_tree_result* result);

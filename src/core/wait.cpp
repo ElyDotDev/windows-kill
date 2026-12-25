@@ -647,7 +647,7 @@ wk_status tree_call(void* process, std::uint32_t pid, wk_signal sig, const wk_op
     if (entries != nullptr) {
         *entries = nullptr;
     }
-    if (entries == nullptr || result == nullptr || !size_ok(result->struct_size, WK_TREE_RESULT_SIZE_4_0)) {
+    if (result == nullptr || !size_ok(result->struct_size, WK_TREE_RESULT_SIZE_4_0)) {
         return WK_ERR_INVALID_ARGUMENT;
     }
     const std::uint32_t asked = result->struct_size;
@@ -656,7 +656,7 @@ wk_status tree_call(void* process, std::uint32_t pid, wk_signal sig, const wk_op
     try {
         Wait w;
         std::uint32_t flags = 0;
-        if (!resolve_wait(wait, sig, w) || !check_options(opts, sig, true, flags) ||
+        if (entries == nullptr || !resolve_wait(wait, sig, w) || !check_options(opts, sig, true, flags) ||
             !(process == nullptr ? wk::core::valid_pid(pid) : wk::core::valid_handle(process)) ||
             !wk::core::valid_signal(sig) || !size_ok(stride, WK_PROCESS_RESULT_SIZE_4_0) ||
             stride > wk::core::kMaxStructSize) {

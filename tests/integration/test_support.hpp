@@ -228,8 +228,45 @@ inline bool is_wow64(HANDLE process) {
     return false;
 }
 
-/* Runs the CLI with its stdout in `out` (a file), with no console; returns its exit code (-1 on a timeout). */
-inline long run_cli_to_file(const std::wstring& exe, const std::wstring& args, const std::wstring& out) {
+/*
+ * This process's token, one integrity level lower (medium, or low for a medium one), for a caller with fewer rights
+ * than the processes this one starts. The caller closes it. nullptr if there is no lower level, or on an error.
+ */
+inline HANDLE lowered_token() {
+    HANDLE own = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &own)) {
+        return nullptr;
+    }
+    alignas(TOKEN_MANDATORY_LABEL) BYTE now[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    alignas(DWORD) BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = 0;
+    DWORD sid_size = sizeof(sid);
+    HANDLE lower = nullptr;
+    bool ok = GetTokenInformation(own, TokenIntegrityLevel, now, sizeof(now), &size) != FALSE;
+    const DWORD level = ok ? *GetSidSubAuthority(reinterpret_cast<TOKEN_MANDATORY_LABEL*>(now)->Label.Sid, 0) : 0;
+    ok = level > SECURITY_MANDATORY_LOW_RID &&
+         CreateWellKnownSid(level > SECURITY_MANDATORY_MEDIUM_RID ? WinMediumLabelSid : WinLowLabelSid, nullptr, sid,
+                            &sid_size) &&
+         DuplicateTokenEx(own, TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, nullptr,
+                          SecurityImpersonation, TokenPrimary, &lower);
+    TOKEN_MANDATORY_LABEL label{};
+    label.Label.Sid = sid;
+    label.Label.Attributes = SE_GROUP_INTEGRITY;
+    ok = ok && SetTokenInformation(lower, TokenIntegrityLevel, &label, sizeof(label) + sid_size);
+    if (!ok && lower != nullptr) {
+        CloseHandle(lower);
+        lower = nullptr;
+    }
+    CloseHandle(own);
+    return lower;
+}
+
+/*
+ * Runs the CLI with its stdout in `out` (a file), with no console; returns its exit code (-1 on a timeout). With
+ * `token`, as that token instead of this process's own.
+ */
+inline long run_cli_to_file(const std::wstring& exe, const std::wstring& args, const std::wstring& out,
+                            HANDLE token = nullptr) {
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
     const HANDLE file = CreateFileW(out.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS,
                                     FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -243,8 +280,11 @@ inline long run_cli_to_file(const std::wstring& exe, const std::wstring& args, c
     startup.hStdOutput = file;
     startup.hStdError = file;
     PROCESS_INFORMATION info{};
-    const BOOL started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                                        nullptr, &startup, &info);
+    const BOOL started = token != nullptr
+                             ? CreateProcessAsUserW(token, exe.c_str(), command.data(), nullptr, nullptr, TRUE,
+                                                    CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info)
+                             : CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                                              nullptr, nullptr, &startup, &info);
     CloseHandle(file);
     if (!started) {
         return -2;

@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cwchar>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -120,6 +121,19 @@ using wk::core::Entry;
 /* The programs a console runs in: never signaled as a descendant (see the top of the file). */
 bool is_console_host(const wchar_t* exe) {
     return _wcsicmp(exe, L"conhost.exe") == 0 || _wcsicmp(exe, L"OpenConsole.exe") == 0;
+}
+
+constexpr std::size_t kLongestPath = 32768;
+
+/* Whether `process` runs one of them. False if it has no image name to read, which a console host has. `path` is room
+   for kLongestPath characters: the caller's, so that nothing here throws. */
+bool runs_console_host(HANDLE process, std::vector<wchar_t>& path) {
+    auto size = static_cast<DWORD>(path.size());
+    if (!QueryFullProcessImageNameW(process, 0, path.data(), &size)) {
+        return false;
+    }
+    const wchar_t* const slash = std::wcsrchr(path.data(), L'\\');
+    return is_console_host(slash != nullptr ? slash + 1 : path.data());
 }
 
 class Snapshot {
@@ -437,6 +451,7 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
         skip.insert(GetProcessId(process));
     }
     unopened.reserve(unopened.size() + list.size()); /* no push_back below throws */
+    std::vector<wchar_t> path(kLongestPath);
     const auto refused = [&](DWORD pid) {
         if (std::find(unopened.begin(), unopened.end(), pid) == unopened.end()) {
             unopened.push_back(pid);
@@ -463,7 +478,7 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
         }
         /*
          * Asked of the handle, so no second snapshot is needed: the process held, not an earlier one with its PID,
-         * must name that parent, and have started in the parent's lifetime.
+         * must name that parent, have started in the parent's lifetime, and be no console host.
          */
         const std::uint32_t named = parent_pid(handle);
         const bool parent_over = target_exited(parent->second); /* before its exit time is read */
@@ -473,7 +488,7 @@ std::uint32_t wk::core::open_new_children(const std::vector<void*>& parents, con
         const bool readable = named != 0 && process_start_time(handle, started) &&
                               process_start_time(parent->second, parent_started, &parent_exited);
         if (readable && named == entry.parent_pid && started >= parent_started &&
-            (!parent_over || started <= parent_exited)) {
+            (!parent_over || started <= parent_exited) && !runs_console_host(handle, path)) {
             found.push_back(handle);
             continue;
         }
@@ -489,6 +504,7 @@ wk_status wk::core::walk_tree(void* target, Tree& tree, ListProcesses list) {
     OpenedNodes opened;
     const wk_status status = find_descendants(static_cast<HANDLE>(target), opened, tree.unopened, list);
     if (status != WK_OK) {
+        tree.unopened.clear(); /* no listing: no count of what it left out either */
         return status;
     }
     /* Room first, so no push_back below throws once a handle has left `opened`. */

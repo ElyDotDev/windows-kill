@@ -132,12 +132,12 @@ std::optional<bool> target_ignores_ctrl_c(const Request& request) {
     return ignored;
 }
 
-std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags) {
+std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags, wk_signal sig) {
     if ((methods & WK_METHOD_DEFAULT) == 0) {
         return methods; /* narrowed by the caller: used as given */
     }
     std::uint32_t enabled = (methods & ~WK_METHOD_DEFAULT) | kDefaultMethods;
-    if ((flags & WK_FLAG_ALLOW_TERMINATE) != 0) {
+    if ((flags & WK_FLAG_ALLOW_TERMINATE) != 0 || sig == WK_SIGKILL) {
         enabled |= WK_METHOD_TERMINATE;
     }
     return enabled;
@@ -250,10 +250,6 @@ wk_result walk(const Request& request, std::uint32_t ctrl_c_note, const Strategy
     }
     if (result.status == WK_ERR_METHOD_UNAVAILABLE) {
         result.reason = best == WK_REASON_NONE ? WK_REASON_NOT_SUPPORTED : best;
-        /* SIGKILL's only method is opt-in: without the flag it isn't enabled, so it never said why. */
-        if (request.sig == WK_SIGKILL && (request.flags & WK_FLAG_ALLOW_TERMINATE) == 0) {
-            result.reason = WK_REASON_FLAG_REQUIRED;
-        }
     } else {
         result.reason = WK_REASON_NONE;
     }

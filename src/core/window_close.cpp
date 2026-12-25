@@ -464,7 +464,9 @@ Outcome window_close_check(const Request& request) {
         if (ask == Ask::CloseEvent) {
             return close_event(request, kernel32_lookup_check);
         }
-        checked.unsure = ask == Ask::ThreadQuit; /* a thread's message queue shows only from posting to it */
+        /* A thread's message queue shows only from posting to it, and whether Windows lets a message through to a
+           program with higher rights only from sending it. */
+        checked.unsure = ask == Ask::ThreadQuit || may_refuse_messages(request.process);
     }
     return checked;
 }
