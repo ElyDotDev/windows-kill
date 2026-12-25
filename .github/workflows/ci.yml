@@ -1,7 +1,8 @@
 # Builds and tests every push to develop or master, and every pull request: the library, the command
 # line tool, the package of each language in bindings/, and the package-manager packages in packaging/. A pull request
-# skips what its files can't change (the changes job). Also weekly
-# on develop, so a new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
+# skips what its files can't change, and jobs that repeat another one's tests on one more version (the changes job).
+# nightly.yml starts all of it each night, so those jobs run, and a new runner image that changes consoles or
+# CtrlRoutine shows without waiting for a change.
 name: CI
 
 on:
@@ -9,20 +10,23 @@ on:
     branches: [develop, master]
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: '41 5 * * 2'
+    inputs:
+      mutation:
+        description: The mutation tests too (up to 4 hours)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event_name }} # the weekly run never cancels a push's
+  group: ci-${{ github.ref }}-${{ github.event_name }} # the nightly run never cancels a push's
   cancel-in-progress: true
 
 jobs:
-  # What a pull request changes, for the `if:` of the jobs below: `code` is false for docs alone, and `packaging` is
-  # true for what the package managers' recipes build or install. Everything else (a push, by hand, weekly) runs it all.
-  # A job that waits for a skipped one is skipped too.
+  # What a pull request changes, for the `if:` of the jobs below: `code` is false for docs alone; `packaging` is true for
+  # what the package managers' recipes build or install, `node` for the npm package. `full`, and with it all of them, is
+  # true for everything else (a push, nightly, by hand). A job that waits for a skipped one is skipped too.
   changes:
     name: Changed files
     runs-on: ubuntu-latest
@@ -30,6 +34,8 @@ jobs:
     outputs:
       code: ${{ steps.files.outputs.code }}
       packaging: ${{ steps.files.outputs.packaging }}
+      node: ${{ steps.files.outputs.node }}
+      full: ${{ steps.files.outputs.full }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -94,7 +100,7 @@ jobs:
       - name: Samples
         run: scripts/check-samples.py
 
-  # libFuzzer with the address and undefined-behavior sanitizers, a minute per target: the command
+  # libFuzzer with the address and undefined-behavior sanitizers, each target for a short time, longer at night: the command
   # line's arguments (on Linux the library sends nothing, so only parsing runs) and the helper-folder check.
   fuzz:
     name: Fuzzing
@@ -114,10 +120,12 @@ jobs:
           cmake -S . -B build -DWK_FUZZ=ON -DWK_BUILD_TESTS=OFF -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
           cmake --build build --parallel --target cli_args_fuzz helper_dir_fuzz api_args_fuzz
       - name: Fuzz
+        env:
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && 20 || github.event_name == 'push' && 60 || 300 }}
         run: |
-          build/cli_args_fuzz -max_total_time=60 -close_fd_mask=3 -print_final_stats=1
-          build/helper_dir_fuzz -max_total_time=60 -print_final_stats=1
-          build/api_args_fuzz -max_total_time=60 -print_final_stats=1
+          build/cli_args_fuzz "-max_total_time=$SECONDS_EACH" -close_fd_mask=3 -print_final_stats=1
+          build/helper_dir_fuzz "-max_total_time=$SECONDS_EACH" -print_final_stats=1
+          build/api_args_fuzz "-max_total_time=$SECONDS_EACH" -print_final_stats=1
 
   # The npm package (bindings/node) off Windows: its shape (publint, Are The Types Wrong), its types,
   # the version matching include/windows_kill.h, and the tests that run everywhere (kill is
@@ -132,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.12.0', 22, 24, 26]
+        node: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["22.12.0", 22, 24, 26]' || '["22.12.0", 24]') }}
     defaults:
       run:
         working-directory: bindings/node
@@ -312,12 +320,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        msystem: [UCRT64, MINGW32]
-        include:
-          - { msystem: UCRT64, coverage: true }
-          # Coverage of the 32-bit paths (a 32-bit caller, the x86 helper); MSYS2 has no 32-bit gcovr, so the
-          # UCRT64 one runs, reading this build with MINGW32's own gcov (first on the shell's PATH).
-          - { msystem: MINGW32, coverage: true, gcovr: mingw-w64-ucrt-x86_64-gcovr }
+        # MINGW32 not on pull requests: MSVC's 32-bit tests run there.
+        msystem: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["UCRT64", "MINGW32"]' || '["UCRT64"]') }}
+        coverage: [true]
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -330,8 +335,10 @@ jobs:
           msystem: ${{ matrix.msystem }}
           update: false
           suppress-deprecation-warnings: ${{ matrix.msystem == 'MINGW32' && 'msystem-mingw32' || '' }}
-          pacboy: gcc:p cmake:p ninja:p ${{ matrix.coverage && !matrix.gcovr && 'gcovr:p' || '' }}
-          install: ${{ matrix.gcovr || '' }}
+          pacboy: gcc:p cmake:p ninja:p ${{ matrix.msystem == 'UCRT64' && 'gcovr:p' || '' }}
+          # Coverage of the 32-bit paths (a 32-bit caller, the x86 helper); MSYS2 has no 32-bit gcovr, so the
+          # UCRT64 one runs, reading this build with MINGW32's own gcov (first on the shell's PATH).
+          install: ${{ matrix.msystem == 'MINGW32' && 'mingw-w64-ucrt-x86_64-gcovr' || '' }}
       - name: Build
         shell: msys2 {0}
         env:
@@ -388,7 +395,7 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: build/coverage.xml
-          flags: c
+          flags: ${{ matrix.msystem == 'MINGW32' && 'c-x86' || 'c' }} # Codecov carries c-x86 over to pull requests
           disable_search: true
           fail_ci_if_error: false
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -396,7 +403,7 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: build/junit-unit.xml,build/junit-integration.xml
-          flags: c
+          flags: ${{ matrix.msystem == 'MINGW32' && 'c-x86' || 'c' }}
           report_type: test_results # Codecov Test Analytics: failed, flaky and slow tests
           disable_search: true
           fail_ci_if_error: false
@@ -541,14 +548,17 @@ jobs:
   # wk-helper-x86.exe).
   python-windows:
     name: Python package on Windows (Python ${{ matrix.python }} ${{ matrix.arch }})
-    needs: msvc
+    needs: [changes, msvc]
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        # 3.10 not on pull requests: the Linux jobs run it there.
+        python: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["3.10", "3.x"]' || '["3.x"]') }}
+        arch: [x64]
+        platform: [win_amd64]
         include:
-          - { python: '3.10', arch: x64, platform: win_amd64 }
           - { python: '3.x', arch: x64, platform: win_amd64, coverage: true }
           - { python: '3.x', arch: x86, platform: win32 }
     defaults:
@@ -639,16 +649,17 @@ jobs:
   # process (through wk-helper-x86.exe).
   node-windows:
     name: npm package on Windows (Node ${{ matrix.node }} ${{ matrix.arch }})
-    needs: msvc
+    needs: [changes, msvc]
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        # On pull requests 24 only, and 32-bit 22: one addon, on Node-API, serves every version.
+        node: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[22, 24, 26]' || '[24]') }}
+        arch: [x64]
         include:
-          - { node: 22, arch: x64 }
           - { node: 24, arch: x64, coverage: true }
-          - { node: 26, arch: x64 }
           - { node: 22, arch: x86 }
     defaults:
       run:
@@ -740,7 +751,8 @@ jobs:
   # asarUnpack, so the helper programs run from app.asar.unpacked.
   node-runtimes:
     name: npm package in Bun and Electron
-    needs: msvc
+    needs: [changes, msvc]
+    if: needs.changes.outputs.node == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -836,10 +848,13 @@ jobs:
         if: always()
         shell: pwsh
         run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
+      # On pull requests x64 only, and the 32-bit caller below; the msvc-tests job runs all of x86's.
       - name: Test x64 and x86
         shell: pwsh
+        env:
+          ARCHS: ${{ needs.changes.outputs.full == 'true' && 'x64,x86' || 'x64' }}
         run: |
-          foreach ($arch in 'x64', 'x86') {
+          foreach ($arch in $env:ARCHS -split ',') {
             ctest --test-dir "build-msvc/$arch" -C Release --output-on-failure
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -908,12 +923,12 @@ jobs:
             build-msvc/*/test-scratch/
             build-msvc/cross/
 
-  # Weekly and on demand: every test built with MSVC's AddressSanitizer (x64). Its runtime DLL goes into System32 on
+  # Nightly and by hand: every test built with MSVC's AddressSanitizer (x64). Its runtime DLL goes into System32 on
   # this throwaway runner: the programs load their imports from System32 alone (DEPENDENTLOADFLAG), and the service
   # manager starts the test service with the system PATH.
   msvc-asan:
-    name: MSVC AddressSanitizer (weekly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: MSVC AddressSanitizer (nightly)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -1146,7 +1161,7 @@ jobs:
             grep -q "/native/$f\$" "$RUNNER_TEMP/crate.txt" || { echo "the crate lacks native/$f"; exit 1; }
           done
       # windows-gnu links libstdc++ in (4.0.0-beta.16): its programs import no MinGW runtime DLL, which a machine
-      # without MinGW doesn't have. Only cross-built: the Windows jobs test the MSVC targets.
+      # without MinGW doesn't have. Only cross-built here; rust-windows-gnu runs the tests at night.
       - name: windows-gnu needs no MinGW DLL
         if: success() || failure()
         run: |
@@ -1191,7 +1206,7 @@ jobs:
         working-directory: bindings/rust
     env:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
-    steps:
+    steps: &rust-windows-steps
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
@@ -1210,6 +1225,19 @@ jobs:
           name: python-bins
           path: python-bins
       - run: rustup toolchain install stable --profile minimal --component clippy --target ${{ matrix.target }} && rustup default stable
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        if: endsWith(matrix.target, '-gnu')
+        id: msys2
+        with:
+          msystem: UCRT64
+          update: false
+          pacboy: gcc:p
+      - name: The GNU compiler, for cargo
+        if: endsWith(matrix.target, '-gnu')
+        shell: pwsh
+        env:
+          MSYS2: ${{ steps.msys2.outputs.msys2-location }}
+        run: Add-Content $env:GITHUB_PATH "$env:MSYS2\ucrt64\bin"
       - name: Coverage tools
         if: matrix.coverage
         run: rustup component add llvm-tools-preview
@@ -1243,6 +1271,24 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+  # The same tests on the windows-gnu target, built with MinGW-w64.
+  rust-windows-gnu:
+    name: Rust crate on Windows (${{ matrix.target }})
+    needs: [changes, msvc]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-gnu, platform: win_amd64, os: windows-latest, coverage: false }
+    defaults:
+      run:
+        working-directory: bindings/rust
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
+    steps: *rust-windows-steps
+
   # The Go module (bindings/go) off Windows: format, vet, and the tests that run everywhere. Go is on
   # the runner images.
   go:
@@ -1270,6 +1316,15 @@ jobs:
         if: success() || failure()
       - run: go test ./...
         if: success() || failure()
+      # The oldest Go that go.mod promises, for the Windows code too.
+      - name: Go 1.21
+        if: success() || failure()
+        env:
+          GOTOOLCHAIN: go1.21.0
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          go test ./...
 
   # The Go module on Windows with the msvc job's library and helpers embedded, as a release carries
   # them: real processes, waits, ForceAfter, a cancelled context, trees, and a send through the helper.
@@ -1487,7 +1542,7 @@ jobs:
           ./scripts/powershell-style.ps1
 
   # The Java package with the msvc job's binaries: built with JDK 21 for Java 8 bytecode, tested on JDK 21 and,
-  # on x64 and x86, again on Java 8 (the oldest supported, through surefire's jvm).
+  # on x64 and x86, again on Java 8 (the oldest supported, through surefire's jvm), and on x64 on Java 25.
   java:
     name: Java package on Windows (${{ matrix.arch }})
     needs: msvc
@@ -1553,6 +1608,13 @@ jobs:
         env:
           JAVA8: ${{ steps.java8.outputs.path }}
         run: mvn -B -ntp surefire:test "-Djvm=$env:JAVA8\bin\java.exe" "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\${{ matrix.java8 }}"
+      # The newest Java with long-term support, from the runner image.
+      - name: Test on Java 25
+        if: matrix.arch == 'x64'
+        working-directory: bindings/java
+        run: |
+          & "$env:JAVA_HOME_25_X64\bin\java.exe" -version
+          mvn -B -ntp surefire:test "-Djvm=$env:JAVA_HOME_25_X64\bin\java.exe" "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\x64"
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.coverage && !cancelled()
         with:
@@ -1826,12 +1888,12 @@ jobs:
           conan create packaging/conan --build=missing -o "&:shared=${{ matrix.shared && 'True' || 'False' }}"
           exit $LASTEXITCODE
 
-  # Weekly and on demand: mutation testing. Each tool changes the code one small way at a time and reruns the
+  # Weekly (nightly.yml) and by hand: mutation testing. Each tool changes the code one small way at a time and reruns the
   # tests; a change no test notices (a surviving mutant) shows a missing test. Reports only: surviving mutants
   # don't fail the run. The full report is the job's artifact; the summary page has the counts.
   mutation-node:
     name: Mutation testing, npm on Linux (Stryker, weekly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.mutation
     runs-on: ubuntu-latest
     timeout-minutes: 240
     defaults: &mutation-node-defaults
@@ -1871,7 +1933,7 @@ jobs:
 
   mutation-node-windows:
     name: Mutation testing, npm on Windows (Stryker, weekly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.mutation
     needs: msvc # its prebuilt addons
     runs-on: windows-latest
     timeout-minutes: 240
@@ -1880,7 +1942,7 @@ jobs:
 
   mutation-dotnet:
     name: Mutation testing, NuGet (Stryker.NET, weekly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.mutation
     needs: msvc
     runs-on: windows-latest
     timeout-minutes: 240
@@ -1923,7 +1985,7 @@ jobs:
 
   mutation-java:
     name: Mutation testing, Java (PIT, weekly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.mutation
     needs: msvc
     runs-on: windows-latest
     timeout-minutes: 240
@@ -1966,7 +2028,7 @@ jobs:
 
   mutation-rust:
     name: Mutation testing, Rust (cargo-mutants, weekly)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: inputs.mutation
     needs: msvc
     runs-on: windows-latest
     timeout-minutes: 300
@@ -2036,6 +2098,7 @@ jobs:
       - x64-on-arm64
       - rust
       - rust-windows
+      - rust-windows-gnu
       - go
       - go-windows
       - dotnet
