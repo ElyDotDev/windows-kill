@@ -1,5 +1,6 @@
 # Builds and tests every push to develop or master, and every pull request: the library, the command
-# line tool, the package of each language in bindings/, and the package-manager packages in packaging/. Also weekly
+# line tool, the package of each language in bindings/, and the package-manager packages in packaging/. A pull request
+# skips what its files can't change (the changes job). Also weekly
 # on develop, so a new runner image that changes consoles or CtrlRoutine shows without waiting for a change.
 name: CI
 
@@ -19,8 +20,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What a pull request changes, for the `if:` of the jobs below: `code` is false for docs alone, and `packaging` is
+  # true for what the package managers' recipes build or install. Everything else (a push, by hand, weekly) runs it all.
+  # A job that waits for a skipped one is skipped too.
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+      packaging: ${{ steps.files.outputs.packaging }}
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the merge of the pull request into its base, and that base
+      - id: files
+        run: scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
+
   linux:
     name: Linux (portable tests)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -74,6 +98,8 @@ jobs:
   # line's arguments (on Linux the library sends nothing, so only parsing runs) and the helper-folder check.
   fuzz:
     name: Fuzzing
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -99,6 +125,8 @@ jobs:
   # loads ES modules, which a test uses.
   node-linux:
     name: npm package on Linux (Node ${{ matrix.node }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -161,7 +189,8 @@ jobs:
 
   # The Python package (bindings/python) off Windows: lint, format, types (checked as on Windows and macOS too),
   # the version matching include/windows_kill.h, the pure wheel, and the tests that run everywhere (kill
-  # is os.kill here). 3.10 is the oldest Python it supports.
+  # is os.kill here). 3.10 is the oldest Python it supports. For docs alone too: it checks the CHANGELOG's version and
+  # that the README renders on PyPI.
   python:
     name: Python package on Linux (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
@@ -230,6 +259,8 @@ jobs:
 
   mingw:
     name: MinGW-w64 cross-build (x64, x86)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -274,6 +305,8 @@ jobs:
   # (then 32-bit MinGW rests on the cross-build job above).
   mingw-windows:
     name: MinGW-w64 on Windows (${{ matrix.msystem }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -372,6 +405,8 @@ jobs:
   # test itself, so those jobs don't wait for one.
   msvc:
     name: MSVC (x86, x64, ARM64)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -797,6 +832,8 @@ jobs:
   # console behavior changes between Windows versions.
   msvc-2022:
     name: MSVC x86 and x64 on Windows Server 2022
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -929,6 +966,8 @@ jobs:
   # ARM64 built and tested on an ARM64 machine.
   msvc-arm64:
     name: MSVC ARM64 on ARM64
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 30
     env:
@@ -1086,6 +1125,8 @@ jobs:
   # library compiles, and refuses bad options before anything is sent).
   rust:
     name: Rust crate on Linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -1220,6 +1261,8 @@ jobs:
   # the runner images.
   go:
     name: Go module on Linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -1539,6 +1582,8 @@ jobs:
   # programs with Ctrl+C turned off, and ping would inherit that.
   msys2:
     name: MSYS2 package (${{ matrix.msystem }})
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -1607,6 +1652,8 @@ jobs:
   # and a Ctrl+C to a program on another console. They are published from 4.0.0 on (packaging/README.md).
   packages:
     name: Chocolatey and Scoop packages
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -1660,6 +1707,8 @@ jobs:
   # can't install it on Server 2025 (the bundle has no x64 package there), so Server 2022.
   winget:
     name: winget package
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: windows-2022
     timeout-minutes: 30
     env:
@@ -1703,6 +1752,8 @@ jobs:
   # sends Ctrl+C through the helper, which windows_kill_copy_helpers() put next to it.
   vcpkg:
     name: vcpkg port (${{ matrix.triplet }})
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -1759,6 +1810,8 @@ jobs:
   # which sends Ctrl+C through the helper. Conan itself from a hash-pinned requirements file.
   conan:
     name: Conan package (${{ matrix.shared && 'shared' || 'static' }})
+    needs: changes
+    if: needs.changes.outputs.packaging == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -1978,6 +2031,7 @@ jobs:
     name: CI result
     if: always()
     needs:
+      - changes
       - linux
       - samples
       - fuzz
