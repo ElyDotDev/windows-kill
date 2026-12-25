@@ -3,6 +3,8 @@
 // windows-kill loads through import and require(), and sends SIGINT to a Node.js process twice: with the
 // default methods, and with the helper method, so a helper program runs from where the package is
 // installed (app.asar.unpacked in the packaged app). Prints each check; exits 1 if any failed.
+// WK_SMOKE_ASAR says how the packaged app was packed again: 'packed', with nothing unpacked, where the package must
+// refuse to load its addon; or 'addon-only', with the .node file unpacked and not the helpers.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -82,10 +84,37 @@ await check('require() returns the package', () => {
     `got ${typeof required}`
   );
 });
+const asar = process.env.WK_SMOKE_ASAR;
+if (asar === 'packed') {
+  const legacy = /** @type {(options: object) => unknown} */ (createRequire(import.meta.url)('windows-kill'));
+  for (const [name, load] of /** @type {const} */ ([
+    ['kill()', () => kill(0x3ffffffc, 0)], // a PID that no process has, and signal 0, which sends nothing
+    ['the 0.3 interface', () => legacy({ replaceNodeKill: false })],
+  ])) {
+    await check(`${name} refuses an addon inside the .asar`, async () => {
+      try {
+        await load();
+        return 'it loaded';
+      } catch (error) {
+        const { code } = /** @type {{ code?: unknown }} */ (error);
+        return code === 'ERR_WINDOWS_KILL_ADDON_IN_ASAR' || String(error);
+      }
+    });
+  }
+}
+if (asar === 'addon-only') {
+  await check('SIGINT, helper method, without the helpers: not sent', async () => {
+    const { pid } = await startChild('no-helper', true);
+    const result = await kill(pid, 'SIGINT', { methods: ['helper'], reject: false });
+    await kill(pid, 'SIGKILL', { wait: 15000 });
+    return (!result.ok && result.reason === 'helper-missing') || `${result.status}, ${String(result.reason)}`;
+  });
+}
 for (const [name, options] of /** @type {const} */ ([
   ['default methods', {}],
   ['helper method', { methods: ['helper'] }],
 ])) {
+  if (asar === 'packed' || (asar === 'addon-only' && name === 'helper method')) continue;
   await check(`SIGINT, ${name}`, async () => {
     const { pid, log } = await startChild(name.replace(' ', '-'), name === 'helper method');
     const result = await kill(pid, 'SIGINT', { ...options, wait: 15000 });

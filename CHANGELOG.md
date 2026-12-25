@@ -67,6 +67,8 @@ Still a beta: details may change before 4.0.0.
 - When a forced end of a tree couldn't look for children started later (the entry with PID 0, see Library), the entry's `pid` is `0` here too, and the error, the Python command's included, says that some may still be running.
 
 ### npm package
+- **Breaking:** in an Electron app whose addon is packed inside the `.asar`, the first call fails with `ERR_WINDOWS_KILL_ADDON_IN_ASAR`, which says what to unpack; the 0.3 interface does too. Before, Electron loaded the addon from a copy in the user's temp folder, and the library ran a helper that any program of the user could have put there, with administrator rights if the app was elevated. An app that unpacks the `prebuilds` folder, as the README says, works as before, and so does one that unpacks only the `.node` file, without what needs a helper.
+- **Breaking:** `kill` and `killSync` refuse `descendantsOnly: true` and `endBatchPrompt: true` (`ERR_INVALID_ARG_VALUE`), which are for trees, as the library and the other packages do. TypeScript refused them already; in JavaScript they were ignored, so `descendantsOnly` signaled the one process it was meant to spare.
 - **Breaking:** `wait` with signal `0` is refused on every platform (`ERR_INVALID_ARG_VALUE`), as it was on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - `killTree` accepts `allowConsoleWide: false` and `closeEndsProcess: false`. It refused both options whatever their value.
 - In TypeScript, checking `ok` narrows the `status` of a `StopServiceResult`, as it does for a `KillResult`. **Breaking:** the type is a union now, so an `interface` can't extend it.
@@ -90,6 +92,7 @@ Still a beta: details may change before 4.0.0.
 ### Documentation
 - docs/recipes.md said that only a job object can reach the children of a wrapper that has exited. A tree send reaches them too while you still hold the wrapper's handle: there is a recipe for it.
 - The README says that Windows Server 2016 stays supported for all of 4.x. It and the npm README say that a later 4.x may drop a Node.js version whose support has ended.
+- The npm README had the limits of an x64 Node.js on ARM64 Windows the wrong way round: the helper method is the only one that reaches a native ARM64 console program, for Ctrl+C and Ctrl+Break. It also lists the errors of an install whose addon can't be used.
 - The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 
 ### Contributing
