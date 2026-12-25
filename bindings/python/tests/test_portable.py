@@ -26,7 +26,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, start_child, start_stays
+from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, own, start_child, start_stays
 
 import windows_kill as wk
 from windows_kill import __main__ as cli
@@ -183,14 +183,16 @@ def test_off_windows_os_kill(pids: list[int]) -> None:
 
 @pytest.mark.skipif(IS_WINDOWS, reason="off Windows only")
 def test_off_windows_wait_times_out(pids: list[int]) -> None:
-    process = subprocess.Popen(
-        [
-            PYTHON,
-            "-c",
-            "import signal, time; signal.signal(2, lambda *_: None); print('ready', flush=True); time.sleep(60)",
-        ],
-        stdout=subprocess.PIPE,
-        text=True,
+    process = own(
+        subprocess.Popen(
+            [
+                PYTHON,
+                "-c",
+                "import signal, time; signal.signal(2, lambda *_: None); print('ready', flush=True); time.sleep(60)",
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
     )
     pids.append(process.pid)
     assert process.stdout is not None
