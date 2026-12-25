@@ -112,6 +112,7 @@ Still a beta: details may change before 4.0.0.
 - The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 - docs/comparison.md covers winp, swift-subprocess, send_ctrlc and killport, and the problems reported with scripting `taskkill`: the WMI load of `/T`, Git Bash rewriting `/PID`, and translated output.
 - The README says what runs in a Nano Server container: the x64 command line sends Ctrl+C and Ctrl+Break there (tested on ltsc2022 and ltsc2025), and 32-bit builds don't start, since Nano Server has no WoW64.
+- New page, docs/stoppable-programs.md: how to make a program stop cleanly on Windows on Ctrl+C, Ctrl+Break, the close and shutdown events and `WM_CLOSE`, with a handler and its traps for C and C++, .NET, Go, Java, Node.js, Python, Rust and PowerShell.
 
 ### Build
 - The same commit builds the same files. MSVC's Release builds use `/Brepro`, so the native files no longer hold the build time, nor do the npm package and the wheels that carry them, and the release zips give every entry the commit's time, or `SOURCE_DATE_EPOCH`. A build in another folder still differs in a few bytes.
