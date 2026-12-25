@@ -331,6 +331,9 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT"],
         ["1234"],
         ["-SIGHUP", "1234"],
+        ["-l", "--json"],
+        ["-l", "21"],
+        ["-l", "-SIGINT", "5"],
         ["-1", "1234"],
         ["-3", "1234"],
         ["-6", "1234"],
@@ -1136,6 +1139,7 @@ def test_the_command_takes_the_numbers_that_mean_the_same_elsewhere(
         " Use -h for help.\n"
     )
     assert main(["-3", "4"]) == 1
+    assert "the nearest here is Ctrl+Break, -SIGBREAK. The console close event is -SIGCLOSE." in capsys.readouterr().err
     assert main(["-6", "4"]) == 1
     assert len(sent) == count
     assert main(["-l"]) == 0

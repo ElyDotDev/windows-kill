@@ -28,6 +28,7 @@ const calls = [
   ['-h'],
   ['--version'],
   ['-l'],
+  ['-l', '--json'],
   [],
   ['-SIGBOGUS', N],
   ['-1', N],

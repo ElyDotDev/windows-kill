@@ -330,7 +330,9 @@ if(WK_BUILD_TESTS)
     # Numbers that mean another signal on Linux and macOS (and were ours before 4.0.0-beta.22) are refused. A ; would
     # split the pattern, so . stands for it.
     wk_cli_test(cli_old_number_1 1 ARGS -1 1236 EXPECT "Signal type -1 not supported: -1 is SIGHUP on Linux and macOS. for Ctrl\\+Break use -SIGBREAK or -21\\.")
-    wk_cli_test(cli_old_number_3 1 ARGS -3 1236 EXPECT "-3 is SIGQUIT on Linux and macOS. for the console close event use -SIGCLOSE")
+    wk_cli_test(cli_old_number_3 1 ARGS -3 1236 EXPECT "-3 is SIGQUIT on Linux and macOS. the nearest here is Ctrl\\+Break, -SIGBREAK\\. The console close event is -SIGCLOSE")
+    wk_cli_test(cli_list_alone 1 ARGS -l --json EXPECT "-l goes alone, with no other argument")
+    wk_cli_test(cli_list_with_signal 1 ARGS -SIGINT -l 1236 EXPECT "-l goes alone, with no other argument")
     wk_cli_test(cli_old_number_6 1 ARGS -6 1236 EXPECT "-6 is SIGABRT on Linux and macOS. for the shutdown event use -SIGSHUTDOWN")
     wk_cli_test(cli_end_prompt_alone 1 ARGS -SIGINT --end-batch-prompt 1236 EXPECT "--end-batch-prompt is for --tree and --descendants-only")
     wk_cli_test(cli_signal_without_pid 1 ARGS -SIGINT EXPECT "Not enough argument")

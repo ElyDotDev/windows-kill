@@ -9,7 +9,7 @@
  *   -SIGSHUTDOWN       shutdown event (CTRL_SHUTDOWN_EVENT), to the target only
  *   -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or a close event to a console app
  *   -SIGKILL | -9      forced kill: TerminateProcess (needs --allow-terminate)
- *   -l                 list signals
+ *   -l                 list signals (alone)
  *   -h                 help, with the version
  *   --version          print the version
  *   --method=LIST      comma-separated: helper, kernel32, window, terminate
@@ -128,7 +128,8 @@ struct OldNumber {
 
 constexpr OldNumber kOldNumbers[] = {
     {"-1", "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21"},
-    {"-3", "SIGQUIT on Linux and macOS; for the console close event use -SIGCLOSE"},
+    {"-3",
+     "SIGQUIT on Linux and macOS; the nearest here is Ctrl+Break, -SIGBREAK. The console close event is -SIGCLOSE"},
     {"-6", "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN"},
 };
 
@@ -993,6 +994,10 @@ int run(int argc, char* argv[]) {
             return kOk;
         }
         if (std::strcmp(arg, "-l") == 0) {
+            if (argc != 2) { /* leaves room to give -l an argument later (kill -l N), and --json a list */
+                std::fprintf(stderr, "-l goes alone, with no other argument. Use -h for help.\n");
+                return kUsage;
+            }
             print_list();
             return kOk;
         }

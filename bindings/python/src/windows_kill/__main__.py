@@ -42,7 +42,7 @@ _SIGNALS = {
 # Numbers that name another signal elsewhere (and were ours before 4.0.0-beta.22): refused, with what to use.
 _OLD_NUMBERS = {
     "-1": "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21",
-    "-3": "SIGQUIT on Linux and macOS; for the console close event use -SIGCLOSE",
+    "-3": "SIGQUIT on Linux and macOS; the nearest here is Ctrl+Break, -SIGBREAK. The console close event is -SIGCLOSE",
     "-6": "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN",
 }
 _METHODS = ("helper", "kernel32", "window", "terminate")
@@ -490,6 +490,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(_version())
             return 0
         if arg == "-l":
+            if len(args) != 1:
+                return _usage("-l goes alone, with no other argument.")
             print(_LIST)
             return 0
         if arg.startswith("--method="):

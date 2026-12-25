@@ -1,6 +1,6 @@
 # Migrating from windows-kill v1 to 4.0
 
-4.0 is a rewrite. v1 here means windows-kill 1.x and windows-kill-library 3.x; from 4.0 on, the tool and the library share one version. The command line keeps v1's signals and options, so most scripts work unchanged, unless they read the text it prints. The library has a new C API. This page lists what you need to check or change. The [changelog](../CHANGELOG.md) lists everything new.
+4.0 is a rewrite. v1 here means windows-kill 1.x and windows-kill-library 3.x; from 4.0 on, the tool and the library share one version. The command line keeps v1's signals and options, so most scripts work unchanged, except `-1`, which is refused (see [Command line](#command-line)), and unless they read the text it prints. The library has a new C API. This page lists what you need to check or change. The [changelog](../CHANGELOG.md) lists everything new.
 
 ## Behavior changes to check first
 
