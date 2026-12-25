@@ -363,7 +363,7 @@ jobs:
         shell: msys2 {0}
         run: ctest --test-dir build -L integration --output-on-failure --output-junit junit-integration.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled() # cancelled: also what a job at its time limit is
         with:
           name: failed-mingw-${{ matrix.msystem }}
           path: |
@@ -536,7 +536,7 @@ jobs:
           ctest --test-dir "build-msvc/${{ matrix.arch }}" -C Release --output-on-failure --no-tests=error
       # Every test's output, the passed and skipped ones' too, and what the tests wrote.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled() # cancelled: also what a job at its time limit is
         with:
           name: failed-msvc-tests-${{ matrix.arch }}
           path: |
@@ -929,7 +929,7 @@ jobs:
           }
           exit $bad
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled() # cancelled: also what a job at its time limit is
         with:
           name: failed-msvc-2022
           path: |
@@ -971,7 +971,7 @@ jobs:
           Copy-Item (Join-Path (Split-Path $cl) clang_rt.asan_dynamic-x86_64.dll) "$env:SystemRoot\System32"
           ctest --test-dir build-asan -C Release --output-on-failure --timeout 600
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled() # cancelled: also what a job at its time limit is
         with:
           name: failed-msvc-asan
           path: |
@@ -1012,7 +1012,7 @@ jobs:
         shell: pwsh
         run: ctest --test-dir build-msvc/arm64 -C Release --output-on-failure
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled() # cancelled: also what a job at its time limit is
         with:
           name: failed-msvc-arm64
           path: |
