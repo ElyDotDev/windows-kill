@@ -50,6 +50,22 @@ test('the addon and its helpers are in place', { skip }, () => {
   }
 });
 
+test('cleanup ends a process known only by its PID, and not one that got the PID later', options, async (t) => {
+  const pid = await startInOwnConsole('SIGINT', join(scratch(), 'log.txt'));
+  t.after(() => {
+    cleanup([pid]);
+  });
+  const isRunning = () => wk.killSync(pid, 0, { reject: false }).ok;
+  started([pid], undefined, Date.now() - 3600000); // told before this process started: not the one it was told of
+  cleanup([pid]);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(isRunning(), true);
+  started([pid]);
+  cleanup([pid]);
+  for (let i = 0; i < 100 && isRunning(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(isRunning(), false);
+});
+
 test('SIGINT reaches the target once', options, async (t) => {
   const { child, pid, log } = await startChild(t);
   const result = await wk.kill(child, 'SIGINT', { wait: 15000 });
@@ -232,10 +248,8 @@ console.log('ready ' + process.pid);
 `,
   );
   const { child, pids } = await startReady(process.execPath, [root], 2);
-  /** @type {number[]} */
-  const all = [...pids];
   t.after(() => {
-    cleanup(all);
+    cleanup(pids); // the cmd.exe and its ping end by themselves, 5 s after the script
   });
   const rootExit = new Promise((resolve) => {
     child.once('exit', () => {
@@ -244,7 +258,6 @@ console.log('ready ' + process.pid);
   });
   const started = Date.now();
   const result = await wk.killTree(child, 'SIGINT', { forceAfter: 300, wait: 4000, reject: false });
-  all.push(...result.processes.map((p) => p.pid));
   const cmd = result.processes.find((p) => p.skipped);
   assert.ok(cmd !== undefined, 'the cmd.exe was skipped');
   assert.equal(cmd.forced, false);
