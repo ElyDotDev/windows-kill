@@ -15,7 +15,7 @@
     <projectSourceUrl>https://github.com/ElyDotDev/windows-kill</projectSourceUrl>
     <docsUrl>https://github.com/ElyDotDev/windows-kill#readme</docsUrl>
     <bugTrackerUrl>https://github.com/ElyDotDev/windows-kill/issues</bugTrackerUrl>
-    <tags>windows-kill kill signal sigint sigbreak ctrl-c ctrl-break console process cli</tags>
+    <tags>windows-kill kill signal sigint sigbreak ctrl-c ctrl-break sigterm console process process-tree taskkill terminate graceful cli</tags>
     <summary>Send signals to Windows processes by PID, like POSIX kill.</summary>
     <description><![CDATA[Send signals to Windows processes by PID, like POSIX `kill`.
 

@@ -112,6 +112,8 @@ Still a beta: details may change before 4.0.0.
 - The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 - docs/comparison.md covers winp, swift-subprocess, send_ctrlc and killport, and the problems reported with scripting `taskkill`: the WMI load of `/T`, Git Bash rewriting `/PID`, and translated output.
 - The README says what runs in a Nano Server container: the x64 command line sends Ctrl+C and Ctrl+Break there (tested on ltsc2022 and ltsc2025), and 32-bit builds don't start, since Nano Server has no WoW64.
+- Headings with the words people search for: taskkill's "This process can only be terminated forcefully (with /F option)" and Python's `send_signal(CTRL_C_EVENT)` taking down the parent in docs/comparison.md, "Terminate batch job (Y/N)?" in the README, and sending Ctrl+C to another process in the PowerShell README.
+- More search words in the packages' keywords and tags: sigterm, taskkill, terminate and graceful where they fit, and tree-kill, child-process and subprocess in npm and Python. The Rust crate, which may have five, now has ctrl-c, signal, kill, sigterm and graceful-shutdown.
 
 ### Build
 - The same commit builds the same files. MSVC's Release builds use `/Brepro`, so the native files no longer hold the build time, nor do the npm package and the wheels that carry them, and the release zips give every entry the commit's time, or `SOURCE_DATE_EPOCH`. A build in another folder still differs in a few bytes.
