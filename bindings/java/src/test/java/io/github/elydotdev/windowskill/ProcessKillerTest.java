@@ -26,6 +26,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -260,6 +261,65 @@ class ProcessKillerTest {
                         1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofMillis(0xFFFFFFFFL))));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(0, Signal.INT));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(1L << 32, Signal.INT));
+    }
+
+    /** From the call itself, not in the future: a caller who never looks at that would miss the mistake. */
+    @Test
+    void asyncCallsThrowWrongArgumentsAtOnce() {
+        long missing = 0x7FFFFFF0L; // no process has it, should a check fail to stop the call
+        KillOptions fine = KillOptions.defaults();
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killAsync(0, Signal.INT, fine));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killTreeAsync(1L << 32, Signal.INT, fine));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopServiceAsync("", fine));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopServiceAsync(null, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killAsync((Process) null, Signal.INT, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killTreeAsync((Process) null, Signal.INT, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killAsync(missing, null, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killTreeAsync(missing, null, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killAsync(missing, Signal.INT, null));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.stopServiceAsync("wk-x", null));
+        for (KillOptions wrong : new KillOptions[] {
+            fine.waitFor(Duration.ofMillis(-1)),
+            fine.forceAfter(Duration.ofMillis(0xFFFFFFFFL)),
+            fine.closeEndsProcess(Duration.ZERO)
+        }) {
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killAsync(missing, Signal.CLOSE, wrong));
+            assertThrows(
+                    IllegalArgumentException.class, () -> ProcessKiller.killTreeAsync(missing, Signal.CLOSE, wrong));
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopServiceAsync("wk-x", wrong));
+        }
+    }
+
+    /** What the library answers stays in the future, its own rules for the arguments too. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void asyncCallsKeepTheLibrarysAnswerInTheFuture() throws Exception {
+        long missing = 0x7FFFFFF0L;
+        KillOptions fine = KillOptions.defaults();
+        KillOptions refused = fine.methods(EnumSet.noneOf(Method.class));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, failure(ProcessKiller.killAsync(missing, Signal.INT, fine)));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, failure(ProcessKiller.killTreeAsync(missing, Signal.INT, fine)));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, failure(ProcessKiller.stopServiceAsync("wk-no-such-service", fine)));
+        assertEquals(KillStatus.INVALID_ARGUMENT, failure(ProcessKiller.killAsync(missing, Signal.INT, refused)));
+        startTarget();
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ProcessKiller.killAsync(target, Signal.INT, fine.waitFor(Duration.ofMillis(-1))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ProcessKiller.killTreeAsync(target, Signal.INT, fine.waitFor(Duration.ofMillis(-1))));
+        KillTreeResult t = ProcessKiller.killTreeAsync(target, Signal.INT, fine.waitFor(Duration.ofSeconds(10)))
+                .get();
+        assertTrue(t.ok(), t.toString());
+        startTarget();
+        KillResult o = ProcessKiller.killAsync(target, Signal.INT, fine.waitFor(Duration.ofSeconds(10)))
+                .get();
+        assertEquals(Boolean.TRUE, o.exited(), o.toString());
+    }
+
+    private static KillStatus failure(CompletableFuture<?> future) {
+        ExecutionException e = assertThrows(ExecutionException.class, future::get);
+        return ((WindowsKillException) e.getCause()).status();
     }
 
     @Test
@@ -523,17 +583,15 @@ class ProcessKillerTest {
         CompletableFuture<KillResult> f = ProcessKiller.killAsync(
                 pid,
                 Signal.BREAK,
-                KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(20)));
+                KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(5)));
         Thread.sleep(300);
-        long began = System.nanoTime();
         assertTrue(
                 f.cancel(true),
                 () -> "finished before the cancel: "
                         + f.handle((o, e) -> String.valueOf(o != null ? o : e)).join());
         assertThrows(CancellationException.class, f::join);
-        assertTrue(target.isAlive(), "not forced");
-        assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");
-        assertTrue(System.nanoTime() - began < TimeUnit.SECONDS.toNanos(5));
+        // Past forceAfter: a cancel that never reached the library would have it ended by now.
+        assertFalse(target.waitFor(8, TimeUnit.SECONDS), "forced after the cancel");
     }
 
     /** The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp). */

@@ -90,6 +90,8 @@ void test_status_strings() {
  * on Windows the call stops at WK_ERR_NO_SUCH_PROCESS, elsewhere no method exists.
  */
 constexpr std::uint32_t kNoSuchPid = 0x7FFFFFF0u;
+/* INVALID_HANDLE_VALUE, off Windows too. */
+void* const kInvalidHandle = reinterpret_cast<void*>(static_cast<std::intptr_t>(-1));
 
 void test_rejects_pid_zero() {
     wk_result r = send_pid(0, WK_SIGINT, nullptr);
@@ -135,6 +137,9 @@ void test_open_descendants_arguments() {
     CHECK(wk_open_descendants(kNoSuchPid, handles, 2, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_open_descendants(kNoSuchPid, nullptr, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_open_descendants_handle(nullptr, handles, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    count = 7;
+    CHECK(wk_open_descendants_handle(kInvalidHandle, handles, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(count == 0);
 #if defined(_WIN32)
     CHECK(wk_open_descendants(kNoSuchPid, nullptr, 0, &count, nullptr) == WK_ERR_NO_SUCH_PROCESS);
 #endif
@@ -1330,14 +1335,53 @@ void test_handle_and_exists_arguments() {
     wk_result r{};
     CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
 #if defined(_WIN32)
+    const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
     /* Checked before the handle is used: the caller is never signaled by a bad call. */
     const wk_options no_methods{sizeof(wk_options), 0, 0, 0};
-    CHECK(wk_send_handle(GetCurrentProcess(), WK_SIGINT, &no_methods, &r) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(wk_send_handle(GetCurrentProcess(), static_cast<wk_signal>(99), nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_handle(self, WK_SIGINT, &no_methods, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_handle(self, static_cast<wk_signal>(99), nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
     const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr); /* a handle, but not a process's */
     CHECK(event != nullptr);
     CHECK(wk_send_handle(event, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
     CloseHandle(event);
+    CloseHandle(self);
+#endif
+}
+
+/*
+ * INVALID_HANDLE_VALUE, which is also GetCurrentProcess(), is refused by every function that takes a process handle, as
+ * an argument: before a set cancel. A real handle to this process is not, but for a tree. WK_SIGKILL without its flag
+ * sends nothing whatever the answer, so this process is safe also from a library that takes the value.
+ */
+void test_invalid_handle_value() {
+    wk_cancel* const cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    wk_cancel_set(cancel);
+    CHECK(send_handle(kInvalidHandle, WK_SIGKILL, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+    for (wk_cancel* const by : {static_cast<wk_cancel*>(nullptr), cancel}) {
+        wk_process_result r{};
+        CHECK(wk_send_wait_handle(kInvalidHandle, WK_SIGKILL, nullptr, nullptr, by, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(r.status == WK_ERR_INVALID_ARGUMENT && r.pid == 0 && r.method_used == 0 && r.exited == -1);
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        CHECK(wk_send_tree_handle(kInvalidHandle, WK_SIGKILL, nullptr, nullptr, by, &entries, &t) ==
+              WK_ERR_INVALID_ARGUMENT);
+        CHECK(t.count == 0 && entries == nullptr);
+    }
+    wk_cancel_free(cancel);
+#if defined(_WIN32)
+    CHECK(kInvalidHandle == INVALID_HANDLE_VALUE && kInvalidHandle == GetCurrentProcess());
+    const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
+    const wk_result by_handle = send_handle(self, WK_SIGKILL, nullptr);
+    CHECK(by_handle.status == WK_ERR_METHOD_UNAVAILABLE && by_handle.reason == WK_REASON_FLAG_REQUIRED);
+    wk_process_result r{};
+    CHECK(wk_send_wait_handle(self, WK_SIGKILL, nullptr, nullptr, nullptr, &r) == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(r.reason == WK_REASON_FLAG_REQUIRED && r.pid == GetCurrentProcessId());
+    std::uint32_t count = 0;
+    CHECK(wk_open_descendants_handle(self, nullptr, 0, &count, nullptr) == WK_OK);
+    CloseHandle(self);
 #endif
 }
 
@@ -1852,6 +1896,7 @@ int main(int argc, char** argv) {
     test_tree_struct_sizes();
     test_stop_service_arguments();
     test_handle_and_exists_arguments();
+    test_invalid_handle_value();
     test_process_starts();
     test_explain_arguments();
     test_explain_only_checks();
