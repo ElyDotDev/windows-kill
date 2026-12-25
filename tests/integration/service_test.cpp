@@ -168,11 +168,11 @@ struct Unanswered {
     const wchar_t* label;
     DWORD type;
     wk_wait_options wait;
-    bool answer_late; /* the handler returns once Windows has given up on it: the trace's line tells when */
-    bool cancel;      /* the cancel is set while the stop has no answer */
-    bool queued;      /* the handler is busy with another control from before the stop, so it never gets the stop */
-    const wchar_t* mode = L"blocks";
+    bool answer_late;    /* the handler returns once Windows has given up on it: the trace's line tells when */
+    bool cancel;         /* the cancel is set while the stop has no answer */
+    bool queued;         /* the handler is busy with another control from before the stop, so it never gets the stop */
     DWORD answer_ms = 0; /* the handler returns this long after the stop was asked for (0: see answer_late) */
+    int lines = 0;
     std::wstring name{};
     HANDLE answer = nullptr;
     HANDLE got_stop = nullptr;
@@ -181,7 +181,6 @@ struct Unanswered {
     wk_process_result r{};
     ULONGLONG asked_ms = 0; /* from the call to the trace's line */
     ULONGLONG waited_ms = 0;
-    int lines = 0;
     std::string line{};
     wk_trace_event event{};
     wk_trace_event force_event{}; /* the second line's */
@@ -281,8 +280,8 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
         {L"cancel", SERVICE_WIN32_SHARE_PROCESS, wait(60000), false, true, false},
         {L"force", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, false},
         {L"queued", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, true},
-        {L"running", SERVICE_WIN32_OWN_PROCESS, wait(3000, 0), false, false, false, L"blocks-running", too_late_ms},
-        {L"stopping", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, false, L"blocks-stopping", too_late_ms},
+        {L"running", SERVICE_WIN32_OWN_PROCESS, wait(3000, 0), false, false, false, too_late_ms},
+        {L"stopping", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, false, too_late_ms},
     };
     std::vector<std::thread> threads;
     wk_set_trace(on_unanswered, nullptr);
@@ -294,8 +293,9 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
         CHECK(c.answer != nullptr && c.got_stop != nullptr && c.got_other != nullptr);
         const bool shared = c.type == SERVICE_WIN32_SHARE_PROCESS;
         const std::wstring companion = c.name + L"-companion";
-        const std::wstring command =
-            exe + (shared ? L" blocks-shared " + c.name + L" " + companion : std::wstring(L" ") + c.mode);
+        const std::wstring command = exe + (shared             ? L" blocks-shared " + c.name + L" " + companion
+                                            : c.answer_ms != 0 ? std::wstring(L" blocks-") + c.label
+                                                               : L" blocks");
         if (install(manager, c.name, command, c.type) && (!shared || install(manager, companion, command, c.type))) {
             c.process = process_of(manager, c.name);
             CHECK(c.process != nullptr);
