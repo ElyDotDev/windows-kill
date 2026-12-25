@@ -149,6 +149,10 @@ test('the command says its version, and refuses a bad PID, with the exe exit cod
   const missing = run(cliJs, ['--json', '-SIGINT', N]);
   assert.equal(missing.status, 3);
   assert.equal(/** @type {{ ok: boolean }} */ (JSON.parse(missing.stdout)).ok, false);
+  // Node.js hands an argument that isn't valid UTF-16 on as U+FFFD; the exe refuses the argument itself.
+  const bad = run(cliJs, ['-SIGINT', '\uFFFD']);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /^Argument 2 is not valid UTF-16\. Use -h for help\.\r?\n$/);
 });
 
 test('without its addon, the command says why and exits with 7', options, () => {

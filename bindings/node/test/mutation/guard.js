@@ -40,8 +40,10 @@ function checkCli(args) {
   if (!Array.isArray(args)) refuse(`command line ${String(args)}`);
   for (const arg of /** @type {unknown[]} */ (args)) {
     if (typeof arg !== 'string') refuse(`argument ${String(arg)}`);
-    else if (arg.startsWith('--service') || arg.startsWith('--allow-console-wide')) refuse(`argument ${arg}`);
-    else if (/^[0-9]+$/.test(arg)) check(Number(arg), 0);
+    // A NUL ends the argument for the command line, which would read the digits before it as the PID.
+    else if (arg.includes('\0') || arg.startsWith('--service') || arg.startsWith('--allow-console-wide')) {
+      refuse(`argument ${arg}`);
+    } else if (/^[0-9]+$/.test(arg)) check(Number(arg), 0);
   }
 }
 

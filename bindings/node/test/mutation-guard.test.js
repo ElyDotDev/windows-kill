@@ -54,6 +54,8 @@ test('the mutation guard refuses a process the tests did not start', () => {
     ['--allow-console-wide=1', '-SIGINT', '400'],
     ['--service=Spooler'],
     ['--service', 'Spooler'],
+    ['-SIGINT', '4\0'],
+    ['-SIGINT', '400\0' + '4'],
     '-SIGINT 4',
     [['-SIGINT', '4']],
     ['-SIGINT', 4],
