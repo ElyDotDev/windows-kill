@@ -31,9 +31,17 @@ from helpers import IS_WINDOWS, NO_SUCH_PID, PYTHON, logged, own, start_child, s
 import windows_kill as wk
 from windows_kill import __main__ as cli
 from windows_kill import _api, _native
-from windows_kill.__main__ import main
 from windows_kill._native import NativeLoadError
 from windows_kill._version import LIBRARY_VERSION
+
+OFF_WINDOWS = "windows-kill: this command works on Windows only. Here, use kill.\n"
+
+
+def main(argv: list[str]) -> int:
+    """The command as it runs on Windows, whatever this platform: off Windows it only refuses."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "platform", "win32")
+        return cli.main(argv)
 
 
 def test_exports() -> None:
@@ -343,9 +351,10 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT", "--force-after=200", "--wait=100", "1234"],
     ):
         assert main(args) == 1, args
-    assert run_command("--version")[0] == 0
+    assert run_command("--version")[0] == (0 if IS_WINDOWS else 1)
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="the command runs on Windows only")
 def test_the_command_json(pids: list[int]) -> None:
     code, out, _ = run_command("-SIGINT", "--json", str(NO_SUCH_PID))
     assert code == 3
@@ -369,11 +378,7 @@ def test_the_command_json(pids: list[int]) -> None:
     code, out, err = run_command("-SIGKILL", "--json", str(NO_SUCH_PID))
     assert (code, json.loads(out)["status"]) == (3, "no-such-process"), "a missing process first, as the exe"
     code, out, err = run_command("-SIGKILL", "--json", "--tree", str(NO_SUCH_PID))
-    if IS_WINDOWS:
-        assert (code, json.loads(out)["list_status"]) == (3, "no-such-process")
-    else:  # trees are Windows only, checked before anything else
-        assert (code, out) == (1, "")
-        assert "Windows only" in err
+    assert (code, json.loads(out)["list_status"]) == (3, "no-such-process")
     code, out, err = run_command("-SIGKILL", "--json", str(os.getpid()))
     assert (code, json.loads(out)["reason"]) == (6, "flag-required")
     code, out, err = run_command("-SIGKILL", str(os.getpid()))
@@ -390,25 +395,14 @@ def test_the_command_json(pids: list[int]) -> None:
     assert logged(log) == [f"{started[0]} SIGINT"]
 
 
-@pytest.mark.skipif(IS_WINDOWS, reason="off Windows only")
-def test_the_command_off_windows(pids: list[int]) -> None:
-    _, pid = start_stays()
-    pids.append(pid)
-    code, out, _ = run_command("-SIGINT", "--wait=200", str(pid))
-    assert code == 8
-    assert out.splitlines() == [
-        f"Signal sent successfully. type: SIGINT | pid: {pid} | method: os.kill",
-        f"Process {pid} is still running after 200 ms.",
-    ]
-    code, _, err = run_command("-SIGINT", "--tree", str(pid))
-    assert code == 1
-    assert "Windows only" in err
-    code, out, _ = run_command("-SIGINT", "--force-after=300", str(pid))
-    assert code == 0
-    assert out.splitlines()[1:] == [
-        f"Process {pid} was still running after 300 ms: ending it.",
-        f"Process {pid} has exited.",
-    ]
+def test_the_command_refuses_off_windows(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    for args in ([], ["-h"], ["--version"], ["-l"], ["-SIGINT", "4"], ["--service=x"], ["--bogus"]):
+        assert cli.main(args) == 1, args
+        assert capsys.readouterr() == ("", OFF_WINDOWS), args
+    monkeypatch.undo()
+    if not IS_WINDOWS:
+        assert run_command("-h") == (1, "", OFF_WINDOWS)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux only")
@@ -765,17 +759,6 @@ def test_the_command_reports_a_tree(
     assert json.loads(capsys.readouterr().out)["ok"] is (code == 0)
 
 
-def test_the_command_reports_a_tree_call_off_this_platform(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def unsupported(*args: object, **kwargs: object) -> None:
-        raise _api._not_on_this_platform("kill_tree", 4)
-
-    monkeypatch.setattr(cli, "kill_tree", unsupported)
-    assert main(["-SIGINT", "--tree", "4"]) == 1
-    assert "ENOTSUP" in capsys.readouterr().err
-
-
 # ---- The library's load and cleanup paths, with stand-ins for the DLL ----------------------------------
 
 
@@ -980,7 +963,6 @@ def test_the_command_tells_of_a_service_stop_without_an_answer(
         exited=exited,
         forced=forced,
     )
-    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(cli, "stop_service", lambda *_, **__: result)
     assert main(["--service=x", "--wait=20", "--force-after=10"]) == code
     lines = capsys.readouterr().err.splitlines()
@@ -1145,7 +1127,6 @@ def test_the_command_reports_a_service(
         )
         return dataclasses.replace(result, **changes)
 
-    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(cli, "stop_service", stand_in)
     assert main(["--service=x", *args]) == code
     said, warned = capsys.readouterr()
@@ -1217,13 +1198,9 @@ def test_the_command_reports_a_service_without_its_library(
     def missing(*args: object, **kwargs: object) -> None:
         raise NativeLoadError("ERR_WINDOWS_KILL_NO_LIBRARY", "no windows_kill.dll")
 
-    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(cli, "stop_service", missing)
     assert main(["--service=x"]) == 7
     assert "no windows_kill.dll" in capsys.readouterr().err
-    monkeypatch.setattr(sys, "platform", "linux")
-    assert main(["--service=x"]) == 1
-    assert "--service is supported on Windows only." in capsys.readouterr().err
 
 
 def test_a_tree_and_its_entries_are_logged(caplog: pytest.LogCaptureFixture) -> None:
