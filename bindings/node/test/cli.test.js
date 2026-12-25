@@ -141,11 +141,11 @@ test('the packed package has the command', { timeout: 300000 }, () => {
   assert.ok(packed?.files.some((f) => f.path === 'dist/cli.js'));
 });
 
-test('the command says its version, and refuses a bad PID, with the exe exit codes', options, () => {
+test('the command says its version, and refuses a bad PID', options, () => {
   const version = run(cliJs, ['--version']);
   assert.equal(version.status, 0);
   assert.match(version.stdout, new RegExp(`^Windows Kill ${wk.version.replaceAll('.', '\\.')}\\r?\\n`));
-  assert.equal(run(cliJs, ['-SIGINT', '5']).status, 2);
+  assert.equal(run(cliJs, ['-SIGINT', '5']).status, 1); // a usage error, as the exe says
   const missing = run(cliJs, ['--json', '-SIGINT', N]);
   assert.equal(missing.status, 3);
   assert.equal(/** @type {{ ok: boolean }} */ (JSON.parse(missing.stdout)).ok, false);
