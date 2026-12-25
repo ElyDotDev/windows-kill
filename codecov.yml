@@ -25,6 +25,8 @@ flag_management:
   individual_flags:
     - name: c
       paths: [src/, cli/, include/]
+    - name: c-x86 # from the nightly 32-bit run, carried forward to pull requests
+      paths: [src/, cli/, include/]
     - name: node
       paths: [bindings/node/src/]
     - name: python
