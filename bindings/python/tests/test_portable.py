@@ -210,6 +210,43 @@ def test_an_exited_process_is_not_signaled() -> None:
         asyncio.run(wk.kill_async(process, "SIGINT"))
 
 
+def _kill_awaited(target: Any, sig: Any, **options: Any) -> wk.KillResult:
+    return asyncio.run(wk.kill_async(target, sig, **options))
+
+
+def _kill_tree_awaited(target: Any, sig: Any, **options: Any) -> wk.KillTreeResult:
+    return asyncio.run(wk.kill_tree_async(target, sig, **options))
+
+
+@pytest.mark.parametrize("windows", sorted({IS_WINDOWS, True}))
+@pytest.mark.parametrize("call", [wk.kill, _kill_awaited, wk.kill_tree, _kill_tree_awaited])
+def test_a_signal_that_is_not_supported_comes_before_an_exited_process(
+    monkeypatch: pytest.MonkeyPatch, call: Callable[..., Any], windows: bool
+) -> None:
+    process = subprocess.Popen([PYTHON, "-c", "pass"])
+    process.wait()
+    sent: list[object] = []
+    monkeypatch.setattr(_api, "_IS_WINDOWS", windows)
+    monkeypatch.setattr(os, "kill", lambda *args: sent.append(args))
+    monkeypatch.setattr(_native, "send", lambda *args: sent.append(args))
+    monkeypatch.setattr(_native, "tree", lambda *args: sent.append(args))
+    tree = call in (wk.kill_tree, _kill_tree_awaited)
+    status = "list_status" if tree else "status"
+    # Trees take Windows' signals on every platform.
+    for sig in ("SIGHUP" if windows or tree else "SIGCLOSE", "SIGNOPE", *([1] if windows or tree else [])):
+        with pytest.raises(wk.WindowsKillError) as caught:
+            call(process, sig)
+        assert caught.value.code == "EINVAL"
+        assert getattr(call(process, sig, reject=False), status) == "invalid-argument"
+        assert getattr(call(process, sig, reject=False, wait=1), status) == "invalid-argument"
+    for sig in ("SIGINT", 9):
+        with pytest.raises(ProcessLookupError):
+            call(process, sig)
+        assert getattr(call(process, sig, reject=False), status) == "no-such-process"
+        assert getattr(call(process, sig, reject=False, wait=1), status) == "no-such-process"
+    assert sent == []
+
+
 def test_each_call_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.DEBUG, logger="windows_kill"):
         wk.kill(NO_SUCH_PID, "SIGINT", reject=False)
@@ -1107,7 +1144,13 @@ def test_signal_0_takes_no_wait() -> None:
             asyncio.run(wk.kill_async(NO_SUCH_PID, 0, wait=wait))
 
 
-@pytest.mark.skipif(not IS_WINDOWS, reason="signal 0 is Windows' own number")
 def test_kill_tree_refuses_signal_0() -> None:
     with pytest.raises(ValueError, match="does not take signal 0"):
         wk.kill_tree(NO_SUCH_PID, 0)
+
+
+def test_kill_tree_names_the_signal_it_does_not_take() -> None:
+    # Off Windows any PID will do: one that isn't a multiple of 4 is not what is wrong.
+    with pytest.raises(wk.WindowsKillError, match="signal SIGHUP is not supported") as caught:
+        wk.kill_tree(NO_SUCH_PID if IS_WINDOWS else NO_SUCH_PID + 1, "SIGHUP")
+    assert caught.value.code == "EINVAL"

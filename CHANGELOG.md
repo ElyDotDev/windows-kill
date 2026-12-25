@@ -62,6 +62,7 @@ Still a beta: details may change before 4.0.0.
 
 ### npm and Python packages
 - When a forced end of a tree couldn't look for children started later (the entry with PID 0, see Library), the entry's `pid` is `0` here too, and the error, the Python command's included, says that some may still be running.
+- **Breaking:** a signal that isn't supported is `invalid-argument` (`EINVAL`) also for a process object that has exited, as it is for a PID and in the library: wrong arguments first, then an abort, then the process. It was `no-such-process` (`ESRCH`). On Linux and macOS a tree send answers so too, instead of `ENOTSUP`, for a signal that Windows doesn't have, and refuses signal `0` as on Windows.
 
 ### npm package
 - **Breaking:** `wait` with signal `0` is refused on every platform (`ERR_INVALID_ARG_VALUE`), as it was on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.

@@ -4,6 +4,7 @@
 // reach the target process only, SIGTERM asks it to close, SIGCLOSE sends the console close event,
 // SIGSHUTDOWN the shutdown event, SIGKILL terminates it. Everywhere else, kill() is process.kill().
 import type { ChildProcess } from 'node:child_process';
+import { constants } from 'node:os';
 import { debuglog } from 'node:util';
 import { loadNative, type Cancelable, type NativeOutcome, type NativeTree } from './native.js';
 
@@ -497,7 +498,7 @@ interface Request {
   pid: number;
   /** As given (name or number), for the result. */
   signal: string | number;
-  /** The library's signal number; undefined when process.kill() handles it. */
+  /** The library's signal number; undefined when it has none, or process.kill() sends it. */
   wkSignal: number | undefined;
   methods: number;
   flags: number;
@@ -509,7 +510,7 @@ interface Request {
   cancelSignal: AbortSignal | undefined;
   includeRoot: boolean;
   endBatchPrompt: boolean;
-  /** Windows: a signal it doesn't send (SIGHUP, say); the result is 'invalid-argument'. */
+  /** A signal this platform doesn't send (SIGHUP on Windows, say); the result is 'invalid-argument'. */
   unsupported: boolean;
   /** Windows: signal 0, the library's wk_process_exists. */
   exists: boolean;
@@ -590,11 +591,13 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     }
   }
 
-  // The library's number for the signal; off Windows, process.kill() takes every signal.
-  const name = typeof given === 'number' ? (isWindows ? nodeNumbers[given] : undefined) : given;
+  // The library's number for the signal, for a tree on every platform: trees are Windows only. Else off Windows,
+  // process.kill() sends it.
+  const byLibrary = isWindows || tree;
+  const name = typeof given === 'number' ? (byLibrary ? nodeNumbers[given] : undefined) : given;
   const wkSignal =
     name !== undefined && Object.hasOwn(signalNumbers, name) ? signalNumbers[name as WindowsSignal] : undefined;
-  request.wkSignal = isWindows ? wkSignal : undefined;
+  request.wkSignal = byLibrary ? wkSignal : undefined;
   // SIGKILL terminates, as process.kill does; naming it is the opt-in the library's flag stands for.
   if (wkSignal === signalNumbers.SIGKILL) request.flags |= flagAllowTerminate;
   if (closeEndsProcess !== undefined && closeEndsProcess !== false) {
@@ -604,15 +607,16 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     request.closeEndMs =
       closeEndsProcess === true ? 5000 : checkMs('closeEndsProcess', closeEndsProcess, 1, maxCloseEnd);
   }
-  if (isWindows) {
-    if (given === 0) {
-      request.exists = true; // nothing is sent: wk_process_exists, which refuses a PID with its low bits set
-      if (tree) {
-        throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
-      }
-    } else if (request.wkSignal === undefined) {
-      request.unsupported = true;
+  if (given === 0) {
+    if (tree) {
+      throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
     }
+    request.exists = isWindows; // nothing is sent: wk_process_exists, which refuses a PID with its low bits set
+  } else if (byLibrary) {
+    request.unsupported = wkSignal === undefined;
+  } else {
+    // A number is the system's to judge, and Linux looks for the process first.
+    request.unsupported = typeof given === 'string' && !Object.hasOwn(constants.signals, given);
   }
   return request;
 }
@@ -795,7 +799,7 @@ function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKill
           ? `no process ${result.pid}`
           : `process ${result.pid} has no child processes, or doesn't exist`
         : listed === 'invalid-argument'
-          ? result.pid % 4 !== 0
+          ? isWindows && result.pid % 4 !== 0
             ? `${result.pid} is not a PID Windows gives out`
             : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
           : `can't list the child processes of ${result.pid}`;
@@ -974,12 +978,12 @@ async function sendAsync(
 ): Promise<KillResult> {
   const request = prepare(target, signal, options, false, false);
   // Wrong arguments first, then an abort, then the process: the library's order, so it is asked when aborted too.
+  if (request.unsupported) {
+    return posixResult(request, 'invalid-argument');
+  }
   const aborted = request.cancelSignal?.aborted === true;
   if (!aborted && hasExited(target)) {
     return posixResult(request, 'no-such-process');
-  }
-  if (request.unsupported) {
-    return posixResult(request, 'invalid-argument');
   }
   if (request.exists) {
     const result = fromNative(request, loadNative().exists(request.pid));
@@ -1023,11 +1027,11 @@ async function sendAsync(
 
 function sendBlocking(target: KillTarget, signal: KillSignal, options: KillSyncOptions | undefined): KillResult {
   const request = prepare(target, signal, options, false, true);
-  if (hasExited(target)) {
-    return posixResult(request, 'no-such-process');
-  }
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
+  }
+  if (hasExited(target)) {
+    return posixResult(request, 'no-such-process');
   }
   if (request.exists) {
     return fromNative(request, loadNative().exists(request.pid));
@@ -1132,7 +1136,7 @@ export function killSync(target: KillTarget, signal: KillSignal = 'SIGTERM', opt
 
 /**
  * Before a tree is looked for: the library's signal number to go on, or the result when nothing can be
- * sent. Off Windows it throws ENOTSUP, reject or not: there is no tree to report on.
+ * sent. Off Windows it throws ENOTSUP for a signal that trees take, reject or not: there is no tree to report on.
  */
 function checkTree(target: KillTarget, request: Request): KillTreeResult | number {
   const nothingSent = (status: KillTreeListStatus): KillTreeResult => ({
@@ -1143,6 +1147,9 @@ function checkTree(target: KillTarget, request: Request): KillTreeResult | numbe
     unopened: 0,
     processes: [],
   });
+  if (request.wkSignal === undefined) {
+    return nothingSent('invalid-argument'); // first, as in sendAsync
+  }
   // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it. Aborted, the
   // library looks at no process.
   if (request.cancelSignal?.aborted !== true && hasExited(target)) {
@@ -1152,7 +1159,7 @@ function checkTree(target: KillTarget, request: Request): KillTreeResult | numbe
     throwIfAborted(request.cancelSignal);
     throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
   }
-  return request.wkSignal ?? nothingSent('invalid-argument');
+  return request.wkSignal;
 }
 
 /** The tree's result, or its WindowsKillError when it failed and options.reject isn't false. */
