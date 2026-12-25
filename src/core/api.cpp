@@ -431,4 +431,8 @@ wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory) {
     }
 }
 
+void WK_CALL wk_set_trace(wk_trace_fn fn, void* context) {
+    wk::core::set_trace(fn, context);
+}
+
 } // extern "C"
