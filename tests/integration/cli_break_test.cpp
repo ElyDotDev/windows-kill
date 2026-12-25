@@ -55,8 +55,9 @@ int wmain(int argc, wchar_t* argv[]) {
     if (own_group) {
         host_args += L" group";
     }
+    const Job job; /* ends whatever is left of the host and its two children */
     Child host;
-    if (!launch(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
+    if (!job.start(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
         std::fprintf(stderr, "could not start the host console\n");
         return 1;
     }
@@ -66,7 +67,6 @@ int wmain(int argc, wchar_t* argv[]) {
     if (!read_pid(target_ready, kReadyTimeoutMs, target_pid) ||
         !read_pid(sibling_ready, kReadyTimeoutMs, sibling_pid)) {
         std::fprintf(stderr, "target or sibling did not start\n");
-        TerminateProcess(host.info.hProcess, 1);
         release(host);
         return 1;
     }
@@ -97,14 +97,6 @@ int wmain(int argc, wchar_t* argv[]) {
         CHECK(sibling_got == !own_group);
     }
 
-    /* End the children and the host. The target and sibling may already have exited. */
-    for (DWORD pid : {target_pid, sibling_pid}) {
-        if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid)) {
-            TerminateProcess(p, 1);
-            CloseHandle(p);
-        }
-    }
-    TerminateProcess(host.info.hProcess, 1);
     release(host);
 
     if (failures != 0) {
