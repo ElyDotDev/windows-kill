@@ -539,9 +539,10 @@ WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
  */
 typedef int32_t wk_trace_outcome;
 enum {
-    WK_TRACE_DELIVERED = 0,     /* the signal was sent, or the process ended */
+    WK_TRACE_DELIVERED = 0,     /* the signal was sent, or this attempt ended the process */
     WK_TRACE_NOT_ATTEMPTED = 1, /* the method doesn't apply here, or lacks what it needs; nothing was sent */
-    WK_TRACE_FAILED = 2,        /* it was tried and failed: nothing was sent, or it didn't end the process */
+    WK_TRACE_FAILED = 2,        /* it was tried and failed: nothing was sent, or it didn't end the process (also when
+                                   that had just exited by itself) */
     WK_TRACE_REQUESTED = 3,     /* asked for, but the target may still refuse (as WK_REQUESTED) */
     WK_TRACE_UNKNOWN = 4        /* a helper's outcome is unknown: the signal may have been sent */
 };
