@@ -20,6 +20,7 @@ jobs:
   sonarqube:
     name: SonarQube Cloud
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       BUILD_WRAPPER_OUT_DIR: build-wrapper-out
       HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
@@ -86,6 +87,7 @@ jobs:
   sonarqube-dotnet:
     name: SonarQube Cloud (C#)
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
