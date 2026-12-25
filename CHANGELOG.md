@@ -40,6 +40,8 @@ Still a beta: details may change before 4.0.0.
 ### .NET package
 - `Kill` and `KillTree` with a `Process` and a token already cancelled throw `OperationCanceledException` also when the process's handle can't be opened, as they do with a process ID. They threw the handle's error. `KillTreeAsync` returns a cancelled task.
 - `KillAsync` takes a `Process`, as `Kill` and `KillTreeAsync` do, and signals it through its handle.
+- `Kill`, `KillTree` and their `Async` forms with a `Process` that has exited, and that .NET had no open handle to (one from `Process.GetProcessById`, say), throw `WindowsKillException` with `NoSuchProcess`, as `Kill` does with a process ID. They threw .NET's `InvalidOperationException`, which a `Process` that was never started still gives. Nothing is sent, to the children it left either: that needs a handle from before the exit. As before, .NET opens such a process by its ID, so once that ID is another process's, the signal goes to that one: read `SafeHandle` while the process runs to rule that out.
+- `KillAsync` and `KillTreeAsync` with a `Process` check the options before they open its handle, as `Kill` and `KillTree` do. A wrong time (`Wait`, `ForceAfter`, `CloseEndsProcess`) throws at once, not in the task.
 
 ### .NET, Go, Java and Rust packages
 - `KillTreeHandle` in Go and `kill_tree_handle` in Rust send to the tree of a process you hold a handle to.
@@ -73,9 +75,12 @@ Still a beta: details may change before 4.0.0.
 - `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
 - **Breaking:** `wait` with signal `0` raises `ValueError` on every platform, as it did on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - The `windows-kill` command exits with 8 for a process that is still running only when `--wait` or `--force-after` asked for a wait, as `windows-kill.exe` does. With `--end-batch-prompt` and no wait, it could exit with 8 for a `cmd.exe` that it had just ended.
+- **Breaking:** the fields of `KillResult`, `KillTreeEntry`, `KillTreeResult` and `StopServiceResult` go by name only, to create one or in a `match` pattern, so that a later 4.x can add fields anywhere. Reading them is unchanged.
+- `windows-kill --service=NAME` prints `?` for a character that the output's encoding doesn't have. It ended with a `UnicodeEncodeError` after the stop was asked for. `--json` is unchanged.
 
 ### Java package
 - `waitFor` and `forceAfter` take up to 4294967294 ms, about 49 days, as the library does. More than an hour was refused.
+- **Breaking:** `killAsync`, `killTreeAsync` and `stopServiceAsync` throw wrong arguments (a PID of 0, an empty service name, a negative time, `null`) from the call itself, with the same exceptions as `kill`, `killTree` and `stopService`. They completed the future with them, so a caller who didn't look at it never saw the mistake. A `WindowsKillException` still completes the future: no such process, permission denied, and what the library refuses, such as a `forceAfter` longer than the `waitFor`.
 
 ### PowerShell module
 - `Send-ProcessSignal` has `-Method`, the delivery methods to allow. Where security software blocks the usual one, `-Method helper` sends Ctrl+C and Ctrl+Break without it.

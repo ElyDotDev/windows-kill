@@ -100,7 +100,7 @@ KillTarget = Union[int, _HasPid]
 """A process ID, or anything with a `pid`: subprocess.Popen, asyncio.subprocess.Process."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class KillResult:
     ok: bool
     """The signal was delivered, or (requested) the request was posted."""
@@ -134,7 +134,7 @@ class KillResult:
     """With force_after: it was still running then, and SIGKILL was sent."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class KillTreeEntry(KillResult):
     """One process of a tree. pid is 0 in an entry for no process: a forced end couldn't look for children started
     later, so some may still be running (status 'system', added in 4.0.0b22)."""
@@ -146,7 +146,7 @@ class KillTreeEntry(KillResult):
     4.0.0b14)."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class KillTreeResult:
     ok: bool
     """The outcome: every process was signaled (or skipped, or had exited), and with wait, every one exited."""
@@ -528,22 +528,22 @@ def _tree_status(status: KillStatus) -> KillTreeListStatus:
 def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
     r = _from_native(request, o)
     return KillTreeEntry(
-        r.ok,
-        r.requested,
-        o.pid,  # the library's own, 0 too: that entry is no process, least of all the root
-        r.signal,
-        r.method,
-        r.status,
-        r.reason,
-        r.win32_error,
-        r.others_may_have_received,
-        r.process_not_ended,
-        r.ctrl_c_ignored,
-        r.sent_break,
-        r.gui_program,
-        r.exited,
-        r.forced,
-        o.skipped,
+        ok=r.ok,
+        requested=r.requested,
+        pid=o.pid,  # the library's own, 0 too: that entry is no process, least of all the root
+        signal=r.signal,
+        method=r.method,
+        status=r.status,
+        reason=r.reason,
+        win32_error=r.win32_error,
+        others_may_have_received=r.others_may_have_received,
+        process_not_ended=r.process_not_ended,
+        ctrl_c_ignored=r.ctrl_c_ignored,
+        sent_break=r.sent_break,
+        gui_program=r.gui_program,
+        exited=r.exited,
+        forced=r.forced,
+        skipped=o.skipped,
     )
 
 
@@ -555,7 +555,14 @@ def _from_native_tree(request: _Request, t: _native.TreeOutcome) -> KillTreeResu
         and t.unopened == 0
         and all((p.ok or p.skipped or p.status == "no-such-process") and p.exited is not False for p in processes)
     )
-    return KillTreeResult(ok, listed, request.pid, request.signal, t.unopened, processes)
+    return KillTreeResult(
+        ok=ok,
+        list_status=listed,
+        pid=request.pid,
+        signal=request.signal,
+        unopened=t.unopened,
+        processes=processes,
+    )
 
 
 def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kill"] | None) -> KillResult:
@@ -1033,7 +1040,9 @@ def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
     ENOTSUP, reject or not: there is no tree to report on."""
 
     def nothing_sent(status: KillTreeListStatus) -> KillTreeResult:
-        return KillTreeResult(False, status, request.pid, request.signal, 0, ())
+        return KillTreeResult(
+            ok=False, list_status=status, pid=request.pid, signal=request.signal, unopened=0, processes=()
+        )
 
     # An exited process: its PID may be another process's now, and so would the tree found from it.
     if _has_exited(target):
@@ -1272,7 +1281,7 @@ async def kill_tree_async(
     return _finish_tree(result, reject, request.include_root)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class StopServiceResult:
     """What stop_service did (added in 4.0.0b15)."""
 

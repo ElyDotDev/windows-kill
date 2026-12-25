@@ -278,6 +278,11 @@ public sealed class ProcessKillerTests
         var negative = new KillOptions { Wait = TimeSpan.FromSeconds(-1) };
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(none, Signal.Int, negative, cancelled));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(none, Signal.Int, negative, cancelled));
+        // Wrong options come before the process without a cancel too, and at once.
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Kill(none, Signal.Int, negative));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.KillTree(none, Signal.Int, negative));
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = ProcessKiller.KillAsync(none, Signal.Int, negative); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = ProcessKiller.KillTreeAsync(none, Signal.Int, negative); });
     }
 
     // Wrong arguments come before a cancelled token: the ones the package checks, and the library's own rules.
@@ -369,6 +374,49 @@ public sealed class ProcessKillerTests
         Assert.True(tree.Processes[0].Result?.Exited);
         Assert.Equal((p.Id, KillStatus.NoSuchProcess), (tree.Processes[1].ProcessId, tree.Processes[1].Error?.Status));
         Assert.True(tree.Ok);
+        p.Dispose();
+    }
+
+    // .NET opens a handle only when asked for one: by then the process has exited, and is gone or still held elsewhere.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async System.Threading.Tasks.Task AnExitedProcessWithoutAHandleIsGone(bool heldElsewhere)
+    {
+        var p = Ping();
+        var id = p.Id;
+        using var found = Process.GetProcessById(id);
+        End(p);
+        if (!heldElsewhere)
+            p.Dispose();
+        var options = new KillOptions { Methods = Methods.Window }; // can't send Ctrl+C: safe if the PID is another's by now
+        foreach (var call in new Func<System.Threading.Tasks.Task>[]
+        {
+            () => System.Threading.Tasks.Task.FromResult(ProcessKiller.Kill(found, Signal.Int, options)),
+            () => System.Threading.Tasks.Task.FromResult(ProcessKiller.KillTree(found, Signal.Int, options)),
+            () => ProcessKiller.KillAsync(found, Signal.Int, options),
+            () => ProcessKiller.KillTreeAsync(found, Signal.Int, options),
+        })
+        {
+            var e = await Assert.ThrowsAsync<WindowsKillException>(call);
+            Assert.Equal((KillStatus.NoSuchProcess, id, KillReason.None, 0), (e.Status, e.ProcessId, e.Reason, e.Win32Error));
+        }
+    }
+
+    [Fact]
+    public void ATreeWhoseRootHasExitedNeedsAHandleFromBefore()
+    {
+        var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
+        using var without = Process.GetProcessById(p.Id);
+        using var with = Process.GetProcessById(p.Id);
+        _ = with.SafeHandle;
+        End(p); // the cmd only: its ping goes on
+        var e = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillTree(without, Signal.Kill));
+        Assert.Equal(KillStatus.NoSuchProcess, e.Status);
+        var tree = ProcessKiller.KillTree(with, Signal.Kill, new KillOptions { Wait = TimeSpan.FromSeconds(5) });
+        Assert.Equal(2, tree.Processes.Count); // the ping still ran: nothing was sent before
+        Assert.True(tree.Processes[0].Result?.Exited);
+        Assert.Equal(KillStatus.NoSuchProcess, tree.Processes[1].Error?.Status);
         p.Dispose();
     }
 
