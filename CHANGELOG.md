@@ -101,6 +101,7 @@ Still a beta: details may change before 4.0.0.
 - CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 - CI fails if the Rust crate lacks the C library's files. The check was there, but it could never fail.
 - When the library's tests fail in CI, the run keeps every test's output and files as an artifact. Every job in CI and the release has a time limit; GitHub's own is 6 hours.
+- A pull request that changes only docs runs only the CI jobs that read them. The MSYS2, vcpkg, Conan, Chocolatey, Scoop and winget packages are tested when the recipes, `CMakeLists.txt`, `cmake/`, `include/` or `resources/` change, and on every push to `develop`.
 
 ## 4.0.0-beta.21
 
