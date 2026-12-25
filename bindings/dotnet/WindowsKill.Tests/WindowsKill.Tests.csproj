@@ -3,7 +3,9 @@
   <!-- Tests the packed WindowsKill package (dotnet pack -o ../artifacts first), so NuGet's runtimes/ layout,
        the DLL and its helpers side by side, is what runs. -->
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- The oldest .NET the package supports; CI runs the tests again with TestFramework=net10.0-windows. -->
+    <TestFramework Condition="'$(TestFramework)' == ''">net8.0-windows</TestFramework>
+    <TargetFramework>$(TestFramework)</TargetFramework>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
