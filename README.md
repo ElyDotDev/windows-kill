@@ -148,6 +148,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
 - `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.
+- `wk_set_trace` gives the debug trace (`WK_FLAG_DEBUG_TRACE`, a line per attempt) to a function of yours instead of stderr, for a GUI program or a service. Its comment in the header says what that function may not do, and how long to keep what it uses. In C++ it is `wk::set_trace`. The language packages write the trace to stderr.
 - `wk_version_string()` returns the version, such as `4.0.0-beta.22`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):

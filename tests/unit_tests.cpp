@@ -3,13 +3,17 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "windows_kill.h"
 
 #if defined(_WIN32)
 #  include <windows.h>
+#  include <io.h>
 #  include <sddl.h>
+#else
+#  include <unistd.h>
 #endif
 
 #include "../src/common/console_join.hpp"
@@ -1562,6 +1566,226 @@ void test_explain_only_checks() {
     CHECK(g_later_calls == 0);
 }
 
+/* stderr in a file while it lives; text() is what was written, with stderr back in place. */
+class StderrToFile {
+public:
+    StderrToFile() {
+        std::fflush(stderr);
+#if defined(_WIN32)
+        saved_ = _dup(_fileno(stderr));
+#else
+        saved_ = dup(fileno(stderr));
+#endif
+        std::FILE* file = std::fopen(kPath, "w");
+        redirected_ = file != nullptr && saved_ >= 0 && replace(file);
+        if (file != nullptr) {
+            std::fclose(file);
+        }
+    }
+    ~StderrToFile() { restore(); }
+    StderrToFile(const StderrToFile&) = delete;
+    StderrToFile& operator=(const StderrToFile&) = delete;
+
+    std::string text() {
+        CHECK(redirected_); /* a failure that is itself written to the file still counts */
+        restore();
+        std::string out;
+        if (std::FILE* file = std::fopen(kPath, "r")) {
+            char buffer[4096];
+            std::size_t n = 0;
+            do {
+                n = std::fread(buffer, 1, sizeof(buffer), file);
+                out.append(buffer, n);
+            } while (n == sizeof(buffer));
+            std::fclose(file);
+        }
+        (void)std::remove(kPath);
+        return out;
+    }
+
+private:
+    static constexpr const char* kPath = "wk_unit_tests_stderr.txt";
+
+    static bool replace(std::FILE* file) {
+#if defined(_WIN32)
+        return _dup2(_fileno(file), _fileno(stderr)) == 0;
+#else
+        return dup2(fileno(file), fileno(stderr)) >= 0;
+#endif
+    }
+
+    void restore() {
+        if (saved_ < 0) {
+            return;
+        }
+        std::fflush(stderr);
+#if defined(_WIN32)
+        (void)_dup2(saved_, _fileno(stderr));
+        (void)_close(saved_);
+#else
+        (void)dup2(saved_, fileno(stderr));
+        (void)close(saved_);
+#endif
+        saved_ = -1;
+    }
+
+    int saved_ = -1;
+    bool redirected_ = false;
+};
+
+struct TracedLine {
+    wk_trace_event event;
+    std::string text;
+};
+
+void WK_CALL keep_line(const wk_trace_event* event, void* context) {
+    static_cast<std::vector<TracedLine>*>(context)->push_back({*event, event->text});
+}
+
+/* A send whose methods have each kind of outcome; the chain ends at `last`'s. */
+void traced_send(std::uint32_t flags, wk_signal sig, wk::core::StrategyFn last) {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "not-here",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+         }},
+        {WK_METHOD_HELPER_ATTACH, "denied",
+         [](const Request&) {
+             return Outcome{Attempt::Failed, 5};
+         }},
+        {WK_METHOD_WINDOW_CLOSE, "last", last},
+    };
+    dispatch_send_with(Request{1236, sig, flags}, kDefaultMethods, table, 3);
+}
+
+void traced_sends(std::uint32_t flags) {
+    using namespace wk::core;
+    traced_send(flags, WK_SIGINT, [](const Request&) {
+        Outcome sent{Attempt::Delivered, 0};
+        sent.notes = WK_NOTE_OTHERS_MAY_HAVE_RECEIVED;
+        return sent;
+    });
+    traced_send(flags, WK_SIGTERM, [](const Request&) {
+        return Outcome{Attempt::Requested, 0};
+    });
+    traced_send(flags, WK_SIGBREAK, [](const Request&) {
+        return Outcome{Attempt::Unknown, 1460};
+    });
+}
+
+/* The lines go to stderr as they always did, or, word for word, to wk_set_trace's callback and not to stderr. */
+void test_trace() {
+    const std::string not_here = "[windows-kill] method=not-here attempt=1 win32_error=0 notes=0x0\n";
+    const std::string denied = "[windows-kill] method=denied attempt=2 win32_error=5 notes=0x0\n";
+    const std::string expected = not_here + denied + "[windows-kill] method=last attempt=0 win32_error=0 notes=0x1\n" +
+                                 not_here + denied + "[windows-kill] method=last attempt=3 win32_error=0 notes=0x0\n" +
+                                 not_here + denied +
+                                 "[windows-kill] method=last attempt=4 win32_error=1460 notes=0x0\n";
+    {
+        StderrToFile to_file;
+        traced_sends(WK_FLAG_DEBUG_TRACE);
+        CHECK(to_file.text() == expected);
+    }
+
+    std::vector<TracedLine> lines;
+    {
+        StderrToFile to_file;
+        wk_set_trace(keep_line, &lines);
+        traced_sends(0); /* not asked for: no line anywhere */
+        const bool none = lines.empty();
+        traced_sends(WK_FLAG_DEBUG_TRACE);
+        CHECK(to_file.text().empty());
+        CHECK(none);
+    }
+    std::string got;
+    for (const TracedLine& line : lines) {
+        got += line.text + "\n";
+        CHECK(line.event.struct_size == sizeof(wk_trace_event) && line.event.pid == 1236);
+    }
+    CHECK(got == expected);
+    CHECK(lines.size() == 9);
+    if (lines.size() == 9) {
+        const auto is = [&lines](std::size_t i, wk_signal sig, std::uint32_t method, wk_trace_outcome outcome,
+                                 std::uint32_t error, std::uint32_t notes) {
+            const wk_trace_event& e = lines[i].event;
+            return e.signal == sig && e.method == method && e.outcome == outcome && e.win32_error == error &&
+                   e.notes == notes;
+        };
+        CHECK(is(0, WK_SIGINT, WK_METHOD_KERNEL32_LOOKUP, WK_TRACE_NOT_ATTEMPTED, 0, 0));
+        CHECK(is(1, WK_SIGINT, WK_METHOD_HELPER_ATTACH, WK_TRACE_FAILED, 5, 0));
+        CHECK(is(2, WK_SIGINT, WK_METHOD_WINDOW_CLOSE, WK_TRACE_DELIVERED, 0, WK_NOTE_OTHERS_MAY_HAVE_RECEIVED));
+        CHECK(is(5, WK_SIGTERM, WK_METHOD_WINDOW_CLOSE, WK_TRACE_REQUESTED, 0, 0));
+        CHECK(is(8, WK_SIGBREAK, WK_METHOD_WINDOW_CLOSE, WK_TRACE_UNKNOWN, 1460, 0));
+    }
+
+    {
+        StderrToFile to_file;
+        wk_set_trace(nullptr, &lines); /* back to stderr */
+        traced_sends(WK_FLAG_DEBUG_TRACE);
+        CHECK(to_file.text() == expected);
+        CHECK(lines.size() == 9);
+    }
+}
+
+wk::core::Outcome counting_nothing(const wk::core::Request&) {
+    return {wk::core::Attempt::Delivered, 0};
+}
+
+/* Two callbacks, each with a context of its own: neither may ever get the other's. */
+struct TraceContext {
+    int owner = 0;
+    std::atomic<int> lines{0};
+    std::atomic<int> wrong{0};
+};
+template <int Owner> void WK_CALL count_line(const wk_trace_event*, void* context) {
+    auto* own = static_cast<TraceContext*>(context);
+    ++own->lines;
+    own->wrong += own->owner == Owner ? 0 : 1;
+}
+
+/* Sends on several threads while another changes the callback: each line comes out once, with a matching context. */
+void test_trace_threads() {
+    TraceContext one;
+    one.owner = 1;
+    TraceContext two;
+    two.owner = 2;
+    constexpr int kThreads = 4;
+    constexpr int kSends = 2000;
+    std::string text;
+    {
+        StderrToFile to_file;
+        std::atomic<int> sending{kThreads};
+        std::vector<std::thread> threads;
+        threads.reserve(kThreads);
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&sending] {
+                for (int i = 0; i < kSends; ++i) {
+                    traced_send(WK_FLAG_DEBUG_TRACE, WK_SIGINT, counting_nothing);
+                }
+                --sending;
+            });
+        }
+        while (sending != 0) {
+            wk_set_trace(count_line<1>, &one);
+            wk_set_trace(count_line<2>, &two);
+            wk_set_trace(nullptr, nullptr);
+        }
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+        text = to_file.text();
+    }
+    int on_stderr = 0;
+    for (const char c : text) {
+        on_stderr += c == '\n' ? 1 : 0;
+    }
+    std::printf("trace lines while the callback changes: %d and %d to the callbacks, %d to stderr\n", one.lines.load(),
+                two.lines.load(), on_stderr);
+    CHECK(one.wrong == 0 && two.wrong == 0);
+    CHECK(one.lines + two.lines + on_stderr == kThreads * kSends * 3);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -1622,6 +1846,8 @@ int main(int argc, char** argv) {
     test_process_starts();
     test_explain_arguments();
     test_explain_only_checks();
+    test_trace();
+    test_trace_threads();
     test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {
