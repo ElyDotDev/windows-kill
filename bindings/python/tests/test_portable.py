@@ -759,6 +759,23 @@ def test_the_command_reports_a_tree(
     assert json.loads(capsys.readouterr().out)["ok"] is (code == 0)
 
 
+def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flags: list[int] = []
+
+    def stand_in(pid: int, request: Any) -> wk.KillTreeResult:
+        flags.append(request.flags)
+        refused = an_entry(ok=False, signal="SIGKILL", method=None, status="method-unavailable", reason="flag-required")
+        return dataclasses.replace(a_tree("ok", 0, refused), ok=False, signal="SIGKILL")
+
+    monkeypatch.setattr(cli, "_tree", stand_in)
+    assert main(["-SIGKILL", "--tree", "4"]) == 6
+    assert len(flags) == 1
+    assert not flags[0] & _api._FLAG_ALLOW_TERMINATE, "listed and refused, as the exe, not ended"
+    assert "-SIGKILL needs --allow-terminate" in capsys.readouterr().err
+
+
 # ---- The library's load and cleanup paths, with stand-ins for the DLL ----------------------------------
 
 
