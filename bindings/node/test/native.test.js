@@ -1,8 +1,8 @@
 // Finding and loading the addon (src/native.ts), on every OS: a copy of dist/ next to an addon that is only a stand-in.
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import Module from 'node:module';
-import { join } from 'node:path';
+import fs, { cpSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import Module, { syncBuiltinESMExports } from 'node:module';
+import { join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { version } from '../dist/version.js';
@@ -17,13 +17,15 @@ const { _extensions: extensions } =
  * loadNative of an installed copy whose addon, if any, says it is `addonVersion`; and the files it loaded.
  * @param {import('node:test').TestContext} t
  * @param {string} [addonVersion]
+ * @param {string} [folder] where in the scratch folder it is installed
  */
-async function installed(t, addonVersion) {
-  const dir = realpathSync(scratch()); // import() resolves links, and macOS's temporary folder is behind one
+async function installed(t, addonVersion, folder = '') {
+  const root = realpathSync(scratch()); // import() resolves links, and macOS's temporary folder is behind one
+  const dir = join(root, folder);
   const loadAddon = extensions['.node'];
   t.after(() => {
     extensions['.node'] = loadAddon;
-    rmSync(dir, { recursive: true });
+    rmSync(root, { recursive: true });
   });
   cpSync(fileURLToPath(new URL('../dist', import.meta.url)), join(dir, 'dist'), { recursive: true });
   writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
@@ -70,5 +72,55 @@ test('the addon is loaded and checked once', async (t) => {
   const native = loadNative();
   native.version = () => 'not read again';
   assert.equal(loadNative(), native);
+  assert.deepEqual(loaded, [file]);
+});
+
+/**
+ * node:fs's existsSync as Electron has it: until process.noAsar is set, it also finds what is inside app.asar. Here
+ * that is a folder, since Node.js can't read an archive; `inside` is the addon in it.
+ * @param {import('node:test').TestContext} t
+ * @param {string} inside
+ */
+function asInElectron(t, inside) {
+  const { existsSync } = fs;
+  const electron = /** @type {{ noAsar?: boolean }} */ (/** @type {unknown} */ (process));
+  t.after(() => {
+    fs.existsSync = existsSync;
+    syncBuiltinESMExports();
+    delete electron.noAsar;
+  });
+  fs.existsSync = (path) => (path === inside ? electron.noAsar !== true : existsSync(path));
+  syncBuiltinESMExports();
+}
+
+const inAsar = join('my.asar', 'app.asar', 'node_modules', 'windows-kill');
+
+test('an addon inside an .asar is refused, not loaded from the copy Electron would make', async (t) => {
+  const { loadNative, loaded, file } = await installed(t, version, inAsar);
+  asInElectron(t, file);
+  const unpacked = file.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+  assert.throws(loadNative, (/** @type {Error & { code?: string }} */ error) => {
+    assert.equal(error.code, 'ERR_WINDOWS_KILL_ADDON_IN_ASAR');
+    assert.ok(error.message.includes(`(looked for ${unpacked})`), error.message);
+    assert.match(error.message, /"asarUnpack": \["\*\*\/node_modules\/windows-kill\/prebuilds\/\*\*"\]/);
+    return true;
+  });
+  assert.deepEqual(loaded, []);
+  assert.equal(/** @type {{ noAsar?: boolean }} */ (/** @type {unknown} */ (process)).noAsar, undefined);
+});
+
+test('an addon unpacked from an .asar is loaded from the unpacked folder', async (t) => {
+  const { loadNative, loaded, file } = await installed(t, version, inAsar);
+  asInElectron(t, file);
+  const unpacked = file.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+  mkdirSync(join(unpacked, '..'), { recursive: true });
+  writeFileSync(unpacked, '');
+  assert.equal(loadNative().version(), version);
+  assert.deepEqual(loaded, [unpacked]);
+});
+
+test('a folder that is only named .asar is a folder', async (t) => {
+  const { loadNative, loaded, file } = await installed(t, version, inAsar);
+  assert.equal(loadNative().version(), version);
   assert.deepEqual(loaded, [file]);
 });

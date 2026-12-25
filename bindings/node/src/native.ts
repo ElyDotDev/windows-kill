@@ -89,12 +89,22 @@ export interface Native {
 
 let loaded: Native | undefined;
 
+/** existsSync without Electron's: there, node:fs finds the files inside an .asar archive too, unless noAsar is set. */
+function onDisk(file: string): boolean {
+  const electron = process as typeof process & { noAsar?: boolean | undefined };
+  const { noAsar } = electron;
+  electron.noAsar = true;
+  const found = existsSync(file);
+  electron.noAsar = noAsar;
+  return found;
+}
+
 /** The addon, from prebuilds/win32-<arch>/ next to dist/. Windows only. */
 export function loadNative(): Native {
   if (loaded !== undefined) {
     return loaded;
   }
-  const file = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/windows_kill.node`, import.meta.url));
+  let file = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/windows_kill.node`, import.meta.url));
   if (!existsSync(file)) {
     throw Object.assign(
       new Error(
@@ -103,6 +113,22 @@ export function loadNative(): Native {
       ),
       { code: 'ERR_WINDOWS_KILL_NO_ADDON' },
     );
+  }
+  // Electron loads an addon that is inside an .asar from a copy in the user's temp folder. The library would run its
+  // helpers from there, and any program of the user can put files there. So load the unpacked file by its own path.
+  if (!onDisk(file)) {
+    const unpacked = file.replace(/^(.*\.asar)(?=[\\/])/i, '$1.unpacked');
+    if (!onDisk(unpacked)) {
+      throw Object.assign(
+        new Error(
+          `windows-kill can't run from inside an .asar archive (looked for ${unpacked}). Unpack its prebuilds folder: ` +
+            '"asarUnpack": ["**/node_modules/windows-kill/prebuilds/**"] in electron-builder, or ' +
+            "asar: { unpack: '**/node_modules/windows-kill/prebuilds/**' } in Electron Packager and Forge.",
+        ),
+        { code: 'ERR_WINDOWS_KILL_ADDON_IN_ASAR' },
+      );
+    }
+    file = unpacked;
   }
   const native = createRequire(import.meta.url)(file) as Native;
   // The addon and this code ship together; a mismatch means a partly replaced install.

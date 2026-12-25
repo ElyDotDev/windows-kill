@@ -95,6 +95,20 @@ test('killTree accepts allowConsoleWide: false and closeEndsProcess: false', asy
   }
 });
 
+// Ignored, descendantsOnly: true would signal the process it means to spare.
+test('kill refuses the tree options, unless they are off', async () => {
+  for (const name of ['descendantsOnly', 'endBatchPrompt']) {
+    const error = { code: 'ERR_INVALID_ARG_VALUE', message: /killTree/ };
+    await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { [name]: true }), error);
+    await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { [name]: true, reject: false }), error);
+    assert.throws(() => wk.killSync(noSuchPid, 'SIGINT', { [name]: true }), error);
+    for (const off of [false, undefined]) {
+      await assert.rejects(wk.kill(noSuchPid, 'SIGINT', { [name]: off }), { code: 'ESRCH' });
+      assert.throws(() => wk.killSync(noSuchPid, 'SIGINT', { [name]: off }), { code: 'ESRCH' });
+    }
+  }
+});
+
 test('cancelSignal aborted before the call: nothing is sent', async () => {
   const reason = new Error('stop');
   // A PID with no process: had anything been sent, this would be ESRCH.

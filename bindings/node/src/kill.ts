@@ -556,6 +556,13 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
       'The "includeRoot" option was renamed in 4.0.0-beta.16: use descendantsOnly: true for includeRoot: false',
     );
   }
+  // Ignored, descendantsOnly would signal the one process it means to spare.
+  if (!tree && (!request.includeRoot || request.endBatchPrompt)) {
+    throw argError(
+      'ERR_INVALID_ARG_VALUE',
+      'descendantsOnly and endBatchPrompt are for trees: use killTree or killTreeSync',
+    );
+  }
   if (tree && checkBool('allowConsoleWide', options.allowConsoleWide)) {
     throw argError(
       'ERR_INVALID_ARG_VALUE',
