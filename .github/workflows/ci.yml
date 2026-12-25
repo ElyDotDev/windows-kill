@@ -354,6 +354,8 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+  # Builds for every architecture, and hands the files to the jobs below: its tests, and each package's. It runs no
+  # test itself, so those jobs don't wait for one.
   msvc:
     name: MSVC (x86, x64, ARM64)
     runs-on: windows-latest
@@ -378,21 +380,16 @@ jobs:
         if: always()
         shell: pwsh
         run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
-      - name: Test x64 and x86
-        shell: pwsh
-        run: |
-          foreach ($arch in 'x64', 'x86') {
-            ctest --test-dir "build-msvc/$arch" -C Release -LE integration --output-on-failure
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-      # The integration tests start real console and GUI processes, one at a time.
-      - name: Integration tests x64 and x86
-        shell: pwsh
-        run: |
-          foreach ($arch in 'x64', 'x86') {
-            ctest --test-dir "build-msvc/$arch" -C Release -L integration --output-on-failure
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+      # What CTest runs, and its list of the tests, for the msvc-tests job. Both architectures in one: x64's tests start
+      # 32-bit programs from x86's folder too.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msvc-tests
+          path: |
+            build-msvc/x*/**/CTestTestfile.cmake
+            build-msvc/x*/Release/*.exe
+            build-msvc/x*/Release/*.dll
+          if-no-files-found: error
       # The addon and its helpers per architecture, as the npm package carries them.
       - name: Collect the Node.js prebuilds
         shell: pwsh
@@ -452,7 +449,36 @@ jobs:
           path: scenario-targets/
           if-no-files-found: error
 
-  # The Python package's wheel with the binaries above, built and tested on Windows: x64 on the oldest
+  # The library's and the command line's tests, on the files the msvc job built. The build folder must have the same path
+  # as there, since CTest's list has full paths; if it doesn't, CTest finds no program and fails.
+  msvc-tests:
+    name: MSVC tests (${{ matrix.arch }})
+    needs: msvc
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: msvc-tests
+          path: build-msvc
+      # The integration tests start real console and GUI processes, one at a time.
+      - name: Test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "build-msvc/${{ matrix.arch }}/test-scratch" | Out-Null # empty, so not in the artifact
+          ctest --test-dir "build-msvc/${{ matrix.arch }}" -C Release --output-on-failure --no-tests=error
+
+  # The Python package's wheel with the msvc job's binaries, built and tested on Windows: x64 on the oldest
   # and the newest Python, and 32-bit Python. The x64 runs also signal a 32-bit process (through
   # wk-helper-x86.exe).
   python-windows:
@@ -549,7 +575,7 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
-  # The npm package with the prebuilds above, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
+  # The npm package with the msvc job's prebuilds, on each Node.js it supports: x64 on 22, 24 and 26; 32-bit
   # (ia32) on 22, the last Node.js with 32-bit Windows builds. The x64 runs also signal a 32-bit
   # process (through wk-helper-x86.exe).
   node-windows:
@@ -1316,7 +1342,7 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
-  # The PowerShell module with the binaries above, tested in Windows PowerShell 5.1 and PowerShell 7, on x64
+  # The PowerShell module with the msvc job's binaries, tested in Windows PowerShell 5.1 and PowerShell 7, on x64
   # and ARM64.
   powershell:
     name: PowerShell module on Windows (${{ matrix.arch }})
@@ -1371,7 +1397,7 @@ jobs:
           Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
           ./scripts/powershell-style.ps1
 
-  # The Java package with the binaries above: built with JDK 21 for Java 8 bytecode, tested on JDK 21 and,
+  # The Java package with the msvc job's binaries: built with JDK 21 for Java 8 bytecode, tested on JDK 21 and,
   # on x64 and x86, again on Java 8 (the oldest supported, through surefire's jvm).
   java:
     name: Java package on Windows (${{ matrix.arch }})
@@ -1894,6 +1920,7 @@ jobs:
       - mingw
       - mingw-windows
       - msvc
+      - msvc-tests
       - python-windows
       - node-windows
       - node-runtimes
