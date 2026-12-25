@@ -234,7 +234,7 @@ jobs:
       - run: mypy
       - run: mypy --platform win32
       - run: mypy --platform darwin
-      - run: python -m build --wheel
+      - run: python -m build --wheel --no-isolation
       - run: twine check --strict dist/*
       # The wheel just built, by its own hash: nothing from PyPI, and nothing else under its name.
       - run: |
@@ -614,7 +614,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
-          python -m build --wheel
+          python -m build --wheel --no-isolation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -1059,7 +1059,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/stage_bin.py win_arm64 ../../build-msvc/arm64/Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m build --wheel
+          python -m build --wheel --no-isolation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -1131,7 +1131,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory src/windows_kill/_bin | Out-Null
           Copy-Item "../../python-bins/$env:WK_WHEEL_PLATFORM/*" src/windows_kill/_bin
-          python -m build --wheel
+          python -m build --wheel --no-isolation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps --only-binary :all: (Get-Item dist/*.whl).FullName # the wheel just built, nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
