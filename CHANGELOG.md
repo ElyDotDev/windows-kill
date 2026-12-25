@@ -75,6 +75,8 @@ Still a beta: details may change before 4.0.0.
 - `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
 - **Breaking:** `wait` with signal `0` raises `ValueError` on every platform, as it did on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - The `windows-kill` command exits with 8 for a process that is still running only when `--wait` or `--force-after` asked for a wait, as `windows-kill.exe` does. With `--end-batch-prompt` and no wait, it could exit with 8 for a `cmd.exe` that it had just ended.
+- **Breaking:** the fields of `KillResult`, `KillTreeEntry`, `KillTreeResult` and `StopServiceResult` go by name only, to create one or in a `match` pattern, so that a later 4.x can add fields anywhere. Reading them is unchanged.
+- `windows-kill --service=NAME` prints `?` for a character that the output's encoding doesn't have. It ended with a `UnicodeEncodeError` after the stop was asked for. `--json` is unchanged.
 
 ### Java package
 - `waitFor` and `forceAfter` take up to 4294967294 ms, about 49 days, as the library does. More than an hour was refused.
