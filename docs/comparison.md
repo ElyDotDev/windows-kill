@@ -55,7 +55,7 @@ On Windows, `os.kill(pid, signal.CTRL_C_EVENT)` and `os.kill(pid, signal.CTRL_BR
 
 `windows_kill.kill(pid, "SIGINT")` sends a real Ctrl+C to that process alone, and on Linux and macOS it's just `os.kill`.
 
-### send_signal(CTRL_C_EVENT) kills the parent
+### send_signal(CTRL_C_EVENT) can kill the parent too
 
 `subprocess.Popen.send_signal(signal.CTRL_C_EVENT)` calls `os.kill(proc.pid, signal.CTRL_C_EVENT)`, with the catches above: if the child shares your console, Ctrl+C reaches every process on it, so your own Python gets `KeyboardInterrupt` too, and ends if nothing catches it. Starting the child with `CREATE_NEW_PROCESS_GROUP` keeps your Python out of it, but Windows turns Ctrl+C off in a new group, so the child doesn't get it either; only `CTRL_BREAK_EVENT` reaches it there. `send_signal(signal.SIGTERM)` is `terminate()`, which calls TerminateProcess.
 
