@@ -8,8 +8,9 @@
  *     whether the target got something. Where the explanation is unsure, the send's result is the one known for that
  *     kind of target.
  *   - The same with no helper in the helper folder, and for a target that refuses the rights a send needs.
- *   - A window of a program with a higher integrity level than the caller: unsure, and Windows refuses the send. The
- *     caller is the command line, started one level below this test and its targets.
+ *   - A window of a program with a higher integrity level than the caller: unsure, and Windows refuses the send (on
+ *     Server Core it lets it through). The caller is the command line, started one level below this test and its
+ *     targets.
  *   - The command line's --explain: its exit codes, and its text and --json output.
  *
  * Usage: wk_explain_test.exe <wk_ctrl_child.exe> <wk_gui_child.exe> <windows-kill.exe> <scratch dir>
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cwchar>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -360,9 +362,20 @@ void test_cli(const std::wstring& cli) {
               {"\"would_send\":null,\"status\":\"method-unavailable\",\"method\":null,\"reason\":\"no-window\""});
 }
 
+/* Whether this is a Server Core installation of Windows Server. */
+bool server_core() {
+    wchar_t type[32] = {0};
+    DWORD size = sizeof(type);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"InstallationType",
+                        RRF_RT_REG_SZ, nullptr, type, &size) == ERROR_SUCCESS &&
+           std::wcscmp(type, L"Server Core") == 0;
+}
+
 /*
- * Windows takes a window message only from a program with the same integrity level as the target's, or a higher one.
- * The same target from both sides: this test's own level, where the send would work, and one level lower.
+ * Windows takes a window message only from a program with the same integrity level as the target's, or a higher one
+ * (UIPI). The same target from both sides: this test's own level, where the send would work, and one level lower.
+ * Server Core is the exception: there the lower caller's WM_CLOSE went through (Windows Server 2025, as administrator),
+ * and no Microsoft page says whether UIPI applies there. So the explanation's "unsure" is the answer everywhere.
  */
 void test_higher_integrity(const std::wstring& cli) {
     const HANDLE lower = lowered_token();
@@ -379,6 +392,10 @@ void test_higher_integrity(const std::wstring& cli) {
         return;
     }
     DeleteFileW(probe.c_str());
+    const bool core = server_core();
+    if (core) {
+        std::printf("Server Core: a lower caller's window close is expected to go through\n");
+    }
     const struct {
         const Kind& kind;
         std::wstring args;
@@ -397,7 +414,11 @@ void test_higher_integrity(const std::wstring& cli) {
                   lower);
         check_cli(cli, L"--explain --json " + c.args, target, 0,
                   {"\"status\":\"requested\",\"method\":\"window\"", "\"window\":{\"check\":\"unsure\""}, lower);
-        check_cli(cli, L"--json " + c.args, target, 4, {"\"status\":\"permission\"", "\"win32_error\":5,"}, lower);
+        if (core) {
+            check_cli(cli, L"--json " + c.args, target, 0, {"\"status\":\"requested\",\"method\":\"window\""}, lower);
+        } else {
+            check_cli(cli, L"--json " + c.args, target, 4, {"\"status\":\"permission\"", "\"win32_error\":5,"}, lower);
+        }
     }
     CloseHandle(lower);
 }
