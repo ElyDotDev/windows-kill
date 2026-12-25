@@ -4,6 +4,11 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Signal numbers: library, command line and packages
+- **Breaking:** a signal's number now means the same signal as on Linux, macOS or Windows' C runtime, or nothing there. `WK_SIGBREAK` is 21 (it was 1), the number Windows' C runtime, Node.js and Python give `SIGBREAK`. `WK_SIGCLOSE` is 0x101 (was 3) and `WK_SIGSHUTDOWN` 0x102 (was 6): no system has these signals, so their numbers are above 64, past every system's own. `WK_SIGINT` 2, `WK_SIGKILL` 9 and `WK_SIGTERM` 15 are unchanged. The C API refuses 1, 3 and 6 with `WK_ERR_INVALID_ARGUMENT`, so a program built against an older beta's header must be rebuilt. The values are fixed for 4.x. See [Signal numbers](docs/signals.md#signal-numbers).
+  - Command line, Python's `windows-kill` command and npm's: `-21` is Ctrl+Break. `-1`, `-3` and `-6` are refused (exit code 1) with what to use instead, since on Linux and macOS they are `SIGHUP`, `SIGQUIT` and `SIGABRT`: `-1` is no longer v1's Ctrl+Break. `-SIGCLOSE` and `-SIGSHUTDOWN` go by name only, and `-l` lists them without a number. Every name is unchanged.
+  - Go's `SigBreak`, `SigClose` and `SigShutdown` and .NET's `Signal.Break`, `Signal.Close` and `Signal.Shutdown` have the new values: code that casts a number (`Signal(1)`, `(Signal)1`) gets an invalid-argument error. Java, Rust, npm, Python and PowerShell take names, which are unchanged; npm and Python already took 21 for `SIGBREAK`.
+
 ### Library
 - `wk_wait_options`, `wk_process_result` and `wk_tree_result` can get new fields in 4.x without breaking a program built for 4.0, as `wk_options` and `wk_result` already could. The library takes their 4.0 sizes, the new `WK_WAIT_OPTIONS_SIZE_4_0`, `WK_PROCESS_RESULT_SIZE_4_0` and `WK_TREE_RESULT_SIZE_4_0`, and a `struct_size` or `entry_size` of 0 means that size. Nothing changes for programs built today; one that indexes the array from `wk_send_tree` should set `entry_size` to `sizeof(wk_process_result)`, since 0 stays the 4.0 size when the struct grows.
 - A cancel set before the call now gives the same result everywhere. `wk_send_wait`, `wk_send_wait_handle`, `wk_send_tree` and `wk_stop_service` check the arguments first, then the cancel, then the target. Before, with a cancel already set:

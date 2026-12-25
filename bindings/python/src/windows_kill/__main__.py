@@ -29,17 +29,21 @@ from ._version import LIBRARY_VERSION
 _SIGNALS = {
     "-0": "0",
     "-SIGBREAK": "SIGBREAK",
-    "-1": "SIGBREAK",
+    "-21": "SIGBREAK",
     "-SIGINT": "SIGINT",
     "-2": "SIGINT",
     "-SIGCLOSE": "SIGCLOSE",
-    "-3": "SIGCLOSE",
     "-SIGSHUTDOWN": "SIGSHUTDOWN",
-    "-6": "SIGSHUTDOWN",
     "-SIGTERM": "SIGTERM",
     "-15": "SIGTERM",
     "-SIGKILL": "SIGKILL",
     "-9": "SIGKILL",
+}
+# Numbers that name another signal elsewhere (and were ours before 4.0.0-beta.22): refused, with what to use.
+_OLD_NUMBERS = {
+    "-1": "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21",
+    "-3": "SIGQUIT on Linux and macOS; for the console close event use -SIGCLOSE",
+    "-6": "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN",
 }
 _METHODS = ("helper", "kernel32", "window", "terminate")
 _EXIT_CODES = {
@@ -62,11 +66,11 @@ Example: windows-kill -SIGINT 1236
 Or stop a Windows service, as `sc stop` does: windows-kill --service=NAME
 Options:
   -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)
-  -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)
-  -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its
+  -SIGBREAK | -21    CTRL + Break, to the target only (see --allow-console-wide)
+  -SIGCLOSE          console close event (CTRL_CLOSE_EVENT), to the target only. If its
                      handler returns TRUE, the process keeps running unless
                      --close-ends-process is given
-  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when
+  -SIGSHUTDOWN       shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when
                      Windows shuts down or a container stops. .NET apps on the Generic
                      Host (ASP.NET Core) stop gracefully on it
   -l                 list of signal types
@@ -130,10 +134,10 @@ nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process
 
 _LIST = """Available signal types
 \t(0) (0) : check that the process exists; nothing is sent
-\t(1) (SIGBREAK) : CTRL + Break
+\t(21) (SIGBREAK) : CTRL + Break
 \t(2) (SIGINT) : CTRL + C
-\t(3) (SIGCLOSE) : console close event, to the target only
-\t(6) (SIGSHUTDOWN) : shutdown event, to the target only
+\t(SIGCLOSE) : console close event, to the target only
+\t(SIGSHUTDOWN) : shutdown event, to the target only
 \t(15) (SIGTERM) : graceful close: ask the app to close
 \t(9) (SIGKILL) : forced kill (TerminateProcess; needs --allow-terminate)"""
 
@@ -537,6 +541,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif arg.startswith("--"):  # every signal name has one dash
             return _usage(f"Unknown option {arg}. A value goes after =, as in --wait=5000.")
         elif arg.startswith("-"):
+            if arg in _OLD_NUMBERS:
+                return _usage(f"Signal type {arg} not supported: {arg} is {_OLD_NUMBERS[arg]}.")
             if arg not in _SIGNALS:
                 return _usage(f"Signal type {arg} not supported.")
             if sig is not None:

@@ -331,6 +331,9 @@ def test_the_command_usage(capsys: pytest.CaptureFixture[str]) -> None:
         ["-SIGINT"],
         ["1234"],
         ["-SIGHUP", "1234"],
+        ["-1", "1234"],
+        ["-3", "1234"],
+        ["-6", "1234"],
         ["-SIGINT", "-SIGBREAK", "1234"],
         ["-SIGINT", "12", "34"],
         ["-SIGINT", "0"],
@@ -1110,6 +1113,36 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
     err = capsys.readouterr().err
     assert "Invalid --close-ends-process=0" in err
     assert "--end-batch-prompt is for --tree and --descendants-only." in err
+
+
+def test_the_command_takes_the_numbers_that_mean_the_same_elsewhere(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent: list[object] = []
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        sent.append(sig)
+        return a_result()
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+    for arg, name in (("-21", "SIGBREAK"), ("-2", "SIGINT"), ("-15", "SIGTERM"), ("-SIGCLOSE", "SIGCLOSE")):
+        assert main([arg, "4"]) == 0
+        assert sent[-1] == name
+    count = len(sent)
+    capsys.readouterr()
+    assert main(["-1", "4"]) == 1
+    assert capsys.readouterr().err == (
+        "Signal type -1 not supported: -1 is SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21."
+        " Use -h for help.\n"
+    )
+    assert main(["-3", "4"]) == 1
+    assert main(["-6", "4"]) == 1
+    assert len(sent) == count
+    assert main(["-l"]) == 0
+    listed = capsys.readouterr().out
+    assert "\t(21) (SIGBREAK) :" in listed
+    assert "\t(SIGCLOSE) :" in listed
+    assert "\t(SIGSHUTDOWN) :" in listed
 
 
 @pytest.mark.parametrize(

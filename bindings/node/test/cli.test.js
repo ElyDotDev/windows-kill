@@ -30,6 +30,8 @@ const calls = [
   ['-l'],
   [],
   ['-SIGBOGUS', N],
+  ['-1', N],
+  ['-21'],
   ['-SIGINT'],
   ['-SIGINT', '5'],
   ['-SIGINT', 'x1'],

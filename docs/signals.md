@@ -4,6 +4,23 @@ windows-kill sends what Windows has: Ctrl+C, Ctrl+Break, the console close event
 
 The short version: **`SIGINT` (Ctrl+C) is the one every runtime treats as "stop gracefully".** It runs Python's `KeyboardInterrupt` and `atexit`, .NET's `CancelKeyPress`, Go's `signal.Notify`, Java's shutdown hooks, and PowerShell's `finally` and `clean` blocks. Use the others when the target ignores Ctrl+C (see [Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing)) or listens for something else.
 
+## Signal numbers
+
+A number means the same signal as on Linux, macOS or Windows' C runtime, or nothing there at all. The command line takes the names and these numbers (`-2`, `-9`, `-15`, `-21`); each package takes its own names (see its README).
+
+| Name | windows-kill | Linux, macOS | Windows C runtime, Node.js |
+|---|---|---|---|
+| `SIGINT` | 2 | 2 | 2 |
+| `SIGKILL` | 9 | 9 | 9 in Node.js; none in the C runtime |
+| `SIGTERM` | 15 | 15 | 15 |
+| `SIGBREAK` | 21 | none (21 is `SIGTTIN`) | 21 |
+| `SIGCLOSE` | 0x101 (257), the C API's only | none | none |
+| `SIGSHUTDOWN` | 0x102 (258), the C API's only | none | none |
+
+`SIGCLOSE` and `SIGSHUTDOWN` have no number anywhere else, so theirs are above 64, past every system's signals: a number taken from another system is never one of them. On the command line they go by name only. 0 checks that the process exists and sends nothing (`-0`, and 0 in npm and Python, as POSIX's `kill`); the C API refuses it (use `wk_process_exists`). Python's own `os.kill(pid, 0)` on Windows sends Ctrl+C instead.
+
+Before 4.0.0-beta.22, `SIGBREAK` was 1, `SIGCLOSE` 3 and `SIGSHUTDOWN` 6. On Linux and macOS those are `SIGHUP`, `SIGQUIT` and `SIGABRT`, so the command line now refuses `-1`, `-3` and `-6` with a hint, and the C API refuses 1, 3 and 6 (`WK_ERR_INVALID_ARGUMENT`).
+
 ## Tested
 
 Each target was a small program in a console of its own (Electron has none), sent each signal by `windows-kill` 4.0.0-beta.21 (x64) on Windows 11 26H2 (build 26300.10251). "Exits" means that the program ended because of the signal; "exits at once", that Windows ended it with exit code 0xC000013A and none of its code ran.

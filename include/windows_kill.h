@@ -80,21 +80,26 @@ extern "C" {
 /*
  * Signals (wk_signal). The type is a fixed-width integer, not an enum, so its size never depends
  * on the compiler; the WK_SIG* names are its values.
+ * A number means the same signal as elsewhere, or nothing elsewhere: SIGINT 2, SIGKILL 9 and SIGTERM 15 are
+ * POSIX's, and SIGBREAK 21 is the Windows CRT's (as in Node.js and Python). WK_SIGCLOSE and WK_SIGSHUTDOWN
+ * have no signal number on any platform, so they are above 64, past every system's signals (Linux's real-time
+ * ones included): a number from another system's signal list is never taken for one of them. Every other value,
+ * 0 and the 1, 3 and 6 of earlier 4.0 betas included, is WK_ERR_INVALID_ARGUMENT. Fixed from 4.0.0-beta.22.
  */
 typedef int32_t wk_signal;
 enum {
-    WK_SIGBREAK = 1, /* CTRL_BREAK_EVENT. Numbers 1 and 3 are kept from the v1 CLI (-1, -2, -3) and are not POSIX. */
-    WK_SIGINT = 2,   /* CTRL_C_EVENT */
-    WK_SIGCLOSE = 3, /* CTRL_CLOSE_EVENT to the target only, as when its console is closed */
+    WK_SIGINT = 2,       /* CTRL_C_EVENT */
+    WK_SIGKILL = 9,      /* forced termination (TerminateProcess); opt-in with WK_FLAG_ALLOW_TERMINATE */
+    WK_SIGTERM = 15,     /* graceful close: WM_CLOSE to the process's top-level windows */
+    WK_SIGBREAK = 21,    /* CTRL_BREAK_EVENT */
+    WK_SIGCLOSE = 0x101, /* CTRL_CLOSE_EVENT to the target only, as when its console is closed */
     /*
      * CTRL_SHUTDOWN_EVENT to the target only, as when Windows shuts down or a Windows container is stopped.
      * .NET raises PosixSignal.SIGTERM for it (the Generic Host's graceful stop), Go syscall.SIGTERM, Java its
      * shutdown hooks. KERNEL32_LOOKUP only. A handler that returns FALSE, or no handler, ends the process; one
      * that returns TRUE leaves it running. Added in 4.0.0-beta.14.
      */
-    WK_SIGSHUTDOWN = 6,
-    WK_SIGKILL = 9, /* forced termination (TerminateProcess); opt-in with WK_FLAG_ALLOW_TERMINATE */
-    WK_SIGTERM = 15 /* graceful close: WM_CLOSE to the process's top-level windows */
+    WK_SIGSHUTDOWN = 0x102
 };
 
 /* wk_status: a fixed-width integer; the WK_OK, WK_ERR_* and WK_REQUESTED names are its values. */

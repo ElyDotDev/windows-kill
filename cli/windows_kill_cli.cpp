@@ -4,9 +4,9 @@
  * Usage: windows-kill [options] -SIGNAL PID
  *        windows-kill [--wait=MS] [--force-after=MS] --service=NAME   (stop a Windows service, as `sc stop`)
  *   -SIGINT | -2       Ctrl+C
- *   -SIGBREAK | -1     Ctrl+Break
- *   -SIGCLOSE | -3     console close event, to the target only
- *   -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only
+ *   -SIGBREAK | -21    Ctrl+Break
+ *   -SIGCLOSE          console close event, to the target only
+ *   -SIGSHUTDOWN       shutdown event (CTRL_SHUTDOWN_EVENT), to the target only
  *   -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or a close event to a console app
  *   -SIGKILL | -9      forced kill: TerminateProcess (needs --allow-terminate)
  *   -l                 list signals
@@ -93,17 +93,17 @@ enum ExitCode : int {
 
 struct SignalName {
     const char* long_name;
-    const char* short_name;
+    const char* short_name; /* the number, as on Linux, macOS or Windows' CRT; nullptr: a signal none of them has */
     wk_signal sig;
     const char* description;
 };
 
 constexpr SignalName kSignals[] = {
     {"-0", "-0", 0, "check that the process exists; nothing is sent"},
-    {"-SIGBREAK", "-1", WK_SIGBREAK, "CTRL + Break"},
+    {"-SIGBREAK", "-21", WK_SIGBREAK, "CTRL + Break"},
     {"-SIGINT", "-2", WK_SIGINT, "CTRL + C"},
-    {"-SIGCLOSE", "-3", WK_SIGCLOSE, "console close event, to the target only"},
-    {"-SIGSHUTDOWN", "-6", WK_SIGSHUTDOWN, "shutdown event, to the target only"},
+    {"-SIGCLOSE", nullptr, WK_SIGCLOSE, "console close event, to the target only"},
+    {"-SIGSHUTDOWN", nullptr, WK_SIGSHUTDOWN, "shutdown event, to the target only"},
     {"-SIGTERM", "-15", WK_SIGTERM, "graceful close: ask the app to close"},
     {"-SIGKILL", "-9", WK_SIGKILL, "forced kill (TerminateProcess; needs --allow-terminate)"},
 };
@@ -120,10 +120,31 @@ constexpr MethodName kMethods[] = {
     {"terminate", WK_METHOD_TERMINATE},
 };
 
+/* Numbers that name another signal elsewhere (and were ours before 4.0.0-beta.22): refused, with what to use. */
+struct OldNumber {
+    const char* arg;
+    const char* hint;
+};
+
+constexpr OldNumber kOldNumbers[] = {
+    {"-1", "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21"},
+    {"-3", "SIGQUIT on Linux and macOS; for the console close event use -SIGCLOSE"},
+    {"-6", "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN"},
+};
+
 const SignalName* find_signal(const char* text) {
     for (const SignalName& s : kSignals) {
-        if (std::strcmp(text, s.long_name) == 0 || std::strcmp(text, s.short_name) == 0) {
+        if (std::strcmp(text, s.long_name) == 0 || (s.short_name != nullptr && std::strcmp(text, s.short_name) == 0)) {
             return &s;
+        }
+    }
+    return nullptr;
+}
+
+const char* old_number_hint(const char* text) {
+    for (const OldNumber& o : kOldNumbers) {
+        if (std::strcmp(text, o.arg) == 0) {
+            return o.hint;
         }
     }
     return nullptr;
@@ -203,11 +224,11 @@ void print_help() {
                 "Or stop a Windows service, as `sc stop` does: windows-kill --service=NAME\n"
                 "Options:\n"
                 "  -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)\n"
-                "  -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)\n"
-                "  -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its\n"
+                "  -SIGBREAK | -21    CTRL + Break, to the target only (see --allow-console-wide)\n"
+                "  -SIGCLOSE          console close event (CTRL_CLOSE_EVENT), to the target only. If its\n"
                 "                     handler returns TRUE, the process keeps running unless\n"
                 "                     --close-ends-process is given\n"
-                "  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when\n"
+                "  -SIGSHUTDOWN       shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when\n"
                 "                     Windows shuts down or a container stops. .NET apps on the Generic\n"
                 "                     Host (ASP.NET Core) stop gracefully on it\n"
                 "  -l                 list of signal types\n"
@@ -279,7 +300,11 @@ void print_help() {
 void print_list() {
     std::printf("Available signal types\n");
     for (const SignalName& s : kSignals) {
-        std::printf("\t(%s) (%s) : %s\n", s.short_name + 1, s.long_name + 1, s.description);
+        if (s.short_name == nullptr) {
+            std::printf("\t(%s) : %s\n", s.long_name + 1, s.description); /* a name only: no number */
+        } else {
+            std::printf("\t(%s) (%s) : %s\n", s.short_name + 1, s.long_name + 1, s.description);
+        }
     }
 }
 
@@ -1071,6 +1096,11 @@ int run(int argc, char* argv[]) {
         }
         if (arg[0] == '-') {
             const SignalName* found = find_signal(arg);
+            const char* hint = found == nullptr ? old_number_hint(arg) : nullptr;
+            if (hint != nullptr) {
+                std::fprintf(stderr, "Signal type %s not supported: %s is %s. Use -h for help.\n", arg, arg, hint);
+                return kUsage;
+            }
             if (found == nullptr) {
                 std::fprintf(stderr, "Signal type %s not supported. Use -h for help.\n", arg);
                 return kUsage;
