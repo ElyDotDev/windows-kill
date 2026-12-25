@@ -175,6 +175,11 @@ Compared with ctrlc-windows 2.2.0. `windows-kill` needs Node.js 22.12 or newer. 
 
 Neither waits for the program to exit unless you ask: `await kill(pid, 'SIGINT', { wait: 5000 })`. See the [npm package's README](../bindings/node/README.md).
 
+Two ctrlc-windows bugs, open when this was written, and how `windows-kill` behaves there:
+
+- **Its helper isn't found in a packaged Electron app.** ctrlc-windows looks for its helper from its JavaScript file, inside `app.asar`, where Windows can't start it. `windows-kill` looks next to its own addon, so with its prebuilds unpacked (see [Compatibility](../bindings/node/README.md#compatibility)) the helper runs from `app.asar.unpacked`. CI checks this in an Electron app packaged by electron-builder: a Ctrl+C sent there with the helper method arrives. Packed without the prebuilds unpacked, the first call fails with `ERR_WINDOWS_KILL_ADDON_IN_ASAR`; with only the `.node` file unpacked, what needs a helper fails with the reason `'helper-missing'`.
+- **A console window flashes.** The helper is a console program, but `windows-kill` starts it with `CREATE_NO_WINDOW`: it gets a console without a window, also when the caller is a GUI app such as Electron, and then attaches to the target's console. CI can't see a window, so this is from the code, not a test.
+
 ### dotnet-stop
 
 Compared with version 2.1.0 of the NuGet package `stop`. The windows-kill command line is for Windows only.

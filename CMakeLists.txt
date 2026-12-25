@@ -512,6 +512,10 @@ if(WK_BUILD_TESTS)
             add_test(NAME scenarios COMMAND ${WK_POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File
                      ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios.ps1 ${WK_CLI} $<TARGET_FILE:wk_scenario_target>)
             set_tests_properties(scenarios PROPERTIES RUN_SERIAL TRUE TIMEOUT 600 LABELS integration)
+            # What --tree reaches under Git Bash, as the docs say; skipped where Git isn't installed.
+            add_test(NAME git_bash_tree COMMAND ${WK_POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/git_bash_tree.ps1 ${WK_CLI} $<TARGET_FILE:wk_tree_node>)
+            set_tests_properties(git_bash_tree PROPERTIES RUN_SERIAL TRUE TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS integration)
         endif()
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
                              sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service
