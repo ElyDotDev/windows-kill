@@ -139,3 +139,4 @@ windows-kill -SIGBREAK <pid>
 ```
 
 HotSpot prints a thread dump to the JVM's console on Ctrl+Break and keeps running, unless it was started with `-Xrs`. `jcmd <pid> Thread.print` does the same when the JDK's tools are at hand.
+
