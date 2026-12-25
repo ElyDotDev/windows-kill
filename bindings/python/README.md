@@ -179,11 +179,11 @@ The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntr
 
 ## Command line
 
-The package installs a `windows-kill` command (also `python -m windows_kill`) that takes the same arguments as the standalone `windows-kill.exe`, and gives the same output and exit codes:
+On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the same arguments as the standalone `windows-kill.exe`, and gives the same output and exit codes. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
 
 ```sh
 windows-kill -SIGINT 4320
-windows-kill -SIGINT --tree --wait=5000 4320   # Windows only
+windows-kill -SIGINT --tree --wait=5000 4320
 windows-kill -SIGINT --force-after=5000 4320   # end it if it's still running 5 s later
 windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
 windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
