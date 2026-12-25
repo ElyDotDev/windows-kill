@@ -186,8 +186,11 @@ wk_result force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
         }
     }
     if (tried && (flags & WK_FLAG_DEBUG_TRACE) != 0) {
-        std::fprintf(stderr, "[windows-kill] method=terminate (force_after) status=%d win32_error=%lu\n",
-                     static_cast<int>(r.status), static_cast<unsigned long>(r.win32_error));
+        char text[wk::core::kTraceText];
+        std::snprintf(text, sizeof(text), "[windows-kill] method=terminate (force_after) status=%d win32_error=%lu",
+                      static_cast<int>(r.status), static_cast<unsigned long>(r.win32_error));
+        wk::core::trace({0, GetProcessId(process), WK_SIGKILL, WK_METHOD_TERMINATE,
+                         wk_succeeded(r.status) ? WK_TRACE_DELIVERED : WK_TRACE_FAILED, r.win32_error, 0, text});
     }
     return r;
 }
@@ -245,9 +248,12 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
         ReleaseSRWLockExclusive(&cancel->lock);
     }
     if (tried && (flags & WK_FLAG_DEBUG_TRACE) != 0) { /* after the lock, as in force() */
-        std::fprintf(stderr, "[windows-kill] end batch prompt pid=%lu ended=%d win32_error=%lu\n",
-                     static_cast<unsigned long>(GetProcessId(targets[shell])), ended ? 1 : 0,
-                     static_cast<unsigned long>(error));
+        const DWORD pid = GetProcessId(targets[shell]);
+        char text[wk::core::kTraceText];
+        std::snprintf(text, sizeof(text), "[windows-kill] end batch prompt pid=%lu ended=%d win32_error=%lu", pid,
+                      ended ? 1 : 0, static_cast<unsigned long>(error));
+        wk::core::trace(
+            {0, pid, WK_SIGKILL, WK_METHOD_TERMINATE, ended ? WK_TRACE_DELIVERED : WK_TRACE_FAILED, error, 0, text});
     }
     return ended;
 }
@@ -957,8 +963,9 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         }
     }
     if ((flags & WK_FLAG_DEBUG_TRACE) != 0) {
-        std::fprintf(stderr, "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=%lu\n",
-                     static_cast<unsigned long>(pid));
+        char text[wk::core::kTraceText];
+        std::snprintf(text, sizeof(text), "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=%lu", pid);
+        wk::core::trace({0, pid, 0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED, 0, 0, text});
     }
     wk_process_result r = with_status(WK_REQUESTED, pid);
     r.method_used = WK_METHOD_SERVICE_CONTROL;

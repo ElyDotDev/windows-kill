@@ -24,6 +24,10 @@ windows-kill is one C library with a C API ([include/windows_kill.h](../include/
 4. **Wait and force**, if asked: wait for the process to exit, through the handle, and end it after `force_after_ms` if it's still running. Nothing is forced unless the signal went through.
 5. **Report**: a status, the method that worked, a reason, the Win32 error, and notes (Ctrl+C ignored, others on the console may have received it, a GUI program, ...). Every package maps these to its own types; the names are shared (`tests/vectors/result-names.json`).
 
+## The debug trace
+
+With `WK_FLAG_DEBUG_TRACE` (`--trace`) the library writes a line for each attempt: one per method tried, a forced end, a `cmd.exe` ended at its question, and a service stop. Every line goes through one function, `trace` in `src/core/dispatch.cpp`, which gives it to the callback set with `wk_set_trace`, or to stderr. It reads the callback and its context as a pair under a lock, and calls it with no lock held; so must its callers, since a callback, or a full stderr pipe, can take any time. The helpers write no trace, and an explanation has no attempts.
+
 ## An explanation
 
 `wk_explain` (`--explain`) goes the same way up to the point where something would be sent. Each delivery method has two parts: its checks, and its sending. A send runs the checks and then sends; an explanation runs the same checks of every enabled method, and has no code that sends. The same walk over the methods then turns what the checks found into the result, as it turns attempts into one. What shows only from an attempt (whether the target has a console, who is on it, whether a thread has a message queue) is reported as unsure, not guessed. A new rule about when a method may send belongs in its checks, so that both follow it; `tests/integration/explain_test.cpp` compares the two for each signal and kind of target.

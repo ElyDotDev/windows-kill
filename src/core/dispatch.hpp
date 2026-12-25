@@ -125,6 +125,19 @@ void dispatch_explain(const Request& request, std::uint32_t methods, wk_explanat
 void dispatch_explain_with(const Request& request, std::uint32_t methods, const Strategy* table, std::size_t count,
                            wk_explanation& explanation);
 
+/* A buffer for a trace line's text: all of them are shorter. */
+constexpr std::size_t kTraceText = 160;
+
+/*
+ * The one way out for a line of the debug trace: to wk_set_trace's callback, or stderr. The caller has looked at
+ * WK_FLAG_DEBUG_TRACE, holds no lock, and fills every field but struct_size. noexcept: the callers' handlers would take
+ * an exception out of the callback for a failed allocation, with nothing sent.
+ */
+void trace(wk_trace_event event) noexcept;
+
+/* wk_set_trace. */
+void set_trace(wk_trace_fn fn, void* context) noexcept;
+
 /* Whether the target ignores Ctrl+C; empty if that can't be read. */
 std::optional<bool> target_ignores_ctrl_c(const Request& request);
 

@@ -28,6 +28,7 @@ Still a beta: details may change before 4.0.0.
   - It is no promise: the process can change before the send, and some things show only from an attempt. Whether the process has a console, and who else is on it, isn't looked at, so exit code 5 is never foretold.
   - With `--json` the line has `"sent":false`, and no `ok`. `--explain` doesn't go with `--wait`, `--force-after`, `--tree`, `--descendants-only`, `--end-batch-prompt`, `--service`, `--trace` or `-0`.
   - The language packages, and Python's `windows-kill` command, don't have it yet.
+- `wk_set_trace` (C++: `wk::set_trace`) gives the lines of the debug trace to a function of yours instead of stderr, which a GUI program or a service doesn't have. Each comes as a `wk_trace_event`: the process, the signal, the method, what the attempt came to, the Win32 error, the notes, and the text stderr would get. `WK_FLAG_DEBUG_TRACE` still says which calls are traced, and without a function set nothing changes. The header says what the function may not do, and how long its context must live. In C++, an exception from it is dropped, and the send goes on. The language packages and `--trace` still write to stderr.
 
 ### Command line, Python package and PowerShell module
 - `--service=NAME --json`, in `windows-kill.exe` and in Python's `windows-kill` command, has a new field `method`, as the result of a send has: `"service"` once the stop was asked for, also when the command then failed, and `null` if nothing was asked. `Send-ServiceStop` shows it as `Method`. The other fields are unchanged.
