@@ -88,10 +88,10 @@ FROZEN(offsetof(wk_trace_event, win32_error) == 20);
 FROZEN(offsetof(wk_trace_event, notes) == 24);
 FROZEN(offsetof(wk_trace_event, text) == (sizeof(void*) == 8 ? 32 : 28));
 
-FROZEN(WK_SIGBREAK == 1);
+FROZEN(WK_SIGBREAK == 21);
 FROZEN(WK_SIGINT == 2);
-FROZEN(WK_SIGCLOSE == 3);
-FROZEN(WK_SIGSHUTDOWN == 6);
+FROZEN(WK_SIGCLOSE == 0x101);
+FROZEN(WK_SIGSHUTDOWN == 0x102);
 FROZEN(WK_SIGKILL == 9);
 FROZEN(WK_SIGTERM == 15);
 FROZEN(WK_OK == 0);

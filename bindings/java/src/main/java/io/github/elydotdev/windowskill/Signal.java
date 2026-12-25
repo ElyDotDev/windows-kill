@@ -3,17 +3,17 @@ package io.github.elydotdev.windowskill;
 /** What to send. */
 public enum Signal {
     /** Ctrl+Break (CTRL_BREAK_EVENT). */
-    BREAK(1),
+    BREAK(21),
     /** Ctrl+C (CTRL_C_EVENT). */
     INT(2),
     /** The console close event, as when the target's console window is closed; to the target only. */
-    CLOSE(3),
+    CLOSE(0x101),
     /**
      * The shutdown event (CTRL_SHUTDOWN_EVENT), as when Windows shuts down or a Windows container stops; to the target
      * only. A JVM runs its shutdown hooks; .NET apps on the Generic Host stop gracefully. A program without a handler
      * for it is ended. Added in 4.0.0-beta.14.
      */
-    SHUTDOWN(6),
+    SHUTDOWN(0x102),
     /** Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. */
     KILL(9),
     /**

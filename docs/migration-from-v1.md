@@ -1,6 +1,6 @@
 # Migrating from windows-kill v1 to 4.0
 
-4.0 is a rewrite. v1 here means windows-kill 1.x and windows-kill-library 3.x; from 4.0 on, the tool and the library share one version. The command line keeps v1's signals and options, so most scripts work unchanged, unless they read the text it prints. The library has a new C API. This page lists what you need to check or change. The [changelog](../CHANGELOG.md) lists everything new.
+4.0 is a rewrite. v1 here means windows-kill 1.x and windows-kill-library 3.x; from 4.0 on, the tool and the library share one version. The command line keeps v1's signals and options, so most scripts work unchanged, except `-1`, which is refused (see [Command line](#command-line)), and unless they read the text it prints. The library has a new C API. This page lists what you need to check or change. The [changelog](../CHANGELOG.md) lists everything new.
 
 ## Behavior changes to check first
 
@@ -70,14 +70,16 @@ The command-line tool needs none of this: `windows-kill.exe` has the library bui
 
 ## Command line
 
-Unchanged from v1:
+As in v1:
 
 ```bash
-windows-kill -SIGBREAK 1236     # or -1
+windows-kill -SIGBREAK 1236
 windows-kill -SIGINT 1236       # or -2
 windows-kill -l
 windows-kill -h
 ```
+
+**`-1` is refused** (exit code 1): it is `SIGHUP` on Linux and macOS. Use `-SIGBREAK`, or `-21`, Ctrl+Break's number in Windows' C runtime, Node.js and Python. See [Signal numbers](signals.md#signal-numbers).
 
 ### The text and the PID check
 
@@ -96,9 +98,9 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 
 | Option | What it does |
 |---|---|
-| `-SIGCLOSE`, `-3` | The console close event, to the target only |
+| `-SIGCLOSE` | The console close event, to the target only |
 | `-SIGTERM`, `-15` | Ask the app to close: WM_CLOSE to its windows, or its close event for a console app |
-| `-SIGSHUTDOWN`, `-6` | The shutdown event, to the target only, as when Windows shuts down or a container stops |
+| `-SIGSHUTDOWN` | The shutdown event, to the target only, as when Windows shuts down or a container stops |
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
 | `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened |
 | `--allow-console-wide` | If no allowed method can signal the target alone, let Ctrl+C / Ctrl+Break reach the other processes on its console (see above) |
@@ -132,7 +134,7 @@ v1's C++ library (`windows-kill-library.h`, namespace `WindowsKillLibrary`) is r
 
 `wk_send_handle` takes a process handle you already hold, for example one you got from `CreateProcess`. While that handle is open, Windows can't give the PID to another process, so the signal can't reach the wrong one.
 
-**The signal numbers changed, not only the names.** v1's Ctrl+C was 0; `WK_SIGINT` is 2. Ctrl+Break is 1 in both. If you stored v1's number, or pass it from another language, change it: `wk_send` refuses 0 with `WK_ERR_INVALID_ARGUMENT`. The command line's `-1` and `-2` are the same as before.
+**The signal numbers changed, not only the names.** v1's Ctrl+C was 0 and Ctrl+Break 1; `WK_SIGINT` is 2 and `WK_SIGBREAK` 21. If you stored v1's number, or pass it from another language, change it: `wk_send` refuses 0 and 1 with `WK_ERR_INVALID_ARGUMENT`. The command line's `-2` is the same as before; `-1` is refused (see above).
 
 ### Errors
 

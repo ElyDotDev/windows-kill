@@ -81,7 +81,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `"SIGKILL"` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
 | `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX; nothing is sent. On Windows the library checks (`wk_process_exists`): a process this account can't open is `permission`. |
 
-A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are Node's and POSIX's, not Windows' own signal numbers. Off Windows, every signal `os.kill` accepts.
+A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are those of Windows' C runtime and Python's `signal` module (21 is `signal.SIGBREAK`), and of POSIX; see [Signal numbers](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/signals.md#signal-numbers). Only Windows' Ctrl event values differ: pass `signal.CTRL_C_EVENT` itself, not its number, since a raw `0` is the existence check here, where `os.kill(pid, 0)` on Windows sends Ctrl+C. Off Windows, every signal `os.kill` accepts.
 
 > A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those, or pass `break_if_ctrl_c_ignored=True` to have it sent in that case.
 

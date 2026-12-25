@@ -324,7 +324,16 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_method_trailing_comma 1 ARGS --method=helper, -SIGINT 1236 EXPECT "Unknown method in --method=helper,")
     wk_cli_test(cli_zero_pid 1 ARGS -SIGINT 0 EXPECT "Invalid pid: 0")
     wk_cli_test(cli_unaligned_pid 1 ARGS -SIGINT 1233 EXPECT "Invalid pid: 1233 \\(a Windows process ID never has its two low bits set\\)")
-    wk_cli_test(cli_list_shutdown 0 ARGS -l EXPECT "\\(6\\) \\(SIGSHUTDOWN\\)")
+    # -l: the numbers that mean the same signal elsewhere; SIGCLOSE and SIGSHUTDOWN, which have none, by name only.
+    wk_cli_test(cli_list_numbers 0 ARGS -l EXPECT "\\(21\\) \\(SIGBREAK\\)" "\\(15\\) \\(SIGTERM\\)" "[^ ]\\(SIGCLOSE\\) :" "[^ ]\\(SIGSHUTDOWN\\) :")
+    wk_cli_test(cli_signal_21 1 ARGS -21 EXPECT "Not enough argument")
+    # Numbers that mean another signal on Linux and macOS (and were ours before 4.0.0-beta.22) are refused. A ; would
+    # split the pattern, so . stands for it.
+    wk_cli_test(cli_old_number_1 1 ARGS -1 1236 EXPECT "Signal type -1 not supported: -1 is SIGHUP on Linux and macOS. for Ctrl\\+Break use -SIGBREAK or -21\\.")
+    wk_cli_test(cli_old_number_3 1 ARGS -3 1236 EXPECT "-3 is SIGQUIT on Linux and macOS. the nearest here is Ctrl\\+Break, -SIGBREAK\\. The console close event is -SIGCLOSE")
+    wk_cli_test(cli_list_alone 1 ARGS -l --json EXPECT "-l goes alone, with no other argument")
+    wk_cli_test(cli_list_with_signal 1 ARGS -SIGINT -l 1236 EXPECT "-l goes alone, with no other argument")
+    wk_cli_test(cli_old_number_6 1 ARGS -6 1236 EXPECT "-6 is SIGABRT on Linux and macOS. for the shutdown event use -SIGSHUTDOWN")
     wk_cli_test(cli_end_prompt_alone 1 ARGS -SIGINT --end-batch-prompt 1236 EXPECT "--end-batch-prompt is for --tree and --descendants-only")
     wk_cli_test(cli_signal_without_pid 1 ARGS -SIGINT EXPECT "Not enough argument")
     wk_cli_test(cli_negative_wait 1 ARGS -SIGTERM 1236 --wait=-1 EXPECT "Invalid --wait=-1")

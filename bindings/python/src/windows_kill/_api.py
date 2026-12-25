@@ -247,15 +247,17 @@ def _rebuild_error(
 
 _IS_WINDOWS = sys.platform == "win32"
 
+# The library's numbers (WK_SIG*).
 _SIGNAL_NUMBERS: dict[str, int] = {
-    "SIGBREAK": 1,
+    "SIGBREAK": 21,
     "SIGINT": 2,
-    "SIGCLOSE": 3,
-    "SIGSHUTDOWN": 6,
+    "SIGCLOSE": 0x101,
+    "SIGSHUTDOWN": 0x102,
     "SIGKILL": 9,
     "SIGTERM": 15,
 }
-# Node's numbers for these on Windows; Python's signal module uses the same for SIGINT, SIGBREAK, SIGTERM.
+# The numbers a caller may pass: the library's, which are Node's on Windows and, for SIGINT, SIGBREAK and SIGTERM,
+# Python's signal module's. SIGCLOSE and SIGSHUTDOWN have none.
 _NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "SIGBREAK"}
 # signal.CTRL_C_EVENT and CTRL_BREAK_EVENT, as os.kill takes them on Windows.
 _CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT": "SIGBREAK"}

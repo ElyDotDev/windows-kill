@@ -14,7 +14,7 @@ Left out:
 - service: with administrator rights it installs services on the machine.
 - scenarios: it needs tests/scenarios.ps1 and tests/vectors, not only the binaries.
 - cli_version, cli_version_copyright: the BUILD line shows the version, and cli_help checks the license line.
-- most of the command line's usage errors, and cli_list_shutdown: Windows isn't asked anything, and CI runs them.
+- most of the command line's usage errors, and cli_list_numbers: Windows isn't asked anything, and CI runs them.
 
 Usage (in the folder with the binaries, or pass -Dir):
   powershell -ExecutionPolicy Bypass -File run-vm-tests.ps1 -Dir C:\wk [-TimeoutSec 120]

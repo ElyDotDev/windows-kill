@@ -323,15 +323,16 @@ function argError(code: 'ERR_INVALID_ARG_TYPE' | 'ERR_INVALID_ARG_VALUE' | 'ERR_
 
 const isWindows = process.platform === 'win32';
 
+// The library's numbers (WK_SIG*).
 const signalNumbers: Readonly<Record<WindowsSignal, number>> = {
-  SIGBREAK: 1,
+  SIGBREAK: 21,
   SIGINT: 2,
-  SIGCLOSE: 3,
-  SIGSHUTDOWN: 6,
+  SIGCLOSE: 0x101,
+  SIGSHUTDOWN: 0x102,
   SIGKILL: 9,
   SIGTERM: 15,
 };
-// Node's numbers for these on Windows (os.constants.signals).
+// Node's numbers for these on Windows (os.constants.signals), the library's too. SIGCLOSE and SIGSHUTDOWN have none.
 const nodeNumbers: Readonly<Record<number, WindowsSignal>> = {
   2: 'SIGINT',
   9: 'SIGKILL',
