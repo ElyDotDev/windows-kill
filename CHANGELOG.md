@@ -65,6 +65,7 @@ Still a beta: details may change before 4.0.0.
 
 ### npm and Python packages
 - When a forced end of a tree couldn't look for children started later (the entry with PID 0, see Library), the entry's `pid` is `0` here too, and the error, the Python command's included, says that some may still be running.
+- **Breaking:** a signal that isn't supported is `invalid-argument` (`EINVAL`) also for a process object that has exited, as it is for a PID and in the library: wrong arguments first, then an abort, then the process. It was `no-such-process` (`ESRCH`). On Linux and macOS a tree send answers so too, instead of `ENOTSUP`, for a signal that Windows doesn't have, and refuses signal `0` as on Windows.
 
 ### npm package
 - **Breaking:** in an Electron app whose addon is packed inside the `.asar`, the first call fails with `ERR_WINDOWS_KILL_ADDON_IN_ASAR`, which says what to unpack; the 0.3 interface does too. Before, Electron loaded the addon from a copy in the user's temp folder, and the library ran a helper that any program of the user could have put there, with administrator rights if the app was elevated. An app that unpacks the `prebuilds` folder, as the README says, works as before, and so does one that unpacks only the `.node` file, without what needs a helper.
