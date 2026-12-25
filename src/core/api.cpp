@@ -275,7 +275,7 @@ wk_result exists_by_pid(uint32_t pid) {
 }
 
 wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
-    if (process == nullptr || !valid_signal(sig)) {
+    if (!wk::core::valid_handle(process) || !valid_signal(sig)) {
         return invalid();
     }
 

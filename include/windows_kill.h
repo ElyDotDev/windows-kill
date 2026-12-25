@@ -423,6 +423,9 @@ WK_API wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* 
  * and the target run the same machine code), so a handle with more rights than an open by PID would get still works for
  * them. A helper process opens the target by PID: WK_METHOD_HELPER_ATTACH, a 32-bit target of a
  * 64-bit caller, and Windows builds where CtrlRoutine isn't exported.
+ * INVALID_HANDLE_VALUE is WK_ERR_INVALID_ARGUMENT too, in every function here that takes a process handle: it is what a
+ * failed call may have returned, and also what GetCurrentProcess() returns, so it would mean the calling process. A
+ * process that means itself passes its PID to wk_send, or a handle from OpenProcess. Since 4.0.0-beta.22.
  */
 WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result);
 
@@ -642,9 +645,10 @@ WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
  *
  * wk_open_descendants opens the target by PID (WK_ERR_NO_SUCH_PROCESS if there is none,
  * WK_ERR_PERMISSION if it can't be opened) and holds it for the call. wk_open_descendants_handle takes
- * a handle the caller holds, which needs PROCESS_QUERY_LIMITED_INFORMATION; it is not closed. A target
- * that has exited is accepted: its children may still run. WK_ERR_SYSTEM off Windows, or if the
- * process list can't be read.
+ * a handle the caller holds, which needs PROCESS_QUERY_LIMITED_INFORMATION; it is not closed. NULL and
+ * INVALID_HANDLE_VALUE, so GetCurrentProcess() too, are WK_ERR_INVALID_ARGUMENT (see wk_send_handle); for what the
+ * calling process started, pass its PID to wk_open_descendants. A target that has exited is accepted: its children may
+ * still run. WK_ERR_SYSTEM off Windows, or if the process list can't be read.
  */
 WK_API wk_status WK_CALL wk_open_descendants(uint32_t pid, void** handles, uint32_t capacity, uint32_t* count,
                                              uint32_t* unopened);
@@ -665,8 +669,8 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * be taken back: that includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part
  * of the signal.
  * wk_send_wait, wk_send_tree, their _handle forms and wk_stop_service check in one order, since 4.0.0-beta.22:
- *   1. the arguments themselves (a PID, signal or options that can't be right, a NULL handle, no service name):
- *      WK_ERR_INVALID_ARGUMENT, cancel set or not;
+ *   1. the arguments themselves (a PID, signal or options that can't be right, a NULL handle or INVALID_HANDLE_VALUE,
+ *      no service name): WK_ERR_INVALID_ARGUMENT, cancel set or not;
  *   2. the cancel: if it is set, WK_ERR_CANCELLED, also when the process or service doesn't exist or can't be opened;
  *   3. the target, and what only a look at it tells: a handle that isn't a process's or lacks the access (for a
  *      tree, also one to the calling process), a service whose process force_after_ms can't end.
@@ -740,7 +744,8 @@ typedef struct wk_process_result {
  * wk_send, then the wait. Returns the send's status; result (may be NULL) has it and the wait's outcome.
  * WK_ERR_INVALID_ARGUMENT, with nothing sent, for bad wait options. wait NULL: no wait. cancel may be NULL.
  * wk_send_wait_handle takes a handle the caller holds (not closed), with the rights wk_send_handle needs
- * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force. Off Windows,
+ * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force, and refuses
+ * the handles wk_send_handle refuses. Off Windows,
  * as wk_send, and nothing is waited for.
  */
 WK_API wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
@@ -830,7 +835,7 @@ WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_opti
  * process are WK_ERR_INVALID_ARGUMENT, with nothing sent to any process. The calling process is refused with
  * WK_TREE_DESCENDANTS_ONLY too: INVALID_HANDLE_VALUE, what a failed call may have returned, is also what
  * GetCurrentProcess() returns. wk_send_tree with its PID signals its descendants. A cancel set before the call comes
- * after a NULL handle and before the others (see wk_cancel).
+ * after a NULL handle and INVALID_HANDLE_VALUE, and before the others (see wk_cancel).
  *
  * A root that had exited before the call is no error: the children it left running are found, signaled, waited for and
  * forced as any others, and the root's own entry (without WK_TREE_DESCENDANTS_ONLY) has WK_ERR_NO_SUCH_PROCESS and

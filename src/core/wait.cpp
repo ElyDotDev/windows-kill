@@ -657,8 +657,9 @@ wk_status tree_call(void* process, std::uint32_t pid, wk_signal sig, const wk_op
         Wait w;
         std::uint32_t flags = 0;
         if (!resolve_wait(wait, sig, w) || !check_options(opts, sig, true, flags) ||
-            (process == nullptr && !wk::core::valid_pid(pid)) || !wk::core::valid_signal(sig) ||
-            !size_ok(stride, WK_PROCESS_RESULT_SIZE_4_0) || stride > wk::core::kMaxStructSize) {
+            !(process == nullptr ? wk::core::valid_pid(pid) : wk::core::valid_handle(process)) ||
+            !wk::core::valid_signal(sig) || !size_ok(stride, WK_PROCESS_RESULT_SIZE_4_0) ||
+            stride > wk::core::kMaxStructSize) {
             t.status = WK_ERR_INVALID_ARGUMENT;
         } else if (is_set(cancel)) {
             t.status = WK_ERR_CANCELLED;
@@ -770,7 +771,7 @@ wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_opt
                                       wk_cancel* cancel, wk_process_result* result) {
     Wait w;
     std::uint32_t flags = 0;
-    if (process == nullptr || !single_args_ok(result, wait, sig, opts, w, flags)) {
+    if (!wk::core::valid_handle(process) || !single_args_ok(result, wait, sig, opts, w, flags)) {
         return deliver(with_status(WK_ERR_INVALID_ARGUMENT), result);
     }
 #if defined(_WIN32)

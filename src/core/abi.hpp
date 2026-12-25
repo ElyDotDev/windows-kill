@@ -21,6 +21,14 @@ constexpr bool valid_pid(std::uint32_t pid) {
     return pid != 0 && (pid & 3u) == 0;
 }
 
+/*
+ * A process handle to look at: not NULL, and not INVALID_HANDLE_VALUE (-1), what a failed call may have returned. That
+ * is also what GetCurrentProcess() returns, so a handle that was never opened would mean the calling process.
+ */
+inline bool valid_handle(const void* process) {
+    return process != nullptr && reinterpret_cast<std::intptr_t>(process) != -1;
+}
+
 /* Larger structs are refused: no real caller's struct comes near it, and it bounds the scan below. */
 constexpr std::uint32_t kMaxStructSize = 4096;
 

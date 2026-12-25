@@ -553,7 +553,9 @@ pub fn exists(pid: u32) -> Result<bool, Error> {
 
 /// [`kill`] for a process you hold a handle to, such as a [`std::process::Child`] (`child.as_handle()`):
 /// while the handle is open, its PID can't go to another process. The handle needs `SYNCHRONIZE` to wait and
-/// `PROCESS_TERMINATE` to force; a `Child`'s has both. It is not closed.
+/// `PROCESS_TERMINATE` to force; a `Child`'s has both. It is not closed. `INVALID_HANDLE_VALUE`, which
+/// `GetCurrentProcess()` returns too, is [`ErrorKind::InvalidArgument`], and nothing is sent; pass this process's PID to
+/// [`kill`] instead.
 #[cfg(windows)]
 pub fn kill_handle(
     process: std::os::windows::io::BorrowedHandle<'_>,

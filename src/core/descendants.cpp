@@ -552,7 +552,7 @@ wk_status WK_CALL wk_open_descendants(uint32_t pid, void** handles, uint32_t cap
 wk_status WK_CALL wk_open_descendants_handle(void* process, void** handles, uint32_t capacity, uint32_t* count,
                                              uint32_t* unopened) {
     clear_outputs(count, unopened);
-    if (process == nullptr || !arguments_ok(handles, capacity, count)) {
+    if (!wk::core::valid_handle(process) || !arguments_ok(handles, capacity, count)) {
         return WK_ERR_INVALID_ARGUMENT;
     }
 #if defined(_WIN32)

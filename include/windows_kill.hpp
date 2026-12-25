@@ -241,8 +241,8 @@ inline result send(std::uint32_t pid, signal sig, const options& opts = {}) {
 
 /*
  * Sends a signal to a process given by its handle (a Windows HANDLE), as wk_send_handle does: the
- * PID can't be reused while the handle is open. The handle is not closed. Never throws, so check
- * the result.
+ * PID can't be reused while the handle is open. The handle is not closed. NULL and INVALID_HANDLE_VALUE,
+ * which GetCurrentProcess() returns too, are invalid_argument. Never throws, so check the result.
  */
 [[nodiscard]] inline result try_send_handle(void* process, signal sig, const options& opts = {}) noexcept {
     const wk_options c_opts = detail::to_c(opts);
@@ -767,7 +767,7 @@ template <typename Open> descendants open_descendants(Open open) {
 
 /*
  * The descendants of the process a handle you hold refers to (needs PROCESS_QUERY_LIMITED_INFORMATION;
- * not closed). Throws wk::error.
+ * not closed; not INVALID_HANDLE_VALUE or GetCurrentProcess()). Throws wk::error.
  */
 [[nodiscard]] inline descendants open_descendants_handle(void* process) {
     return detail::open_descendants(
