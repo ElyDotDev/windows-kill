@@ -1,7 +1,16 @@
 // windows-kill: process.kill that works on Windows. The v4 API is in kill.ts; the 0.3 interface,
 // deprecated, in legacy.ts.
 import type * as types from './kill.js';
-import { kill, killSync, killTree, killTreeSync, stopService, stopServiceSync, WindowsKillError } from './kill.js';
+import {
+  exists,
+  kill,
+  killSync,
+  killTree,
+  killTreeSync,
+  stopService,
+  stopServiceSync,
+  WindowsKillError,
+} from './kill.js';
 import { windowsKill, type LegacyKill, type LegacyOptions } from './legacy.js';
 import { version } from './version.js';
 
@@ -14,6 +23,7 @@ interface WindowsKillModule {
    * @deprecated The 0.3 interface: use kill() or killSync() instead. Removed in 5.0.0.
    */
   (options?: LegacyOptions): LegacyKill;
+  exists: typeof exists;
   kill: typeof kill;
   killSync: typeof killSync;
   killTree: typeof killTree;
@@ -25,6 +35,7 @@ interface WindowsKillModule {
 }
 
 const cjs: WindowsKillModule = Object.assign(windowsKill, {
+  exists,
   kill,
   killSync,
   killTree,

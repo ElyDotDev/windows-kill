@@ -44,6 +44,12 @@ const calls = [
   ['--explain', '-SIGINT', N],
   ['--json', '--explain', '-SIGINT', N],
   ['--json', '--tree', '-SIGINT', N],
+  ['--json', '--explain', '-int', N],
+  ['--json', '--explain', '-s', 'SigBreak', N],
+  ['--json', '-s', '0', N],
+  ['-s', '21', N],
+  ['-s', '3', N],
+  ['-s'],
 ];
 
 /** The npm that runs this test, or the one next to this node. */

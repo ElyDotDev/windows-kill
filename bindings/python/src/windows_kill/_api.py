@@ -37,6 +37,7 @@ __all__ = [
     "WindowsKillError",
     "WindowsKillErrorCode",
     "WindowsSignal",
+    "exists",
     "kill",
     "kill_async",
     "kill_tree",
@@ -1032,6 +1033,23 @@ def kill(
         tree=False,
     )
     return _finish(_interruptible(lambda cancel: _send(target, request, cancel), request.wait_ms >= 0), reject)
+
+
+def exists(target: KillTarget) -> bool:
+    """Whether the process exists, as POSIX kill(pid, 0) tells; nothing is sent. kill(target, 0) as a bool:
+    True also for a process this account may not open (another user's, or an elevated one). Raises a
+    WindowsKillError for a PID Windows never gives out (either of its two low bits set) or an open that failed
+    otherwise. The answer can be out of date at once: the process may exit. Off Windows, os.kill(pid, 0).
+    Added in 4.0.0b22.
+
+    Not os.kill(pid, 0) on Windows: signal.CTRL_C_EVENT is 0 there, so that sends Ctrl+C to every process on
+    the caller's console. Here 0 is the check, and signal.CTRL_C_EVENT passed as the enum member is SIGINT."""
+    result = kill(target, 0, reject=False)
+    if result.status in ("ok", "permission"):
+        return True
+    if result.status == "no-such-process":
+        return False
+    raise _error_for(result) or _error("ERR_WINDOWS_KILL_SYSTEM", "kill: no answer", result.pid, result)
 
 
 def _check_tree(target: object, request: _Request) -> KillTreeResult | int:

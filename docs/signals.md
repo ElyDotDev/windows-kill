@@ -6,7 +6,7 @@ The short version: **`SIGINT` (Ctrl+C) is the one every runtime treats as "stop 
 
 ## Signal numbers
 
-The rule: a number is Windows' own where its C runtime has one (2, 15 and 21, as in Node.js and Python), otherwise POSIX's (9). Signals only windows-kill has take numbers from its own range, 0x100 to 0x1FF, which is reserved for them. 1, 3 and 6 never get a meaning other than POSIX's `SIGHUP`, `SIGQUIT` and `SIGABRT`. Elsewhere 21 is another signal (`SIGTTIN` on macOS and most Linux), so a number from there is best passed on by name. The command line takes the names and these numbers (`-2`, `-9`, `-15`, `-21`); each package takes its own names (see its README).
+The rule: a number is Windows' own where its C runtime has one (2, 15 and 21, as in Node.js and Python), otherwise POSIX's (9). Signals only windows-kill has take numbers from its own range, 0x100 to 0x1FF, which is reserved for them. 1, 3 and 6 never get a meaning other than POSIX's `SIGHUP`, `SIGQUIT` and `SIGABRT`. Elsewhere 21 is another signal (`SIGTTIN` on macOS and most Linux), so a number from there is best passed on by name. The command line takes these numbers (`-2`, `-9`, `-15`, `-21`) and the names, as POSIX `kill` does: in any case, with or without `SIG` (`-SIGINT`, `-INT`, `-int`), and after `-s` (`-s INT`, `-s SIGINT`, `-s 0`). Like POSIX's `-s`, which takes a name or 0, `-s` refuses a number: `-s 21` says to write `-21`. Each package takes its own names (see its README).
 
 | Name | windows-kill | Linux, macOS | Windows C runtime, Node.js |
 |---|---|---|---|
@@ -17,9 +17,9 @@ The rule: a number is Windows' own where its C runtime has one (2, 15 and 21, as
 | `SIGCLOSE` | 0x101 (257): C, Go and .NET constants only | none | none |
 | `SIGSHUTDOWN` | 0x102 (258): C, Go and .NET constants only | none | none |
 
-`SIGCLOSE` and `SIGSHUTDOWN` have no number anywhere else, so theirs come from windows-kill's own range. You always write the name: `-SIGCLOSE` on the command line, `WK_SIGCLOSE` in C, `'SIGCLOSE'` in npm and Python, `SigClose` in Go, `Signal.Close` in .NET. 0 checks that the process exists and sends nothing (`-0`, and 0 in npm and Python, as POSIX's `kill`); the C API refuses it (use `wk_process_exists`). Python's own `os.kill(pid, 0)` on Windows sends Ctrl+C instead.
+`SIGCLOSE` and `SIGSHUTDOWN` have no number anywhere else, so theirs come from windows-kill's own range. You always write the name: `-SIGCLOSE` on the command line, `WK_SIGCLOSE` in C, `'SIGCLOSE'` in npm and Python, `SigClose` in Go, `Signal.Close` in .NET. 0 checks that the process exists and sends nothing (`-0`, and 0 in npm and Python, as POSIX's `kill`); the C API refuses it (use `wk_process_exists`). Every package also has it as a function: `exists` in npm, Python, Java and Rust, `Exists` in Go and .NET. Python's own `os.kill(pid, 0)` on Windows sends Ctrl+C instead, since `signal.CTRL_C_EVENT` is 0 there.
 
-Before 4.0.0-beta.22, `SIGBREAK` was 1, `SIGCLOSE` 3 and `SIGSHUTDOWN` 6. On Linux and macOS those are `SIGHUP`, `SIGQUIT` and `SIGABRT`, so the command line now refuses `-1`, `-3` and `-6` with a hint (for `-3`, often typed for a JVM's thread dump, the nearest here is Ctrl+Break: `-SIGBREAK`), and the C API refuses 1, 3 and 6 (`WK_ERR_INVALID_ARGUMENT`).
+Before 4.0.0-beta.22, `SIGBREAK` was 1, `SIGCLOSE` 3 and `SIGSHUTDOWN` 6. On Linux and macOS those are `SIGHUP`, `SIGQUIT` and `SIGABRT`, so the command line now refuses `-1`, `-3` and `-6` (and `-s 1`, `-s 3`, `-s 6`) with a hint (for `-3`, often typed for a JVM's thread dump, the nearest here is Ctrl+Break: `-SIGBREAK`), and the C API refuses 1, 3 and 6 (`WK_ERR_INVALID_ARGUMENT`).
 
 ## Tested
 
