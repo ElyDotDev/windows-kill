@@ -9,7 +9,6 @@
 
 namespace wk_test {
 
-/* wk_send / wk_send_handle with the full result returned, as the tests check its fields. */
 /* The debug trace's lines while it lives (wk_set_trace); the sends must have WK_FLAG_DEBUG_TRACE. */
 class TraceLog {
 public:
@@ -44,6 +43,7 @@ private:
     }
 };
 
+/* wk_send / wk_send_handle with the full result returned, as the tests check its fields. */
 inline wk_result send_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
     wk_result r{};
     const wk_status status = wk_send(pid, sig, opts, &r);
