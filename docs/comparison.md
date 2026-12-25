@@ -59,7 +59,7 @@ On Windows, `os.kill(pid, signal.CTRL_C_EVENT)` and `os.kill(pid, signal.CTRL_BR
 
 `subprocess.Popen.send_signal(signal.CTRL_C_EVENT)` calls `os.kill(proc.pid, signal.CTRL_C_EVENT)`, with the catches above: if the child shares your console, Ctrl+C reaches every process on it, so your own Python gets `KeyboardInterrupt` too, and ends if nothing catches it. Starting the child with `CREATE_NEW_PROCESS_GROUP` keeps your Python out of it, but Windows turns Ctrl+C off in a new group, so the child doesn't get it either; only `CTRL_BREAK_EVENT` reaches it there. `send_signal(signal.SIGTERM)` is `terminate()`, which calls TerminateProcess.
 
-`windows_kill.kill(proc, "SIGINT")` takes the `Popen` and sends Ctrl+C to that child alone, whatever console it's on.
+`windows_kill.kill(proc, "SIGINT")` takes the `Popen` and sends Ctrl+C to that child alone, whatever console it's on, and your Python doesn't get it, so the child needs no new process group. One started with `CREATE_NEW_PROCESS_GROUP` still ignores Ctrl+C, from windows-kill too ([Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing)): send it `"SIGBREAK"`, or pass `break_if_ctrl_c_ignored=True`.
 
 ## Node.js process.kill
 
