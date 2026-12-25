@@ -1363,7 +1363,8 @@ def stop_service(
     """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
     as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
     (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
-    stopped by then; only for a service with a process of its own. Usually needs administrator rights. Raises a
+    stopped by then; only for a service with a process of its own, and after a stop it didn't answer only if it
+    reports that it is stopping. Usually needs administrator rights. Raises a
     WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still running after the wait),
     unless reject is False. Windows only (added in 4.0.0b15)."""
     reject = _check_bool("reject", reject)

@@ -951,6 +951,43 @@ def test_cancelling_a_service_stop_ends_its_wait(monkeypatch: pytest.MonkeyPatch
     assert asked == [("x", 1, 6000, 1000)]
 
 
+@pytest.mark.parametrize(
+    ("win32_error", "forced", "exited", "code", "said"),
+    [
+        (0, False, False, 8, []),
+        (1053, False, False, 8, ["did not answer the stop in time (win32 error 1053)", "Nothing was ended"]),
+        (1053, True, True, 0, ["did not answer the stop in time (win32 error 1053)"]),
+        (109, False, True, 0, ["ended its process while it handled the stop (win32 error 109)"]),
+        (5, False, False, 8, ["did not answer the stop, and its process could not be ended (win32 error 5)"]),
+    ],
+)
+def test_the_command_tells_of_a_service_stop_without_an_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    win32_error: int,
+    forced: bool,
+    exited: bool,
+    code: int,
+    said: list[str],
+) -> None:
+    result = wk.StopServiceResult(
+        ok=True,
+        service="x",
+        pid=4,
+        method="service",
+        status="requested",
+        win32_error=win32_error,
+        exited=exited,
+        forced=forced,
+    )
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(cli, "stop_service", lambda *_, **__: result)
+    assert main(["--service=x", "--wait=20", "--force-after=10"]) == code
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == len(said) + (not exited)  # the last one then: not stopped after the wait
+    assert all(text in line for text, line in zip(said, lines, strict=False))
+
+
 def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--service=x", "-SIGINT"]) == 1
     assert main(["--service=x", "--tree"]) == 1

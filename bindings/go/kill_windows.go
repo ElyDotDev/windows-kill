@@ -91,7 +91,8 @@ func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *O
 // StopService stops a Windows service through the Service Control Manager, as sc stop does. name is its
 // service name, as sc query shows. Options.Wait waits for it to stop (KillResult.Exited); a service that shares
 // its process (svchost) stops without the process exiting. Options.ForceAfter ends its process if it hasn't
-// stopped by then, only for a service with a process of its own. Of the other options only CtrlCExitCode and
+// stopped by then, only for a service with a process of its own, and after a stop it didn't answer only if it
+// reports that it is stopping. Of the other options only CtrlCExitCode and
 // Trace apply. KillResult.PID is the service's process. The *Error's Status is NoSuchProcess for a service that
 // doesn't exist or isn't running. Usually needs administrator rights. Added in 4.0.0-beta.15.
 func StopService(ctx context.Context, name string, opts *Options) (KillResult, error) {

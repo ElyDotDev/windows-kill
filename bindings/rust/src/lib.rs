@@ -588,7 +588,8 @@ pub fn kill_handle(
 /// Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service
 /// name, as `sc query` shows. [`Options::wait`] waits for it to stop ([`KillResult::exited`]); a service that
 /// shares its process (svchost) stops without the process exiting. [`Options::force_after`] ends its process
-/// if it hasn't stopped by then, only for a service with a process of its own. Of the other options only
+/// if it hasn't stopped by then, only for a service with a process of its own, and after a stop it didn't answer
+/// only if it reports that it is stopping. Of the other options only
 /// [`Options::ctrl_c_exit_code`], [`Options::trace`] and [`Options::cancel`] apply. `Ok` with `requested`
 /// once the stop was asked for, and `pid` the service's process. [`ErrorKind::NoSuchProcess`] for a service
 /// that doesn't exist or isn't running. Usually needs administrator rights. Windows only. Added in
