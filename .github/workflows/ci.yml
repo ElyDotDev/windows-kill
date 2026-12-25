@@ -1295,6 +1295,18 @@ jobs:
           } >> $env:GITHUB_STEP_SUMMARY
           Copy-Item $report.FullName "$env:RUNNER_TEMP/dotnet-coverage.xml"
           exit $code
+      # The same package in a .NET 10 program. It targets .NET 8, whose support ended on 2026-11-10, so most programs
+      # that use it run on a newer one.
+      - name: Test on .NET 10
+        if: matrix.arch != 'x86'
+        shell: pwsh
+        env:
+          TestFramework: net10.0-windows # WindowsKill.Tests.csproj
+        run: |
+          dotnet test WindowsKill.Tests -c Release --logger "console;verbosity=normal" | Tee-Object -Variable log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The test adapter names what it runs on: "xUnit.net VSTest Adapter ... (64-bit .NET 10.0.16)".
+          if (-not ($log -match '-bit \.NET 10\.')) { 'The tests did not run on .NET 10.'; exit 1 }
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         if: matrix.coverage && !cancelled()
         with:
