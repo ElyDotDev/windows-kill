@@ -1125,6 +1125,16 @@ def test_the_command_takes_any_stdout(monkeypatch: pytest.MonkeyPatch, stdout: i
     assert main(["--version"]) == 0
 
 
+def test_a_usage_error_needs_no_open_stdout(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    closed = io.TextIOWrapper(io.BytesIO())
+    closed.close()
+    monkeypatch.setattr(sys, "stdout", closed)
+    assert main([]) == 1
+    assert "Not enough argument." in capsys.readouterr().err
+
+
 def test_the_command_reports_a_service_without_its_library(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

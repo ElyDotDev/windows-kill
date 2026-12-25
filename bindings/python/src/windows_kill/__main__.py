@@ -456,7 +456,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Runs the command with argv (sys.argv[1:] by default) and returns its exit code."""
     # A service name the output's encoding lacks shows as "?", not as a traceback after the stop was asked for.
     # stderr can't fail so: Python always escapes there. stdout is None under pythonw.
-    if isinstance(sys.stdout, io.TextIOWrapper):
+    if isinstance(sys.stdout, io.TextIOWrapper) and not sys.stdout.closed:
         sys.stdout.reconfigure(errors="replace")
     args = sys.argv[1:] if argv is None else list(argv)
     if not args:
