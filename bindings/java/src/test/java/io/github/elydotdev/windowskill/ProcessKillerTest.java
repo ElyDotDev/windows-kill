@@ -523,17 +523,15 @@ class ProcessKillerTest {
         CompletableFuture<KillResult> f = ProcessKiller.killAsync(
                 pid,
                 Signal.BREAK,
-                KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(20)));
+                KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(5)));
         Thread.sleep(300);
-        long began = System.nanoTime();
         assertTrue(
                 f.cancel(true),
                 () -> "finished before the cancel: "
                         + f.handle((o, e) -> String.valueOf(o != null ? o : e)).join());
         assertThrows(CancellationException.class, f::join);
-        assertTrue(target.isAlive(), "not forced");
-        assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");
-        assertTrue(System.nanoTime() - began < TimeUnit.SECONDS.toNanos(5));
+        // Past forceAfter: a cancel that never reached the library would have it ended by now.
+        assertFalse(target.waitFor(8, TimeUnit.SECONDS), "forced after the cancel");
     }
 
     /** The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp). */
