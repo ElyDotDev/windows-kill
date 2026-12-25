@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "windows_kill.h"
+#include "send_helpers.hpp"
 #include "test_support.hpp"
 
 using namespace wk_test;
@@ -134,7 +135,15 @@ void test_refuses_then_forced() {
 
     const ULONGLONG began = GetTickCount64();
     const wk_wait_options forcing = waiting(WK_NO_WAIT, 300);
-    CHECK(wk_send_wait(pid, WK_SIGTERM, nullptr, &forcing, nullptr, &r) == WK_REQUESTED);
+    const wk_options traced{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_DEBUG_TRACE, 0};
+    {
+        const TraceLog trace;
+        CHECK(wk_send_wait(pid, WK_SIGTERM, &traced, &forcing, nullptr, &r) == WK_REQUESTED);
+        CHECK(trace.has_one("[windows-kill] method=window-close attempt=3 ", pid, WK_SIGTERM, WK_METHOD_WINDOW_CLOSE,
+                            WK_TRACE_REQUESTED));
+        CHECK(trace.has_one("[windows-kill] method=terminate (force_after) status=0 win32_error=0", pid, WK_SIGKILL,
+                            WK_METHOD_TERMINATE, WK_TRACE_DELIVERED));
+    }
     const ULONGLONG took = GetTickCount64() - began;
     CHECK(r.exited == 1 && r.forced == 1);
     CHECK(took < 3000);
@@ -518,11 +527,19 @@ void test_tree_break_per_process() {
     for (int i = 0; i < 2; ++i) {
         CHECK(read_pid(g_dir + L"\\" + names[i] + L".ready", kReadyTimeoutMs, pids[i]));
     }
-    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_BREAK_IF_CTRL_C_IGNORED, 0};
+    const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_BREAK_IF_CTRL_C_IGNORED | WK_FLAG_DEBUG_TRACE,
+                          0};
     const wk_wait_options w = waiting(10000);
     wk_process_result* entries = nullptr;
     wk_tree_result t{};
-    CHECK(wk_send_tree(pids[0], WK_SIGINT, &opts, &w, nullptr, &entries, &t) == WK_OK);
+    {
+        const TraceLog trace; /* each entry's line has its own PID, and the signal that went to it */
+        CHECK(wk_send_tree(pids[0], WK_SIGINT, &opts, &w, nullptr, &entries, &t) == WK_OK);
+        CHECK(trace.has_one("[windows-kill] method=kernel32-lookup attempt=0 ", pids[1], WK_SIGINT,
+                            WK_METHOD_KERNEL32_LOOKUP, WK_TRACE_DELIVERED));
+        CHECK(trace.has_one("[windows-kill] method=kernel32-lookup attempt=0 ", pids[0], WK_SIGBREAK,
+                            WK_METHOD_KERNEL32_LOOKUP, WK_TRACE_DELIVERED));
+    }
     CHECK(t.count == 2 && entries != nullptr);
     if (entries != nullptr && t.count == 2) {
         const wk_process_result& child = entries[0];
@@ -1130,7 +1147,12 @@ void test_batch_prompt_without_a_wait() {
         const ExitHolder holder(cmd.info.dwProcessId, [] {
             return false;
         });
-        CHECK(wk_send_tree(cmd.info.dwProcessId, WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
+        const TraceLog trace;
+        const wk_options traced{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_DEBUG_TRACE, 0};
+        CHECK(wk_send_tree(cmd.info.dwProcessId, WK_SIGINT, &traced, &w, nullptr, &entries, &t) == WK_OK);
+        CHECK(trace.has_one("[windows-kill] end batch prompt pid=" + std::to_string(cmd.info.dwProcessId) +
+                                " ended=1 win32_error=0",
+                            cmd.info.dwProcessId, WK_SIGKILL, WK_METHOD_TERMINATE, WK_TRACE_DELIVERED));
     }
     CHECK(all_opened(t, entries, cmd.info.dwProcessId) && t.count == 2 && entries != nullptr);
     if (entries != nullptr && t.count == 2) {
