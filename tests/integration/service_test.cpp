@@ -67,7 +67,6 @@ bool install(SC_HANDLE manager, const std::wstring& name, const std::wstring& co
     return started;
 }
 
-/* Stops what's left (ending its process if it hangs) and deletes the service. */
 /* Runs the CLI with `args` and returns its exit code (-1 on a timeout). */
 long run_cli(const std::wstring& exe, const std::wstring& args) {
     Child cli;
@@ -91,20 +90,35 @@ bool stopped_json(const std::string& json, const std::string& name, bool forced)
     return json.starts_with(start) && !json.starts_with(start + "0") && json.find(rest) != std::string::npos;
 }
 
+DWORD pid_of(SC_HANDLE service) {
+    SERVICE_STATUS_PROCESS status{};
+    DWORD needed = 0;
+    return QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status),
+                                &needed)
+               ? status.dwProcessId
+               : 0;
+}
+
+/* The service's process, or NULL. Its PID is read again once the handle keeps it from any other process. */
+HANDLE open_process_of(SC_HANDLE service, DWORD access) {
+    const DWORD pid = pid_of(service);
+    HANDLE process = pid != 0 ? OpenProcess(access, FALSE, pid) : nullptr;
+    if (process != nullptr && pid_of(service) != pid) {
+        CloseHandle(process);
+        process = nullptr;
+    }
+    return process;
+}
+
+/* Stops what's left (ending its process if it hangs) and deletes the service. */
 void uninstall(SC_HANDLE manager, const std::wstring& name) {
     SC_HANDLE service = OpenServiceW(manager, name.c_str(), SERVICE_ALL_ACCESS);
     if (service == nullptr) {
         return;
     }
-    SERVICE_STATUS_PROCESS status{};
-    DWORD needed = 0;
-    if (QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status),
-                             &needed) &&
-        status.dwProcessId != 0) {
-        if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, status.dwProcessId)) {
-            TerminateProcess(p, 1);
-            CloseHandle(p);
-        }
+    if (HANDLE p = open_process_of(service, PROCESS_TERMINATE)) {
+        TerminateProcess(p, 1);
+        CloseHandle(p);
     }
     DeleteService(service);
     CloseServiceHandle(service);
@@ -301,11 +315,9 @@ std::thread keep_busy(SC_HANDLE manager, const Unanswered& c) {
 /* The process of the service, to see how it ended. */
 HANDLE process_of(SC_HANDLE manager, const std::wstring& name) {
     SC_HANDLE service = OpenServiceW(manager, name.c_str(), SERVICE_QUERY_STATUS);
-    SERVICE_STATUS_PROCESS status{};
-    DWORD needed = 0;
-    QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status), &needed);
+    HANDLE process = open_process_of(service, PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE);
     CloseServiceHandle(service);
-    return OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, status.dwProcessId);
+    return process;
 }
 
 void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
@@ -496,11 +508,6 @@ int wmain(int argc, wchar_t* argv[]) {
                     r.forced);
         CHECK(second == WK_ERR_METHOD_UNAVAILABLE && r.win32_error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL &&
               r.forced == 0);
-        HANDLE leftover = OpenProcess(PROCESS_TERMINATE, FALSE, r.pid); /* the test's own service: end it by hand */
-        if (leftover != nullptr) {
-            TerminateProcess(leftover, 1);
-            CloseHandle(leftover);
-        }
     } else {
         ++failures;
     }
