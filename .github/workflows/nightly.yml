@@ -27,7 +27,8 @@ jobs:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
-      # The release branch with an open pull request into develop, or else develop. Not a fork's branch of that name.
+      # The release branch with an open pull request into develop (the newest one), or else develop. Not a fork's
+      # branch of that name.
       - name: Start CI and wait for it
         run: |
           branch=$(gh pr list --base develop --json headRefName,isCrossRepository --jq \

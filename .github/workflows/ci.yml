@@ -20,7 +20,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event_name }} # the nightly run never cancels a push's
+  # A new push stops the older run. The nightly run and one by hand each go on to their end.
+  group: ci-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
   cancel-in-progress: true
 
 jobs:
