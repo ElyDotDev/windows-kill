@@ -27,10 +27,11 @@ jobs:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
-      # The release branch with an open pull request into develop, or else develop.
+      # The release branch with an open pull request into develop, or else develop. Not a fork's branch of that name.
       - name: Start CI and wait for it
         run: |
-          branch=$(gh pr list --base develop --json headRefName --jq '[.[].headRefName | select(startswith("release/"))] | first // "develop"')
+          branch=$(gh pr list --base develop --json headRefName,isCrossRepository --jq \
+            '[.[] | select(.isCrossRepository | not).headRefName | select(startswith("release/"))] | first // "develop"')
           url=$(gh workflow run ci.yml --ref "$branch" -f "mutation=$MUTATION" | grep -o 'https://[^ ]*/actions/runs/[0-9]*')
           echo "$branch: $url" | tee -a "$GITHUB_STEP_SUMMARY"
           until state=$(gh run view "${url##*/}" --json status,conclusion --jq '.status + " " + .conclusion') && [[ $state == completed* ]]; do
