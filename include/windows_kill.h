@@ -80,8 +80,9 @@ extern "C" {
 /*
  * Signals (wk_signal). The type is a fixed-width integer, not an enum, so its size never depends
  * on the compiler; the WK_SIG* names are its values.
- * A number means the same signal as elsewhere, or nothing elsewhere: SIGINT 2, SIGKILL 9 and SIGTERM 15 are
- * POSIX's, and SIGBREAK 21 is the Windows CRT's (as in Node.js and Python). WK_SIGCLOSE and WK_SIGSHUTDOWN
+ * A number means the same signal as on Windows' CRT or POSIX, or nothing on either: SIGINT 2, SIGKILL 9 and
+ * SIGTERM 15 are POSIX's, and SIGBREAK 21 is the Windows CRT's (as in Node.js and Python). On Linux and macOS 21
+ * is SIGTTIN, which has no Windows meaning: translate a number from there by name. WK_SIGCLOSE and WK_SIGSHUTDOWN
  * have no signal number on any platform, so they are above 64, past every system's signals (Linux's real-time
  * ones included): a number from another system's signal list is never taken for one of them. Every other value,
  * 0 and the 1, 3 and 6 of earlier 4.0 betas included, is WK_ERR_INVALID_ARGUMENT. Fixed from 4.0.0-beta.22.

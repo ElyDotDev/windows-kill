@@ -6,7 +6,7 @@ The short version: **`SIGINT` (Ctrl+C) is the one every runtime treats as "stop 
 
 ## Signal numbers
 
-A number means the same signal as on Linux, macOS or Windows' C runtime, or nothing there at all. The command line takes the names and these numbers (`-2`, `-9`, `-15`, `-21`); each package takes its own names (see its README).
+A number means the same signal as on Windows' C runtime or POSIX, or nothing on either. The one number they disagree on is 21: `SIGBREAK` on Windows, `SIGTTIN` (stop for terminal input, which Windows has no equivalent of) on Linux and macOS. A number from Linux or macOS is best passed on by name. The command line takes the names and these numbers (`-2`, `-9`, `-15`, `-21`); each package takes its own names (see its README).
 
 | Name | windows-kill | Linux, macOS | Windows C runtime, Node.js |
 |---|---|---|---|
