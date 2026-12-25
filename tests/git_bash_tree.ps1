@@ -13,6 +13,8 @@ $d = $dir -replace '\\', '/'
 # Each wk_tree_node writes <name>.ready with its PID, a line to <name>.signals per signal, and exits by itself after
 # 30 s; sh's Windows PID is read once its program runs, since exec changes it.
 $script = @'
+# Git's own sh and cat: from an MSYS2 shell (CI's MinGW job), MSYS2's come first on PATH, and its cat can't read Git's /proc.
+PATH="/usr/bin:$PATH"
 d="$1"; n="$2"
 "$n" "$d" direct 0 &
 sh -c '"$1" "$2" wrapped 0; :' sh "$n" "$d" &
@@ -36,7 +38,7 @@ $held = @($root) + @($direct, $wrapped, $wrapper | Where-Object { $_ } | ForEach
         $x = Get-Process -Id $_ -ErrorAction SilentlyContinue
         if ($x -and $x.StartTime -ge $root.StartTime) { $null = $x.Handle; $x } })
 $failures = 0
-if (-not ($direct -and $wrapped -and $wrapper)) { 'FAIL: the tree did not start within 30 s'; $failures++ }
+if (-not ($direct -and $wrapped -and $wrapper)) { 'FAIL: the tree did not start, or sh.exe''s Windows PID was not read, within 30 s'; $failures++ }
 else {
     # The PIDs a tree send from $p reached; its JSON line goes to the output.
     $tree = { param($p) $j = (& $Cli -SIGINT --tree --json $p 2>$null) -join ''; "  $j"; @(($j | ConvertFrom-Json).processes.pid) }
