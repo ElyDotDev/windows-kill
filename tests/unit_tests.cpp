@@ -487,6 +487,28 @@ void test_machines_match() {
     CHECK(!machines_match(0, 0, 0, false, true));
 }
 
+/* Windows without IsWow64Process2 (Server 2016): IsWow64Process and the native architecture. */
+void test_machine_from_wow64() {
+    using wk::core::machine_from_wow64;
+    using wk::core::machine_of_architecture;
+    constexpr unsigned short amd64 = 0x8664;
+    constexpr unsigned short i386 = 0x014c;
+    constexpr unsigned short arm64 = wk::core::kMachineArm64;
+    CHECK(machine_of_architecture(9) == amd64);
+    CHECK(machine_of_architecture(0) == i386);
+    CHECK(machine_of_architecture(12) == arm64);
+    CHECK(machine_of_architecture(5) == 0);      /* ARM32 */
+    CHECK(machine_of_architecture(0xFFFF) == 0); /* PROCESSOR_ARCHITECTURE_UNKNOWN */
+    CHECK(machine_from_wow64(amd64, false) == amd64);
+    CHECK(machine_from_wow64(amd64, true) == i386);
+    CHECK(machine_from_wow64(i386, false) == i386);
+    CHECK(machine_from_wow64(i386, true) == 0);
+    /* ARM64: x64 emulated and native ARM64 aren't WOW64, and a WOW64 one may be x86 or ARM32. */
+    CHECK(machine_from_wow64(arm64, false) == 0);
+    CHECK(machine_from_wow64(arm64, true) == 0);
+    CHECK(machine_from_wow64(0, false) == 0);
+}
+
 /*
  * Method and flag bits this version doesn't define, the reserved ones of removed methods included,
  * are refused before anything runs. The defined ones get past the check.
@@ -1731,17 +1753,32 @@ public:
             } while (n == sizeof(buffer));
             std::fclose(file);
         }
+#if defined(_WIN32)
+        (void)_wremove(path().c_str());
+#else
         (void)std::remove(kPath);
+#endif
         return out;
     }
 
 private:
+#if defined(_WIN32)
+    /* In the user's temp folder, not the current one: a scheduled task starts in System32, which only an administrator
+       may write to. The PID keeps the x86 and x64 runs apart. */
+    static std::wstring path() {
+        wchar_t temp[MAX_PATH + 1] = {0};
+        const DWORD length = GetTempPathW(MAX_PATH + 1, temp);
+        return std::wstring(length > 0 && length <= MAX_PATH ? temp : L"") + L"wk_unit_tests_stderr_" +
+               std::to_wstring(GetCurrentProcessId()) + L".txt";
+    }
+#else
     static constexpr const char* kPath = "wk_unit_tests_stderr.txt";
+#endif
 
     static std::FILE* open(const char* mode) {
 #if defined(_WIN32)
         std::FILE* file = nullptr; /* MSVC warns about fopen */
-        return fopen_s(&file, kPath, mode) == 0 ? file : nullptr;
+        return _wfopen_s(&file, path().c_str(), mode[0] == 'w' ? L"w" : L"r") == 0 ? file : nullptr;
 #else
         return std::fopen(kPath, mode);
 #endif
@@ -1952,6 +1989,7 @@ int main(int argc, char** argv) {
     test_chain_reaches_later_method();
     test_delivered_result_drops_earlier_error();
     test_machines_match();
+    test_machine_from_wow64();
     test_enabled_methods();
     test_rejects_unknown_bits();
     test_strategies_see_enabled_methods();
