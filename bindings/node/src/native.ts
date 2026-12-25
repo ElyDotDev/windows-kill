@@ -85,6 +85,8 @@ export interface Native {
   /** wk_process_exists: signal 0. Nothing is sent. */
   exists(pid: number): NativeOutcome;
   version(): string;
+  /** The command line (addon/cli.cpp) with these arguments, after the program's name; returns its exit code. */
+  cli(args: string[]): number;
 }
 
 let loaded: Native | undefined;

@@ -115,6 +115,7 @@ jobs:
       actions: read       # SignPath reads this run's details and downloads the unsigned artifact
     env:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
+      WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -206,13 +207,14 @@ jobs:
         shell: pwsh
         run: ./scripts/package-release.ps1 -Build build-msvc -Out dist -Tag $env:TAG
       # The shared scenarios' target (tests/vectors/scenarios.json), as in ci.yml, for the packages' tests below, all
-      # x64. A test program: it stays in scenario-targets/ and its own artifact, which nothing is packed from.
+      # x64; and the exe the npm command is compared with. A test program: it stays in scenario-targets/ and its own artifact, which nothing is packed from.
       - name: The shared scenarios' target
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force scenario-targets/x64 | Out-Null
           Copy-Item build-msvc/x64/Release/wk_scenario_target.exe scenario-targets/x64
           Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
+          Add-Content $env:GITHUB_ENV "WK_CLI_EXE=$env:GITHUB_WORKSPACE\build-msvc\x64\Release\windows-kill.exe"
       # The ARM64 one, for verify-arm64 only. A week: enough to run that job again after a failure.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -459,6 +461,7 @@ jobs:
     timeout-minutes: 30
     env:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
+      WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -512,7 +515,8 @@ jobs:
           if (-not $child.WaitForExit(15000)) { $child.Kill(); throw 'the Node.js process did not exit after SIGBREAK' }
           $got = (Get-Content $log -Raw).Trim()
           if ($got -ne "$($child.Id) SIGBREAK") { throw "logged '$got'" }
-      # The package's own tests, run on the shipped dist/ and prebuilds/ instead of a build.
+      # The package's own tests, run on the shipped dist/ and prebuilds/ instead of a build, its command compared with
+      # the zip's exe.
       - name: npm package
         working-directory: bindings/node
         shell: pwsh
@@ -523,7 +527,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item -Recurse -Force dist, prebuilds -ErrorAction SilentlyContinue
           Copy-Item -Recurse "$env:RUNNER_TEMP/package/dist", "$env:RUNNER_TEMP/package/prebuilds" .
+          $env:WK_CLI_EXE = (Get-ChildItem "$env:RUNNER_TEMP/zip" -Recurse -Filter windows-kill.exe | Select-Object -First 1).FullName
           npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The shipped .tgz itself, installed as a user's project gets it, and its windows-kill command run.
+          $app = "$env:RUNNER_TEMP/npm-app"
+          New-Item -ItemType Directory $app | Out-Null
+          Set-Content "$app/package.json" '{ "name": "wk-npm-app", "private": true }'
+          # The .tgz this run built and ships, which has no dependencies.
+          npm install --prefix $app --no-audit --no-fund --ignore-scripts (Get-Item ../../shipped/*.tgz).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$app/node_modules/.bin/windows-kill.cmd" --version
+          if ($LASTEXITCODE -ne 0) { throw "windows-kill --version exited with $LASTEXITCODE" }
+          & "$app/node_modules/.bin/windows-kill.cmd" -0 1073741820 # a PID no process has
+          if ($LASTEXITCODE -ne 3) { throw "windows-kill -0 1073741820 exited with $LASTEXITCODE, not 3" }
+          exit 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
