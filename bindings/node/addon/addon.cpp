@@ -16,6 +16,7 @@
  *   stopService(name, flags, waitMs, forceAfterMs, async)
  *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
  *   version() -> "4.0.0-beta.22"
+ *   cli(args) -> exit code   (the command line, cli.cpp: its output goes to this process's stdout and stderr)
  *
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
  * forceAfterMs is -1, or how long after the signal a process still running is sent SIGKILL (forced);
@@ -37,8 +38,11 @@
 #include <new>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "windows_kill.h"
+
+int wk_node_cli(int argc, wchar_t* argv[]) noexcept; /* cli.cpp */
 
 namespace {
 
@@ -559,6 +563,48 @@ napi_value js_version(napi_env env, napi_callback_info) {
     return v;
 }
 
+/* The command line with these arguments, after argv[0], in UTF-16 as wmain takes them. It blocks until it ends. */
+napi_value js_cli(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    bool array = false;
+    uint32_t count = 0;
+    if (argc != 1 || napi_is_array(env, argv[0], &array) != napi_ok || !array ||
+        napi_get_array_length(env, argv[0], &count) != napi_ok) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native cli");
+    }
+    std::vector<std::wstring> args;
+    std::vector<wchar_t*> pointers;
+    try {
+        args.resize(static_cast<size_t>(count) + 1);
+        args[0] = L"windows-kill";
+        for (uint32_t i = 0; i < count; ++i) {
+            napi_value item;
+            size_t length = 0;
+            WK_NAPI(napi_get_element(env, argv[0], i, &item));
+            if (napi_get_value_string_utf16(env, item, nullptr, 0, &length) != napi_ok) {
+                return throw_type_error(env, "windows-kill: bad arguments to the native cli");
+            }
+            std::wstring& arg = args[static_cast<size_t>(i) + 1];
+            arg.resize(length + 1);
+            WK_NAPI(
+                napi_get_value_string_utf16(env, item, reinterpret_cast<char16_t*>(arg.data()), length + 1, &length));
+            arg.resize(length);
+        }
+        for (std::wstring& arg : args) {
+            pointers.push_back(arg.data());
+        }
+        pointers.push_back(nullptr);
+    } catch (...) {
+        napi_throw_error(env, nullptr, "windows-kill: out of memory");
+        return nullptr;
+    }
+    napi_value code;
+    WK_NAPI(napi_create_int32(env, wk_node_cli(static_cast<int>(args.size()), pointers.data()), &code));
+    return code;
+}
+
 } // namespace
 
 NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
@@ -579,6 +625,7 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
         {"stopService", nullptr, js_stop_service, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"exists", nullptr, js_exists, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"cli", nullptr, js_cli, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {
         return nullptr;

@@ -59,12 +59,17 @@ def split(code: str, top: str) -> tuple[str, str]:
     return "".join(x for x in lines if re.match(top, x)), "".join(x for x in lines if not re.match(top, x))
 
 
+# A command line: windows-kill, or the npm package's command through npx or npm exec (the same command line).
+COMMAND = re.compile(r"(?:npx (?:--yes )?|npm exec -- )?windows-kill(?:@\S+)? (.*)")
+
+
 def command_lines(files: list[Path], program: list[str | Path], cwd: Path = REPO) -> None:
     for where, code in samples(files, "sh", "bash", ""):
         for line in code.splitlines():
-            if not line.startswith("windows-kill "):
+            command = COMMAND.fullmatch(line)
+            if command is None:
                 continue
-            args = [NO_SUCH_PID if re.fullmatch(r"\d+|<pid>", a) else a for a in line.split("#")[0].split()[1:]]
+            args = [NO_SUCH_PID if re.fullmatch(r"\d+|<pid>", a) else a for a in command[1].split("#")[0].split()]
             run = subprocess.run([*program, *args], cwd=cwd, capture_output=True, text=True, timeout=60)
             # Exit code 1 is a refused command line. A service or a tree is refused here too, once its options were read.
             refused = run.returncode == 1 and "supported on Windows only" not in run.stderr
@@ -76,7 +81,8 @@ def command_lines(files: list[Path], program: list[str | Path], cwd: Path = REPO
 
 
 def check_c(tmp: Path) -> None:
-    command_lines(DOCS, [REPO / "out/check-linux/windows-kill"])
+    # The npm README's npx lines too: its command is this command line, built into the addon.
+    command_lines([*DOCS, BINDINGS / "node/README.md"], [REPO / "out/check-linux/windows-kill"])
     # `pi` is Windows' PROCESS_INFORMATION in the recipe.
     c_top = "#include <stdint.h>\n#include <stdio.h>\n#include <windows_kill.h>\n"
     for i, (where, code) in enumerate(samples(DOCS, "c")):

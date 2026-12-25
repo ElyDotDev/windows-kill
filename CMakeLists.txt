@@ -533,12 +533,13 @@ if(WK_BUILD_NODE)
         COMMENT "Node-API import library (${machine})")
     add_custom_target(wk-node-implib DEPENDS "${node_lib}")
 
-    add_library(wk-node MODULE bindings/node/addon/addon.cpp bindings/node/addon/delay_load_hook.cpp
-                ${WK_CORE_SOURCES})
+    # cli.cpp: the command line, for the package's windows-kill command; it uses the helpers next to the addon.
+    add_library(wk-node MODULE bindings/node/addon/addon.cpp bindings/node/addon/cli.cpp
+                bindings/node/addon/delay_load_hook.cpp ${WK_CORE_SOURCES})
     target_include_directories(wk-node PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src
                                "${WK_NODE_API_HEADERS}/include")
     # Node-API version 8: everything the addon needs, and the widest support. Raise it on purpose only.
-    target_compile_definitions(wk-node PRIVATE NAPI_VERSION=8 _WIN32_WINNT=0x0A00)
+    target_compile_definitions(wk-node PRIVATE NAPI_VERSION=8 _WIN32_WINNT=0x0A00 "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
     wk_library_warnings(wk-node)
     target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp ${WK_CORE_SYSTEM_LIBS})
     target_link_options(wk-node PRIVATE /DELAYLOAD:node.exe)

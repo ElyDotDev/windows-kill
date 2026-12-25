@@ -31,8 +31,22 @@ function check(pid, flags) {
   if (typeof flags !== 'number' || (flags & flagAllowConsoleWide) !== 0) refuse(`flags ${String(flags)}`);
 }
 
+/**
+ * The command line's arguments (the windows-kill command, src/cli.ts): every PID as check() lets it through, and no
+ * service or console-wide send. Anything else that isn't an option, the command line refuses.
+ * @param {unknown} args
+ */
+function checkCli(args) {
+  if (!Array.isArray(args)) refuse(`command line ${String(args)}`);
+  for (const arg of /** @type {unknown[]} */ (args)) {
+    if (typeof arg !== 'string') refuse(`argument ${String(arg)}`);
+    else if (arg.startsWith('--service') || arg.startsWith('--allow-console-wide')) refuse(`argument ${arg}`);
+    else if (/^[0-9]+$/.test(arg)) check(Number(arg), 0);
+  }
+}
+
 /** @typedef {(...args: unknown[]) => unknown} Call */
-/** @typedef {{ exports: Record<'send' | 'tree' | 'stopService', Call> }} AddonModule */
+/** @typedef {{ exports: Record<'send' | 'tree' | 'stopService' | 'cli', Call> }} AddonModule */
 const { _extensions: extensions } =
   /** @type {{ _extensions: Record<'.node', (module: AddonModule, file: string) => void> }} */ (
     /** @type {unknown} */ (Module)
@@ -55,6 +69,10 @@ extensions['.node'] = (module, file) => {
     stopService: (name, ...rest) => {
       if (name !== 'wk-no-such-service-here') refuse(`service ${String(name)}`);
       return addon.stopService(name, ...rest);
+    },
+    cli: (args, ...rest) => {
+      checkCli(args);
+      return addon.cli(args, ...rest);
     },
   };
 };
