@@ -99,36 +99,46 @@ function onDisk(file: string): boolean {
   return found;
 }
 
+/**
+ * The addon file to load, for the one next to dist/: itself, or its unpacked copy if that is inside an Electron .asar.
+ * Electron loads an addon that is inside an .asar from a copy in the user's temp folder. The library would run its
+ * helpers from there, and any program of the user can put files there. So the unpacked file is loaded by its own path.
+ */
+export function addonFile(file: string): string {
+  if (onDisk(file)) {
+    return file;
+  }
+  const unpacked = file.replace(/^(.*\.asar)(?=[\\/])/i, '$1.unpacked');
+  if (onDisk(unpacked)) {
+    return unpacked;
+  }
+  if (existsSync(file)) {
+    throw Object.assign(
+      new Error(
+        `windows-kill can't run from inside an .asar archive (looked for ${unpacked}). Unpack its prebuilds folder: ` +
+          '"asarUnpack": ["**/node_modules/windows-kill/prebuilds/**"] in electron-builder, or ' +
+          "asar: { unpack: '**/node_modules/windows-kill/prebuilds/**' } in Electron Packager and Forge.",
+      ),
+      { code: 'ERR_WINDOWS_KILL_ADDON_IN_ASAR' },
+    );
+  }
+  throw Object.assign(
+    new Error(
+      `windows-kill has no prebuilt addon for win32-${process.arch} (looked for ${file}). ` +
+        'The package supports x64, ia32 and arm64.',
+    ),
+    { code: 'ERR_WINDOWS_KILL_NO_ADDON' },
+  );
+}
+
 /** The addon, from prebuilds/win32-<arch>/ next to dist/. Windows only. */
 export function loadNative(): Native {
   if (loaded !== undefined) {
     return loaded;
   }
-  let file = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/windows_kill.node`, import.meta.url));
-  // Electron loads an addon that is inside an .asar from a copy in the user's temp folder. The library would run its
-  // helpers from there, and any program of the user can put files there. So load the unpacked file by its own path.
-  if (!onDisk(file)) {
-    const inside = file;
-    file = file.replace(/^(.*\.asar)(?=[\\/])/i, '$1.unpacked');
-    if (!onDisk(file)) {
-      throw existsSync(inside)
-        ? Object.assign(
-            new Error(
-              `windows-kill can't run from inside an .asar archive (looked for ${file}). Unpack its prebuilds folder: ` +
-                '"asarUnpack": ["**/node_modules/windows-kill/prebuilds/**"] in electron-builder, or ' +
-                "asar: { unpack: '**/node_modules/windows-kill/prebuilds/**' } in Electron Packager and Forge.",
-            ),
-            { code: 'ERR_WINDOWS_KILL_ADDON_IN_ASAR' },
-          )
-        : Object.assign(
-            new Error(
-              `windows-kill has no prebuilt addon for win32-${process.arch} (looked for ${inside}). ` +
-                'The package supports x64, ia32 and arm64.',
-            ),
-            { code: 'ERR_WINDOWS_KILL_NO_ADDON' },
-          );
-    }
-  }
+  const file = addonFile(
+    fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/windows_kill.node`, import.meta.url)),
+  );
   const native = createRequire(import.meta.url)(file) as Native;
   // The addon and this code ship together; a mismatch means a partly replaced install.
   const nativeVersion = native.version();

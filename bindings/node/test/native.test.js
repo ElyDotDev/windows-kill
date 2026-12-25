@@ -5,6 +5,7 @@ import Module, { syncBuiltinESMExports } from 'node:module';
 import { join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { addonFile } from '../dist/native.js';
 import { version } from '../dist/version.js';
 import { scratch } from './helpers.js';
 
@@ -119,16 +120,22 @@ test('an addon unpacked from an .asar is loaded from the unpacked folder', async
   assert.deepEqual(loaded, [unpacked]);
 });
 
-test('an unpacked addon is found also when the app has turned .asar support off', async (t) => {
-  const { loadNative, loaded, file } = await installed(t, version, inAsar);
-  asInElectron(t, file);
+test('which file is loaded: the one on the disk, else the unpacked one, else none', (t) => {
+  const root = scratch();
+  t.after(() => {
+    rmSync(root, { recursive: true });
+  });
+  const file = join(root, 'my.asar', 'app.asar', 'windows_kill.node');
+  const unpacked = join(root, 'my.asar', 'app.asar.unpacked', 'windows_kill.node');
   const electron = /** @type {{ noAsar?: boolean }} */ (/** @type {unknown} */ (process));
-  electron.noAsar = true;
-  const unpacked = file.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+  assert.throws(() => addonFile(file), { code: 'ERR_WINDOWS_KILL_NO_ADDON' });
+  asInElectron(t, file);
+  assert.throws(() => addonFile(file), { code: 'ERR_WINDOWS_KILL_ADDON_IN_ASAR' });
   mkdirSync(join(unpacked, '..'), { recursive: true });
   writeFileSync(unpacked, '');
-  assert.equal(loadNative().version(), version);
-  assert.deepEqual(loaded, [unpacked]);
+  assert.equal(addonFile(file), unpacked);
+  electron.noAsar = true; // the app has turned Electron's .asar support off
+  assert.equal(addonFile(file), unpacked);
   assert.equal(electron.noAsar, true, "the app's own setting is kept");
 });
 
