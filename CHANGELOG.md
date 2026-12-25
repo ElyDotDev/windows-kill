@@ -98,6 +98,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
+- CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 - `scripts/run-vm-tests.sh` fails a VM unless its scheduled task is confirmed deleted, before the run and after it; it only said so, or nothing. Two branches no longer share a folder on the VMs (`feat/x` and `feat-x` did): it is `C:\wk\<branch>-<hash>`. The folders with the old names stay there unused.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
@@ -110,7 +111,6 @@ Still a beta: details may change before 4.0.0.
 - The npm and Python tests on macOS are a workflow of their own, once a week. Often no macOS runner came, and CI was then red though every job that ran had passed. Every pull request still checks the Python package's types for macOS.
 - `scripts/check-commit-msg.sh` doesn't count the ` (#123)` that GitHub adds to the title of a squash merge, so a title of 100 characters still passes after the merge.
 - CI's MSVC build no longer runs the tests itself. They are two jobs of their own, x64 and x86, on the files it built, so the packages' jobs start as soon as it has built. The integration tests had grown to over 6 minutes.
-- CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 
 ## 4.0.0-beta.21
 
