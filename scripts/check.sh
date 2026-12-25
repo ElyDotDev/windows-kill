@@ -78,7 +78,7 @@ check_python() {
     step "python: mypy (darwin)" uv run -q --locked --group dev mypy --platform darwin
     step "python: pytest" uv run -q --locked --group dev pytest -q
     step "python: samples" "$repo/scripts/check-samples.py" python
-    step "python: wheel" bash -c 'rm -rf dist && uv run -q --locked --group dev python -m build --wheel >/dev/null &&
+    step "python: wheel" bash -c 'rm -rf dist && uv run -q --locked --group dev python -m build --wheel --no-isolation >/dev/null &&
         uv run -q --locked --group dev twine check --strict dist/*'
     # As CI does: the tests against the installed wheel, in a fresh environment.
     step "python: installed wheel" bash -c 'rm -rf "$repo/out/check-wheel" && uv venv -q "$repo/out/check-wheel" &&
