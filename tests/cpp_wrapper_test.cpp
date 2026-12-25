@@ -7,6 +7,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -253,6 +255,63 @@ void test_wait_tree_service() {
 #endif
 }
 
+/*
+ * set_trace: the event's fields, a callback that throws, one that is replaced, and none. The C callback is called as
+ * the library would: a traced send needs a target, which only the Windows integration tests start.
+ */
+void test_trace() {
+    const wk_trace_event line{sizeof(wk_trace_event), 1236, WK_SIGBREAK, WK_METHOD_HELPER_ATTACH,
+                              WK_TRACE_UNKNOWN,       1460, 1,           "the line"};
+    const wk_trace_event service{sizeof(wk_trace_event), 0, 0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED, 0, 0, ""};
+    const auto send_line = [](const wk_trace_event& event) {
+        wk::detail::on_trace(&event, &wk::detail::the_trace());
+    };
+    int calls = 0;
+    wk::set_trace([&](const wk::trace_event& e) {
+        ++calls;
+        CHECK(e.pid == 1236 && e.signal == wk::signal::sigbreak && e.method == wk::method::helper_attach);
+        CHECK(e.outcome == wk::trace_outcome::unknown && e.win32_error == 1460 && e.notes == 1);
+        CHECK(std::strcmp(e.text, "the line") == 0);
+    });
+    send_line(line);
+    CHECK(calls == 1);
+
+    wk::set_trace([&](const wk::trace_event& e) {
+        ++calls;
+        CHECK(!e.signal && e.method == wk::method::service_control && e.outcome == wk::trace_outcome::requested);
+        throw std::runtime_error("dropped");
+    });
+    send_line(service); /* returns: nothing is thrown through the library */
+    CHECK(calls == 2);
+
+    /* One that takes itself away while it runs lives until it returns; then it is freed. */
+    auto owned = std::make_shared<int>(7);
+    const std::weak_ptr<int> watch = owned;
+    wk::set_trace([&calls, owned](const wk::trace_event&) {
+        wk::set_trace(nullptr);
+        calls += *owned;
+    });
+    owned.reset();
+    CHECK(!watch.expired());
+    send_line(line);
+    CHECK(calls == 9 && watch.expired());
+    send_line(line); /* none is set: the line is dropped */
+    CHECK(calls == 9);
+
+#if !defined(_WIN32)
+    /* Off Windows a send tries its methods without a target. */
+    std::string text;
+    wk::set_trace([&text](const wk::trace_event& e) {
+        text += e.text;
+        text += '|';
+    });
+    (void)wk::try_send(1236, wk::signal::sigint, {wk::method::kernel32_lookup, wk::flag::debug_trace});
+    (void)wk::try_send(1236, wk::signal::sigint, {wk::method::kernel32_lookup});
+    wk::set_trace(nullptr);
+    CHECK(text == "[windows-kill] method=kernel32-lookup attempt=1 win32_error=0 notes=0x0|");
+#endif
+}
+
 int main() {
     try {
         test_wait_tree_service();
@@ -271,6 +330,7 @@ int main() {
     test_close_end_needs_sigclose();
     test_error_message();
     test_open_descendants_errors();
+    test_trace();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
