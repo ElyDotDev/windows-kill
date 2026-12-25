@@ -63,7 +63,7 @@ jobs:
       - run: |
           uv export --locked --only-group dev --no-emit-project --no-header --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
           python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
-      - run: python -m build --wheel
+      - run: python -m build --wheel --no-isolation
       # The wheel just built, by its own hash: nothing from PyPI, and nothing else under its name.
       - run: |
           wheel="$(ls "$PWD"/dist/*.whl)"

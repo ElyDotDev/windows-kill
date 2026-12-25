@@ -99,7 +99,7 @@ python -m pip install --group dev
 python scripts/check_version.py
 ruff check . && ruff format --check .
 mypy && mypy --platform win32
-python -m build --wheel
+python -m build --wheel --no-isolation
 python -m pip install dist/*.whl && python -m pytest
 ```
 
@@ -111,7 +111,7 @@ On Windows, build the library, copy one architecture's DLL and helpers into the 
 powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1 -Arch x86,x64
 cd bindings\python
 python scripts\stage_bin.py win_amd64 ..\..\out\msvc\x64\Release
-$env:WK_WHEEL_PLATFORM = 'win_amd64'; python -m build --wheel
+$env:WK_WHEEL_PLATFORM = 'win_amd64'; python -m build --wheel --no-isolation
 python -m pip install (Get-Item dist\*win_amd64.whl).FullName; python -m pytest
 ```
 
