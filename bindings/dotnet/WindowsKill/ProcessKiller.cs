@@ -472,7 +472,8 @@ public static class ProcessKiller
     /// <paramref name="name"/> is its service name, as <c>sc query</c> shows. <see cref="KillOptions.Wait"/> waits
     /// for it to stop (<see cref="KillResult.Exited"/>); a service that shares its process (svchost) stops without
     /// the process exiting. <see cref="KillOptions.ForceAfter"/> ends its process if it hasn't stopped by then,
-    /// only for a service with a process of its own. Of the other options only <see cref="KillOptions.CtrlCExitCode"/>
+    /// only for a service with a process of its own, and after a stop it didn't answer only if it reports that it is
+    /// stopping. Of the other options only <see cref="KillOptions.CtrlCExitCode"/>
     /// and <see cref="KillOptions.Trace"/> apply. <see cref="KillResult.ProcessId"/> is the service's process.
     /// Usually needs administrator rights. Added in 4.0.0-beta.15.</summary>
     /// <exception cref="WindowsKillException">The stop wasn't sent; <see cref="KillStatus.NoSuchProcess"/> for a
