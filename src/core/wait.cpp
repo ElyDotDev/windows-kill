@@ -1010,7 +1010,7 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
             wk::core::trace(
                 {0, pid, WK_SIGKILL, WK_METHOD_TERMINATE, WK_TRACE_NOT_ATTEMPTED, error, 0,
                  "[windows-kill] method=terminate (force_after) not attempted: the service gave the stop no "
-                 "answer, and does not report that it is stopping"});
+                 "answer, and does not report that it is stopping in this process"});
         }
     }
     DWORD left = left_until(deadline);
