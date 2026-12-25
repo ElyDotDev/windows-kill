@@ -37,7 +37,7 @@ public final class ProcessKiller {
      * @throws UnsupportedOperationException not on Windows
      */
     public static KillResult kill(long pid, Signal signal, KillOptions options) {
-        return killWith(pid, signal, options, null);
+        return killCall(pid, signal, options).apply(null);
     }
 
     /** {@link #kill(long, Signal, KillOptions)} with the default options: no wait. */
@@ -76,7 +76,7 @@ public final class ProcessKiller {
      * @throws WindowsKillException the tree couldn't be listed; nothing was sent
      */
     public static KillTreeResult killTree(long pid, Signal signal, KillOptions options) {
-        return killTreeWith(pid, null, signal, options, null);
+        return killTreeCall(pid, null, signal, options).apply(null);
     }
 
     /** {@link #killTree(long, Signal, KillOptions)} with the default options: no wait. */
@@ -99,7 +99,7 @@ public final class ProcessKiller {
      * @throws UnsupportedOperationException not on Windows
      */
     public static KillResult stopService(String name, KillOptions options) {
-        return stopServiceWith(name, options, null);
+        return stopServiceCall(name, options).apply(null);
     }
 
     /** {@link #stopService(String, KillOptions)} with the default options: no wait. */
@@ -107,9 +107,15 @@ public final class ProcessKiller {
         return stopService(name, KillOptions.defaults());
     }
 
-    /** {@link #stopService(String, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
+    /**
+     * {@link #stopService(String, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. Wrong
+     * arguments throw at once, as there.
+     *
+     * @throws IllegalArgumentException an empty name, or a time negative or too long
+     * @throws UnsupportedOperationException not on Windows
+     */
     public static CompletableFuture<KillResult> stopServiceAsync(String name, KillOptions options) {
-        return Cancelable.run(cancel -> stopServiceWith(name, options, cancel));
+        return Cancelable.run(stopServiceCall(name, options));
     }
 
     /**
@@ -118,14 +124,28 @@ public final class ProcessKiller {
      * may still be followed by the send). So a cancelled future doesn't say which: nothing was sent, or the signal
      * was and its outcome is dropped. A signal already sent can't be taken
      * back: that includes {@link KillOptions#closeEndsProcess}'s end after the close handler.
+     *
+     * <p>Wrong arguments throw at once, as from {@link #kill(long, Signal, KillOptions)} (since 4.0.0-beta.22). A {@link
+     * WindowsKillException} completes the future instead, also one with {@link KillStatus#INVALID_ARGUMENT}, for what
+     * the library refuses.
+     *
+     * @throws IllegalArgumentException {@code pid} is not a process ID (0, negative, or over 32 bits), a time is negative
+     *     or too long, or {@code closeEndsProcess} is zero
+     * @throws UnsupportedOperationException not on Windows
      */
     public static CompletableFuture<KillResult> killAsync(long pid, Signal signal, KillOptions options) {
-        return Cancelable.run(cancel -> killWith(pid, signal, options, cancel));
+        return Cancelable.run(killCall(pid, signal, options));
     }
 
-    /** {@link #killTree(long, Signal, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. */
+    /**
+     * {@link #killTree(long, Signal, KillOptions)} on a thread of its own; cancelling ends the wait, as killAsync. Wrong
+     * arguments throw at once, as there.
+     *
+     * @throws IllegalArgumentException as from {@link #killAsync(long, Signal, KillOptions)}
+     * @throws UnsupportedOperationException not on Windows
+     */
     public static CompletableFuture<KillTreeResult> killTreeAsync(long pid, Signal signal, KillOptions options) {
-        return Cancelable.run(cancel -> killTreeWith(pid, null, signal, options, cancel));
+        return Cancelable.run(killTreeCall(pid, null, signal, options));
     }
 
     /**
@@ -136,12 +156,7 @@ public final class ProcessKiller {
      * @throws IllegalArgumentException not a process the JVM started (its PID can't be read)
      */
     public static KillResult kill(Process process, Signal signal, KillOptions options) {
-        long pid = pidOf(process);
-        try {
-            return killWith(pid, signal, options, null);
-        } finally {
-            keepAlive(process);
-        }
+        return keeping(process, killCall(pidOf(process), signal, options)).apply(null);
     }
 
     /** {@link #kill(Process, Signal, KillOptions)} with the default options: no wait. */
@@ -156,12 +171,8 @@ public final class ProcessKiller {
      * give it out, so there it goes by the PID, which that handle keeps from any other process.
      */
     public static KillTreeResult killTree(Process process, Signal signal, KillOptions options) {
-        long pid = pidOf(process);
-        try {
-            return killTreeWith(pid, handleOf(process), signal, options, null);
-        } finally {
-            keepAlive(process);
-        }
+        return keeping(process, killTreeCall(pidOf(process), handleOf(process), signal, options))
+                .apply(null);
     }
 
     /** {@link #killTree(Process, Signal, KillOptions)} with the default options: no wait. */
@@ -169,28 +180,23 @@ public final class ProcessKiller {
         return killTree(process, signal, KillOptions.defaults());
     }
 
-    /** {@link #killAsync(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}. */
+    /**
+     * {@link #killAsync(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}.
+     *
+     * @throws IllegalArgumentException as from {@link #killAsync(long, Signal, KillOptions)}, or not a process the JVM
+     *     started (its PID can't be read)
+     */
     public static CompletableFuture<KillResult> killAsync(Process process, Signal signal, KillOptions options) {
-        long pid = pidOf(process);
-        return Cancelable.run(cancel -> {
-            try {
-                return killWith(pid, signal, options, cancel);
-            } finally {
-                keepAlive(process);
-            }
-        });
+        return Cancelable.run(keeping(process, killCall(pidOf(process), signal, options)));
     }
 
-    /** {@link #killTreeAsync(long, Signal, KillOptions)} for a {@code Process}. */
+    /**
+     * {@link #killTreeAsync(long, Signal, KillOptions)} for a {@code Process}.
+     *
+     * @throws IllegalArgumentException as from {@link #killAsync(Process, Signal, KillOptions)}
+     */
     public static CompletableFuture<KillTreeResult> killTreeAsync(Process process, Signal signal, KillOptions options) {
-        long pid = pidOf(process);
-        return Cancelable.run(cancel -> {
-            try {
-                return killTreeWith(pid, handleOf(process), signal, options, cancel);
-            } finally {
-                keepAlive(process);
-            }
-        });
+        return Cancelable.run(keeping(process, killTreeCall(pidOf(process), handleOf(process), signal, options)));
     }
 
     /** Written so the JIT can't drop a reference before this point (Java 8 has no Reference.reachabilityFence). */
@@ -199,6 +205,17 @@ public final class ProcessKiller {
     private static void keepAlive(Object o) {
         reachable = o;
         reachable = null;
+    }
+
+    /** {@code send}, with {@code process} kept reachable, and so its handle open, until it returns. */
+    private static <T> Function<Pointer, T> keeping(Process process, Function<Pointer, T> send) {
+        return cancel -> {
+            try {
+                return send.apply(cancel);
+            } finally {
+                keepAlive(process);
+            }
+        };
     }
 
     /** A Process's PID: pid() on Java 9+; on Java 8, the Windows handle Java keeps in it, through GetProcessId. */
@@ -235,40 +252,55 @@ public final class ProcessKiller {
         return (int) pid;
     }
 
-    static KillResult killWith(long pid, Signal signal, KillOptions options, Pointer cancel) {
+    // Each of these three checks its arguments now and returns the send, which takes a wk_cancel or null: the async
+    // forms run it on their thread, so wrong arguments throw from the call in both.
+
+    private static Function<Pointer, KillResult> killCall(long pid, Signal signal, KillOptions options) {
         int id = pid32(pid);
+        int sig = signal.value;
         WkNative.Options o = options.raw(signal);
         WkNative.WaitOptions w = options.rawWait();
-        WkNative.Wk lib = WkNative.lib();
-        WkNative.ProcessResult r = new WkNative.ProcessResult();
-        lib.wk_send_wait(id, signal.value, o, w, cancel, r);
-        r.pid = id;
-        return outcome(r);
+        return cancel -> {
+            WkNative.Wk lib = WkNative.lib();
+            WkNative.ProcessResult r = new WkNative.ProcessResult();
+            lib.wk_send_wait(id, sig, o, w, cancel, r);
+            r.pid = id;
+            return outcome(r);
+        };
     }
 
-    static KillResult stopServiceWith(String name, KillOptions options, Pointer cancel) {
+    private static Function<Pointer, KillResult> stopServiceCall(String name, KillOptions options) {
         if (name == null || name.isEmpty() || name.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("the service name must be non-empty, with no NUL");
         }
         WkNative.Options o = options.raw(Signal.TERM);
         WkNative.WaitOptions w = options.rawWait();
-        WkNative.ProcessResult r = new WkNative.ProcessResult();
-        WkNative.lib().wk_stop_service(new WString(name), o, w, cancel, r);
-        return outcome(r);
+        return cancel -> {
+            WkNative.ProcessResult r = new WkNative.ProcessResult();
+            WkNative.lib().wk_stop_service(new WString(name), o, w, cancel, r);
+            return outcome(r);
+        };
     }
 
     /** The tree of {@code process}, a handle, or, when that is null, of {@code pid}, which exceptions name. */
-    static KillTreeResult killTreeWith(long pid, Pointer process, Signal signal, KillOptions options, Pointer cancel) {
+    private static Function<Pointer, KillTreeResult> killTreeCall(
+            long pid, Pointer process, Signal signal, KillOptions options) {
         int id = pid32(pid);
+        int sig = signal.value;
         WkNative.Options o = options.raw(signal);
         WkNative.WaitOptions w = options.rawWait();
+        return cancel -> sendTree(id, process, sig, o, w, cancel);
+    }
+
+    private static KillTreeResult sendTree(
+            int id, Pointer process, int sig, WkNative.Options o, WkNative.WaitOptions w, Pointer cancel) {
         WkNative.Wk lib = WkNative.lib();
         WkNative.TreeResult t = new WkNative.TreeResult();
         PointerByReference entries = new PointerByReference();
         if (process == null) {
-            lib.wk_send_tree(id, signal.value, o, w, cancel, entries, t);
+            lib.wk_send_tree(id, sig, o, w, cancel, entries, t);
         } else {
-            lib.wk_send_tree_handle(process, signal.value, o, w, cancel, entries, t);
+            lib.wk_send_tree_handle(process, sig, o, w, cancel, entries, t);
         }
         List<WkNative.ProcessResult> list = new ArrayList<>();
         Pointer array = entries.getValue();
@@ -282,7 +314,7 @@ public final class ProcessKiller {
             }
         }
         if (t.status != WkNative.STATUS_OK) {
-            throw new WindowsKillException(t.status, pid, 0, t.win32Error, null);
+            throw new WindowsKillException(t.status, id & 0xFFFFFFFFL, 0, t.win32Error, null);
         }
         List<KillTreeEntry> processes = new ArrayList<>();
         for (WkNative.ProcessResult r : list) {
