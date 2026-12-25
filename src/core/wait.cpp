@@ -959,11 +959,10 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         error = 0; /* asked before, by another */
     }
     /*
-     * ERROR_SERVICE_REQUEST_TIMEOUT: no answer from the service's control handler in the time Windows gives it. It was
-     * asked, and may stop yet. A force is safe then: only the service's own process held its stop up, never another
-     * service's (tried on Windows Server 2022 and 2025), and a service to force has its process to itself.
+     * Asked, but with no answer: the control handler didn't return in the time Windows gives it
+     * (ERROR_SERVICE_REQUEST_TIMEOUT), or its process ended in it (ERROR_BROKEN_PIPE).
      */
-    if (error != 0 && error != ERROR_SERVICE_REQUEST_TIMEOUT) {
+    if (error != 0 && error != ERROR_SERVICE_REQUEST_TIMEOUT && error != ERROR_BROKEN_PIPE) {
         return service_failed(error, pid); /* nothing was asked */
     }
     if ((flags & WK_FLAG_DEBUG_TRACE) != 0) {
@@ -971,7 +970,8 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         const int n =
             std::snprintf(text, sizeof(text), "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=%lu", pid);
         if (error != 0) {
-            std::snprintf(text + n, sizeof(text) - static_cast<std::size_t>(n), " win32_error=%lu (no answer)", error);
+            std::snprintf(text + n, sizeof(text) - static_cast<std::size_t>(n), " win32_error=%lu (%s)", error,
+                          error == ERROR_BROKEN_PIPE ? "its process ended" : "no answer");
         }
         wk::core::trace({0, pid, 0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED, error, 0, text});
     }
@@ -994,7 +994,24 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
             r.exited = first == Waited::Exited ? 1 : 0;
             return r;
         }
-        r.forced = process && wk_succeeded(force(process.get(), flags, cancel).status) ? 1 : 0;
+        /*
+         * A stop with no answer may not have reached the handler (queued behind another control, say), so only the
+         * service's own word that it is stopping, in the process the stop was for, lets a force end it.
+         */
+        DWORD now_pid = pid;
+        const DWORD now = error == 0 ? SERVICE_STOP_PENDING : service_state(service.handle, &now_pid);
+        if (now == SERVICE_STOP_PENDING && now_pid == pid) {
+            const wk_result ended = force(process.get(), flags, cancel);
+            r.forced = wk_succeeded(ended.status) ? 1 : 0;
+            if (error != 0 && ended.win32_error != 0) {
+                r.win32_error = ended.win32_error; /* not `error`: that says it wasn't tried */
+            }
+        } else if (now != 0 && now != SERVICE_STOPPED && (flags & WK_FLAG_DEBUG_TRACE) != 0) {
+            wk::core::trace(
+                {0, pid, WK_SIGKILL, WK_METHOD_TERMINATE, WK_TRACE_NOT_ATTEMPTED, error, 0,
+                 "[windows-kill] method=terminate (force_after) not attempted: the service gave the stop no "
+                 "answer, and does not report that it is stopping"});
+        }
     }
     DWORD left = left_until(deadline);
     if (r.forced != 0 && left < kForceGraceMs) {

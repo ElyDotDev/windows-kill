@@ -553,10 +553,12 @@ enum {
 /*
  * One line of the trace. There are four kinds:
  *   1. An attempt to send with one method. A send has one for each method it tries, a tree send that for each process.
- *   2. A forced end, when force_after_ms has passed: signal WK_SIGKILL, method WK_METHOD_TERMINATE.
+ *   2. A forced end, when force_after_ms has passed: signal WK_SIGKILL, method WK_METHOD_TERMINATE. The outcome is
+ *      WK_TRACE_NOT_ATTEMPTED for a service left running, as it didn't answer its stop (see wk_stop_service).
  *   3. The end of a cmd.exe at its question (WK_TREE_END_BATCH_PROMPT): the same two values.
  *   4. A service stop that was asked for: signal 0, method WK_METHOD_SERVICE_CONTROL, outcome WK_TRACE_REQUESTED, and
- *      win32_error ERROR_SERVICE_REQUEST_TIMEOUT if the service didn't answer it in time.
+ *      win32_error ERROR_SERVICE_REQUEST_TIMEOUT if the service didn't answer it in time, or ERROR_BROKEN_PIPE if its
+ *      process ended while it handled the stop.
  */
 typedef struct wk_trace_event {
     /*
@@ -877,8 +879,14 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * twice as long for a service that is alone in its process, which Windows then ends by itself, and longer still while
  * that process is busy with another control. A hanging service in another process doesn't hold it up. Such a stop
  * was asked for, but whether the service acts on it isn't known. Since 4.0.0-beta.22 it is WK_REQUESTED as any other,
- * with win32_error ERROR_SERVICE_REQUEST_TIMEOUT (1053), and the wait and the force follow; before, it was
- * WK_ERR_SYSTEM, with neither. So:
+ * with win32_error ERROR_SERVICE_REQUEST_TIMEOUT (1053), and the wait follows; before, it was WK_ERR_SYSTEM, with no
+ * wait. The same goes for a service whose process ends while it handles the stop: win32_error ERROR_BROKEN_PIPE (109).
+ * So:
+ *   - After either, force_after_ms ends the process only if the service itself reports by then that it is stopping
+ *     (SERVICE_STOP_PENDING), in the process the stop was for. Otherwise nothing is ended, since the stop may never
+ *     have reached the service: a service that hangs without reporting that it stops is left running. The result says
+ *     so: forced 0 and exited 0 with win32_error still 1053 or 109 (without a cancel). If ending it was tried and
+ *     failed, win32_error is that error instead. To end such a service all the same, end result->pid yourself.
  *   - wait_ms and force_after_ms count from when Windows has taken the stop or given up on it, and the call can take
  *     that much longer than they say. Without a wait too.
  *   - A cancel doesn't end that time. One set during it ends the wait as soon as it starts, and nothing is forced.

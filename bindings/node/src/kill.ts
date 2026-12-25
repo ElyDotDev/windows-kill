@@ -1255,7 +1255,7 @@ export interface StopServiceOptions {
   /**
    * End the service's process if it hasn't stopped this many milliseconds after the stop, through a handle held
    * from before it. Only for a service with a process of its own: one that shares its process (svchost) is
-   * refused with EINVAL, and nothing is sent.
+   * refused with EINVAL, and nothing is sent. After a stop it didn't answer, only if it reports that it is stopping.
    */
   forceAfter?: number | undefined;
   /** forceAfter ends the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT) instead of 1. */

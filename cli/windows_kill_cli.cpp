@@ -783,9 +783,16 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         return code;
     }
     std::printf("Stop requested. service: %s | pid: %lu\n", shown.c_str(), static_cast<unsigned long>(r.pid));
-    if (r.win32_error != 0) { /* ERROR_SERVICE_REQUEST_TIMEOUT */
-        std::fprintf(stderr, "Service %s did not answer the stop in time (win32 error %lu).\n", shown.c_str(),
+    if (r.win32_error != 0) { /* asked, but with no answer: see wk_stop_service */
+        const bool tried = r.win32_error != ERROR_SERVICE_REQUEST_TIMEOUT && r.win32_error != ERROR_BROKEN_PIPE;
+        std::fprintf(stderr, "Service %s %s (win32 error %lu).\n", shown.c_str(),
+                     tried ? "did not answer the stop, and its process could not be ended"
+                     : r.win32_error == ERROR_BROKEN_PIPE ? "ended its process while it handled the stop"
+                                                          : "did not answer the stop in time",
                      static_cast<unsigned long>(r.win32_error));
+        if (!tried && force_after_ms >= 0 && r.forced == 0 && r.exited == 0) {
+            std::fprintf(stderr, "Its process was not ended: the service does not report that it is stopping.\n");
+        }
     }
     if (r.forced != 0) {
         std::printf("Service %s had not stopped after %ld ms: its process was ended.\n", shown.c_str(), force_after_ms);

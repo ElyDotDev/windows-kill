@@ -89,7 +89,7 @@ public final class ProcessKiller {
      * service name, as {@code sc query} shows. {@link KillOptions#waitFor} waits for it to stop ({@link
      * KillResult#exited()}); a service that shares its process (svchost) stops without the process exiting. {@link
      * KillOptions#forceAfter} ends its process if it hasn't stopped by then, only for a service with a process of its
-     * own. Of the other options only {@code ctrlCExitCode} and {@code trace} apply. {@link KillResult#pid()} is the
+     * own, and after a stop it didn't answer only if it reports that it is stopping. Of the other options only {@code ctrlCExitCode} and {@code trace} apply. {@link KillResult#pid()} is the
      * service's process. Usually needs administrator rights. Added in 4.0.0-beta.15.
      *
      * @throws WindowsKillException the stop wasn't sent; status {@code NO_SUCH_PROCESS} for a service that doesn't

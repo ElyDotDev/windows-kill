@@ -442,8 +442,13 @@ def _run_service(
         )
         return code
     print(f"Stop requested. service: {name} | pid: {r.pid}")
-    if r.win32_error:  # ERROR_SERVICE_REQUEST_TIMEOUT
-        print(f"Service {name} did not answer the stop in time (win32 error {r.win32_error}).", file=sys.stderr)
+    if r.win32_error:  # asked, but with no answer: see wk_stop_service
+        what = {1053: "did not answer the stop in time", 109: "ended its process while it handled the stop"}.get(
+            r.win32_error, "did not answer the stop, and its process could not be ended"
+        )
+        print(f"Service {name} {what} (win32 error {r.win32_error}).", file=sys.stderr)
+        if r.win32_error in (1053, 109) and force_after_ms is not None and not r.forced and r.exited is False:
+            print("Its process was not ended: the service does not report that it is stopping.", file=sys.stderr)
     if r.forced:
         print(f"Service {name} had not stopped after {force_after_ms} ms: its process was ended.")
     if wait_ms is not None:
