@@ -67,7 +67,7 @@ COMMAND = re.compile(r"(?:npx (?:--yes )?|npm exec -- )?windows-kill(?:@\S+)? (.
 def command_lines(files: list[Path], program: list[str | Path], cwd: Path = REPO) -> None:
     for where, code in samples(files, "sh", "bash", ""):
         for line in code.splitlines():
-            command = COMMAND.fullmatch(line)
+            command = COMMAND.fullmatch(line.strip())  # a sample in a list is indented
             if command is None:
                 continue
             args = [NO_SUCH_PID if re.fullmatch(r"\d+|<pid>", a) else a for a in command[1].split("#")[0].split()]
