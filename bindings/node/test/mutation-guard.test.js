@@ -19,11 +19,17 @@ const { _extensions: extensions } =
     /** @type {unknown} */ (Module)
   );
 extensions['.node'] = (module) => {
-  module.exports = { send: note('send'), tree: note('tree'), stopService: note('stopService'), other: 1 };
+  module.exports = {
+    send: note('send'),
+    tree: note('tree'),
+    stopService: note('stopService'),
+    cli: note('cli'),
+    other: 1,
+  };
 };
 await import('./mutation/guard.js');
 /** @typedef {(...args: unknown[]) => unknown} Call */
-const loaded = { exports: /** @type {Record<'send' | 'tree' | 'stopService', Call>} */ ({}) };
+const loaded = { exports: /** @type {Record<'send' | 'tree' | 'stopService' | 'cli', Call>} */ ({}) };
 extensions['.node'](loaded, 'windows_kill.node');
 const addon = loaded.exports;
 
@@ -38,6 +44,25 @@ test('the mutation guard refuses a process the tests did not start', () => {
     }
   }
   assert.throws(() => addon.stopService('Spooler'), /mutation guard/);
+  for (const args of [
+    ['-SIGINT', '4'],
+    ['-0', '4'],
+    ['--tree', '-SIGKILL', '--allow-terminate', '0'],
+    ['-SIGINT', '400', '4000'],
+    ['-SIGINT', '00400', '8'],
+    ['--allow-console-wide', '-SIGINT', '400'],
+    ['--allow-console-wide=1', '-SIGINT', '400'],
+    ['--service=Spooler'],
+    ['--service', 'Spooler'],
+    ['-SIGINT', '4\0'],
+    ['-SIGINT', '400\0' + '4'],
+    '-SIGINT 4',
+    [['-SIGINT', '4']],
+    ['-SIGINT', 4],
+    undefined,
+  ]) {
+    assert.throws(() => addon.cli(args), /mutation guard/, String(args));
+  }
   for (const pid of [4, 5, 0, -400, 2 ** 32 + 5, process.pid, process.ppid]) {
     assert.throws(() => process.kill(pid), /mutation guard/, String(pid));
     assert.throws(() => process.kill(pid, 'SIGKILL'), /mutation guard/, String(pid));
@@ -50,5 +75,8 @@ test('the mutation guard refuses a process the tests did not start', () => {
   addon.stopService('wk-no-such-service-here');
   process.kill(400, 'SIGKILL');
   process.kill(process.pid, 0);
-  assert.equal(reached.length, 6);
+  addon.cli(['--json', '-SIGINT', '400']);
+  addon.cli(['-SIGINT', String(0x3ffffffc), '-h', '--version', '--wait=5000', '5']);
+  addon.cli([]);
+  assert.equal(reached.length, 9);
 });

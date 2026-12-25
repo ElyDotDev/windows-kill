@@ -36,6 +36,9 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "windows-kill": "dist/cli.js"
+  },
   "files": [
     "dist/",
     "prebuilds/",

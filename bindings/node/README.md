@@ -58,6 +58,24 @@ if (!result.ok) console.log(result.status, result.reason);
 
 Importing the package changes nothing on its own: `process.kill` stays Node's.
 
+## Command line
+
+The package has the `windows-kill` command: the same command line as `windows-kill.exe`, with the same options, `--json` output and exit codes ([using the command line](https://github.com/ElyDotDev/windows-kill#using-the-command-line)). It is built into the package's addon, so nothing more is downloaded. Until 4.0.0 is out, name the version: `latest` is 0.3.4, which has no command.
+
+```sh
+npx windows-kill@next -SIGINT 1234
+npx windows-kill@next -SIGTERM --wait=5000 --tree 1234
+npx windows-kill@next --json -SIGBREAK 1234
+npm exec -- windows-kill@next -SIGINT 1234
+```
+
+- `npx` asks before it downloads a package: in scripts, use `npx --yes windows-kill@next ...`, or add the package to your project, where `npx windows-kill` and npm scripts find it without a download. Every project that depends on the package, also through another package, gets the command in `node_modules/.bin`, and npm scripts run that one before a `windows-kill` installed elsewhere.
+- `npm exec windows-kill -SIGINT 1234` doesn't work: npm takes `-SIGINT` for itself. Use `npx`, or `npm exec --` as above.
+- In PowerShell, quote a list: `windows-kill '--method=helper,kernel32' -SIGINT 1234`. Without the quotes, npm's PowerShell wrapper passes `helper kernel32`, and the command refuses it.
+- The command has your Node.js's architecture, not the machine's. An x64 Node.js on ARM64 Windows has the limits in [Install](#install), and a 32-bit Node.js can't reach 64-bit programs as a 64-bit one can ([how it works](https://github.com/ElyDotDev/windows-kill#how-it-works)).
+- It turns on the debug privilege, as `windows-kill.exe` does (the package's functions don't). Don't run it from an elevated prompt: npm's folders, which it runs from, can be changed by any program of yours. For elevated use, run `windows-kill.exe` from the release zip or Chocolatey ([security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md)).
+- On Linux and macOS it says `windows-kill: this command works on Windows only. Here, use kill.` and exits with 1.
+
 ## API
 
 | Function | Returns |
@@ -228,7 +246,7 @@ Node's `--no-deprecation` silences them, and `--throw-deprecation` makes them er
 
 0.3 waited until the target's Ctrl handler had returned; 4.x returns once the signal is sent, through the replaced `process.kill` too. If you need the program gone, `await kill(pid, 'SIGINT', { wait: 5000 })`. It waits for the program to exit, not for its handler, and rejects with `ETIMEDOUT` if it is still running. `killSync` takes `wait` on Windows only.
 
-0.3 turned on the debug privilege (`SeDebugPrivilege`) when Windows refused access, and tried again; 4.x never changes your process's rights. So an elevated program that signals another account's process or a service's can now get `EPERM`. Run [`windows-kill.exe`](https://github.com/ElyDotDev/windows-kill#readme) for those: it turns the privilege on, if its user has it.
+0.3 turned on the debug privilege (`SeDebugPrivilege`) when Windows refused access, and tried again; 4.x never changes your process's rights. So an elevated program that signals another account's process or a service's can now get `EPERM`. Run [`windows-kill.exe`](https://github.com/ElyDotDev/windows-kill#readme) for those, from the release zip or Chocolatey: it turns the privilege on, if its user has it. The package's own [`windows-kill` command](#command-line) does too, but don't run it elevated.
 
 Another difference: on Windows, Node's `process.kill(pid)` ends the process at once. This package's default, `SIGTERM`, only asks it to close, as on Linux. For the old behavior, say so: `kill(pid, 'SIGKILL')`.
 

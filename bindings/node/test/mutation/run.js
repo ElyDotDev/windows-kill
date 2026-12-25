@@ -9,9 +9,12 @@ if (windows && !process.env.GITHUB_ACTIONS) {
   process.exit(1);
 }
 const env = { ...process.env, NODE_OPTIONS: `--import ${new URL('guard.js', import.meta.url).href}` };
-// Not run: the test that reads the names in dist/, which Stryker rewrites, and the ones that take seconds each.
-const skipped = ['result-names.json', 'batch prompt', 'Worker', 'long waits'].map((p) => `--test-skip-pattern=${p}`);
-for (const files of [['portable', 'legacy', 'native', 'properties'], windows ? ['windows'] : []]) {
+// Not run: the test that reads the names in dist/, which Stryker rewrites, and the ones that take seconds each (packed:
+// the command's tests that pack and install the package).
+const skipped = ['result-names.json', 'batch prompt', 'Worker', 'long waits', 'packed'].map(
+  (p) => `--test-skip-pattern=${p}`,
+);
+for (const files of [['portable', 'legacy', 'native', 'properties', 'cli'], windows ? ['windows'] : []]) {
   if (files.length === 0) continue;
   const tests = files.map((f) => `test/${f}.test.js`);
   const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...skipped, ...tests], {
