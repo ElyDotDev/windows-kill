@@ -874,8 +874,8 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  *
  * A service that doesn't answer: Windows gives its control handler 30 seconds to return, or what the machine's
  * ServicesPipeTimeout setting says, and the call can't return before. Seen on Windows Server 2022 and 2025: it takes
- * twice as long for a service with a process of its own, which Windows then ends by itself, and longer still while the
- * service's process is busy with another control. A hanging service in another process doesn't hold it up. Such a stop
+ * twice as long for a service that is alone in its process, which Windows then ends by itself, and longer still while
+ * that process is busy with another control. A hanging service in another process doesn't hold it up. Such a stop
  * was asked for, but whether the service acts on it isn't known. Since 4.0.0-beta.22 it is WK_REQUESTED as any other,
  * with win32_error ERROR_SERVICE_REQUEST_TIMEOUT (1053), and the wait and the force follow; before, it was
  * WK_ERR_SYSTEM, with neither. So:

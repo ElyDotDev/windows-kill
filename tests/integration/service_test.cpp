@@ -11,7 +11,7 @@
  *     first and the last.
  * With "unanswered" for the last arguments, only services whose control handler doesn't return from the stop, all at
  * once, since Windows holds each stop up for its own time limit (30 s; 120 s on GitHub's runners), and twice that when
- * the service has a process of its own:
+ * the service is alone in its process:
  *   - WK_REQUESTED with ERROR_SERVICE_REQUEST_TIMEOUT, in the result and the trace, with a wait or none.
  *   - the wait then sees a service that answers late stop, and reports one that never does as still running.
  *   - a cancel set meanwhile ends the wait at once.
@@ -258,7 +258,9 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
         c.got_other = CreateEventW(nullptr, TRUE, FALSE, (L"Global\\" + c.name + L"-200").c_str());
         CHECK(c.answer != nullptr && c.got_stop != nullptr && c.got_other != nullptr);
         const bool shared = c.type == SERVICE_WIN32_SHARE_PROCESS;
-        if (install(manager, c.name, exe + (shared ? L" blocks-shared " + c.name : L" blocks"), c.type)) {
+        const std::wstring companion = c.name + L"-companion";
+        const std::wstring command = exe + (shared ? L" blocks-shared " + c.name + L" " + companion : L" blocks");
+        if (install(manager, c.name, command, c.type) && (!shared || install(manager, companion, command, c.type))) {
             c.process = process_of(manager, c.name);
             CHECK(c.process != nullptr);
             if (c.queued) {
@@ -301,6 +303,7 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
         CHECK(label != L"never" || c.waited_ms >= 900);
         CHECK(label != L"cancel" || c.waited_ms < 5000);
         uninstall(manager, c.name);
+        uninstall(manager, c.name + L"-companion"); /* of a shared process only: it is still running */
         for (const HANDLE handle : {c.answer, c.got_stop, c.got_other, c.process}) {
             if (handle != nullptr) {
                 CloseHandle(handle);

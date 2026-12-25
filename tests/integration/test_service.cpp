@@ -6,8 +6,8 @@
  *   blocks         its handler returns from SERVICE_CONTROL_STOP, and the service stops, only once the event
  *                  Global\\<service name> is set: until then the stop has no answer. The same for control 200. Each
  *                  sets Global\\<service name>-<control> when it gets there
- *   blocks-shared <service name>  as blocks, as a service that shares its process (it needs its name, and has a command
- *                  line, so a process, of its own)
+ *   blocks-shared <service name> <companion>  as blocks, sharing its process with the service <companion>, which only
+ *                  runs: Windows ends the process of a service that is alone in it
  */
 #include <windows.h>
 
@@ -72,17 +72,34 @@ void WINAPI service_main(DWORD, LPWSTR* argv) {
     report(SERVICE_STOPPED);
 }
 
+/* The other service of a shared process: it runs, and takes no stop. */
+DWORD WINAPI on_companion_control(DWORD, DWORD, LPVOID, LPVOID) {
+    return NO_ERROR;
+}
+
+void WINAPI companion_main(DWORD, LPWSTR* argv) {
+    const SERVICE_STATUS_HANDLE handle = RegisterServiceCtrlHandlerExW(argv[0], on_companion_control, nullptr);
+    SERVICE_STATUS status{};
+    status.dwServiceType = g_type;
+    status.dwCurrentState = SERVICE_RUNNING;
+    SetServiceStatus(handle, &status);
+    Sleep(INFINITE);
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
     g_hangs = argc >= 2 && std::wcscmp(argv[1], L"hangs") == 0;
     g_slow = argc >= 2 && std::wcscmp(argv[1], L"slow") == 0;
     g_blocks = argc >= 2 && std::wcsncmp(argv[1], L"blocks", 6) == 0;
-    if (argc >= 2 && std::wcscmp(argv[1], L"blocks-shared") == 0) {
+    const bool shared = argc == 4 && std::wcscmp(argv[1], L"blocks-shared") == 0;
+    if (shared) {
         g_type = SERVICE_WIN32_SHARE_PROCESS;
     }
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     wchar_t name[] = L"";
-    const SERVICE_TABLE_ENTRYW table[] = {{argc >= 3 ? argv[2] : name, service_main}, {nullptr, nullptr}};
+    const SERVICE_TABLE_ENTRYW table[] = {{shared ? argv[2] : name, service_main},
+                                          {shared ? argv[3] : nullptr, shared ? companion_main : nullptr},
+                                          {nullptr, nullptr}};
     return StartServiceCtrlDispatcherW(table) ? 0 : 1;
 }
