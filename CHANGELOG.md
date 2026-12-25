@@ -101,6 +101,7 @@ Still a beta: details may change before 4.0.0.
 - `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
 - The npm package's weekly mutation testing runs on Windows too, with the tests that send. A guard lets a changed send through only to a PID that the tests started or that no process has. On Windows it runs only in CI, as a PID can be another process's once the test's own has exited. New tests cover what it showed untested in loading the addon and in the 0.3 interface.
+- The Java package's cancel test passed also when the cancel never reached the library: it stopped looking long before `forceAfter` was over. It now looks until after that.
 - CI has one check that says whether all of its jobs passed, `CI result`. A new or renamed job fails it until it is in that job's list (`scripts/ci-result.py`).
 - The npm and Python tests on macOS are a workflow of their own, once a week. Often no macOS runner came, and CI was then red though every job that ran had passed. Every pull request still checks the Python package's types for macOS.
 - `scripts/check-commit-msg.sh` doesn't count the ` (#123)` that GitHub adds to the title of a squash merge, so a title of 100 characters still passes after the merge.
