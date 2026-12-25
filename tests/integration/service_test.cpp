@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <string>
 
+#include "send_helpers.hpp"
 #include "test_support.hpp"
 #include "windows_kill.h"
 
@@ -206,7 +207,14 @@ int wmain(int argc, wchar_t* argv[]) {
 
     if (install(manager, hangs, exe + L" hangs")) {
         const wk_wait_options wait{sizeof(wk_wait_options), 10000, 1000, 0};
-        const wk_status status = wk_stop_service(hangs.c_str(), nullptr, &wait, nullptr, &r);
+        const TraceLog trace;
+        const wk_options traced{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_DEBUG_TRACE, 0};
+        const wk_status status = wk_stop_service(hangs.c_str(), &traced, &wait, nullptr, &r);
+        CHECK(trace.lines.size() == 2);
+        CHECK(trace.has_one("[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=" + std::to_string(r.pid), r.pid,
+                            0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED));
+        CHECK(trace.has_one("[windows-kill] method=terminate (force_after) status=0 win32_error=0", r.pid, WK_SIGKILL,
+                            WK_METHOD_TERMINATE, WK_TRACE_DELIVERED));
         std::printf("stop a service that hangs, force_after 1000: status=%d forced=%u exited=%d\n", status, r.forced,
                     r.exited);
         CHECK(status == WK_REQUESTED && r.forced == 1 && r.exited == 1);
