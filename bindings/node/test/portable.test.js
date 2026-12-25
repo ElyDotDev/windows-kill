@@ -499,6 +499,8 @@ test('a signal that is not supported comes before an exited ChildProcess', async
   const child = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' });
   await new Promise((resolve) => child.once('exit', resolve));
   const sent = t.mock.method(process, 'kill', () => true);
+  // Aborted, the library is asked, with the PID: one that nobody has, since the child's may be another process's by now.
+  const gone = { pid: noSuchPid, exitCode: 0 };
   const cancelSignal = AbortSignal.abort();
   const wrong = isWindows ? 'SIGHUP' : 'SIGCLOSE';
   for (const [call, callSync, unsupported, status] of /** @type {const} */ ([
@@ -515,7 +517,7 @@ test('a signal that is not supported comes before an exited ChildProcess', async
     for (const signal of ['SIGINT', 9]) {
       await assert.rejects(call(child, signal), { code: 'ESRCH' });
       assert.throws(() => callSync(child, signal), { code: 'ESRCH' });
-      await assert.rejects(call(child, signal, { cancelSignal }), { code: 'ABORT_ERR' });
+      await assert.rejects(call(gone, signal, { cancelSignal }), { code: 'ABORT_ERR' });
       assert.equal((await call(child, signal, { reject: false }))[status], 'no-such-process');
       assert.equal(callSync(child, signal, { reject: false })[status], 'no-such-process');
     }

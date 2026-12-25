@@ -6,8 +6,8 @@ BeforeAll {
     $module = Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1'
     Import-Module $module -Force
 
-    # ping in a hidden console of its own (CreateNoWindow), returned once it printed its first line, which
-    # comes after it set its Ctrl handler.
+    # ping in a hidden console of its own (CreateNoWindow), returned once it printed its first reply: it sets its
+    # Ctrl handler after its header, the first line that isn't empty, and before that reply.
     function Start-Target {
         $info = [System.Diagnostics.ProcessStartInfo]::new('ping', '-n 60 127.0.0.1')
         $info.UseShellExecute = $false
@@ -15,7 +15,12 @@ BeforeAll {
         $info.RedirectStandardOutput = $true
         $p = [System.Diagnostics.Process]::Start($info)
         $script:started.Add($p)
-        while ($p.StandardOutput.ReadLine() -eq '') { }
+        for ($texts = 0; $texts -lt 2) {
+            $line = $p.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(30000)) { throw "ping printed $texts of 2 lines, and nothing more within 30 s" }
+            if ($null -eq $line.Result) { throw 'ping ended before it printed a reply' }
+            if ($line.Result -ne '') { $texts++ }
+        }
         $p
     }
     $script:started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()

@@ -2,9 +2,12 @@
 //! and goes on, which makes it a process that ignores the signal.
 #![cfg(windows)]
 
+use std::io::{BufRead, BufReader, Read};
+use std::ops::{Deref, DerefMut};
 use std::os::windows::io::AsHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use windows_kill::{
@@ -14,21 +17,58 @@ use windows_kill::{
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// ping for 30 s.
-fn ping() -> Child {
-    let child = Command::new("ping")
-        .args(["-n", "30", "127.0.0.1"])
-        .stdout(Stdio::null())
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .expect("start ping");
-    std::thread::sleep(Duration::from_millis(500)); // its console and Ctrl handler are set up
-    child
+/// A process a test started. It ends with the test, passed or failed, and so does what it started.
+struct Target(Child);
+
+impl Deref for Target {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
 }
 
-fn end(mut child: Child) {
-    let _ = child.kill();
-    let _ = child.wait();
+impl DerefMut for Target {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        let _ = kill_tree_child(&self.0, Signal::Kill, &Options::new());
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Starts ping, or a cmd that runs it, in a console of its own. Returned once ping printed its first reply: it
+/// sets its Ctrl handler after its header, the first line that isn't empty, and before that reply.
+fn start(program: &str, args: &[&str]) -> Target {
+    let child = Command::new(program)
+        .args(args)
+        .stdout(Stdio::piped())
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .unwrap_or_else(|e| panic!("start {program}: {e}"));
+    let mut target = Target(child);
+    let mut out = BufReader::new(target.stdout.take().unwrap());
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let lines = out.by_ref().split(b'\n').map_while(Result::ok);
+        let replied = lines.filter(|line| line != b"\r").nth(1).is_some();
+        let _ = sender.send((replied, out.into_inner()));
+    });
+    let (replied, out) = receiver
+        .recv_timeout(Duration::from_secs(30))
+        .expect("ping printed no reply within 30 s");
+    assert!(replied, "{program} ended before ping printed a reply");
+    target.stdout = Some(out); // left open: ping goes on printing
+    target
+}
+
+/// ping for 30 s.
+fn ping() -> Target {
+    start("ping", &["-n", "30", "127.0.0.1"])
 }
 
 #[test]
@@ -37,7 +77,6 @@ fn ctrl_c_and_the_wait() {
     let outcome = kill(child.id(), Signal::Int, &Options::new().wait(Duration::from_secs(10))).unwrap();
     assert_eq!(outcome.exited, Some(true));
     assert!(!outcome.forced);
-    end(child);
 }
 
 #[test]
@@ -66,7 +105,6 @@ fn force_after_ends_one_that_ignores_it() {
     .unwrap();
     assert_eq!((outcome.forced, outcome.exited), (true, Some(true)));
     assert!(began.elapsed() < Duration::from_secs(5));
-    end(child);
 }
 
 #[test]
@@ -91,7 +129,6 @@ fn through_a_childs_handle() {
         (outcome.pid, outcome.forced, outcome.exited),
         (child.id(), true, Some(true))
     );
-    end(child);
 }
 
 #[test]
@@ -122,24 +159,17 @@ fn cancel_ends_the_wait_and_nothing_is_forced() {
     assert_eq!(error.kind, ErrorKind::Cancelled);
     let error = kill_tree(child.id(), Signal::Break, &options).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Cancelled);
-    end(child);
 }
 
 #[test]
 fn a_tree_skips_its_cmd_and_ends_with_its_child() {
-    let child = Command::new("cmd")
-        .args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"])
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .expect("start cmd");
-    std::thread::sleep(Duration::from_millis(1000));
+    let child = start("cmd", &["/d", "/c", "ping", "-n", "30", "127.0.0.1"]);
     let tree = kill_tree_child(&child, Signal::Int, &Options::new().wait(Duration::from_secs(10))).unwrap();
     assert_eq!(tree.processes.len(), 2, "{tree:?}");
     let (ping, cmd) = (&tree.processes[0], &tree.processes[1]);
     assert_eq!((cmd.pid, cmd.skipped), (child.id(), true));
     assert!(!ping.skipped);
     assert!(tree.ok(), "{tree:?}");
-    end(child);
 }
 
 /// The children an exited process left running are reached through its handle, which a waited-for `Child` keeps.
@@ -226,5 +256,4 @@ fn the_carried_helper_runs() {
         (outcome.method, outcome.exited),
         (Some(windows_kill::Method::Helper), Some(true))
     );
-    end(child);
 }

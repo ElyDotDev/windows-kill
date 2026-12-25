@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -11,16 +12,51 @@ namespace WindowsKill.Tests;
 
 // Real processes: ping in a console of its own. It exits on Ctrl+C; on Ctrl+Break it prints its statistics
 // and goes on, which makes it a process that ignores the signal.
-public sealed class ProcessKillerTests
+public sealed class ProcessKillerTests : IDisposable
 {
-    private static Process Start(string file, string arguments)
+    private readonly List<Process> _started = new();
+
+    // In a console of its own, without a window.
+    private Process Start(string file, string arguments)
     {
-        var p = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Minimized })!;
-        Thread.Sleep(1000); // its console and Ctrl handler are set up
+        var p = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        _started.Add(p);
         return p;
     }
 
-    private static Process Ping() => Start("ping", "-n 30 127.0.0.1");
+    // ping, or a cmd that runs it, returned once ping printed its first reply: it sets its Ctrl handler after its
+    // header, the first line that isn't empty, and before that reply.
+    private Process StartPing(string file, string arguments)
+    {
+        var p = Start(file, arguments);
+        for (int texts = 0; texts < 2;)
+        {
+            var line = p.StandardOutput.ReadLineAsync();
+            Assert.True(line.Wait(30000), $"ping printed {texts} of 2 lines, and nothing more within 30 s");
+            Assert.True(line.Result != null, $"{file} ended before ping printed a reply");
+            if (line.Result != "")
+                texts++;
+        }
+        return p;
+    }
+
+    private Process Ping() => StartPing("ping", "-n 30 127.0.0.1");
+
+    private Process CmdWithPing() => StartPing("cmd", "/d /c ping -n 30 127.0.0.1");
+
+    // What a failed test left running, and what that started.
+    public void Dispose()
+    {
+        foreach (var p in _started)
+        {
+            try
+            {
+                p.Kill(entireProcessTree: true);
+                p.WaitForExit();
+            }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { } // disposed by its test, or exiting
+        }
+    }
 
     private static void End(Process p)
     {
@@ -328,7 +364,7 @@ public sealed class ProcessKillerTests
     [Fact]
     public void ATreeSkipsItsCmdAndEndsWithItsChild()
     {
-        var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
+        var p = CmdWithPing();
         var tree = ProcessKiller.KillTree(p, Signal.Int, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
         Assert.Equal(2, tree.Processes.Count);
         Assert.True(tree.Ok);
@@ -341,7 +377,7 @@ public sealed class ProcessKillerTests
     public void ATreeWithAProcessNotSignaledThrows()
     {
         // The window method doesn't send Ctrl+C: the ping fails, the cmd.exe above it is skipped.
-        var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
+        var p = CmdWithPing();
         var e = Assert.Throws<KillTreeException>(() => ProcessKiller.KillTree(p, Signal.Int, new KillOptions { Methods = Methods.Window }));
         var failed = Assert.IsType<WindowsKillException>(Assert.Single(e.InnerExceptions));
         Assert.Equal(KillStatus.MethodUnavailable, failed.Status);
@@ -406,7 +442,7 @@ public sealed class ProcessKillerTests
     [Fact]
     public void ATreeWhoseRootHasExitedNeedsAHandleFromBefore()
     {
-        var p = Start("cmd", "/d /c \"ping -n 30 127.0.0.1 >nul\"");
+        var p = CmdWithPing();
         using var without = Process.GetProcessById(p.Id);
         using var with = Process.GetProcessById(p.Id);
         _ = with.SafeHandle;

@@ -666,17 +666,10 @@ test('a detached child ignores Ctrl+C, and the result says so', options, async (
   // detached: a new process group with no console of its own, which Windows starts with Ctrl+C off.
   // Node itself, so the child has the caller's architecture: an x64 Node emulated on ARM64 can't reach a
   // native ARM64 one (ping, say) without a console.
-  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
-    detached: true,
-    stdio: 'ignore',
-    env: targetEnv(),
-  });
-  started([], child);
+  const code = "console.log('ready ' + process.pid); setTimeout(() => {}, 30000)";
+  const { child, pids } = await startReady(process.execPath, ['-e', code], 1, { detached: true, windowsHide: false });
   t.after(() => {
-    child.kill();
-  });
-  await new Promise((resolve) => {
-    setTimeout(resolve, 1500);
+    cleanup(pids);
   });
   const result = wk.killSync(/** @type {number} */ (child.pid), 'SIGINT', { reject: false });
   assert.equal(result.status, 'ok', JSON.stringify(result));
