@@ -1,0 +1,72 @@
+# The npm and Python packages' tests on macOS, where kill is process.kill and os.kill, weekly. Not in ci.yml: often no
+# macOS runner comes, and CI was then red though every job that ran had passed. Lint, types and format don't depend on
+# the system, so CI's Linux jobs check them (Python's types for macOS too).
+name: macOS
+
+on:
+  pull_request:
+    paths: [.github/workflows/macos.yml]
+  schedule:
+    - cron: '17 5 * * 4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: npm package on macOS (Node 24)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bindings/node
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm test
+
+  python:
+    name: Python package on macOS (Python 3.x)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+      # The dev tools from uv.lock, each checked against its hash.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: |
+          uv export --locked --only-group dev --no-emit-project --no-header --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+      - run: python -m build --wheel
+      # The wheel just built, by its own hash: nothing from PyPI, and nothing else under its name.
+      - run: |
+          wheel="$(ls "$PWD"/dist/*.whl)"
+          echo "windows-kill @ file://$wheel --hash=sha256:$(shasum -a 256 "$wheel" | cut -d' ' -f1)" > "$RUNNER_TEMP/wheel.txt"
+          python -m pip install --no-deps --require-hashes -r "$RUNNER_TEMP/wheel.txt"
+      - run: python -m pytest

@@ -28,7 +28,8 @@ jobs:
           fetch-depth: 0
       - name: Check
         env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
+          # The title a squash merge gives the commit: GitHub adds the number.
+          PR_TITLE: ${{ github.event.pull_request.title }} (#${{ github.event.pull_request.number }})
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |

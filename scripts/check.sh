@@ -75,6 +75,7 @@ check_python() {
     step "python: ruff format" uv run -q --locked --group dev ruff format --check .
     step "python: mypy" uv run -q --locked --group dev mypy
     step "python: mypy (win32)" uv run -q --locked --group dev mypy --platform win32
+    step "python: mypy (darwin)" uv run -q --locked --group dev mypy --platform darwin
     step "python: pytest" uv run -q --locked --group dev pytest -q
     step "python: samples" "$repo/scripts/check-samples.py" python
     step "python: wheel" bash -c 'rm -rf dist && uv run -q --locked --group dev python -m build --wheel >/dev/null &&
