@@ -6,8 +6,9 @@ set -euo pipefail
 # Lines of `git diff --name-status`. Only a new or changed text counts as docs: the packages ship their README, so
 # one that is gone (or renamed: --no-renames shows it as gone) can break a build.
 docs='^[AM]\s+((docs|\.claude|\.github/ISSUE_TEMPLATE)/|.*\.md$)'
-# What the recipes build or install: a new source file changes CMakeLists.txt.
-packaging='^.\s+((packaging|cmake|include|resources)/|(CMakeLists\.txt|scripts/make-packages\.ps1)$)'
+# What the recipes build or install: a new source file changes CMakeLists.txt. Any file that is gone counts, since
+# they also pick single files, such as LICENSE.
+packaging='^D|^.\s+((packaging|cmake|include|resources)/|(CMakeLists\.txt|scripts/make-packages\.ps1)$)'
 node='^.\s+bindings/node/'
 ci='^.\s+(scripts/ci-changes\.sh|\.github/workflows/ci\.yml)$'
 
@@ -48,7 +49,8 @@ done
 expect $'M\tbindings/node/src/index.ts' "code=true packaging=false node=true"
 expect $'M\tREADME.md\nM\tdocs/recipes.md\nA\tbindings/node/README.md\nM\tpackaging/README.md' "code=false packaging=false node=false"
 expect $'M\tREADME.md\nM\tsrc/core/api.cpp' "code=true packaging=false node=false"
-expect $'D\tbindings/rust/README.md' "code=true packaging=false node=false"
+expect $'D\tbindings/rust/README.md' "code=true packaging=true node=false"
+expect $'D\tLICENSE\nA\tLICENSE.txt' "code=true packaging=true node=false"
 expect "" "code=true packaging=false node=false"
 
 # full: every version and platform; a pull request leaves out those that repeat the others.
