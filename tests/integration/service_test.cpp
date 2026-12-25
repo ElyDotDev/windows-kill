@@ -15,7 +15,8 @@
  *   - WK_REQUESTED with ERROR_SERVICE_REQUEST_TIMEOUT, in the result and the trace, with a wait or none.
  *   - the wait then sees a service that answers late stop, and reports one that never does as still running.
  *   - a cancel set meanwhile ends the wait at once.
- *   - force_after asked for on one with a process of its own: Windows has ended that by then.
+ *   - force_after on one with a process of its own: Windows has ended that by then, so the library ends nothing.
+ *   - the same for one that never got the stop, as it was busy with another control all the time.
  * Installing a service needs administrator rights: without them the test says so and passes (CI runs it elevated).
  *
  * Usage: wk_service_test.exe <wk_test_service.exe> [windows-kill.exe <scratch dir> | unanswered]
@@ -166,8 +167,12 @@ struct Unanswered {
     wk_wait_options wait;
     bool answer_late; /* the handler returns once Windows has given up on it: the trace's line tells when */
     bool cancel;      /* the cancel is set while the stop has no answer */
+    bool queued;      /* the handler is busy with another control from before the stop, so it never gets the stop */
     std::wstring name{};
     HANDLE answer = nullptr;
+    HANDLE got_stop = nullptr;
+    HANDLE got_other = nullptr;
+    HANDLE process = nullptr;
     wk_process_result r{};
     ULONGLONG asked_ms = 0; /* from the call to the trace's line */
     ULONGLONG waited_ms = 0;
@@ -210,25 +215,55 @@ void stop_unanswered(Unanswered& c) {
     wk_cancel_free(cancel);
 }
 
+/* Sends the service a control of the user's own, which its handler never returns from; back once it is there. */
+std::thread keep_busy(SC_HANDLE manager, const Unanswered& c) {
+    std::thread sender([manager, &c] {
+        SC_HANDLE service = OpenServiceW(manager, c.name.c_str(), SERVICE_USER_DEFINED_CONTROL);
+        SERVICE_STATUS status{};
+        ControlService(service, 200, &status);
+        CloseServiceHandle(service);
+    });
+    CHECK(WaitForSingleObject(c.got_other, 10000) == WAIT_OBJECT_0);
+    return sender;
+}
+
+/* The process of the service, to see how it ended. */
+HANDLE process_of(SC_HANDLE manager, const std::wstring& name) {
+    SC_HANDLE service = OpenServiceW(manager, name.c_str(), SERVICE_QUERY_STATUS);
+    SERVICE_STATUS_PROCESS status{};
+    DWORD needed = 0;
+    QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&status), sizeof(status), &needed);
+    CloseServiceHandle(service);
+    return OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, status.dwProcessId);
+}
+
 void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
     const auto wait = [](uint32_t wait_ms, uint32_t force_after_ms = WK_NO_FORCE) {
         return wk_wait_options{sizeof(wk_wait_options), wait_ms, force_after_ms, 0};
     };
     Unanswered cases[] = {
-        {L"no-wait", SERVICE_WIN32_SHARE_PROCESS, wait(WK_NO_WAIT), false, false},
-        {L"never", SERVICE_WIN32_SHARE_PROCESS, wait(1000), false, false},
-        {L"late", SERVICE_WIN32_SHARE_PROCESS, wait(20000), true, false},
-        {L"cancel", SERVICE_WIN32_SHARE_PROCESS, wait(60000), false, true},
-        {L"force", SERVICE_WIN32_OWN_PROCESS, wait(20000, 10000), false, false},
+        {L"no-wait", SERVICE_WIN32_SHARE_PROCESS, wait(WK_NO_WAIT), false, false, false},
+        {L"never", SERVICE_WIN32_SHARE_PROCESS, wait(1000), false, false, false},
+        {L"late", SERVICE_WIN32_SHARE_PROCESS, wait(20000), true, false, false},
+        {L"cancel", SERVICE_WIN32_SHARE_PROCESS, wait(60000), false, true, false},
+        {L"force", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, false},
+        {L"queued", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, true},
     };
     std::vector<std::thread> threads;
     wk_set_trace(on_unanswered, nullptr);
     for (Unanswered& c : cases) {
         c.name = std::wstring(L"wk-test-unanswered-") + c.label + L"-" + std::to_wstring(GetCurrentProcessId());
         c.answer = CreateEventW(nullptr, TRUE, FALSE, (L"Global\\" + c.name).c_str());
-        CHECK(c.answer != nullptr);
+        c.got_stop = CreateEventW(nullptr, TRUE, FALSE, (L"Global\\" + c.name + L"-1").c_str());
+        c.got_other = CreateEventW(nullptr, TRUE, FALSE, (L"Global\\" + c.name + L"-200").c_str());
+        CHECK(c.answer != nullptr && c.got_stop != nullptr && c.got_other != nullptr);
         const bool shared = c.type == SERVICE_WIN32_SHARE_PROCESS;
-        if (install(manager, c.name, exe + (shared ? L" blocks-shared" : L" blocks"), c.type)) {
+        if (install(manager, c.name, exe + (shared ? L" blocks-shared " + c.name : L" blocks"), c.type)) {
+            c.process = process_of(manager, c.name);
+            CHECK(c.process != nullptr);
+            if (c.queued) {
+                threads.push_back(keep_busy(manager, c));
+            }
             threads.emplace_back([&c] {
                 stop_unanswered(c);
             });
@@ -252,14 +287,24 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
               c.event.win32_error == ERROR_SERVICE_REQUEST_TIMEOUT);
         CHECK(c.line == "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=" + std::to_string(r.pid) +
                             " win32_error=1053 (no answer)");
-        CHECK(r.forced == 0); /* not even in the "force" case: Windows has ended that process itself */
         const std::wstring label = c.label;
-        CHECK(r.exited == (label == L"no-wait" ? -1 : label == L"late" || label == L"force" ? 1 : 0));
+        const bool to_force = c.wait.force_after_ms != WK_NO_FORCE;
+        CHECK(r.exited == (label == L"no-wait" ? -1 : label == L"late" || to_force ? 1 : 0));
+        CHECK(WaitForSingleObject(c.got_stop, 0) == (c.queued ? WAIT_TIMEOUT : WAIT_OBJECT_0));
+        CHECK(r.forced == 0);
+        if (to_force) { /* Windows ended the process, with exit code 0. The library's force would have given it 1 */
+            DWORD code = STILL_ACTIVE;
+            CHECK(WaitForSingleObject(c.process, 5000) == WAIT_OBJECT_0 && GetExitCodeProcess(c.process, &code));
+            std::printf("  its process ended with exit code %lu\n", code);
+            CHECK(code == 0);
+        }
         CHECK(label != L"never" || c.waited_ms >= 900);
         CHECK(label != L"cancel" || c.waited_ms < 5000);
         uninstall(manager, c.name);
-        if (c.answer != nullptr) {
-            CloseHandle(c.answer);
+        for (const HANDLE handle : {c.answer, c.got_stop, c.got_other, c.process}) {
+            if (handle != nullptr) {
+                CloseHandle(handle);
+            }
         }
     }
 }
@@ -277,7 +322,7 @@ int wmain(int argc, wchar_t* argv[]) {
         wchar_t event[32] = L"";
         GetEnvironmentVariableW(L"GITHUB_EVENT_NAME", event, 32);
         if (std::wstring(event) == L"pull_request") {
-            std::printf("skipped on a pull request: it takes 4 minutes on GitHub's runners\n");
+            std::printf("skipped on a pull request: it takes 6 minutes on GitHub's runners\n");
             return kSkipped;
         }
         SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE);

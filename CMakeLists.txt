@@ -475,7 +475,7 @@ if(WK_BUILD_TESTS)
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
-        # Services that don't answer their stop: 4 minutes on GitHub's runners, 1 with Windows' own time limit. So once,
+        # Services that don't answer their stop: 6 minutes on GitHub's runners, 1.5 with Windows' own limit. So once,
         # in the 64-bit build, and it skips itself on a pull request: a push, the scheduled runs and one by hand run it.
         if(CMAKE_SIZEOF_VOID_P EQUAL 8)
             add_test(NAME service_unanswered COMMAND wk_service_test $<TARGET_FILE:wk_test_service> unanswered)

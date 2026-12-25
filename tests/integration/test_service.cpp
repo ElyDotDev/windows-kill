@@ -4,8 +4,10 @@
  *   slow   as stops, but half a second after SERVICE_CONTROL_STOP: a wait for it is polling by then
  *   hangs  on SERVICE_CONTROL_STOP, reports SERVICE_STOP_PENDING and never stops (for force_after)
  *   blocks         its handler returns from SERVICE_CONTROL_STOP, and the service stops, only once the event
- *                  Global\\<service name> is set: until then the stop has no answer
- *   blocks-shared  as blocks, as a service that shares its process
+ *                  Global\\<service name> is set: until then the stop has no answer. The same for control 200. Each
+ *                  sets Global\\<service name>-<control> when it gets there
+ *   blocks-shared <service name>  as blocks, as a service that shares its process (it needs its name, and has a command
+ *                  line, so a process, of its own)
  */
 #include <windows.h>
 
@@ -19,6 +21,7 @@ HANDLE g_stop = nullptr;
 bool g_hangs = false;
 bool g_slow = false;
 bool g_blocks = false;
+constexpr DWORD kBusyControl = 200; /* one of the user's own: 128 to 255 */
 DWORD g_type = SERVICE_WIN32_OWN_PROCESS;
 std::wstring g_name;
 
@@ -32,13 +35,20 @@ void report(DWORD state, DWORD wait_hint = 0) {
 }
 
 DWORD WINAPI on_control(DWORD control, DWORD, LPVOID, LPVOID) {
-    if (control == SERVICE_CONTROL_STOP && g_blocks) {
-        const HANDLE answer = OpenEventW(SYNCHRONIZE, FALSE, (L"Global\\" + g_name).c_str());
-        if (answer != nullptr) { /* without it, the stop is answered at once and the test fails */
-            WaitForSingleObject(answer, INFINITE);
+    if (g_blocks && (control == SERVICE_CONTROL_STOP || control == kBusyControl)) {
+        const std::wstring event = L"Global\\" + g_name;
+        if (const HANDLE got =
+                OpenEventW(EVENT_MODIFY_STATE, FALSE, (event + L"-" + std::to_wstring(control)).c_str())) {
+            SetEvent(got);
+            CloseHandle(got);
+        }
+        if (const HANDLE answer = OpenEventW(SYNCHRONIZE, FALSE, event.c_str())) {
+            WaitForSingleObject(answer, INFINITE); /* no event: answered at once, and the test fails */
             CloseHandle(answer);
         }
-        SetEvent(g_stop);
+        if (control == SERVICE_CONTROL_STOP) {
+            SetEvent(g_stop);
+        }
     } else if (control == SERVICE_CONTROL_STOP) {
         report(SERVICE_STOP_PENDING, 60000);
         if (!g_hangs) {
@@ -73,6 +83,6 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     wchar_t name[] = L"";
-    const SERVICE_TABLE_ENTRYW table[] = {{name, service_main}, {nullptr, nullptr}};
+    const SERVICE_TABLE_ENTRYW table[] = {{argc >= 3 ? argv[2] : name, service_main}, {nullptr, nullptr}};
     return StartServiceCtrlDispatcherW(table) ? 0 : 1;
 }
