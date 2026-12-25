@@ -534,8 +534,8 @@ jobs:
           $app = "$env:RUNNER_TEMP/npm-app"
           New-Item -ItemType Directory $app | Out-Null
           Set-Content "$app/package.json" '{ "name": "wk-npm-app", "private": true }'
-          # zizmor: ignore[adhoc-packages] the .tgz this run built and ships, which has no dependencies
-          npm install --prefix $app --no-audit --no-fund --ignore-scripts (Get-Item ../../shipped/*.tgz).FullName
+          # The .tgz this run built and ships, which has no dependencies.
+          npm install --prefix $app --no-audit --no-fund --ignore-scripts (Get-Item ../../shipped/*.tgz).FullName # zizmor: ignore[adhoc-packages]
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$app/node_modules/.bin/windows-kill.cmd" --version
           if ($LASTEXITCODE -ne 0) { throw "windows-kill --version exited with $LASTEXITCODE" }
