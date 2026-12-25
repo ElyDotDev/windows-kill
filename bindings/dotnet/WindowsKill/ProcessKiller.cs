@@ -370,7 +370,10 @@ public static class ProcessKiller
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the process's handle:
     /// while it is open, its PID can't go to another process. For a process this one didn't start, .NET opens the
-    /// handle with full access; a process that refuses it is <see cref="KillStatus.Permission"/>.</summary>
+    /// handle with full access; a process that refuses it is <see cref="KillStatus.Permission"/>, and one that has
+    /// exited is <see cref="KillStatus.NoSuchProcess"/>. It opens it by its PID, now or when you read
+    /// <see cref="Process.SafeHandle"/>: do that while the process runs, before its PID can be another's.</summary>
+    /// <exception cref="InvalidOperationException"><paramref name="process"/> was never started, or is disposed.</exception>
     public static KillResult Kill(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
@@ -494,7 +497,11 @@ public static class ProcessKiller
 
     /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> for a process you started, through its
     /// handle: while that is open, its PID can't go to another process, also once it has exited. The children it left
-    /// running are then signaled, and its own entry is <see cref="KillStatus.NoSuchProcess"/>. A process on another machine
+    /// running are then signaled, and its own entry is <see cref="KillStatus.NoSuchProcess"/>. A process that exited before
+    /// .NET opened a handle to it (one from <see cref="Process.GetProcessById(int)"/>, say) throws
+    /// <see cref="WindowsKillException"/> with that status, and nothing is sent. But .NET opens it by its PID: if that is
+    /// another process's by then, the signal goes to that one's tree. Read <see cref="Process.SafeHandle"/> while the
+    /// process runs to rule that out, and to reach its children after it has exited. A process on another machine
     /// throws <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/>
     /// does. Added in 4.0.0-beta.16.</summary>
     public static KillTreeResult KillTree(Process process, Signal signal, KillOptions? options = null,
@@ -521,6 +528,7 @@ public static class ProcessKiller
         ArgumentNullException.ThrowIfNull(process);
         if (cancellationToken.IsCancellationRequested)
             return KillAsync(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
         var handle = HandleOf(process); // read here, so a remote process throws at once
         return OnOwnThread(() => Kill(handle, signal, options, cancellationToken));
     }
@@ -539,6 +547,7 @@ public static class ProcessKiller
         ArgumentNullException.ThrowIfNull(process);
         if (cancellationToken.IsCancellationRequested)
             return KillTreeAsync(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
         var handle = TreeHandleOf(process); // read here, so a remote process throws at once
         var processId = process.Id;
         return OnOwnThread(() => KillTree(processId, handle, signal, options, cancellationToken));
@@ -609,6 +618,11 @@ public static class ProcessKiller
         catch (Win32Exception e) when (e.NativeErrorCode == 5) // ERROR_ACCESS_DENIED
         {
             throw new WindowsKillException(KillStatus.Permission, process.Id, KillReason.None, 5);
+        }
+        catch (InvalidOperationException) // it has exited, and .NET held no handle; never by ID, now maybe another's
+        {
+            // For a Process that was never started, Id throws the same InvalidOperationException.
+            throw new WindowsKillException(KillStatus.NoSuchProcess, process.Id, KillReason.None, 0);
         }
     }
 
