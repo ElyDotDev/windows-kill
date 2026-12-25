@@ -69,7 +69,8 @@ extern "C" {
  *     print wk_reason_string(), ignore note bits you don't know. Passing a flag or method bit this
  *     library doesn't know is WK_ERR_INVALID_ARGUMENT, so a newer caller can tell an older DLL lacks it.
  *   - wk_options, wk_result, wk_explanation, wk_wait_options, wk_process_result and wk_tree_result grow at the
- *     end, versioned by struct_size (see each). Every 4.x library takes the 4.0 sizes.
+ *     end, versioned by struct_size (see each). Every 4.x library takes the 4.0 sizes. wk_trace_event grows at the
+ *     end too, but there the library fills the struct and the program only reads it (see its struct_size).
  *   - Values never change meaning or get reused, removed ones included.
  * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
  * send can take up to the helper timeout (10 s), plus close_end_ms for WK_SIGCLOSE. They start and
@@ -221,7 +222,7 @@ typedef uint32_t wk_method;
  * alone is enough. A list without WK_METHOD_DEFAULT is used exactly as given: the flag then only
  * permits a method already listed.
  */
-#define WK_FLAG_DEBUG_TRACE 0x00000001u /* write each attempt to stderr */
+#define WK_FLAG_DEBUG_TRACE 0x00000001u /* write a line per attempt to stderr, or to wk_set_trace's callback */
 /* 0x02 and 0x04 are reserved: ALLOW_STACKWALK and ALLOW_CLOSE_WINDOW, removed before 4.0. Any flag
    not defined here, reserved ones included, makes wk_send return WK_ERR_INVALID_ARGUMENT. */
 
@@ -529,6 +530,86 @@ WK_API const char* WK_CALL wk_version_string(void);
  * writers.
  */
 WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
+
+/*
+ * The debug trace (WK_FLAG_DEBUG_TRACE) in a callback instead of on stderr, for a program that has none to look at,
+ * such as a GUI program or a service. Added in 4.0.0-beta.22.
+ *
+ * What an attempt came to. The numbers are the ones after attempt= in the text. Later 4.x releases may add some.
+ */
+typedef int32_t wk_trace_outcome;
+enum {
+    WK_TRACE_DELIVERED = 0,     /* the signal was sent, or this attempt ended the process */
+    WK_TRACE_NOT_ATTEMPTED = 1, /* the method doesn't apply here, or lacks what it needs; nothing was sent */
+    WK_TRACE_FAILED = 2,        /* it was tried and failed: nothing was sent, or it didn't end the process (also when
+                                   that had just exited by itself) */
+    WK_TRACE_REQUESTED = 3,     /* asked for, but the target may still refuse (as WK_REQUESTED) */
+    WK_TRACE_UNKNOWN = 4        /* a helper's outcome is unknown: the signal may have been sent */
+};
+
+/*
+ * One line of the trace. There are four kinds:
+ *   1. An attempt to send with one method. A send has one for each method it tries, a tree send that for each process.
+ *   2. A forced end, when force_after_ms has passed: signal WK_SIGKILL, method WK_METHOD_TERMINATE.
+ *   3. The end of a cmd.exe at its question (WK_TREE_END_BATCH_PROMPT): the same two values.
+ *   4. A service stop that was asked for: signal 0, method WK_METHOD_SERVICE_CONTROL, outcome WK_TRACE_REQUESTED.
+ */
+typedef struct wk_trace_event {
+    /*
+     * The bytes the library filled. In the result structs the program says how much room it has; here nothing is
+     * asked, and the library passes all it knows:
+     *   - The fields below are there in every 4.x library: a program can read them without a look at struct_size.
+     *   - A field added later comes after them. Before reading one, check that struct_size reaches its end: an older
+     *     library's event stops before it.
+     *   - A larger struct_size than sizeof(wk_trace_event) is a newer library's, and no error. To keep an event, copy
+     *     the smaller of the two sizes, and the text apart.
+     */
+    uint32_t struct_size;
+    uint32_t pid;     /* the process this attempt was for: in a tree, that entry's; for a service, its process,
+                         or 0 if it has none */
+    wk_signal signal; /* what this attempt was to send: WK_SIGBREAK where that goes in place of Ctrl+C
+                         (WK_FLAG_BREAK_IF_CTRL_C_IGNORED); see above for the other kinds */
+    uint32_t method;  /* the wk_method. One that a helper carries out is still that method, not the helper's */
+    wk_trace_outcome outcome;
+    uint32_t win32_error; /* the attempt's own error, 0 if none is known */
+    uint32_t notes;       /* WK_NOTE_* bits the method itself set: OTHERS_MAY_HAVE_RECEIVED, PROCESS_NOT_ENDED. The
+                             others are about the whole send, and only in its result. Always 0 for kinds 2 to 4 */
+    /*
+     * The line as stderr would get it, without the line's end. Never NULL, and valid only until the callback returns.
+     * It is for people to read: its words can change in any release, so use the fields to decide something.
+     */
+    const char* text;
+} wk_trace_event;
+
+typedef void(WK_CALL* wk_trace_fn)(const wk_trace_event* event, void* context);
+
+/*
+ * Sets the function that gets the trace's lines from now on, with the `context` it is given; NULL goes back to stderr.
+ * There is one for the whole process (for each copy of the library in it, if a program has more). It changes only where
+ * the lines go: a call is traced when its options have WK_FLAG_DEBUG_TRACE. While a function is set, nothing is written
+ * to stderr. Works off Windows too, for the calls that attempt something there. Added in 4.0.0-beta.22.
+ *
+ * Threads: it can be called at any time, from any thread. `fn` runs on the thread that made the traced call, before
+ * that call returns; when several threads send, it runs on several at once. A function always gets the context it was
+ * set with. No lock of the library is held while it runs.
+ *
+ * wk_set_trace doesn't wait, also not when it sets NULL: a call that was already running on another thread may be in
+ * the former function, or about to call it, when wk_set_trace returns. So keep the former context (and the DLL the
+ * function is in) until every traced call that began before wk_set_trace returned has returned too, or for good.
+ *
+ * What `fn` must not do:
+ *   - throw a C++ exception or longjmp out of the callback. It runs in the middle of a send, and the program may end
+ *     (std::terminate). wk::set_trace in windows_kill.hpp takes a function that may throw.
+ *   - call this library, wk_set_trace included: a traced send in it would call it again, without end.
+ *   - take long: the call goes on only once it returns, so the next process of a tree gets its signal later, and a wait
+ *     that is running runs out meanwhile.
+ *
+ * What it doesn't get, as stderr doesn't: a call that ends before its first attempt (a wrong argument, a process that
+ * doesn't exist or can't be opened, a cancel), a service stop that was refused, the methods that aren't enabled, the
+ * waiting itself, and wk_explain, which attempts nothing. The helper executables write no trace: what one did is in the
+ * line of the method that started it.
+ */
+WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
 
 /*
  * A process's descendants (its children, their children, and so on), for signaling a process tree one

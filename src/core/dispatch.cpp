@@ -4,6 +4,12 @@
 #include <cstdio>
 #include <vector>
 
+#if defined(_WIN32)
+#  include <windows.h>
+#else
+#  include <mutex>
+#endif
+
 #include "process_util.hpp"
 #include "strategies.hpp"
 
@@ -22,13 +28,52 @@ constexpr std::array<Strategy, 4> kStrategies{{
     {WK_METHOD_TERMINATE, "terminate", terminate, terminate_check},
 }};
 
-void trace(std::uint32_t flags, const char* name, const Outcome& outcome) {
-    if ((flags & WK_FLAG_DEBUG_TRACE) == 0) {
+/* The event's numbers are the ones the text has after attempt=. */
+static_assert(static_cast<int>(Attempt::Delivered) == WK_TRACE_DELIVERED &&
+              static_cast<int>(Attempt::NotAttempted) == WK_TRACE_NOT_ATTEMPTED &&
+              static_cast<int>(Attempt::Failed) == WK_TRACE_FAILED &&
+              static_cast<int>(Attempt::Requested) == WK_TRACE_REQUESTED &&
+              static_cast<int>(Attempt::Unknown) == WK_TRACE_UNKNOWN);
+
+void trace_attempt(const Request& request, const Strategy& strategy, const Outcome& outcome) {
+    if ((request.flags & WK_FLAG_DEBUG_TRACE) == 0) {
         return;
     }
-    std::fprintf(stderr, "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx\n", name,
-                 static_cast<int>(outcome.attempt), static_cast<unsigned long>(outcome.win32_error),
-                 static_cast<unsigned long>(outcome.notes));
+    char text[kTraceText];
+    std::snprintf(text, sizeof(text), "[windows-kill] method=%s attempt=%d win32_error=%lu notes=0x%lx", strategy.name,
+                  static_cast<int>(outcome.attempt), static_cast<unsigned long>(outcome.win32_error),
+                  static_cast<unsigned long>(outcome.notes));
+    trace({0, request.pid, request.sig, strategy.method, static_cast<wk_trace_outcome>(outcome.attempt),
+           outcome.win32_error, outcome.notes, text});
+}
+
+/* wk_set_trace's function and its context, read and written together under the lock. */
+struct TraceTarget {
+    wk_trace_fn fn = nullptr;
+    void* context = nullptr;
+};
+TraceTarget g_trace;
+#if defined(_WIN32)
+SRWLOCK g_trace_lock = SRWLOCK_INIT;
+#else
+std::mutex g_trace_lock;
+#endif
+
+/* Puts `next` in place of the trace's target, or with nullptr only reads it. */
+TraceTarget trace_target(const TraceTarget* next) {
+#if defined(_WIN32)
+    AcquireSRWLockExclusive(&g_trace_lock);
+#else
+    const std::lock_guard<std::mutex> lock(g_trace_lock);
+#endif
+    const TraceTarget target = g_trace;
+    if (next != nullptr) {
+        g_trace = *next;
+    }
+#if defined(_WIN32)
+    ReleaseSRWLockExclusive(&g_trace_lock);
+#endif
+    return target;
 }
 
 /*
@@ -56,6 +101,22 @@ std::uint32_t prepare(Request& request, std::uint32_t methods) {
 }
 
 } // namespace
+
+void trace(wk_trace_event event) noexcept {
+    /* Not sizeof: a 4-byte field after the pointer would leave padding, and the next one would then not change it. */
+    event.struct_size = offsetof(wk_trace_event, text) + sizeof(event.text);
+    const TraceTarget target = trace_target(nullptr);
+    if (target.fn != nullptr) {
+        target.fn(&event, target.context);
+    } else {
+        std::fprintf(stderr, "%s\n", event.text);
+    }
+}
+
+void set_trace(wk_trace_fn fn, void* context) noexcept {
+    const TraceTarget next{fn, context};
+    trace_target(&next);
+}
 
 std::optional<bool> target_ignores_ctrl_c(const Request& request) {
     if (request.process == nullptr) {
@@ -230,7 +291,7 @@ wk_result dispatch_send_with(const Request& caller_request, std::uint32_t method
     const std::uint32_t ctrl_c_note = prepare(request, methods);
     return walk(request, ctrl_c_note, table, count, [&](std::size_t i) {
         const Outcome outcome = table[i].run(request);
-        trace(request.flags, table[i].name, outcome);
+        trace_attempt(request, table[i], outcome);
         return outcome;
     });
 }
