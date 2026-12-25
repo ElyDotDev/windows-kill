@@ -19,6 +19,7 @@ jobs:
     name: Coverity Scan
     if: ${{ github.event_name != 'release' || !github.event.release.prerelease }}
     runs-on: windows-latest
+    timeout-minutes: 60
     env:
       HAVE_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN != '' && secrets.COVERITY_SCAN_EMAIL != '' }}
     defaults:
