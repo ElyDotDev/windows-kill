@@ -6,7 +6,8 @@ Usage: scripts/check-samples.py [c] [node] [python] [rust] [go] [dotnet] [java] 
 
 Samples are compiled, type-checked or bound to their parameters, never run. The `windows-kill` command lines are the
 exception, since only the program itself knows its options: they run off Windows, where windows-kill.exe's code sends
-nothing, and with a PID no process has, which Python's command, sending for real there, reports missing.
+nothing, and with a PID no process has, which Python's command, run as on Windows but sending for real through
+os.kill, reports missing.
 scripts/check.sh and CI run this after building what it needs: the Linux command line in out/check-linux (c), and the
 compiled npm and Java packages (node, java).
 """
@@ -119,7 +120,9 @@ def check_node(tmp: Path) -> None:
 def check_python(tmp: Path) -> None:
     python = BINDINGS / "python"
     uv: list[str | Path] = ["uv", "run", "-q", "--locked", "--group", "dev"]
-    command_lines([python / "README.md"], [*uv, "python", "-m", "windows_kill"], python)
+    # The command refuses off Windows: run it as on Windows, where its kill() still uses os.kill here.
+    command = "import sys, windows_kill.__main__ as cli; sys.platform = 'win32'; sys.exit(cli.main())"
+    command_lines([python / "README.md"], [*uv, "python", "-c", command], python)
     for i, (where, code) in enumerate(samples([python / "README.md"], "python")):
         body = "".join(f"    {line}" for line in code.splitlines(keepends=True))
         file = tmp / f"sample{i}.py"

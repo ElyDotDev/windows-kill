@@ -28,7 +28,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 ## Get it
 - **Command line:** download the zip for your machine from the [releases page](https://github.com/ElyDotDev/windows-kill/releases). `windows-kill.exe` runs on its own, so you can copy just that file wherever you like. (On x64, keep `wk-helper-x86.exe` next to it if you want to signal 32-bit programs.)
 - **Node.js and Electron:** `npm install windows-kill@next`, for Node.js 22.12 or newer. It has no install script. A later 4.x may drop a Node.js version whose support has ended. It also gives you the `windows-kill` command, so `npx windows-kill@next -SIGINT 1234` works with nothing installed. See [bindings/node](bindings/node#readme).
-- **Python:** `pip install --pre windows-kill`. This also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
+- **Python:** `pip install --pre windows-kill`. On Windows, this also gives you the `windows-kill` command. See [bindings/python](bindings/python#readme).
 - **Rust:** the `windows-kill` crate on crates.io. See [bindings/rust](bindings/rust#readme).
 - **Go:** `github.com/ElyDotDev/windows-kill/bindings/go/v4`, without cgo. See [bindings/go](bindings/go#readme).
 - **.NET:** `dotnet add package WindowsKill --prerelease`, the `WindowsKill` package on NuGet. See [bindings/dotnet](bindings/dotnet#readme).

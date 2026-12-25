@@ -1,4 +1,4 @@
-"""The windows-kill command: `python -m windows_kill`, and the `windows-kill` script pip installs.
+"""The windows-kill command: `python -m windows_kill`, and the `windows-kill` script pip installs. Windows only.
 
 The same arguments, messages and exit codes as windows-kill.exe, through this package's kill and kill_tree.
 """
@@ -15,7 +15,6 @@ from ._api import (
     _FLAG_ALLOW_TERMINATE,
     KillResult,
     KillTreeResult,
-    WindowsKillError,
     _describe,
     _finish_tree,
     _prepare,
@@ -317,36 +316,32 @@ def _run_tree(
     options.pop("allow_console_wide", None)
     options.pop("close_ends_process", None)
     wait = None if wait_ms is None else wait_ms / 1000
-    try:
-        if sig == "SIGKILL" and not allowed and sys.platform == "win32":
-            # As the executable: the tree is listed and each process refused, without the terminate flag that
-            # naming SIGKILL sets in kill_tree.
-            request = _prepare(
-                pid,
-                sig,
-                wait=wait,
-                descendants_only=not include_root,
-                end_batch_prompt=end_prompt,
-                tree=True,
-                methods=options.pop("methods", None),
-                trace=options.pop("trace", False),
-                **options,  # type: ignore[arg-type,unused-ignore]
-            )
-            request.flags &= ~_FLAG_ALLOW_TERMINATE
-            result = _finish_tree(_tree(pid, request), False, include_root)
-        else:
-            result = kill_tree(
-                pid,
-                sig,
-                descendants_only=not include_root,
-                end_batch_prompt=end_prompt,
-                wait=wait,
-                reject=False,
-                **options,  # type: ignore[arg-type]
-            )
-    except WindowsKillError as error:  # ENOTSUP: not on this platform
-        print(f"Error: {error}", file=sys.stderr)
-        return _USAGE
+    if sig == "SIGKILL" and not allowed:
+        # As the executable: the tree is listed and each process refused, without the terminate flag that
+        # naming SIGKILL sets in kill_tree.
+        request = _prepare(
+            pid,
+            sig,
+            wait=wait,
+            descendants_only=not include_root,
+            end_batch_prompt=end_prompt,
+            tree=True,
+            methods=options.pop("methods", None),
+            trace=options.pop("trace", False),
+            **options,  # type: ignore[arg-type,unused-ignore]
+        )
+        request.flags &= ~_FLAG_ALLOW_TERMINATE
+        result = _finish_tree(_tree(pid, request), False, include_root)
+    else:
+        result = kill_tree(
+            pid,
+            sig,
+            descendants_only=not include_root,
+            end_batch_prompt=end_prompt,
+            wait=wait,
+            reject=False,
+            **options,  # type: ignore[arg-type]
+        )
     code = 0
     if result.list_status != "ok":
         code = _EXIT_CODES[result.list_status]
@@ -399,9 +394,6 @@ def _run_tree(
 def _run_service(
     name: str, wait_ms: int | None, force_after_ms: int | None, options: dict[str, object], as_json: bool
 ) -> int:
-    if sys.platform != "win32":
-        print("--service is supported on Windows only.", file=sys.stderr)
-        return _USAGE
     try:
         r = stop_service(
             name,
@@ -463,6 +455,9 @@ def _run_service(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the command with argv (sys.argv[1:] by default) and returns its exit code."""
+    if sys.platform != "win32":  # kill() works here; the command's options and output are Windows'
+        print("windows-kill: this command works on Windows only. Here, use kill.", file=sys.stderr)
+        return 1
     # A service name the output's encoding lacks shows as "?", not as a traceback after the stop was asked for.
     # stderr can't fail so: Python always escapes there. stdout is None under pythonw.
     if isinstance(sys.stdout, io.TextIOWrapper) and not sys.stdout.closed:
@@ -565,10 +560,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _usage("Not enough argument.")
     digits = pid_text.lstrip("0") if pid_text.isascii() and pid_text.isdigit() else ""
     pid = int(digits) if 0 < len(digits) <= 10 else 0  # longer can't be a PID (and int() may refuse it)
-    if not 0 < pid <= (0xFFFFFFFF if sys.platform == "win32" else 0x7FFFFFFF):  # as os.kill takes them
+    if not 0 < pid <= 0xFFFFFFFF:
         print(f"Invalid pid: {pid_text}", file=sys.stderr)
         return _USAGE
-    if sys.platform == "win32" and pid & 3:
+    if pid & 3:
         print(f"Invalid pid: {pid_text} (a Windows process ID never has its two low bits set)", file=sys.stderr)
         return _USAGE
     if sig == "0" and (
