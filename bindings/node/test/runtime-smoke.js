@@ -48,12 +48,13 @@ async function startChild(name, ownConsole) {
   } else {
     spawn('node', [childScript, ready, log], { stdio: 'ignore' });
   }
-  for (let i = 0; i < 300 && !existsSync(ready); i++) {
+  // The file can exist before its PID is written.
+  const told = () => (existsSync(ready) ? readFileSync(ready, 'utf8') : '');
+  for (let i = 0; i < 300 && told() === ''; i++) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  // The file can exist before its PID is written.
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  return { pid: Number(readFileSync(ready, 'utf8')), log };
+  if (told() === '') throw new Error(`the target of '${name}' wrote no PID within 30 s`);
+  return { pid: Number(told()), log };
 }
 
 /** @type {string[]} */
