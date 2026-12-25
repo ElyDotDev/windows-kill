@@ -98,6 +98,7 @@ Still a beta: details may change before 4.0.0.
 - The npm and Python tests on macOS are a workflow of their own, once a week. Often no macOS runner came, and CI was then red though every job that ran had passed. Every pull request still checks the Python package's types for macOS.
 - `scripts/check-commit-msg.sh` doesn't count the ` (#123)` that GitHub adds to the title of a squash merge, so a title of 100 characters still passes after the merge.
 - CI's MSVC build no longer runs the tests itself. They are two jobs of their own, x64 and x86, on the files it built, so the packages' jobs start as soon as it has built. The integration tests had grown to over 6 minutes.
+- CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 
 ## 4.0.0-beta.21
 
