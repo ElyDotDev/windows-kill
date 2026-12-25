@@ -1553,6 +1553,14 @@ void test_late_console_host() {
 #endif
 }
 
+/* An integrity level that can't be read counts as one that may refuse. explain_test has a higher one. */
+void test_may_refuse_messages() {
+    CHECK(wk::core::may_refuse_messages(nullptr));
+#if defined(_WIN32)
+    CHECK(!wk::core::may_refuse_messages(GetCurrentProcess()));
+#endif
+}
+
 /*
  * wk_send_wait's second look at the cancel, without a wait: once the target is open. No caller can time a cancel to
  * come between the two looks, so this calls the function that has the second one.
@@ -1983,6 +1991,7 @@ int main(int argc, char** argv) {
     test_trace();
     test_trace_threads();
     test_late_console_host();
+    test_may_refuse_messages();
     test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {

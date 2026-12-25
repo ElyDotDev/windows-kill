@@ -367,7 +367,8 @@ void test_cli(const std::wstring& cli) {
 void test_higher_integrity(const std::wstring& cli) {
     const HANDLE lower = lowered_token();
     if (lower == nullptr) {
-        std::printf("a caller with a lower integrity level: skipped, no token for one (error %lu)\n", GetLastError());
+        std::fprintf(stderr, "FAILED: no token with a lower integrity level (error %lu)\n", GetLastError());
+        ++failures;
         return;
     }
     /* Microsoft doesn't say whether a standard user may start one. Only that refusal is a skip. */
