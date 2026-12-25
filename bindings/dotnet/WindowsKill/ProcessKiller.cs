@@ -371,7 +371,8 @@ public static class ProcessKiller
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the process's handle:
     /// while it is open, its PID can't go to another process. For a process this one didn't start, .NET opens the
     /// handle with full access; a process that refuses it is <see cref="KillStatus.Permission"/>, and one that has
-    /// exited is <see cref="KillStatus.NoSuchProcess"/>.</summary>
+    /// exited is <see cref="KillStatus.NoSuchProcess"/>. It opens it by its PID, now or when you read
+    /// <see cref="Process.SafeHandle"/>: do that while the process runs, before its PID can be another's.</summary>
     /// <exception cref="InvalidOperationException"><paramref name="process"/> was never started, or is disposed.</exception>
     public static KillResult Kill(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -498,8 +499,9 @@ public static class ProcessKiller
     /// handle: while that is open, its PID can't go to another process, also once it has exited. The children it left
     /// running are then signaled, and its own entry is <see cref="KillStatus.NoSuchProcess"/>. A process that exited before
     /// .NET opened a handle to it (one from <see cref="Process.GetProcessById(int)"/>, say) throws
-    /// <see cref="WindowsKillException"/> with that status, and nothing is sent: its PID may be another process's by then.
-    /// Read <see cref="Process.SafeHandle"/> while it runs to keep one open. A process on another machine
+    /// <see cref="WindowsKillException"/> with that status, and nothing is sent. But .NET opens it by its PID: if that is
+    /// another process's by then, the signal goes to that one's tree. Read <see cref="Process.SafeHandle"/> while the
+    /// process runs to rule that out, and to reach its children after it has exited. A process on another machine
     /// throws <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/>
     /// does. Added in 4.0.0-beta.16.</summary>
     public static KillTreeResult KillTree(Process process, Signal signal, KillOptions? options = null,
