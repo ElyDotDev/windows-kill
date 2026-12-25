@@ -12,10 +12,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: zizmor-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
   zizmor:
     name: zizmor
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write # upload the findings to code scanning

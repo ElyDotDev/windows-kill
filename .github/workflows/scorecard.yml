@@ -18,6 +18,7 @@ jobs:
   analysis:
     name: Scorecard analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       security-events: write # upload the findings to code scanning
       id-token: write        # publish the results (the badge)

@@ -22,6 +22,7 @@ jobs:
   linux:
     name: Linux (portable tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -41,6 +42,7 @@ jobs:
   samples:
     name: Code samples in the docs
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -73,6 +75,7 @@ jobs:
   fuzz:
     name: Fuzzing
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -97,6 +100,7 @@ jobs:
   node-linux:
     name: npm package on Linux (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -161,6 +165,7 @@ jobs:
   python:
     name: Python package on Linux (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -226,6 +231,7 @@ jobs:
   mingw:
     name: MinGW-w64 cross-build (x64, x86)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -269,6 +275,7 @@ jobs:
   mingw-windows:
     name: MinGW-w64 on Windows (${{ matrix.msystem }})
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -315,6 +322,13 @@ jobs:
       - name: Integration tests
         shell: msys2 {0}
         run: ctest --test-dir build -L integration --output-on-failure --output-junit junit-integration.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-mingw-${{ matrix.msystem }}
+          path: |
+            build/Testing/
+            build/test-scratch/
       # A service that fails to start says why only to the Service Control Manager: its events, and what the
       # test service loads.
       - name: Service failures
@@ -359,6 +373,7 @@ jobs:
   msvc:
     name: MSVC (x86, x64, ARM64)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -477,6 +492,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "build-msvc/${{ matrix.arch }}/test-scratch" | Out-Null # empty, so not in the artifact
           ctest --test-dir "build-msvc/${{ matrix.arch }}" -C Release --output-on-failure --no-tests=error
+      # Every test's output, the passed and skipped ones' too, and what the tests wrote.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-msvc-tests-${{ matrix.arch }}
+          path: |
+            build-msvc/${{ matrix.arch }}/Testing/
+            build-msvc/${{ matrix.arch }}/test-scratch/
 
   # The Python package's wheel with the msvc job's binaries, built and tested on Windows: x64 on the oldest
   # and the newest Python, and 32-bit Python. The x64 runs also signal a 32-bit process (through
@@ -485,6 +508,7 @@ jobs:
     name: Python package on Windows (Python ${{ matrix.python }} ${{ matrix.arch }})
     needs: msvc
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -582,6 +606,7 @@ jobs:
     name: npm package on Windows (Node ${{ matrix.node }} ${{ matrix.arch }})
     needs: msvc
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -682,6 +707,7 @@ jobs:
     name: npm package in Bun and Electron
     needs: msvc
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -758,6 +784,7 @@ jobs:
   msvc-2022:
     name: MSVC x86 and x64 on Windows Server 2022
     runs-on: windows-2022
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -835,6 +862,14 @@ jobs:
             }
           }
           exit $bad
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-msvc-2022
+          path: |
+            build-msvc/*/Testing/
+            build-msvc/*/test-scratch/
+            build-msvc/cross/
 
   # Weekly and on demand: every test built with MSVC's AddressSanitizer (x64). Its runtime DLL goes into System32 on
   # this throwaway runner: the programs load their imports from System32 alone (DEPENDENTLOADFLAG), and the service
@@ -869,11 +904,19 @@ jobs:
           Write-Output "compiler: $cl"
           Copy-Item (Join-Path (Split-Path $cl) clang_rt.asan_dynamic-x86_64.dll) "$env:SystemRoot\System32"
           ctest --test-dir build-asan -C Release --output-on-failure --timeout 600
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-msvc-asan
+          path: |
+            build-asan/Testing/
+            build-asan/test-scratch/
 
   # ARM64 built and tested on an ARM64 machine.
   msvc-arm64:
     name: MSVC ARM64 on ARM64
     runs-on: windows-11-arm
+    timeout-minutes: 30
     env:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
@@ -900,6 +943,13 @@ jobs:
       - name: Test
         shell: pwsh
         run: ctest --test-dir build-msvc/arm64 -C Release --output-on-failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-msvc-arm64
+          path: |
+            build-msvc/arm64/Testing/
+            build-msvc/arm64/test-scratch/
       # For the npm and Python packages' tests below: the target built here, laid out as the msvc job's artifact.
       - name: The shared scenarios' target
         shell: pwsh
@@ -952,6 +1002,7 @@ jobs:
     name: x64 npm and Python packages emulated on ARM64
     needs: msvc
     runs-on: windows-11-arm
+    timeout-minutes: 30
     env:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
     steps:
@@ -1022,6 +1073,7 @@ jobs:
   rust:
     name: Rust crate on Linux
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: bindings/rust
@@ -1048,9 +1100,12 @@ jobs:
           cp -r ../../include native/
           cp -r ../../src/core ../../src/common native/src/
           cargo package --allow-dirty
-          tar -tzf target/package/windows-kill-*.crate | grep -E 'native/(include/windows_kill.h|src/core/wait.cpp|src/common/)' | head -3
+          tar -tzf target/package/windows-kill-*.crate > "$RUNNER_TEMP/crate.txt"
+          for f in include/windows_kill.h src/core/wait.cpp src/common/unique_handle.hpp; do
+            grep -q "/native/$f\$" "$RUNNER_TEMP/crate.txt" || { echo "the crate lacks native/$f"; exit 1; }
+          done
       # windows-gnu links libstdc++ in (4.0.0-beta.16): its programs import no MinGW runtime DLL, which a machine
-      # without MinGW doesn't have. Cross-built here; the tests run in the Windows job.
+      # without MinGW doesn't have. Only cross-built: the Windows jobs test the MSVC targets.
       - name: windows-gnu needs no MinGW DLL
         if: success() || failure()
         run: |
@@ -1082,6 +1137,7 @@ jobs:
     name: Rust crate on Windows (${{ matrix.target }})
     needs: msvc
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1151,6 +1207,7 @@ jobs:
   go:
     name: Go module on Linux
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: bindings/go
@@ -1177,6 +1234,7 @@ jobs:
     name: Go module on Windows (${{ matrix.goarch }})
     needs: msvc
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1243,6 +1301,7 @@ jobs:
     name: NuGet package on Windows (${{ matrix.arch }})
     needs: msvc
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1334,6 +1393,7 @@ jobs:
     name: PowerShell module on Windows (${{ matrix.arch }})
     needs: msvc
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1389,6 +1449,7 @@ jobs:
     name: Java package on Windows (${{ matrix.arch }})
     needs: msvc
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1465,6 +1526,7 @@ jobs:
   msys2:
     name: MSYS2 package (${{ matrix.msystem }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1532,6 +1594,7 @@ jobs:
   packages:
     name: Chocolatey and Scoop packages
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -1584,6 +1647,7 @@ jobs:
   winget:
     name: winget package
     runs-on: windows-2022
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -1626,6 +1690,7 @@ jobs:
   vcpkg:
     name: vcpkg port (${{ matrix.triplet }})
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1681,6 +1746,7 @@ jobs:
   conan:
     name: Conan package (${{ matrix.shared && 'shared' || 'static' }})
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
