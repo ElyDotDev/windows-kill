@@ -36,6 +36,13 @@ What it needs. The apt packages (for `c`, `rust` and `java`) are system-wide, in
 | `java` | A JDK 21 and Maven (`sudo apt install openjdk-21-jdk-headless maven`) |
 | `powershell` | PowerShell 7 as a .NET tool, on the SDK above: `~/.dotnet/dotnet tool install --global PowerShell --version 7.4.22` (the 7.4 line runs on .NET 8; it needs libicu: `sudo apt install libicu76`, or `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`), and in it `Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser` |
 
+## What CI runs
+- **A pull request** runs the jobs its files can change, with each package on the versions that differ most. The one check to look at is `CI result`.
+- **Each push to `develop`, and each night,** everything runs: every version, 32-bit MinGW-w64, Bun and Electron, and every package manager. The nightly run adds AddressSanitizer and longer fuzzing. It runs on the release branch while there is one.
+- **Weekly:** mutation testing, and the npm and Python tests on macOS.
+
+To run everything on a branch of this repository: `gh workflow run ci.yml --ref <branch>` (`-f mutation=true` for the mutation tests too).
+
 ## Building and testing the library
 See [Build from source](README.md#build-from-source-cmake) for the basics. The CMake options:
 
