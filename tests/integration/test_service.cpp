@@ -7,8 +7,6 @@
  *   blocks         its handler returns from SERVICE_CONTROL_STOP, and the service stops, only once the event
  *                  Global\\<service name> is set: until then the stop has no answer. The same for control 200. Each
  *                  sets Global\\<service name>-<control> when it gets there
- *   blocks-running, blocks-stopping  as blocks, but the service never stops. The second reports SERVICE_STOP_PENDING
- *                  before it waits for the event, the first nothing
  *   blocks-shared <service name> <companion>  as blocks, sharing its process with the service <companion>, which only
  *                  runs: Windows ends the process of a service that is alone in it
  */
@@ -23,7 +21,6 @@ HANDLE g_stop = nullptr;
 bool g_hangs = false;
 bool g_slow = false;
 bool g_blocks = false;
-bool g_says_stopping = false;
 bool g_dies = false;
 constexpr DWORD kBusyControl = 200; /* one of the user's own: 128 to 255 */
 DWORD g_type = SERVICE_WIN32_OWN_PROCESS;
@@ -46,14 +43,11 @@ DWORD WINAPI on_control(DWORD control, DWORD, LPVOID, LPVOID) {
             SetEvent(got);
             CloseHandle(got);
         }
-        if (g_says_stopping && control == SERVICE_CONTROL_STOP) {
-            report(SERVICE_STOP_PENDING, 60000);
-        }
         if (const HANDLE answer = OpenEventW(SYNCHRONIZE, FALSE, event.c_str())) {
             WaitForSingleObject(answer, INFINITE); /* no event: answered at once, and the test fails */
             CloseHandle(answer);
         }
-        if (control == SERVICE_CONTROL_STOP && !g_hangs) {
+        if (control == SERVICE_CONTROL_STOP) {
             SetEvent(g_stop);
         }
     } else if (control == SERVICE_CONTROL_STOP) {
@@ -100,8 +94,7 @@ void WINAPI companion_main(DWORD, LPWSTR* argv) {
 
 int wmain(int argc, wchar_t* argv[]) {
     const std::wstring mode = argc >= 2 ? argv[1] : L"";
-    g_says_stopping = mode == L"blocks-stopping";
-    g_hangs = mode == L"hangs" || mode == L"blocks-running" || g_says_stopping;
+    g_hangs = mode == L"hangs";
     g_slow = mode == L"slow";
     g_dies = mode == L"dies";
     g_blocks = mode.starts_with(L"blocks");

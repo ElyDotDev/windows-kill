@@ -6,7 +6,9 @@
  *   - a wait cancelled once the service has stopped, before the library's next poll sees it: exited 1; cancelled
  *     while the service is still stopping: exited 0, and nothing forced.
  *   - one that never stops: force_after ends its process, and the SCM then reports it stopped.
- *   - one whose process ends while it handles the stop: WK_REQUESTED with ERROR_BROKEN_PIPE, and exited 1.
+ *   - one whose process ends while it handles the stop: WK_REQUESTED with ERROR_BROKEN_PIPE, and exited 1. If it was
+ *     started again by the time of the force, that ends nothing, and the result and the trace say so: not while the
+ *     service runs, nor while it stops in its new process.
  *   - with windows-kill.exe given: its --service on a service that stops (--wait: exit 0), one that hangs
  *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended), and the --json line of the
  *     first and the last.
@@ -18,8 +20,6 @@
  *   - a cancel set meanwhile ends the wait at once.
  *   - force_after on one with a process of its own: Windows has ended that by then, so the library ends nothing.
  *   - the same for one that never got the stop, as it was busy with another control all the time.
- *   - force_after on one that gives its answer after Windows gave up on it, and goes on running: its process is ended
- *     if the service reports that it is stopping, and left alone if not, which the result and the trace say.
  * Installing a service needs administrator rights: without them the test says so and passes (CI runs it elevated).
  *
  * Usage: wk_service_test.exe <wk_test_service.exe> [windows-kill.exe <scratch dir> | unanswered]
@@ -163,16 +163,82 @@ void test_cancel_in_state(SC_HANDLE manager, const std::wstring& name, const std
     uninstall(manager, name);
 }
 
+/* A service whose process ended while it handled the stop, and the state to bring it to before the library looks. */
+struct Dies {
+    SC_HANDLE service;
+    const std::wstring& exe;
+    DWORD again; /* SERVICE_STOPPED: left as it is. The other two: started again, and stopping again */
+    std::vector<wk_trace_event> events{};
+    std::string text{}; /* the last line */
+};
+
+/* On the stop's own line: the library has asked, and not yet begun to wait. */
+void WK_CALL on_dies(const wk_trace_event* event, void* context) {
+    auto& d = *static_cast<Dies*>(context);
+    d.events.push_back(*event);
+    d.text = event->text;
+    if (d.events.size() > 1 || d.again == SERVICE_STOPPED) {
+        return;
+    }
+    const auto reach = [&d](DWORD state) {
+        SERVICE_STATUS status{};
+        for (int i = 0; i < 100 && QueryServiceStatus(d.service, &status) && status.dwCurrentState != state; ++i) {
+            Sleep(100);
+        }
+        CHECK(status.dwCurrentState == state);
+    };
+    reach(SERVICE_STOPPED);
+    CHECK(ChangeServiceConfigW(d.service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+                               (d.exe + L" hangs").c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr));
+    CHECK(StartServiceW(d.service, 0, nullptr));
+    reach(SERVICE_RUNNING);
+    if (d.again == SERVICE_STOP_PENDING) {
+        SERVICE_STATUS status{};
+        CHECK(ControlService(d.service, SERVICE_CONTROL_STOP, &status));
+        reach(SERVICE_STOP_PENDING);
+    }
+}
+
+void test_dies(SC_HANDLE manager, const std::wstring& name, const std::wstring& exe, DWORD again) {
+    if (!install(manager, name, exe + L" dies")) {
+        ++failures;
+        uninstall(manager, name);
+        return;
+    }
+    Dies d{OpenServiceW(manager, name.c_str(), SERVICE_ALL_ACCESS), exe, again};
+    const wk_wait_options wait{sizeof(wk_wait_options), 1000, 200, 0};
+    const wk_options traced{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_DEBUG_TRACE, 0};
+    wk_process_result r{};
+    wk_set_trace(on_dies, &d);
+    const wk_status status = wk_stop_service(name.c_str(), &traced, &wait, nullptr, &r);
+    wk_set_trace(nullptr, nullptr);
+    std::printf("stop a service whose process ends in its handler, then in state %lu: status=%d win32_error=%u "
+                "exited=%d forced=%u\n  %s\n",
+                again, status, r.win32_error, r.exited, r.forced, d.text.c_str());
+    CHECK(status == WK_REQUESTED && r.method_used == WK_METHOD_SERVICE_CONTROL);
+    CHECK(r.win32_error == ERROR_BROKEN_PIPE && r.forced == 0);
+    CHECK(r.exited == (again == SERVICE_STOPPED ? 1 : 0));
+    CHECK(d.events.size() == (again == SERVICE_STOPPED ? 1u : 2u));
+    CHECK(!d.events.empty() && d.events[0].outcome == WK_TRACE_REQUESTED &&
+          d.events[0].win32_error == ERROR_BROKEN_PIPE);
+    if (again != SERVICE_STOPPED) {
+        CHECK(d.events.back().outcome == WK_TRACE_NOT_ATTEMPTED && d.events.back().method == WK_METHOD_TERMINATE &&
+              d.events.back().signal == WK_SIGKILL && d.events.back().pid == r.pid);
+        SERVICE_STATUS now{};
+        CHECK(QueryServiceStatus(d.service, &now) && now.dwCurrentState == again); /* left alone */
+    }
+    CloseServiceHandle(d.service);
+    uninstall(manager, name);
+}
+
 /* A stop that gets no answer: the service, what is asked for, and what came of it. */
 struct Unanswered {
     const wchar_t* label;
     DWORD type;
     wk_wait_options wait;
-    bool answer_late;    /* the handler returns once Windows has given up on it: the trace's line tells when */
-    bool cancel;         /* the cancel is set while the stop has no answer */
-    bool queued;         /* the handler is busy with another control from before the stop, so it never gets the stop */
-    DWORD answer_ms = 0; /* the handler returns this long after the stop was asked for (0: see answer_late) */
-    int lines = 0;
+    bool answer_late; /* the handler returns once Windows has given up on it: the trace's line tells when */
+    bool cancel;      /* the cancel is set while the stop has no answer */
+    bool queued;      /* the handler is busy with another control from before the stop, so it never gets the stop */
     std::wstring name{};
     HANDLE answer = nullptr;
     HANDLE got_stop = nullptr;
@@ -181,10 +247,9 @@ struct Unanswered {
     wk_process_result r{};
     ULONGLONG asked_ms = 0; /* from the call to the trace's line */
     ULONGLONG waited_ms = 0;
+    int lines = 0;
     std::string line{};
     wk_trace_event event{};
-    wk_trace_event force_event{}; /* the second line's */
-    std::string force_line{};
 };
 
 /* The traces of the calls below, each on a thread of its own. */
@@ -192,12 +257,8 @@ thread_local Unanswered* t_case = nullptr;
 thread_local ULONGLONG t_began = 0;
 
 void WK_CALL on_unanswered(const wk_trace_event* event, void*) {
-    if (++t_case->lines > 1) {
-        t_case->force_event = *event;
-        t_case->force_line = event->text;
-        return;
-    }
     t_case->asked_ms = GetTickCount64() - t_began;
+    ++t_case->lines;
     t_case->event = *event;
     t_case->line = event->text;
     if (t_case->answer_late) {
@@ -215,22 +276,12 @@ void stop_unanswered(Unanswered& c) {
             wk_cancel_set(cancel);
         });
     }
-    std::thread answerer;
-    if (c.answer_ms != 0) {
-        answerer = std::thread([&c] {
-            Sleep(c.answer_ms);
-            SetEvent(c.answer);
-        });
-    }
     const wk_options traced{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_DEBUG_TRACE, 0};
     t_began = GetTickCount64();
     wk_stop_service(c.name.c_str(), &traced, &c.wait, cancel, &c.r);
     c.waited_ms = GetTickCount64() - t_began - c.asked_ms;
     if (canceller.joinable()) {
         canceller.join();
-    }
-    if (answerer.joinable()) {
-        answerer.join();
     }
     wk_cancel_free(cancel);
 }
@@ -257,19 +308,7 @@ HANDLE process_of(SC_HANDLE manager, const std::wstring& name) {
     return OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, status.dwProcessId);
 }
 
-/* The time Windows gives a service to answer: 30 s, unless the machine is set to another. */
-DWORD answer_limit_ms() {
-    DWORD ms = 0;
-    DWORD size = sizeof(ms);
-    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control", L"ServicesPipeTimeout",
-                        RRF_RT_REG_DWORD, nullptr, &ms, &size) == ERROR_SUCCESS
-               ? ms
-               : 30000;
-}
-
 void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
-    /* Past the limit, so the stop has failed, and before twice that, when Windows ends the process. */
-    const DWORD too_late_ms = answer_limit_ms() / 4 * 5;
     const auto wait = [](uint32_t wait_ms, uint32_t force_after_ms = WK_NO_FORCE) {
         return wk_wait_options{sizeof(wk_wait_options), wait_ms, force_after_ms, 0};
     };
@@ -280,8 +319,6 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
         {L"cancel", SERVICE_WIN32_SHARE_PROCESS, wait(60000), false, true, false},
         {L"force", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, false},
         {L"queued", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, true},
-        {L"running", SERVICE_WIN32_OWN_PROCESS, wait(3000, 0), false, false, false, too_late_ms},
-        {L"stopping", SERVICE_WIN32_OWN_PROCESS, wait(20000, 0), false, false, false, too_late_ms},
     };
     std::vector<std::thread> threads;
     wk_set_trace(on_unanswered, nullptr);
@@ -293,9 +330,7 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
         CHECK(c.answer != nullptr && c.got_stop != nullptr && c.got_other != nullptr);
         const bool shared = c.type == SERVICE_WIN32_SHARE_PROCESS;
         const std::wstring companion = c.name + L"-companion";
-        const std::wstring command = exe + (shared             ? L" blocks-shared " + c.name + L" " + companion
-                                            : c.answer_ms != 0 ? std::wstring(L" blocks-") + c.label
-                                                               : L" blocks");
+        const std::wstring command = exe + (shared ? L" blocks-shared " + c.name + L" " + companion : L" blocks");
         if (install(manager, c.name, command, c.type) && (!shared || install(manager, companion, command, c.type))) {
             c.process = process_of(manager, c.name);
             CHECK(c.process != nullptr);
@@ -320,29 +355,21 @@ void test_unanswered(SC_HANDLE manager, const std::wstring& exe) {
         CHECK(r.status == WK_REQUESTED && r.method_used == WK_METHOD_SERVICE_CONTROL);
         CHECK(r.win32_error == ERROR_SERVICE_REQUEST_TIMEOUT && r.pid != 0);
         CHECK(c.asked_ms > 15000);
-        const std::wstring label = c.label;
-        const bool left = label == L"running";
-        const bool ended = label == L"stopping";
-        CHECK(c.lines == (left || ended ? 2 : 1) && c.event.pid == r.pid && c.event.signal == 0 &&
+        CHECK(c.lines == 1 && c.event.pid == r.pid && c.event.signal == 0 &&
               c.event.method == WK_METHOD_SERVICE_CONTROL && c.event.outcome == WK_TRACE_REQUESTED &&
               c.event.win32_error == ERROR_SERVICE_REQUEST_TIMEOUT);
         CHECK(c.line == "[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=" + std::to_string(r.pid) +
                             " win32_error=1053 (no answer)");
-        const bool to_force = c.wait.force_after_ms != WK_NO_FORCE && !left;
+        const std::wstring label = c.label;
+        const bool to_force = c.wait.force_after_ms != WK_NO_FORCE;
         CHECK(r.exited == (label == L"no-wait" ? -1 : label == L"late" || to_force ? 1 : 0));
         CHECK(WaitForSingleObject(c.got_stop, 0) == (c.queued ? WAIT_TIMEOUT : WAIT_OBJECT_0));
-        CHECK(r.forced == (ended ? 1u : 0u));
-        if (left || ended) {
-            std::printf("  %s\n", c.force_line.c_str());
-            CHECK(c.force_event.signal == WK_SIGKILL && c.force_event.method == WK_METHOD_TERMINATE);
-            CHECK(c.force_event.outcome == (left ? WK_TRACE_NOT_ATTEMPTED : WK_TRACE_DELIVERED));
-        }
-        CHECK(!left || WaitForSingleObject(c.process, 0) == WAIT_TIMEOUT); /* still running */
-        if (to_force) { /* exit code 1: the library ended it. 0: Windows did */
+        CHECK(r.forced == 0);
+        if (to_force) { /* Windows ended the process, with exit code 0. The library's force would have given it 1 */
             DWORD code = STILL_ACTIVE;
             CHECK(WaitForSingleObject(c.process, 5000) == WAIT_OBJECT_0 && GetExitCodeProcess(c.process, &code));
             std::printf("  its process ended with exit code %lu\n", code);
-            CHECK(code == (ended ? 1u : 0u));
+            CHECK(code == 0);
         }
         CHECK(label != L"never" || c.waited_ms >= 900);
         CHECK(label != L"cancel" || c.waited_ms < 5000);
@@ -452,24 +479,9 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     uninstall(manager, hangs);
 
-    const std::wstring dies = L"wk-test-dies-" + tag;
-    if (install(manager, dies, exe + L" dies")) {
-        const wk_wait_options wait{sizeof(wk_wait_options), 10000, 5000, 0};
-        const TraceLog trace;
-        const wk_options traced{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_DEBUG_TRACE, 0};
-        const wk_status status = wk_stop_service(dies.c_str(), &traced, &wait, nullptr, &r);
-        std::printf("stop a service whose process ends in its handler: status=%d win32_error=%u exited=%d forced=%u\n",
-                    status, r.win32_error, r.exited, r.forced);
-        CHECK(status == WK_REQUESTED && r.method_used == WK_METHOD_SERVICE_CONTROL);
-        CHECK(r.win32_error == ERROR_BROKEN_PIPE && r.exited == 1 && r.forced == 0);
-        CHECK(trace.lines.size() == 1);
-        CHECK(trace.has_one("[windows-kill] method=service (SERVICE_CONTROL_STOP) pid=" + std::to_string(r.pid) +
-                                " win32_error=109 (its process ended)",
-                            r.pid, 0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED));
-    } else {
-        ++failures;
+    for (const DWORD again : {SERVICE_STOPPED, SERVICE_RUNNING, SERVICE_STOP_PENDING}) {
+        test_dies(manager, L"wk-test-dies-" + std::to_wstring(again) + L"-" + tag, exe, again);
     }
-    uninstall(manager, dies);
 
     /* A service already stopping: its PID may not be valid (QueryServiceStatusEx), so a force is refused, nothing
        sent. */
@@ -534,6 +546,19 @@ int wmain(int argc, wchar_t* argv[]) {
             ++failures;
         }
         uninstall(manager, cli_forced);
+        const std::wstring cli_dies = L"wk-test-cli-dies-" + tag;
+        if (install(manager, cli_dies, exe + L" dies")) {
+            const long code = run_cli_to_file(cli, L"--json --service=" + cli_dies + L" --wait=10000", json_out);
+            const std::string json = take_text(json_out);
+            std::printf("--service --wait on a service whose process ends in its handler: exit=%ld %s", code,
+                        json.c_str());
+            CHECK(code == 0);
+            CHECK(json.find(R"("status":"requested","win32_error":109,"exited":true,"forced":false})") !=
+                  std::string::npos);
+        } else {
+            ++failures;
+        }
+        uninstall(manager, cli_dies);
         const long shared = run_cli(cli, L"--service=RpcSs --force-after=1000");
         std::printf("--service --force-after on a shared service: exit=%ld\n", shared);
         CHECK(shared == 2);
