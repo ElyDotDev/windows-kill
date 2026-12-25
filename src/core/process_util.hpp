@@ -98,6 +98,10 @@ unsigned short native_machine();
  */
 unsigned short running_machine(void* process);
 
+/* What native_machine and running_machine fall back to without IsWow64Process2 (the unit tests compare them). */
+unsigned short native_machine_without_wow64_2();
+unsigned short running_machine_without_wow64_2(void* process);
+
 /* running_machine of this process, looked up once. */
 unsigned short self_machine();
 

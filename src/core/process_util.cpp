@@ -592,6 +592,12 @@ unsigned short native_machine_uncached() {
             return native;
         }
     }
+    return native_machine_without_wow64_2();
+}
+
+} // namespace
+
+unsigned short native_machine_without_wow64_2() {
     static const auto get_native_fn = load_kernel32<GetNativeSystemInfoFn>("GetNativeSystemInfo");
     if (const auto get_native = get_native_fn) {
         SYSTEM_INFO info{};
@@ -601,7 +607,14 @@ unsigned short native_machine_uncached() {
     return 0;
 }
 
-} // namespace
+unsigned short running_machine_without_wow64_2(void* process) {
+    static const auto is_wow64_fn = load_kernel32<IsWow64ProcessFn>("IsWow64Process");
+    BOOL wow64 = FALSE;
+    if (is_wow64_fn != nullptr && is_wow64_fn(static_cast<HANDLE>(process), &wow64)) {
+        return machine_from_wow64(native_machine_without_wow64_2(), wow64 != FALSE);
+    }
+    return 0;
+}
 
 unsigned short native_machine() {
     static const unsigned short cached = native_machine_uncached();
@@ -637,12 +650,7 @@ unsigned short running_machine(void* process) {
          */
         return native == kMachineArm64 ? 0 : native;
     }
-    static const auto is_wow64_fn = load_kernel32<IsWow64ProcessFn>("IsWow64Process");
-    BOOL wow64 = FALSE;
-    if (is_wow64_fn != nullptr && is_wow64_fn(handle, &wow64)) {
-        return machine_from_wow64(native_machine(), wow64 != FALSE);
-    }
-    return 0;
+    return running_machine_without_wow64_2(handle);
 }
 
 unsigned short self_machine() {
@@ -772,6 +780,12 @@ unsigned short native_machine() {
     return 0;
 }
 unsigned short running_machine(void*) {
+    return 0;
+}
+unsigned short native_machine_without_wow64_2() {
+    return 0;
+}
+unsigned short running_machine_without_wow64_2(void*) {
     return 0;
 }
 unsigned short self_machine() {

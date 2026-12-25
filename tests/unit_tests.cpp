@@ -507,6 +507,16 @@ void test_machine_from_wow64() {
     CHECK(machine_from_wow64(arm64, false) == 0);
     CHECK(machine_from_wow64(arm64, true) == 0);
     CHECK(machine_from_wow64(0, false) == 0);
+#if defined(_WIN32)
+    /* This Windows has IsWow64Process2: the fallback must give its answers. Exact on x64 and x86 Windows only. */
+    const unsigned short native = wk::core::native_machine();
+    if (native == amd64 || native == i386) {
+        CHECK(wk::core::native_machine_without_wow64_2() == native);
+        CHECK(wk::core::running_machine_without_wow64_2(GetCurrentProcess()) == wk::core::self_machine());
+    } else {
+        std::printf("machine fallback against IsWow64Process2: skipped, not x64 or x86 Windows\n");
+    }
+#endif
 }
 
 /*
