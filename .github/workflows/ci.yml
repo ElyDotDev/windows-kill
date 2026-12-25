@@ -721,11 +721,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $unpacked = 'out/win-unpacked/resources/app.asar.unpacked/node_modules/windows-kill/prebuilds/win32-x64'
           if (-not (Test-Path "$unpacked/wk-helper-x64.exe")) { throw "the helpers are not in $unpacked" }
-          # A GUI program: pwsh would not wait for it, or show its output, without Start-Process.
-          $app = Start-Process out/win-unpacked/wk-smoke.exe -Wait -PassThru `
-            -RedirectStandardOutput "$env:RUNNER_TEMP/packaged.txt" -RedirectStandardError "$env:RUNNER_TEMP/packaged-err.txt"
-          Get-Content "$env:RUNNER_TEMP/packaged.txt", "$env:RUNNER_TEMP/packaged-err.txt"
-          if ($app.ExitCode -ne 0) { throw "the packaged app exited with $($app.ExitCode)" }
+          # Then packed again: with nothing unpacked, where the package refuses to load, and with only the .node file.
+          $asar = 'out/win-unpacked/resources/app.asar'
+          npx --no asar extract $asar repack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($case in 'unpacked', 'packed', 'addon-only') {
+            if ($case -ne 'unpacked') {
+              Remove-Item "$asar*" -Recurse
+              $unpack = @(if ($case -eq 'addon-only') { '--unpack', '*.node' })
+              npx --no asar pack repack $asar @unpack
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            "--- $case"
+            $env:WK_SMOKE_ASAR = $case
+            # A GUI program: pwsh would not wait for it, or show its output, without Start-Process.
+            $app = Start-Process out/win-unpacked/wk-smoke.exe -Wait -PassThru `
+              -RedirectStandardOutput "$env:RUNNER_TEMP/packaged.txt" -RedirectStandardError "$env:RUNNER_TEMP/packaged-err.txt"
+            Get-Content "$env:RUNNER_TEMP/packaged.txt", "$env:RUNNER_TEMP/packaged-err.txt"
+            if ($app.ExitCode -ne 0) { throw "the packaged app ($case) exited with $($app.ExitCode)" }
+          }
 
   # The library's unit and integration tests on the previous Windows Server (windows-latest is the newest):
   # console behavior changes between Windows versions.
