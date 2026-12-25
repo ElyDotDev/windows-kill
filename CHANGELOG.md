@@ -65,8 +65,11 @@ Still a beta: details may change before 4.0.0.
 
 ### npm and Python packages
 - When a forced end of a tree couldn't look for children started later (the entry with PID 0, see Library), the entry's `pid` is `0` here too, and the error, the Python command's included, says that some may still be running.
+- **Breaking:** a signal that isn't supported is `invalid-argument` (`EINVAL`) also for a process object that has exited, as it is for a PID and in the library: wrong arguments first, then an abort, then the process. It was `no-such-process` (`ESRCH`). On Linux and macOS a tree send answers so too, instead of `ENOTSUP`, for a signal that Windows doesn't have, and refuses signal `0` as on Windows.
 
 ### npm package
+- **Breaking:** in an Electron app whose addon is packed inside the `.asar`, the first call fails with `ERR_WINDOWS_KILL_ADDON_IN_ASAR`, which says what to unpack; the 0.3 interface does too. Before, Electron loaded the addon from a copy in the user's temp folder, and the library ran a helper that any program of the user could have put there, with administrator rights if the app was elevated. An app that unpacks the `prebuilds` folder, as the README says, works as before, and so does one that unpacks only the `.node` file, without what needs a helper.
+- **Breaking:** `kill` and `killSync` refuse `descendantsOnly: true` and `endBatchPrompt: true` (`ERR_INVALID_ARG_VALUE`), which are for trees, as the library and the other packages do. TypeScript refused them already; in JavaScript they were ignored, so `descendantsOnly` signaled the one process it was meant to spare.
 - **Breaking:** `wait` with signal `0` is refused on every platform (`ERR_INVALID_ARG_VALUE`), as it was on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - `killTree` accepts `allowConsoleWide: false` and `closeEndsProcess: false`. It refused both options whatever their value.
 - In TypeScript, checking `ok` narrows the `status` of a `StopServiceResult`, as it does for a `KillResult`. **Breaking:** the type is a union now, so an `interface` can't extend it.
@@ -90,10 +93,12 @@ Still a beta: details may change before 4.0.0.
 ### Documentation
 - docs/recipes.md said that only a job object can reach the children of a wrapper that has exited. A tree send reaches them too while you still hold the wrapper's handle: there is a recipe for it.
 - The README says that Windows Server 2016 stays supported for all of 4.x. It and the npm README say that a later 4.x may drop a Node.js version whose support has ended.
+- The npm README had the limits of an x64 Node.js on ARM64 Windows the wrong way round: the helper method is the only one that reaches a native ARM64 console program, for Ctrl+C and Ctrl+Break. It also lists the errors of an install whose addon can't be used.
 - The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
+- CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 - `scripts/run-vm-tests.sh` fails a VM unless its scheduled task is confirmed deleted, before the run and after it; it only said so, or nothing. Two branches no longer share a folder on the VMs (`feat/x` and `feat-x` did): it is `C:\wk\<branch>-<hash>`. The folders with the old names stay there unused.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
@@ -101,9 +106,11 @@ Still a beta: details may change before 4.0.0.
 - `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.
 - `CONTRIBUTING.md` says that the MinGW-w64 build fails in a folder with an apostrophe in its path.
 - The npm package's weekly mutation testing runs on Windows too, with the tests that send. A guard lets a changed send through only to a PID that the tests started or that no process has. On Windows it runs only in CI, as a PID can be another process's once the test's own has exited. New tests cover what it showed untested in loading the addon and in the 0.3 interface.
+- The Java package's cancel test passed also when the cancel never reached the library: it stopped looking long before `forceAfter` was over. It now looks until after that.
 - CI has one check that says whether all of its jobs passed, `CI result`. A new or renamed job fails it until it is in that job's list (`scripts/ci-result.py`).
 - The npm and Python tests on macOS are a workflow of their own, once a week. Often no macOS runner came, and CI was then red though every job that ran had passed. Every pull request still checks the Python package's types for macOS.
 - `scripts/check-commit-msg.sh` doesn't count the ` (#123)` that GitHub adds to the title of a squash merge, so a title of 100 characters still passes after the merge.
+- CI's MSVC build no longer runs the tests itself. They are two jobs of their own, x64 and x86, on the files it built, so the packages' jobs start as soon as it has built. The integration tests had grown to over 6 minutes.
 
 ## 4.0.0-beta.21
 

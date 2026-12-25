@@ -380,7 +380,7 @@ def _check_bool(name: str, value: object) -> bool:
 class _Request:
     pid: int
     signal: str | int  # as given, for the result
-    wk_signal: int | None  # the library's number; None when os.kill (or the existence check) handles it
+    wk_signal: int | None  # the library's number; None when it has none, or os.kill sends it
     methods: int
     flags: int
     close_end_ms: int
@@ -389,7 +389,7 @@ class _Request:
     include_root: bool
     end_batch_prompt: bool
     exists_check: bool  # signal 0 on Windows
-    unsupported: bool  # Windows: a signal it doesn't send, or a PID it never gives out
+    unsupported: bool  # a signal this platform doesn't send, or a PID Windows never gives out
 
 
 def _prepare(
@@ -463,9 +463,12 @@ def _prepare(
                 raise ValueError(f"Unknown method {method!r}; the methods are {', '.join(_METHOD_BITS)}")
             request.methods |= bit
 
-    name = (_NUMBER_NAMES.get(given) if _IS_WINDOWS else None) if isinstance(given, int) else given
+    # The library's number for the signal, for a tree on every platform: trees are Windows only. Else off Windows,
+    # os.kill sends it.
+    by_library = _IS_WINDOWS or tree
+    name = (_NUMBER_NAMES.get(given) if by_library else None) if isinstance(given, int) else given
     wk_signal = _SIGNAL_NUMBERS.get(name) if name is not None else None
-    request.wk_signal = wk_signal if _IS_WINDOWS else None
+    request.wk_signal = wk_signal if by_library else None
     # SIGKILL terminates, as os.kill does; naming it is the opt-in the library's flag stands for.
     if wk_signal == _SIGNAL_NUMBERS["SIGKILL"]:
         request.flags |= _FLAG_ALLOW_TERMINATE
@@ -479,15 +482,17 @@ def _prepare(
             if close_ends_process is True
             else _check_ms("close_ends_process", close_ends_process, _MAX_CLOSE_END_MS, min_ms=1)
         )
-    if _IS_WINDOWS:
-        if given == 0:
-            if tree:
-                raise ValueError("kill_tree does not take signal 0")
-            request.exists_check = True
-            # OpenProcess ignores a PID's two low bits: it would answer for pid & ~3.
-            request.unsupported = pid & _native.PID_IGNORED_BITS != 0
-        elif request.wk_signal is None:
-            request.unsupported = True
+    if given == 0:
+        if tree:
+            raise ValueError("kill_tree does not take signal 0")
+        request.exists_check = _IS_WINDOWS
+        # OpenProcess ignores a PID's two low bits: it would answer for pid & ~3.
+        request.unsupported = _IS_WINDOWS and pid & _native.PID_IGNORED_BITS != 0
+    elif by_library:
+        request.unsupported = wk_signal is None
+    else:
+        # A number is the system's to judge, and Linux looks for the process first.
+        request.unsupported = isinstance(given, str) and given not in _signal.Signals.__members__
     return request
 
 
@@ -586,16 +591,8 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
 
 
 def _via_os_kill(request: _Request, pidfd: int | None = None) -> KillResult:
-    """os.kill(), as a KillResult (off Windows), or through a pidfd when there is one. An unknown signal name
-    is 'invalid-argument'."""
-    number: int
-    if isinstance(request.signal, int):
-        number = request.signal
-    else:
-        found = getattr(_signal, request.signal, None) if request.signal.startswith("SIG") else None
-        if not isinstance(found, _signal.Signals):
-            return _plain_result(request, "invalid-argument", None)
-        number = int(found)
+    """os.kill(), as a KillResult (off Windows), or through a pidfd when there is one."""
+    number = request.signal if isinstance(request.signal, int) else _signal.Signals[request.signal].value
     try:
         _signal_off_windows(request.pid, number, pidfd)
     except ProcessLookupError:
@@ -683,7 +680,7 @@ def _tree_error_for(result: KillTreeResult, include_root: bool) -> WindowsKillEr
         elif listed == "invalid-argument":
             text = (
                 f"{result.pid} is not a PID Windows gives out"
-                if result.pid & _native.PID_IGNORED_BITS
+                if _IS_WINDOWS and result.pid & _native.PID_IGNORED_BITS
                 else f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
                 "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
             )
@@ -880,10 +877,10 @@ def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
 
 
 def _send(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillResult:
+    if request.unsupported:  # wrong arguments first, then the process: the library's order
+        return _plain_result(request, "invalid-argument", None)
     if _has_exited(target):
         return _plain_result(request, "no-such-process", None)
-    if request.unsupported:
-        return _plain_result(request, "invalid-argument", None)
     if request.exists_check:
         return _from_native(request, _native.exists(request.pid))
     if request.wk_signal is None:
@@ -1037,19 +1034,21 @@ def kill(
 
 def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
     """The library's signal number to go on, or the result when nothing can be sent. Off Windows it raises
-    ENOTSUP, reject or not: there is no tree to report on."""
+    ENOTSUP for a signal that trees take, reject or not: there is no tree to report on."""
 
     def nothing_sent(status: KillTreeListStatus) -> KillTreeResult:
         return KillTreeResult(
             ok=False, list_status=status, pid=request.pid, signal=request.signal, unopened=0, processes=()
         )
 
+    if request.wk_signal is None:
+        return nothing_sent("invalid-argument")  # first, as in _send
     # An exited process: its PID may be another process's now, and so would the tree found from it.
     if _has_exited(target):
         return nothing_sent("no-such-process")
     if not _IS_WINDOWS:
         raise _not_on_this_platform("kill_tree is supported on Windows only", request.pid)
-    return request.wk_signal if request.wk_signal is not None else nothing_sent("invalid-argument")
+    return request.wk_signal
 
 
 def _finish_tree(result: KillTreeResult, reject: bool, include_root: bool) -> KillTreeResult:
