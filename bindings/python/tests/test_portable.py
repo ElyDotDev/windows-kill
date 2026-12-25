@@ -8,6 +8,7 @@ import asyncio
 import ctypes
 import dataclasses
 import errno
+import io
 import json
 import logging
 import math
@@ -128,12 +129,18 @@ def test_windows_kill_error() -> None:
 
 
 def test_results_are_frozen() -> None:
-    result = wk.KillResult(
-        True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, False, None, False
-    )
+    result = a_result()
     with pytest.raises(AttributeError):
         result.ok = False  # type: ignore[misc]
     assert pickle.loads(pickle.dumps(result)) == result
+
+
+def test_result_fields_go_by_name_only() -> None:
+    results = [value for value in vars(wk).values() if dataclasses.is_dataclass(value)]
+    assert len(results) == 4
+    for result in results:  # a later version can then add a field anywhere
+        assert all(field.kw_only for field in dataclasses.fields(result)), result
+        assert vars(result)["__match_args__"] == (), result
 
 
 @pytest.mark.skipif(IS_WINDOWS, reason="off Windows only")
@@ -479,23 +486,7 @@ def test_the_command_reports_the_ctrl_break_fallback(
 
     def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
         calls.append(options)
-        return wk.KillResult(
-            True,
-            False,
-            pid,
-            "SIGINT",
-            "kernel32",
-            "ok",
-            None,
-            0,
-            False,
-            False,
-            notes["ctrl_c_ignored"],
-            notes["sent_break"],
-            False,
-            None,
-            False,
-        )
+        return a_result(pid=pid, **notes)
 
     monkeypatch.setattr(cli, "kill", stand_in)
     assert main(["-SIGINT", "--break-if-ctrl-c-ignored", "4"]) == 0
@@ -521,7 +512,21 @@ def test_the_command_reports_the_ctrl_break_fallback(
 
 def a_result(**changes: Any) -> wk.KillResult:
     base = wk.KillResult(
-        True, False, 4, "SIGINT", "kernel32", "ok", None, 0, False, False, False, False, False, None, False
+        ok=True,
+        requested=False,
+        pid=4,
+        signal="SIGINT",
+        method="kernel32",
+        status="ok",
+        reason=None,
+        win32_error=0,
+        others_may_have_received=False,
+        process_not_ended=False,
+        ctrl_c_ignored=False,
+        sent_break=False,
+        gui_program=False,
+        exited=None,
+        forced=False,
     )
     return dataclasses.replace(base, **changes)
 
@@ -636,7 +641,14 @@ def test_sigkill_without_allow_terminate_is_refused_for_a_running_process(
 
 
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
-    return wk.KillTreeResult(list_status == "ok", list_status, 4, "SIGINT", unopened, entries)  # type: ignore[arg-type]
+    return wk.KillTreeResult(
+        ok=list_status == "ok",
+        list_status=list_status,  # type: ignore[arg-type]
+        pid=4,
+        signal="SIGINT",
+        unopened=unopened,
+        processes=entries,
+    )
 
 
 @pytest.mark.parametrize(
@@ -1052,7 +1064,9 @@ def test_the_command_reports_a_service(
 
     def stand_in(name: str, **options: object) -> wk.StopServiceResult:
         asked.append(options)
-        result = wk.StopServiceResult(True, name, 4, "service", "requested", 0, None, False)
+        result = wk.StopServiceResult(
+            ok=True, service=name, pid=4, method="service", status="requested", win32_error=0, exited=None, forced=False
+        )
         return dataclasses.replace(result, **changes)
 
     monkeypatch.setattr(sys, "platform", "win32")
@@ -1073,6 +1087,42 @@ def test_the_command_reports_a_service(
     exe = _c_text(source, start, source.index("return code;", start))
     assert list(shown) == re.findall(r'"([a-z0-9_]+)":', exe), "the fields of windows-kill.exe, in its order"
     assert '"method":service,' in exe, "and its name for the method"
+
+
+def test_the_command_prints_a_service_name_its_output_cannot_encode() -> None:
+    code = (
+        "import sys, windows_kill\n"
+        "from windows_kill import __main__ as cli\n"
+        "assert sys.stdout.errors == 'strict', 'an import leaves the output alone'\n"
+        "sys.platform = 'win32'\n"
+        "cli.stop_service = lambda name, **options: windows_kill.StopServiceResult(\n"
+        "    ok=True, service=name, pid=4, method='service', status='requested', win32_error=0,\n"
+        "    exited=False, forced=False)\n"
+        "sys.exit(cli.main(['--service=caf\\xe9', *sys.argv[1:]]))\n"
+    )
+
+    def run(*args: str) -> tuple[int, str, str]:
+        env = {**os.environ, "PYTHONIOENCODING": "ascii"}
+        done = subprocess.run(
+            [sys.executable, "-c", code, *args], check=False, capture_output=True, encoding="ascii", env=env
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    assert run() == (0, "Stop requested. service: caf? | pid: 4\n", "")
+    assert run("--wait=1") == (
+        8,
+        "Stop requested. service: caf? | pid: 4\n",
+        "Service caf\\xe9 has not stopped after 1 ms.\n",
+    )
+    exit_code, out, err = run("--json")
+    assert (exit_code, json.loads(out)["service"], err) == (0, "caf\xe9", "")
+    assert '"service":"caf\\u00e9"' in out
+
+
+@pytest.mark.parametrize("stdout", [None, io.StringIO()])
+def test_the_command_takes_any_stdout(monkeypatch: pytest.MonkeyPatch, stdout: io.StringIO | None) -> None:
+    monkeypatch.setattr(sys, "stdout", stdout)  # None: pythonw
+    assert main(["--version"]) == 0
 
 
 def test_the_command_reports_a_service_without_its_library(
