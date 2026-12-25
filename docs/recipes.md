@@ -130,7 +130,8 @@ What to do instead:
   ```sh
   sh -c 'node server.js' &
   pid=$!
-  cat /proc/$pid/winpid    # once node runs, say 4320
+  # ... once the server is up, so that sh has started node:
+  cat /proc/$pid/winpid    # say 4320
   windows-kill -SIGINT --tree 4320
   ```
 

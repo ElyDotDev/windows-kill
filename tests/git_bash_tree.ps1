@@ -22,8 +22,9 @@ cat /proc/$w/winpid > "$d/wrapper.winpid"
 wait
 '@
 Set-Content -Path "$dir/tree.sh" -Value ($script -replace "`r", '') -NoNewline
-$root = Start-Process -FilePath $bash -ArgumentList @("$d/tree.sh", $d, ((Resolve-Path $Node).Path -replace '\\', '/')) `
-    -PassThru -WindowStyle Hidden
+# Start-Process joins its arguments with spaces, so each is quoted: a path may have spaces in it.
+$arguments = @("$d/tree.sh", $d, ((Resolve-Path $Node).Path -replace '\\', '/')) | ForEach-Object { "`"$_`"" }
+$root = Start-Process -FilePath $bash -ArgumentList ($arguments -join ' ') -PassThru -WindowStyle Hidden
 $read = { param($name) if (Test-Path "$dir/$name") { "$(Get-Content "$dir/$name")".Trim() } else { '' } }
 for ($i = 0; $i -lt 300 -and -not ((& $read 'direct.ready') -and (& $read 'wrapper.winpid')); $i++) {
     Start-Sleep -Milliseconds 100
@@ -48,7 +49,10 @@ else {
     $fromSh = & $tree $wrapper
     $fromSh[0]
     if ($fromSh -notcontains $wrapped) { 'FAIL: --tree from sh.exe missed its program'; $failures++ }
-    for ($i = 0; $i -lt 50 -and -not (& $read 'wrapped.signals'); $i++) { Start-Sleep -Milliseconds 100 }
+    for ($i = 0; $i -lt 50 -and -not ((& $read 'direct.signals') -and (& $read 'wrapped.signals')); $i++) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not (& $read 'direct.signals')) { 'FAIL: the native program bash started got no Ctrl+C'; $failures++ }
     if (-not (& $read 'wrapped.signals')) { 'FAIL: the program behind sh got no Ctrl+C'; $failures++ }
 }
 # The nodes end by themselves within 30 s, and bash and sh with them; this only ends them sooner.
