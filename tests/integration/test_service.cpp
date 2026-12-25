@@ -60,7 +60,7 @@ DWORD WINAPI on_control(DWORD control, DWORD, LPVOID, LPVOID) {
 
 void WINAPI service_main(DWORD, LPWSTR* argv) {
     g_name = argv[0];
-    g_status_handle = RegisterServiceCtrlHandlerExW(L"", on_control, nullptr);
+    g_status_handle = RegisterServiceCtrlHandlerExW(g_name.c_str(), on_control, nullptr);
     if (g_status_handle == nullptr) {
         return;
     }
