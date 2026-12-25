@@ -8,6 +8,8 @@
  *     whether the target got something. Where the explanation is unsure, the send's result is the one known for that
  *     kind of target.
  *   - The same with no helper in the helper folder, and for a target that refuses the rights a send needs.
+ *   - A window of a program with a higher integrity level than the caller: unsure, and Windows refuses the send. The
+ *     caller is the command line, started one level below this test and its targets.
  *   - The command line's --explain: its exit codes, and its text and --json output.
  *
  * Usage: wk_explain_test.exe <wk_ctrl_child.exe> <wk_gui_child.exe> <windows-kill.exe> <scratch dir>
@@ -136,6 +138,12 @@ public:
     bool exits() { return wait_for_exit(child_, kExitTimeoutMs) != -1; }
     /* A 32-bit caller can't read a 64-bit target's memory, so not whether it ignores Ctrl+C either. */
     bool readable() const { return !is_wow64(GetCurrentProcess()) || is_wow64(child_.info.hProcess); }
+    /* The Ctrl event's thread is started by a helper: a 32-bit target of a 64-bit caller, or no exported routine. */
+    bool via_helper() const {
+        static const bool exported = GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CtrlRoutine") != nullptr ||
+                                     GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CtrlRoutine") != nullptr;
+        return !exported || (sizeof(void*) == 8 && is_wow64(child_.info.hProcess));
+    }
     /* The console child ends itself after 15 seconds. */
     bool fresh() const { return started_ && GetTickCount64() - started_at_ < 8000 && untouched(0); }
 
@@ -187,6 +195,12 @@ void compare(const Kind& kind, const Case& c, Target& target) {
     const wk_explanation e = explain(target.pid(), c);
     CHECK(target.untouched(0));
     const bool unsure = check_of(e, e.method) == WK_CHECK_UNSURE;
+    /* Unsure where only the started helper can compare the routine's address, and only there. */
+    const wk_check wrong = target.via_helper() ? WK_CHECK_PASSED : WK_CHECK_UNSURE;
+    CHECK(e.kernel32.check != wrong);
+    if ((c.flags & WK_FLAG_ALLOW_THREAD_QUIT) == 0) {
+        CHECK(e.window.check != (kind.gui_mode == nullptr ? wrong : WK_CHECK_UNSURE)); /* console: its close event */
+    }
 
     const wk_options opts = options_of(c);
     const wk_result sent = send_pid(target.pid(), c.sig, &opts);
@@ -288,9 +302,9 @@ void test_no_helper() {
 
 /* What the command line prints for a target it must leave alone, and its exit code. */
 void check_cli(const std::wstring& cli, const std::wstring& args, const Target& target, long code,
-               std::initializer_list<const char*> expected) {
+               std::initializer_list<const char*> expected, HANDLE token = nullptr) {
     const std::wstring out = g_dir + L"\\explain-cli.txt";
-    const long got = run_cli_to_file(cli, L"--explain " + args + L" " + std::to_wstring(target.pid()), out);
+    const long got = run_cli_to_file(cli, args + L" " + std::to_wstring(target.pid()), out, token);
     std::string text = take_text(out);
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     bool ok = got == code && target.untouched(100);
@@ -298,7 +312,7 @@ void check_cli(const std::wstring& cli, const std::wstring& args, const Target& 
         ok = ok && text.find(part) != std::string::npos;
     }
     if (!ok) {
-        std::fprintf(stderr, "FAILED: windows-kill --explain %ls: exit %ld, wanted %ld\n%s\n", args.c_str(), got, code,
+        std::fprintf(stderr, "FAILED: windows-kill %ls: exit %ld, wanted %ld\n%s\n", args.c_str(), got, code,
                      text.c_str());
         ++failures;
     }
@@ -311,30 +325,69 @@ void test_cli(const std::wstring& cli) {
         return;
     }
     const bool readable = console.readable();
-    check_cli(cli, L"--method=kernel32 -SIGKILL", console, 6,
+    check_cli(cli, L"--explain --method=kernel32 -SIGKILL", console, 6,
               {readable ? "console program. It doesn't ignore Ctrl+C.\n" : "Whether it ignores Ctrl+C can't be read.\n",
                "Would fail: -SIGKILL needs --allow-terminate.\n",
                "Others on its console: not checked.\nNothing was sent.\n"});
-    check_cli(cli, L"-SIGKILL --allow-terminate", console, 0, {"Would send SIGKILL with: terminate.\n"});
+    check_cli(cli, L"--explain -SIGKILL --allow-terminate", console, 0, {"Would send SIGKILL with: terminate.\n"});
     if (readable) { /* a 32-bit caller can't send SIGCLOSE to a 64-bit target */
-        check_cli(cli, L"-SIGCLOSE --close-ends-process=3000", console, 0,
-                  {"Would send SIGCLOSE with: kernel32. Then its process would be ended, once its handler returns or "
-                   "after 3000 ms.\n"});
+        const bool unsure = console.via_helper();
+        const char* const line = unsure ? "  kernel32   would be tried first; only the attempt tells whether it works\n"
+                                        : "  kernel32   would be tried first\n";
+        check_cli(
+            cli, L"--explain -SIGCLOSE --close-ends-process=3000", console, 0,
+            {unsure ? "Would try to send SIGCLOSE with: kernel32. Then" : "Would send SIGCLOSE with: kernel32. Then",
+             " its process would be ended, once its handler returns or after 3000 ms.\n", line});
+        check_cli(cli, L"--explain --json -SIGTERM", console, 0,
+                  {unsure ? "\"window\":{\"check\":\"unsure\"" : "\"window\":{\"check\":\"passed\""});
     }
-    check_cli(cli, L"--method=helper -SIGBREAK", console, 0,
+    check_cli(cli, L"--explain --method=helper -SIGBREAK", console, 0,
               {"Would try to send SIGBREAK with: helper.\n", "  kernel32   not enabled\n",
                "  helper     would be tried first; only the attempt tells whether it works\n"});
-    check_cli(cli, L"--method=helper -SIGINT", ignoring, 0,
+    check_cli(cli, L"--explain --method=helper -SIGINT", ignoring, 0,
               {readable ? "It ignores Ctrl+C.\n" : "Whether it ignores Ctrl+C can't be read.\n",
                readable ? "Nothing would happen: use -SIGBREAK, or --break-if-ctrl-c-ignored.\n" : "with: helper.\n"});
-    check_cli(cli, L"--json --method=helper,window -SIGINT", ignoring, 0,
+    check_cli(cli, L"--explain --json --method=helper,window -SIGINT", ignoring, 0,
               {"{\"sent\":false,\"pid\":", "\"signal\":\"SIGINT\",\"would_send\":\"SIGINT\",\"status\":\"ok\"",
                "\"method\":\"helper\"", "\"program\":\"console\",\"ctrl_c_ignored\":", readable ? ":true," : ":null,",
                "\"others_on_console\":\"not-checked\"", "\"helper\":{\"check\":\"unsure\"",
                "\"window\":{\"check\":\"refused\",\"reason\":\"not-supported\"",
                "\"terminate\":{\"check\":\"not-tried\",\"reason\":null,\"win32_error\":0}}}\n"});
-    check_cli(cli, L"--json -SIGTERM --method=window", console, 6,
+    check_cli(cli, L"--explain --json -SIGTERM --method=window", console, 6,
               {"\"would_send\":null,\"status\":\"method-unavailable\",\"method\":null,\"reason\":\"no-window\""});
+}
+
+/*
+ * Windows takes a window message only from a program with the same integrity level as the target's, or a higher one.
+ * The same target from both sides: this test's own level, where the send would work, and one level lower.
+ */
+void test_higher_integrity(const std::wstring& cli) {
+    const HANDLE lower = lowered_token();
+    if (lower == nullptr) {
+        std::printf("a caller with a lower integrity level: skipped, no token for one (error %lu)\n", GetLastError());
+        return;
+    }
+    const struct {
+        const Kind& kind;
+        std::wstring args;
+    } cases[] = {{kKinds[4], L"-SIGTERM"}, {kKinds[5], L"--allow-end-session -SIGTERM"}};
+    for (const auto& c : cases) {
+        const Target target(c.kind);
+        if (!target.started()) {
+            continue;
+        }
+        check_cli(
+            cli, L"--explain " + c.args, target, 0,
+            {"Would send SIGTERM with: window. The app may still refuse.\n", "  window     would be tried first\n"});
+        check_cli(cli, L"--explain " + c.args, target, 0,
+                  {"Would try to send SIGTERM with: window. The app may still refuse.\n",
+                   "  window     would be tried first; only the attempt tells whether it works\n"},
+                  lower);
+        check_cli(cli, L"--explain --json " + c.args, target, 0,
+                  {"\"status\":\"requested\",\"method\":\"window\"", "\"window\":{\"check\":\"unsure\""}, lower);
+        check_cli(cli, L"--json " + c.args, target, 4, {"\"status\":\"permission\"", "\"win32_error\":5,"}, lower);
+    }
+    CloseHandle(lower);
 }
 
 /* Last: it gives up the debug privilege, which opens any process. */
@@ -378,7 +431,7 @@ void test_locked(const std::wstring& cli) {
     const Target target(kKinds[0], &limited);
     const wk_explanation e = explain(target.pid(), cases[0]);
     CHECK(e.status == WK_ERR_PERMISSION && e.machine == 0 && e.kernel32.check == WK_CHECK_NOT_TRIED);
-    check_cli(cli, L"-SIGINT", target, 4, {"Would fail: permission denied", "Nothing was sent.\n"});
+    check_cli(cli, L"--explain -SIGINT", target, 4, {"Would fail: permission denied", "Nothing was sent.\n"});
 }
 
 } // namespace
@@ -411,6 +464,7 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     test_no_helper();
     test_cli(cli);
+    test_higher_integrity(cli);
     test_locked(cli);
 
     if (failures != 0) {

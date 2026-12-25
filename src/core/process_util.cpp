@@ -364,6 +364,32 @@ bool is_gui_program(void* process) {
 
 namespace {
 
+/* The integrity level of `process` (SECURITY_MANDATORY_*_RID); empty if it can't be read. */
+std::optional<DWORD> integrity_level(HANDLE process) {
+    HANDLE opened = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &opened)) {
+        return std::nullopt;
+    }
+    const wk::common::UniqueHandle token{opened};
+    alignas(TOKEN_MANDATORY_LABEL) BYTE label[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    DWORD size = 0;
+    if (!GetTokenInformation(token.get(), TokenIntegrityLevel, label, sizeof(label), &size)) {
+        return std::nullopt;
+    }
+    const PSID sid = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(label)->Label.Sid;
+    return *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1u);
+}
+
+} // namespace
+
+bool may_refuse_messages(void* process) {
+    const std::optional<DWORD> own = integrity_level(GetCurrentProcess());
+    const std::optional<DWORD> target = integrity_level(static_cast<HANDLE>(process));
+    return !own || !target || *target > *own;
+}
+
+namespace {
+
 /* Reads a T at `address` in `process`; false unless all of it was read. */
 template <typename T> bool read_remote(HANDLE process, std::uintptr_t address, T& out) {
     SIZE_T read = 0;
@@ -772,6 +798,9 @@ bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
 }
 bool is_console_program(void*) {
     return false;
+}
+bool may_refuse_messages(void*) {
+    return true;
 }
 bool is_gui_program(void*) {
     return false;
