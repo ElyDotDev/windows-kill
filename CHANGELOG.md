@@ -111,6 +111,9 @@ Still a beta: details may change before 4.0.0.
 - The npm README and the notes for ctrlc-windows users say that the npm package has no install script, so npm 12, which blocks those by default, has nothing to block.
 - docs/comparison.md covers winp, swift-subprocess, send_ctrlc and killport, and the problems reported with scripting `taskkill`: the WMI load of `/T`, Git Bash rewriting `/PID`, and translated output.
 
+### Build
+- The same commit builds the same files. MSVC's Release builds use `/Brepro`, so the native files no longer hold the build time, nor do the npm package and the wheels that carry them, and the release zips give every entry the commit's time, or `SOURCE_DATE_EPOCH`. A build in another folder still differs in a few bytes.
+
 ### Contributing
 - Without `WK_SCENARIO_TARGETS`, the shared scenarios of the .NET and Rust packages passed without sending anything. They now show as skipped (.NET) or ignored (Rust: `cargo test -- --include-ignored` runs them), and fail in CI's Windows jobs. CI also runs the npm and Python packages' scenarios on ARM64, native and emulated x64. The Go and Java tests of the unpacked files check every file the package carries, and the `stress` test runs alone, with the `integration` label.
 - CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
