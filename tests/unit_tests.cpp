@@ -695,13 +695,22 @@ void test_routine_mismatch_is_reported() {
     CHECK(r.reason == WK_REASON_ROUTINE_MISMATCH);
 }
 
-/* SIGKILL without WK_FLAG_ALLOW_TERMINATE says the flag is required, though terminate never ran. */
+/*
+ * SIGKILL without WK_FLAG_ALLOW_TERMINATE says that the flag is required only if adding it would help: with the default
+ * methods, or a list with TERMINATE in it. Nothing can be sent: without the flag, terminate itself refuses.
+ */
 void test_sigkill_without_flag() {
     using namespace wk::core;
+    const auto unsupported = [](const Request&) {
+        return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+    };
     const Strategy table[] = {
-        {WK_METHOD_WINDOW_CLOSE, "unsupported",
-         [](const Request&) {
-             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+        {WK_METHOD_KERNEL32_LOOKUP, "unsupported", unsupported},
+        {WK_METHOD_TERMINATE, "terminate",
+         [](const Request& request) {
+             return Outcome{Attempt::NotAttempted, 0,
+                            (request.flags & WK_FLAG_ALLOW_TERMINATE) == 0 ? WK_REASON_FLAG_REQUIRED
+                                                                           : WK_REASON_NOT_SUPPORTED};
          }},
     };
 #if defined(_WIN32)
@@ -709,13 +718,27 @@ void test_sigkill_without_flag() {
 #else
     const std::uint32_t pid = 1234;
 #endif
-    const wk_result r = dispatch_send_with(Request{pid, WK_SIGKILL, 0}, kDefaultMethods, table, 1);
-    CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
-    CHECK(r.reason == WK_REASON_FLAG_REQUIRED);
-    /* With the flag, the methods' own reason stands. */
-    const wk_result flagged =
-        dispatch_send_with(Request{pid, WK_SIGKILL, WK_FLAG_ALLOW_TERMINATE}, kDefaultMethods, table, 1);
-    CHECK(flagged.reason == WK_REASON_NOT_SUPPORTED);
+    const struct {
+        std::uint32_t methods;
+        std::uint32_t flags;
+        wk_reason reason;
+    } cases[] = {
+        {WK_METHOD_DEFAULT, 0, WK_REASON_FLAG_REQUIRED},
+        {WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_TERMINATE, 0, WK_REASON_FLAG_REQUIRED},
+        {WK_METHOD_KERNEL32_LOOKUP, 0, WK_REASON_NOT_SUPPORTED},
+        {kDefaultMethods, 0, WK_REASON_NOT_SUPPORTED}, /* the same methods as the default, but as a list */
+        {WK_METHOD_KERNEL32_LOOKUP, WK_FLAG_ALLOW_TERMINATE, WK_REASON_NOT_SUPPORTED},
+    };
+    for (const auto& c : cases) {
+        const wk_options opts{sizeof(wk_options), c.methods, c.flags, 0};
+        std::uint32_t methods = 0;
+        std::uint32_t flags = 0;
+        std::uint32_t close_end_ms = 0;
+        CHECK(resolve_options(&opts, WK_SIGKILL, methods, flags, close_end_ms));
+        const wk_result r = dispatch_send_with(Request{pid, WK_SIGKILL, flags}, methods, table, 2);
+        CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
+        CHECK(r.reason == c.reason);
+    }
 }
 
 /*
@@ -851,16 +874,21 @@ void test_enabled_methods() {
     using wk::core::enabled_methods;
     using wk::core::kDefaultMethods;
     /* The marker means this library's default set, expanded at run time. An empty list stays empty. */
-    CHECK(enabled_methods(WK_METHOD_DEFAULT, 0) == kDefaultMethods);
-    CHECK(enabled_methods(WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE) == (kDefaultMethods | WK_METHOD_TERMINATE));
-    CHECK(enabled_methods(WK_METHOD_NONE, WK_FLAG_ALLOW_TERMINATE) == WK_METHOD_NONE);
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, 0, WK_SIGINT) == kDefaultMethods);
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) ==
+          (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK(enabled_methods(WK_METHOD_NONE, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) == WK_METHOD_NONE);
     /* Bits OR-ed with the marker add to the default set; the marker itself never reaches a method. */
-    CHECK(enabled_methods(WK_METHOD_DEFAULT | WK_METHOD_TERMINATE, 0) == (kDefaultMethods | WK_METHOD_TERMINATE));
-    CHECK((enabled_methods(WK_METHOD_DEFAULT, 0) & WK_METHOD_DEFAULT) == 0);
+    CHECK(enabled_methods(WK_METHOD_DEFAULT | WK_METHOD_TERMINATE, 0, WK_SIGINT) ==
+          (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK((enabled_methods(WK_METHOD_DEFAULT, 0, WK_SIGINT) & WK_METHOD_DEFAULT) == 0);
     /* --method=helper --allow-terminate: only helper. A list without the marker is used as given. */
-    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH, WK_FLAG_ALLOW_TERMINATE) == WK_METHOD_HELPER_ATTACH);
-    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE) ==
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) == WK_METHOD_HELPER_ATTACH);
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) ==
           (WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE));
+    /* SIGKILL's one method comes with the default set, so that it says itself that the flag is missing. */
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, 0, WK_SIGKILL) == (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH, 0, WK_SIGKILL) == WK_METHOD_HELPER_ATTACH);
     /* The marker is a bit of its own, not a combination of method bits a caller could narrow to. */
     static_assert((WK_METHOD_DEFAULT & kDefaultMethods) == 0);
 }
@@ -1004,8 +1032,14 @@ void test_wait_arguments() {
     wk_process_result* entries = nullptr;
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &unknown_flag, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) ==
-          WK_ERR_INVALID_ARGUMENT); /* entries required */
+    /* entries is required, and the result says so. */
+    t = {};
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
+    wk_tree_result by_handle{};
+    CHECK(wk_send_tree_handle(&t, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &by_handle) ==
+          WK_ERR_INVALID_ARGUMENT);
+    CHECK(by_handle.status == WK_ERR_INVALID_ARGUMENT);
     const wk_options close_end{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 1000};
     CHECK(wk_send_tree(pid, WK_SIGCLOSE, &close_end, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     const wk_options console_wide{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_CONSOLE_WIDE, 0};
@@ -1397,6 +1431,13 @@ bool failed_list(std::vector<wk::core::Entry>&) {
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return false;
 }
+
+/* made_up_list, which then empties it: the next call fails. */
+bool list_once(std::vector<wk::core::Entry>& out) {
+    out.swap(g_processes);
+    g_processes.clear();
+    return !out.empty();
+}
 #endif
 
 /*
@@ -1458,6 +1499,12 @@ void test_reused_parent_pid() {
         g_processes = {root, reused, real};
         CHECK(has_running_child(parent.hProcess, made_up_list));
 
+        /* The second list fails: an error, with no count of what the first one left out. */
+        g_processes = {root, opened, real};
+        Tree half;
+        CHECK(walk_tree(parent.hProcess, half, list_once) == WK_ERR_SYSTEM);
+        CHECK(half.handles.empty() && half.unopened == none);
+
         /* Without a list nothing is known: an error, and "running" rather than none. */
         Tree unlisted;
         CHECK(walk_tree(parent.hProcess, unlisted, failed_list) == WK_ERR_SYSTEM);
@@ -1470,6 +1517,39 @@ void test_reused_parent_pid() {
             end_target(*process);
         }
     }
+#endif
+}
+
+/*
+ * A forced end's look never takes a console host for a child, also when the list has another name for it: the PID was
+ * another process's when the list was made. Since Windows 10 a console's host is a child of the program in it.
+ */
+void test_late_console_host() {
+#if defined(_WIN32)
+    using namespace wk::core;
+    PROCESS_INFORMATION child{};
+    if (!start_locked_target(L"D:(A;;GA;;;WD)", child)) {
+        return;
+    }
+    std::uint32_t host = 0;
+    for (int tries = 0; host == 0 && tries < 100; ++tries) {
+        Sleep(50);
+        std::vector<Entry> list;
+        CHECK(list_processes(list));
+        for (const Entry& entry : list) {
+            if (entry.parent_pid == child.dwProcessId && entry.console_host) {
+                host = entry.pid;
+            }
+        }
+    }
+    CHECK(host != 0);
+    g_processes = {Entry{host, child.dwProcessId, false, false}};
+    std::vector<void*> found;
+    std::vector<std::uint32_t> unopened;
+    CHECK(open_new_children({child.hProcess}, {}, child.hProcess, found, 8, unopened, made_up_list) == 0);
+    CHECK(found.empty() && unopened.empty());
+    wk_close_handles(found.data(), static_cast<std::uint32_t>(found.size()));
+    end_target(child);
 #endif
 }
 
@@ -1902,6 +1982,7 @@ int main(int argc, char** argv) {
     test_explain_only_checks();
     test_trace();
     test_trace_threads();
+    test_late_console_host();
     test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {

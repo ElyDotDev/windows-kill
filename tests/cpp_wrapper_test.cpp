@@ -3,7 +3,26 @@
  * floor. Sends no real signal, so it runs on any platform; the Windows integration test
  * (helper_attach_test) also sends one through the wrapper.
  */
+#include "windows_kill.h"
+
+#if defined(_WIN32)
+#  include <windows.h>
+#endif
+
+/* wk_cancel_create, or its failure, as the wrapper below calls it. */
+static bool g_no_cancel = false;
+static wk_cancel* create_cancel() {
+    if (!g_no_cancel) {
+        return wk_cancel_create();
+    }
+#if defined(_WIN32)
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+#endif
+    return nullptr;
+}
+#define wk_cancel_create create_cancel
 #include "windows_kill.hpp"
+#undef wk_cancel_create
 
 #include <cstdio>
 #include <cstring>
@@ -201,6 +220,24 @@ void test_open_descendants_errors() {
     CHECK(moved.release().empty());
 }
 
+/* A cancel that can't be made throws with wk_cancel_create's error. */
+void test_cancel_not_made() {
+    g_no_cancel = true;
+    bool threw = false;
+    try {
+        const wk::cancel none;
+    } catch (const wk::error& e) {
+#if defined(_WIN32)
+        const std::uint32_t expected = ERROR_NOT_ENOUGH_MEMORY;
+#else
+        const std::uint32_t expected = 0;
+#endif
+        threw = e.status() == wk::status::system && e.win32_error() == expected;
+    }
+    g_no_cancel = false;
+    CHECK(threw);
+}
+
 /* The wait, tree, service and helper-folder wrappers pass the C API's answers through. */
 void test_wait_tree_service() {
     CHECK(wk::try_send_wait(0, wk::signal::sigint).status == wk::status::invalid_argument);
@@ -329,6 +366,7 @@ int main() {
     test_explain();
     test_close_end_needs_sigclose();
     test_error_message();
+    test_cancel_not_made();
     test_open_descendants_errors();
     test_trace();
 

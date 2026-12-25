@@ -827,8 +827,8 @@ typedef struct wk_tree_result {
  * unopened either), WK_ERR_NO_SUCH_PROCESS, and nothing is sent. *entries is set to an array of result->count results
  * the library allocates, entry_size bytes apart (NULL when there are none); free it with wk_free_results. It is
  * allocated before anything is sent: if that fails, WK_ERR_SYSTEM and nothing is sent. opts' close_end_ms and
- * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required.
- * WK_ERR_SYSTEM off Windows.
+ * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required; without
+ * entries, result is still filled. WK_ERR_SYSTEM off Windows.
  */
 WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
                                       wk_cancel* cancel, wk_process_result** entries, wk_tree_result* result);

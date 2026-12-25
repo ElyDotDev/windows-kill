@@ -127,6 +127,10 @@ void test_allow_flag_alone(const std::wstring& child_exe, const std::wstring& di
     wk_options narrowed{sizeof(wk_options), WK_METHOD_HELPER_ATTACH, WK_FLAG_ALLOW_TERMINATE, 0};
     const wk_result refused = send_pid(pid, WK_SIGKILL, &narrowed);
     CHECK(refused.status == WK_ERR_METHOD_UNAVAILABLE);
+    /* Without the flag the reason is the same, as adding it doesn't help. */
+    narrowed.flags = 0;
+    const wk_result no_flag = send_pid(pid, WK_SIGKILL, &narrowed);
+    CHECK(refused.reason == WK_REASON_NOT_SUPPORTED && no_flag.reason == WK_REASON_NOT_SUPPORTED);
     CHECK(WaitForSingleObject(child.info.hProcess, 500) == WAIT_TIMEOUT);
 
     /* Terminate is for SIGKILL only: SIGINT through it alone is refused, and the child lives. */

@@ -244,8 +244,12 @@ def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -
         print(f"Process {result.pid} is still running after {wait_ms} ms.")
 
 
-def _not_allowed(pid: int) -> KillResult:
-    """-SIGKILL without --allow-terminate: refused, as the exe's library refuses it."""
+def _not_allowed(pid: int, methods: object) -> KillResult:
+    """-SIGKILL without --allow-terminate: refused, as the exe's library refuses it.
+
+    With a --method list that lacks terminate, the flag alone wouldn't help.
+    """
+    helps = methods is None or (isinstance(methods, list) and "terminate" in methods)
     return KillResult(
         ok=False,
         requested=False,
@@ -253,7 +257,7 @@ def _not_allowed(pid: int) -> KillResult:
         signal="SIGKILL",
         method=None,
         status="method-unavailable",
-        reason="flag-required",
+        reason="flag-required" if helps else "not-supported",
         win32_error=0,
         others_may_have_received=False,
         process_not_ended=False,
@@ -287,7 +291,7 @@ def _run_one(
     allowed = options.pop("allow_terminate")
     if sig == "SIGKILL" and not allowed:
         found = kill(pid, 0, reject=False)  # as the executable: a missing process is reported first
-        result = _not_allowed(pid) if found.ok else dataclasses.replace(found, signal=sig)
+        result = _not_allowed(pid, options.get("methods")) if found.ok else dataclasses.replace(found, signal=sig)
     else:
         wait = None if wait_ms is None else wait_ms / 1000
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]

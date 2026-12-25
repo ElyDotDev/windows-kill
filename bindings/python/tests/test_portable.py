@@ -378,6 +378,9 @@ def test_the_command_json(pids: list[int]) -> None:
     assert (code, json.loads(out)["reason"]) == (6, "flag-required")
     code, out, err = run_command("-SIGKILL", str(os.getpid()))
     assert (code, err) == (6, "Error: -SIGKILL needs --allow-terminate.\n")
+    for methods, reason in (("kernel32,terminate", "flag-required"), ("kernel32,window", "not-supported")):
+        code, out, _ = run_command("-SIGKILL", f"--method={methods}", "--json", str(os.getpid()))
+        assert (code, json.loads(out)["reason"]) == (6, reason), "the flag is asked for only where it would help"
     code, out, _ = run_command("-SIGKILL", "--allow-terminate", "--json", str(NO_SUCH_PID))
     assert (code, json.loads(out)["status"]) == (3, "no-such-process")
 

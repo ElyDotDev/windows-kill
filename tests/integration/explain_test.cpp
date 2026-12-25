@@ -327,8 +327,11 @@ void test_cli(const std::wstring& cli) {
     const bool readable = console.readable();
     check_cli(cli, L"--explain --method=kernel32 -SIGKILL", console, 6,
               {readable ? "console program. It doesn't ignore Ctrl+C.\n" : "Whether it ignores Ctrl+C can't be read.\n",
-               "Would fail: -SIGKILL needs --allow-terminate.\n",
-               "Others on its console: not checked.\nNothing was sent.\n"});
+               /* the flag alone wouldn't help: the list has no terminate */
+               "Would fail: no delivery method succeeded: signal or target not supported by any enabled method.\n",
+               "  terminate  not enabled\n", "Others on its console: not checked.\nNothing was sent.\n"});
+    check_cli(cli, L"--explain -SIGKILL", console, 6,
+              {"Would fail: -SIGKILL needs --allow-terminate.\n", "  terminate  would not send (flag-required)\n"});
     check_cli(cli, L"--explain -SIGKILL --allow-terminate", console, 0, {"Would send SIGKILL with: terminate.\n"});
     if (readable) { /* a 32-bit caller can't send SIGCLOSE to a 64-bit target */
         const bool unsure = console.via_helper();

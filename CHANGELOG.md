@@ -26,6 +26,7 @@ Still a beta: details may change before 4.0.0.
 - `WK_SIGKILL` to a process that was exiting already could give `WK_ERR_PERMISSION`, since Windows refuses to end such a process with "access denied". A tree send could then fail (exit code 4 on the command line) for a process that was going away by itself. The library now gives it up to a second to finish, and reports `WK_ERR_NO_SUCH_PROCESS` as for one that has exited, which doesn't make a tree fail. After `force_after_ms`, a cancel ends that second at once. One that you may not end is still `WK_ERR_PERMISSION`, at once.
 - `wk_explain` (C++: `wk::explain`) and `windows-kill --explain` say what a send would do, and send nothing: which method would go first, why the others wouldn't, whether the program ignores Ctrl+C, its architecture, and whether it is a console or a GUI program. No helper is started and no process is ended. The checks are the ones a send makes.
   - It is no promise: the process can change before the send, and some things show only from an attempt. Whether the process has a console, and who else is on it, isn't looked at, so exit code 5 is never foretold.
+  - A method that only the attempt can settle is `WK_CHECK_UNSURE` ("only the attempt tells whether it works", `unsure` in the JSON): the helper method, a Ctrl or close event that a helper has to start (a 32-bit program from a 64-bit one), a window message to a program with a higher integrity level (an elevated one, say) or one that can't be read, and `WM_QUIT` to a program without a window.
   - With `--json` the line has `"sent":false`, and no `ok`. `--explain` doesn't go with `--wait`, `--force-after`, `--tree`, `--descendants-only`, `--end-batch-prompt`, `--service`, `--trace` or `-0`.
   - The language packages, and Python's `windows-kill` command, don't have it yet.
 - `wk_set_trace` (C++: `wk::set_trace`) gives the lines of the debug trace to a function of yours instead of stderr, which a GUI program or a service doesn't have. Each comes as a `wk_trace_event`: the process, the signal, the method, what the attempt came to, the Win32 error, the notes, and the text stderr would get. `WK_FLAG_DEBUG_TRACE` still says which calls are traced, and without a function set nothing changes. The header says what the function may not do, and how long its context must live. In C++, an exception from it is dropped, and the send goes on. The language packages and `--trace` still write to stderr.
@@ -33,6 +34,14 @@ Still a beta: details may change before 4.0.0.
 - `wk_stop_service` for a service that doesn't answer the stop (its control handler doesn't return in the time Windows gives it: 30 seconds, on some machines minutes) is `WK_REQUESTED`, with `win32_error` 1053, and the wait follows. It was `WK_ERR_SYSTEM`, as if nothing had been asked, with no wait. The same goes for a service whose process ends while it handles the stop (109). This goes for every package and the command line too, where such a stop now succeeds, or has not stopped after the wait (exit code 8), instead of failing with a system error.
   - `force_after_ms` then ends the process only if the service itself reports that it is stopping, since the stop may never have reached it. One that hangs without reporting that is left running: `forced` and `exited` are 0, and `win32_error` is still 1053 or 109. The trace has a line for it, and the command line says so. In .NET, Go, Java and Rust, whose results have no Windows error, only the trace tells why.
   - The time Windows waits for the answer comes on top of `wait_ms` and `force_after_ms`, and a cancel doesn't shorten it. The header and the READMEs say so now.
+- `WK_SIGKILL` with a list of `methods` that has no `WK_METHOD_TERMINATE` gives `WK_REASON_NOT_SUPPORTED`, with or without `WK_FLAG_ALLOW_TERMINATE`. Without the flag it gave `WK_REASON_FLAG_REQUIRED`, though adding the flag didn't help. The command line and Python's `windows-kill` command follow: `-SIGKILL --method=kernel32` no longer asks for `--allow-terminate`.
+- `wk_send_tree` with `entries` `NULL` fills the result with `WK_ERR_INVALID_ARGUMENT`, which it already returned. A zeroed result kept status 0, which reads as `WK_OK`.
+- `wk_open_descendants` and `wk_send_tree` set `unopened` to 0 when the processes couldn't be listed. It could be a count from the unfinished listing.
+- A forced end's look for later children checks the program it has opened too, so it can't end a console's host (`conhost.exe`) that got the PID of a child that had just exited.
+- C++: the `wk::error` from `wk::cancel`'s constructor has the Windows error, as the C API does. It was 0.
+
+### Command line
+- `--tree` says "can't look for children started later, so some may still be running" when a forced end couldn't look for them, as the npm and Python packages do. It said only "system error".
 
 ### Command line, Python package and PowerShell module
 - `--service=NAME --json`, in `windows-kill.exe` and in Python's `windows-kill` command, has a new field `method`, as the result of a send has: `"service"` once the stop was asked for, also when the command then failed, and `null` if nothing was asked. `Send-ServiceStop` shows it as `Method`. The other fields are unchanged.
@@ -120,6 +129,7 @@ Still a beta: details may change before 4.0.0.
 - A pull request that changes only docs runs only the CI jobs that read them. The MSYS2, vcpkg, Conan, Chocolatey, Scoop and winget packages are tested when the recipes, `CMakeLists.txt`, `cmake/`, `include/` or `resources/` change, and on every push to `develop`.
 - All of CI runs each night on the branch in work, and a pull request leaves out the jobs that repeat the same tests on one more version. The nightly run has AddressSanitizer, which was weekly, and longer fuzzing. CONTRIBUTING.md says what runs when.
 - CI tests three more versions: the Rust crate on `x86_64-pc-windows-gnu` (nightly), the Go module on Go 1.21, the oldest that `go.mod` allows, and the Java package on Java 25.
+- With `WK_HELPER_X86` set, building only the command line (`--target wk-cli`) also copies the 32-bit helper next to it. Only a build of the library did.
 
 ## 4.0.0-beta.21
 
