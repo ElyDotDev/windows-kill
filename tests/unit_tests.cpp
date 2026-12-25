@@ -1576,7 +1576,7 @@ public:
 #else
         saved_ = dup(fileno(stderr));
 #endif
-        std::FILE* file = std::fopen(kPath, "w");
+        std::FILE* file = open("w");
         redirected_ = file != nullptr && saved_ >= 0 && replace(file);
         if (file != nullptr) {
             std::fclose(file);
@@ -1590,7 +1590,7 @@ public:
         CHECK(redirected_); /* a failure that is itself written to the file still counts */
         restore();
         std::string out;
-        if (std::FILE* file = std::fopen(kPath, "r")) {
+        if (std::FILE* file = open("r")) {
             char buffer[4096];
             std::size_t n = 0;
             do {
@@ -1605,6 +1605,15 @@ public:
 
 private:
     static constexpr const char* kPath = "wk_unit_tests_stderr.txt";
+
+    static std::FILE* open(const char* mode) {
+#if defined(_WIN32)
+        std::FILE* file = nullptr; /* MSVC warns about fopen */
+        return fopen_s(&file, kPath, mode) == 0 ? file : nullptr;
+#else
+        return std::fopen(kPath, mode);
+#endif
+    }
 
     static bool replace(std::FILE* file) {
 #if defined(_WIN32)
