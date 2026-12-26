@@ -47,6 +47,8 @@ Every file on the [releases page](https://github.com/ElyDotDev/windows-kill/rele
 
 Wondering how it differs from `taskkill`, `os.kill`, `process.kill` or `tree-kill`? See [docs/comparison.md](docs/comparison.md).
 
+An AI coding agent that stops processes on Windows can load the Agent Skill in [skills/stopping-windows-processes](skills/stopping-windows-processes/SKILL.md): it picks the process the agent started (never one found by name, nor the agent itself), asks before it forces, and checks the result.
+
 Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
 ## Using the command line
