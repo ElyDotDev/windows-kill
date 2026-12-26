@@ -5,9 +5,11 @@
 # Usage: WK_KEY='<Windows path of the VM key>' tests/handlers/run-vm.sh <vm name> [regex on the case names]
 #
 # As scripts/run-vm-tests.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
-# scp.exe are, and one run goes on at a time. On the VM it uses C:\wk\handlers, emptied first, and the scheduled task
-# wk_handlers, ended and deleted however this script ends. The folder stays, with results.txt and logs\.
-# Exits 0 only if every selected case finished, no recipe failed, and the task was deleted.
+# scp.exe are, and one run goes on at a time. On the VM it uses C:\wk\handlers, emptied first, and the scheduled tasks
+# wk_handlers (run.ps1, in the desktop session), wk_handlers_system and wk_handlers_user (relay.ps1, in session 0, as
+# SYSTEM and as the user without a stored password), ended and deleted however this script ends. While run.ps1 runs,
+# this script's SSH session is a relay too. The folder stays, with results.txt and logs\.
+# Exits 0 only if every selected case finished, no recipe failed, and the tasks were deleted.
 set -euo pipefail
 name="${1:?usage: run-vm.sh <vm name> [regex]}"
 only="${2:-.}"
@@ -31,7 +33,8 @@ flock -n 9 || { echo "another VM run is going on; waiting for it to end"; flock 
 on_vm "query user $user 2>nul | findstr /i /r \"Active Disc\" >nul" || { echo "$name: not reached, or $user is not logged on"; exit 1; }
 on_vm "if not exist C:\\runtimes\\ready.txt exit 1" || { echo "$name: no runtimes (install-runtimes.ps1)"; exit 1; }
 # Ending an earlier run's task ends its harness, and with it that run's job objects and all in them.
-on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 && ping -n 4 127.0.0.1 >nul & (if exist C:\wk\handlers rmdir /s /q C:\wk\handlers) & (if exist C:\wk\handlers exit 1) & mkdir C:\wk\handlers' ||
+tasks=(wk_handlers wk_handlers_system wk_handlers_user)
+on_vm '(schtasks /End /TN wk_handlers_system & schtasks /End /TN wk_handlers_user) >nul 2>&1 & schtasks /End /TN wk_handlers >nul 2>&1 && ping -n 4 127.0.0.1 >nul & (if exist C:\wk\handlers rmdir /s /q C:\wk\handlers) & (if exist C:\wk\handlers exit 1) & mkdir C:\wk\handlers' ||
     { echo "$name: could not empty C:\\wk\\handlers"; exit 1; }
 # From inside the folder: scp.exe takes no WSL path.
 (cd "$repo/out/handlers" && "$ssh_dir/scp.exe" -q -r -i "$key" -o BatchMode=yes ./* "$target:C:/wk/handlers/")
@@ -39,8 +42,13 @@ on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 && ping -n 4 127.0.0.1 >nul & (if
 clean_up() {
     local code=$?
     trap '' INT TERM HUP
-    on_vm 'schtasks /End /TN wk_handlers >nul 2>&1 & schtasks /Delete /TN wk_handlers /F >nul' || {
-        echo "$name: the task wk_handlers could not be deleted; it may still run: check the VM" >&2
+    local end='' left='' task
+    for task in "${tasks[@]}"; do
+        end+="schtasks /End /TN $task >nul 2>&1 & schtasks /Delete /TN $task /F >nul 2>&1 & "
+        left+="schtasks /Query /TN $task >nul 2>&1 && exit 1 & "
+    done
+    on_vm "${end}${left}exit 0" || {
+        echo "$name: a task (${tasks[*]}) could not be deleted; it may still run: check the VM" >&2
         [[ "$code" -ne 0 ]] || code=1
     }
     exit "$code"
@@ -49,10 +57,17 @@ trap clean_up EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-# 00:00 has passed, so the task never starts by itself, even if the VM can't be reached to delete it.
+# 00:00 has passed, so no task starts by itself, even if the VM can't be reached to delete it. The relays first: run.ps1
+# hands them its "sender" cases.
+relay='powershell -NoProfile -ExecutionPolicy Bypass -File C:\wk\handlers\relay.ps1 -Name'
+# One that can't start only leaves its cases without an answer.
+on_vm "schtasks /Create /TN wk_handlers_system /TR \"$relay system\" /SC ONCE /ST 00:00 /RU SYSTEM /F >nul && schtasks /Run /TN wk_handlers_system >nul" ||
+    echo "$name: the relay task as SYSTEM did not start"
+on_vm "schtasks /Create /TN wk_handlers_user /TR \"$relay user\" /SC ONCE /ST 00:00 /RU $user /NP /F >nul && schtasks /Run /TN wk_handlers_user >nul" ||
+    echo "$name: the relay task as the user did not start"
 on_vm "schtasks /Create /TN wk_handlers /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\handlers\\run.ps1 -Only $only\" /SC ONCE /ST 00:00 /RU $user /IT /F >nul && schtasks /Run /TN wk_handlers >nul"
-# shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
-on_vm 'powershell -NoProfile -Command "for ($i = 0; $i -lt 300 -and -not (Test-Path C:\wk\handlers\results.txt); $i++) { Start-Sleep -Seconds 2 }; Start-Sleep -Seconds 1; Get-Content C:\wk\handlers\results.txt"' |
+# The SSH relay ends once results.txt is there, or after 10 minutes.
+on_vm "$relay ssh & powershell -NoProfile -Command \"Start-Sleep -Seconds 1; Get-Content C:\\wk\\handlers\\results.txt\"" |
     tee "$repo/out/handlers-results.txt"
 # run.ps1 writes its DONE line also when it stops early.
 grep -Eq '^DONE: ([1-9][0-9]*) of \1 cases, 0 recipes failed,' "$repo/out/handlers-results.txt" ||

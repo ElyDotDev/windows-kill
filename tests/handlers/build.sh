@@ -21,6 +21,7 @@ cd "$here"
 cp run.ps1 probe.py mcp.py probe.cjs server.js recipe.mjs session.mjs package.json probe5.ps1 probe7.ps1 windows.cs task.ps1 service.ps1 "$to/"
 cp -r luanti "$to/"
 cp "$repo/docs/recipes.md" "$to/"
+cp relay.ps1 "$to/"
 
 # Independent of each other, so at the same time.
 pids=()
