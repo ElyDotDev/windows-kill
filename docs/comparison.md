@@ -38,7 +38,46 @@ taskkill comes with every Windows, so there's nothing to install, and for a wind
 - **Git Bash rewrites `/PID`.** Run through an MSYS2 shell such as Git Bash, `/PID` looks like a path and becomes `C:/Program Files/Git/PID`, so taskkill fails ([openai/codex-plugin-cc#525](https://github.com/openai/codex-plugin-cc/issues/525)). Running taskkill without a shell avoids it. windows-kill's options start with `-`, which MSYS2 leaves alone.
 - **Its messages are translated.** The same report found that matching taskkill's English text ("not found") fails on other Windows languages; its exit code (128 for no such process, per the report) is the reliable part. windows-kill's `--json` output and exit codes are the same in every language.
 
-This page makes no claim about which is faster: nothing was measured.
+### Timing taskkill against windows-kill
+
+[`scripts/bench/taskkill.ps1`](../scripts/bench/taskkill.ps1) starts its own targets and times each way of ending them, from the call until every process of the target has exited (a wait on handles it opened first). The numbers below are from one run on GitHub's `windows-latest` runner, through a workflow used only for this: Windows Server 2025 Datacenter build 26100.34034, image win25-vs2026 20261213.340.1, an AMD EPYC 9V74 with 4 logical CPUs, in a VM. taskkill.exe 10.0.26100.32860, windows-kill.exe 4.0.0-beta.22 (x64, MSVC, Release), PowerShell 7.6.11.
+
+- The targets are one small C# program (.NET Framework), started in a console of its own with a window (minimized), in a console with no window (`CREATE_NO_WINDOW`, as programs usually start their children), or as a window program. In a tree, each process starts its children itself: 3 children (4 processes in all), 3 children with 3 each (13), or 5 with 5 each (31).
+- 20 calls per cell, each on a fresh target, with the order of the methods reversed on every other round. A call failed when the tool's exit code wasn't 0, or the target was still running 10 seconds after the call (1 second after a tool that failed exited). A call was stuck when the tool itself was still running at the 10 seconds.
+- taskkill and windows-kill run as programs, so their times include starting the program. `Stop-Process` runs inside the PowerShell that measures, so it starts nothing. windows-kill's library, which also starts nothing, wasn't timed.
+- Graceful for windows-kill is `-SIGINT` (Ctrl+C) for a console target and `-SIGTERM` (`WM_CLOSE`) for a window target. `-SIGKILL` has `--allow-terminate`.
+
+Median, then the fastest and the slowest, in milliseconds. One process:
+
+| Method | Console, with a window | Console, no window | Window program |
+|---|--:|--:|--:|
+| `taskkill /PID` | 47 (45–84) | failed 20 of 20 | 53 (51–87) |
+| `taskkill /PID /T` | 52 (51–63) | failed 20 of 20 | 57 (55–66) |
+| `taskkill /PID /F` | 50 (44–67) | 44 (43–49) | 47 (45–53) |
+| `taskkill /PID /T /F` | 55 (52–62) | 50 (49–57) | 53 (50–64) |
+| `Stop-Process` | 7 (4–16) | 3 (3–4) | 6 (5–8) |
+| windows-kill, graceful | 20 (19–25) | 19 (18–21) | 25 (23–27) |
+| `windows-kill -SIGKILL` | 23 (21–39) | 18 (18–22) | 21 (20–23) |
+| windows-kill `--tree`, graceful | 22 (21–29) | 21 (21–24) | 28 (26–32) |
+| `windows-kill --tree -SIGKILL` | 21 (21–27) | 20 (19–23) | 23 (21–37) |
+
+A tree (only the methods that end a whole tree):
+
+| Method | Console, 4 | Console, 13 | Console, 31 | Console, no window, 13 | Window programs, 13 |
+|---|--:|--:|--:|--:|--:|
+| `taskkill /PID /T` | 60 (59–81) | 84 (80–90) | 129 (126–146) | failed 20 of 20 | 102 (100–124) |
+| `taskkill /PID /T /F` | 60 (57–74) | 71 (69–87) | 89 (86–120) | 60 (58–83) | 73 (70–91) |
+| windows-kill `--tree`, graceful | 28 (25–41) | 36 (34–51) | 51 (49–69) | 33 (33–41) | 72 (71–89) |
+| `windows-kill --tree -SIGKILL` | 24 (23–39) | 30 (29–44) | 43 (40–55) | 29 (28–35) | 42 (39–67) |
+
+What these runs show:
+
+- On this runner, windows-kill.exe without `--tree` ended one process in 18 to 25 ms (median), taskkill.exe in 44 to 57 ms, graceful or forced. `Stop-Process`, which starts no program, took 3 to 7 ms.
+- From 4 to 31 console processes, `taskkill /T /F` went from 60 to 89 ms and `windows-kill --tree -SIGKILL` from 24 to 43 ms.
+- On a console program with no window, `taskkill /PID` printed "SUCCESS: Sent termination signal to the process", exited with 0, and the program was still running 10 seconds later, in all 20 calls. With `/T`, on one process and on the tree, it printed "could not be terminated. Reason: This process can only be terminated forcefully (with /F option)" for one process and "One or more child processes of this process were still running" for the root, and exited with 128. windows-kill's Ctrl+C ended them every time. With a console window of its own, `taskkill /PID` did end the console program.
+- No call got stuck, in 940. This was an idle machine: it says nothing about the load in the reports above.
+
+Limits: one runner type, a VM, not a desktop machine, and one target program. Absolute times depend on the hardware: an earlier run of the same benchmark, on a runner of the same image with an AMD EPYC 7763, took 1.1 to 1.5 times as long in every cell, with the same failures, and windows-kill again faster than taskkill graceful against graceful and forced against forced. Run the script yourself (`-WindowsKill path\to\windows-kill.exe`, in a desktop session) for numbers on your machine.
 
 ## GenerateConsoleCtrlEvent
 
