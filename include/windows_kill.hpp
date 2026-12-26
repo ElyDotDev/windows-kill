@@ -282,7 +282,7 @@ inline result send_handle(void* process, signal sig, const options& opts = {}) {
 
 /*
  * Whether process pid exists: true when it does, even one this process may not open (permission); false when no
- * process has that PID. Throws wk::error otherwise (a PID with its low bits set, a failed open).
+ * process has that PID. Throws wk::error otherwise (0, a PID with its low bits set, a failed open). 4 (System) exists.
  */
 inline bool process_exists(std::uint32_t pid) {
     const result r = try_process_exists(pid);

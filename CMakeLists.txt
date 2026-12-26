@@ -325,6 +325,7 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_method_trailing_comma 1 ARGS --method=helper, -SIGINT 1236 EXPECT "Unknown method in --method=helper,")
     wk_cli_test(cli_zero_pid 1 ARGS -SIGINT 0 EXPECT "Invalid pid: 0")
     wk_cli_test(cli_unaligned_pid 1 ARGS -SIGINT 1233 EXPECT "Invalid pid: 1233 \\(a Windows process ID never has its two low bits set\\)")
+    wk_cli_test(cli_system_pid 1 ARGS -SIGINT 004 EXPECT "Invalid pid: 004 \\(the System process, which can't be signaled; http.sys")
     # -l: the numbers that mean the same signal elsewhere; SIGCLOSE and SIGSHUTDOWN, which have none, by name only.
     wk_cli_test(cli_list_numbers 0 ARGS -l EXPECT "\\(21\\) \\(SIGBREAK\\)" "\\(15\\) \\(SIGTERM\\)" "[^ ]\\(SIGCLOSE\\) :" "[^ ]\\(SIGSHUTDOWN\\) :")
     wk_cli_test(cli_signal_21 1 ARGS -21 EXPECT "Not enough argument")

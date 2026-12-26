@@ -1582,6 +1582,13 @@ int run(int argc, char* argv[]) {
             std::fprintf(stderr, "Invalid pid: %s (a Windows process ID never has its two low bits set)\n", pid_text);
             return kUsage;
         }
+        if (parsed == 4 && signal->sig != 0) { /* -0 only asks whether it exists */
+            std::fprintf(stderr,
+                         "Invalid pid: %s (the System process, which can't be signaled; http.sys, Windows' "
+                         "web server, listens on its ports as PID 4)\n",
+                         pid_text);
+            return kUsage;
+        }
     }
 
     if (signal->sig == 0) {

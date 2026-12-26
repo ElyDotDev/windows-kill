@@ -257,7 +257,7 @@ void explain_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts, wk_expl
 
 /* wk_process_exists: open the process as a send would, and see that it hasn't exited. Nothing is sent. */
 wk_result exists_by_pid(uint32_t pid) {
-    if (!wk::core::valid_pid(pid)) {
+    if (!wk::core::valid_pid(pid) && pid != 4) { /* 4 (System) is answered: nothing is sent */
         return invalid();
     }
 #if defined(_WIN32)

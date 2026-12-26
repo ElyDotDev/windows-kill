@@ -107,7 +107,7 @@ enum {
 typedef int32_t wk_status;
 enum {
     WK_OK = 0,
-    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options (see wk_options) */
+    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0 or 4, or bad options (see wk_options) */
     WK_ERR_NO_SUCH_PROCESS = 2,    /* ESRCH */
     WK_ERR_PERMISSION = 3,         /* EPERM */
     WK_ERR_NOT_ATTACHED = 4,       /* target has no console and console methods can't reach it */
@@ -422,11 +422,12 @@ typedef struct wk_result {
  * struct_size makes the call return WK_ERR_INVALID_ARGUMENT, with nothing sent, which looks like a
  * bad PID or signal. opts may be NULL. A PID with either of its two low bits set is
  * WK_ERR_INVALID_ARGUMENT: Windows never gives one out, and would open the process whose PID has
- * those bits clear. The library holds a handle on the target for the
- * whole call, so its PID can't be reused by another process meanwhile. If the target can't be opened
- * at all (not even PROCESS_QUERY_LIMITED_INFORMATION), nothing is sent: WK_ERR_PERMISSION, or
- * WK_ERR_SYSTEM, with the open's error in win32_error. A PID reused before the call starts can't be
- * detected; wk_send_handle avoids that.
+ * those bits clear. So are 0 (no process) and 4 (System, which a send can only fail or harm; http.sys's
+ * ports show it as their owner), in every call that takes a PID but wk_process_exists, and a handle to
+ * process 4 in every call that takes a handle; nothing is opened or sent. The library holds a handle on the target for
+ * the whole call, so its PID can't be reused by another process meanwhile. If the target can't be opened at all (not
+ * even PROCESS_QUERY_LIMITED_INFORMATION), nothing is sent: WK_ERR_PERMISSION, or WK_ERR_SYSTEM, with the open's error
+ * in win32_error. A PID reused before the call starts can't be detected; wk_send_handle avoids that.
  */
 WK_API wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, wk_result* result);
 
@@ -453,11 +454,13 @@ WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_o
  * WK_ERR_NO_SUCH_PROCESS: no process has that PID, or it has exited (and something still holds it open).
  * WK_ERR_PERMISSION: it exists, but this process may not open it (another user's, or an elevated one from an
  * unelevated caller); the Win32 error is in win32_error. WK_ERR_INVALID_ARGUMENT: 0, or a PID with either of its
- * two low bits set (see wk_send). WK_ERR_SYSTEM: the open failed otherwise. The answer can be out of date as soon as
- * it is given: a process may exit, and its PID be reused, right after. A process that grants query access but not
- * SYNCHRONIZE, and that exited with code 259 (STILL_ACTIVE) while something still holds it open, counts as running:
- * its exit code can't be told from a running one's (wk_send has the same limit). `result` may be NULL. Off Windows,
- * WK_ERR_METHOD_UNAVAILABLE with WK_REASON_NOT_SUPPORTED. Added in 4.0.0-beta.16.
+ * two low bits set (see wk_send). PID 4 (System), which every other call refuses, is answered: it exists (WK_OK, or
+ * WK_ERR_PERMISSION from an unelevated caller), and this call sends nothing. WK_ERR_SYSTEM: the open failed otherwise.
+ * The answer can be out of date as soon as it is given: a process may exit, and its PID be reused, right after. A
+ * process that grants query access but not SYNCHRONIZE, and that exited with code 259 (STILL_ACTIVE) while something
+ * still holds it open, counts as running: its exit code can't be told from a running one's (wk_send has the same
+ * limit). `result` may be NULL. Off Windows, WK_ERR_METHOD_UNAVAILABLE with WK_REASON_NOT_SUPPORTED. Added
+ * in 4.0.0-beta.16.
  */
 WK_API wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result);
 

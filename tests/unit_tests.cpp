@@ -1635,6 +1635,41 @@ void test_invalid_handle_value() {
 #endif
 }
 
+/*
+ * PID 4 (System), as a PID or a handle, is refused by every call but wk_process_exists, before anything is opened: so
+ * these send nothing, elevated or not. SIGINT, and a handle without PROCESS_TERMINATE: harmless even if a check broke.
+ */
+void test_system_pid_refused() {
+    wk_result sent{};
+    CHECK(wk_send(4, WK_SIGINT, nullptr, &sent) == WK_ERR_INVALID_ARGUMENT && sent.method_used == 0);
+    wk_process_result r{};
+    CHECK(wk_send_wait(4, WK_SIGINT, nullptr, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    CHECK(wk_send_tree(4, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT &&
+          entries == nullptr);
+    wk_explanation e{};
+    CHECK(wk_explain(4, WK_SIGINT, nullptr, &e) == WK_ERR_INVALID_ARGUMENT);
+    std::uint32_t count = 0;
+    CHECK(wk_open_descendants(4, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk::core::valid_pid(8) && !wk::core::valid_pid(4) && !wk::core::valid_pid(0));
+#if defined(_WIN32)
+    /* Elevated (CI), System opens for query; unelevated it doesn't, and there is no handle to try. */
+    const HANDLE system = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, 4);
+    if (system != nullptr) {
+        CHECK(send_handle(system, WK_SIGINT, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait_handle(system, WK_SIGINT, nullptr, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_tree_handle(system, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) ==
+                  WK_ERR_INVALID_ARGUMENT &&
+              entries == nullptr);
+        CHECK(wk_open_descendants_handle(system, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+        CloseHandle(system);
+    } else {
+        std::printf("System handle: skipped, this process can't open PID 4\n");
+    }
+#endif
+}
+
 #if defined(_WIN32)
 std::vector<wk::core::Entry> g_processes;
 
@@ -2219,6 +2254,7 @@ int main(int argc, char** argv) {
     test_stop_service_arguments();
     test_handle_and_exists_arguments();
     test_invalid_handle_value();
+    test_system_pid_refused();
     test_process_starts();
     test_explain_arguments();
     test_explain_only_checks();
