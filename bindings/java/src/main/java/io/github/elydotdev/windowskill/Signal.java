@@ -27,4 +27,14 @@ public enum Signal {
     Signal(int value) {
         this.value = value;
     }
+
+    /** The signal of the library's number, or null for none (a service stop's trace line). */
+    static Signal of(int value) {
+        for (Signal s : values()) {
+            if (s.value == value) {
+                return s;
+            }
+        }
+        return null;
+    }
 }

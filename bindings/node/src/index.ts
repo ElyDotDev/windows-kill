@@ -8,6 +8,7 @@ import {
   killSync,
   killTree,
   killTreeSync,
+  setTrace,
   stopService,
   stopServiceSync,
   WindowsKillError,
@@ -30,6 +31,7 @@ interface WindowsKillModule {
   killSync: typeof killSync;
   killTree: typeof killTree;
   killTreeSync: typeof killTreeSync;
+  setTrace: typeof setTrace;
   stopService: typeof stopService;
   stopServiceSync: typeof stopServiceSync;
   WindowsKillError: typeof WindowsKillError;
@@ -43,6 +45,7 @@ const cjs: WindowsKillModule = Object.assign(windowsKill, {
   killSync,
   killTree,
   killTreeSync,
+  setTrace,
   stopService,
   stopServiceSync,
   WindowsKillError,
@@ -73,6 +76,8 @@ declare namespace cjs {
   export type WindowsKillErrorCode = types.WindowsKillErrorCode;
   export type StopServiceOptions = types.StopServiceOptions;
   export type StopServiceResult = types.StopServiceResult;
+  export type TraceEvent = types.TraceEvent;
+  export type TraceOutcome = types.TraceOutcome;
   export type WindowsKillError = types.WindowsKillError;
 }
 

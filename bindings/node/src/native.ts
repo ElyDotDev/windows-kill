@@ -4,6 +4,17 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { version } from './version.js';
 
+/** One line of the library's trace (wk_trace_event), as a collecting call returns it. */
+export interface NativeTraceLine {
+  pid: number;
+  signal: number;
+  method: number;
+  outcome: number;
+  win32Error: number;
+  notes: number;
+  text: string;
+}
+
 /** One process's outcome, as the addon reports it. */
 export interface NativeOutcome {
   pid: number;
@@ -17,6 +28,8 @@ export interface NativeOutcome {
   exited: number;
   /** Sent SIGKILL after forceAfterMs, successfully. */
   forced: boolean;
+  /** A collecting call's trace lines, if any. */
+  trace?: NativeTraceLine[];
 }
 
 /** A Promise form's promise: cancel() ends its wait at once, and nothing is forced after it. */
@@ -28,6 +41,8 @@ export interface NativeTree {
   win32Error: number;
   unopened: number;
   entries: NativeOutcome[];
+  /** A collecting call's trace lines, if any. */
+  trace?: NativeTraceLine[];
 }
 
 /** One method's check in a NativeExplanation (wk_method_check). */
@@ -66,6 +81,9 @@ export interface Native {
     waitMs: number,
     forceAfterMs: number,
     async: false,
+    cancelled?: undefined,
+    /** The trace's lines into the result (needs enableTrace), not stderr. */
+    collect?: boolean,
   ): NativeOutcome;
   send(
     pid: number,
@@ -78,6 +96,7 @@ export interface Native {
     async: true,
     /** Cancelled from the start: the library checks the arguments, and sends nothing. */
     cancelled: boolean,
+    collect?: boolean,
   ): Cancelable<NativeOutcome>;
   tree(
     pid: number,
@@ -88,6 +107,8 @@ export interface Native {
     waitMs: number,
     forceAfterMs: number,
     async: false,
+    cancelled?: undefined,
+    collect?: boolean,
   ): NativeTree;
   tree(
     pid: number,
@@ -99,15 +120,26 @@ export interface Native {
     forceAfterMs: number,
     async: true,
     cancelled: boolean,
+    collect?: boolean,
   ): Cancelable<NativeTree>;
-  stopService(name: string, flags: number, waitMs: number, forceAfterMs: number, async: false): NativeOutcome;
+  stopService(
+    name: string,
+    flags: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: false,
+    collect?: boolean,
+  ): NativeOutcome;
   stopService(
     name: string,
     flags: number,
     waitMs: number,
     forceAfterMs: number,
     async: true,
+    collect?: boolean,
   ): Cancelable<NativeOutcome>;
+  /** wk_set_trace, once for the process: a collecting call's lines come back in its result, the others' go to stderr. */
+  enableTrace(): void;
   /** wk_process_exists: signal 0. Nothing is sent. */
   exists(pid: number): NativeOutcome;
   /** wk_explain: what a send would do. Nothing is sent. */

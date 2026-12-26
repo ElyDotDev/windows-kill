@@ -12,6 +12,7 @@ import {
   type NativeCheck,
   type NativeExplanation,
   type NativeOutcome,
+  type NativeTraceLine,
   type NativeTree,
 } from './native.js';
 
@@ -149,7 +150,7 @@ export interface KillOptions {
    * from sending (added in 4.0.0-beta.20). Wrong arguments give their own error, aborted or not.
    */
   cancelSignal?: AbortSignal | undefined;
-  /** Write each delivery attempt to stderr. Windows only. */
+  /** Write each delivery attempt to stderr, or give it to setTrace's function. Windows only. */
   trace?: boolean | undefined;
   /**
    * false: resolve (or return) the result even when the signal wasn't sent, instead of rejecting
@@ -994,7 +995,7 @@ const statusCancelled = 9;
  * Awaits a native Promise form, cancelling its wait if cancelSignal aborts; then rejects with an AbortError
  * if it did, with toResult's result unless nothing was sent. Refused arguments are the outcome, aborted or not.
  */
-async function cancelable<T extends { status: number }>(
+async function cancelable<T extends { status: number; trace?: NativeTraceLine[] }>(
   call: Cancelable<T>,
   cancelSignal: AbortSignal | undefined,
   toResult: (outcome: T) => KillResult | KillTreeResult | StopServiceResult,
@@ -1005,7 +1006,7 @@ async function cancelable<T extends { status: number }>(
   };
   cancelSignal?.addEventListener('abort', onAbort, { once: true });
   try {
-    outcome = await call;
+    outcome = traced(await call);
   } finally {
     // A native failure (out of memory) is thrown as it is, aborted or not: the signal may have been sent.
     cancelSignal?.removeEventListener('abort', onAbort);
@@ -1091,6 +1092,7 @@ async function sendAsync(
       request.forceAfterMs,
       true,
       aborted,
+      collects(request.flags),
     ),
     request.cancelSignal,
     (o) => fromNative(request, o),
@@ -1122,15 +1124,19 @@ function sendBlocking(target: KillTarget, signal: KillSignal, options: KillSyncO
   }
   return fromNative(
     request,
-    loadNative().send(
-      request.pid,
-      request.wkSignal,
-      request.methods,
-      request.flags,
-      request.closeEndMs,
-      request.waitMs,
-      request.forceAfterMs,
-      false,
+    traced(
+      loadNative().send(
+        request.pid,
+        request.wkSignal,
+        request.methods,
+        request.flags,
+        request.closeEndMs,
+        request.waitMs,
+        request.forceAfterMs,
+        false,
+        undefined,
+        collects(request.flags),
+      ),
     ),
   );
 }
@@ -1222,6 +1228,90 @@ export function exists(target: KillTarget): boolean {
     return false;
   }
   throw errorFor(result) ?? new WindowsKillError('ERR_WINDOWS_KILL_SYSTEM', 'kill: no answer', result.pid, result);
+}
+
+// ---- The trace -------------------------------------------------------------------------------------
+
+/** What a traced attempt came to (added in 4.0.0-beta.22). */
+export type TraceOutcome = 'delivered' | 'not-attempted' | 'failed' | 'requested' | 'unknown';
+
+/**
+ * One line of the debug trace (the trace option), as setTrace's function gets it: an attempt with one method, a forced
+ * end, a cmd.exe ended at its question, or a service stop. The library's wk_trace_event (added in 4.0.0-beta.22).
+ */
+export interface TraceEvent {
+  /** The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has none. */
+  pid: number;
+  /** What this attempt was to send; null for a service stop, which sends none. */
+  signal: WindowsSignal | null;
+  /** A forced end is 'terminate', a service stop 'service'. */
+  method: KillMethod | 'service' | null;
+  /**
+   * 'delivered' (sent, or this attempt ended the process), 'not-attempted' (the method doesn't apply here, or lacks
+   * what it needs), 'failed' (tried, and nothing was sent, or it didn't end the process), 'requested' (asked for; the
+   * target may still refuse) or 'unknown' (a helper's outcome is unknown: it may have been sent).
+   */
+  outcome: TraceOutcome;
+  /** The attempt's own Windows error, 0 if none is known. */
+  win32Error: number;
+  /** As in KillResult, for this attempt alone. */
+  othersMayHaveReceived: boolean;
+  /** As in KillResult, for this attempt alone. */
+  processNotEnded: boolean;
+  /** The line stderr would get, without its end. For people to read: its words can change in any release. */
+  text: string;
+}
+
+const traceOutcomes: readonly TraceOutcome[] = ['delivered', 'not-attempted', 'failed', 'requested', 'unknown'];
+const signalNames = new Map<number, WindowsSignal>(
+  Object.entries(signalNumbers).map(([name, n]) => [n, name as WindowsSignal]),
+);
+let traceCallback: ((event: TraceEvent) => void) | null = null;
+
+/**
+ * Gives the debug trace's lines (the trace option) to callback instead of stderr, for a program that has no stderr to
+ * look at, such as a GUI program or a service; null goes back to stderr. One for this thread (a Worker sets its own).
+ * Windows only; elsewhere nothing is traced, and it is never called. The library's wk_set_trace (added in
+ * 4.0.0-beta.22).
+ *
+ * It runs on this JavaScript thread, never on the library's: the native call keeps the lines of a traced call, and they
+ * reach callback in their order right after it, before a Sync function returns or the promise settles. It may call
+ * windows-kill. An exception from it is dropped: that line is lost, and the rest still come.
+ */
+export function setTrace(callback: ((event: TraceEvent) => void) | null): void {
+  if (callback !== null && typeof callback !== 'function') {
+    throw argError('ERR_INVALID_ARG_TYPE', 'setTrace takes a function, or null');
+  }
+  if (callback !== null && isWindows) {
+    loadNative().enableTrace();
+  }
+  traceCallback = callback;
+}
+
+/** Whether a call with these flags collects its trace lines for setTrace's function. */
+function collects(flags: number): boolean {
+  return (flags & flagTrace) !== 0 && traceCallback !== null;
+}
+
+/** A native outcome, after its trace lines went to setTrace's function. */
+function traced<T extends { trace?: NativeTraceLine[] }>(outcome: T): T {
+  for (const line of outcome.trace ?? []) {
+    try {
+      traceCallback?.({
+        pid: line.pid,
+        signal: signalNames.get(line.signal) ?? null,
+        method: line.method === methodService ? 'service' : (bitMethods.get(line.method) ?? null),
+        outcome: traceOutcomes[line.outcome] ?? 'unknown',
+        win32Error: line.win32Error,
+        othersMayHaveReceived: (line.notes & noteOthersMayHaveReceived) !== 0,
+        processNotEnded: (line.notes & noteProcessNotEnded) !== 0,
+        text: line.text,
+      });
+    } catch {
+      /* dropped, as setTrace says */
+    }
+  }
+  return outcome;
 }
 
 const checkNames: readonly KillCheck[] = ['not-tried', 'passed', 'unsure', 'refused'];
@@ -1372,6 +1462,7 @@ export async function killTree(
       request.forceAfterMs,
       true,
       request.cancelSignal?.aborted === true,
+      collects(request.flags),
     ),
     request.cancelSignal,
     (t) => fromNativeTree(request, t),
@@ -1391,15 +1482,19 @@ export function killTreeSync(
   if (typeof wkSignal !== 'number') {
     return finishTree('killTreeSync', wkSignal, reject, request.includeRoot);
   }
-  const tree = loadNative().tree(
-    request.pid,
-    wkSignal,
-    request.methods,
-    request.flags,
-    treeFlags(request),
-    request.waitMs,
-    request.forceAfterMs,
-    false,
+  const tree = traced(
+    loadNative().tree(
+      request.pid,
+      wkSignal,
+      request.methods,
+      request.flags,
+      treeFlags(request),
+      request.waitMs,
+      request.forceAfterMs,
+      false,
+      undefined,
+      collects(request.flags),
+    ),
   );
   return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
 }
@@ -1422,7 +1517,7 @@ export interface StopServiceOptions {
    * that doesn't answer the stop: only when Windows gives up on it (30 seconds, on some machines minutes).
    */
   cancelSignal?: AbortSignal | undefined;
-  /** Write what was done to stderr. */
+  /** Write what was done to stderr, or give it to setTrace's function. */
   trace?: boolean | undefined;
   /** false: resolve the result even when the stop failed, instead of rejecting; check result.ok. Default true. */
   reject?: boolean | undefined;
@@ -1536,7 +1631,14 @@ export async function stopService(name: string, options?: StopServiceOptions): P
   const request = prepareService(name, options, false);
   throwIfAborted(request.cancelSignal);
   const outcome = await cancelable(
-    loadNative().stopService(request.name, request.flags, request.waitMs, request.forceAfterMs, true),
+    loadNative().stopService(
+      request.name,
+      request.flags,
+      request.waitMs,
+      request.forceAfterMs,
+      true,
+      collects(request.flags),
+    ),
     request.cancelSignal,
     (o) => serviceResult(request, o, false),
   );
@@ -1547,6 +1649,15 @@ export async function stopService(name: string, options?: StopServiceOptions): P
 export function stopServiceSync(name: string, options?: Omit<StopServiceOptions, 'cancelSignal'>): StopServiceResult {
   const reject = rejects(options);
   const request = prepareService(name, options, true);
-  const outcome = loadNative().stopService(request.name, request.flags, request.waitMs, request.forceAfterMs, false);
+  const outcome = traced(
+    loadNative().stopService(
+      request.name,
+      request.flags,
+      request.waitMs,
+      request.forceAfterMs,
+      false,
+      collects(request.flags),
+    ),
+  );
   return serviceResult(request, outcome, reject);
 }

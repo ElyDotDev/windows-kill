@@ -83,6 +83,15 @@ A signal that wasn't sent is an `Error` (with `kind`, `reason`, `win32_error` an
 
 > A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. The outcome's `ctrl_c_ignored` is then true (when it can be read). Send `Signal::Break` to those, add `break_if_ctrl_c_ignored(true)` to have it sent for you (`sent_break` tells), or add `force_after`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `gui_program` tells you the target was a GUI program; `Signal::Term` asks it to close instead.
 
+### The trace
+
+`trace(true)` writes a line to stderr for each delivery attempt. A program without a stderr to look at, such as a GUI program or a service, can have the lines instead: `windows_kill::set_trace(|e| ...)` gives each one to a function, as a `TraceEvent` with `pid`, `signal` (`None` for a service stop), `method`, `outcome` (`TraceOutcome::Delivered`, `NotAttempted`, `Failed`, `Requested`, `Unknown`), `win32_error`, `others_may_have_received`, `process_not_ended` and `text`, the line stderr would get. `clear_trace()` goes back to stderr. There is one function for the whole process. It runs on the thread that made the call, before the call returns, so it must be `Send + Sync`; it must not call this crate, and should return quickly. A panic in it is caught and dropped, and the send goes on. The library's `wk_set_trace`; added in 4.0.0-beta.22.
+
+```rust,no_run
+windows_kill::set_trace(|e| eprintln!("{}", e.text)); // or your log
+let _ = windows_kill::kill(4320, windows_kill::Signal::Int, &windows_kill::Options::new().trace(true));
+```
+
 ### Options
 
 | Option | |
@@ -97,7 +106,7 @@ A signal that wasn't sent is an `Error` (with `kind`, `reason`, `win32_error` an
 | `ctrl_c_exit_code(true)` | `Signal::Kill` and `force_after` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. A positive time under 1 ms is 1 ms. A zero time, another signal, or a tree is `ErrorKind::InvalidArgument`, and nothing is sent. |
 | `methods(&[...])` | Delivery methods to allow: `Method::Kernel32`, `Helper`, `Window`, `Terminate`. The default is right for nearly everyone. |
-| `trace(true)` | Write each delivery attempt to stderr. |
+| `trace(true)` | Write each delivery attempt to stderr, or give it to `set_trace`'s function. |
 | `descendants_only(true)` | Trees: signal only what's under the process; with nothing under it, `ErrorKind::NoSuchProcess`. |
 
 ### Trees

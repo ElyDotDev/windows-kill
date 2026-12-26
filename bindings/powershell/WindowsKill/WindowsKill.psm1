@@ -58,9 +58,12 @@ function Invoke-WindowsKill([string]$arguments) {
     }
 }
 
-# -Trace: what the command line wrote to stderr, on the information stream. A failure has it in its error message.
+# -Trace: what the command line wrote to stderr, on the information stream, a record for each line, tagged
+# WindowsKill.Trace. A failure has it in its error message.
 function Write-Trace([string]$stderr) {
-    if ($stderr.Trim()) { Write-Information $stderr.TrimEnd() -InformationAction Continue }
+    foreach ($line in $stderr -split '\r?\n' | Where-Object { $_.Trim() }) {
+        Write-Information $line -Tags 'WindowsKill.Trace' -InformationAction Continue
+    }
 }
 
 # The command line's failure as an ErrorRecord, its category from the exit code.
@@ -147,8 +150,8 @@ function Send-ProcessSignal {
     without it. Added in 4.0.0-beta.22.
 
     .PARAMETER Trace
-    Show each delivery attempt: on the information stream, or in the error's message when the command fails. Added in
-    4.0.0-beta.22.
+    Show each delivery attempt: on the information stream, a record for each line, tagged WindowsKill.Trace
+    (-InformationVariable collects them), or in the error's message when the command fails. Added in 4.0.0-beta.22.
 
     .EXAMPLE
     Send-ProcessSignal -Id 1234 -Signal SIGINT -Wait 10

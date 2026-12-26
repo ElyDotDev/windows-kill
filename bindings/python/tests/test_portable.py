@@ -145,7 +145,7 @@ def test_results_are_frozen() -> None:
 
 def test_result_fields_go_by_name_only() -> None:
     results = [value for value in vars(wk).values() if dataclasses.is_dataclass(value)]
-    assert len(results) == 6
+    assert len(results) == 7
     for result in results:  # a later version can then add a field anywhere
         assert all(field.kw_only for field in dataclasses.fields(result)), result
         assert vars(result)["__match_args__"] == (), result
@@ -166,6 +166,49 @@ def test_explain_checks_its_arguments_and_is_windows_only() -> None:
         with pytest.raises(wk.WindowsKillError) as raised:
             wk.explain(NO_SUCH_PID, "SIGINT")
         assert raised.value.code == "ENOTSUP"
+
+
+def test_set_trace_gives_each_line_to_the_callback_and_drops_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The library's side is faked; the line goes through the real ctypes callback, as the library calls it.
+    native: list[object] = []
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "library", lambda: types.SimpleNamespace(set_trace=lambda fn, _: native.append(fn)))
+    monkeypatch.setattr(_native, "_trace", None)
+    line = _native.TraceEvent(ctypes.sizeof(_native.TraceEvent), 4120, 2, 0x01, 2, 5, 0x01, b"[windows-kill] method=x")
+    stop = _native.TraceEvent(ctypes.sizeof(_native.TraceEvent), 0, 0, 0x40, 3, 0, 0, b"stop")
+    got: list[wk.TraceEvent] = []
+    wk.set_trace(got.append)
+    _native._on_trace(ctypes.pointer(line), None)
+    _native._on_trace(ctypes.pointer(stop), None)
+    wk.set_trace(lambda _: 1 / 0)
+    _native._on_trace(ctypes.pointer(line), None)  # dropped: nothing leaves the callback
+    wk.set_trace(None)
+    _native._on_trace(ctypes.pointer(line), None)
+    assert native == [_native._on_trace_address, _native._on_trace_address, None]
+    assert got == [
+        wk.TraceEvent(
+            pid=4120,
+            signal="SIGINT",
+            method="helper",
+            outcome="failed",
+            win32_error=5,
+            others_may_have_received=True,
+            process_not_ended=False,
+            text="[windows-kill] method=x",
+        ),
+        wk.TraceEvent(
+            pid=0,
+            signal=None,
+            method="service",
+            outcome="requested",
+            win32_error=0,
+            others_may_have_received=False,
+            process_not_ended=False,
+            text="stop",
+        ),
+    ]
+    with pytest.raises(TypeError):
+        wk.set_trace("print")  # type: ignore[arg-type]
 
 
 def test_an_explanation_is_what_the_library_filled_in(monkeypatch: pytest.MonkeyPatch) -> None:
