@@ -22,6 +22,8 @@ $results = Join-Path $here 'results.txt'
 $wk = Join-Path $bin 'windows-kill.exe'
 $probe = Join-Path $bin 'wk_isolation_probe.exe'
 $gui = Join-Path $bin 'wk_gui_child.exe'
+Add-Type -Path (Join-Path $here 'OwnProbe.cs')
+$since = [DateTime]::UtcNow.ToFileTimeUtc() # a target from a file must have started after this
 
 if (Test-Path $logs) { Remove-Item $logs -Recurse -Force }
 New-Item -ItemType Directory $logs | Out-Null
@@ -149,6 +151,7 @@ foreach ($case in $cases) {
     $want = if ($case.exit) { $case.exit } else { 0 }
     $starter = $null
     $target = $null
+    $held = $null
     $sent = 'not sent'
     $ending = 'not started'
     try {
@@ -175,15 +178,18 @@ foreach ($case in $cases) {
                 if (-not $id -and (Test-Path "$log.err")) {
                     $ending = "not started: $((Get-Content "$log.err" -Raw) -replace '\s+', ' ')"
                 }
-                # Only wxc-exec's own child: the PID came from a file in the container's folder.
+                # The PID came from a file in the container's folder: only wxc-exec's own child, and only this run's
+                # probe, held open from the check through the send.
                 $parent = if ($id) { (Get-CimInstance Win32_Process -Filter "ProcessId=$id").ParentProcessId }
-                if ($id -and $parent -ne $starter.Id) { $sent = "not sent: $id is not wxc-exec's child" }
+                if ($id -and $parent -ne $starter.Id) { $sent = "refused: $id is not wxc-exec's child" }
                 if ($id -and $parent -eq $starter.Id) {
-                    try {
-                        $target = [Diagnostics.Process]::GetProcessById($id)
-                        $null = $target.Handle # held from here on: its PID can't be reused meanwhile
-                    } catch { $ending = "not opened: $($_.Exception.Message)" }
-                    if (-not $target) { $sent = Send-Signal $case.send $id $log }
+                    $why = $null
+                    $held = [OwnProbe]::Open($id, $(if ($case.gui) { $gui } else { $probe }), $since, [ref]$why)
+                    if ($held -eq [IntPtr]::Zero) { $sent = "refused: $id is not this run's probe: $why" } else {
+                        $sent = Send-Signal $case.send $id $log
+                        $code = [OwnProbe]::ExitCode($held, 5000)
+                        $ending = if ($null -eq $code) { 'running' } else { Get-Ending "$code" }
+                    }
                 }
             }
             if ($target) {
@@ -197,6 +203,7 @@ foreach ($case in $cases) {
         $sent = "error: $($_.Exception.Message)"
     } finally {
         if ($target -and -not $target.HasExited) { try { $target.Kill() } catch {} } # exited meanwhile
+        if ($held -and $held -ne [IntPtr]::Zero) { [OwnProbe]::Kill($held); [OwnProbe]::Close($held) }
         if ($starter -and -not $starter.HasExited) { try { $starter.Kill() } catch {} } # wxc-exec: its job ends the rest
     }
     $match = ($ending -like "$($case.expect)*") -and ($sent -like "$want *")

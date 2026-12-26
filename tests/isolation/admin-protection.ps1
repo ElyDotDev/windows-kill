@@ -11,13 +11,16 @@ It signals only processes that it started. The elevated part (this script with -
 targets, and gets the PIDs of the others from the part that started them, through files in logs\. Every target ends
 by itself after 150 s, and each part ends what it started that still runs. Writes results.txt here.
 #>
-param([ValidateSet('user', 'elevated')][string]$Part = 'user')
+param([ValidateSet('user', 'elevated')][string]$Part = 'user', [long]$Since = 0)
 
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $logs = Join-Path $here 'logs'
 $wk = Join-Path $here 'bin\windows-kill.exe'
 $probe = Join-Path $here 'bin\wk_isolation_probe.exe'
+Add-Type -Path (Join-Path $here 'OwnProbe.cs')
+# A target from a file must have started after this: the user part's start, which it gives the elevated part.
+if ($Since -eq 0) { $Since = [DateTime]::UtcNow.ToFileTimeUtc() }
 # Each signal, and how a target that gets it ends (wk_isolation_probe.exe's exit codes, README.md).
 $signals = [ordered]@{
     '-SIGINT'                    = 'ctrl-c'
@@ -44,6 +47,15 @@ function Send-Signal([string]$arguments, [int]$id, [string]$log) {
         $r = "$json" | ConvertFrom-Json
         "$code status=$($r.status) method=$($r.method) reason=$($r.reason)"
     } catch { "$code output: $json" }
+}
+
+# A send to a PID from a file that the other part wrote: only to this run's probe, held open from the check through
+# the send. Otherwise "refused: ...", and nothing is sent.
+function Send-Checked([string]$arguments, [int]$id, [string]$log) {
+    $why = $null
+    $held = [OwnProbe]::Open($id, $probe, $Since, [ref]$why)
+    if ($held -eq [IntPtr]::Zero) { return "refused: $id is not this run's probe: $why" }
+    try { Send-Signal $arguments $id $log } finally { [OwnProbe]::Close($held) }
 }
 
 function Start-Probe([string]$log) {
@@ -89,9 +101,11 @@ if ($Part -eq 'elevated') {
         Add-Content $out "elevated part: $who"
         if (-not (Wait-File (Join-Path $logs 'u-pids.txt') 60)) { throw 'no u-pids.txt from the other part' }
         $ids = @(Get-Content (Join-Path $logs 'u-pids.txt'))
-        # B: to the targets of the part that isn't elevated, which records how they end.
+        # B: to the targets of the part that isn't elevated, which records how they end. The debug privilege, as
+        # windows-kill.exe turns it on, lets the check open them when they belong to another account.
+        try { [Diagnostics.Process]::EnterDebugMode() } catch {}
         for ($i = 0; $i -lt $sends.Count; $i++) {
-            Set-Content (Join-Path $logs "b-$i.sent") (Send-Signal $sends[$i] ([int]$ids[$i]) (Join-Path $logs "b-$i"))
+            Set-Content (Join-Path $logs "b-$i.sent") (Send-Checked $sends[$i] ([int]$ids[$i]) (Join-Path $logs "b-$i"))
         }
         # C: to targets that this part started.
         for ($i = 0; $i -lt $sends.Count; $i++) {
@@ -139,7 +153,7 @@ $lines = New-Object System.Collections.Generic.List[string]
 try {
     try {
         $null = Start-Process powershell.exe -Verb RunAs -WindowStyle Minimized -ArgumentList @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Part', 'elevated')
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Part', 'elevated', '-Since', $Since)
     } catch { throw "no elevation (refused or cancelled?): $($_.Exception.Message)" }
     # B's targets, for the elevated part to signal.
     $targets = @(for ($i = 0; $i -lt $sends.Count; $i++) { Start-Probe (Join-Path $logs "u-$i.log") })
@@ -147,11 +161,11 @@ try {
     Set-Content "$logs\u-pids.tmp" ($targets | ForEach-Object { $_.Id })
     Move-Item "$logs\u-pids.tmp" "$logs\u-pids.txt"
 
-    # A: to the elevated part's targets. A send that isn't refused counts, whatever reached the target.
+    # A: to the elevated part's targets, checked first. A send that isn't refused counts, whatever reached the target.
     if (-not (Wait-File (Join-Path $logs 'a-pids.txt') 300)) { throw 'no a-pids.txt from the elevated part' }
     $ids = @(Get-Content (Join-Path $logs 'a-pids.txt'))
     $aSends = $sends + '--explain -SIGINT'
-    $aSent = @(for ($i = 0; $i -lt $ids.Count; $i++) { Send-Signal $aSends[$i] ([int]$ids[$i]) (Join-Path $logs "a-$i") })
+    $aSent = @(for ($i = 0; $i -lt $ids.Count; $i++) { Send-Checked $aSends[$i] ([int]$ids[$i]) (Join-Path $logs "a-$i") })
     Set-Content (Join-Path $logs 'a-done') ''
     if (-not (Wait-File (Join-Path $logs 'elevated-done') 120)) { throw 'the elevated part did not finish' }
     for ($i = 0; $i -lt $ids.Count; $i++) {
