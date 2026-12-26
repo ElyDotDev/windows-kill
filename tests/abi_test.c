@@ -77,7 +77,7 @@ FROZEN(offsetof(wk_explanation, helper) == 52);
 FROZEN(offsetof(wk_explanation, window) == 64);
 FROZEN(offsetof(wk_explanation, terminate) == 76);
 
-/* The only struct with a pointer, so its size differs; a new field goes after `text`. */
+/* The structs with pointers, whose sizes differ; a new field goes at the end. */
 FROZEN(sizeof(wk_trace_event) == (sizeof(void*) == 8 ? 40 : 32));
 FROZEN(offsetof(wk_trace_event, struct_size) == 0);
 FROZEN(offsetof(wk_trace_event, pid) == 4);
@@ -87,6 +87,15 @@ FROZEN(offsetof(wk_trace_event, outcome) == 16);
 FROZEN(offsetof(wk_trace_event, win32_error) == 20);
 FROZEN(offsetof(wk_trace_event, notes) == 24);
 FROZEN(offsetof(wk_trace_event, text) == (sizeof(void*) == 8 ? 32 : 28));
+FROZEN(sizeof(wk_match) == WK_MATCH_SIZE_4_0);
+FROZEN(WK_MATCH_SIZE_4_0 == (sizeof(void*) == 8 ? 48u : 28u));
+FROZEN(offsetof(wk_match, struct_size) == 0);
+FROZEN(offsetof(wk_match, flags) == 4);
+FROZEN(offsetof(wk_match, port) == 8);
+FROZEN(offsetof(wk_match, name) == (sizeof(void*) == 8 ? 16 : 12));
+FROZEN(offsetof(wk_match, path) == (sizeof(void*) == 8 ? 24 : 16));
+FROZEN(offsetof(wk_match, directory) == (sizeof(void*) == 8 ? 32 : 20));
+FROZEN(offsetof(wk_match, command_line) == (sizeof(void*) == 8 ? 40 : 24));
 
 FROZEN(WK_SIGBREAK == 21);
 FROZEN(WK_SIGINT == 2);
@@ -104,6 +113,9 @@ FROZEN(WK_ERR_SYSTEM == 6);
 FROZEN(WK_REQUESTED == 7);
 FROZEN(WK_ERR_BUFFER_TOO_SMALL == 8);
 FROZEN(WK_ERR_CANCELLED == 9);
+FROZEN(WK_ERR_PROTECTED_MATCH == 10);
+FROZEN(WK_ERR_ANCESTORS_UNKNOWN == 11);
+FROZEN(WK_MATCH_ALLOW_UNKNOWN_ANCESTORS == 0x00000001u);
 FROZEN(WK_REASON_NONE == 0);
 FROZEN(WK_REASON_NOT_SUPPORTED == 1);
 FROZEN(WK_REASON_FLAG_REQUIRED == 2);
@@ -168,6 +180,7 @@ int main(void) {
         "wk_open_descendants",
         "wk_open_descendants_handle",
         "wk_close_handles",
+        "wk_open_matching",
         "wk_cancel_create",
         "wk_cancel_set",
         "wk_cancel_free",
