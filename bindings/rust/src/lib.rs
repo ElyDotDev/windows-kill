@@ -397,7 +397,19 @@ pub enum ErrorKind {
     System,
     /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
     Cancelled,
+    /// [`find`]: a process that matches is this process, one that started it, or PID 0 or 4; nothing was found or
+    /// sent. Added in 4.0.0-beta.23.
+    ProtectedMatch,
+    /// [`find`]: who started this process can't be told (Git Bash), so a match could be one of them; nothing was found
+    /// or sent ([`Match::allow_unknown_ancestors`]). Added in 4.0.0-beta.23.
+    AncestorsUnknown,
+    /// [`kill_matching`]: several processes match and [`Match::all`] isn't set; nothing was sent. Added in
+    /// 4.0.0-beta.23.
+    SeveralMatches,
 }
+
+/// Not a status of the library's: [`ErrorKind::SeveralMatches`].
+const SEVERAL_MATCHES: sys::wk_status = -1;
 
 /// Why no method could deliver the signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -461,6 +473,9 @@ impl Error {
             sys::WK_ERR_NOT_ATTACHED => ErrorKind::NotAttached,
             sys::WK_ERR_METHOD_UNAVAILABLE => ErrorKind::MethodUnavailable,
             sys::WK_ERR_CANCELLED => ErrorKind::Cancelled,
+            sys::WK_ERR_PROTECTED_MATCH => ErrorKind::ProtectedMatch,
+            sys::WK_ERR_ANCESTORS_UNKNOWN => ErrorKind::AncestorsUnknown,
+            SEVERAL_MATCHES => ErrorKind::SeveralMatches,
             _ => ErrorKind::System,
         };
         let reason = Reason::from_raw(reason);
@@ -484,6 +499,12 @@ fn text(s: *const std::os::raw::c_char) -> String {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.status == SEVERAL_MATCHES {
+            return write!(
+                f,
+                "windows-kill: several processes match; nothing was sent (Match::all signals all of them)"
+            );
+        }
         write!(
             f,
             "windows-kill: {}",
@@ -875,6 +896,189 @@ fn kill_tree_root(process: *mut c_void, pid: u32, signal: Signal, options: &Opti
     })
 }
 
+/// What [`find`] and [`kill_matching`] look for: processes by what they run or do instead of by PID. Every field that is
+/// set must match, and at least one must be set. Names and paths are compared case ignored, with no wildcards. Never
+/// found: this process, the processes that started it, PID 0 and PID 4 (see [`ErrorKind::ProtectedMatch`]). Added in
+/// 4.0.0-beta.23.
+#[derive(Clone, Debug, Default)]
+pub struct Match {
+    name: Option<String>,
+    path: Option<String>,
+    directory: Option<String>,
+    command_line: Option<String>,
+    port: u16,
+    all: bool,
+    allow_unknown_ancestors: bool,
+}
+
+impl Match {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The program's file name, exactly: `"node.exe"`.
+    pub fn name(mut self, name: &str) -> Self {
+        self.name = Some(name.to_owned());
+        self
+    }
+
+    /// The program's full path, exactly.
+    pub fn path(mut self, path: &str) -> Self {
+        self.path = Some(path.to_owned());
+        self
+    }
+
+    /// A folder the program is in, at any depth: `C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`.
+    pub fn directory(mut self, directory: &str) -> Self {
+        self.directory = Some(directory.to_owned());
+        self
+    }
+
+    /// Text the command line contains, case ignored. This process and the ones that started it are skipped, not
+    /// refused: the text is in their command lines too.
+    pub fn command_line(mut self, text: &str) -> Self {
+        self.command_line = Some(text.to_owned());
+        self
+    }
+
+    /// Listens on this TCP port, IPv4 or IPv6; clients connected to it don't count.
+    pub fn port(mut self, port: u16) -> Self {
+        self.port = port;
+        self
+    }
+
+    /// [`kill_matching`] signals every process that matches; without it, several are refused
+    /// ([`ErrorKind::SeveralMatches`]), as the command line's `--all`.
+    pub fn all(mut self, all: bool) -> Self {
+        self.all = all;
+        self
+    }
+
+    /// Search even when who started this process can't be told (Git Bash; see [`ErrorKind::AncestorsUnknown`]).
+    pub fn allow_unknown_ancestors(mut self, allow: bool) -> Self {
+        self.allow_unknown_ancestors = allow;
+        self
+    }
+}
+
+/// A process [`find`] found, held: while `handle` is open, its PID can't go to another process.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Found {
+    pub pid: u32,
+    /// For [`kill_handle`] and [`kill_tree_handle`].
+    pub handle: std::os::windows::io::OwnedHandle,
+}
+
+/// What [`find`] found.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Matches {
+    pub processes: Vec<Found>,
+    /// Processes that match by name or port but that this process can't open (an elevated one, say).
+    pub unopened: u32,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetProcessId(process: *mut c_void) -> u32;
+}
+
+/// The processes that match `m`, held (see [`Found`]). No match is `Ok` with none. `Err` with
+/// [`ErrorKind::ProtectedMatch`] or [`ErrorKind::AncestorsUnknown`] when the library refuses the search, with nothing
+/// found; [`ErrorKind::InvalidArgument`] for a `Match` with nothing set or an empty text. Added in 4.0.0-beta.23.
+#[cfg(windows)]
+pub fn find(m: &Match) -> Result<Matches, Error> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let wide = |s: &Option<String>| -> Result<Option<Vec<u16>>, Error> {
+        match s {
+            None => Ok(None),
+            Some(s) if s.contains('\0') => Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // C would stop there
+            Some(s) => Ok(Some(s.encode_utf16().chain(std::iter::once(0)).collect())),
+        }
+    };
+    let ptr_of = |w: &Option<Vec<u16>>| w.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+    let (name, path, directory, command_line) = (
+        wide(&m.name)?,
+        wide(&m.path)?,
+        wide(&m.directory)?,
+        wide(&m.command_line)?,
+    );
+    let raw = sys::wk_match {
+        struct_size: std::mem::size_of::<sys::wk_match>() as u32,
+        flags: if m.allow_unknown_ancestors {
+            sys::WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+        } else {
+            0
+        },
+        port: u32::from(m.port),
+        name: ptr_of(&name),
+        path: ptr_of(&path),
+        directory: ptr_of(&directory),
+        command_line: ptr_of(&command_line),
+    };
+    let (mut handles, mut count, mut unopened) = (vec![ptr::null_mut(); 16], 0u32, 0u32);
+    let mut status;
+    for attempt in 0.. {
+        status = unsafe {
+            sys::wk_open_matching(
+                &raw,
+                handles.as_mut_ptr(),
+                handles.len() as u32,
+                &mut count,
+                &mut unopened,
+            )
+        };
+        if status != sys::WK_ERR_BUFFER_TOO_SMALL || attempt == 4 {
+            if status != sys::WK_OK {
+                return Err(Error::new(status, 0, 0, 0));
+            }
+            break;
+        }
+        handles = vec![ptr::null_mut(); count as usize + 16]; // the list may grow meanwhile
+    }
+    let processes = handles[..count as usize]
+        .iter()
+        .map(|&h| Found {
+            pid: unsafe { GetProcessId(h) },
+            handle: unsafe { OwnedHandle::from_raw_handle(h) },
+        })
+        .collect();
+    Ok(Matches { processes, unopened })
+}
+
+/// Sends `signal` to the processes that match `m`, each through the handle [`find`] holds, as [`kill_handle`] does:
+/// one entry each in the result. Several matches are refused unless [`Match::all`] is set
+/// ([`ErrorKind::SeveralMatches`], nothing sent), as the command line's `--all`. No match is
+/// [`ErrorKind::NoSuchProcess`], or [`ErrorKind::Permission`] if some matched but couldn't be opened. Added in
+/// 4.0.0-beta.23.
+#[cfg(windows)]
+pub fn kill_matching(m: &Match, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
+    use std::os::windows::io::AsHandle;
+    let found = find(m)?;
+    match found.processes.len() {
+        0 if found.unopened != 0 => return Err(Error::new(sys::WK_ERR_PERMISSION, 0, 0, 0)),
+        0 => return Err(Error::new(sys::WK_ERR_NO_SUCH_PROCESS, 0, 0, 0)),
+        1 => {}
+        _ if !m.all => return Err(Error::new(SEVERAL_MATCHES, 0, 0, 0)),
+        _ => {}
+    }
+    let processes = found
+        .processes
+        .iter()
+        .map(|p| KillTreeEntry {
+            pid: p.pid,
+            skipped: false,
+            result: kill_handle(p.handle.as_handle(), signal, options).map_err(|e| Error { pid: p.pid, ..e }),
+        })
+        .collect();
+    Ok(KillTreeResult {
+        processes,
+        unopened: found.unopened,
+    })
+}
+
 /// The library's version, as written in its header: "4.0.0-beta.23".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
@@ -1231,8 +1435,11 @@ mod tests {
             out
         };
         let statuses = pairs("statuses");
-        assert_eq!(statuses.len(), 8);
-        for (raw, name) in statuses.into_iter().filter(|(raw, _)| (1..=6).contains(raw)) {
+        assert_eq!(statuses.len(), 10);
+        for (raw, name) in statuses
+            .into_iter()
+            .filter(|(raw, _)| (1..=6).contains(raw) || *raw >= 10)
+        {
             assert_eq!(kebab(format!("{:?}", Error::new(raw, 0, 0, 0).kind)), name);
         }
         let reasons = pairs("reasons");

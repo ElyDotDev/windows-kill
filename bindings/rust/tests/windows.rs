@@ -11,8 +11,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use windows_kill::{
-    clear_trace, exists, explain, kill, kill_handle, kill_tree, kill_tree_child, kill_tree_handle, set_trace, Cancel,
-    Check, ErrorKind, Method, Options, Signal, TraceOutcome,
+    clear_trace, exists, explain, find, kill, kill_handle, kill_matching, kill_tree, kill_tree_child, kill_tree_handle,
+    set_trace, Cancel, Check, ErrorKind, Match, Method, Options, Signal, TraceOutcome,
 };
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
@@ -315,4 +315,41 @@ fn the_carried_helper_runs() {
         (outcome.method, outcome.exited),
         (Some(windows_kill::Method::Helper), Some(true))
     );
+}
+
+/// cmd.exe running ping, with `token` in its command line, in no console window.
+fn with_token(token: &str) -> Target {
+    let child = Command::new("cmd")
+        .args(["/d", "/c", &format!("ping -n 30 127.0.0.1 >nul & rem {token}")])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .expect("start cmd");
+    Target(child)
+}
+
+#[test]
+fn find_and_kill_matching_reach_only_the_processes_started_here() {
+    // A token only these processes' command lines hold: a search never names a common program.
+    let token = format!("wk-match-{}-{:?}", std::process::id(), Instant::now());
+    let (one, two) = (with_token(&token), with_token(&token));
+    let mut started = vec![one.id(), two.id()];
+    started.sort_unstable();
+    let search = Match::new().command_line(&token);
+    let mut found: Vec<u32> = find(&search).unwrap().processes.iter().map(|p| p.pid).collect();
+    found.sort_unstable();
+    assert_eq!(found, started);
+
+    let refused = kill_matching(&search, Signal::Kill, &Options::new()).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::SeveralMatches);
+    assert!(started.iter().all(|&pid| exists(pid).unwrap()), "nothing was sent");
+
+    let all = search.clone().all(true);
+    let killed = kill_matching(&all, Signal::Kill, &Options::new().wait(Duration::from_secs(10))).unwrap();
+    assert!(killed.ok(), "{killed:?}");
+    let mut signaled: Vec<u32> = killed.processes.iter().map(|p| p.pid).collect();
+    signaled.sort_unstable();
+    assert_eq!(signaled, started);
+    assert!(find(&search).unwrap().processes.is_empty());
+    let none = kill_matching(&all, Signal::Kill, &Options::new()).unwrap_err();
+    assert_eq!(none.kind, ErrorKind::NoSuchProcess);
 }
