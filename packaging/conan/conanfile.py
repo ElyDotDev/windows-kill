@@ -26,7 +26,7 @@ class WindowsKillConan(ConanFile):
     license = "MIT"
     url = "https://github.com/ElyDotDev/windows-kill"
     homepage = "https://github.com/ElyDotDev/windows-kill"
-    topics = ("windows", "signal", "ctrl-c", "ctrl-break", "kill", "process")
+    topics = ("windows", "signal", "ctrl-c", "ctrl-break", "sigint", "sigterm", "kill", "process", "process-tree")
     package_type = "library"
     settings = "os", "arch", "compiler", "build_type"
     options = {"shared": [True, False], "fPIC": [True, False]}

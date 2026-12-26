@@ -323,15 +323,16 @@ function argError(code: 'ERR_INVALID_ARG_TYPE' | 'ERR_INVALID_ARG_VALUE' | 'ERR_
 
 const isWindows = process.platform === 'win32';
 
+// The library's numbers (WK_SIG*).
 const signalNumbers: Readonly<Record<WindowsSignal, number>> = {
-  SIGBREAK: 1,
+  SIGBREAK: 21,
   SIGINT: 2,
-  SIGCLOSE: 3,
-  SIGSHUTDOWN: 6,
+  SIGCLOSE: 0x101,
+  SIGSHUTDOWN: 0x102,
   SIGKILL: 9,
   SIGTERM: 15,
 };
-// Node's numbers for these on Windows (os.constants.signals).
+// Node's numbers for these on Windows (os.constants.signals), the library's too. SIGCLOSE and SIGSHUTDOWN have none.
 const nodeNumbers: Readonly<Record<number, WindowsSignal>> = {
   2: 'SIGINT',
   9: 'SIGKILL',
@@ -1139,6 +1140,23 @@ export function killSync(target: KillTarget, signal: KillSignal = 'SIGTERM', opt
     throw error;
   }
   return result;
+}
+
+/**
+ * Whether the process exists, as POSIX kill(pid, 0) tells; nothing is sent. killSync(target, 0) as a boolean: true
+ * also for a process this account may not open (another user's, or an elevated one). Throws a WindowsKillError for a
+ * PID Windows never gives out (either of its two low bits set) or an open that failed otherwise. The answer can be out
+ * of date at once: the process may exit. Off Windows, process.kill(pid, 0). Added in 4.0.0-beta.22.
+ */
+export function exists(target: KillTarget): boolean {
+  const result = sendBlocking(target, 0, undefined);
+  if (result.status === 'ok' || result.status === 'permission') {
+    return true;
+  }
+  if (result.status === 'no-such-process') {
+    return false;
+  }
+  throw errorFor(result) ?? new WindowsKillError('ERR_WINDOWS_KILL_SYSTEM', 'kill: no answer', result.pid, result);
 }
 
 /**
