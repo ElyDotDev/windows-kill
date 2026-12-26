@@ -66,6 +66,7 @@ const (
 type Options struct {
 	// Wait is how long to wait for the process to exit; KillResult.Exited tells whether it did. Waits are on a
 	// handle held from before the signal, so a process given the same PID meanwhile is never mistaken for it.
+	// Zero means not set: no wait, unless ForceAfter is set.
 	Wait time.Duration
 
 	// ForceAfter: if the process is still running this long after the signal, try to end it
@@ -73,7 +74,8 @@ type Options struct {
 	// least 1 s more for it to exit. Forced tells whether ending it was accepted; Exited whether it then
 	// exited. Only once
 	// the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end
-	// of the last send attempt; a skipped cmd.exe is never forced. Not with SigKill.
+	// of the last send attempt; a skipped cmd.exe is never forced. Not with SigKill. Zero means not set: never
+	// forced.
 	ForceAfter time.Duration
 
 	// AllowConsoleWide: when the target can only be reached through its console, signal every process on

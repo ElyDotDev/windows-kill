@@ -681,19 +681,55 @@ def test_a_process_that_exits_after_its_forced_end_failed_is_a_success(
     assert warned == ""
 
 
-def test_sigkill_without_allow_terminate_is_refused_for_a_running_process(
+def test_sigkill_without_allow_terminate_is_left_to_the_library_to_refuse(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    calls: list[object] = []
+    requests: list[Any] = []
 
-    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
-        calls.append(sig)
-        return a_result()
+    def stand_in(pid: int, request: Any) -> wk.KillResult:
+        requests.append(request)
+        return a_result(ok=False, signal="SIGKILL", method=None, status="method-unavailable", reason="flag-required")
 
-    monkeypatch.setattr(cli, "kill", stand_in)
-    assert main(["-SIGKILL", "4"]) == 6
-    assert calls == [0]  # only the check that it exists; nothing is sent
-    assert "--allow-terminate" in capsys.readouterr().err
+    monkeypatch.setattr(cli, "_send", stand_in)
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: pytest.fail("kill() would set the terminate flag"))
+    assert main(["-SIGKILL", "--method=kernel32,terminate", "--trace", "--wait=100", "4"]) == 6
+    (request,) = requests
+    assert not request.flags & _api._FLAG_ALLOW_TERMINATE, "refused by the library, as the exe, not ended"
+    assert request.flags & _api._FLAG_TRACE, "--trace applies, as in the exe"
+    assert request.methods == _api._METHOD_BITS["kernel32"] | _api._METHOD_BITS["terminate"], "--method too"
+    assert request.wait_ms == 100
+    assert capsys.readouterr().err == (
+        "Error: -SIGKILL needs --allow-terminate.\n"
+        "--wait not applied: the signal was not sent (status no delivery method succeeded).\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "err"),
+    [
+        ({"status": "no-such-process"}, "Error: Pid doesn't exist.\n"),
+        ({"status": "permission"}, "Not enough permission to send the signal.\n"),
+        ({"status": "not-attached"}, "Error: the target process isn't attached to a console this tool can reach.\n"),
+        ({"status": "system", "win32_error": 1460}, "Error: system error (win32 error 1460)\n"),
+        (
+            {"status": "method-unavailable", "reason": "others-on-console"},
+            "Error: the target can't be signaled alone, and other processes share its console. --allow-console-wide "
+            "signals all of them (try --trace).\n",
+        ),
+    ],
+)
+def test_the_command_reports_errors_as_the_exe_does(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], changes: dict[str, Any], err: str
+) -> None:
+    failed = a_result(ok=False, method=None, **changes)
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: failed)
+    assert main(["-SIGINT", "4"]) == cli._EXIT_CODES[failed.status]
+    assert capsys.readouterr().err == err
+    assert main(["-SIGINT", "--wait=100", "4"]) == cli._EXIT_CODES[failed.status]
+    status = cli._STATUS_TEXT[failed.status]
+    assert capsys.readouterr().err == f"{err}--wait not applied: the signal was not sent (status {status}).\n"
+    assert main(["-SIGINT", "--wait=100", "--json", "4"]) == cli._EXIT_CODES[failed.status]
+    assert capsys.readouterr().err == ""  # the exe prints no text with --json either
 
 
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
@@ -719,7 +755,13 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
         # Already gone counts as done.
         (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="no-such-process")), 0, "already exited", ""),
         (["--tree"], a_tree("ok", 0, an_entry(pid=5, process_not_ended=True)), 8, "Signal sent.", "could not be ended"),
-        (["--tree"], a_tree("ok", 0, an_entry(pid=5, ok=False, status="permission")), 4, "", "Error: "),
+        (
+            ["--tree"],
+            a_tree("ok", 0, an_entry(pid=5, ok=False, status="permission")),
+            4,
+            "",
+            "Not enough permission to send the signal.",
+        ),
         # A forced end that couldn't look for later children: an entry for no process.
         (
             ["--tree", "--force-after=5"],
@@ -1080,6 +1122,13 @@ def test_the_command_lines_print_the_same_help() -> None:
     text = _c_text(source, start, source.index("\n}\n", start))
     text = re.sub(r"  --explain .*?(?=  --trace )", "", text, flags=re.DOTALL)  # not in this package yet
     assert text == cli._HELP + "\n"
+
+
+def test_the_command_prints_the_librarys_status_texts() -> None:
+    source = (_REPO / "src" / "core" / "api.cpp").read_text(encoding="utf-8")
+    for status, text in cli._STATUS_TEXT.items():
+        constant = "WK_ERR_" + status.upper().replace("-", "_")
+        assert f'case {constant}:\n            return "{text}";' in source, status
 
 
 def test_the_command_lines_report_the_same_usage_errors() -> None:

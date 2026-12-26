@@ -50,7 +50,7 @@ See [Build from source](README.md#build-from-source-cmake) for the basics. The C
 - `WK_HELPER_X86=<path>` copies a 32-bit `wk-helper-x86.exe` next to a 64-bit build, so it can reach 32-bit programs. `scripts/build-msvc.ps1` does this for you.
 - `WK_WERROR=ON` treats warnings as errors.
 - `WK_BUILD_TESTS=OFF` skips the tests.
-- `WK_FUZZ=ON` (clang, off Windows) builds the libFuzzer targets in [fuzz](fuzz): `cli_args_fuzz` (run it with `-close_fd_mask=3` to hide the tool's messages) and `helper_dir_fuzz`.
+- `WK_FUZZ=ON` (clang, off Windows) builds the libFuzzer targets in [fuzz](fuzz): `cli_args_fuzz` (run it with `-close_fd_mask=3` to hide the tool's messages), `helper_dir_fuzz`, and `api_args_fuzz` (the C API's argument checks, sending nothing).
 - `WK_BUILD_NODE=ON` (Visual Studio only) also builds the Node.js addon; `build-msvc.ps1 -Node` turns it on. Either way, run `npm ci` in `bindings/node` first.
 
 The MinGW-w64 build fails in a folder with an apostrophe in its path (`it's/`): its resource compiler, windres, stops with "Unterminated quoted string". Seen when cross-compiling on Linux. Use a folder without one.

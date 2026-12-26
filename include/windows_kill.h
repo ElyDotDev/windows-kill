@@ -141,7 +141,9 @@ static inline int wk_succeeded(wk_status status) {
  *   WK_ERR_SYSTEM with method_used set: a helper process ran but its outcome is unknown. Either it
  *                 timed out (win32_error 1460, ERROR_TIMEOUT) or its exit code could not be read
  *                 (win32_error is that error). The signal may already have been sent, so no other
- *                 method was tried.
+ *                 method was tried. With WK_METHOD_WINDOW_CLOSE, no helper ran: the round of
+ *                 WK_FLAG_ALLOW_END_SESSION took too long (ERROR_TIMEOUT), or waiting for its outcome
+ *                 failed (win32_error is that error), and a query may have gone out.
  *   Errors: WK_ERR_* values. WK_ERR_METHOD_UNAVAILABLE means no enabled method could run.
  *
  * Rights: the library and its helpers use the rights the calling process has, and never change them. An elevated
@@ -346,7 +348,8 @@ enum {
  *   WK_NOTE_OTHERS_MAY_HAVE_RECEIVED  HELPER_ATTACH in target-only mode checks the target is alone on
  *       its console before sending, but a process joined the console between that check and the end
  *       of the delivery, so it may have received the signal too. The signal was sent; status stays
- *       WK_OK.
+ *       WK_OK. A best effort: the console is looked at again after the send, so a process that joined
+ *       and has already exited by then (ended by that Ctrl+C, say) is missed, and the note isn't set.
  */
 #define WK_NOTE_OTHERS_MAY_HAVE_RECEIVED 0x00000001u
 /*
@@ -818,7 +821,9 @@ typedef struct wk_tree_result {
  * console or an open pipe. With WK_TREE_END_BATCH_PROMPT (opt-in), once all its children have exited, one of
  * them with that code, a skipped cmd.exe is ended (TerminateProcess, exit code STATUS_CONTROL_C_EXIT, so a
  * cmd.exe running it from a batch file asks too, and is ended the same way) and reported with forced 1. This is
- * watched for within the wait, or, without one, for up to 5000 ms after the sends. The time a forced end's look for
+ * watched for within the wait, or, without one, for up to 5000 ms after the sends. So for a child ended at
+ * force_after_ms, wait_ms must be longer than force_after_ms: with the two equal, the watch is over when it is ended,
+ * and its cmd.exe is left asking (WK_NO_WAIT gives force_after_ms + 5000). The time a forced end's look for
  * later children takes doesn't count: if any of the wait was left, the watch goes on for that much longer, and the call
  * may return that much later. The time given to ended processes to exit is no part of the watch. A cmd.exe with a child
  * the walk couldn't open, or one started during it, or a running child when it would be ended, is never ended; nor is

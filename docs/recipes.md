@@ -44,7 +44,7 @@ The PID you have often belongs to a wrapper, not the program doing the work: `np
 
 A file watcher gets the Ctrl+C too, and may end its program before that has saved: under `node --watch`, a server that needs a second to save was gone before it had. If the save matters, signal the program itself first, by its own PID and without `--tree`.
 
-A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone. It's watched for within the wait: `--wait`, or with only `--force-after` that time plus 5 seconds (10 seconds below); without either, for up to 5 seconds:
+A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone. It's watched for within the wait: `--wait`, or with only `--force-after` that time plus 5 seconds (10 seconds below); without either, for up to 5 seconds. With both, make `--wait` longer than `--force-after`: with the two equal, the watch is over when a child is forced, and its `cmd.exe` keeps asking:
 
 ```sh
 windows-kill -SIGINT --tree --end-batch-prompt --force-after=5000 <pid>
