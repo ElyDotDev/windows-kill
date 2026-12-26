@@ -1143,7 +1143,7 @@ bool read_stdin_pids(std::vector<uint32_t>& out) {
         if (at == std::string::npos) {
             break;
         }
-        const std::size_t end = std::min(text.find_first_of(" \t\r\n", at), text.size());
+        const std::size_t end = (std::min)(text.find_first_of(" \t\r\n", at), text.size());
         const std::string word = text.substr(at, end - at);
         at = end;
         const bool digits = word.size() <= 10 && std::strspn(word.c_str(), "0123456789") == word.size();
