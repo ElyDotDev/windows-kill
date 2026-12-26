@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -43,6 +44,34 @@ public sealed class ProcessKillerTests : IDisposable
     private Process Ping() => StartPing("ping", "-n 30 127.0.0.1");
 
     private Process CmdWithPing() => StartPing("cmd", "/d /c ping -n 30 127.0.0.1");
+
+    // Searches look only for a token these processes' command lines hold, never for a common program.
+    [Fact]
+    public void FindAndKillMatchingReachOnlyTheProcessesStartedHere()
+    {
+        var token = $"wk-match-{Environment.ProcessId}-{Guid.NewGuid():N}";
+        var started = new[] { Start("cmd", $"/d /c ping -n 30 127.0.0.1 >nul & rem {token}"), Start("cmd", $"/d /c ping -n 30 127.0.0.1 >nul & rem {token}") };
+        var ids = new[] { started[0].Id, started[1].Id };
+        Array.Sort(ids);
+        var match = new ProcessMatch { CommandLine = token };
+        using (var found = ProcessKiller.Find(match))
+        {
+            var foundIds = found.Processes.Select(p => p.ProcessId).Order().ToArray();
+            Assert.Equal(ids, foundIds);
+        }
+
+        var refused = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        Assert.Equal(KillStatus.SeveralMatches, refused.Status);
+        Assert.All(ids, id => Assert.True(ProcessKiller.Exists(id))); // nothing was sent
+
+        var killed = ProcessKiller.KillMatching(match with { All = true }, Signal.Kill, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        Assert.True(killed.Ok);
+        Assert.Equal(ids, killed.Processes.Select(p => p.ProcessId).Order().ToArray());
+        using (var none = ProcessKiller.Find(match))
+            Assert.Empty(none.Processes);
+        var missing = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        Assert.Equal(KillStatus.NoSuchProcess, missing.Status);
+    }
 
     // What a failed test left running, and what that started.
     public void Dispose()
@@ -87,7 +116,7 @@ public sealed class ProcessKillerTests : IDisposable
             Assert.Equal(entry.Value.GetString(), Kebab(((KillStatus)value).ToString()));
             errors++;
         }
-        Assert.Equal(Enum.GetValues<KillStatus>().Length, errors);
+        Assert.Equal(Enum.GetValues<KillStatus>().Length - 1, errors); // and SeveralMatches, the package's own
         int reasons = 0;
         foreach (var entry in json.RootElement.GetProperty("reasons").EnumerateObject())
         {

@@ -36,7 +36,24 @@ internal static partial class Native
     internal const uint CloseEndMsMax = 3600000;
     internal const int StatusOk = 0;
     internal const int StatusRequested = 7;
+    internal const int StatusBufferTooSmall = 8;
     internal const int StatusCancelled = 9;
+    internal const uint MatchAllowUnknownAncestors = 0x01;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Match
+    {
+        public uint StructSize, Flags, Port;
+        public IntPtr Name, Path, Directory, CommandLine; // UTF-16, NUL-terminated; zero for "any"
+    }
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_open_matching(ref Match match, [Out] IntPtr[] handles, uint capacity, out uint count,
+        out uint unopened);
+
+    [LibraryImport("kernel32")]
+    internal static partial uint GetProcessId(SafeProcessHandle process);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Options
