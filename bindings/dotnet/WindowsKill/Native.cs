@@ -161,5 +161,24 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial IntPtr wk_reason_string(int reason);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TraceEvent
+    {
+        public uint StructSize, Pid;
+        public int Signal;
+        public uint Method;
+        public int Outcome;
+        public uint Win32Error, Notes;
+        public IntPtr Text;
+    }
+
+    /// <summary>wk_trace_fn.</summary>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void TraceFn(IntPtr traceEvent, IntPtr context);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial void wk_set_trace(IntPtr fn, IntPtr context);
+
     internal static string Text(IntPtr s) => Marshal.PtrToStringAnsi(s) ?? "";
 }

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
+import threading
 import time
 from pathlib import Path
 
@@ -123,6 +124,23 @@ def test_sigkill_terminates(pids: list[int]) -> None:
     pids.append(pid)
     assert wk.kill(process, "SIGKILL", wait=15, ctrl_c_exit_code=True).exited is True
     assert process.wait(15) == 0xC000013A
+
+
+def test_the_trace_goes_to_set_traces_callback_on_the_sending_thread(pids: list[int]) -> None:
+    process, started, _ = start_child()
+    pids.extend(started)
+    lines: list[tuple[wk.TraceEvent, int]] = []
+    wk.set_trace(lambda e: lines.append((e, threading.get_ident())) if e.pid == started[0] else None)
+    try:
+        result = wk.kill(process, "SIGINT", trace=True)  # no wait: sent from this thread
+    finally:
+        wk.set_trace(None)
+    assert process.wait(15) == 0
+    delivered = [e for e, _ in lines if e.outcome == "delivered"]
+    assert len(delivered) == 1, lines
+    assert (delivered[0].method, delivered[0].signal) == (result.method, "SIGINT")
+    assert delivered[0].text.startswith("[windows-kill] method="), lines
+    assert all(thread == threading.get_ident() for _, thread in lines)
 
 
 def test_sigshutdown_through_kernel32(pids: list[int]) -> None:

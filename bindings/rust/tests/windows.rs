@@ -11,8 +11,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use windows_kill::{
-    exists, explain, kill, kill_handle, kill_tree, kill_tree_child, kill_tree_handle, Cancel, Check, ErrorKind, Method,
-    Options, Signal,
+    clear_trace, exists, explain, kill, kill_handle, kill_tree, kill_tree_child, kill_tree_handle, set_trace, Cancel,
+    Check, ErrorKind, Method, Options, Signal, TraceOutcome,
 };
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
@@ -78,6 +78,36 @@ fn ctrl_c_and_the_wait() {
     let outcome = kill(child.id(), Signal::Int, &Options::new().wait(Duration::from_secs(10))).unwrap();
     assert_eq!(outcome.exited, Some(true));
     assert!(!outcome.forced);
+}
+
+#[test]
+fn the_trace_goes_to_set_traces_function_on_the_sending_thread() {
+    let child = ping();
+    let pid = child.id();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep = lines.clone();
+    set_trace(move |e| {
+        if e.pid == pid {
+            keep.lock().unwrap().push((e.clone(), std::thread::current().id()));
+        }
+    });
+    let outcome = kill(
+        pid,
+        Signal::Int,
+        &Options::new().trace(true).wait(Duration::from_secs(10)),
+    );
+    clear_trace();
+    let outcome = outcome.unwrap();
+    let lines = lines.lock().unwrap();
+    let delivered: Vec<_> = lines
+        .iter()
+        .filter(|(e, _)| e.outcome == TraceOutcome::Delivered)
+        .collect();
+    assert_eq!(delivered.len(), 1, "{lines:?}");
+    assert_eq!(delivered[0].0.method, outcome.method);
+    assert_eq!(delivered[0].0.signal, Some(Signal::Int));
+    assert!(delivered[0].0.text.starts_with("[windows-kill] method="), "{lines:?}");
+    assert!(lines.iter().all(|(_, thread)| *thread == std::thread::current().id()));
 }
 
 #[test]

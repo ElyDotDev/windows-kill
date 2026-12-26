@@ -23,6 +23,7 @@ test('exports', () => {
     'killSync',
     'killTree',
     'killTreeSync',
+    'setTrace',
     'stopService',
     'stopServiceSync',
   ]) {
@@ -572,6 +573,16 @@ test('exists is signal 0 as a boolean', async () => {
   if (isWindows) {
     assert.throws(() => wk.exists(noSuchPid + 1), { code: 'EINVAL' }); // a PID Windows never gives out
   }
+});
+
+test('setTrace takes a function or null', () => {
+  assert.throws(
+    () => {
+      wk.setTrace(/** @type {(e: wk.TraceEvent) => void} */ (/** @type {unknown} */ ('console.log')));
+    },
+    { code: 'ERR_INVALID_ARG_TYPE' },
+  );
+  wk.setTrace(null);
 });
 
 test('explain checks its arguments, and is for Windows only', () => {

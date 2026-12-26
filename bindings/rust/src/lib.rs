@@ -19,9 +19,10 @@
 use std::ffi::CStr;
 use std::fmt;
 use std::os::raw::c_void;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 mod sys;
@@ -59,6 +60,19 @@ impl Signal {
             Signal::Term => sys::WK_SIGTERM,
             Signal::Kill => sys::WK_SIGKILL,
         }
+    }
+
+    fn from_raw(raw: sys::wk_signal) -> Option<Signal> {
+        [
+            Signal::Int,
+            Signal::Break,
+            Signal::Close,
+            Signal::Shutdown,
+            Signal::Term,
+            Signal::Kill,
+        ]
+        .into_iter()
+        .find(|s| s.raw() == raw)
     }
 }
 
@@ -198,7 +212,7 @@ impl Options {
         self
     }
 
-    /// Write each delivery attempt to stderr.
+    /// Write each delivery attempt to stderr, or to the function given to [`set_trace`].
     pub fn trace(mut self, trace: bool) -> Self {
         self.trace = trace;
         self
@@ -866,6 +880,105 @@ pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
 }
 
+/// What a traced attempt came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TraceOutcome {
+    /// The signal was sent, or this attempt ended the process.
+    Delivered,
+    /// The method doesn't apply here, or lacks what it needs; nothing was sent.
+    NotAttempted,
+    /// It was tried and failed: nothing was sent, or it didn't end the process.
+    Failed,
+    /// Asked for, but the target may still refuse (as [`KillResult::requested`]).
+    Requested,
+    /// A helper's outcome is unknown: the signal may have been sent.
+    Unknown,
+}
+
+/// One line of the debug trace ([`Options::trace`]), as [`set_trace`]'s function gets it. The C header's
+/// `wk_trace_event` says what each field holds for each kind of line: an attempt with one method, a forced end, a
+/// `cmd.exe` ended at its question, and a service stop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TraceEvent {
+    /// The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has none.
+    pub pid: u32,
+    /// What this attempt was to send; `None` for a service stop, which sends none.
+    pub signal: Option<Signal>,
+    /// The method; a forced end is [`Method::Terminate`], a service stop [`Method::Service`].
+    pub method: Option<Method>,
+    pub outcome: TraceOutcome,
+    /// The attempt's own Windows error, 0 if none is known.
+    pub win32_error: u32,
+    /// As in [`KillResult`], for this attempt alone.
+    pub others_may_have_received: bool,
+    /// As in [`KillResult`], for this attempt alone.
+    pub process_not_ended: bool,
+    /// The line stderr would get, without its end. For people to read: its words can change in any release.
+    pub text: String,
+}
+
+type TraceFn = dyn Fn(&TraceEvent) + Send + Sync;
+
+/// The function set with set_trace. Each line takes its own reference, so a replaced one lives until its last
+/// call has returned.
+static TRACE: Mutex<Option<Arc<TraceFn>>> = Mutex::new(None);
+
+/// Gives the debug trace's lines ([`Options::trace`]) to `callback` instead of stderr, for a program that has no
+/// stderr to look at, such as a GUI program or a service. One for the whole process: it replaces the one before.
+/// [`clear_trace`] goes back to stderr. Added in 4.0.0-beta.22.
+///
+/// - It runs on the thread that made the traced call, before that call returns, and on several threads at once
+///   when several send.
+/// - A panic in it is caught and dropped: that line is lost, and the send goes on.
+/// - It must not call this crate (a traced send in it would call it again), and should return quickly: the send
+///   waits for it, so the next process of a tree gets its signal later.
+/// - A send already running may still call the one before for a moment after this returns.
+pub fn set_trace<F: Fn(&TraceEvent) + Send + Sync + 'static>(callback: F) {
+    replace_trace(Some(Arc::new(callback)));
+}
+
+/// Takes away [`set_trace`]'s function: the trace goes to stderr again. Added in 4.0.0-beta.22.
+pub fn clear_trace() {
+    replace_trace(None);
+}
+
+fn replace_trace(next: Option<Arc<TraceFn>>) {
+    let mut slot = TRACE.lock().unwrap_or_else(PoisonError::into_inner);
+    let native: sys::wk_trace_fn = if next.is_some() { Some(on_trace) } else { None };
+    let former = std::mem::replace(&mut *slot, next);
+    unsafe { sys::wk_set_trace(native, ptr::null_mut()) }; // under the lock, so the two always agree
+    drop(slot);
+    drop(former); // after the lock: dropping it may run the program's code
+}
+
+/// What the library calls. No panic leaves it: its caller is the library, in the middle of a send.
+unsafe extern "C" fn on_trace(event: *const sys::wk_trace_event, _context: *mut c_void) {
+    let Some(callback) = TRACE.lock().unwrap_or_else(PoisonError::into_inner).clone() else {
+        return; // taken away since this line began
+    };
+    let _ = catch_unwind(AssertUnwindSafe(move || {
+        let e = unsafe { &*event };
+        callback(&TraceEvent {
+            pid: e.pid,
+            signal: Signal::from_raw(e.signal),
+            method: Method::from_bit(e.method),
+            outcome: match e.outcome {
+                sys::WK_TRACE_DELIVERED => TraceOutcome::Delivered,
+                sys::WK_TRACE_NOT_ATTEMPTED => TraceOutcome::NotAttempted,
+                sys::WK_TRACE_FAILED => TraceOutcome::Failed,
+                sys::WK_TRACE_REQUESTED => TraceOutcome::Requested,
+                _ => TraceOutcome::Unknown,
+            },
+            win32_error: e.win32_error,
+            others_may_have_received: e.notes & sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
+            process_not_ended: e.notes & sys::WK_NOTE_PROCESS_NOT_ENDED != 0,
+            text: text(e.text),
+        });
+    }));
+}
+
 static HELPERS_READY: OnceLock<()> = OnceLock::new();
 
 /// Use the helper programs in `dir` (an absolute path) instead of the ones this crate carries. Call it
@@ -1026,6 +1139,66 @@ fn write_helpers_in(base: &Path) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// set_trace's function gets each line as the library gives it, a panic in it goes no further, and clear_trace
+    /// takes it away. The library's own call is made here: off Windows no send attempts anything.
+    #[test]
+    fn set_trace_gets_each_line_and_drops_a_panic() {
+        let line = |signal, method, outcome, notes, text: &std::ffi::CString| sys::wk_trace_event {
+            struct_size: std::mem::size_of::<sys::wk_trace_event>() as u32,
+            pid: 4120,
+            signal,
+            method,
+            outcome,
+            win32_error: 5,
+            notes,
+            text: text.as_ptr(),
+        };
+        let attempt_text = std::ffi::CString::new("[windows-kill] method=helper-attach attempt=2").unwrap();
+        let attempt = line(
+            sys::WK_SIGINT,
+            sys::WK_METHOD_HELPER_ATTACH,
+            sys::WK_TRACE_FAILED,
+            sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED,
+            &attempt_text,
+        );
+        let stop_text = std::ffi::CString::new("stop").unwrap();
+        let stop = line(
+            0,
+            sys::WK_METHOD_SERVICE_CONTROL,
+            sys::WK_TRACE_REQUESTED,
+            0,
+            &stop_text,
+        );
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let keep = got.clone();
+        set_trace(move |e| keep.lock().unwrap().push(e.clone()));
+        unsafe { on_trace(&attempt, ptr::null_mut()) };
+        unsafe { on_trace(&stop, ptr::null_mut()) };
+        set_trace(|_| panic!("dropped"));
+        unsafe { on_trace(&attempt, ptr::null_mut()) };
+        clear_trace();
+        unsafe { on_trace(&attempt, ptr::null_mut()) }; // none set: nothing to call
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            got[0],
+            TraceEvent {
+                pid: 4120,
+                signal: Some(Signal::Int),
+                method: Some(Method::Helper),
+                outcome: TraceOutcome::Failed,
+                win32_error: 5,
+                others_may_have_received: true,
+                process_not_ended: false,
+                text: "[windows-kill] method=helper-attach attempt=2".into(),
+            }
+        );
+        assert_eq!(
+            (got[1].signal, got[1].method, got[1].outcome),
+            (None, Some(Method::Service), TraceOutcome::Requested)
+        );
+    }
 
     /// Every status and reason in tests/vectors/result-names.json, shared by every package's tests, maps to the
     /// variant of that name (NoSuchProcess for no-such-process). Skipped in the published crate, which has no tests/.

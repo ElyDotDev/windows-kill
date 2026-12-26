@@ -6,6 +6,7 @@ import com.sun.jna.ptr.PointerByReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -236,6 +237,44 @@ public final class ProcessKiller {
      */
     public static CompletableFuture<KillTreeResult> killTreeAsync(Process process, Signal signal, KillOptions options) {
         return Cancelable.run(keeping(process, killTreeCall(pidOf(process), handleOf(process), signal, options)));
+    }
+
+    private static volatile Consumer<TraceEvent> trace;
+
+    /** What the library calls. Kept for good: a send already under way may still call it after setTrace(null). */
+    static final WkNative.TraceFn ON_TRACE = new WkNative.TraceFn() {
+        @Override
+        public void invoke(Pointer event, Pointer context) {
+            Consumer<TraceEvent> callback = trace;
+            if (callback == null) {
+                return; // taken away since this line began
+            }
+            try {
+                callback.accept(new TraceEvent(new WkNative.TraceEvent(event)));
+            } catch (Throwable dropped) { // nothing may leave it: the library is in the middle of a send
+            }
+        }
+    };
+
+    /**
+     * Gives the debug trace's lines ({@link KillOptions#trace}) to {@code callback} instead of stderr, for a program
+     * that has no stderr to look at, such as a GUI program or a service; null goes back to stderr. There is one for the
+     * whole process (the whole JVM): it replaces the one before. Added in 4.0.0-beta.22.
+     *
+     * <p>It runs on the thread that sends, before the call returns: the caller's, or for the async forms, the thread
+     * they run on. When several threads send, it runs on several at once. An exception from it is dropped: that line is
+     * lost, and the send goes on. It must not call this class (a traced send in it would call it again), and should
+     * return quickly: the send waits for it, so the next process of a tree gets its signal later. A send already
+     * running may still call the one before for a moment after this returns.
+     *
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static void setTrace(Consumer<TraceEvent> callback) {
+        WkNative.Wk lib = WkNative.lib();
+        synchronized (ProcessKiller.class) { // both together, or two calls at once could leave them apart
+            trace = callback;
+            lib.wk_set_trace(callback != null ? ON_TRACE : null, null);
+        }
     }
 
     /** Written so the JIT can't drop a reference before this point (Java 8 has no Reference.reachabilityFence). */

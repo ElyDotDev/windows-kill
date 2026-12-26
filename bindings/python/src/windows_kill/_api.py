@@ -37,6 +37,8 @@ __all__ = [
     "KillTreeEntry",
     "KillTreeListStatus",
     "KillTreeResult",
+    "TraceEvent",
+    "TraceOutcome",
     "WindowsKillError",
     "WindowsKillErrorCode",
     "WindowsSignal",
@@ -46,6 +48,7 @@ __all__ = [
     "kill_async",
     "kill_tree",
     "kill_tree_async",
+    "set_trace",
 ]
 
 WindowsSignal = Literal["SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE", "SIGSHUTDOWN"]
@@ -82,6 +85,12 @@ KillReason = Literal[
     "others-on-console",
     "routine-mismatch",
 ]
+
+TraceOutcome = Literal["delivered", "not-attempted", "failed", "requested", "unknown"]
+"""What a traced attempt came to: 'delivered' (sent, or this attempt ended the process), 'not-attempted' (the
+method doesn't apply here, or lacks what it needs), 'failed' (tried, and nothing was sent, or it didn't end the
+process), 'requested' (asked for; the target may still refuse) or 'unknown' (a helper's outcome is unknown: it may
+have been sent)."""
 
 KillCheck = Literal["not-tried", "passed", "unsure", "refused"]
 """What explain says of one method: 'not-tried' (not enabled for this send, or the process couldn't be opened),
@@ -302,6 +311,29 @@ def _rebuild_error(
     result: KillResult | KillTreeResult | StopServiceResult | None,
 ) -> WindowsKillError:
     return _error(code, message, pid, result)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TraceEvent:
+    """One line of the debug trace (trace=True), as set_trace's callback gets it: an attempt with one method, a
+    forced end, a cmd.exe ended at its question, or a service stop. The library's wk_trace_event (added in
+    4.0.0b22)."""
+
+    pid: int
+    """The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has none."""
+    signal: WindowsSignal | None
+    """What this attempt was to send; None for a service stop, which sends none."""
+    method: KillMethod | Literal["service"] | None
+    """A forced end is 'terminate', a service stop 'service'."""
+    outcome: TraceOutcome
+    win32_error: int
+    """The attempt's own Windows error, 0 if none is known."""
+    others_may_have_received: bool
+    """As in KillResult, for this attempt alone."""
+    process_not_ended: bool
+    """As in KillResult, for this attempt alone."""
+    text: str
+    """The line stderr would get, without its end. For people to read: its words can change in any release."""
 
 
 # ---- Arguments ----------------------------------------------------------------------------------------
@@ -1110,6 +1142,48 @@ def exists(target: KillTarget) -> bool:
     if result.status == "no-such-process":
         return False
     raise _error_for(result) or _error("ERR_WINDOWS_KILL_SYSTEM", "kill: no answer", result.pid, result)
+
+
+_TRACE_OUTCOMES: tuple[TraceOutcome, ...] = ("delivered", "not-attempted", "failed", "requested", "unknown")
+_SIGNAL_NAMES: dict[int, WindowsSignal] = {
+    2: "SIGINT",
+    21: "SIGBREAK",
+    15: "SIGTERM",
+    9: "SIGKILL",
+    0x101: "SIGCLOSE",
+    0x102: "SIGSHUTDOWN",
+}
+
+
+def _trace_event(e: Any) -> TraceEvent:
+    return TraceEvent(
+        pid=e.pid,
+        signal=_SIGNAL_NAMES.get(e.signal),
+        method="service" if e.method == _METHOD_SERVICE else _BIT_METHODS.get(e.method),
+        outcome=_TRACE_OUTCOMES[e.outcome] if 0 <= e.outcome < len(_TRACE_OUTCOMES) else "unknown",
+        win32_error=e.win32_error,
+        others_may_have_received=e.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
+        process_not_ended=e.notes & _NOTE_PROCESS_NOT_ENDED != 0,
+        text=bytes(e.text or b"").decode("utf-8", "replace"),
+    )
+
+
+def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
+    """Gives the debug trace's lines (trace=True) to callback instead of stderr, for a program that has no stderr to
+    look at, such as a GUI program or a service; None goes back to stderr. One for the whole process: it replaces the
+    one before. The library's wk_set_trace (added in 4.0.0b22).
+
+    callback runs on the thread that sends, before the call returns: the caller's, or for a call with a wait and the
+    async forms, the thread the package runs it on. When several threads send, it runs on several at once. An
+    exception from it is dropped: that line is lost, and the send goes on. It must not call windows-kill (a traced
+    send in it would call it again), and should return quickly: the send waits for it, so the next process of a
+    tree gets its signal later. A send already running may still call the one before for a moment after this
+    returns. Off Windows nothing is traced, and this does nothing."""
+    if callback is not None and not callable(callback):
+        raise TypeError("set_trace takes a function, or None")
+    if not _IS_WINDOWS:
+        return
+    _native.set_trace(None if callback is None else lambda e: callback(_trace_event(e)))
 
 
 _CHECK_NAMES: tuple[KillCheck, ...] = ("not-tried", "passed", "unsure", "refused")

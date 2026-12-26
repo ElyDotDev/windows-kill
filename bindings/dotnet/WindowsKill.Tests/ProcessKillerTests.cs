@@ -256,6 +256,37 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.Equal((KillStatus.MethodUnavailable, KillReason.FlagRequired, 1236), (failing.Error!.Status, failing.Error.Reason, failing.Error.ProcessId));
     }
 
+    // The trace's lines reach SetTrace's function on the thread that sends, before the call returns; one that throws
+    // doesn't stop the send.
+    [Fact]
+    public void TheTraceGoesToSetTracesFunctionOnTheSendingThread()
+    {
+        var p = Ping();
+        var lines = new List<(TraceEvent Line, int Thread)>(); // no lock: the function runs on this thread
+        ProcessKiller.SetTrace(e =>
+        {
+            if (e.ProcessId != p.Id)
+                return;
+            lines.Add((e, Environment.CurrentManagedThreadId));
+            throw new InvalidOperationException("dropped");
+        });
+        KillResult r;
+        try
+        {
+            r = ProcessKiller.Kill(p.Id, Signal.Int, new KillOptions { Trace = true, Wait = TimeSpan.FromSeconds(10) });
+        }
+        finally
+        {
+            ProcessKiller.SetTrace(null);
+        }
+        Assert.True(r.Exited);
+        var delivered = lines.FindAll(l => l.Line.Outcome == TraceOutcome.Delivered);
+        Assert.Single(delivered);
+        Assert.Equal((r.Method, (Signal?)Signal.Int), (delivered[0].Line.Method, delivered[0].Line.Signal));
+        Assert.StartsWith("[windows-kill] method=", delivered[0].Line.Text);
+        Assert.All(lines, l => Assert.Equal(Environment.CurrentManagedThreadId, l.Thread));
+    }
+
     [Fact]
     public void ExplainSaysWhatASendWouldDoAndSendsNothing()
     {

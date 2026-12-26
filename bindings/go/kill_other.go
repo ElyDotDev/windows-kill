@@ -40,6 +40,11 @@ func StopService(ctx context.Context, name string, opts *Options) (KillResult, e
 	return KillResult{}, errNotWindows
 }
 
+// SetTrace gives the debug trace's lines to fn; off Windows it returns an error.
+func SetTrace(fn func(TraceEvent)) error {
+	return errNotWindows
+}
+
 // LibraryVersion returns the library's version; off Windows it returns an error.
 func LibraryVersion() (string, error) {
 	return "", errNotWindows
