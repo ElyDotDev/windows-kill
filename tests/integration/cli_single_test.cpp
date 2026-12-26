@@ -8,6 +8,8 @@
  *   - It carries the app icon (icon group 1), as Explorer shows it.
  *   - The helper mode refuses a missing or wrong protocol version (kHelperProtocolMismatch).
  *   - -SIGINT --method=helper reaches a child alone on its console: only the helper mode can do that.
+ *   - The line scripts read after a send ("Signal sent successfully. type: ... | pid: ... | method: ..."), exactly,
+ *     for SIGINT, SIGTERM (its "Request sent" line) and SIGKILL, each to a child of its own.
  *   - In a 64-bit x64 build, a 32-bit target: --method=kernel32 needs wk-helper-x86.exe, which isn't
  *     there, so nothing is sent (exit 6); the default methods reach it through the helper mode.
  *   - In a 64-bit x64 build, -SIGCLOSE --close-ends-process when the process couldn't be ended (a stand-in for
@@ -21,6 +23,8 @@
 #include <windows.h>
 
 #include <cstdio>
+#include <cwchar>
+#include <iterator>
 #include <string>
 
 #include "../../src/common/helper_codes.hpp"
@@ -43,6 +47,47 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
     }
     release(cli);
     return code;
+}
+
+/*
+ * Starts a wk_ctrl_child on a console of its own and sends to it with the CLI: `args` with the child's PID for %lu.
+ * Checks exit 0, the whole output (`said`, with the PID for %lu) and, as `signaled`, whether the child's handler ran.
+ */
+bool check_send(const std::wstring& cli, const std::wstring& child_exe, const std::wstring& dir, const wchar_t* args,
+                const char* said, bool signaled) {
+    const std::wstring marker = dir + L"\\child-signaled.txt";
+    const std::wstring ready = dir + L"\\child-ready.txt";
+    const std::wstring out = dir + L"\\cli-sent.txt";
+    DeleteFileW(marker.c_str());
+    DeleteFileW(ready.c_str());
+    Child child;
+    if (!launch(child_exe, L"\"" + marker + L"\" \"" + ready + L"\"", CREATE_NEW_CONSOLE, child)) {
+        std::fprintf(stderr, "could not start the child\n");
+        return false;
+    }
+    DWORD pid = 0;
+    if (!read_pid(ready, kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "the child did not start\n");
+        TerminateProcess(child.info.hProcess, 1);
+        release(child);
+        return false;
+    }
+    wchar_t command[128] = {0};
+    std::swprintf(command, std::size(command), args, static_cast<unsigned long>(pid));
+    char expected[160] = {0};
+    std::snprintf(expected, sizeof(expected), said, static_cast<unsigned long>(pid));
+    const long code = run_cli_to_file(cli, command, out);
+    std::string text = take_text(out);
+    std::erase(text, '\r');
+    const long child_exit = wait_for_exit(child, kExitTimeoutMs);
+    const bool got = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
+    std::printf("windows-kill %ls: exit=%ld, child exit=%ld, signaled=%s, output: %s", command, code, child_exit,
+                got ? "yes" : "no", text.c_str());
+    if (child_exit == -1) {
+        TerminateProcess(child.info.hProcess, 1);
+    }
+    release(child);
+    return code == 0 && text == expected && got == signaled && child_exit != -1;
 }
 
 #if defined(_M_X64) || defined(__x86_64__)
@@ -139,34 +184,15 @@ int wmain(int argc, wchar_t* argv[]) {
     CHECK(no_protocol == expected_mismatch);
     CHECK(wrong_protocol == expected_mismatch);
 
-    /* Ctrl+C through the console method, which runs the helper: the CLI itself, in helper mode. */
-    const std::wstring marker = dir + L"\\child-signaled.txt";
-    const std::wstring ready = dir + L"\\child-ready.txt";
-    DeleteFileW(marker.c_str());
-    DeleteFileW(ready.c_str());
-    Child child;
-    if (!launch(child_exe, L"\"" + marker + L"\" \"" + ready + L"\"", CREATE_NEW_CONSOLE, child)) {
-        std::fprintf(stderr, "could not start the child\n");
-        return 1;
-    }
-    DWORD child_pid = 0;
-    if (!read_pid(ready, kReadyTimeoutMs, child_pid)) {
-        std::fprintf(stderr, "the child did not start\n");
-        TerminateProcess(child.info.hProcess, 1);
-        release(child);
-        return 1;
-    }
-    const long helper_exit = run_cli(cli, L"-SIGINT " + std::to_wstring(child_pid) + L" --method=helper");
-    const long child_exit = wait_for_exit(child, kExitTimeoutMs);
-    const bool child_got = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
-    std::printf("--method=helper exit=%ld child exit=%ld signaled=%s\n", helper_exit, child_exit,
-                child_got ? "yes" : "no");
-    CHECK(helper_exit == 0);
-    CHECK(child_got);
-    if (child_exit == -1) {
-        TerminateProcess(child.info.hProcess, 1);
-    }
-    release(child);
+    /* Ctrl+C through the console method, which runs the helper: the CLI itself, in helper mode. Then the line scripts
+       read, for a Ctrl event, SIGTERM and SIGKILL. */
+    CHECK(check_send(cli, child_exe, dir, L"-SIGINT %lu --method=helper",
+                     "Signal sent successfully. type: SIGINT | pid: %lu | method: helper\n", true));
+    /* SIGTERM to a console program is the close event, asked of the program: "Request sent", not "successfully". */
+    CHECK(check_send(cli, child_exe, dir, L"-SIGTERM %lu",
+                     "Request sent (the app may still refuse). type: SIGTERM | pid: %lu | method: window\n", true));
+    CHECK(check_send(cli, child_exe, dir, L"-SIGKILL %lu --allow-terminate",
+                     "Signal sent successfully. type: SIGKILL | pid: %lu | method: terminate\n", false));
 
 #if defined(_M_X64) || defined(__x86_64__)
     /* A 32-bit target. wk-helper-x86.exe isn't in the folder, so the kernel32 method can't run. */
