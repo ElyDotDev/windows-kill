@@ -10,7 +10,7 @@ It signals only processes that it started itself, by the PID that Windows gave i
 
 ## Running it
 
-1. On the VM, once: `powershell -ExecutionPolicy Bypass -File install-runtimes.ps1`. It unpacks the runtimes into `C:\runtimes`, about 0.75 GB to download and 1.7 GB on disk. For a VM without internet, `-From` takes the same files from a folder.
+1. On the VM, once: `powershell -ExecutionPolicy Bypass -File install-runtimes.ps1`. It unpacks the runtimes into `C:\runtimes`, about 1.2 GB to download and 2.7 GB on disk. For a VM without internet, `-From` takes the same files from a folder.
 2. On Linux or WSL: `tests/handlers/build.sh <artifacts>`, with the binaries of a CI run (see the script).
 3. After the maintainer's yes, with the user logged on to the VM's desktop: `WK_KEY='<Windows path of the VM key>' tests/handlers/run-vm.sh <vm name>`. It takes 1 to 3 minutes. A second argument, a regex, picks cases by name. It exits with 0 only if every picked case finished and no recipe failed.
 
@@ -27,6 +27,9 @@ Test-only, and in no package:
 | Node.js | 26.15.1 | nodejs.org |
 | Electron | 45.8.2 | github.com/electron |
 | ffmpeg, essentials build | 9.0.2 | github.com/GyanD (gyan.dev) |
+| PostgreSQL, binaries | 18.4 | get.enterprisedb.com |
+| Luanti, with the test game in `luanti/` | 5.18.1 | github.com/luanti-org |
+| llama.cpp, CPU build, and the model `stories15M-q4_0.gguf` | b13714 | github.com/ggml-org, huggingface.co/ggml-org |
 | `@modelcontextprotocol/server-everything` | 2.5.0 (`mcp/package-lock.json`) | npm |
 | tokio, ctrlc | 1.54.2, 3.5.4 (`rust/Cargo.lock`) | crates.io |
 
@@ -42,3 +45,4 @@ Some cases run only where what they need is there, and are left out elsewhere, o
 - The last step of the MCP recipe (`SIGKILL`, after a Ctrl+C that couldn't be sent).
 - `uvx`: only `npx` and `npm run` start servers here.
 - A shell session in a pseudoconsole: `session.mjs` talks to its shell through pipes.
+- Unless it runs elevated: a service's children (the case installs a service of its own), and a scheduled task that logs on by itself (S4U; the task then runs in the user's session instead). PostgreSQL, in turn, refuses to run elevated.
