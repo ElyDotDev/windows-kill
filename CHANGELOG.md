@@ -5,6 +5,7 @@
 Still a beta: details may change before 4.0.0.
 
 ### Command line
+- A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
 - `-SIGTERM` to a window in another session (sent from SSH, a service or a scheduled task in session 0) fails with `no-window`, as before, but the error now says that the target runs in another session, whose windows can't be reached from this one, and what works instead: running windows-kill in that session, `-SIGKILL --allow-terminate`, or a console signal for a console program. It suggested `--allow-thread-quit`, which doesn't reach it either. Python's `windows-kill` command says the same. `--json`, the exit code and the library are unchanged.
 
 ### Docs
