@@ -138,6 +138,8 @@ public:
         return alive_after(child_.info.hProcess, ms) && GetFileAttributesW(marker_.c_str()) == INVALID_FILE_ATTRIBUTES;
     }
     bool exits() { return wait_for_exit(child_, kExitTimeoutMs) != -1; }
+    /* Whether it exited, and its marker file says that something came. */
+    bool reached() { return exits() && GetFileAttributesW(marker_.c_str()) != INVALID_FILE_ATTRIBUTES; }
     /* A 32-bit caller can't read a 64-bit target's memory, so not whether it ignores Ctrl+C either. */
     bool readable() const { return !is_wow64(GetCurrentProcess()) || is_wow64(child_.info.hProcess); }
     /* The Ctrl event's thread is started by a helper: a 32-bit target of a 64-bit caller, or no exported routine. */
@@ -401,7 +403,7 @@ void test_higher_integrity(const std::wstring& cli) {
         std::wstring args;
     } cases[] = {{kKinds[4], L"-SIGTERM"}, {kKinds[5], L"--allow-end-session -SIGTERM"}};
     for (const auto& c : cases) {
-        const Target target(c.kind);
+        Target target(c.kind); /* not const: on Server Core it is waited for */
         if (!target.started()) {
             continue;
         }
@@ -414,8 +416,18 @@ void test_higher_integrity(const std::wstring& cli) {
                   lower);
         check_cli(cli, L"--explain --json " + c.args, target, 0,
                   {"\"status\":\"requested\",\"method\":\"window\"", "\"window\":{\"check\":\"unsure\""}, lower);
-        if (core) {
-            check_cli(cli, L"--json " + c.args, target, 0, {"\"status\":\"requested\",\"method\":\"window\""}, lower);
+        if (core) { /* the close goes through: the target gets it and exits */
+            const std::wstring out = g_dir + L"\\explain-cli.txt";
+            const long got =
+                run_cli_to_file(cli, L"--json " + c.args + L" " + std::to_wstring(target.pid()), out, lower);
+            const std::string text = take_text(out);
+            const bool reached = target.reached();
+            if (got != 0 || text.find("\"method\":\"window\",\"status\":\"requested\"") == std::string::npos ||
+                !reached) {
+                std::fprintf(stderr, "FAILED: windows-kill --json %ls: exit %ld, wanted 0, target %s\n%s\n",
+                             c.args.c_str(), got, reached ? "closed" : "not closed", text.c_str());
+                ++failures;
+            }
         } else {
             check_cli(cli, L"--json " + c.args, target, 4, {"\"status\":\"permission\"", "\"win32_error\":5,"}, lower);
         }
