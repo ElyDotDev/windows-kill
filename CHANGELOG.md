@@ -7,6 +7,14 @@ Still a beta: details may change before 4.0.0.
 ### Command line
 - A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
 
+### All the language packages: processes by name, port or folder
+- The library's search (`wk_open_matching`), by program name, full path, folder, command line text or listening TCP port. Each package returns the matches as processes it holds open, so a PID can't be reused before the send: Python `find` and `kill_matching`, Rust `find` and `kill_matching` with `Match`, .NET `Find` and `KillMatching` with `ProcessMatch`, Go `Find` and `KillMatching` with `Match`, Java `find` and `killMatching` with `ProcessMatch`, npm `find`, `killMatching` and `killMatchingSync`. .NET and Java can also `Kill` or `KillTree` one matched process.
+- As on the command line, `kill_matching` and its kin refuse several matches unless "all" is set, with nothing sent: a new status (`SeveralMatches`, `SEVERAL_MATCHES`) or error code (`ERR_WINDOWS_KILL_SEVERAL_MATCHES`). The library's new statuses have names too: protected-match (10) and ancestors-unknown (11), also in `tests/vectors/result-names.json`.
+- The search runs in the package, not in the npm or Python command: npm's command is the native one and has the options; Python's doesn't have them yet.
+
+### PowerShell module
+- `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
