@@ -91,7 +91,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | No such process | `Error: Pid dosen't exist.` | `Error: Pid doesn't exist.` |
 | Version line (`Windows Kill 1.1.4 ...`) | First line of every run | Only with `-h` and `--version` |
 | Errors and warnings | stdout | stderr |
-| PID | Leading spaces and a sign were accepted | Digits only, not 0, and a multiple of 4, as every Windows PID is; anything else is a usage error (exit code 1) |
+| PID | Leading spaces and a sign were accepted | Digits only, not 0 or 4 (System), and a multiple of 4, as every Windows PID is; anything else is a usage error (exit code 1) |
 | No arguments, or a single unknown one | Exit code 0 | Exit code 1 |
 
 ### New options

@@ -59,7 +59,8 @@ static_assert(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reas
 /* The status values are ABI too: callers compare them as numbers. */
 static_assert(WK_OK == 0 && WK_ERR_INVALID_ARGUMENT == 1 && WK_ERR_NO_SUCH_PROCESS == 2 && WK_ERR_PERMISSION == 3 &&
                   WK_ERR_NOT_ATTACHED == 4 && WK_ERR_METHOD_UNAVAILABLE == 5 && WK_ERR_SYSTEM == 6 &&
-                  WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8 && WK_ERR_CANCELLED == 9,
+                  WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8 && WK_ERR_CANCELLED == 9 &&
+                  WK_ERR_PROTECTED_MATCH == 10 && WK_ERR_ANCESTORS_UNKNOWN == 11,
               "wk_status values are ABI");
 static_assert(WK_REASON_NONE == 0 && WK_REASON_NOT_SUPPORTED == 1 && WK_REASON_FLAG_REQUIRED == 2 &&
                   WK_REASON_HELPER_MISSING == 3 && WK_REASON_SHARED_CONSOLE == 4 && WK_REASON_NO_WINDOW == 5 &&
@@ -256,7 +257,7 @@ void explain_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts, wk_expl
 
 /* wk_process_exists: open the process as a send would, and see that it hasn't exited. Nothing is sent. */
 wk_result exists_by_pid(uint32_t pid) {
-    if (!wk::core::valid_pid(pid)) {
+    if (!wk::core::valid_pid(pid) && pid != 4) { /* 4 (System) is answered: nothing is sent */
         return invalid();
     }
 #if defined(_WIN32)
@@ -411,6 +412,10 @@ const char* WK_CALL wk_status_string(wk_status status) {
             return "buffer too small";
         case WK_ERR_CANCELLED:
             return "cancelled, nothing sent";
+        case WK_ERR_PROTECTED_MATCH:
+            return "a match is this process, one of its ancestors, or PID 0 or 4; nothing returned";
+        case WK_ERR_ANCESTORS_UNKNOWN:
+            return "who started this process can't be told (Git Bash, MSYS2, Cygwin); nothing returned";
     }
     return "unknown status";
 }
