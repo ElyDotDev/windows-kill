@@ -729,6 +729,7 @@ typedef struct wk_match {
     /*
      * Text its command line contains, case ignored. Git Bash's and MSYS2's programs have their arguments in their
      * Windows command line; a plain Cygwin program's lacks them (Cygwin's default), so only its name and path match.
+     * A process whose command line can't be read doesn't match.
      */
     const wchar_t* command_line;
 } wk_match;

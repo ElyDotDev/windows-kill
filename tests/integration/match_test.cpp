@@ -216,6 +216,8 @@ void test_searches(const std::wstring& tag) {
     CHECK(start_target(top, L"", b) && start_target(below, L"", c));
     CHECK(run_cli(kKill + L"--name=" + name, out) == 9 && has(out, "2 processes match") &&
           has(out, std::to_string(b.pid)) && has(out, std::to_string(c.pid)));
+    CHECK(run_cli(kKill + L"--name=" + name + L" --json", out) == 9 &&
+          has(out, "\"list_status\":\"several-matches\"") && has(out, "\"ok\":false"));
     CHECK(running(b) && running(c));
     CHECK(run_cli(kKill + L"--name=" + name + L" --all --json", out) == 0 && has(out, "\"list_status\":\"ok\"") &&
           has(out, "\"results\":[{") && has(out, "\"ok\":true}"));
@@ -226,7 +228,7 @@ void test_searches(const std::wstring& tag) {
     Target e;
     Target f;
     CHECK(start_target(top, L"", d) && start_target(below, L"", e) && start_target(beside, L"", f));
-    CHECK(run_cli(kKill + L"--path=" + quoted(below), out) == 0 && ended(e));
+    CHECK(run_cli(kKill + L"--tree --path=" + quoted(below), out) == 0 && ended(e)); /* as --tree with a PID */
     CHECK(running(d) && running(f));
     CHECK(run_cli(kKill + L"--directory=" + quoted(g_dir + L"\\app"), out) == 0 && ended(d));
     CHECK(running(f));
@@ -241,7 +243,7 @@ void test_searches(const std::wstring& tag) {
     /* --port: the process that listens on it. */
     Target h;
     CHECK(start_target(beside, L"", h, true) && h.port != 0);
-    CHECK(run_cli(kKill + L"--port=" + std::to_wstring(h.port), out) == 0 && ended(h));
+    CHECK(run_cli(kKill + L"--wait=5000 --port=" + std::to_wstring(h.port), out) == 0 && ended(h));
 
     /* -0 with a search sends nothing, and says which processes are there. */
     CHECK(running(f));

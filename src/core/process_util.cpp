@@ -504,7 +504,8 @@ bool process_command_line(void* process, std::wstring& out) {
             out.assign(text.buffer, text.length / sizeof(wchar_t));
             return true;
         }
-        if (needed <= buffer.size()) {
+        /* A UNICODE_STRING holds at most 65535 bytes: anything more (seen from 32-bit callers) isn't a real size. */
+        if (needed <= buffer.size() || needed > sizeof(UnicodeString) + 65536u) {
             return false; /* not a size the next try could fix */
         }
         buffer.resize(needed);
