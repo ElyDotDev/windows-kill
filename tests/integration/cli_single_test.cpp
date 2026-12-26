@@ -9,7 +9,7 @@
  *   - The helper mode refuses a missing or wrong protocol version (kHelperProtocolMismatch).
  *   - -SIGINT --method=helper reaches a child alone on its console: only the helper mode can do that.
  *   - The line scripts read after a send ("Signal sent successfully. type: ... | pid: ... | method: ..."), exactly,
- *     for SIGINT, SIGTERM (its "Request sent" line) and SIGKILL, each to a child of its own.
+ *     for SIGINT, SIGTERM (its "may still refuse" line) and SIGKILL, each to a child of its own.
  *   - In a 64-bit x64 build, a 32-bit target: --method=kernel32 needs wk-helper-x86.exe, which isn't
  *     there, so nothing is sent (exit 6); the default methods reach it through the helper mode.
  *   - In a 64-bit x64 build, -SIGCLOSE --close-ends-process when the process couldn't be ended (a stand-in for
@@ -188,9 +188,10 @@ int wmain(int argc, wchar_t* argv[]) {
        read, for a Ctrl event, SIGTERM and SIGKILL. */
     CHECK(check_send(cli, child_exe, dir, L"-SIGINT %lu --method=helper",
                      "Signal sent successfully. type: SIGINT | pid: %lu | method: helper\n", true));
-    /* SIGTERM to a console program is the close event, asked of the program: "Request sent", not "successfully". */
+    /* SIGTERM to a console program is the close event, asked of the program: without --wait, it may still refuse. */
     CHECK(check_send(cli, child_exe, dir, L"-SIGTERM %lu",
-                     "Request sent (the app may still refuse). type: SIGTERM | pid: %lu | method: window\n", true));
+                     "Signal sent successfully (the app may still refuse). type: SIGTERM | pid: %lu | method: window\n",
+                     true));
     CHECK(check_send(cli, child_exe, dir, L"-SIGKILL %lu --allow-terminate",
                      "Signal sent successfully. type: SIGKILL | pid: %lu | method: terminate\n", false));
 
