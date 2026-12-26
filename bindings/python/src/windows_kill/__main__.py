@@ -739,6 +739,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if pid & 3:
         print(f"Invalid pid: {pid_text} (a Windows process ID never has its two low bits set)", file=sys.stderr)
         return _USAGE
+    if pid == 4 and sig != "0":  # -0 only asks whether it exists
+        print(
+            f"Invalid pid: {pid_text} (the System process, which can't be signaled; http.sys, Windows' "
+            "web server, listens on its ports as PID 4)",
+            file=sys.stderr,
+        )
+        return _USAGE
     if sig == "0" and (
         tree
         or children

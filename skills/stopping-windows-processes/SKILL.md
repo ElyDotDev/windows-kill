@@ -15,8 +15,8 @@ from the release zip. `windows-kill -h` lists every option. On Linux and macOS u
 
 ## 1. Pick the right process
 
-windows-kill checks nothing about who the process is. Refused: PID 0 and numbers that aren't a multiple of 4.
-Not refused: PID 4 (System), services' and other users' processes, your shell and your own agent host.
+windows-kill checks nothing about who the process is. Refused: PID 0, PID 4 (System) and numbers that aren't a
+multiple of 4. Not refused: services' and other users' processes, your shell and your own agent host.
 Ending the wrong system process can stop Windows.
 
 - **Only a process you started for this task,** or one the user named. Keep its PID from the moment you start
@@ -36,7 +36,7 @@ Ending the wrong system process can stop Windows.
   }
   ```
 
-- **Never system processes:** PID 4, `csrss`, `wininit`, `winlogon`, `services`, `lsass`, `smss`, `svchost`,
+- **Never system processes:** `csrss`, `wininit`, `winlogon`, `services`, `lsass`, `smss`, `svchost`,
   `explorer`. Stop a Windows service with `windows-kill --service=NAME`, not by signaling its process.
 - **Check the PID just before you send.** Windows reuses PIDs soon after a process exits, so a PID from
   earlier may now be another program. Compare name and command line:
