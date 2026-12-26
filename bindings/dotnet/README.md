@@ -57,6 +57,8 @@ A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`
 
 > A process started in a new process group (`CREATE_NEW_PROCESS_GROUP`) without a console of its own may ignore Ctrl+C, and the send still succeeds. The outcome's `CtrlCIgnored` is then true (when it can be read). Send `Signal.Break` to those, set `BreakIfCtrlCIgnored` to have it sent for you (`SentBreak` tells), or set `ForceAfter`. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. `GuiProgram` tells you the target was a GUI program; `Signal.Term` asks it to close instead.
 
+> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `Kill`, but `Wait`, `ForceAfter` and `KillTree` send it nothing and report `Permission`; in a tree, such a descendant is counted in `Unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md#what-you-can-expect).
+
 ### Options
 
 | `KillOptions` | |
