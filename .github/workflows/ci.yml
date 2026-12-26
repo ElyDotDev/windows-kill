@@ -1730,9 +1730,10 @@ jobs:
           ./build-consumer/consumer.exe
           exit $LASTEXITCODE
 
-  # The Chocolatey, Scoop and winget packages (packaging/), filled in for the newest published release and
-  # installed on Windows by each package manager, then checked by packaging/test-installed.ps1: the version,
-  # and a Ctrl+C to a program on another console. They are published from 4.0.0 on (packaging/README.md).
+  # The Chocolatey and Scoop packages (packaging/; winget has its own job below), filled in for the newest
+  # published release and installed on Windows by each package manager, then checked by
+  # packaging/test-installed.ps1: the version, and a Ctrl+C to a program on another console. They are published
+  # from 4.0.0 on (packaging/README.md).
   packages:
     name: Chocolatey and Scoop packages
     needs: changes

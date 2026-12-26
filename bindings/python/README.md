@@ -180,7 +180,7 @@ The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntr
 
 ## Command line
 
-On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the same arguments as the standalone `windows-kill.exe`, and gives the same output and exit codes. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
+On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the same arguments as the standalone `windows-kill.exe`, and gives the same exit codes and `--json` output. Its messages follow the exe's, but some errors are worded differently. `--wait` and `--force-after` take at most 3600000 ms (one hour), as in the exe. Unlike the exe, it doesn't turn on an elevated administrator's debug privilege (see [security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md)), so another account's process or a service's may refuse it where the exe gets through. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
 
 ```sh
 windows-kill -SIGINT 4320
