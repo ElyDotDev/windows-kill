@@ -173,7 +173,34 @@ const (
 	NotAttached       Status = 4 // the target has no console the console methods can reach
 	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
 	System            Status = 6 // an unexpected Windows error (Error.Win32Error); the signal may have been sent (see Error)
+	// ProtectedMatch: a search (Find) matched this process, one that started it, or PID 0 or 4; nothing was found or
+	// sent. Added in 4.0.0-beta.23.
+	ProtectedMatch Status = 10
+	// AncestorsUnknown: a search can't tell who started this process (Git Bash), so a match could be one of them;
+	// nothing was found or sent (see Match.AllowUnknownAncestors). Added in 4.0.0-beta.23.
+	AncestorsUnknown Status = 11
+	// SeveralMatches: KillMatching found several processes and Match.All isn't set; nothing was sent. Not a status of
+	// the library's. Added in 4.0.0-beta.23.
+	SeveralMatches Status = -1
 )
+
+// Match is what Find and KillMatching look for: processes by what they run or do instead of by PID. Every field that
+// is set (not empty, not 0) must match, and at least one must be set. Case is ignored, with no wildcards. Never found:
+// this process, the processes that started it, PID 0 and PID 4. Added in 4.0.0-beta.23.
+type Match struct {
+	Name        string // the program's file name, exactly: "node.exe"
+	Path        string // the program's full path, exactly
+	Directory   string // a folder the program is in, at any depth: C:\App finds C:\App\bin\b.exe, not C:\App2\c.exe
+	CommandLine string // text the command line contains; this process and the ones that started it are skipped
+	Port        uint16 // listens on this TCP port, IPv4 or IPv6; clients connected to it don't count
+
+	// All: KillMatching signals every process that matches; without it, several are refused (SeveralMatches), as the
+	// command line's --all.
+	All bool
+	// AllowUnknownAncestors searches even when who started this process can't be told (Git Bash; see
+	// AncestorsUnknown).
+	AllowUnknownAncestors bool
+}
 
 // Reason is why no method could deliver the signal.
 type Reason int32
@@ -209,6 +236,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.Status == SeveralMatches {
+		return "windows-kill: several processes match; nothing was sent (Match.All signals all of them)"
+	}
 	s := "windows-kill: " + statusText(e.Status)
 	if e.PID != 0 {
 		s += fmt.Sprintf(" (pid %d)", e.PID)
@@ -490,9 +520,10 @@ type treeResult struct {
 }
 
 const (
-	statusOK        = 0
-	statusRequested = 7
-	statusCancelled = 9
+	statusOK             = 0
+	statusRequested      = 7
+	statusCancelled      = 9
+	statusBufferTooSmall = 8
 
 	methodDefault        = 0x80000000
 	flagDebugTrace       = 0x01

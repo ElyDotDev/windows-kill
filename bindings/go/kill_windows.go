@@ -213,6 +213,115 @@ func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signa
 	return tree, nil
 }
 
+// MatchedProcess is a process Find found, held: while Handle is open, its PID can't go to another process. Pass Handle
+// to KillHandle or KillTreeHandle. Added in 4.0.0-beta.23.
+type MatchedProcess struct {
+	PID    uint32
+	Handle syscall.Handle
+}
+
+// Matches is what Find found. Close it when done. Added in 4.0.0-beta.23.
+type Matches struct {
+	Processes []MatchedProcess
+	// Unopened is how many processes match by name or port but can't be opened by this process (an elevated one).
+	Unopened uint32
+}
+
+// Close closes every handle.
+func (m *Matches) Close() {
+	for _, p := range m.Processes {
+		syscall.CloseHandle(p.Handle)
+	}
+	m.Processes = nil
+}
+
+type match struct {
+	structSize, flags, port            uint32
+	name, path, directory, commandLine *uint16
+}
+
+var procGetProcessID = syscall.NewLazyDLL("kernel32.dll").NewProc("GetProcessId")
+
+// Find returns the processes that match m, held (see MatchedProcess). No match is no error, and no processes. The
+// error is an *Error with ProtectedMatch or AncestorsUnknown when the library refuses the search, with nothing found;
+// InvalidArgument for a Match with nothing set or a text with a NUL in it. Added in 4.0.0-beta.23.
+func Find(m *Match) (*Matches, error) {
+	if m == nil {
+		return nil, &Error{Status: InvalidArgument}
+	}
+	if err := load(); err != nil {
+		return nil, err
+	}
+	raw := match{structSize: uint32(unsafe.Sizeof(match{})), port: uint32(m.Port)}
+	if m.AllowUnknownAncestors {
+		raw.flags = 1 // WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+	}
+	for _, f := range []struct {
+		text string
+		to   **uint16
+	}{{m.Name, &raw.name}, {m.Path, &raw.path}, {m.Directory, &raw.directory}, {m.CommandLine, &raw.commandLine}} {
+		if f.text == "" {
+			continue // NULL: any
+		}
+		p, err := syscall.UTF16PtrFromString(f.text)
+		if err != nil {
+			return nil, &Error{Status: InvalidArgument} // a NUL in it: C would stop there
+		}
+		*f.to = p
+	}
+	handles := make([]syscall.Handle, 16)
+	var count, unopened uint32
+	var status uintptr
+	for attempt := 0; ; attempt++ {
+		status, _, _ = procOpenMatching.Call(uintptr(unsafe.Pointer(&raw)), uintptr(unsafe.Pointer(&handles[0])),
+			uintptr(len(handles)), uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&unopened)))
+		if int32(status) != statusBufferTooSmall || attempt == 4 {
+			break
+		}
+		handles = make([]syscall.Handle, count+16) // the list may grow meanwhile
+	}
+	runtime.KeepAlive(&raw)
+	if int32(status) != statusOK {
+		return nil, &Error{Status: Status(int32(status))}
+	}
+	found := &Matches{Unopened: unopened}
+	for _, h := range handles[:count] {
+		pid, _, _ := procGetProcessID.Call(uintptr(h))
+		found.Processes = append(found.Processes, MatchedProcess{PID: uint32(pid), Handle: h})
+	}
+	return found, nil
+}
+
+// KillMatching sends sig to the processes that match m, each through the handle Find holds, as KillHandle does: one
+// entry each in the result. The error is an *Error, with nothing sent, for several matches without Match.All
+// (SeveralMatches, as the command line's --all), for no match (NoSuchProcess, or Permission if some matched but
+// couldn't be opened), and as Find's. Each process's own result is in KillTreeResult.Processes. Added in
+// 4.0.0-beta.23.
+func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (KillTreeResult, error) {
+	if _, _, ok := opts.raw(sig); !ok {
+		return KillTreeResult{}, &Error{Status: InvalidArgument}
+	}
+	found, err := Find(m)
+	if err != nil {
+		return KillTreeResult{}, err
+	}
+	defer found.Close()
+	switch {
+	case len(found.Processes) == 0 && found.Unopened != 0:
+		return KillTreeResult{}, &Error{Status: Permission}
+	case len(found.Processes) == 0:
+		return KillTreeResult{}, &Error{Status: NoSuchProcess}
+	case len(found.Processes) > 1 && !m.All:
+		return KillTreeResult{}, &Error{Status: SeveralMatches}
+	}
+	tree := KillTreeResult{Unopened: found.Unopened}
+	for _, p := range found.Processes {
+		r, err := KillHandle(ctx, p.Handle, sig, opts)
+		tree.Processes = append(tree.Processes, KillTreeEntry{PID: p.PID, Result: r, Err: err})
+	}
+	return tree, nil
+}
+
 // LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.23".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
@@ -263,6 +372,7 @@ var (
 	procSendTreeHandle *syscall.Proc
 	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
+	procOpenMatching   *syscall.Proc
 	procProcessExists  *syscall.Proc
 	procExplain        *syscall.Proc
 	procCancelCreate   *syscall.Proc
@@ -338,6 +448,7 @@ func open(path string) error {
 		"wk_send_tree_handle": &procSendTreeHandle,
 		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
+		"wk_open_matching":    &procOpenMatching,
 		"wk_process_exists":   &procProcessExists,
 		"wk_explain":          &procExplain,
 		"wk_cancel_create":    &procCancelCreate,
