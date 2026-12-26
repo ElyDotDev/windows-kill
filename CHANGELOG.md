@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.0.0-beta.23
+
+Still a beta: details may change before 4.0.0.
+
+### Command line and packages
+- Go's `Options` can ask for a wait or a force of 0, as the command line's `--wait=0` and `--force-after=0` and the other packages can: `Wait: windowskill.Immediately` only checks whether the process has exited, and `ForceAfter: windowskill.Immediately` ends it right after the signal. A zero `Wait` or `ForceAfter` is still not set; other negative times are still `InvalidArgument`.
+- A status the package doesn't know (one a later library could add) is `System` in .NET (`KillStatus.System`) and Go, as in the other packages; it kept the library's number, which matched no constant. A reason Java doesn't know is still `KillReason.NONE`, and the new `reasonCode()` of `WindowsKillException` and `MethodCheck` keeps its number.
+- Python's `windows-kill` command refuses an argument that isn't valid UTF-16 (exit code 1, nothing done), as `windows-kill.exe` does. Its service lines on stderr print a character the output's encoding lacks as `?`, as on stdout and as `windows-kill.exe` does; they printed a `\u` escape.
+- PowerShell's `Send-ProcessSignal` warns that a process ignores Ctrl+C only when the signal was sent, as the command line does. A failed send (with `-BreakIfCtrlCIgnored` too) gave the error and a warning to add that switch.
+- The help and README give every exit code of `--explain` and `-0`: both exit 7 when the process can't be opened for a reason other than access. `--explain`'s help says it doesn't go with `--end-batch-prompt` either. Off Windows, `wk_stop_service` is `WK_ERR_SYSTEM`, as the header now says, and Rust's `ErrorKind` docs say which calls give which there.
+- Docs: npm's command refuses an argument with U+FFFD, which `windows-kill.exe` takes; `math.inf` (Python) and `Infinity` (npm) are the longest wait, about 49 days, not an unlimited one; the architecture page says which failures are errors and which are results in each package; `docs/signals.md` names PowerShell's `Test-Process`, C++'s `wk::process_exists`, Rust's `Signal::Close` and Java's `Signal.CLOSE`.
+- Tests: the Python and npm commands run the shared scenarios and are checked against `windows-kill.exe`'s exit codes, and Python's `-l` list and copyright line against the command line's source.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
