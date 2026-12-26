@@ -114,6 +114,7 @@ Still a beta: details may change before 4.0.0.
 - The README, docs/recipes.md and the packages' READMEs say what a tree send misses under Git Bash, MSYS2 or Cygwin: an MSYS program that bash started (`sh`, a script, npm's `npm`) and everything under it, since its Windows parent has exited. docs/recipes.md says what to do instead, and a test in CI checks it.
 - The notes for ctrlc-windows users say how the npm package does with two of ctrlc-windows' open bugs: its helper runs in a packaged Electron app, with the prebuilds unpacked, and no console window flashes.
 - The README says what runs in a Nano Server container: the x64 command line sends Ctrl+C and Ctrl+Break there (tested on ltsc2022 and ltsc2025), and 32-bit builds don't start, since Nano Server has no WoW64.
+- docs/recipes.md has recipes for game servers (and ones built as GUI programs, which need a console), programs with no window, PostgreSQL, `llama-server`, kiosk restarts, a venv's launcher, a Windows service's child processes, scheduled tasks (Task Scheduler's End skips a script's `finally`), asyncio and Node.js worker threads, and `q` on ffmpeg's stdin. Each was tried on a Windows runner.
 
 ### Build
 - The same commit builds the same files. MSVC's Release builds use `/Brepro`, so the native files no longer hold the build time, nor do the npm package and the wheels that carry them, and the release zips give every entry the commit's time, or `SOURCE_DATE_EPOCH`. A build in another folder still differs in a few bytes.
@@ -123,6 +124,7 @@ Still a beta: details may change before 4.0.0.
 - CI runs the .NET package's tests on .NET 10 too, on x64 and ARM64. The package still targets .NET 8.
 - `scripts/run-vm-tests.sh` fails a VM unless its scheduled task is confirmed deleted, before the run and after it; it only said so, or nothing. Two branches no longer share a folder on the VMs (`feat/x` and `feat-x` did): it is `C:\wk\<branch>-<hash>`. The folders with the old names stay there unused.
 - `tests/handlers/run-vm.sh` exits with 1 when a recipe failed, a case didn't finish, no case was picked, or its task couldn't be deleted. It exited with 0.
+- `tests/handlers` runs the new recipes against real programs: Luanti, PostgreSQL, `llama-server` with a small model, a scheduled task, a service of its own (elevated only) and a venv (when one is made by hand). `install-runtimes.ps1` downloads the first three.
 - `cli_single` tests the command line's answer when `--close-ends-process` can't end the process: exit code 8 while it runs, 0 once it has exited.
 - With `WK_SCENARIOS_REQUIRED` set, the shared scenarios of the Go, Java, npm, Python and PowerShell packages fail without `WK_SCENARIO_TARGETS`, as the .NET ones do. CI and the release set it in every job that has the targets. `api_args_fuzz` also covers `wk_send_tree`, `wk_send_tree_handle` and `wk_stop_service`.
 - `scripts/check-samples.py` compiles, type-checks or parses the code samples of the READMEs, docs/recipes.md and docs/migration-from-v1.md, so one that uses a renamed or removed option fails. `scripts/check.sh` runs each language's, and CI all of them.

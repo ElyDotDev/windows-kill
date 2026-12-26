@@ -80,7 +80,7 @@ windows-kill -SIGBREAK --wait=60000 --force-after=55000 <pid>
 
 `llama-server` takes Ctrl+C and Ctrl+Break the same way ([its console handler](https://github.com/ggml-org/llama.cpp/blob/b13714/tools/server/server.cpp#L412-L416)): it shuts down, and with `--cache-disk` it [saves its prompt cache to disk](https://github.com/ggml-org/llama.cpp/blob/b13714/tools/server/README.md#prompt-cache-on-disk) first, so the next start doesn't process the same prompts again. Ended by force, it loses what was only in RAM. Send Ctrl+Break: a server started in a new process group, as launchers often start it, ignores Ctrl+C, but not Ctrl+Break. Send it once: a second one ends the server at once.
 
-Tried with llama.cpp b13714 (the CPU build) and a 19 MB model, after one prompt: Ctrl+Break and Ctrl+C each left the prompt in the `--cache-disk` folder; a forced end left nothing there. In a new process group on its parent's console, the server ignored Ctrl+C and saved on Ctrl+Break.
+Tried with llama.cpp b13714 (the CPU build) and a 19 MB model, after one prompt: Ctrl+Break and Ctrl+C each left the prompt in the `--cache-disk` folder; a forced end left nothing there. In a new process group on its parent's console, the server ignored Ctrl+C and saved on Ctrl+Break. Its exit code is no sign of a clean stop: it was 0 in two runs, and 0xC0000374 (a crash while exiting, after the cache was saved) in a third, so look in the cache folder.
 
 ## Close a desktop app (Electron, WinForms, WPF) the way the user would
 
