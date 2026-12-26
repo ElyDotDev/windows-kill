@@ -1,6 +1,6 @@
 <#
-Puts the runtimes that run.ps1 tests into one folder on a test VM. Zip archives from each project's own site, checked
-against the hashes published with them, and unpacked: no installer runs, and no setting, PATH or registry entry
+Puts the runtimes and programs that run.ps1 tests into one folder on a test VM. Zip archives from each project's own
+site (and one model file), checked against the hashes below, and unpacked: no installer runs, and no setting, PATH or registry entry
 changes. To remove them, delete the folder.
 
   powershell -ExecutionPolicy Bypass -File install-runtimes.ps1 [-To C:\runtimes] [-From <folder>]
@@ -12,7 +12,8 @@ param([string]$To = 'C:\runtimes', [string]$From)
 $ErrorActionPreference = 'Stop'
 if (Test-Path $To) { throw "$To exists already. Nothing was changed." }
 
-# folder, how many leading folders to drop from the archive, URL, hash (SHA-256, or .NET's SHA-512)
+# folder, how many leading folders to drop from the archive (-1: not an archive, kept as it is), URL, hash (SHA-256,
+# or .NET's SHA-512)
 $downloads = @(
     @('python', 0, 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip',
         '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'),
@@ -29,7 +30,16 @@ $downloads = @(
     @('electron', 0, 'https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-win32-x64.zip',
         '995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3'),
     @('ffmpeg', 1, 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip',
-        '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba')
+        '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba'),
+    @('pgsql', 1, 'https://get.enterprisedb.com/postgresql/postgresql-18.4-1-windows-x64-binaries.zip',
+        '7effe34c0bf89027b3f171447d351cbc460f4566c8d0f643daec67f140787858'),
+    @('luanti', 1, 'https://github.com/luanti-org/luanti/releases/download/5.18.1/luanti-5.18.1-win64.zip',
+        'f83e985f3cad0ea69bc121086a15f2fdb726f282ff5e429fe998df91fa33d2fc'),
+    @('llama', 0, 'https://github.com/ggml-org/llama.cpp/releases/download/b13714/llama-b13714-bin-win-cpu-x64.zip',
+        'c15cddbe3fe3675b503f4b30c09d729637157284ba3d86cdf58c5b275ed906fb'),
+    # A model of 19 MB, which llama.cpp's own tests use.
+    @('llama', -1, 'https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories15M-q4_0.gguf',
+        '66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739')
 )
 New-Item -ItemType Directory $To | Out-Null
 foreach ($download in $downloads) {
@@ -38,12 +48,20 @@ foreach ($download in $downloads) {
     $name
     # curl.exe and tar.exe come with Windows.
     if ($From) { $zip = Join-Path $From $name } else {
-        $zip = Join-Path $To 'download.zip'
+        $zip = if ($strip -lt 0) { Join-Path $To "$folder\$name" } else { Join-Path $To 'download.zip' }
+        New-Item -ItemType Directory -Force (Split-Path $zip) | Out-Null
         & curl.exe -sSfL --retry 3 -o $zip $url
         if ($LASTEXITCODE -ne 0) { throw "curl failed ($LASTEXITCODE): $url" }
     }
     $algorithm = if ($hash.Length -eq 128) { 'SHA512' } else { 'SHA256' }
-    if ((Get-FileHash $zip -Algorithm $algorithm).Hash -ne $hash) { throw "The hash of $url is not the published one." }
+    if ((Get-FileHash $zip -Algorithm $algorithm).Hash -ne $hash) { throw "The hash of $url is not the one written here." }
+    if ($strip -lt 0) {
+        if ($From) {
+            New-Item -ItemType Directory -Force (Join-Path $To $folder) | Out-Null
+            Copy-Item $zip (Join-Path $To "$folder\$name")
+        }
+        continue
+    }
     New-Item -ItemType Directory -Force (Join-Path $To $folder) | Out-Null
     & tar.exe -xf $zip -C (Join-Path $To $folder) --strip-components $strip
     if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE): $url" }

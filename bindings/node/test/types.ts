@@ -2,6 +2,8 @@
 // meet an error, so a type that grows too loose fails here as surely as one that grows too strict.
 import { spawn } from 'node:child_process';
 import {
+  exists,
+  explain,
   kill,
   killSync,
   killTree,
@@ -68,6 +70,30 @@ async function accepted(): Promise<void> {
     const none: 0 = tr.unopened;
     use(listed, none);
   }
+  await killTree(1234, 'SIGINT', { allowConsoleWide: false, closeEndsProcess: false });
+  const alive: boolean = windowsKill.exists(1234) && exists({ pid: 1234 });
+  use(alive);
+  windowsKill.setTrace((e: wk.TraceEvent) => {
+    const outcome: wk.TraceOutcome = e.outcome;
+    const method: wk.KillMethod | 'service' | null = e.method;
+    use(outcome, method, e.text);
+  });
+  windowsKill.setTrace(null);
+  const explained: wk.KillExplanation = explain(1234, 'SIGINT', { breakIfCtrlCIgnored: true, methods: ['kernel32'] });
+  const check: wk.KillCheck = explained.helper.check;
+  const firstMethod: wk.KillMethod | null = windowsKill.explain(child).method;
+  const ignores: boolean | null = explained.ignoresCtrlC;
+  use(check, firstMethod, ignores);
+  // @ts-expect-error explain sends nothing, so it has no wait
+  explain(1234, 'SIGINT', { wait: 1000 });
+  const stopped = windowsKill.stopServiceSync('Spooler', { reject: false });
+  if (stopped.ok) {
+    const asked: 'ok' | 'requested' = stopped.status;
+    use(asked);
+  } else {
+    const why: Exclude<wk.KillStatus, 'ok' | 'requested'> = stopped.status;
+    use(why);
+  }
   const cancelled: KillResult = await kill(1234, 'SIGINT', { wait: 5000, cancelSignal: AbortSignal.timeout(1000) });
   const treeCancelled: KillTreeResult = await killTree(1234, 'SIGINT', { cancelSignal: new AbortController().signal });
   use(forced, cancelled, treeCancelled);
@@ -117,6 +143,8 @@ async function refused(): Promise<void> {
   await killTree(1234, 'SIGCLOSE', { closeEndsProcess: 1000 });
   // @ts-expect-error unknown method
   await kill(1234, 'SIGINT', { methods: ['stackwalk'] });
+  // @ts-expect-error a service stop's method, only for results
+  await kill(1234, 'SIGINT', { methods: ['service'] });
   // @ts-expect-error the Sync forms take no cancelSignal
   killSync(1234, 'SIGINT', { cancelSignal: AbortSignal.abort() });
   // @ts-expect-error the Sync forms take no cancelSignal

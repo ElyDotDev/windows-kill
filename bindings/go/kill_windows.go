@@ -20,7 +20,8 @@ import (
 // Kill sends sig to process pid, then (with Options.Wait or Options.ForceAfter) waits for it. The error is
 // an *Error when the signal wasn't sent or, with Status System, may have been (see Error); a process still
 // running after the wait is Exited false, with no error. Cancelling ctx ends the wait at once, and nothing is
-// forced after that; a ctx already done sends nothing and returns its error. The cancel reaches the library from
+// forced after that; a ctx already done sends nothing and returns its error, unless the arguments are wrong, which is
+// an *Error with InvalidArgument either way. The cancel reaches the library from
 // another goroutine (context.AfterFunc), so one made at the very moment ForceAfter runs out may come too late to
 // stop the force.
 func Kill(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillResult, error) {
@@ -63,8 +64,28 @@ func Exists(pid uint32) (bool, error) {
 	return false, &Error{Status: Status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
 }
 
+// Explain tells what Kill(ctx, pid, sig, opts) would do, and why; nothing is sent, no helper started and no process
+// ended. The process is opened and read. The error is the *Error the send is known to give, with the checks in the
+// Explanation all the same; or not an *Error when the library can't be loaded. Wait, ForceAfter and Trace don't apply,
+// as nothing is sent. It takes no context: it only opens the process. Added in 4.0.0-beta.22.
+func Explain(pid uint32, sig Signal, opts *Options) (Explanation, error) {
+	o, _, ok := opts.raw(sig)
+	if !ok {
+		return Explanation{}, &Error{Status: InvalidArgument, PID: pid}
+	}
+	if err := load(); err != nil {
+		return Explanation{}, err
+	}
+	e := &explanation{structSize: uint32(unsafe.Sizeof(explanation{}))}
+	procExplain.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(e)))
+	return e.explained(pid)
+}
+
 // KillHandle is Kill for a process you hold a handle to: while the handle is open, its PID can't go to
-// another process. The handle needs SYNCHRONIZE to wait and PROCESS_TERMINATE to force. It is not closed.
+// another process. The handle needs PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait, and
+// PROCESS_TERMINATE to force. It is not closed.
+// syscall.InvalidHandle, which syscall.GetCurrentProcess returns too, is an *Error with InvalidArgument, and nothing is
+// sent; pass this process's PID to Kill instead.
 func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (KillResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
@@ -88,7 +109,8 @@ func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *O
 // StopService stops a Windows service through the Service Control Manager, as sc stop does. name is its
 // service name, as sc query shows. Options.Wait waits for it to stop (KillResult.Exited); a service that shares
 // its process (svchost) stops without the process exiting. Options.ForceAfter ends its process if it hasn't
-// stopped by then, only for a service with a process of its own. Of the other options only CtrlCExitCode and
+// stopped by then, only for a service with a process of its own, and after a stop it didn't answer only if it
+// reports that it is stopping. Of the other options only CtrlCExitCode and
 // Trace apply. KillResult.PID is the service's process. The *Error's Status is NoSuchProcess for a service that
 // doesn't exist or isn't running. Usually needs administrator rights. Added in 4.0.0-beta.15.
 func StopService(ctx context.Context, name string, opts *Options) (KillResult, error) {
@@ -120,6 +142,41 @@ func StopService(ctx context.Context, name string, opts *Options) (KillResult, e
 // with children is skipped (see KillTreeEntry.Skipped). The error is an *Error only when the tree couldn't be
 // listed, with nothing sent; each process's own result is in KillTreeResult.Processes.
 func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
+	return killTree(ctx, 0, pid, sig, opts)
+}
+
+// KillTreeHandle is KillTree for a process you hold a handle to: while the handle is open, its PID can't go to another
+// process, so the tree is its own, also once it has exited: the children it left running are signaled, and its own
+// entry has NoSuchProcess. The handle needs PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, and PROCESS_TERMINATE to
+// force. It is not closed. One without that access, or to this process, is an *Error with InvalidArgument, and nothing
+// is sent. Added in 4.0.0-beta.22.
+func KillTreeHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (KillTreeResult, error) {
+	return killTree(ctx, process, 0, sig, opts)
+}
+
+// killTreeProcess is KillTreeProcess for a p that isn't nil: through its handle with Go 1.26 or later, which gives it
+// out, and otherwise by its PID, which the handle p holds keeps from any other process. This process itself always goes by
+// its PID, which is its own while it runs: the library refuses a handle to it, as that may be a failed call's
+// InvalidHandle, but p leaves no doubt.
+func killTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (tree KillTreeResult, err error) {
+	if holder, ok := any(p).(interface{ WithHandle(func(uintptr)) error }); ok && p.Pid != os.Getpid() {
+		if holder.WithHandle(func(h uintptr) { tree, err = killTree(ctx, syscall.Handle(h), uint32(p.Pid), sig, opts) }) != nil {
+			return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)} // waited for, or released
+		}
+		return tree, err
+	}
+	// Signal 0 sends nothing; it tells whether p's handle is closed: ErrProcessDone once waited for, EINVAL once
+	// released (Wait releases it too, since Go 1.23).
+	if err := p.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL) {
+		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)}
+	}
+	tree, err = killTree(ctx, 0, uint32(p.Pid), sig, opts)
+	runtime.KeepAlive(p) // its finalizer would close the handle that holds the PID
+	return tree, err
+}
+
+// killTree sends to the tree of process, or, when that is 0, of pid, which is also the PID an *Error names.
+func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signal, opts *Options) (KillTreeResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {
 		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: pid}
@@ -129,8 +186,12 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillT
 	}
 	var entries *processResult
 	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
+	send, root := procSendTree, uintptr(pid)
+	if process != 0 {
+		send, root = procSendTreeHandle, uintptr(process)
+	}
 	err := withCancel(ctx, func(cancel uintptr) uintptr {
-		status, _, _ := procSendTree.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
+		status, _, _ := send.Call(root, uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)), cancel,
 			uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
 		return status
 	})
@@ -152,7 +213,7 @@ func KillTree(ctx context.Context, pid uint32, sig Signal, opts *Options) (KillT
 	return tree, nil
 }
 
-// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.21".
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.22".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
 		return "", err
@@ -162,18 +223,19 @@ func LibraryVersion() (string, error) {
 }
 
 // withCancel runs send, which returns the call's status, with a wk_cancel that is set when ctx is done. It
-// returns ctx's error if that came before anything was sent.
+// returns ctx's error if that came before anything was sent. With a ctx done already, send runs all the same: the
+// library checks the arguments before the cancel, and sends nothing.
 func withCancel(ctx context.Context, send func(cancel uintptr) uintptr) error {
 	if ctx == nil || ctx.Done() == nil {
 		send(0)
 		return nil
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	cancel, _, e := procCancelCreate.Call()
 	if cancel == 0 {
 		return fmt.Errorf("windows-kill: wk_cancel_create: %w", e)
+	}
+	if ctx.Err() != nil {
+		procCancelSet.Call(cancel) // before send, not when AfterFunc's goroutine gets to it
 	}
 	set := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
@@ -198,15 +260,21 @@ var (
 	procSendWait       *syscall.Proc
 	procSendWaitHandle *syscall.Proc
 	procSendTree       *syscall.Proc
+	procSendTreeHandle *syscall.Proc
 	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
 	procProcessExists  *syscall.Proc
+	procExplain        *syscall.Proc
 	procCancelCreate   *syscall.Proc
 	procCancelSet      *syscall.Proc
 	procCancelFree     *syscall.Proc
 	procVersionString  *syscall.Proc
 	procStatusString   *syscall.Proc
 	procReasonString   *syscall.Proc
+	procSetTrace       *syscall.Proc
+
+	traceMu       sync.Mutex
+	traceCallback uintptr // onTrace for the library, made once: Go never frees a callback
 )
 
 func load() error {
@@ -230,29 +298,32 @@ func loadLibrary() error {
 	return open(filepath.Join(dir, "windows_kill.dll"))
 }
 
-// cacheDir unpacks the embedded files to the cache folder, unless this process runs elevated: the cache is in the
-// user's own profile, where their unelevated programs could swap the DLL for one that would then run elevated.
+// cacheDir unpacks the embedded files to the cache folder, unless elevated: the cache is in the user's own profile,
+// where their other programs could swap the DLL for one that would then run with this process's rights.
 func cacheDir() (string, error) {
 	if elevated() {
-		return "", errors.New("windows-kill: this process runs elevated, so it won't load windows_kill.dll from " +
-			"the user's cache folder; put the DLL and its helpers next to the program")
+		return "", errors.New("windows-kill: this process runs elevated or with uiAccess, so it won't load " +
+			"windows_kill.dll from the user's cache folder; put the DLL and its helpers next to the program")
 	}
 	return unpack()
 }
 
-// elevated tells whether this process runs elevated (or that can't be told: then as if it did, the safe side).
+// elevated tells whether this process runs elevated or with uiAccess (or that can't be told: then as if it did, the
+// safe side).
 func elevated() bool {
 	token, err := syscall.OpenCurrentProcessToken()
 	if err != nil {
 		return true
 	}
 	defer token.Close()
-	var elevation, size uint32
-	const tokenElevation = 20
-	if err := syscall.GetTokenInformation(token, tokenElevation, (*byte)(unsafe.Pointer(&elevation)), 4, &size); err != nil {
-		return true
-	}
-	return elevation != 0
+	return countsAsElevated(func(class uint32) (uint32, error) { return tokenFlag(token, class) })
+}
+
+// tokenFlag reads a DWORD of the token's, such as TokenElevation.
+func tokenFlag(token syscall.Token, class uint32) (uint32, error) {
+	var value, size uint32
+	err := syscall.GetTokenInformation(token, class, (*byte)(unsafe.Pointer(&value)), 4, &size)
+	return value, err
 }
 
 func open(path string) error {
@@ -264,15 +335,18 @@ func open(path string) error {
 		"wk_send_wait":        &procSendWait,
 		"wk_send_wait_handle": &procSendWaitHandle,
 		"wk_send_tree":        &procSendTree,
+		"wk_send_tree_handle": &procSendTreeHandle,
 		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
 		"wk_process_exists":   &procProcessExists,
+		"wk_explain":          &procExplain,
 		"wk_cancel_create":    &procCancelCreate,
 		"wk_cancel_set":       &procCancelSet,
 		"wk_cancel_free":      &procCancelFree,
 		"wk_version_string":   &procVersionString,
 		"wk_status_string":    &procStatusString,
 		"wk_reason_string":    &procReasonString,
+		"wk_set_trace":        &procSetTrace,
 	}
 	for name, proc := range procs {
 		if *proc, err = dll.FindProc(name); err != nil {
@@ -318,6 +392,10 @@ func unpack() (string, error) {
 		return "", errors.New("windows-kill: LOCALAPPDATA is not set, so there is no private folder to write " +
 			"windows_kill.dll to; put it next to the program instead")
 	}
+	if !isAbsoluteFolder(base) {
+		return "", errors.New("windows-kill: LOCALAPPDATA is not an absolute path (or starts with \\\\?\\ or \\\\.\\), so " +
+			"there is no private folder to write windows_kill.dll to; put it next to the program instead: " + base)
+	}
 	name := fmt.Sprintf("go-%s-%s-%s", Version, runtime.GOARCH, hex.EncodeToString(sum.Sum(nil))[:12])
 	dir := filepath.Join(base, "windows-kill", name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -345,15 +423,41 @@ func unpack() (string, error) {
 }
 
 func cString(p uintptr) string {
-	ptr := *(*unsafe.Pointer)(unsafe.Pointer(&p)) // a C string the library owns, never freed
-	if ptr == nil {
-		return ""
+	return goString(*(**byte)(unsafe.Pointer(&p))) // a C string the library owns, never freed
+}
+
+// SetTrace gives the debug trace's lines (Options.Trace) to fn instead of stderr, for a program that has no stderr to
+// look at, such as a GUI program or a service; nil goes back to stderr. There is one for the whole process: it
+// replaces the one before. The error is the library's, when it can't be loaded. Added in 4.0.0-beta.22.
+//
+// fn runs during the call that sends, on its goroutine (the library calls back on the thread that goroutine is
+// making the call from), and on several at once when several goroutines send. A panic in it is recovered and
+// dropped: that line is lost, and the send goes on. It must not call this package (a traced send in it would call it
+// again), and should return quickly: the send waits for it, so the next process of a tree gets its signal later. A
+// send already running may still call the one before for a moment after SetTrace returns.
+func SetTrace(fn func(TraceEvent)) error {
+	if err := load(); err != nil {
+		return err
 	}
-	n := 0
-	for *(*byte)(unsafe.Add(ptr, n)) != 0 {
-		n++
+	traceMu.Lock() // both together, or two calls at once could leave them apart
+	defer traceMu.Unlock()
+	if fn == nil {
+		traceFn.Store(nil)
+		procSetTrace.Call(0, 0)
+		return nil
 	}
-	return string(unsafe.Slice((*byte)(ptr), n))
+	if traceCallback == 0 {
+		traceCallback = syscall.NewCallbackCDecl(onTrace)
+	}
+	traceFn.Store(&fn)
+	procSetTrace.Call(traceCallback, 0)
+	return nil
+}
+
+// onTrace is what the library calls: wk_trace_fn, __cdecl.
+func onTrace(event, _ uintptr) uintptr {
+	deliver(*(**traceEvent)(unsafe.Pointer(&event)))
+	return 0
 }
 
 func statusText(s Status) string {

@@ -15,15 +15,15 @@ namespace WindowsKill;
 public enum Signal
 {
     /// <summary>Ctrl+Break (CTRL_BREAK_EVENT).</summary>
-    Break = 1,
+    Break = 21,
     /// <summary>Ctrl+C (CTRL_C_EVENT).</summary>
     Int = 2,
     /// <summary>The console close event, as when the target's console window is closed; to the target only.</summary>
-    Close = 3,
+    Close = 0x101,
     /// <summary>The shutdown event (CTRL_SHUTDOWN_EVENT), as when Windows shuts down or a Windows container stops;
     /// to the target only. .NET apps on the Generic Host run their graceful stop on it (PosixSignal.SIGTERM).
     /// A program without a handler for it is ended. Added in 4.0.0-beta.14.</summary>
-    Shutdown = 6,
+    Shutdown = 0x102,
     /// <summary>Ends the process at once (TerminateProcess), with no cleanup. Its children keep running.</summary>
     Kill = 9,
     /// <summary>Asks the program to close: WM_CLOSE to its windows, or the close event for a console program
@@ -45,6 +45,11 @@ public enum Methods : uint
     Window = 0x10,
     /// <summary>TerminateProcess (<see cref="Signal.Kill"/>).</summary>
     Terminate = 0x20,
+    /// <summary>The stop asked of the Service Control Manager. Only for results: that of
+    /// <see cref="ProcessKiller.StopService"/> has it once the stop was asked for, a
+    /// <see cref="WindowsKillException.Result"/> too. In <see cref="KillOptions.Methods"/> the library refuses it, with
+    /// <see cref="KillStatus.InvalidArgument"/>. Added in 4.0.0-beta.22.</summary>
+    Service = 0x40,
 }
 
 /// <summary>Why a call failed.</summary>
@@ -128,14 +133,16 @@ public sealed record KillOptions
     public bool CtrlCExitCode { get; init; }
 
     /// <summary><see cref="Signal.Close"/> only: wait up to this long (at most an hour) for the close handler to
-    /// return, then end the process if it's still running, as Windows does on a real console close. Not for
-    /// trees.</summary>
+    /// return, then end the process if it's still running, as Windows does on a real console close. A positive time
+    /// under 1 ms is 1 ms; zero throws <see cref="ArgumentOutOfRangeException"/>. With another signal, or for a tree,
+    /// the call fails with <see cref="KillStatus.InvalidArgument"/>, and nothing is sent.</summary>
     public TimeSpan? CloseEndsProcess { get; init; }
 
     /// <summary>The delivery methods to try, in the library's order; null for the default.</summary>
     public Methods? Methods { get; init; }
 
-    /// <summary>Write each delivery attempt to stderr.</summary>
+    /// <summary>Write each delivery attempt to stderr, or give it to the function set with
+    /// <see cref="ProcessKiller.SetTrace"/>.</summary>
     public bool Trace { get; init; }
 
     /// <summary>Trees only: signal the descendants, not the process itself. With none, the tree fails with
@@ -187,6 +194,122 @@ public sealed record KillResult
     /// ended it at once (exit code 0xC000013A), with no chance to save. <see cref="Signal.Term"/> asks it to close.
     /// Added in 4.0.0-beta.16.</summary>
     public bool GuiProgram { get; init; }
+}
+
+/// <summary>What a traced attempt came to (<see cref="TraceEvent.Outcome"/>). Added in 4.0.0-beta.22.</summary>
+public enum TraceOutcome
+{
+    /// <summary>The signal was sent, or this attempt ended the process.</summary>
+    Delivered = 0,
+    /// <summary>The method doesn't apply here, or lacks what it needs; nothing was sent.</summary>
+    NotAttempted = 1,
+    /// <summary>It was tried and failed: nothing was sent, or it didn't end the process.</summary>
+    Failed = 2,
+    /// <summary>Asked for, but the target may still refuse (as <see cref="KillResult.Requested"/>).</summary>
+    Requested = 3,
+    /// <summary>A helper's outcome is unknown: the signal may have been sent.</summary>
+    Unknown = 4,
+}
+
+/// <summary>One line of the debug trace (<see cref="KillOptions.Trace"/>), as the function given to
+/// <see cref="ProcessKiller.SetTrace"/> gets it: an attempt with one method, a forced end, a cmd.exe ended at its
+/// question, or a service stop. The C header's wk_trace_event says what each field holds for each. Added in
+/// 4.0.0-beta.22.</summary>
+public sealed record TraceEvent
+{
+    /// <summary>The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has
+    /// none.</summary>
+    public int ProcessId { get; init; }
+
+    /// <summary>What this attempt was to send; null for a service stop, which sends none.</summary>
+    public Signal? Signal { get; init; }
+
+    /// <summary>The method: <see cref="Methods.Terminate"/> for a forced end, <see cref="Methods.Service"/> for a
+    /// service stop.</summary>
+    public Methods Method { get; init; }
+
+    /// <summary>What the attempt came to.</summary>
+    public TraceOutcome Outcome { get; init; }
+
+    /// <summary>The attempt's own Windows error, 0 if none is known.</summary>
+    public int Win32Error { get; init; }
+
+    /// <summary>As <see cref="KillResult.OthersMayHaveReceived"/>, for this attempt alone.</summary>
+    public bool OthersMayHaveReceived { get; init; }
+
+    /// <summary>As <see cref="KillResult.ProcessNotEnded"/>, for this attempt alone.</summary>
+    public bool ProcessNotEnded { get; init; }
+
+    /// <summary>The line stderr would get, without its end. For people to read: its words can change in any
+    /// release.</summary>
+    public string Text { get; init; } = "";
+}
+
+/// <summary>What <see cref="ProcessKiller.Explain"/> says of one method.</summary>
+public enum KillCheck
+{
+    /// <summary>Not enabled for this send, or the process couldn't be opened.</summary>
+    NotTried = 0,
+    /// <summary>Nothing seen would stop it.</summary>
+    Passed = 1,
+    /// <summary>The same, but only the attempt tells whether it works.</summary>
+    Unsure = 2,
+    /// <summary>It would not send: <see cref="MethodCheck.Reason"/> or <see cref="MethodCheck.Win32Error"/> says why.</summary>
+    Refused = 3,
+}
+
+/// <summary>One method's check in a <see cref="KillExplanation"/>.</summary>
+public sealed record MethodCheck
+{
+    /// <summary>What the check found.</summary>
+    public KillCheck Check { get; init; }
+
+    /// <summary><see cref="KillCheck.Refused"/>: why, unless <see cref="Win32Error"/> says it.</summary>
+    public KillReason Reason { get; init; }
+
+    /// <summary><see cref="KillCheck.Refused"/>: the Windows error, such as 5 (access denied); 0 if none.</summary>
+    public int Win32Error { get; init; }
+}
+
+/// <summary>What <see cref="ProcessKiller.Kill(int, Signal, KillOptions?, CancellationToken)"/> would do with the same
+/// arguments, as the library's wk_explain tells; nothing was sent. No promise: the process can change before a send.
+/// Added in 4.0.0-beta.22.</summary>
+public sealed record KillExplanation
+{
+    /// <summary>What the send would give, when it would succeed: the method that would go first, and
+    /// <see cref="KillResult.Requested"/>, <see cref="KillResult.CtrlCIgnored"/>, <see cref="KillResult.SentBreak"/> and
+    /// <see cref="KillResult.GuiProgram"/> as it would set them. That means only that nothing seen would stop it: look at
+    /// that method's check, which is <see cref="KillCheck.Unsure"/> when only the attempt can tell. Null when the send
+    /// would fail.</summary>
+    public KillResult? Result { get; init; }
+
+    /// <summary>What the send is known to throw; null if nothing seen would stop it.</summary>
+    public WindowsKillException? Error { get; init; }
+
+    /// <summary>What the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14C), _ARM64 (0xAA64), ...;
+    /// 0: unknown.</summary>
+    public int Machine { get; init; }
+
+    /// <summary>2: a GUI program; 3: a console program; 0: unknown.</summary>
+    public int Subsystem { get; init; }
+
+    /// <summary>Whether the process ignores Ctrl+C, whatever the signal; null: unknown.</summary>
+    public bool? IgnoresCtrlC { get; init; }
+
+    /// <summary>Null: not checked (always so in this version).</summary>
+    public bool? OthersOnConsole { get; init; }
+
+    /// <summary>The kernel32 method's check. The methods go in this order: kernel32, helper, window, terminate.</summary>
+    public MethodCheck Kernel32 { get; init; } = new();
+
+    /// <summary>The helper method's check.</summary>
+    public MethodCheck Helper { get; init; } = new();
+
+    /// <summary>The window method's check.</summary>
+    public MethodCheck Window { get; init; } = new();
+
+    /// <summary>The terminate method's check.</summary>
+    public MethodCheck Terminate { get; init; } = new();
 }
 
 /// <summary>A signal that wasn't sent, or a tree that couldn't be listed. With <see cref="KillStatus.System"/> the signal
@@ -277,7 +400,7 @@ public sealed class KillTreeException : AggregateException
 /// <summary>A tree's outcome.</summary>
 public sealed record KillTreeResult
 {
-    /// <summary>Deepest process first, the process itself last.</summary>
+    /// <summary>Deepest process first, then the process itself, then children that a forced end found later.</summary>
     public IReadOnlyList<KillTreeEntry> Processes { get; init; } = Array.Empty<KillTreeEntry>();
 
     /// <summary>Descendants found but not openable by this process (an elevated one, say): not signaled.</summary>
@@ -306,7 +429,7 @@ public sealed record KillTreeResult
 [SupportedOSPlatform("windows")]
 public static class ProcessKiller
 {
-    /// <summary>The library's version, as written in its header: "4.0.0-beta.21".</summary>
+    /// <summary>The library's version, as written in its header: "4.0.0-beta.22".</summary>
     public static string LibraryVersion => Native.Text(Native.wk_version_string());
 
     // Checked before the first send: another version's DLL would misread the structs.
@@ -324,11 +447,12 @@ public static class ProcessKiller
     /// <summary>Sends <paramref name="signal"/> to process <paramref name="processId"/>, then (with
     /// <see cref="KillOptions.Wait"/> or <see cref="KillOptions.ForceAfter"/>) waits for it. A process still
     /// running after the wait is no error: <see cref="KillResult.Exited"/> is false. Cancelling ends the wait at
-    /// once, and nothing is forced after it; a token already cancelled sends nothing.</summary>
+    /// once, and nothing is forced after it; a token already cancelled sends nothing. Wrong arguments are checked
+    /// first, so they throw their own exception with such a token too.</summary>
     /// <exception cref="WindowsKillException">The signal wasn't sent; or, with
     /// <see cref="KillStatus.System"/>, may have been.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is
-    /// negative or too long.</exception>
+    /// negative or too long, or <see cref="KillOptions.CloseEndsProcess"/> is zero.</exception>
     /// <exception cref="OperationCanceledException">The token was cancelled before anything was sent.</exception>
     public static KillResult Kill(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -361,16 +485,83 @@ public static class ProcessKiller
         };
     }
 
+    /// <summary>What <see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> would do with the same arguments,
+    /// and why; nothing is sent, no helper started and no process ended. The process is opened and read. A send that
+    /// would fail is the answer (<see cref="KillExplanation.Error"/>), not an exception of this call.
+    /// <see cref="KillOptions.Wait"/>, <see cref="KillOptions.ForceAfter"/> and <see cref="KillOptions.Trace"/> don't apply,
+    /// as nothing is sent. Added in 4.0.0-beta.22.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is negative or
+    /// too long, or <see cref="KillOptions.CloseEndsProcess"/> is zero.</exception>
+    public static KillExplanation Explain(int processId, Signal signal, KillOptions? options = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(processId);
+        var (opts, _) = Raw(signal, options);
+        ThrowIfVersionProblem();
+        var e = new Native.Explanation { StructSize = (uint)Marshal.SizeOf<Native.Explanation>() };
+        Native.wk_explain((uint)processId, (int)signal, ref opts, ref e);
+        return Explained(e, processId);
+    }
+
+    private static MethodCheck Check(Native.MethodCheck c) =>
+        new() { Check = (KillCheck)Math.Min(c.Check, (uint)KillCheck.Refused), Reason = (KillReason)c.Reason, Win32Error = (int)c.Win32Error };
+
+    private static KillExplanation Explained(Native.Explanation e, int processId)
+    {
+        KillResult? result = null;
+        WindowsKillException? error = null;
+        try
+        {
+            result = Result(new Native.ProcessResult
+            {
+                Pid = (uint)processId,
+                Status = e.Status,
+                MethodUsed = e.Method,
+                Win32Error = e.Win32Error,
+                Reason = e.Reason,
+                Notes = e.Notes,
+                Exited = -1,
+            });
+        }
+        catch (WindowsKillException failed)
+        {
+            error = failed;
+        }
+        return new KillExplanation
+        {
+            Result = result,
+            Error = error,
+            Machine = (int)e.Machine,
+            Subsystem = (int)e.Subsystem,
+            IgnoresCtrlC = e.IgnoresCtrlC < 0 ? null : e.IgnoresCtrlC != 0,
+            OthersOnConsole = e.OthersOnConsole < 0 ? null : e.OthersOnConsole != 0,
+            Kernel32 = Check(e.Kernel32),
+            Helper = Check(e.Helper),
+            Window = Check(e.Window),
+            Terminate = Check(e.Terminate),
+        };
+    }
+
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the process's handle:
     /// while it is open, its PID can't go to another process. For a process this one didn't start, .NET opens the
-    /// handle with full access; a process that refuses it is <see cref="KillStatus.Permission"/>.</summary>
+    /// handle with full access; a process that refuses it is <see cref="KillStatus.Permission"/>, and one that has
+    /// exited is <see cref="KillStatus.NoSuchProcess"/>. It opens it by its PID, now or when you read
+    /// <see cref="Process.SafeHandle"/>: do that while the process runs, before its PID can be another's.</summary>
+    /// <exception cref="InvalidOperationException"><paramref name="process"/> was never started, or is disposed.</exception>
     public static KillResult Kill(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
+        if (cancellationToken.IsCancellationRequested)
+            return Kill(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
+        return Kill(HandleOf(process), signal, options, cancellationToken);
+    }
+
+    private static KillResult Kill(Microsoft.Win32.SafeHandles.SafeProcessHandle handle, Signal signal, KillOptions? options,
+        CancellationToken cancellationToken)
+    {
         var (opts, wait) = Raw(signal, options);
         var r = new Native.ProcessResult { StructSize = (uint)Marshal.SizeOf<Native.ProcessResult>() };
-        var handle = HandleOf(process);
         WithCancel(cancel => Native.wk_send_wait_handle(handle, (int)signal, ref opts, ref wait, cancel, ref r), cancellationToken);
         return Result(r);
     }
@@ -391,6 +582,13 @@ public static class ProcessKiller
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(processId);
+        return KillTree(processId, null, signal, options, cancellationToken);
+    }
+
+    // The tree of the handle's process, or, without one, of processId, which is also the ID the exceptions name.
+    private static KillTreeResult KillTree(int processId, Microsoft.Win32.SafeHandles.SafeProcessHandle? handle, Signal signal,
+        KillOptions? options, CancellationToken cancellationToken)
+    {
         var (opts, wait) = Raw(signal, options);
         var t = new Native.TreeResult
         {
@@ -398,7 +596,9 @@ public static class ProcessKiller
             EntrySize = (uint)Marshal.SizeOf<Native.ProcessResult>(),
         };
         var entries = IntPtr.Zero;
-        WithCancel(cancel => Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t), cancellationToken);
+        WithCancel(cancel => handle == null
+            ? Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t)
+            : Native.wk_send_tree_handle(handle, (int)signal, ref opts, ref wait, cancel, out entries, ref t), cancellationToken);
         var list = new List<Native.ProcessResult>();
         if (entries != IntPtr.Zero)
         {
@@ -445,7 +645,8 @@ public static class ProcessKiller
     /// <paramref name="name"/> is its service name, as <c>sc query</c> shows. <see cref="KillOptions.Wait"/> waits
     /// for it to stop (<see cref="KillResult.Exited"/>); a service that shares its process (svchost) stops without
     /// the process exiting. <see cref="KillOptions.ForceAfter"/> ends its process if it hasn't stopped by then,
-    /// only for a service with a process of its own. Of the other options only <see cref="KillOptions.CtrlCExitCode"/>
+    /// only for a service with a process of its own, and after a stop it didn't answer only if it reports that it is
+    /// stopping. Of the other options only <see cref="KillOptions.CtrlCExitCode"/>
     /// and <see cref="KillOptions.Trace"/> apply. <see cref="KillResult.ProcessId"/> is the service's process.
     /// Usually needs administrator rights. Added in 4.0.0-beta.15.</summary>
     /// <exception cref="WindowsKillException">The stop wasn't sent; <see cref="KillStatus.NoSuchProcess"/> for a
@@ -466,51 +667,119 @@ public static class ProcessKiller
     /// <summary><see cref="StopService"/> on a thread of its own.</summary>
     public static Task<KillResult> StopServiceAsync(string name, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => StopService(name, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        OnOwnThread(() => StopService(name, options, cancellationToken));
 
-    /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> for a process you started: its handle
-    /// is held for the whole call, so its PID can't go to another process meanwhile. Don't dispose
-    /// <paramref name="process"/> before the call returns. A process on another machine throws
-    /// <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/> does.
-    /// Added in 4.0.0-beta.16.</summary>
+    /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> for a process you started, through its
+    /// handle: while that is open, its PID can't go to another process, also once it has exited. The children it left
+    /// running are then signaled, and its own entry is <see cref="KillStatus.NoSuchProcess"/>. A process that exited before
+    /// .NET opened a handle to it (one from <see cref="Process.GetProcessById(int)"/>, say) throws
+    /// <see cref="WindowsKillException"/> with that status, and nothing is sent. But .NET opens it by its PID: if that is
+    /// another process's by then, the signal goes to that one's tree. Read <see cref="Process.SafeHandle"/> while the
+    /// process runs to rule that out, and to reach its children after it has exited. For a process this one didn't start,
+    /// .NET opens the handle with full access: a process that refuses it throws <see cref="WindowsKillException"/> with
+    /// <see cref="KillStatus.Permission"/>, and nothing is sent. A process on another machine
+    /// throws <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/>
+    /// does. Added in 4.0.0-beta.16.</summary>
     public static KillTreeResult KillTree(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
-        var handle = HandleOf(process); // open, it keeps the PID from being reused while the library opens it by PID
-        var result = KillTree(process.Id, signal, options, cancellationToken);
-        GC.KeepAlive(handle);
-        return result;
+        if (cancellationToken.IsCancellationRequested)
+            return KillTree(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
+        return KillTree(process.Id, TreeHandleOf(process), signal, options, cancellationToken);
     }
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillResult> KillAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => Kill(processId, signal, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        OnOwnThread(() => Kill(processId, signal, options, cancellationToken));
+
+    /// <summary><see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own. Don't
+    /// dispose <paramref name="process"/> before the task completes: the send needs its handle. Added in
+    /// 4.0.0-beta.22.</summary>
+    public static Task<KillResult> KillAsync(Process process, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        if (cancellationToken.IsCancellationRequested)
+            return KillAsync(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
+        var handle = HandleOf(process); // read here, so a remote process throws at once
+        return OnOwnThread(() => Kill(handle, signal, options, cancellationToken));
+    }
 
     /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
     public static Task<KillTreeResult> KillTreeAsync(int processId, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        Task.Factory.StartNew(() => KillTree(processId, signal, options, cancellationToken), cancellationToken,
-            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        OnOwnThread(() => KillTree(processId, signal, options, cancellationToken));
 
     /// <summary><see cref="KillTree(Process, Signal, KillOptions?, CancellationToken)"/> on a thread of its own. Don't
-    /// dispose <paramref name="process"/> before the task completes: its handle is what keeps the PID. Added in
+    /// dispose <paramref name="process"/> before the task completes: the send needs its handle. Added in
     /// 4.0.0-beta.16.</summary>
     public static Task<KillTreeResult> KillTreeAsync(Process process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(process);
-        var handle = HandleOf(process); // read here, so a remote process throws at once; referenced until the send ends
+        if (cancellationToken.IsCancellationRequested)
+            return KillTreeAsync(IdOf(process), signal, options, cancellationToken);
+        _ = Raw(signal, options); // invalid options first, then the process, as everywhere
+        var handle = TreeHandleOf(process); // read here, so a remote process throws at once
         var processId = process.Id;
-        return Task.Factory.StartNew(() =>
+        return OnOwnThread(() => KillTree(processId, handle, signal, options, cancellationToken));
+    }
+
+    private static volatile Action<TraceEvent>? _trace;
+    private static readonly object TraceLock = new();
+
+    /// <summary>Gives the debug trace's lines (<see cref="KillOptions.Trace"/>) to <paramref name="callback"/> instead
+    /// of stderr, for a program that has no stderr to look at, such as a GUI program or a service; null goes back to
+    /// stderr. There is one for the whole process: it replaces the one before. Added in 4.0.0-beta.22.
+    /// <para>It runs on the thread that sends, before the call returns: the caller's, or for the async methods, the
+    /// thread they run on. When several threads send, it runs on several at once. An exception from it is dropped: that
+    /// line is lost, and the send goes on. It must not call this class (a traced send in it would call it again), and
+    /// should return quickly: the send waits for it, so the next process of a tree gets its signal later. A send
+    /// already running may still call the one before for a moment after this returns.</para></summary>
+    /// <exception cref="InvalidOperationException">windows_kill.dll is another version than the package.</exception>
+    public static void SetTrace(Action<TraceEvent>? callback)
+    {
+        ThrowIfVersionProblem();
+        lock (TraceLock) // both together, or two calls at once could leave them apart
         {
-            var result = KillTree(processId, signal, options, cancellationToken);
-            GC.KeepAlive(handle);
-            return result;
-        }, cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            _trace = callback;
+            Native.wk_set_trace(callback != null ? OnTracePointer : IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
+    // What the library calls, kept for good: a send already under way may still call it after SetTrace(null).
+    private static readonly Native.TraceFn OnTraceDelegate = OnTrace;
+    private static readonly IntPtr OnTracePointer = Marshal.GetFunctionPointerForDelegate(OnTraceDelegate);
+
+    // On the thread that sends. No exception may leave it: the library is in the middle of a send.
+    private static void OnTrace(IntPtr traceEvent, IntPtr context)
+    {
+        var callback = _trace;
+        if (callback == null)
+            return; // taken away since this line began
+        try
+        {
+            var e = Marshal.PtrToStructure<Native.TraceEvent>(traceEvent);
+            callback(new TraceEvent
+            {
+                ProcessId = (int)e.Pid,
+                Signal = e.Signal == 0 ? null : (Signal)e.Signal,
+                Method = (Methods)e.Method,
+                Outcome = (TraceOutcome)e.Outcome,
+                Win32Error = (int)e.Win32Error,
+                OthersMayHaveReceived = (e.Notes & Native.NoteOthersMayHaveReceived) != 0,
+                ProcessNotEnded = (e.Notes & Native.NoteProcessNotEnded) != 0,
+                Text = Marshal.PtrToStringUTF8(e.Text) ?? "",
+            });
+        }
+        catch (Exception)
+        {
+            // dropped, as SetTrace says
+        }
     }
 
     private static void ThrowIfVersionProblem()
@@ -519,11 +788,17 @@ public static class ProcessKiller
             throw new InvalidOperationException(problem);
     }
 
+    // The task doesn't get the token: cancelled, it would end without a call, and the library checks the arguments before
+    // the cancel. Async, so an OperationCanceledException makes the task a cancelled one, not a failed one.
+    private static async Task<T> OnOwnThread<T>(Func<T> call) =>
+        await Task.Factory.StartNew(call, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+            .ConfigureAwait(false);
+
     // send returns the call's status. Throws OperationCanceledException if the token was cancelled before anything was sent.
+    // With a token cancelled already, send runs all the same: the library checks the arguments, then sees the cancel.
     private static void WithCancel(Func<IntPtr, int> send, CancellationToken token)
     {
         ThrowIfVersionProblem();
-        token.ThrowIfCancellationRequested();
         if (!token.CanBeCanceled)
         {
             send(IntPtr.Zero);
@@ -534,7 +809,8 @@ public static class ProcessKiller
             throw new Win32Exception();
         try
         {
-            // Disposing the registration waits for a wk_cancel_set under way, so it is freed after.
+            // Cancelled already: Register sets it here, before the send. Disposing the registration waits for a
+            // wk_cancel_set under way, so it is freed after.
             using (token.Register(() => Native.wk_cancel_set(cancel)))
             {
                 if (send(cancel) == Native.StatusCancelled)
@@ -544,6 +820,20 @@ public static class ProcessKiller
         finally
         {
             Native.wk_cancel_free(cancel);
+        }
+    }
+
+    // For a call whose token is cancelled already, which goes by ID: the library then checks the arguments and looks at no
+    // process, so .NET needn't open one either. A Process that has no ID gets one that no process has.
+    private static int IdOf(Process process)
+    {
+        try
+        {
+            return process.Id;
+        }
+        catch (InvalidOperationException)
+        {
+            return 0x7FFFFFFC;
         }
     }
 
@@ -558,6 +848,19 @@ public static class ProcessKiller
         {
             throw new WindowsKillException(KillStatus.Permission, process.Id, KillReason.None, 5);
         }
+        catch (InvalidOperationException) // it has exited, and .NET held no handle; never by ID, now maybe another's
+        {
+            // For a Process that was never started, Id throws the same InvalidOperationException.
+            throw new WindowsKillException(KillStatus.NoSuchProcess, process.Id, KillReason.None, 0);
+        }
+    }
+
+    // Null for this process, which then goes by its ID, its own while it runs: the library refuses a handle to it, as that
+    // may be a failed call's INVALID_HANDLE_VALUE, but a Process leaves no doubt.
+    private static Microsoft.Win32.SafeHandles.SafeProcessHandle? TreeHandleOf(Process process)
+    {
+        var handle = HandleOf(process); // first: a process on another machine, whose ID may be the same, throws
+        return process.Id == Environment.ProcessId ? null : handle;
     }
 
     // Whole milliseconds, rounded up as the other packages do, so a positive time is never 0.
@@ -568,6 +871,11 @@ public static class ProcessKiller
             throw new ArgumentOutOfRangeException(name, t, $"must be 0 to {max} ms");
         return (uint)ms;
     }
+
+    // Zero would mean "don't end it" to the library, which the caller says by leaving the option out.
+    private static uint CloseEndMs(TimeSpan t) => t == TimeSpan.Zero
+        ? throw new ArgumentOutOfRangeException(nameof(KillOptions.CloseEndsProcess), t, $"must be above 0, up to {Native.CloseEndMsMax} ms")
+        : Ms(t, Native.CloseEndMsMax, nameof(KillOptions.CloseEndsProcess));
 
     private static (Native.Options, Native.WaitOptions) Raw(Signal signal, KillOptions? o)
     {
@@ -582,7 +890,7 @@ public static class ProcessKiller
                     (o.BreakIfCtrlCIgnored ? Native.FlagBreakIfCtrlCIgnored : 0) |
                     (o.CtrlCExitCode ? Native.FlagCtrlCExitCode : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in
-            CloseEndMs = o.CloseEndsProcess is { } c ? Math.Max(Ms(c, Native.CloseEndMsMax, nameof(o.CloseEndsProcess)), 1) : 0,
+            CloseEndMs = o.CloseEndsProcess is { } c ? CloseEndMs(c) : 0,
         };
         var wait = new Native.WaitOptions
         {

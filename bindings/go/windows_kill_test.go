@@ -7,12 +7,36 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
+
+// The library's side of SetTrace is Windows'; what it calls is tested here with lines made up as the library makes
+// them.
+func TestATraceLineReachesTheFunctionAndAPanicIsDropped(t *testing.T) {
+	text := []byte("[windows-kill] method=helper-attach attempt=2\x00")
+	line := traceEvent{uint32(unsafe.Sizeof(traceEvent{})), 4120, int32(SigInt), uint32(MethodHelper), 2, 5, 0x01, &text[0]}
+	var got []TraceEvent
+	fn := func(e TraceEvent) { got = append(got, e) }
+	traceFn.Store(&fn)
+	defer traceFn.Store(nil)
+	deliver(&line)
+	panics := func(TraceEvent) { panic("dropped") }
+	traceFn.Store(&panics)
+	deliver(&line)
+	traceFn.Store(nil)
+	deliver(&line)
+	want := TraceEvent{PID: 4120, Signal: SigInt, Method: MethodHelper, Outcome: TraceFailed, Win32Error: 5,
+		OthersMayHaveReceived: true, Text: "[windows-kill] method=helper-attach attempt=2"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("%+v", got)
+	}
+}
 
 func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 	o, w, ok := (*Options)(nil).raw(SigInt)
@@ -28,10 +52,40 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 	if o, _, _ := (&Options{CloseEndsProcess: time.Microsecond}).raw(SigClose); o.closeEndMs != 1 {
 		t.Fatalf("a close within less than 1 ms is 1 ms, not 0 (off): %d", o.closeEndMs)
 	}
+	if o, _, ok := (&Options{CloseEndsProcess: 0}).raw(SigInt); !ok || o.closeEndMs != 0 {
+		t.Fatalf("a zero CloseEndsProcess is not set: %d, %v", o.closeEndMs, ok)
+	}
 	for _, bad := range []Options{{Wait: -time.Second}, {ForceAfter: 50 * 24 * time.Hour}, {CloseEndsProcess: 61 * time.Minute}} {
 		if _, _, ok := bad.raw(SigInt); ok {
 			t.Errorf("%+v was accepted", bad)
 		}
+	}
+}
+
+func TestAnExplanationIsTheLibrarys(t *testing.T) {
+	if size := unsafe.Sizeof(explanation{}); size != 88 { // WK_EXPLANATION_SIZE_4_0
+		t.Fatalf("wk_explanation is %d bytes", size)
+	}
+	e := explanation{status: statusRequested, method: uint32(MethodKernel32), notes: noteCtrlCIgnored | noteSentBreak | noteGUIProgram,
+		machine: 0x8664, subsystem: 3, ignoresCtrlC: 1, othersOnConsole: -1,
+		kernel32: methodCheck{check: 2}, helper: methodCheck{check: 3, reason: 4}, window: methodCheck{check: 3, win32Error: 5}}
+	out, err := e.explained(1236)
+	want := Explanation{
+		Result:  KillResult{PID: 1236, Method: MethodKernel32, Requested: true, CtrlCIgnored: true, SentBreak: true, GUIProgram: true},
+		Machine: 0x8664, Subsystem: 3, CtrlCKnown: true, IgnoresCtrlC: true,
+		Kernel32: MethodCheck{Check: CheckUnsure}, Helper: MethodCheck{Check: CheckRefused, Reason: ReasonSharedConsole},
+		Window: MethodCheck{Check: CheckRefused, Win32Error: 5},
+	}
+	if err != nil || !reflect.DeepEqual(out, want) {
+		t.Fatalf("%+v %v", out, err)
+	}
+	failing := explanation{status: int32(MethodUnavailable), reason: int32(ReasonFlagRequired), ignoresCtrlC: -1, othersOnConsole: -1,
+		terminate: methodCheck{check: 3, reason: 2}}
+	out, err = failing.explained(1236)
+	var wrong *Error
+	if !errors.As(err, &wrong) || wrong.Status != MethodUnavailable || wrong.Reason != ReasonFlagRequired || wrong.PID != 1236 ||
+		out.CtrlCKnown || out.Terminate.Check != CheckRefused || out.Result != (KillResult{}) {
+		t.Fatalf("%+v %v", out, err)
 	}
 }
 
@@ -137,6 +191,17 @@ func TestAnErrorKeepsTheRestOfTheResult(t *testing.T) {
 	}
 }
 
+// A service stop that failed names its method once the stop was asked for, and none before that.
+func TestAFailedServiceStopTellsWhetherItWasAskedFor(t *testing.T) {
+	for used, method := range map[uint32]Method{0x40: MethodService, 0: 0} {
+		_, err := (&processResult{status: int32(System), methodUsed: used, exited: -1}).result()
+		var e *Error
+		if !errors.As(err, &e) || e.Status != System || e.Result.Method != method {
+			t.Fatalf("%#x: %+v", used, err)
+		}
+	}
+}
+
 // Every status and reason in tests/vectors/result-names.json, shared by every package's tests, has the constant of
 // that name and value (NoSuchProcess for no-such-process, ReasonOthersOnConsole for others-on-console).
 func TestNamesEveryStatusAndReasonAsTheVectorsDo(t *testing.T) {
@@ -196,5 +261,45 @@ func TestKillTreeProcessRefusesNil(t *testing.T) {
 	var e *Error
 	if _, err := KillTreeProcess(context.Background(), nil, SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("nil process: %v", err)
+	}
+}
+
+// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+func TestOnlyAnAbsoluteFolderIsUnpackedTo(t *testing.T) {
+	good := []string{`C:\helpers`, `c:/helpers`, `\\server\share`, `//server/share/helpers/`, `\\.a\share`,
+		`C:\` + strings.Repeat("a", 32763)}
+	for _, path := range good {
+		if !isAbsoluteFolder(path) {
+			t.Errorf("refused: %.40s", path)
+		}
+	}
+	bad := []string{"", `C:`, `1:\helpers`, `relative\helpers`, `\no-drive`, `\\server`, `\\server\`, `\\\share`,
+		`\\?\C:\helpers`, `//?/C:/helpers`, `\\.\C:\helpers`, `\\?\UNC\server\share`, `C:\` + strings.Repeat("a", 32767)}
+	for _, path := range bad {
+		if isAbsoluteFolder(path) {
+			t.Errorf("accepted: %.40s", path)
+		}
+	}
+}
+
+// An elevated token, one with uiAccess, and one with a flag that can't be read.
+func TestUIAccessCountsAsElevated(t *testing.T) {
+	const elevation, uiAccess = 20, 26 // TOKEN_INFORMATION_CLASS
+	for _, c := range []struct {
+		set, unreadable uint32
+		want            bool
+	}{{0, 0, false}, {elevation, 0, true}, {uiAccess, 0, true}, {0, elevation, true}, {0, uiAccess, true}} {
+		got := countsAsElevated(func(class uint32) (uint32, error) {
+			switch class {
+			case c.unreadable:
+				return 0, errors.New("unreadable")
+			case c.set:
+				return 1, nil
+			}
+			return 0, nil
+		})
+		if got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
 	}
 }

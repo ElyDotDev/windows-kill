@@ -4,12 +4,13 @@
  * Usage: windows-kill [options] -SIGNAL PID
  *        windows-kill [--wait=MS] [--force-after=MS] --service=NAME   (stop a Windows service, as `sc stop`)
  *   -SIGINT | -2       Ctrl+C
- *   -SIGBREAK | -1     Ctrl+Break
- *   -SIGCLOSE | -3     console close event, to the target only
- *   -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only
+ *   -SIGBREAK | -21    Ctrl+Break
+ *   -SIGCLOSE          console close event, to the target only
+ *   -SIGSHUTDOWN       shutdown event (CTRL_SHUTDOWN_EVENT), to the target only
  *   -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or a close event to a console app
  *   -SIGKILL | -9      forced kill: TerminateProcess (needs --allow-terminate)
- *   -l                 list signals
+ *   -s NAME            the signal by name (-s INT, -s SIGINT, -s 0); names in any case, with or without SIG
+ *   -l                 list signals (alone)
  *   -h                 help, with the version
  *   --version          print the version
  *   --method=LIST      comma-separated: helper, kernel32, window, terminate
@@ -25,6 +26,7 @@
  *   --tree             the process and all its descendants, deepest first, each on its own
  *   --descendants-only         its descendants only
  *   --end-batch-prompt  with --tree or --descendants-only, end a skipped cmd.exe left at its batch prompt
+ *   --explain          say what the send would do and why; nothing is sent
  *   --trace            print each delivery attempt to stderr
  *   --json             print the result as one JSON object on stdout, and nothing else
  *
@@ -32,7 +34,8 @@
  * 5 target not attached to a console; 6 no delivery method succeeded; 7 system error;
  * 8 still running (after --wait, or -SIGCLOSE --close-ends-process could not end it). With --tree or
  * --descendants-only: 0 only if every process got the signal (one that exited meanwhile counts), otherwise the
- * first failure's code; --descendants-only with no child processes is 3.
+ * first failure's code; --descendants-only with no child processes is 3. With --explain: the code of a send that is
+ * known to fail (3, 4 or 6; whether the target has a console, 5, can't be told without a send), otherwise 0.
  *
  * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
  * is also the library's native helper: run with --wk-helper first, it is wk-helper-*.exe instead of
@@ -91,17 +94,17 @@ enum ExitCode : int {
 
 struct SignalName {
     const char* long_name;
-    const char* short_name;
+    const char* short_name; /* the number, as on Linux, macOS or Windows' CRT; nullptr: a signal none of them has */
     wk_signal sig;
     const char* description;
 };
 
 constexpr SignalName kSignals[] = {
     {"-0", "-0", 0, "check that the process exists; nothing is sent"},
-    {"-SIGBREAK", "-1", WK_SIGBREAK, "CTRL + Break"},
+    {"-SIGBREAK", "-21", WK_SIGBREAK, "CTRL + Break"},
     {"-SIGINT", "-2", WK_SIGINT, "CTRL + C"},
-    {"-SIGCLOSE", "-3", WK_SIGCLOSE, "console close event, to the target only"},
-    {"-SIGSHUTDOWN", "-6", WK_SIGSHUTDOWN, "shutdown event, to the target only"},
+    {"-SIGCLOSE", nullptr, WK_SIGCLOSE, "console close event, to the target only"},
+    {"-SIGSHUTDOWN", nullptr, WK_SIGSHUTDOWN, "shutdown event, to the target only"},
     {"-SIGTERM", "-15", WK_SIGTERM, "graceful close: ask the app to close"},
     {"-SIGKILL", "-9", WK_SIGKILL, "forced kill (TerminateProcess; needs --allow-terminate)"},
 };
@@ -118,10 +121,52 @@ constexpr MethodName kMethods[] = {
     {"terminate", WK_METHOD_TERMINATE},
 };
 
+/* Numbers that name another signal elsewhere (and were ours before 4.0.0-beta.22): refused, with what to use. */
+struct OldNumber {
+    const char* arg;
+    const char* hint;
+};
+
+constexpr OldNumber kOldNumbers[] = {
+    {"-1", "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21"},
+    {"-3",
+     "SIGQUIT on Linux and macOS; the nearest here is Ctrl+Break, -SIGBREAK. The console close event is -SIGCLOSE"},
+    {"-6", "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN"},
+};
+
+/* ASCII only, so no locale can change what a signal name matches. */
+bool same_ignoring_case(const char* a, const char* b) {
+    const auto upper = [](char c) {
+        return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+    };
+    for (; *a != '\0' && upper(*a) == upper(*b); ++a, ++b) {
+    }
+    return upper(*a) == upper(*b);
+}
+
+/*
+ * The signal `text` names: what follows the dash of -SIGNAL, or the argument of -s. A number as written (2, not 02),
+ * or a name in any case, with or without SIG, as POSIX kill takes it: INT, int, SIGINT, sigint.
+ */
 const SignalName* find_signal(const char* text) {
+    const char* name =
+        (text[0] == 'S' || text[0] == 's') && (text[1] == 'I' || text[1] == 'i') && (text[2] == 'G' || text[2] == 'g')
+            ? text + 3
+            : text;
     for (const SignalName& s : kSignals) {
-        if (std::strcmp(text, s.long_name) == 0 || std::strcmp(text, s.short_name) == 0) {
+        if ((s.short_name != nullptr && std::strcmp(text, s.short_name + 1) == 0) ||
+            (s.long_name[1] == 'S' && *name != '\0' && same_ignoring_case(name, s.long_name + 4))) {
             return &s;
+        }
+    }
+    return nullptr;
+}
+
+/* `text` as find_signal takes it. */
+const char* old_number_hint(const char* text) {
+    for (const OldNumber& o : kOldNumbers) {
+        if (std::strcmp(text, o.arg + 1) == 0) {
+            return o.hint;
         }
     }
     return nullptr;
@@ -201,11 +246,11 @@ void print_help() {
                 "Or stop a Windows service, as `sc stop` does: windows-kill --service=NAME\n"
                 "Options:\n"
                 "  -SIGINT | -2       CTRL + C, to the target only (see --allow-console-wide)\n"
-                "  -SIGBREAK | -1     CTRL + Break, to the target only (see --allow-console-wide)\n"
-                "  -SIGCLOSE | -3     console close event (CTRL_CLOSE_EVENT), to the target only. If its\n"
+                "  -SIGBREAK | -21    CTRL + Break, to the target only (see --allow-console-wide)\n"
+                "  -SIGCLOSE          console close event (CTRL_CLOSE_EVENT), to the target only. If its\n"
                 "                     handler returns TRUE, the process keeps running unless\n"
                 "                     --close-ends-process is given\n"
-                "  -SIGSHUTDOWN | -6  shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when\n"
+                "  -SIGSHUTDOWN       shutdown event (CTRL_SHUTDOWN_EVENT), to the target only, as when\n"
                 "                     Windows shuts down or a container stops. .NET apps on the Generic\n"
                 "                     Host (ASP.NET Core) stop gracefully on it\n"
                 "  -l                 list of signal types\n"
@@ -216,6 +261,8 @@ void print_help() {
                 "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
                 "  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it\n"
                 "                     exists but this account can't open it. Only --json goes with it\n"
+                "  -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,\n"
+                "                     or -s 0. Names go in any case, with or without SIG: -INT, -int\n"
                 "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
                 "                     The list is used as given; --allow-* adds a method only without it\n"
                 "  --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows\n"
@@ -248,7 +295,8 @@ void print_help() {
                 "  --tree             signal the process and all its descendants (children, their\n"
                 "                     children...), deepest first, each to it alone. Exit 0 only if all\n"
                 "                     got it. A cmd.exe with child processes is skipped for Ctrl+C\n"
-                "                     and Ctrl+Break (it goes on when they exit). Not with\n"
+                "                     and Ctrl+Break (it goes on when they exit). When one is ended by\n"
+                "                     force, what it started meanwhile is ended too. Not with\n"
                 "                     --allow-console-wide or --close-ends-process\n"
                 "  --descendants-only signal its descendants only; exit 3 if it has none\n"
                 "  --end-batch-prompt  with --tree or --descendants-only: if a child of a skipped cmd.exe\n"
@@ -259,6 +307,12 @@ void print_help() {
                 "                     service name, as `sc query` shows) through the Service Control\n"
                 "                     Manager. --wait waits for it to stop; --force-after ends its\n"
                 "                     process, if it has one of its own. Usually needs admin rights\n"
+                "  --explain          say what the send would do and why, and send nothing: is the\n"
+                "                     process there, does it ignore Ctrl+C, which methods would be\n"
+                "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
+                "                     code it would fail with. No promise: the process can change.\n"
+                "                     Not with --wait, --force-after, --tree, --descendants-only,\n"
+                "                     --service, --trace or -0\n"
                 "  --trace            print each delivery attempt to stderr\n"
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
                 "                     code is the same\n"
@@ -270,7 +324,11 @@ void print_help() {
 void print_list() {
     std::printf("Available signal types\n");
     for (const SignalName& s : kSignals) {
-        std::printf("\t(%s) (%s) : %s\n", s.short_name + 1, s.long_name + 1, s.description);
+        if (s.short_name == nullptr) {
+            std::printf("\t(%s) : %s\n", s.long_name + 1, s.description); /* a name only: no number */
+        } else {
+            std::printf("\t(%s) (%s) : %s\n", s.short_name + 1, s.long_name + 1, s.description);
+        }
     }
 }
 
@@ -336,6 +394,25 @@ wk_signal sent_signal(const wk_process_result& result, wk_signal sig) {
     return (result.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : sig;
 }
 
+/* What the option that would help says, for the failures that have one; nullptr for the others. */
+const char* failure_hint(wk_reason reason, wk_signal sig) {
+    if (reason == WK_REASON_OTHERS_ON_CONSOLE) {
+        return "the target can't be signaled alone, and other processes share its console. --allow-console-wide "
+               "signals all of them (try --trace).";
+    }
+    if (reason == WK_REASON_FLAG_REQUIRED && sig == WK_SIGKILL) {
+        return "-SIGKILL needs --allow-terminate.";
+    }
+    if (reason == WK_REASON_FLAG_REQUIRED && sig == WK_SIGTERM) {
+        return "the app has no visible window. --allow-end-session asks it to close the way an installer does.";
+    }
+    if (reason == WK_REASON_NO_WINDOW && sig == WK_SIGTERM) {
+        return "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
+               "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).";
+    }
+    return nullptr;
+}
+
 void print_result(const wk_process_result& result, wk_signal asked, unsigned long pid) {
     const wk_signal sig = sent_signal(result, asked);
     if (result.status == WK_REQUESTED) {
@@ -384,24 +461,21 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
             std::fprintf(stderr, "Error: the target process isn't attached to a console this tool can reach.\n");
             break;
         case WK_ERR_METHOD_UNAVAILABLE:
-            if (result.reason == WK_REASON_OTHERS_ON_CONSOLE) {
-                std::fprintf(stderr, "Error: the target can't be signaled alone, and other processes share its "
-                                     "console. --allow-console-wide signals all of them (try --trace).\n");
-            } else if (result.reason == WK_REASON_FLAG_REQUIRED && sig == WK_SIGKILL) {
-                std::fprintf(stderr, "Error: -SIGKILL needs --allow-terminate.\n");
-            } else if (result.reason == WK_REASON_FLAG_REQUIRED && sig == WK_SIGTERM) {
-                std::fprintf(stderr, "Error: the app has no visible window. --allow-end-session asks it to close "
-                                     "the way an installer does.\n");
-            } else if (result.reason == WK_REASON_NO_WINDOW && sig == WK_SIGTERM) {
-                std::fprintf(stderr, "Error: the target has no window that SIGTERM can close. If it has no "
-                                     "top-level window at all and runs a message loop, --allow-thread-quit posts "
-                                     "WM_QUIT to it (no help for a window that ignores WM_CLOSE).\n");
+            if (const char* hint = failure_hint(result.reason, sig); hint != nullptr) {
+                std::fprintf(stderr, "Error: %s\n", hint);
             } else {
                 std::fprintf(stderr, "Error: no delivery method succeeded: %s (try --trace).\n",
                              wk_reason_string(result.reason));
             }
             break;
         default:
+            if (pid == 0) { /* a tree's entry for no process (see wk_send_tree) */
+                std::fprintf(stderr,
+                             "Error: can't look for children started later, so some may still be running (win32 error "
+                             "%lu).\n",
+                             static_cast<unsigned long>(result.win32_error));
+                break;
+            }
             std::fprintf(stderr, "Error: %s (win32 error %lu)\n", wk_status_string(result.status),
                          static_cast<unsigned long>(result.win32_error));
             break;
@@ -498,6 +572,169 @@ int run_exists(uint32_t pid) {
     return exit_for(r.status);
 }
 
+/* The machine's --json name, and what the text calls it; nullptr for one that isn't known. */
+struct MachineName {
+    uint32_t machine; /* IMAGE_FILE_MACHINE_* */
+    const char* key;
+    const char* text;
+};
+constexpr MachineName kMachines[] = {
+    {0x8664, "x64", "64-bit"},
+    {0x014C, "x86", "32-bit"},
+    {0xAA64, "arm64", "ARM64"},
+    {0x01C4, "arm", "32-bit ARM"},
+};
+
+const MachineName* find_machine(uint32_t machine) {
+    for (const MachineName& m : kMachines) {
+        if (m.machine == machine) {
+            return &m;
+        }
+    }
+    return nullptr;
+}
+
+/* "gui" or "console" (IMAGE_SUBSYSTEM_WINDOWS_GUI and _CUI); nullptr for another, or one that couldn't be read. */
+const char* program_key(uint32_t subsystem) {
+    return subsystem == 2 ? "gui" : subsystem == 3 ? "console" : nullptr;
+}
+
+struct NamedCheck {
+    const char* method;
+    const wk_method_check& check;
+};
+
+void print_explained_json(const wk_explanation& e, wk_signal asked, uint32_t pid, wk_signal sig,
+                          std::span<const NamedCheck> checks) {
+    static const char* const kCheckKeys[] = {"not-tried", "passed", "unsure", "refused"};
+    const MachineName* machine = find_machine(e.machine);
+    std::printf("{\"sent\":false,\"pid\":%lu,\"signal\":\"%s\",\"would_send\":", static_cast<unsigned long>(pid),
+                signal_name(asked));
+    print_json_text(wk_succeeded(e.status) ? signal_name(sig) : nullptr);
+    std::printf(",\"status\":\"%s\",\"method\":", status_key(e.status));
+    print_json_text(e.method != 0 ? method_name(e.method) : nullptr);
+    std::printf(",\"reason\":");
+    print_json_text(reason_key(e.reason));
+    std::printf(",\"win32_error\":%lu,\"machine\":", static_cast<unsigned long>(e.win32_error));
+    print_json_text(machine != nullptr ? machine->key : nullptr);
+    std::printf(",\"program\":");
+    print_json_text(program_key(e.subsystem));
+    std::printf(",\"ctrl_c_ignored\":%s,\"others_on_console\":\"not-checked\",\"methods\":{",
+                e.ignores_ctrl_c < 0 ? "null" : json_bool(e.ignores_ctrl_c != 0));
+    const char* separator = "";
+    for (const NamedCheck& c : checks) {
+        std::printf("%s\"%s\":{\"check\":\"%s\",\"reason\":", separator, c.method,
+                    c.check.check < std::size(kCheckKeys) ? kCheckKeys[c.check.check] : "refused");
+        print_json_text(reason_key(c.check.reason));
+        std::printf(",\"win32_error\":%lu}", static_cast<unsigned long>(c.check.win32_error));
+        separator = ",";
+    }
+    std::printf("}}\n");
+}
+
+/* The line on the target: its architecture, its kind, and Ctrl+C. */
+void print_target(const wk_explanation& e, unsigned long pid) {
+    const MachineName* machine = find_machine(e.machine);
+    const char* program = e.subsystem == 2 ? "GUI program" : e.subsystem == 3 ? "console program" : "program";
+    std::printf("PID %lu: %s%s%s. ", pid, machine != nullptr ? machine->text : "", machine != nullptr ? " " : "",
+                program);
+    std::printf("%s\n", e.ignores_ctrl_c < 0    ? "Whether it ignores Ctrl+C can't be read."
+                        : e.ignores_ctrl_c != 0 ? "It ignores Ctrl+C."
+                                                : "It doesn't ignore Ctrl+C.");
+}
+
+/* The line on the send as a whole. `unsure`: only the attempt tells whether the first method works. `close_end_ms`:
+   --close-ends-process, or 0. */
+void print_would(const wk_explanation& e, wk_signal sig, bool unsure, uint32_t close_end_ms) {
+    if (!wk_succeeded(e.status)) {
+        if (const char* hint = failure_hint(e.reason, sig); hint != nullptr) {
+            std::printf("Would fail: %s\n", hint);
+            return;
+        }
+        std::printf("Would fail: %s", wk_status_string(e.status));
+        if (e.reason != WK_REASON_NONE) {
+            std::printf(": %s", wk_reason_string(e.reason));
+        }
+        if (e.win32_error != 0) {
+            std::printf(" (win32 error %lu)", static_cast<unsigned long>(e.win32_error));
+        }
+        std::printf(".\n");
+        return;
+    }
+    std::printf("Would %s %s with: %s.", unsure ? "try to send" : "send", signal_name(sig), method_name(e.method));
+    if ((e.notes & WK_NOTE_SENT_BREAK) != 0) {
+        std::printf(" Not SIGINT, which it ignores (--break-if-ctrl-c-ignored).");
+    } else if ((e.notes & WK_NOTE_CTRL_C_IGNORED) != 0) {
+        std::printf(" Nothing would happen: use -SIGBREAK, or --break-if-ctrl-c-ignored.");
+    }
+    const bool acts = (e.notes & WK_NOTE_CTRL_C_IGNORED) == 0 || (e.notes & WK_NOTE_SENT_BREAK) != 0;
+    if ((e.notes & WK_NOTE_GUI_PROGRAM) != 0 && acts) {
+        std::printf(" Unless this GUI program set up a Ctrl handler of its own, Windows would end it at once, without "
+                    "asking it to save: -SIGTERM asks it to close.");
+    }
+    if (e.status == WK_REQUESTED) {
+        std::printf(" The app may still refuse.");
+    }
+    if (close_end_ms != 0) {
+        std::printf(" Then its process would be ended, once its handler returns or after %lu ms.",
+                    static_cast<unsigned long>(close_end_ms));
+    }
+    std::printf("\n");
+}
+
+/* --explain: what the send would do (wk_explain); nothing is sent. Returns the exit code. */
+int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
+    wk_explanation e{};
+    wk_explain(pid, asked, &opts, &e);
+    const wk_signal sig = (e.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : asked;
+    const NamedCheck checks[] = {
+        {"kernel32", e.kernel32}, {"helper", e.helper}, {"window", e.window}, {"terminate", e.terminate}};
+    if (g_json) {
+        print_explained_json(e, asked, pid, sig, checks);
+        return exit_for(e.status);
+    }
+    /* All zero: it doesn't exist, or can't be opened, and so nothing is known of it. */
+    bool opened = false;
+    bool unsure = false;
+    for (const NamedCheck& c : checks) {
+        opened = opened || c.check.check != WK_CHECK_NOT_TRIED;
+        unsure = unsure || (c.check.check == WK_CHECK_UNSURE && std::strcmp(c.method, method_name(e.method)) == 0);
+    }
+    opened = opened || e.machine != 0 || e.subsystem != 0;
+    if (opened) {
+        print_target(e, static_cast<unsigned long>(pid));
+    }
+    print_would(e, sig, unsure, opts.close_end_ms);
+    if (opened) {
+        bool first = true;
+        for (const NamedCheck& c : checks) {
+            std::printf("  %-10s ", c.method);
+            switch (c.check.check) {
+                case WK_CHECK_PASSED:
+                case WK_CHECK_UNSURE:
+                    std::printf("would be tried %s%s\n", first ? "first" : "if those before it fail",
+                                c.check.check == WK_CHECK_UNSURE ? "; only the attempt tells whether it works" : "");
+                    first = false;
+                    break;
+                case WK_CHECK_REFUSED:
+                    if (c.check.reason != WK_REASON_NONE || c.check.win32_error == 0) {
+                        const char* reason = reason_key(c.check.reason);
+                        std::printf("would not send (%s)\n", reason != nullptr ? reason : "not-supported");
+                    } else {
+                        std::printf("would fail (win32 error %lu)\n", static_cast<unsigned long>(c.check.win32_error));
+                    }
+                    break;
+                default:
+                    std::printf("not enabled\n");
+                    break;
+            }
+        }
+        std::printf("Others on its console: not checked.\n");
+    }
+    std::printf("Nothing was sent.\n");
+    return exit_for(e.status);
+}
+
 #if defined(_WIN32)
 /*
  * Turns on the debug privilege (SeDebugPrivilege) for this process, if its user has it (administrators, elevated):
@@ -589,9 +826,11 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         std::printf("{\"ok\":%s,\"requested\":%s,\"service\":", json_bool(wk_succeeded(r.status)),
                     json_bool(r.status == WK_REQUESTED));
         print_json_wide(wide); /* caller text: escaped */
-        std::printf(",\"pid\":%lu,\"status\":\"%s\",\"win32_error\":%lu,\"exited\":%s,\"forced\":%s}\n",
-                    static_cast<unsigned long>(r.pid), status_key(r.status), static_cast<unsigned long>(r.win32_error),
-                    r.exited < 0 ? "null" : json_bool(r.exited == 1), json_bool(r.forced != 0));
+        std::printf(",\"pid\":%lu,\"method\":", static_cast<unsigned long>(r.pid));
+        print_json_text(r.method_used == WK_METHOD_SERVICE_CONTROL ? "service" : nullptr); /* no --method: not listed */
+        std::printf(",\"status\":\"%s\",\"win32_error\":%lu,\"exited\":%s,\"forced\":%s}\n", status_key(r.status),
+                    static_cast<unsigned long>(r.win32_error), r.exited < 0 ? "null" : json_bool(r.exited == 1),
+                    json_bool(r.forced != 0));
         return code;
     }
     if (!wk_succeeded(r.status)) {
@@ -600,6 +839,18 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         return code;
     }
     std::printf("Stop requested. service: %s | pid: %lu\n", shown.c_str(), static_cast<unsigned long>(r.pid));
+    if (r.win32_error != 0) { /* asked, but with no answer: see wk_stop_service */
+        const bool tried = r.win32_error != ERROR_SERVICE_REQUEST_TIMEOUT && r.win32_error != ERROR_BROKEN_PIPE;
+        std::fprintf(stderr, "Service %s %s (win32 error %lu).\n", shown.c_str(),
+                     tried ? "did not answer the stop, and its process could not be ended"
+                     : r.win32_error == ERROR_BROKEN_PIPE ? "ended its process while it handled the stop"
+                                                          : "did not answer the stop in time",
+                     static_cast<unsigned long>(r.win32_error));
+        if (!tried && force_after_ms >= 0 && r.forced == 0 && r.exited == 0) {
+            std::fprintf(stderr,
+                         "Nothing was ended: the service does not report that it is stopping in that process.\n");
+        }
+    }
     if (r.forced != 0) {
         std::printf("Service %s had not stopped after %ld ms: its process was ended.\n", shown.c_str(), force_after_ms);
     }
@@ -626,6 +877,7 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
                                    (end_prompt ? WK_TREE_END_BATCH_PROMPT : 0u)};
     wk_process_result* array = nullptr;
     wk_tree_result tree{};
+    tree.entry_size = sizeof(wk_process_result); /* the array is indexed below */
     wk_send_tree(pid, sig, &opts, &wait, nullptr, &array, &tree);
     /* The library's array as it is: a copy could fail to allocate after the tree was signaled. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(array, wk_free_results);
@@ -664,6 +916,10 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     const auto waited_for = [](const wk_process_result& e) {
         return e.skipped != 0 || wk_succeeded(e.status);
     };
+    /* Started after the listing, under a process --force-after ended: ended too, never sent the signal. */
+    const auto late = [sig](const wk_process_result& e) {
+        return sig != WK_SIGKILL && e.status == WK_OK && e.method_used == WK_METHOD_TERMINATE;
+    };
     for (const wk_process_result& entry : entries) {
         const unsigned long entry_pid = entry.pid;
         if (entry.skipped != 0) {
@@ -686,6 +942,12 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
             }
             continue;
         }
+        if (late(entry)) {
+            if (!g_json) {
+                std::printf("Process %lu was started during the call by one that was ended: ending it.\n", entry_pid);
+            }
+            continue;
+        }
         if (!g_json) {
             print_result(entry, sig, entry_pid);
         }
@@ -697,7 +959,7 @@ int run_tree(uint32_t pid, wk_signal sig, const wk_options& opts, bool include_t
     if (wait_requested) {
         if (force_after_ms >= 0) {
             for (const wk_process_result& entry : entries) {
-                if (waited_for(entry)) {
+                if (waited_for(entry) && !late(entry)) {
                     report_force(entry, static_cast<unsigned long>(force_after_ms));
                 }
             }
@@ -739,6 +1001,7 @@ int run(int argc, char* argv[]) {
     bool tree = false;             /* --tree */
     bool children = false;         /* --descendants-only */
     bool end_prompt = false;       /* --end-batch-prompt */
+    bool explain = false;          /* --explain */
     const char* service = nullptr; /* --service=NAME */
 
     for (int i = 1; i < argc; ++i) {
@@ -754,6 +1017,10 @@ int run(int argc, char* argv[]) {
             return kOk;
         }
         if (std::strcmp(arg, "-l") == 0) {
+            if (argc != 2) { /* leaves room to give -l an argument later (kill -l N), and --json a list */
+                std::fprintf(stderr, "-l goes alone, with no other argument. Use -h for help.\n");
+                return kUsage;
+            }
             print_list();
             return kOk;
         }
@@ -839,6 +1106,10 @@ int run(int argc, char* argv[]) {
             end_prompt = true;
             continue;
         }
+        if (std::strcmp(arg, "--explain") == 0) {
+            explain = true;
+            continue;
+        }
         if (std::strcmp(arg, "--trace") == 0) {
             flags |= WK_FLAG_DEBUG_TRACE;
             continue;
@@ -852,9 +1123,30 @@ int run(int argc, char* argv[]) {
             return kUsage;
         }
         if (arg[0] == '-') {
-            const SignalName* found = find_signal(arg);
+            /* -s NAME as POSIX kill takes it: a name, or 0. -s never means anything else. */
+            const bool after_s = std::strcmp(arg, "-s") == 0;
+            if (after_s && ++i == argc) {
+                std::fprintf(stderr, "-s needs a signal name, as in -s INT. Use -h for help.\n");
+                return kUsage;
+            }
+            const char* text = after_s ? argv[i] : arg + 1;
+            const std::string shown = after_s ? std::string("-s ") + text : std::string(arg);
+            const SignalName* found = find_signal(text);
+            const char* hint = found == nullptr ? old_number_hint(text) : nullptr;
+            if (hint != nullptr) {
+                std::fprintf(stderr, "Signal type %s not supported: %s is %s. Use -h for help.\n", shown.c_str(),
+                             after_s ? text : arg, hint);
+                return kUsage;
+            }
+            if (found != nullptr && after_s && found->sig != 0 && text[0] >= '0' && text[0] <= '9') {
+                std::fprintf(stderr,
+                             "Signal type %s not supported: -s takes a name, as POSIX kill does (-s %s), or 0. "
+                             "A number goes alone: %s. Use -h for help.\n",
+                             shown.c_str(), found->long_name + 4, found->short_name);
+                return kUsage;
+            }
             if (found == nullptr) {
-                std::fprintf(stderr, "Signal type %s not supported. Use -h for help.\n", arg);
+                std::fprintf(stderr, "Signal type %s not supported. Use -h for help.\n", shown.c_str());
                 return kUsage;
             }
             if (signal != nullptr) {
@@ -869,6 +1161,13 @@ int run(int argc, char* argv[]) {
             return kUsage;
         }
         pid_text = arg;
+    }
+
+    if (explain && (service != nullptr || tree || children || end_prompt || wait_requested || force_after_ms >= 0 ||
+                    (flags & WK_FLAG_DEBUG_TRACE) != 0 || (signal != nullptr && signal->sig == 0))) {
+        std::fprintf(stderr, "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
+                             "--descendants-only, --end-batch-prompt, --service, --trace or -0. Use -h for help.\n");
+        return kUsage;
     }
 
 #if defined(_WIN32)
@@ -976,6 +1275,9 @@ int run(int argc, char* argv[]) {
 
     const uint32_t pid = static_cast<uint32_t>(parsed);
     wk_options opts{sizeof(wk_options), methods, flags, close_end_ms};
+    if (explain) {
+        return run_explain(pid, signal->sig, opts);
+    }
     if (tree || children) {
 #if defined(_WIN32)
         return run_tree(pid, signal->sig, opts, tree, end_prompt, wait_requested, wait_ms, force_after_ms);

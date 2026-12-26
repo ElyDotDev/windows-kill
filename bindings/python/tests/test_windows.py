@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import sysconfig
+import threading
 import time
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from helpers import (
     IS_WINDOWS,
     NO_SUCH_PID,
     PYTHON,
+    cleanup,
     logged,
     scratch,
     start_child,
@@ -43,6 +45,16 @@ def test_the_library_and_its_helpers_are_in_place() -> None:
     }[sysconfig.get_platform()]
     directory = Path(wk.__file__).parent / "_bin"
     assert sorted(p.name for p in directory.iterdir()) == sorted(["windows_kill.dll", *helpers])
+
+
+def test_cleanup_ends_a_process_known_only_by_its_pid() -> None:
+    _, started, _ = start_child(depth=1)
+    assert all(is_running(pid) for pid in started)
+    cleanup(started)
+    deadline = time.monotonic() + 5
+    while any(is_running(pid) for pid in started) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not any(is_running(pid) for pid in started)
 
 
 def test_sigint_reaches_the_target_once(pids: list[int]) -> None:
@@ -114,6 +126,23 @@ def test_sigkill_terminates(pids: list[int]) -> None:
     assert process.wait(15) == 0xC000013A
 
 
+def test_the_trace_goes_to_set_traces_callback_on_the_sending_thread(pids: list[int]) -> None:
+    process, started, _ = start_child()
+    pids.extend(started)
+    lines: list[tuple[wk.TraceEvent, int]] = []
+    wk.set_trace(lambda e: lines.append((e, threading.get_ident())) if e.pid == started[0] else None)
+    try:
+        result = wk.kill(process, "SIGINT", trace=True)  # no wait: sent from this thread
+    finally:
+        wk.set_trace(None)
+    assert process.wait(15) == 0
+    delivered = [e for e, _ in lines if e.outcome == "delivered"]
+    assert len(delivered) == 1, lines
+    assert (delivered[0].method, delivered[0].signal) == (result.method, "SIGINT")
+    assert delivered[0].text.startswith("[windows-kill] method="), lines
+    assert all(thread == threading.get_ident() for _, thread in lines)
+
+
 def test_sigshutdown_through_kernel32(pids: list[int]) -> None:
     process, pid = start_stays()
     pids.append(pid)
@@ -121,6 +150,25 @@ def test_sigshutdown_through_kernel32(pids: list[int]) -> None:
     assert result.method == "kernel32"
     assert result.exited is True
     assert process.wait(15) == 0xC000013A, "no handler for it: Windows' default ends the process"
+
+
+def test_explain_says_what_a_send_would_do_and_sends_nothing(pids: list[int]) -> None:
+    process, started, log = start_child()
+    pids.extend(started)
+    e = wk.explain(process, "SIGINT")
+    assert (e.ok, e.status, e.method, e.pid, e.signal) == (True, "ok", "kernel32", started[0], "SIGINT")
+    assert e.kernel32.check == "passed"
+    assert e.terminate.check == "not-tried"
+    assert (e.subsystem, e.others_on_console) == (3, None)
+    assert e.machine != 0
+    killing = wk.explain(process, "SIGKILL")
+    assert (killing.method, killing.terminate.check) == ("terminate", "passed")
+    gone = wk.explain(NO_SUCH_PID, "SIGINT")
+    assert (gone.ok, gone.status, gone.kernel32.check) == (False, "no-such-process", "not-tried")
+    assert wk.explain(NO_SUCH_PID, "SIGHUP").status == "invalid-argument"
+    time.sleep(0.5)
+    assert process.poll() is None
+    assert logged(log) == []
 
 
 def test_wait_times_out_when_the_process_stays(pids: list[int]) -> None:
@@ -446,7 +494,11 @@ def test_stop_service_of_a_missing_service() -> None:
         wk.stop_service("wk-no-such-service-here")
     assert isinstance(raised.value, ProcessLookupError)
     assert raised.value.win32_error == 1060
+    with pytest.raises(ProcessLookupError):
+        asyncio.run(wk.stop_service_async("wk-no-such-service-here"))
     result = wk.stop_service("wk-no-such-service-here", reject=False)
+    assert asyncio.run(wk.stop_service_async("wk-no-such-service-here", reject=False)) == result
     assert not result.ok
     assert result.status == "no-such-process"
+    assert result.method is None, "nothing was asked"
     assert result.win32_error == 1060

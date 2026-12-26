@@ -1,18 +1,25 @@
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "windows_kill.h"
 
 #if defined(_WIN32)
 #  include <windows.h>
+#  include <io.h>
 #  include <sddl.h>
+#else
+#  include <unistd.h>
 #endif
 
 #include "../src/common/console_join.hpp"
 #include "../src/common/helper_codes.hpp"
+#include "../src/core/abi.hpp"
+#include "../src/core/descendants.hpp"
 #include "../src/core/dispatch.hpp"
 #include "../src/core/process_util.hpp"
 #include "../src/core/strategies.hpp"
@@ -83,6 +90,8 @@ void test_status_strings() {
  * on Windows the call stops at WK_ERR_NO_SUCH_PROCESS, elsewhere no method exists.
  */
 constexpr std::uint32_t kNoSuchPid = 0x7FFFFFF0u;
+/* INVALID_HANDLE_VALUE, off Windows too. */
+void* const kInvalidHandle = reinterpret_cast<void*>(static_cast<std::intptr_t>(-1));
 
 void test_rejects_pid_zero() {
     wk_result r = send_pid(0, WK_SIGINT, nullptr);
@@ -103,10 +112,13 @@ void test_rejects_pid_with_low_bits() {
 void test_rejects_unknown_signal() {
     wk_result r = send_pid(kNoSuchPid, 42, nullptr);
     CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
-    for (const wk_signal unknown : {0, 4, 5, 7}) { /* around WK_SIGSHUTDOWN */
+    /* 1, 3 and 6 were SIGBREAK, SIGCLOSE and SIGSHUTDOWN before 4.0.0-beta.22; the rest are around the others. */
+    for (const wk_signal unknown : {0, 1, 3, 6, 20, 22, 0x100, 0x103}) {
         CHECK(send_pid(kNoSuchPid, unknown, nullptr).status == WK_ERR_INVALID_ARGUMENT);
     }
-    CHECK(send_pid(kNoSuchPid, WK_SIGSHUTDOWN, nullptr).status != WK_ERR_INVALID_ARGUMENT);
+    for (const wk_signal known : {WK_SIGBREAK, WK_SIGCLOSE, WK_SIGSHUTDOWN}) {
+        CHECK(send_pid(kNoSuchPid, known, nullptr).status != WK_ERR_INVALID_ARGUMENT);
+    }
 }
 
 void test_rejects_short_options_struct() {
@@ -128,6 +140,9 @@ void test_open_descendants_arguments() {
     CHECK(wk_open_descendants(kNoSuchPid, handles, 2, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_open_descendants(kNoSuchPid, nullptr, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_open_descendants_handle(nullptr, handles, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    count = 7;
+    CHECK(wk_open_descendants_handle(kInvalidHandle, handles, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(count == 0);
 #if defined(_WIN32)
     CHECK(wk_open_descendants(kNoSuchPid, nullptr, 0, &count, nullptr) == WK_ERR_NO_SUCH_PROCESS);
 #endif
@@ -140,6 +155,34 @@ void test_open_descendants_arguments() {
 void test_rejects_close_end_ms_over_max() {
     wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, WK_CLOSE_END_MS_MAX + 1};
     CHECK(send_pid(kNoSuchPid, WK_SIGCLOSE, &opts).status == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* close_end_ms is for WK_SIGCLOSE: with another signal it is refused by every call, 0 (off) never. */
+void test_close_end_ms_needs_sigclose() {
+    wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 1};
+    int not_a_process = 0; /* never looked at: the options come first */
+    for (const wk_signal sig : {WK_SIGBREAK, WK_SIGINT, WK_SIGSHUTDOWN, WK_SIGTERM, WK_SIGKILL}) {
+        for (const std::uint32_t ms : {1u, WK_CLOSE_END_MS_MAX}) {
+            opts.close_end_ms = ms;
+            wk_process_result r{};
+            wk_process_result* entries = nullptr;
+            wk_tree_result t{};
+            CHECK(send_pid(kNoSuchPid, sig, &opts).status == WK_ERR_INVALID_ARGUMENT);
+            CHECK(send_handle(&not_a_process, sig, &opts).status == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_wait(kNoSuchPid, sig, &opts, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_wait_handle(&not_a_process, sig, &opts, nullptr, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_tree(kNoSuchPid, sig, &opts, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_tree_handle(&not_a_process, sig, &opts, nullptr, nullptr, &entries, &t) ==
+                  WK_ERR_INVALID_ARGUMENT);
+        }
+        opts.close_end_ms = 0;
+        CHECK(send_pid(kNoSuchPid, sig, &opts).status != WK_ERR_INVALID_ARGUMENT);
+    }
+    for (const std::uint32_t ms : {0u, 1u, WK_CLOSE_END_MS_MAX}) {
+        opts.close_end_ms = ms;
+        CHECK(send_pid(kNoSuchPid, WK_SIGCLOSE, &opts).status != WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait(kNoSuchPid, WK_SIGCLOSE, &opts, nullptr, nullptr, nullptr) != WK_ERR_INVALID_ARGUMENT);
+    }
 }
 
 /*
@@ -447,6 +490,38 @@ void test_machines_match() {
     CHECK(!machines_match(0, 0, 0, false, true));
 }
 
+/* Windows without IsWow64Process2 (Server 2016): IsWow64Process and the native architecture. */
+void test_machine_from_wow64() {
+    using wk::core::machine_from_wow64;
+    using wk::core::machine_of_architecture;
+    constexpr unsigned short amd64 = 0x8664;
+    constexpr unsigned short i386 = 0x014c;
+    constexpr unsigned short arm64 = wk::core::kMachineArm64;
+    CHECK(machine_of_architecture(9) == amd64);
+    CHECK(machine_of_architecture(0) == i386);
+    CHECK(machine_of_architecture(12) == arm64);
+    CHECK(machine_of_architecture(5) == 0);      /* ARM32 */
+    CHECK(machine_of_architecture(0xFFFF) == 0); /* PROCESSOR_ARCHITECTURE_UNKNOWN */
+    CHECK(machine_from_wow64(amd64, false) == amd64);
+    CHECK(machine_from_wow64(amd64, true) == i386);
+    CHECK(machine_from_wow64(i386, false) == i386);
+    CHECK(machine_from_wow64(i386, true) == 0);
+    /* ARM64: x64 emulated and native ARM64 aren't WOW64, and a WOW64 one may be x86 or ARM32. */
+    CHECK(machine_from_wow64(arm64, false) == 0);
+    CHECK(machine_from_wow64(arm64, true) == 0);
+    CHECK(machine_from_wow64(0, false) == 0);
+#if defined(_WIN32)
+    /* This Windows has IsWow64Process2: the fallback must give its answers. Exact on x64 and x86 Windows only. */
+    const unsigned short native = wk::core::native_machine();
+    if (native == amd64 || native == i386) {
+        CHECK(wk::core::native_machine_without_wow64_2() == native);
+        CHECK(wk::core::running_machine_without_wow64_2(GetCurrentProcess()) == wk::core::self_machine());
+    } else {
+        std::printf("machine fallback against IsWow64Process2: skipped, not x64 or x86 Windows\n");
+    }
+#endif
+}
+
 /*
  * Method and flag bits this version doesn't define, the reserved ones of removed methods included,
  * are refused before anything runs. The defined ones get past the check.
@@ -655,13 +730,22 @@ void test_routine_mismatch_is_reported() {
     CHECK(r.reason == WK_REASON_ROUTINE_MISMATCH);
 }
 
-/* SIGKILL without WK_FLAG_ALLOW_TERMINATE says the flag is required, though terminate never ran. */
+/*
+ * SIGKILL without WK_FLAG_ALLOW_TERMINATE says that the flag is required only if adding it would help: with the default
+ * methods, or a list with TERMINATE in it. Nothing can be sent: without the flag, terminate itself refuses.
+ */
 void test_sigkill_without_flag() {
     using namespace wk::core;
+    const auto unsupported = [](const Request&) {
+        return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+    };
     const Strategy table[] = {
-        {WK_METHOD_WINDOW_CLOSE, "unsupported",
-         [](const Request&) {
-             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+        {WK_METHOD_KERNEL32_LOOKUP, "unsupported", unsupported},
+        {WK_METHOD_TERMINATE, "terminate",
+         [](const Request& request) {
+             return Outcome{Attempt::NotAttempted, 0,
+                            (request.flags & WK_FLAG_ALLOW_TERMINATE) == 0 ? WK_REASON_FLAG_REQUIRED
+                                                                           : WK_REASON_NOT_SUPPORTED};
          }},
     };
 #if defined(_WIN32)
@@ -669,13 +753,27 @@ void test_sigkill_without_flag() {
 #else
     const std::uint32_t pid = 1234;
 #endif
-    const wk_result r = dispatch_send_with(Request{pid, WK_SIGKILL, 0}, kDefaultMethods, table, 1);
-    CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
-    CHECK(r.reason == WK_REASON_FLAG_REQUIRED);
-    /* With the flag, the methods' own reason stands. */
-    const wk_result flagged =
-        dispatch_send_with(Request{pid, WK_SIGKILL, WK_FLAG_ALLOW_TERMINATE}, kDefaultMethods, table, 1);
-    CHECK(flagged.reason == WK_REASON_NOT_SUPPORTED);
+    const struct {
+        std::uint32_t methods;
+        std::uint32_t flags;
+        wk_reason reason;
+    } cases[] = {
+        {WK_METHOD_DEFAULT, 0, WK_REASON_FLAG_REQUIRED},
+        {WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_TERMINATE, 0, WK_REASON_FLAG_REQUIRED},
+        {WK_METHOD_KERNEL32_LOOKUP, 0, WK_REASON_NOT_SUPPORTED},
+        {kDefaultMethods, 0, WK_REASON_NOT_SUPPORTED}, /* the same methods as the default, but as a list */
+        {WK_METHOD_KERNEL32_LOOKUP, WK_FLAG_ALLOW_TERMINATE, WK_REASON_NOT_SUPPORTED},
+    };
+    for (const auto& c : cases) {
+        const wk_options opts{sizeof(wk_options), c.methods, c.flags, 0};
+        std::uint32_t methods = 0;
+        std::uint32_t flags = 0;
+        std::uint32_t close_end_ms = 0;
+        CHECK(resolve_options(&opts, WK_SIGKILL, methods, flags, close_end_ms));
+        const wk_result r = dispatch_send_with(Request{pid, WK_SIGKILL, flags}, methods, table, 2);
+        CHECK(r.status == WK_ERR_METHOD_UNAVAILABLE);
+        CHECK(r.reason == c.reason);
+    }
 }
 
 /*
@@ -811,16 +909,21 @@ void test_enabled_methods() {
     using wk::core::enabled_methods;
     using wk::core::kDefaultMethods;
     /* The marker means this library's default set, expanded at run time. An empty list stays empty. */
-    CHECK(enabled_methods(WK_METHOD_DEFAULT, 0) == kDefaultMethods);
-    CHECK(enabled_methods(WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE) == (kDefaultMethods | WK_METHOD_TERMINATE));
-    CHECK(enabled_methods(WK_METHOD_NONE, WK_FLAG_ALLOW_TERMINATE) == WK_METHOD_NONE);
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, 0, WK_SIGINT) == kDefaultMethods);
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) ==
+          (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK(enabled_methods(WK_METHOD_NONE, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) == WK_METHOD_NONE);
     /* Bits OR-ed with the marker add to the default set; the marker itself never reaches a method. */
-    CHECK(enabled_methods(WK_METHOD_DEFAULT | WK_METHOD_TERMINATE, 0) == (kDefaultMethods | WK_METHOD_TERMINATE));
-    CHECK((enabled_methods(WK_METHOD_DEFAULT, 0) & WK_METHOD_DEFAULT) == 0);
+    CHECK(enabled_methods(WK_METHOD_DEFAULT | WK_METHOD_TERMINATE, 0, WK_SIGINT) ==
+          (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK((enabled_methods(WK_METHOD_DEFAULT, 0, WK_SIGINT) & WK_METHOD_DEFAULT) == 0);
     /* --method=helper --allow-terminate: only helper. A list without the marker is used as given. */
-    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH, WK_FLAG_ALLOW_TERMINATE) == WK_METHOD_HELPER_ATTACH);
-    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE) ==
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) == WK_METHOD_HELPER_ATTACH);
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, WK_SIGINT) ==
           (WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE));
+    /* SIGKILL's one method comes with the default set, so that it says itself that the flag is missing. */
+    CHECK(enabled_methods(WK_METHOD_DEFAULT, 0, WK_SIGKILL) == (kDefaultMethods | WK_METHOD_TERMINATE));
+    CHECK(enabled_methods(WK_METHOD_HELPER_ATTACH, 0, WK_SIGKILL) == WK_METHOD_HELPER_ATTACH);
     /* The marker is a bit of its own, not a combination of method bits a caller could narrow to. */
     static_assert((WK_METHOD_DEFAULT & kDefaultMethods) == 0);
 }
@@ -834,15 +937,15 @@ void test_enabled_methods() {
 void test_resolve_options_expands_defaults() {
     using namespace wk::core;
     std::uint32_t methods = 0, flags = 0, close_end_ms = 0;
-    CHECK(resolve_options(nullptr, methods, flags, close_end_ms));
+    CHECK(resolve_options(nullptr, WK_SIGINT, methods, flags, close_end_ms));
     CHECK(methods == kDefaultMethods);
     wk_options zero{sizeof(wk_options), WK_METHOD_NONE, 0, 0};
-    CHECK(!resolve_options(&zero, methods, flags, close_end_ms));
+    CHECK(!resolve_options(&zero, WK_SIGINT, methods, flags, close_end_ms));
     wk_options marker{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
-    CHECK(resolve_options(&marker, methods, flags, close_end_ms));
+    CHECK(resolve_options(&marker, WK_SIGINT, methods, flags, close_end_ms));
     CHECK(methods == (kDefaultMethods | WK_METHOD_TERMINATE));
     wk_options narrowed{sizeof(wk_options), WK_METHOD_WINDOW_CLOSE, 0, 0};
-    CHECK(resolve_options(&narrowed, methods, flags, close_end_ms));
+    CHECK(resolve_options(&narrowed, WK_SIGINT, methods, flags, close_end_ms));
     CHECK(methods == WK_METHOD_WINDOW_CLOSE);
 }
 
@@ -964,8 +1067,14 @@ void test_wait_arguments() {
     wk_process_result* entries = nullptr;
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, &unknown_flag, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) ==
-          WK_ERR_INVALID_ARGUMENT); /* entries required */
+    /* entries is required, and the result says so. */
+    t = {};
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
+    wk_tree_result by_handle{};
+    CHECK(wk_send_tree_handle(&t, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &by_handle) ==
+          WK_ERR_INVALID_ARGUMENT);
+    CHECK(by_handle.status == WK_ERR_INVALID_ARGUMENT);
     const wk_options close_end{sizeof(wk_options), WK_METHOD_DEFAULT, 0, 1000};
     CHECK(wk_send_tree(pid, WK_SIGCLOSE, &close_end, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     const wk_options console_wide{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_CONSOLE_WIDE, 0};
@@ -990,14 +1099,69 @@ void test_wait_arguments() {
     CHECK(cancel != nullptr);
     wk_cancel_set(cancel);
     wk_cancel_set(cancel);
-    /* Already cancelled: nothing is sent, and invalid options are still said first. */
     CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
     CHECK(r.status == WK_ERR_CANCELLED && r.pid == pid && r.method_used == 0 && r.exited == -1);
-    CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
-    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &short_wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
     wk_cancel_free(cancel);
     wk_cancel_set(nullptr);
     wk_cancel_free(nullptr);
+}
+
+/*
+ * With a cancel already set, every call checks in one order: invalid arguments, then the cancel, then the target,
+ * which is missing here. The same with a wait, a force and neither.
+ */
+void test_cancelled_before_the_call() {
+    const uint32_t pid = kNoSuchPid;
+    const auto bad_signal = static_cast<wk_signal>(99);
+    const wchar_t* service = L"wk-unit-no-such-service";
+    int not_a_process = 0; /* never looked at: the cancel comes before the handle */
+    wk_cancel* cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    wk_process_result unset{}; /* one that isn't set changes nothing */
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, nullptr, cancel, &unset) == send_pid(pid, WK_SIGINT, nullptr).status);
+    CHECK(unset.status != WK_ERR_CANCELLED && unset.pid == pid && unset.exited == -1);
+    wk_cancel_set(cancel);
+    const wk_wait_options waiting{sizeof(wk_wait_options), 100, WK_NO_FORCE, 0};
+    const wk_wait_options forcing{sizeof(wk_wait_options), 200, 100, 0};
+    const wk_wait_options* const waits[] = {nullptr, &waiting, &forcing};
+    for (const wk_wait_options* wait : waits) {
+        wk_process_result r{};
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_CANCELLED);
+        CHECK(r.status == WK_ERR_CANCELLED && r.pid == pid && r.win32_error == 0 && r.exited == -1);
+        CHECK(wk_send_wait(0, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait(pid | 1u, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait(pid, bad_signal, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+
+        CHECK(wk_send_wait_handle(nullptr, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_wait_handle(&not_a_process, bad_signal, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+#if !defined(_WIN32) /* a made-up handle; send_wait_test has real ones */
+        CHECK(wk_send_wait_handle(&not_a_process, WK_SIGINT, nullptr, wait, cancel, &r) == WK_ERR_CANCELLED);
+#endif
+
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_CANCELLED);
+        CHECK(t.status == WK_ERR_CANCELLED && t.win32_error == 0 && t.count == 0 && entries == nullptr);
+        CHECK(wk_send_tree(pid | 2u, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_tree(pid, bad_signal, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+
+        CHECK(wk_send_tree_handle(nullptr, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_send_tree_handle(&not_a_process, bad_signal, nullptr, wait, cancel, &entries, &t) ==
+              WK_ERR_INVALID_ARGUMENT);
+#if !defined(_WIN32)
+        CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, wait, cancel, &entries, &t) == WK_ERR_CANCELLED);
+        CHECK(t.status == WK_ERR_CANCELLED && t.win32_error == 0 && t.count == 0 && entries == nullptr);
+#endif
+
+        CHECK(wk_stop_service(service, nullptr, wait, cancel, &r) == WK_ERR_CANCELLED);
+        CHECK(r.status == WK_ERR_CANCELLED && r.pid == 0 && r.win32_error == 0 && r.exited == -1);
+        CHECK(wk_stop_service(L"", nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(wk_stop_service(nullptr, nullptr, wait, cancel, &r) == WK_ERR_INVALID_ARGUMENT);
+    }
+    const wk_wait_options short_wait{sizeof(wk_wait_options), 100, 200, 0};
+    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &short_wait, cancel, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_stop_service(service, nullptr, &short_wait, cancel, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    wk_cancel_free(cancel);
 }
 
 /* Every status has its own text, and so does "no reason". */
@@ -1025,7 +1189,44 @@ void test_every_status_has_text() {
 }
 
 /*
- * The struct sizes the wait functions take: 0 or at least this library's, in whole fields, with an unknown tail of
+ * A later 4.x library, whose structs have a field more than its caller's: a 4.0 caller (its size, or 0) gets the 4.0
+ * fields and nothing after them, in a struct of its own and in an array it steps through by the 4.0 size.
+ */
+template <typename T> void check_newer_library(std::uint32_t size_4_0) {
+    struct Newer : T {
+        std::uint32_t added;
+    };
+    CHECK(sizeof(Newer) > size_4_0);
+    Newer from{};
+    from.status = WK_ERR_SYSTEM;
+    from.added = 0x5555u;
+    for (const std::uint32_t asked : {0u, size_4_0}) {
+        CHECK(wk::core::size_ok(asked, size_4_0));
+        std::vector<std::uint32_t> array(size_4_0 / 4 * 2 + 1, 0xABCDu); /* two entries and a field after them */
+        wk::core::copy_out(from, array.data(), asked, size_4_0);
+        CHECK(array[0] == size_4_0);
+        for (std::size_t i = size_4_0 / 4; i < array.size(); ++i) {
+            CHECK(array[i] == 0xABCDu);
+        }
+    }
+    /* Its own callers get the new field. */
+    Newer to{};
+    wk::core::copy_out(from, &to, sizeof(Newer), size_4_0);
+    CHECK(to.struct_size == sizeof(Newer) && to.status == WK_ERR_SYSTEM && to.added == 0x5555u);
+}
+
+void test_newer_library_older_caller() {
+    check_newer_library<wk_result>(WK_RESULT_SIZE_4_0);
+    check_newer_library<wk_process_result>(WK_PROCESS_RESULT_SIZE_4_0);
+    check_newer_library<wk_tree_result>(WK_TREE_RESULT_SIZE_4_0);
+
+    /* An input: the bytes after a 4.0 caller's struct are not read as an unknown field. */
+    const std::uint32_t options[] = {WK_WAIT_OPTIONS_SIZE_4_0, 0, 0, 0, 1};
+    CHECK(wk::core::tail_is_zero(options, WK_WAIT_OPTIONS_SIZE_4_0, sizeof(options)));
+}
+
+/*
+ * The struct sizes the wait functions take: 0 or at least the 4.0 size, in whole fields, with an unknown tail of
  * zeros. A result struct they refuse is left as the caller had it; a larger one is filled as far as this library knows.
  */
 void test_wait_struct_sizes() {
@@ -1044,14 +1245,34 @@ void test_wait_struct_sizes() {
         wk_process_result r;
         uint32_t extra;
     } big{};
+    /* The 4.0 size, or 0 for it: filled, and nothing after it. One field less is refused. */
+    for (const uint32_t size : {0u, WK_PROCESS_RESULT_SIZE_4_0}) {
+        big.r = wk_process_result{};
+        big.r.struct_size = size;
+        big.extra = 0xABCDu;
+        CHECK(wk_send_wait(pid, WK_SIGKILL, nullptr, nullptr, nullptr, &big.r) != WK_ERR_INVALID_ARGUMENT);
+        CHECK(big.r.struct_size == WK_PROCESS_RESULT_SIZE_4_0 && big.r.pid == pid && big.extra == 0xABCDu);
+    }
+    short_struct.struct_size = WK_PROCESS_RESULT_SIZE_4_0 - 4;
+    CHECK(wk_send_wait(pid, WK_SIGKILL, nullptr, nullptr, nullptr, &short_struct) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(short_struct.pid == 0);
+
     big.r.struct_size = sizeof(big);
     big.extra = 0xABCDu;
     CHECK(wk_send_wait(0, WK_SIGINT, nullptr, nullptr, nullptr, &big.r) == WK_ERR_INVALID_ARGUMENT); /* pid 0 */
     CHECK(big.r.struct_size == sizeof(wk_process_result) && big.r.status == WK_ERR_INVALID_ARGUMENT);
     CHECK(big.extra == 0xABCDu);
 
-    const wk_wait_options tiny{4, WK_NO_WAIT, WK_NO_FORCE, 0};
-    CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &tiny, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    for (const uint32_t size : {4u, WK_WAIT_OPTIONS_SIZE_4_0 - 4, WK_WAIT_OPTIONS_SIZE_4_0 + 2}) {
+        const wk_wait_options bad_size{size, WK_NO_WAIT, WK_NO_FORCE, 0};
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &bad_size, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
+    for (const uint32_t size : {0u, WK_WAIT_OPTIONS_SIZE_4_0}) {
+        wk_wait_options w{size, WK_NO_WAIT, WK_NO_FORCE, 0};
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &w, nullptr, nullptr) != WK_ERR_INVALID_ARGUMENT);
+        w.tree_flags = WK_TREE_DESCENDANTS_ONLY; /* the last 4.0 field is read: not for wk_send_wait */
+        CHECK(wk_send_wait(pid, WK_SIGINT, nullptr, &w, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
     struct {
         wk_wait_options w;
         uint32_t extra;
@@ -1084,8 +1305,17 @@ void test_tree_struct_sizes() {
     short_struct.struct_size = 4;
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &short_struct) == WK_ERR_INVALID_ARGUMENT);
     CHECK(short_struct.struct_size == 4 && entries == nullptr);
+    for (const uint32_t size : {WK_TREE_RESULT_SIZE_4_0 - 4, WK_TREE_RESULT_SIZE_4_0 + 2}) {
+        short_struct.struct_size = size;
+        CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &short_struct) ==
+              WK_ERR_INVALID_ARGUMENT);
+        CHECK(short_struct.struct_size == size && short_struct.status == WK_OK); /* untouched */
+    }
 
     wk_tree_result t{};
+    t.entry_size = WK_PROCESS_RESULT_SIZE_4_0 - 4;
+    CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    t = wk_tree_result{};
     t.entry_size = sizeof(wk_process_result) + 2; /* not whole fields */
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
@@ -1106,7 +1336,30 @@ void test_tree_struct_sizes() {
     big.extra = 0xABCDu;
     CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &big.t) == WK_ERR_INVALID_ARGUMENT);
     CHECK(big.t.struct_size == sizeof(wk_tree_result) && big.extra == 0xABCDu);
+    /* The 4.0 sizes, or 0 for them: taken, and nothing written after the result. */
+    for (const bool zero : {true, false}) {
+        big.t = wk_tree_result{};
+        big.t.struct_size = zero ? 0 : WK_TREE_RESULT_SIZE_4_0;
+        big.t.entry_size = zero ? 0 : WK_PROCESS_RESULT_SIZE_4_0;
+        CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &big.t) != WK_ERR_INVALID_ARGUMENT);
+        CHECK(big.t.struct_size == WK_TREE_RESULT_SIZE_4_0 && big.t.entry_size == WK_PROCESS_RESULT_SIZE_4_0);
+        CHECK(big.extra == 0xABCDu);
+    }
     CHECK(entries == nullptr);
+
+    /* wk_send_tree_handle shares these checks: a refused layout, and a NULL handle told in the result. */
+    int not_a_process = 0; /* never looked at: the arguments come first */
+    short_struct.struct_size = 4;
+    CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &short_struct) ==
+          WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) ==
+          WK_ERR_INVALID_ARGUMENT);
+    t = wk_tree_result{};
+    CHECK(wk_send_tree_handle(nullptr, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.count == 0 && entries == nullptr);
+#if !defined(_WIN32)
+    CHECK(wk_send_tree_handle(&not_a_process, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_SYSTEM);
+#endif
 }
 
 /* wk_stop_service takes a name, a wait and the trace and Ctrl+C-exit-code flags; anything else is refused. */
@@ -1151,15 +1404,577 @@ void test_handle_and_exists_arguments() {
     wk_result r{};
     CHECK(wk_send_handle(nullptr, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
 #if defined(_WIN32)
+    const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
     /* Checked before the handle is used: the caller is never signaled by a bad call. */
     const wk_options no_methods{sizeof(wk_options), 0, 0, 0};
-    CHECK(wk_send_handle(GetCurrentProcess(), WK_SIGINT, &no_methods, &r) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(wk_send_handle(GetCurrentProcess(), static_cast<wk_signal>(99), nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_handle(self, WK_SIGINT, &no_methods, &r) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_handle(self, static_cast<wk_signal>(99), nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
     const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr); /* a handle, but not a process's */
     CHECK(event != nullptr);
     CHECK(wk_send_handle(event, WK_SIGINT, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
     CloseHandle(event);
+    CloseHandle(self);
 #endif
+}
+
+/*
+ * INVALID_HANDLE_VALUE, which is also GetCurrentProcess(), is refused by every function that takes a process handle, as
+ * an argument: before a set cancel. A real handle to this process is not, but for a tree. WK_SIGKILL without its flag
+ * sends nothing whatever the answer, so this process is safe also from a library that takes the value.
+ */
+void test_invalid_handle_value() {
+    wk_cancel* const cancel = wk_cancel_create();
+    CHECK(cancel != nullptr);
+    wk_cancel_set(cancel);
+    CHECK(send_handle(kInvalidHandle, WK_SIGKILL, nullptr).status == WK_ERR_INVALID_ARGUMENT);
+    for (wk_cancel* const by : {static_cast<wk_cancel*>(nullptr), cancel}) {
+        wk_process_result r{};
+        CHECK(wk_send_wait_handle(kInvalidHandle, WK_SIGKILL, nullptr, nullptr, by, &r) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(r.status == WK_ERR_INVALID_ARGUMENT && r.pid == 0 && r.method_used == 0 && r.exited == -1);
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        CHECK(wk_send_tree_handle(kInvalidHandle, WK_SIGKILL, nullptr, nullptr, by, &entries, &t) ==
+              WK_ERR_INVALID_ARGUMENT);
+        CHECK(t.count == 0 && entries == nullptr);
+    }
+    wk_cancel_free(cancel);
+#if defined(_WIN32)
+    CHECK(kInvalidHandle == INVALID_HANDLE_VALUE && kInvalidHandle == GetCurrentProcess());
+    const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
+    const wk_result by_handle = send_handle(self, WK_SIGKILL, nullptr);
+    CHECK(by_handle.status == WK_ERR_METHOD_UNAVAILABLE && by_handle.reason == WK_REASON_FLAG_REQUIRED);
+    wk_process_result r{};
+    CHECK(wk_send_wait_handle(self, WK_SIGKILL, nullptr, nullptr, nullptr, &r) == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(r.reason == WK_REASON_FLAG_REQUIRED && r.pid == GetCurrentProcessId());
+    std::uint32_t count = 0;
+    CHECK(wk_open_descendants_handle(self, nullptr, 0, &count, nullptr) == WK_OK);
+    CloseHandle(self);
+#endif
+}
+
+#if defined(_WIN32)
+std::vector<wk::core::Entry> g_processes;
+
+bool made_up_list(std::vector<wk::core::Entry>& out) {
+    out = g_processes;
+    return true;
+}
+
+bool failed_list(std::vector<wk::core::Entry>&) {
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return false;
+}
+
+/* made_up_list, which then empties it: the next call fails. */
+bool list_once(std::vector<wk::core::Entry>& out) {
+    out.swap(g_processes);
+    g_processes.clear();
+    return !out.empty();
+}
+#endif
+
+/*
+ * A process keeps its parent's PID after the parent has exited, and Windows gives that PID to a new process. The list
+ * says so of `older`, which started before the `parent` it names, and can't be opened: it is no child, so not one that
+ * couldn't be opened. `newer`, which can't be opened either, started after the parent, and counts.
+ */
+void test_reused_parent_pid() {
+#if defined(_WIN32)
+    using namespace wk::core;
+    HANDLE token = nullptr; /* without its privileges, an elevated run can't open the locked ones either */
+    CHECK(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token));
+    CHECK(AdjustTokenPrivileges(token, TRUE, nullptr, 0, nullptr, nullptr));
+    CloseHandle(token);
+
+    PROCESS_INFORMATION older{};
+    PROCESS_INFORMATION parent{};
+    PROCESS_INFORMATION child{};
+    PROCESS_INFORMATION newer{};
+    const bool older_started = start_locked_target(L"D:", older);
+    Sleep(100); /* start times have the clock's resolution, 16 ms at worst */
+    const bool parent_started = start_locked_target(L"D:", parent);
+    Sleep(100);
+    const bool child_started = start_locked_target(L"D:(A;;0x101000;;;WD)", child); /* SYNCHRONIZE and query */
+    const bool newer_started = start_locked_target(L"D:", newer);
+    if (older_started && parent_started && child_started && newer_started) {
+        CHECK(!opens_everything(older.dwProcessId) && !opens_everything(newer.dwProcessId));
+        const std::uint32_t pid = parent.dwProcessId;
+        const Entry root{pid, GetCurrentProcessId(), false, false};
+        const Entry opened{child.dwProcessId, pid, false, false};
+        const Entry reused{older.dwProcessId, pid, false, false};
+        const Entry real{newer.dwProcessId, pid, false, false};
+        const Entry exited{kNoSuchPid, pid, false, false}; /* since the list was made: no child, and not counted */
+        const std::vector<std::uint32_t> none;
+        const std::vector<std::uint32_t> only_newer{newer.dwProcessId};
+
+        g_processes = {root, reused, exited};
+        Tree alone;
+        CHECK(walk_tree(parent.hProcess, alone, made_up_list) == WK_OK);
+        CHECK(alone.handles.empty() && alone.unopened == none && !alone.root_untracked_children);
+        CHECK(!has_running_child(parent.hProcess, made_up_list));
+
+        g_processes = {root, opened, reused, exited}; /* with a child held, the walk looks at a second list */
+        Tree without;
+        CHECK(walk_tree(parent.hProcess, without, made_up_list) == WK_OK);
+        CHECK(without.handles.size() == 1 && without.unopened == none && !without.root_untracked_children);
+
+        g_processes = {root, opened, reused, real, exited};
+        Tree with;
+        CHECK(walk_tree(parent.hProcess, with, made_up_list) == WK_OK);
+        CHECK(with.handles.size() == 1 && with.unopened == only_newer && with.root_untracked_children);
+
+        /* A forced end's look. `opened` itself names another parent, this process, so it isn't handed out. */
+        std::vector<void*> found;
+        std::vector<std::uint32_t> unopened;
+        CHECK(open_new_children({parent.hProcess}, {}, parent.hProcess, found, 8, unopened, made_up_list) == 0);
+        CHECK(found.empty() && unopened == only_newer);
+
+        g_processes = {root, reused, real};
+        CHECK(has_running_child(parent.hProcess, made_up_list));
+
+        /* The second list fails: an error, with no count of what the first one left out. */
+        g_processes = {root, opened, real};
+        Tree half;
+        CHECK(walk_tree(parent.hProcess, half, list_once) == WK_ERR_SYSTEM);
+        CHECK(half.handles.empty() && half.unopened == none);
+
+        /* Without a list nothing is known: an error, and "running" rather than none. */
+        Tree unlisted;
+        CHECK(walk_tree(parent.hProcess, unlisted, failed_list) == WK_ERR_SYSTEM);
+        CHECK(has_running_child(parent.hProcess, failed_list));
+        CHECK(open_new_children({parent.hProcess}, {}, parent.hProcess, found, 8, unopened, failed_list) ==
+              ERROR_NOT_ENOUGH_MEMORY);
+    }
+    for (PROCESS_INFORMATION* process : {&older, &parent, &child, &newer}) {
+        if (process->hProcess != nullptr) {
+            end_target(*process);
+        }
+    }
+#endif
+}
+
+/*
+ * A forced end's look never takes a console host for a child, also when the list has another name for it: the PID was
+ * another process's when the list was made. Since Windows 10 a console's host is a child of the program in it.
+ */
+void test_late_console_host() {
+#if defined(_WIN32)
+    using namespace wk::core;
+    PROCESS_INFORMATION child{};
+    if (!start_locked_target(L"D:(A;;GA;;;WD)", child)) {
+        return;
+    }
+    std::uint32_t host = 0;
+    for (int tries = 0; host == 0 && tries < 100; ++tries) {
+        Sleep(50);
+        std::vector<Entry> list;
+        CHECK(list_processes(list));
+        for (const Entry& entry : list) {
+            if (entry.parent_pid == child.dwProcessId && entry.console_host) {
+                host = entry.pid;
+            }
+        }
+    }
+    CHECK(host != 0);
+    g_processes = {Entry{host, child.dwProcessId, false, false}};
+    std::vector<void*> found;
+    std::vector<std::uint32_t> unopened;
+    CHECK(open_new_children({child.hProcess}, {}, child.hProcess, found, 8, unopened, made_up_list) == 0);
+    CHECK(found.empty() && unopened.empty());
+    wk_close_handles(found.data(), static_cast<std::uint32_t>(found.size()));
+    end_target(child);
+#endif
+}
+
+/* An integrity level that can't be read counts as one that may refuse. explain_test has a higher one. */
+void test_may_refuse_messages() {
+    CHECK(wk::core::may_refuse_messages(nullptr));
+#if defined(_WIN32)
+    CHECK(!wk::core::may_refuse_messages(GetCurrentProcess()));
+#endif
+}
+
+/*
+ * wk_send_wait's second look at the cancel, without a wait: once the target is open. No caller can time a cancel to
+ * come between the two looks, so this calls the function that has the second one.
+ */
+void test_cancelled_once_open() {
+    using wk::core::send_by_pid;
+    const std::atomic<bool> set{true};
+#if defined(_WIN32)
+    const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
+    PROCESS_INFORMATION child{};
+    if (start_locked_target(L"D:(A;;GA;;;WD)", child)) {
+        const std::atomic<bool> unset{false};
+        CHECK(send_by_pid(child.dwProcessId, WK_SIGKILL, &opts, &set).status == WK_ERR_CANCELLED);
+        CHECK(WaitForSingleObject(child.hProcess, 200) == WAIT_TIMEOUT);
+        CHECK(send_by_pid(child.dwProcessId, WK_SIGKILL, &opts, &unset).status == WK_OK);
+        end_target(child);
+    }
+    CHECK(send_by_pid(kNoSuchPid, WK_SIGKILL, &opts, &set).status == WK_ERR_NO_SUCH_PROCESS); /* opened first */
+#else
+    CHECK(send_by_pid(kNoSuchPid, WK_SIGINT, nullptr, &set).status == WK_ERR_CANCELLED);
+#endif
+}
+
+/* A process whose start isn't known never counts as started before another, so no real child is left out. */
+void test_process_starts() {
+    using namespace wk::core;
+    const std::vector<ProcessStart> starts{{8, 100}, {12, 0}};
+    CHECK(started_before(starts, 8, 101));
+    CHECK(!started_before(starts, 8, 100) && !started_before(starts, 8, 99) && !started_before(starts, 8, 0));
+    CHECK(!started_before(starts, 12, 101)); /* listed, without a start time */
+    CHECK(!started_before(starts, 16, 101) && !started_before({}, 8, 101));
+
+    std::vector<ProcessStart> listed{{8, 100}};
+#if defined(_WIN32)
+    /* The list, from a field Microsoft doesn't document, agrees with GetProcessTimes on another process too. */
+    PROCESS_INFORMATION child{};
+    if (!start_locked_target(L"D:", child)) {
+        return;
+    }
+    std::uint64_t started = 0;
+    CHECK(process_start_time(child.hProcess, started));
+    CHECK(list_process_starts(listed));
+    CHECK(started_before(listed, child.dwProcessId, started + 1) &&
+          !started_before(listed, child.dwProcessId, started));
+    end_target(child);
+#else
+    CHECK(!list_process_starts(listed) && listed.empty());
+#endif
+}
+
+/* wk_explain takes the arguments wk_send takes, and fills its struct by the same struct_size rules. */
+void test_explain_arguments() {
+    wk_explanation e{};
+    CHECK(wk_explain(0, WK_SIGINT, nullptr, &e) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(e.status == WK_ERR_INVALID_ARGUMENT && e.struct_size == sizeof(wk_explanation));
+    CHECK(e.method == 0 && e.kernel32.check == WK_CHECK_NOT_TRIED);
+    CHECK(e.ignores_ctrl_c == -1 && e.others_on_console == -1);
+    CHECK(wk_explain(1233, WK_SIGINT, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_explain(1236, static_cast<wk_signal>(0), nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    wk_options close_end{};
+    close_end.methods = WK_METHOD_DEFAULT;
+    close_end.close_end_ms = 1000;
+    CHECK(wk_explain(1236, WK_SIGINT, &close_end, nullptr) == WK_ERR_INVALID_ARGUMENT);
+
+    struct Bigger {
+        wk_explanation base;
+        std::uint32_t future_field;
+    } bigger{};
+    bigger.base.struct_size = sizeof(Bigger);
+    bigger.future_field = 0xABCD;
+    CHECK(wk_explain(0, WK_SIGINT, nullptr, &bigger.base) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(bigger.base.struct_size == sizeof(wk_explanation) && bigger.future_field == 0xABCD);
+
+    wk_explanation too_small{};
+    too_small.struct_size = WK_EXPLANATION_SIZE_4_0 - 4;
+    too_small.status = 77;
+    CHECK(wk_explain(1236, WK_SIGINT, nullptr, &too_small) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(too_small.status == 77); /* untouched */
+
+    /* No process has this PID; off Windows no method runs. */
+    wk_explanation missing{};
+#if defined(_WIN32)
+    CHECK(wk_explain(0x7FFFFFF0u, WK_SIGINT, nullptr, &missing) == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(missing.machine == 0 && missing.kernel32.check == WK_CHECK_NOT_TRIED);
+#else
+    CHECK(wk_explain(0x7FFFFFF0u, WK_SIGINT, nullptr, &missing) == WK_ERR_METHOD_UNAVAILABLE);
+    CHECK(missing.reason == WK_REASON_NOT_SUPPORTED);
+#endif
+}
+
+/* An explanation runs the methods' checks, never the methods, and decides as a send whose attempts end that way. */
+void test_explain_only_checks() {
+    using namespace wk::core;
+    const auto denied = [](const Request&) {
+        return Outcome{Attempt::Failed, 5};
+    };
+    const auto unsure = [](const Request&) {
+        Outcome outcome{Attempt::Delivered, 0};
+        outcome.unsure = true;
+        return outcome;
+    };
+    const auto flag_required = [](const Request&) {
+        return Outcome{Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
+    };
+    const auto requested = [](const Request&) {
+        return Outcome{Attempt::Requested, 0};
+    };
+    const Strategy would_send[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "denied", counting_later, denied},
+        {WK_METHOD_HELPER_ATTACH, "unsure", counting_later, unsure},
+        {WK_METHOD_WINDOW_CLOSE, "requested", counting_later, requested},
+        {WK_METHOD_TERMINATE, "not enabled", counting_later, requested},
+    };
+    g_later_calls = 0;
+    wk_explanation e{};
+    dispatch_explain_with(Request{1236, WK_SIGINT, 0}, kDefaultMethods, would_send, 4, e);
+    CHECK(e.status == WK_OK && e.method == WK_METHOD_HELPER_ATTACH && e.win32_error == 0);
+    CHECK(e.kernel32.check == WK_CHECK_REFUSED && e.kernel32.win32_error == 5);
+    CHECK(e.helper.check == WK_CHECK_UNSURE);
+    CHECK(e.window.check == WK_CHECK_PASSED); /* checked too, though the helper goes first */
+    CHECK(e.terminate.check == WK_CHECK_NOT_TRIED);
+
+    const Strategy would_fail[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "denied", counting_later, denied},
+        {WK_METHOD_WINDOW_CLOSE, "flag", counting_later, flag_required},
+    };
+    wk_explanation failing{};
+    dispatch_explain_with(Request{1236, WK_SIGTERM, 0}, kDefaultMethods, would_fail, 2, failing);
+    CHECK(failing.status == WK_ERR_PERMISSION && failing.method == 0 && failing.win32_error == 5);
+    CHECK(failing.window.check == WK_CHECK_REFUSED && failing.window.reason == WK_REASON_FLAG_REQUIRED);
+    wk_explanation flag{};
+    dispatch_explain_with(Request{1236, WK_SIGTERM, 0}, WK_METHOD_WINDOW_CLOSE, would_fail, 2, flag);
+    CHECK(flag.status == WK_ERR_METHOD_UNAVAILABLE && flag.reason == WK_REASON_FLAG_REQUIRED);
+    CHECK(flag.kernel32.check == WK_CHECK_NOT_TRIED);
+    CHECK(g_later_calls == 0);
+}
+
+/* stderr in a file while it lives; text() is what was written, with stderr back in place. */
+class StderrToFile {
+public:
+    StderrToFile() {
+        std::fflush(stderr);
+#if defined(_WIN32)
+        saved_ = _dup(_fileno(stderr));
+#else
+        saved_ = dup(fileno(stderr));
+#endif
+        std::FILE* file = open("w");
+        redirected_ = file != nullptr && saved_ >= 0 && replace(file);
+        if (file != nullptr) {
+            std::fclose(file);
+        }
+    }
+    ~StderrToFile() { restore(); }
+    StderrToFile(const StderrToFile&) = delete;
+    StderrToFile& operator=(const StderrToFile&) = delete;
+
+    std::string text() {
+        CHECK(redirected_); /* a failure that is itself written to the file still counts */
+        restore();
+        std::string out;
+        if (std::FILE* file = open("r")) {
+            char buffer[4096];
+            std::size_t n = 0;
+            do {
+                n = std::fread(buffer, 1, sizeof(buffer), file);
+                out.append(buffer, n);
+            } while (n == sizeof(buffer));
+            std::fclose(file);
+        }
+#if defined(_WIN32)
+        (void)_wremove(path().c_str());
+#else
+        (void)std::remove(kPath);
+#endif
+        return out;
+    }
+
+private:
+#if defined(_WIN32)
+    /* In the user's temp folder, not the current one: a scheduled task starts in System32, which only an administrator
+       may write to. The PID keeps the x86 and x64 runs apart. */
+    static std::wstring path() {
+        wchar_t temp[MAX_PATH + 1] = {0};
+        const DWORD length = GetTempPathW(MAX_PATH + 1, temp);
+        return std::wstring(length > 0 && length <= MAX_PATH ? temp : L"") + L"wk_unit_tests_stderr_" +
+               std::to_wstring(GetCurrentProcessId()) + L".txt";
+    }
+#else
+    static constexpr const char* kPath = "wk_unit_tests_stderr.txt";
+#endif
+
+    static std::FILE* open(const char* mode) {
+#if defined(_WIN32)
+        std::FILE* file = nullptr; /* MSVC warns about fopen */
+        return _wfopen_s(&file, path().c_str(), mode[0] == 'w' ? L"w" : L"r") == 0 ? file : nullptr;
+#else
+        return std::fopen(kPath, mode);
+#endif
+    }
+
+    static bool replace(std::FILE* file) {
+#if defined(_WIN32)
+        return _dup2(_fileno(file), _fileno(stderr)) == 0;
+#else
+        return dup2(fileno(file), fileno(stderr)) >= 0;
+#endif
+    }
+
+    void restore() {
+        if (saved_ < 0) {
+            return;
+        }
+        std::fflush(stderr);
+#if defined(_WIN32)
+        (void)_dup2(saved_, _fileno(stderr));
+        (void)_close(saved_);
+#else
+        (void)dup2(saved_, fileno(stderr));
+        (void)close(saved_);
+#endif
+        saved_ = -1;
+    }
+
+    int saved_ = -1;
+    bool redirected_ = false;
+};
+
+struct TracedLine {
+    wk_trace_event event;
+    std::string text;
+};
+
+void WK_CALL keep_line(const wk_trace_event* event, void* context) {
+    static_cast<std::vector<TracedLine>*>(context)->push_back({*event, event->text});
+}
+
+/* A send whose methods have each kind of outcome; the chain ends at `last`'s. */
+void traced_send(std::uint32_t flags, wk_signal sig, wk::core::StrategyFn last) {
+    using namespace wk::core;
+    const Strategy table[] = {
+        {WK_METHOD_KERNEL32_LOOKUP, "not-here",
+         [](const Request&) {
+             return Outcome{Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+         }},
+        {WK_METHOD_HELPER_ATTACH, "denied",
+         [](const Request&) {
+             return Outcome{Attempt::Failed, 5};
+         }},
+        {WK_METHOD_WINDOW_CLOSE, "last", last},
+    };
+    dispatch_send_with(Request{1236, sig, flags}, kDefaultMethods, table, 3);
+}
+
+void traced_sends(std::uint32_t flags) {
+    using namespace wk::core;
+    traced_send(flags, WK_SIGINT, [](const Request&) {
+        Outcome sent{Attempt::Delivered, 0};
+        sent.notes = WK_NOTE_OTHERS_MAY_HAVE_RECEIVED;
+        return sent;
+    });
+    traced_send(flags, WK_SIGTERM, [](const Request&) {
+        return Outcome{Attempt::Requested, 0};
+    });
+    traced_send(flags, WK_SIGBREAK, [](const Request&) {
+        return Outcome{Attempt::Unknown, 1460};
+    });
+}
+
+/* The lines go to stderr as they always did, or, word for word, to wk_set_trace's callback and not to stderr. */
+void test_trace() {
+    const std::string not_here = "[windows-kill] method=not-here attempt=1 win32_error=0 notes=0x0\n";
+    const std::string denied = "[windows-kill] method=denied attempt=2 win32_error=5 notes=0x0\n";
+    const std::string expected = not_here + denied + "[windows-kill] method=last attempt=0 win32_error=0 notes=0x1\n" +
+                                 not_here + denied + "[windows-kill] method=last attempt=3 win32_error=0 notes=0x0\n" +
+                                 not_here + denied +
+                                 "[windows-kill] method=last attempt=4 win32_error=1460 notes=0x0\n";
+    {
+        StderrToFile to_file;
+        traced_sends(WK_FLAG_DEBUG_TRACE);
+        CHECK(to_file.text() == expected);
+    }
+
+    std::vector<TracedLine> lines;
+    {
+        StderrToFile to_file;
+        wk_set_trace(keep_line, &lines);
+        traced_sends(0); /* not asked for: no line anywhere */
+        const bool none = lines.empty();
+        traced_sends(WK_FLAG_DEBUG_TRACE);
+        CHECK(to_file.text().empty());
+        CHECK(none);
+    }
+    std::string got;
+    for (const TracedLine& line : lines) {
+        got += line.text + "\n";
+        CHECK(line.event.struct_size == sizeof(wk_trace_event) && line.event.pid == 1236);
+    }
+    CHECK(got == expected);
+    CHECK(lines.size() == 9);
+    if (lines.size() == 9) {
+        const auto is = [&lines](std::size_t i, wk_signal sig, std::uint32_t method, wk_trace_outcome outcome,
+                                 std::uint32_t error, std::uint32_t notes) {
+            const wk_trace_event& e = lines[i].event;
+            return e.signal == sig && e.method == method && e.outcome == outcome && e.win32_error == error &&
+                   e.notes == notes;
+        };
+        CHECK(is(0, WK_SIGINT, WK_METHOD_KERNEL32_LOOKUP, WK_TRACE_NOT_ATTEMPTED, 0, 0));
+        CHECK(is(1, WK_SIGINT, WK_METHOD_HELPER_ATTACH, WK_TRACE_FAILED, 5, 0));
+        CHECK(is(2, WK_SIGINT, WK_METHOD_WINDOW_CLOSE, WK_TRACE_DELIVERED, 0, WK_NOTE_OTHERS_MAY_HAVE_RECEIVED));
+        CHECK(is(5, WK_SIGTERM, WK_METHOD_WINDOW_CLOSE, WK_TRACE_REQUESTED, 0, 0));
+        CHECK(is(8, WK_SIGBREAK, WK_METHOD_WINDOW_CLOSE, WK_TRACE_UNKNOWN, 1460, 0));
+    }
+
+    {
+        StderrToFile to_file;
+        wk_set_trace(nullptr, &lines); /* back to stderr */
+        traced_sends(WK_FLAG_DEBUG_TRACE);
+        CHECK(to_file.text() == expected);
+        CHECK(lines.size() == 9);
+    }
+}
+
+wk::core::Outcome counting_nothing(const wk::core::Request&) {
+    return {wk::core::Attempt::Delivered, 0};
+}
+
+/* Two callbacks, each with a context of its own: neither may ever get the other's. */
+struct TraceContext {
+    int owner = 0;
+    std::atomic<int> lines{0};
+    std::atomic<int> wrong{0};
+};
+template <int Owner> void WK_CALL count_line(const wk_trace_event*, void* context) {
+    auto* own = static_cast<TraceContext*>(context);
+    ++own->lines;
+    own->wrong += own->owner == Owner ? 0 : 1;
+}
+
+/* Sends on several threads while another changes the callback: each line comes out once, with a matching context. */
+void test_trace_threads() {
+    TraceContext one;
+    one.owner = 1;
+    TraceContext two;
+    two.owner = 2;
+    constexpr int kThreads = 4;
+    constexpr int kSends = 2000;
+    std::string text;
+    {
+        StderrToFile to_file;
+        std::atomic<int> sending{kThreads};
+        std::vector<std::thread> threads;
+        threads.reserve(kThreads);
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&sending] {
+                for (int i = 0; i < kSends; ++i) {
+                    traced_send(WK_FLAG_DEBUG_TRACE, WK_SIGINT, counting_nothing);
+                }
+                --sending;
+            });
+        }
+        while (sending != 0) {
+            wk_set_trace(count_line<1>, &one);
+            wk_set_trace(count_line<2>, &two);
+            wk_set_trace(nullptr, nullptr);
+        }
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+        text = to_file.text();
+    }
+    int on_stderr = 0;
+    for (const char c : text) {
+        on_stderr += c == '\n' ? 1 : 0;
+    }
+    std::printf("trace lines while the callback changes: %d and %d to the callbacks, %d to stderr\n", one.lines.load(),
+                two.lines.load(), on_stderr);
+    CHECK(one.wrong == 0 && two.wrong == 0);
+    CHECK(one.lines + two.lines + on_stderr == kThreads * kSends * 3);
 }
 
 int main(int argc, char** argv) {
@@ -1176,6 +1991,7 @@ int main(int argc, char** argv) {
     test_rejects_unknown_signal();
     test_rejects_short_options_struct();
     test_rejects_close_end_ms_over_max();
+    test_close_end_ms_needs_sigclose();
     test_accepts_older_options_size();
     test_valid_request_reports_no_method_off_windows();
     test_send_validates_signal();
@@ -1186,6 +2002,7 @@ int main(int argc, char** argv) {
     test_chain_reaches_later_method();
     test_delivered_result_drops_earlier_error();
     test_machines_match();
+    test_machine_from_wow64();
     test_enabled_methods();
     test_rejects_unknown_bits();
     test_strategies_see_enabled_methods();
@@ -1196,6 +2013,8 @@ int main(int argc, char** argv) {
     test_set_helper_dir();
     test_helper_directory_path();
     test_wait_arguments();
+    test_cancelled_before_the_call();
+    test_cancelled_once_open();
     test_process_exists();
     test_routine_mismatch_is_reported();
     test_helper_launch_denied_is_not_permission();
@@ -1211,10 +2030,20 @@ int main(int argc, char** argv) {
     test_options_unknown_tail();
     test_open_descendants_arguments();
     test_every_status_has_text();
+    test_newer_library_older_caller();
     test_wait_struct_sizes();
     test_tree_struct_sizes();
     test_stop_service_arguments();
     test_handle_and_exists_arguments();
+    test_invalid_handle_value();
+    test_process_starts();
+    test_explain_arguments();
+    test_explain_only_checks();
+    test_trace();
+    test_trace_threads();
+    test_late_console_host();
+    test_may_refuse_messages();
+    test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

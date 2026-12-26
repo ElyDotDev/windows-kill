@@ -54,11 +54,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.21" makes this 4.0.0-beta.21; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.22" makes this 4.0.0-beta.22; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.21"
+#define WK_VERSION_PRERELEASE "beta.22"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -68,7 +68,9 @@ extern "C" {
  *   - Reasons, notes, flags and methods may gain values. Treat unknown reasons and notes as opaque:
  *     print wk_reason_string(), ignore note bits you don't know. Passing a flag or method bit this
  *     library doesn't know is WK_ERR_INVALID_ARGUMENT, so a newer caller can tell an older DLL lacks it.
- *   - wk_options and wk_result grow at the end, versioned by struct_size (see each).
+ *   - wk_options, wk_result, wk_explanation, wk_wait_options, wk_process_result and wk_tree_result grow at the
+ *     end, versioned by struct_size (see each). Every 4.x library takes the 4.0 sizes. wk_trace_event grows at the
+ *     end too, but there the library fills the struct and the program only reads it (see its struct_size).
  *   - Values never change meaning or get reused, removed ones included.
  * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
  * send can take up to the helper timeout (10 s), plus close_end_ms for WK_SIGCLOSE. They start and
@@ -78,28 +80,34 @@ extern "C" {
 /*
  * Signals (wk_signal). The type is a fixed-width integer, not an enum, so its size never depends
  * on the compiler; the WK_SIG* names are its values.
+ * The rule: a number is Windows' own where its C runtime has one (SIGINT 2, SIGTERM 15, SIGBREAK 21, as in
+ * Node.js and Python), otherwise POSIX's (SIGKILL 9). Elsewhere 21 is another signal (SIGTTIN on macOS and most
+ * Linux): pass a number from there on by name. Signals only windows-kill has (WK_SIGCLOSE, WK_SIGSHUTDOWN) take
+ * numbers from its own range, 0x100 to 0x1FF, which is reserved for them. 1, 3 and 6 never get a meaning other
+ * than POSIX's SIGHUP, SIGQUIT and SIGABRT. Every value without a name here, 0 and the 1, 3 and 6 of earlier 4.0
+ * betas included, is WK_ERR_INVALID_ARGUMENT. Fixed from 4.0.0-beta.22.
  */
 typedef int32_t wk_signal;
 enum {
-    WK_SIGBREAK = 1, /* CTRL_BREAK_EVENT. Numbers 1 and 3 are kept from the v1 CLI (-1, -2, -3) and are not POSIX. */
-    WK_SIGINT = 2,   /* CTRL_C_EVENT */
-    WK_SIGCLOSE = 3, /* CTRL_CLOSE_EVENT to the target only, as when its console is closed */
+    WK_SIGINT = 2,       /* CTRL_C_EVENT */
+    WK_SIGKILL = 9,      /* forced termination (TerminateProcess); opt-in with WK_FLAG_ALLOW_TERMINATE */
+    WK_SIGTERM = 15,     /* graceful close: WM_CLOSE to the process's top-level windows */
+    WK_SIGBREAK = 21,    /* CTRL_BREAK_EVENT */
+    WK_SIGCLOSE = 0x101, /* CTRL_CLOSE_EVENT to the target only, as when its console is closed */
     /*
      * CTRL_SHUTDOWN_EVENT to the target only, as when Windows shuts down or a Windows container is stopped.
      * .NET raises PosixSignal.SIGTERM for it (the Generic Host's graceful stop), Go syscall.SIGTERM, Java its
      * shutdown hooks. KERNEL32_LOOKUP only. A handler that returns FALSE, or no handler, ends the process; one
      * that returns TRUE leaves it running. Added in 4.0.0-beta.14.
      */
-    WK_SIGSHUTDOWN = 6,
-    WK_SIGKILL = 9, /* forced termination (TerminateProcess); opt-in with WK_FLAG_ALLOW_TERMINATE */
-    WK_SIGTERM = 15 /* graceful close: WM_CLOSE to the process's top-level windows */
+    WK_SIGSHUTDOWN = 0x102
 };
 
 /* wk_status: a fixed-width integer; the WK_OK, WK_ERR_* and WK_REQUESTED names are its values. */
 typedef int32_t wk_status;
 enum {
     WK_OK = 0,
-    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options struct (or close_end_ms too large) */
+    WK_ERR_INVALID_ARGUMENT = 1,   /* bad signal, pid 0, or bad options (see wk_options) */
     WK_ERR_NO_SUCH_PROCESS = 2,    /* ESRCH */
     WK_ERR_PERMISSION = 3,         /* EPERM */
     WK_ERR_NOT_ATTACHED = 4,       /* target has no console and console methods can't reach it */
@@ -133,7 +141,9 @@ static inline int wk_succeeded(wk_status status) {
  *   WK_ERR_SYSTEM with method_used set: a helper process ran but its outcome is unknown. Either it
  *                 timed out (win32_error 1460, ERROR_TIMEOUT) or its exit code could not be read
  *                 (win32_error is that error). The signal may already have been sent, so no other
- *                 method was tried.
+ *                 method was tried. With WK_METHOD_WINDOW_CLOSE, no helper ran: the round of
+ *                 WK_FLAG_ALLOW_END_SESSION took too long (ERROR_TIMEOUT), or waiting for its outcome
+ *                 failed (win32_error is that error), and a query may have gone out.
  *   Errors: WK_ERR_* values. WK_ERR_METHOD_UNAVAILABLE means no enabled method could run.
  *
  * Rights: the library and its helpers use the rights the calling process has, and never change them. An elevated
@@ -220,13 +230,15 @@ typedef uint32_t wk_method;
  * alone is enough. A list without WK_METHOD_DEFAULT is used exactly as given: the flag then only
  * permits a method already listed.
  */
-#define WK_FLAG_DEBUG_TRACE 0x00000001u /* write each attempt to stderr */
+#define WK_FLAG_DEBUG_TRACE 0x00000001u /* write a line per attempt to stderr, or to wk_set_trace's callback */
 /* 0x02 and 0x04 are reserved: ALLOW_STACKWALK and ALLOW_CLOSE_WINDOW, removed before 4.0. Any flag
    not defined here, reserved ones included, makes wk_send return WK_ERR_INVALID_ARGUMENT. */
 
 /*
  * Required for WK_SIGKILL. TerminateProcess ends the process at once, with no cleanup, and its
- * children keep running.
+ * children keep running. Windows refuses to end one that is exiting already: since 4.0.0-beta.22 the call
+ * then waits up to 1000 ms for it (in a tree, for each such process), also without a wait asked for, and
+ * reports WK_ERR_NO_SUCH_PROCESS once it has exited, or else WK_ERR_PERMISSION.
  */
 #define WK_FLAG_ALLOW_TERMINATE 0x00000008u
 
@@ -306,7 +318,8 @@ typedef struct wk_options {
      * keeps the process running. Otherwise, behave like a real console close: wait up to this many
      * milliseconds for the target's close handler, then end the process (exit code 0xC000013A) if it
      * is still running. Windows itself allows 5000. wk_send can take that long. At most
-     * WK_CLOSE_END_MS_MAX; larger values are WK_ERR_INVALID_ARGUMENT.
+     * WK_CLOSE_END_MS_MAX; larger values are WK_ERR_INVALID_ARGUMENT. So is any value but 0 with another
+     * signal, with nothing sent, since 4.0.0-beta.22 (before, it was ignored).
      */
     uint32_t close_end_ms;
 } wk_options;
@@ -335,7 +348,8 @@ enum {
  *   WK_NOTE_OTHERS_MAY_HAVE_RECEIVED  HELPER_ATTACH in target-only mode checks the target is alone on
  *       its console before sending, but a process joined the console between that check and the end
  *       of the delivery, so it may have received the signal too. The signal was sent; status stays
- *       WK_OK.
+ *       WK_OK. A best effort: the console is looked at again after the send, so a process that joined
+ *       and has already exited by then (ended by that Ctrl+C, say) is missed, and the note isn't set.
  */
 #define WK_NOTE_OTHERS_MAY_HAVE_RECEIVED 0x00000001u
 /*
@@ -362,8 +376,9 @@ enum {
 /*
  *   WK_NOTE_GUI_PROGRAM  A console event (Ctrl+C, Ctrl+Break, close, shutdown) was delivered to a GUI program.
  *       A GUI program has no console handler of its own: if it registered one (SetConsoleCtrlHandler, as
- *       Electron, Node.js or a Python signal handler do), it ran; if not, Windows ended the program at once
- *       (exit code 0xC000013A), with no WM_CLOSE and no chance to save. Ctrl+C is usually ignored by a GUI
+ *       Node.js or a Python signal handler do), it ran; if not, Windows ended the program at once
+ *       (exit code 0xC000013A), with no WM_CLOSE and no chance to save (an Electron 45 app too: its
+ *       process.on() signal listeners never ran). Ctrl+C is usually ignored by a GUI
  *       program too (WK_NOTE_CTRL_C_IGNORED). WK_SIGTERM asks it to close instead. A 32-bit caller reaches a
  *       64-bit GUI program only through HELPER_ATTACH: Ctrl+C or Ctrl+Break, and only if it has a console
  *       (WK_ERR_NOT_ATTACHED otherwise); a close or shutdown is WK_ERR_METHOD_UNAVAILABLE. Added in 4.0.0-beta.16.
@@ -417,6 +432,9 @@ WK_API wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* 
  * and the target run the same machine code), so a handle with more rights than an open by PID would get still works for
  * them. A helper process opens the target by PID: WK_METHOD_HELPER_ATTACH, a 32-bit target of a
  * 64-bit caller, and Windows builds where CtrlRoutine isn't exported.
+ * INVALID_HANDLE_VALUE is WK_ERR_INVALID_ARGUMENT too, in every function here that takes a process handle: it is what a
+ * failed call may have returned, and also what GetCurrentProcess() returns, so it would mean the calling process. A
+ * process that means itself passes its PID to wk_send, or a handle from OpenProcess. Since 4.0.0-beta.22.
  */
 WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result);
 
@@ -433,6 +451,75 @@ WK_API wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_o
  */
 WK_API wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result);
 
+/*
+ * What a send would do, without doing it: which method would go first, why the others wouldn't, and what is known of
+ * the target. Added in 4.0.0-beta.22.
+ *
+ * Nothing is sent, no helper is started, no console is joined and no process is ended. The target is opened, with the
+ * rights a send would ask for, and read. The checks are the ones wk_send makes before it sends, in the same order. It
+ * is no promise, since the target can change before a send.
+ *
+ * The first six fields are what wk_result would say, as far as that can be known without sending. An error in `status`
+ * is one the send is known to give. WK_OK (WK_REQUESTED where the send would give that) means only that nothing seen
+ * would stop it: look at `method`'s own check, which is WK_CHECK_UNSURE when only the attempt can tell. That is so for
+ *   - WK_METHOD_HELPER_ATTACH: whether the target has a console, and who else is on it, shows only from that console,
+ *     so WK_ERR_NOT_ATTACHED, WK_REASON_SHARED_CONSOLE and WK_REASON_OTHERS_ON_CONSOLE are never foretold;
+ *   - WK_METHOD_KERNEL32_LOOKUP through a helper (a 32-bit target of a 64-bit caller, or a Windows build that doesn't
+ *     export CtrlRoutine), also for the close event WK_SIGTERM sends a console program: only the started helper can
+ *     compare the routine's address with the target's, so WK_REASON_ROUTINE_MISMATCH isn't foretold there;
+ *   - WK_SIGTERM to the windows of a program whose integrity level is higher than this process's (an elevated one, from
+ *     one that isn't), or can't be read: Windows may refuse WM_CLOSE and the end-session messages to it, which gives
+ *     WK_ERR_PERMISSION with win32_error 5;
+ *   - WK_FLAG_ALLOW_THREAD_QUIT: whether a thread has a message queue shows only from posting to it.
+ * What only a started helper can say (its version, a damaged file) isn't foretold either, nor what the target's handler
+ * would do, or whether it has one.
+ */
+typedef uint32_t wk_check;
+#define WK_CHECK_NOT_TRIED 0u /* not enabled for this send, or the target couldn't be opened */
+#define WK_CHECK_PASSED 1u    /* nothing seen that would stop it */
+#define WK_CHECK_UNSURE 2u    /* the same, but only the attempt tells whether it works (see above) */
+#define WK_CHECK_REFUSED 3u   /* it would not send: reason or win32_error says why */
+
+/* One method's check. It never grows: a new fact about a method gets a field in wk_explanation. */
+typedef struct wk_method_check {
+    wk_check check;
+    wk_reason reason;     /* WK_CHECK_REFUSED: why; WK_REASON_NONE if win32_error says it */
+    uint32_t win32_error; /* WK_CHECK_REFUSED: the error, such as ERROR_ACCESS_DENIED; 0 if none */
+} wk_method_check;
+
+/* sizeof(wk_explanation) in 4.0, the layout struct_size 0 asks for. */
+#define WK_EXPLANATION_SIZE_4_0 88u
+
+typedef struct wk_explanation {
+    /*
+     * In: sizeof(wk_explanation), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_EXPLANATION_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
+    wk_status status;     /* the same value wk_explain returns */
+    uint32_t method;      /* the wk_method that would go first, or 0 if none would */
+    uint32_t win32_error; /* as in wk_result, for a send that would fail */
+    wk_reason reason;     /* as in wk_result, for a send that would fail */
+    uint32_t notes;       /* WK_NOTE_CTRL_C_IGNORED, WK_NOTE_SENT_BREAK (Ctrl+Break would go) and WK_NOTE_GUI_PROGRAM */
+    /* The target. Unknown when it can't be opened. */
+    uint32_t machine;          /* what it runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386, _ARM64, ...; 0: unknown */
+    uint32_t subsystem;        /* IMAGE_SUBSYSTEM_WINDOWS_GUI (2), _CUI (3: a console program), ...; 0: unknown */
+    int32_t ignores_ctrl_c;    /* 1: yes; 0: no; -1: unknown. Read for every signal, see WK_NOTE_CTRL_C_IGNORED */
+    int32_t others_on_console; /* -1: not checked. Always so in this version */
+    /* Each method's check, in the order they would be tried. */
+    wk_method_check kernel32;
+    wk_method_check helper;
+    wk_method_check window;
+    wk_method_check terminate;
+} wk_explanation;
+
+/*
+ * Explains wk_send(pid, sig, opts, ...); `explanation` may be NULL. Returns the status that send would give, as above.
+ * The arguments are checked as wk_send checks them (WK_ERR_INVALID_ARGUMENT). WK_FLAG_DEBUG_TRACE does nothing, as
+ * nothing is attempted. Off Windows, WK_ERR_METHOD_UNAVAILABLE with WK_REASON_NOT_SUPPORTED, as wk_send.
+ */
+WK_API wk_status WK_CALL wk_explain(uint32_t pid, wk_signal sig, const wk_options* opts, wk_explanation* explanation);
+
 /* Human-readable name for a status. Never returns NULL. */
 WK_API const char* WK_CALL wk_status_string(wk_status status);
 
@@ -443,7 +530,7 @@ WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.21", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.22", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */
@@ -461,6 +548,89 @@ WK_API const char* WK_CALL wk_version_string(void);
  * writers.
  */
 WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
+
+/*
+ * The debug trace (WK_FLAG_DEBUG_TRACE) in a callback instead of on stderr, for a program that has none to look at,
+ * such as a GUI program or a service. Added in 4.0.0-beta.22.
+ *
+ * What an attempt came to. The numbers are the ones after attempt= in the text. Later 4.x releases may add some.
+ */
+typedef int32_t wk_trace_outcome;
+enum {
+    WK_TRACE_DELIVERED = 0,     /* the signal was sent, or this attempt ended the process */
+    WK_TRACE_NOT_ATTEMPTED = 1, /* the method doesn't apply here, or lacks what it needs; nothing was sent */
+    WK_TRACE_FAILED = 2,        /* it was tried and failed: nothing was sent, or it didn't end the process (also when
+                                   that had just exited by itself) */
+    WK_TRACE_REQUESTED = 3,     /* asked for, but the target may still refuse (as WK_REQUESTED) */
+    WK_TRACE_UNKNOWN = 4        /* a helper's outcome is unknown: the signal may have been sent */
+};
+
+/*
+ * One line of the trace. There are four kinds:
+ *   1. An attempt to send with one method. A send has one for each method it tries, a tree send that for each process.
+ *   2. A forced end, when force_after_ms has passed: signal WK_SIGKILL, method WK_METHOD_TERMINATE. The outcome is
+ *      WK_TRACE_NOT_ATTEMPTED for a service left running, as it didn't answer its stop (see wk_stop_service).
+ *   3. The end of a cmd.exe at its question (WK_TREE_END_BATCH_PROMPT): the same two values.
+ *   4. A service stop that was asked for: signal 0, method WK_METHOD_SERVICE_CONTROL, outcome WK_TRACE_REQUESTED, and
+ *      win32_error ERROR_SERVICE_REQUEST_TIMEOUT if the service didn't answer it in time, or ERROR_BROKEN_PIPE if its
+ *      process ended while it handled the stop.
+ */
+typedef struct wk_trace_event {
+    /*
+     * The bytes the library filled. In the result structs the program says how much room it has; here nothing is
+     * asked, and the library passes all it knows:
+     *   - The fields below are there in every 4.x library: a program can read them without a look at struct_size.
+     *   - A field added later comes after them. Before reading one, check that struct_size reaches its end: an older
+     *     library's event stops before it.
+     *   - A larger struct_size than sizeof(wk_trace_event) is a newer library's, and no error. To keep an event, copy
+     *     the smaller of the two sizes, and the text apart.
+     */
+    uint32_t struct_size;
+    uint32_t pid;     /* the process this attempt was for: in a tree, that entry's; for a service, its process,
+                         or 0 if it has none */
+    wk_signal signal; /* what this attempt was to send: WK_SIGBREAK where that goes in place of Ctrl+C
+                         (WK_FLAG_BREAK_IF_CTRL_C_IGNORED); see above for the other kinds */
+    uint32_t method;  /* the wk_method. One that a helper carries out is still that method, not the helper's */
+    wk_trace_outcome outcome;
+    uint32_t win32_error; /* the attempt's own error, 0 if none is known */
+    uint32_t notes;       /* WK_NOTE_* bits the method itself set: OTHERS_MAY_HAVE_RECEIVED, PROCESS_NOT_ENDED. The
+                             others are about the whole send, and only in its result. Always 0 for kinds 2 to 4 */
+    /*
+     * The line as stderr would get it, without the line's end. Never NULL, and valid only until the callback returns.
+     * It is for people to read: its words can change in any release, so use the fields to decide something.
+     */
+    const char* text;
+} wk_trace_event;
+
+typedef void(WK_CALL* wk_trace_fn)(const wk_trace_event* event, void* context);
+
+/*
+ * Sets the function that gets the trace's lines from now on, with the `context` it is given; NULL goes back to stderr.
+ * There is one for the whole process (for each copy of the library in it, if a program has more). It changes only where
+ * the lines go: a call is traced when its options have WK_FLAG_DEBUG_TRACE. While a function is set, nothing is written
+ * to stderr. Works off Windows too, for the calls that attempt something there. Added in 4.0.0-beta.22.
+ *
+ * Threads: it can be called at any time, from any thread. `fn` runs on the thread that made the traced call, before
+ * that call returns; when several threads send, it runs on several at once. A function always gets the context it was
+ * set with. No lock of the library is held while it runs.
+ *
+ * wk_set_trace doesn't wait, also not when it sets NULL: a call that was already running on another thread may be in
+ * the former function, or about to call it, when wk_set_trace returns. So keep the former context (and the DLL the
+ * function is in) until every traced call that began before wk_set_trace returned has returned too, or for good.
+ *
+ * What `fn` must not do:
+ *   - throw a C++ exception or longjmp out of the callback. It runs in the middle of a send, and the program may end
+ *     (std::terminate). wk::set_trace in windows_kill.hpp takes a function that may throw.
+ *   - call this library, wk_set_trace included: a traced send in it would call it again, without end.
+ *   - take long: the call goes on only once it returns, so the next process of a tree gets its signal later, and a wait
+ *     that is running runs out meanwhile.
+ *
+ * What it doesn't get, as stderr doesn't: a call that ends before its first attempt (a wrong argument, a process that
+ * doesn't exist or can't be opened, a cancel), a service stop that was refused, the methods that aren't enabled, the
+ * waiting itself, and wk_explain, which attempts nothing. The helper executables write no trace: what one did is in the
+ * line of the method that started it.
+ */
+WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
 
 /*
  * A process's descendants (its children, their children, and so on), for signaling a process tree one
@@ -484,7 +654,7 @@ WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
  * process is never returned. The calling process is never returned, nor anything under it, nor a
  * console host (conhost.exe, OpenConsole.exe: since Windows 10 a console's host is a child of the
  * process that made the console, and signaling it would end the console). A process started after the
- * call has looked is not found.
+ * call has looked is not found (wk_send_tree looks again after a forced end).
  *
  * Signaling a tree with these handles: a cmd.exe running a batch file (`cmd /c`, npm.cmd and other
  * .cmd wrappers) that gets Ctrl+C or Ctrl+Break asks "Terminate batch job (Y/N)?" once its child
@@ -493,9 +663,10 @@ WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
  *
  * wk_open_descendants opens the target by PID (WK_ERR_NO_SUCH_PROCESS if there is none,
  * WK_ERR_PERMISSION if it can't be opened) and holds it for the call. wk_open_descendants_handle takes
- * a handle the caller holds, which needs PROCESS_QUERY_LIMITED_INFORMATION; it is not closed. A target
- * that has exited is accepted: its children may still run. WK_ERR_SYSTEM off Windows, or if the
- * process list can't be read.
+ * a handle the caller holds, which needs PROCESS_QUERY_LIMITED_INFORMATION; it is not closed. NULL and
+ * INVALID_HANDLE_VALUE, so GetCurrentProcess() too, are WK_ERR_INVALID_ARGUMENT (see wk_send_handle); for what the
+ * calling process started, pass its PID to wk_open_descendants. A target that has exited is accepted: its children may
+ * still run. WK_ERR_SYSTEM off Windows, or if the process list can't be read.
  */
 WK_API wk_status WK_CALL wk_open_descendants(uint32_t pid, void** handles, uint32_t capacity, uint32_t* count,
                                              uint32_t* unopened);
@@ -514,7 +685,14 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * call, say), nothing is sent: WK_ERR_CANCELLED, since 4.0.0-beta.20. One set at the very moment of the send
  * may come too late, and a tree that has begun to get the signal gets all of it. A signal already sent can't
  * be taken back: that includes WK_SIGCLOSE's close_end_ms, which ends the process after its handler as part
- * of the signal.
+ * of the signal, and the time a service takes to answer its stop (see wk_stop_service).
+ * wk_send_wait, wk_send_tree, their _handle forms and wk_stop_service check in one order, since 4.0.0-beta.22:
+ *   1. the arguments themselves (a PID, signal or options that can't be right, a NULL handle or INVALID_HANDLE_VALUE,
+ *      no service name): WK_ERR_INVALID_ARGUMENT, cancel set or not;
+ *   2. the cancel: if it is set, WK_ERR_CANCELLED, also when the process or service doesn't exist or can't be opened;
+ *   3. the target, and what only a look at it tells: a handle that isn't a process's or lacks the access (for a
+ *      tree, also one to the calling process), a service whose process force_after_ms can't end.
+ * The cancel is looked at again right before the send.
  * wk_cancel_create returns NULL if it can't be made (GetLastError says why). Free it once no call uses it.
  */
 typedef struct wk_cancel wk_cancel;
@@ -530,8 +708,21 @@ WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
    4.0.0-beta.14. */
 #define WK_TREE_END_BATCH_PROMPT 0x00000002u
 
+/*
+ * The sizes of these structs in 4.0, the layouts a struct_size of 0 asks for, in every 4.x library. Added in
+ * 4.0.0-beta.22.
+ */
+#define WK_WAIT_OPTIONS_SIZE_4_0 16u
+#define WK_PROCESS_RESULT_SIZE_4_0 40u
+#define WK_TREE_RESULT_SIZE_4_0 24u
+
 typedef struct wk_wait_options {
-    uint32_t struct_size; /* sizeof(wk_wait_options), or 0 */
+    /*
+     * sizeof(wk_wait_options), or 0 for the 4.0 layout. Fields past it read as unset. As with wk_options, a
+     * larger struct than the library knows is taken only if every field it doesn't know is 0. A non-zero size
+     * below WK_WAIT_OPTIONS_SIZE_4_0, above 4096, or not a multiple of 4 is WK_ERR_INVALID_ARGUMENT.
+     */
+    uint32_t struct_size;
     /*
      * How long to wait for the process to exit after the signal (WK_NO_WAIT: not at all). With
      * force_after_ms and WK_NO_WAIT, it waits force_after_ms + 5000.
@@ -548,14 +739,19 @@ typedef struct wk_wait_options {
 } wk_wait_options;
 
 typedef struct wk_process_result {
-    uint32_t struct_size; /* sizeof(wk_process_result), or 0; set to the bytes filled */
+    /*
+     * In: sizeof(wk_process_result), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_PROCESS_RESULT_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
     uint32_t pid;
     wk_status status; /* as in wk_result */
     uint32_t method_used;
     uint32_t win32_error;
     wk_reason reason;
     uint32_t notes;
-    int32_t exited;   /* 1: exited within the wait; 0: still running; -1: not waited for */
+    int32_t exited;   /* 1: exited within the wait; 0: still running; -1: not waited for. Without a wait, never 0:
+                         a cmd.exe ended by WK_TREE_END_BATCH_PROMPT is 1 if it is seen to exit, or else -1 */
     uint32_t forced;  /* 1: still running at force_after_ms, and ending it was accepted (exited: whether it did) */
     uint32_t skipped; /* wk_send_tree: a cmd.exe with children, not sent Ctrl+C or Ctrl+Break (see
                          wk_open_descendants); waited for, never forced at force_after_ms. With
@@ -566,7 +762,8 @@ typedef struct wk_process_result {
  * wk_send, then the wait. Returns the send's status; result (may be NULL) has it and the wait's outcome.
  * WK_ERR_INVALID_ARGUMENT, with nothing sent, for bad wait options. wait NULL: no wait. cancel may be NULL.
  * wk_send_wait_handle takes a handle the caller holds (not closed), with the rights wk_send_handle needs
- * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force. Off Windows,
+ * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force, and refuses
+ * the handles wk_send_handle refuses. Off Windows,
  * as wk_send, and nothing is waited for.
  */
 WK_API wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
@@ -575,12 +772,23 @@ WK_API wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const
                                              const wk_wait_options* wait, wk_cancel* cancel, wk_process_result* result);
 
 typedef struct wk_tree_result {
-    uint32_t struct_size; /* sizeof(wk_tree_result), or 0; set to the bytes filled */
-    wk_status status;     /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
+    /*
+     * In: sizeof(wk_tree_result), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_TREE_RESULT_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
+    wk_status status; /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
     uint32_t win32_error;
-    uint32_t count;      /* entries in the array the call returns */
-    uint32_t unopened;   /* descendants found but not openable by this process: not signaled */
-    uint32_t entry_size; /* in: sizeof(wk_process_result), the stride of the returned array (0: this header's) */
+    uint32_t count;    /* entries in the array the call returns */
+    uint32_t unopened; /* descendants found but not openable by this process: not signaled, not ended */
+    /*
+     * In: the distance in bytes between two entries of the returned array. Set it to sizeof(wk_process_result) to
+     * index the array: 0 means WK_PROCESS_RESULT_SIZE_4_0, which a later header's struct may be larger than. The
+     * same sizes are refused as for wk_process_result.struct_size, and any above 4096. Out: the distance used.
+     * The only input here besides struct_size, and it stays so: the library doesn't check fields it doesn't know
+     * in this struct, so an older one would ignore a new input. New inputs go in wk_wait_options.
+     */
+    uint32_t entry_size;
 } wk_tree_result;
 
 /*
@@ -590,13 +798,35 @@ typedef struct wk_tree_result {
  * running at force_after_ms is ended (one deadline for all, counted from the last send; skipped ones never),
  * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
  *
+ * The descendants are listed once, before the first send: one started after that isn't signaled. A forced end looks
+ * again, since 4.0.0-beta.22: after WK_SIGKILL, or once force_after_ms has ended a process, the call waits for them
+ * to exit (1000 ms at most), looks for children they started since the listing, ends those too, and repeats until a
+ * look finds none. That comes before the wait, also when there is no wait, and holds each child by a handle first.
+ *   - Each child found has an entry after the listed ones (so after the process itself): method_used is
+ *     WK_METHOD_TERMINATE, and after force_after_ms forced is 1. One that can't be opened counts in unopened.
+ *   - It ends at most 127 of them, within 5000 ms, their time to exit included. Past that, and after a cancel, each
+ *     one it has found and leaves running (at the 127, there may be more) has an entry with WK_ERR_SYSTEM, method_used
+ *     0 and win32_error 1460 (ERROR_TIMEOUT), or 1223 (ERROR_CANCELLED). If it can't look, an entry with pid 0,
+ *     WK_ERR_SYSTEM and the look's win32_error says that some may be left: 1223 after a cancel that came once a process
+ *     had been ended and before the call could look.
+ *   - It looks only under what the call ended (with WK_SIGKILL, also under one that exited just before its turn). What
+ *     a skipped cmd.exe starts next, or the process WK_TREE_DESCENDANTS_ONLY leaves alone, is their own work going on:
+ *     not ended, and not in the results. The same for one that exited by itself before force_after_ms.
+ *   - It can't find what a new child started if that child exited by itself before a look found it: nothing then links
+ *     the grandchild to the tree. It goes on running, isn't in the results, and they can still all be ok.
+ *   - A cancel stops it after force_after_ms, but not for WK_SIGKILL, which goes to all of the tree.
+ *
  * A skipped cmd.exe running a batch file still asks "Terminate batch job (Y/N)?" when a child of its exits with
  * STATUS_CONTROL_C_EXIT, which most programs ended by Ctrl+C do, and waits for an answer when its input is a
  * console or an open pipe. With WK_TREE_END_BATCH_PROMPT (opt-in), once all its children have exited, one of
  * them with that code, a skipped cmd.exe is ended (TerminateProcess, exit code STATUS_CONTROL_C_EXIT, so a
  * cmd.exe running it from a batch file asks too, and is ended the same way) and reported with forced 1. This is
- * watched for within the wait, or, without one, for up to 5000 ms after the sends. A cmd.exe with a child the
- * walk couldn't open, or one started during it, or a running child when it would be ended, is never ended; nor is
+ * watched for within the wait, or, without one, for up to 5000 ms after the sends. So for a child ended at
+ * force_after_ms, wait_ms must be longer than force_after_ms: with the two equal, the watch is over when it is ended,
+ * and its cmd.exe is left asking (WK_NO_WAIT gives force_after_ms + 5000). The time a forced end's look for
+ * later children takes doesn't count: if any of the wait was left, the watch goes on for that much longer, and the call
+ * may return that much later. The time given to ended processes to exit is no part of the watch. A cmd.exe with a child
+ * the walk couldn't open, or one started during it, or a running child when it would be ended, is never ended; nor is
  * one whose children's Ctrl+C exit didn't come from this call's signal. A cmd.exe outside the tree (the target,
  * with WK_TREE_DESCENDANTS_ONLY) that ran an ended one from a batch file asks too, and is left asking. The exit
  * code is the only sign of the question: a batch file whose cmd.exe doesn't wait for an answer (input from NUL
@@ -608,13 +838,39 @@ typedef struct wk_tree_result {
  * unopened either), WK_ERR_NO_SUCH_PROCESS, and nothing is sent. *entries is set to an array of result->count results
  * the library allocates, entry_size bytes apart (NULL when there are none); free it with wk_free_results. It is
  * allocated before anything is sent: if that fails, WK_ERR_SYSTEM and nothing is sent. opts' close_end_ms and
- * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required.
- * WK_ERR_SYSTEM off Windows.
+ * WK_FLAG_ALLOW_CONSOLE_WIDE are not for trees (WK_ERR_INVALID_ARGUMENT). entries and result are required; without
+ * entries, result is still filled. WK_ERR_SYSTEM off Windows.
  */
 WK_API wk_status WK_CALL wk_send_tree(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
                                       wk_cancel* cancel, wk_process_result** entries, wk_tree_result* result);
 
-/* Frees an array wk_send_tree returned. NULL is ignored. */
+/*
+ * wk_send_tree for a root given by a handle the caller holds (a Windows HANDLE, not closed; keep it open until the call
+ * returns) instead of a PID: the same work, options and results, so everything above goes for it too. For a caller that
+ * started the process or was given its handle: while the handle is open the PID can't be reused, so the tree is that
+ * process's, also once it has exited. Added in 4.0.0-beta.22.
+ *
+ * The handle needs PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, and PROCESS_TERMINATE to force, as for
+ * wk_send_wait_handle. NULL, a handle that isn't a process's or lacks one of the first two, and a handle to the calling
+ * process are WK_ERR_INVALID_ARGUMENT, with nothing sent to any process. The calling process is refused with
+ * WK_TREE_DESCENDANTS_ONLY too: INVALID_HANDLE_VALUE, what a failed call may have returned, is also what
+ * GetCurrentProcess() returns. wk_send_tree with its PID signals its descendants. A cancel set before the call comes
+ * after a NULL handle and INVALID_HANDLE_VALUE, and before the others (see wk_cancel).
+ *
+ * A root that had exited before the call is no error: the children it left running are found, signaled, waited for and
+ * forced as any others, and the root's own entry (without WK_TREE_DESCENDANTS_ONLY) has WK_ERR_NO_SUCH_PROCESS and
+ * exited -1, with nothing sent to it. This is how to reach what a wrapper left behind. What a descendant started isn't
+ * found if that descendant had exited too: nothing holds it. wk_send_tree does the same by PID, but only a held handle
+ * (the caller's own, say) makes sure that the PID still is that process's.
+ *
+ * A forced end then looks for later children as for any tree: under each descendant it ended. The exited root can't
+ * have started more, so what it left was all in the listing.
+ */
+WK_API wk_status WK_CALL wk_send_tree_handle(void* process, wk_signal sig, const wk_options* opts,
+                                             const wk_wait_options* wait, wk_cancel* cancel,
+                                             wk_process_result** entries, wk_tree_result* result);
+
+/* Frees an array wk_send_tree or wk_send_tree_handle returned. NULL is ignored. */
 WK_API void WK_CALL wk_free_results(wk_process_result* entries);
 
 /*
@@ -634,6 +890,25 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * can't be read during the wait (the service deleted, say), the wait ends there with WK_ERR_SYSTEM, though the stop
  * was asked for: exited -1, win32_error says why, and nothing is forced from then on (forced is 1 if its process was
  * ended before that read failed).
+ *
+ * A service that doesn't answer: Windows gives its control handler 30 seconds to return, or what the machine's
+ * ServicesPipeTimeout setting says, and the call can't return before. Seen on Windows Server 2022 and 2025: it takes
+ * twice as long for a service that is alone in its process, which Windows then ends by itself, and longer still while
+ * that process is busy with another control. A hanging service in another process doesn't hold it up. Such a stop
+ * was asked for, but whether the service acts on it isn't known. Since 4.0.0-beta.22 it is WK_REQUESTED as any other,
+ * with win32_error ERROR_SERVICE_REQUEST_TIMEOUT (1053), and the wait follows; before, it was WK_ERR_SYSTEM, with no
+ * wait. The same goes for a service whose process ends while it handles the stop: win32_error ERROR_BROKEN_PIPE (109).
+ * So:
+ *   - After either, force_after_ms ends the process only if the service itself reports by then that it is stopping
+ *     (SERVICE_STOP_PENDING), in the process the stop was for. Otherwise nothing is ended, since the stop may never
+ *     have reached the service: a service that hangs without reporting that it stops is left running. The result says
+ *     so: forced 0 and exited 0 with win32_error still 1053 or 109 (without a cancel). If ending it was tried and
+ *     failed, win32_error is that error instead. To end such a service all the same, end result->pid yourself.
+ *   - wait_ms and force_after_ms count from when Windows has taken the stop or given up on it, and the call can take
+ *     that much longer than they say. Without a wait too.
+ *   - A cancel doesn't end that time. One set during it ends the wait as soon as it starts, and nothing is forced.
+ *   - Reading the service's status, before the stop and during the wait, is held up in the same way while another
+ *     program's stop of it is unanswered.
  *
  * opts (may be NULL): methods must be WK_METHOD_DEFAULT and close_end_ms 0; of the flags, only WK_FLAG_DEBUG_TRACE
  * and WK_FLAG_CTRL_C_EXIT_CODE are taken. Anything else is WK_ERR_INVALID_ARGUMENT.

@@ -1,5 +1,5 @@
-# Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language; Python's also from
-# its Linux and macOS jobs.
+# Codecov: coverage from CI's Windows jobs (.github/workflows/ci.yml), one flag per language; npm's and
+# Python's also from their Linux jobs.
 codecov:
   # Its statuses wait for CI to pass: judged before every upload has come in, the total is too low.
   require_ci_to_pass: true
@@ -24,6 +24,8 @@ flag_management:
     carryforward: true
   individual_flags:
     - name: c
+      paths: [src/, cli/, include/]
+    - name: c-x86 # from the nightly 32-bit run, carried forward to pull requests
       paths: [src/, cli/, include/]
     - name: node
       paths: [bindings/node/src/]

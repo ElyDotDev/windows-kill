@@ -5,8 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.jna.Memory;
+import com.sun.jna.Native;
+import com.sun.jna.ptr.PointerByReference;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,9 +22,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,17 +43,26 @@ class ProcessKillerTest {
     /**
      * ping, sharing this console: the default method starts the Ctrl handler in the target alone, so this process
      * isn't signaled. It ends on Ctrl+C; on Ctrl+Break it prints its statistics and goes on, so it is a process that
-     * ignores the signal. Returned once it printed its first line, which comes after it set its Ctrl handler.
+     * ignores the signal. Returned once it printed its first reply: it sets its Ctrl handler after its header, the
+     * first line that isn't empty, and before that reply.
      */
     private long startTarget() throws IOException {
         target = new ProcessBuilder("ping", "-n", "60", "127.0.0.1")
                 .redirectErrorStream(true)
                 .start();
         BufferedReader out = new BufferedReader(new InputStreamReader(target.getInputStream(), StandardCharsets.UTF_8));
-        String line;
-        do {
-            line = out.readLine();
-        } while (line != null && line.isEmpty());
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(30),
+                () -> {
+                    for (int texts = 0; texts < 2; ) {
+                        String line = out.readLine();
+                        assertNotNull(line, "ping ended before it printed a reply");
+                        if (!line.isEmpty()) {
+                            texts++;
+                        }
+                    }
+                },
+                "ping printed no reply");
         return ProcessKiller.pidOf(target);
     }
 
@@ -56,6 +73,7 @@ class ProcessKillerTest {
                 new String(Files.readAllBytes(Paths.get("../../include/windows_kill.h")), StandardCharsets.UTF_8);
         assertEquals(headerValue(header, "WK_NOTE_CTRL_C_IGNORED"), WkNative.NOTE_CTRL_C_IGNORED);
         assertEquals(headerValue(header, "WK_NOTE_GUI_PROGRAM"), WkNative.NOTE_GUI_PROGRAM);
+        assertEquals(headerValue(header, "WK_METHOD_SERVICE_CONTROL"), Method.SERVICE.bit);
         assertEquals(headerValue(header, "WK_FLAG_ALLOW_END_SESSION"), WkNative.FLAG_ALLOW_END_SESSION);
         assertTrue((KillOptions.defaults().allowEndSession().raw(Signal.TERM).flags & WkNative.FLAG_ALLOW_END_SESSION)
                 != 0);
@@ -85,8 +103,7 @@ class ProcessKillerTest {
 
     /**
      * An error keeps what the library knows (a helper whose outcome is unknown, a service's process ended before the
-     * read of its status failed), serialized too. The library, which names the status, is a stand-in: it loads only on
-     * Windows.
+     * read of its status failed), serialized too.
      */
     @Test
     void anErrorKeepsTheRestOfTheResult() throws Exception {
@@ -98,21 +115,7 @@ class ProcessKillerTest {
         r.notes = WkNative.NOTE_CTRL_C_IGNORED;
         r.exited = -1;
         r.forced = 1;
-        java.lang.reflect.Field lib = WkNative.class.getDeclaredField("lib");
-        lib.setAccessible(true);
-        Object loaded = lib.get(null);
-        lib.set(
-                null,
-                java.lang.reflect.Proxy.newProxyInstance(
-                        WkNative.Wk.class.getClassLoader(),
-                        new Class<?>[] {WkNative.Wk.class},
-                        (proxy, method, args) -> method.getName()));
-        WindowsKillException thrown;
-        try {
-            thrown = assertThrows(WindowsKillException.class, () -> ProcessKiller.outcome(r));
-        } finally {
-            lib.set(null, loaded);
-        }
+        WindowsKillException thrown = failure(r);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         new ObjectOutputStream(bytes).writeObject(thrown);
         WindowsKillException read = (WindowsKillException)
@@ -127,6 +130,35 @@ class ProcessKillerTest {
             assertTrue(e.result().ctrlCIgnored());
             assertFalse(e.result().requested());
         }
+    }
+
+    /** The exception for a failed result, with a stand-in for the library, which names the status: it loads only on Windows. */
+    private static WindowsKillException failure(WkNative.ProcessResult r) throws Exception {
+        java.lang.reflect.Field lib = WkNative.class.getDeclaredField("lib");
+        lib.setAccessible(true);
+        Object loaded = lib.get(null);
+        lib.set(
+                null,
+                java.lang.reflect.Proxy.newProxyInstance(
+                        WkNative.Wk.class.getClassLoader(),
+                        new Class<?>[] {WkNative.Wk.class},
+                        (proxy, method, args) -> method.getName()));
+        try {
+            return assertThrows(WindowsKillException.class, () -> ProcessKiller.outcome(r));
+        } finally {
+            lib.set(null, loaded);
+        }
+    }
+
+    /** A service stop that failed names its method once the stop was asked for, and none before that. */
+    @Test
+    void aFailedServiceStopTellsWhetherItWasAskedFor() throws Exception {
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        r.status = 6;
+        r.methodUsed = 0x40;
+        assertEquals(Method.SERVICE, failure(r).result().method());
+        r.methodUsed = 0;
+        assertNull(failure(r).result().method());
     }
 
     @Test
@@ -237,9 +269,193 @@ class ProcessKillerTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> ProcessKiller.kill(
-                        1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofHours(2))));
+                        1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofMillis(0xFFFFFFFFL))));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(0, Signal.INT));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(1L << 32, Signal.INT));
+    }
+
+    /** From the call itself, not in the future: a caller who never looks at that would miss the mistake. */
+    @Test
+    void asyncCallsThrowWrongArgumentsAtOnce() {
+        long missing = 0x7FFFFFF0L; // no process has it, should a check fail to stop the call
+        KillOptions fine = KillOptions.defaults();
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killAsync(0, Signal.INT, fine));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killTreeAsync(1L << 32, Signal.INT, fine));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopServiceAsync("", fine));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopServiceAsync(null, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killAsync((Process) null, Signal.INT, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killTreeAsync((Process) null, Signal.INT, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killAsync(missing, null, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killTreeAsync(missing, null, fine));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.killAsync(missing, Signal.INT, null));
+        assertThrows(NullPointerException.class, () -> ProcessKiller.stopServiceAsync("wk-x", null));
+        for (KillOptions wrong : new KillOptions[] {
+            fine.waitFor(Duration.ofMillis(-1)),
+            fine.forceAfter(Duration.ofMillis(0xFFFFFFFFL)),
+            fine.closeEndsProcess(Duration.ZERO)
+        }) {
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killAsync(missing, Signal.CLOSE, wrong));
+            assertThrows(
+                    IllegalArgumentException.class, () -> ProcessKiller.killTreeAsync(missing, Signal.CLOSE, wrong));
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopServiceAsync("wk-x", wrong));
+        }
+    }
+
+    /** What the library answers stays in the future, its own rules for the arguments too. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void asyncCallsKeepTheLibrarysAnswerInTheFuture() throws Exception {
+        long missing = 0x7FFFFFF0L;
+        KillOptions fine = KillOptions.defaults();
+        KillOptions refused = fine.methods(EnumSet.noneOf(Method.class));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, failure(ProcessKiller.killAsync(missing, Signal.INT, fine)));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, failure(ProcessKiller.killTreeAsync(missing, Signal.INT, fine)));
+        assertEquals(KillStatus.NO_SUCH_PROCESS, failure(ProcessKiller.stopServiceAsync("wk-no-such-service", fine)));
+        assertEquals(KillStatus.INVALID_ARGUMENT, failure(ProcessKiller.killAsync(missing, Signal.INT, refused)));
+        startTarget();
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ProcessKiller.killAsync(target, Signal.INT, fine.waitFor(Duration.ofMillis(-1))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ProcessKiller.killTreeAsync(target, Signal.INT, fine.waitFor(Duration.ofMillis(-1))));
+        KillTreeResult t = ProcessKiller.killTreeAsync(target, Signal.INT, fine.waitFor(Duration.ofSeconds(10)))
+                .get();
+        assertTrue(t.ok(), t.toString());
+        startTarget();
+        KillResult o = ProcessKiller.killAsync(target, Signal.INT, fine.waitFor(Duration.ofSeconds(10)))
+                .get();
+        assertEquals(Boolean.TRUE, o.exited(), o.toString());
+    }
+
+    private static KillStatus failure(CompletableFuture<?> future) {
+        ExecutionException e = assertThrows(ExecutionException.class, future::get);
+        return ((WindowsKillException) e.getCause()).status();
+    }
+
+    /**
+     * setTrace's function gets each line, through the callback the library calls, and an exception from it goes no
+     * further. A stand-in for the library, which loads only on Windows, records what setTrace gives it.
+     */
+    @Test
+    void setTraceGivesEachLineToTheFunctionAndDropsAnException() throws Exception {
+        java.lang.reflect.Field lib = WkNative.class.getDeclaredField("lib");
+        lib.setAccessible(true);
+        Object loaded = lib.get(null);
+        List<Object> given = new ArrayList<>();
+        lib.set(
+                null,
+                java.lang.reflect.Proxy.newProxyInstance(
+                        WkNative.Wk.class.getClassLoader(),
+                        new Class<?>[] {WkNative.Wk.class},
+                        (proxy, method, args) -> {
+                            given.add(args[0]);
+                            return null;
+                        }));
+        try {
+            Memory text = new Memory(64);
+            text.setString(0, "[windows-kill] method=helper-attach attempt=2", "UTF-8");
+            WkNative.TraceEvent line = new WkNative.TraceEvent();
+            line.structSize = line.size();
+            line.pid = 4120;
+            line.signal = Signal.INT.value;
+            line.method = Method.HELPER.bit;
+            line.outcome = 2;
+            line.win32Error = 5;
+            line.notes = WkNative.NOTE_OTHERS_MAY_HAVE_RECEIVED;
+            line.text = text;
+            line.write();
+            List<TraceEvent> got = new ArrayList<>();
+            ProcessKiller.setTrace(got::add);
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            line.signal = 0;
+            line.method = Method.SERVICE.bit;
+            line.outcome = 3;
+            line.write();
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            ProcessKiller.setTrace(x -> {
+                throw new IllegalStateException("dropped");
+            });
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            ProcessKiller.setTrace(null);
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            assertEquals(Arrays.asList(ProcessKiller.ON_TRACE, ProcessKiller.ON_TRACE, null), given);
+            assertEquals(2, got.size());
+            TraceEvent e = got.get(0);
+            assertEquals(4120, e.pid());
+            assertEquals(Signal.INT, e.signal());
+            assertEquals(Method.HELPER, e.method());
+            assertEquals(TraceOutcome.FAILED, e.outcome());
+            assertEquals(5, e.win32Error());
+            assertTrue(e.othersMayHaveReceived());
+            assertFalse(e.processNotEnded());
+            assertEquals("[windows-kill] method=helper-attach attempt=2", e.text());
+            assertNull(got.get(1).signal());
+            assertEquals(Method.SERVICE, got.get(1).method());
+            assertEquals(TraceOutcome.REQUESTED, got.get(1).outcome());
+        } finally {
+            lib.set(null, loaded);
+        }
+    }
+
+    /** With setTrace's function, the trace's lines reach it on the thread that sends, before the call returns. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void theTraceGoesToSetTracesFunctionOnTheSendingThread() throws Exception {
+        long pid = startTarget();
+        List<TraceEvent> lines = new ArrayList<>(); // no lock: the function runs on this thread
+        List<Thread> threads = new ArrayList<>();
+        ProcessKiller.setTrace(e -> {
+            if (e.pid() == pid) {
+                lines.add(e);
+                threads.add(Thread.currentThread());
+            }
+        });
+        KillResult o;
+        try {
+            o = ProcessKiller.kill(
+                    pid, Signal.INT, KillOptions.defaults().trace().waitFor(Duration.ofSeconds(10)));
+        } finally {
+            ProcessKiller.setTrace(null);
+        }
+        assertEquals(Boolean.TRUE, o.exited(), o.toString());
+        List<TraceEvent> delivered = new ArrayList<>();
+        for (TraceEvent e : lines) {
+            if (e.outcome() == TraceOutcome.DELIVERED) {
+                delivered.add(e);
+            }
+        }
+        assertEquals(1, delivered.size(), lines.toString());
+        assertEquals(o.method(), delivered.get(0).method());
+        assertEquals(Signal.INT, delivered.get(0).signal());
+        assertTrue(delivered.get(0).text().startsWith("[windows-kill] method="), lines.toString());
+        for (Thread t : threads) {
+            assertEquals(Thread.currentThread(), t);
+        }
+    }
+
+    @Test
+    void closeEndsProcessRefusesZeroAndRoundsUp() {
+        KillOptions zero = KillOptions.defaults().closeEndsProcess(Duration.ZERO);
+        IllegalArgumentException e =
+                assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(4, Signal.CLOSE, zero));
+        assertTrue(e.getMessage().contains("closeEndsProcess must be above 0"), e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killTree(4, Signal.CLOSE, zero));
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopService("wk-x", zero));
+        KillOptions nano = KillOptions.defaults().closeEndsProcess(Duration.ofNanos(1));
+        assertEquals(1, nano.raw(Signal.CLOSE).closeEndMs);
+        assertEquals(0, KillOptions.defaults().raw(Signal.CLOSE).closeEndMs);
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void closeEndsProcessNeedsSignalClose() {
+        KillOptions options = KillOptions.defaults().closeEndsProcess(Duration.ofSeconds(1));
+        for (Signal signal : Signal.values()) {
+            WindowsKillException e =
+                    assertThrows(WindowsKillException.class, () -> ProcessKiller.kill(0x7FFFFFF0L, signal, options));
+            assertEquals(signal == Signal.CLOSE ? KillStatus.NO_SUCH_PROCESS : KillStatus.INVALID_ARGUMENT, e.status());
+        }
     }
 
     @Test
@@ -248,6 +464,13 @@ class ProcessKillerTest {
         assertEquals(1, o.rawWait().waitMs);
         assertEquals(2, o.rawWait().forceAfterMs);
         assertEquals(WkNative.NO_WAIT, KillOptions.defaults().rawWait().waitMs);
+        Duration longest = Duration.ofMillis(0xFFFFFFFEL); // WK_MAX_WAIT: the most the library takes
+        KillOptions most = KillOptions.defaults().waitFor(longest).forceAfter(longest);
+        assertEquals(0xFFFFFFFE, most.rawWait().waitMs);
+        assertEquals(0xFFFFFFFE, most.rawWait().forceAfterMs);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> KillOptions.defaults().waitFor(longest.plusNanos(1)).rawWait());
         assertEquals(WkNative.FLAG_ALLOW_TERMINATE, KillOptions.defaults().raw(Signal.KILL).flags);
         assertEquals(
                 0x02,
@@ -295,7 +518,12 @@ class ProcessKillerTest {
                         .startsWith("java-" + ProcessKiller.VERSION + "-" + WkNative.architecture() + "-"),
                 dir.toString());
         String staged = System.getProperty(WkNative.DIR_PROPERTY);
-        for (String name : new String[] {"windows_kill.dll", "wk-helper-" + WkNative.architecture() + ".exe"}) {
+        List<String> names =
+                new ArrayList<>(Arrays.asList("windows_kill.dll", "wk-helper-" + WkNative.architecture() + ".exe"));
+        if (WkNative.architecture().equals("x64")) {
+            names.add("wk-helper-x86.exe"); // for 32-bit targets
+        }
+        for (String name : names) {
             java.nio.file.Path file = dir.resolve(name);
             assertTrue(Files.isRegularFile(file), file.toString());
             if (staged != null) {
@@ -393,6 +621,68 @@ class ProcessKillerTest {
         assertTrue(e.getMessage().startsWith("windows-kill: "), e.getMessage());
     }
 
+    /** wk_explanation is the header's 4.0 layout, and a successful explanation maps as the library filled it. */
+    @Test
+    void anExplanationIsTheLibrarys() {
+        WkNative.Explanation e = new WkNative.Explanation();
+        assertEquals(88, e.size()); // WK_EXPLANATION_SIZE_4_0
+        e.status = WkNative.STATUS_REQUESTED;
+        e.method = Method.KERNEL32.bit;
+        e.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK | WkNative.NOTE_GUI_PROGRAM;
+        e.machine = 0x8664;
+        e.subsystem = 3;
+        e.ignoresCtrlC = 1;
+        e.kernel32.check = 2;
+        e.helper.check = 3;
+        e.helper.reason = 4;
+        e.window.check = 3;
+        e.window.win32Error = 5;
+        KillExplanation x = ProcessKiller.explained(e, 1236);
+        assertNull(x.error());
+        KillResult r = x.result();
+        assertEquals(1236, r.pid());
+        assertEquals(Method.KERNEL32, r.method());
+        assertTrue(r.requested() && r.ctrlCIgnored() && r.sentBreak() && r.guiProgram());
+        assertNull(r.exited());
+        assertEquals(0x8664, x.machine());
+        assertEquals(3, x.subsystem());
+        assertEquals(Boolean.TRUE, x.ignoresCtrlC());
+        assertNull(x.othersOnConsole());
+        assertEquals(KillCheck.UNSURE, x.kernel32().check());
+        assertEquals(KillCheck.REFUSED, x.helper().check());
+        assertEquals(KillReason.SHARED_CONSOLE, x.helper().reason());
+        assertEquals(5, x.window().win32Error());
+        assertEquals(KillCheck.NOT_TRIED, x.terminate().check());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void explainSaysWhatASendWouldDoAndSendsNothing() throws Exception {
+        long pid = startTarget();
+        KillExplanation e = ProcessKiller.explain(pid, Signal.INT);
+        assertNull(e.error(), e.toString());
+        assertEquals(pid, e.result().pid());
+        assertEquals(Method.KERNEL32, e.result().method());
+        // Unsure through a helper: a 64-bit ping from a 32-bit JVM.
+        assertTrue(
+                EnumSet.of(KillCheck.PASSED, KillCheck.UNSURE)
+                        .contains(e.kernel32().check()),
+                e.toString());
+        assertEquals(KillCheck.NOT_TRIED, e.terminate().check());
+        assertEquals(3, e.subsystem());
+        assertNull(e.othersOnConsole());
+        assertTrue(e.machine() != 0);
+        KillExplanation killing = ProcessKiller.explain(pid, Signal.KILL);
+        assertEquals(Method.TERMINATE, killing.result().method());
+        assertEquals(KillCheck.PASSED, killing.terminate().check());
+        KillExplanation gone = ProcessKiller.explain(0x7FFFFFF0L, Signal.INT);
+        assertEquals(KillStatus.NO_SUCH_PROCESS, gone.error().status());
+        assertEquals(KillCheck.NOT_TRIED, gone.kernel32().check());
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.explain(0, Signal.INT));
+        Thread.sleep(500);
+        assertTrue(target.isAlive(), "nothing was sent");
+    }
+
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void existsTellsWhetherAProcessExists() throws IOException {
@@ -411,7 +701,17 @@ class ProcessKillerTest {
                 assertThrows(WindowsKillException.class, () -> ProcessKiller.stopService("wk-no-such-service-here"));
         assertEquals(KillStatus.NO_SUCH_PROCESS, e.status());
         assertEquals(1060, e.win32Error());
+        assertNull(e.result().method(), "nothing was asked");
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.stopService(""));
+        KillOptions service = KillOptions.defaults().methods(EnumSet.of(Method.SERVICE)); // only for results
+        for (org.junit.jupiter.api.function.Executable call : new org.junit.jupiter.api.function.Executable[] {
+            () -> ProcessKiller.stopService("wk-no-such-service-here", service),
+            () -> ProcessKiller.kill(0x7FFFFFF0L, Signal.INT, service)
+        }) {
+            assertEquals(
+                    KillStatus.INVALID_ARGUMENT,
+                    assertThrows(WindowsKillException.class, call).status());
+        }
     }
 
     @Test
@@ -430,6 +730,26 @@ class ProcessKillerTest {
         assertEquals(pid, t.processes().get(0).pid());
     }
 
+    /** What an exited process left running is reached: through its handle on Java 8, by its PID on later versions. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aTreeWhoseRootHasExited() throws Exception {
+        Process cmd = new ProcessBuilder("cmd", "/d", "/c", "start", "/b", "ping", "-n", "30", "127.0.0.1")
+                .redirectErrorStream(true)
+                .redirectOutput(new java.io.File("NUL"))
+                .start();
+        cmd.waitFor();
+        boolean java8 = System.getProperty("java.version").startsWith("1.8");
+        assertEquals(java8, ProcessKiller.handleOf(cmd) != null);
+        KillTreeResult t =
+                ProcessKiller.killTree(cmd, Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(5)));
+        assertEquals(2, t.processes().size(), t.toString());
+        assertEquals(Boolean.TRUE, t.processes().get(0).result().exited());
+        assertEquals(ProcessKiller.pidOf(cmd), t.processes().get(1).pid());
+        assertEquals(KillStatus.NO_SUCH_PROCESS, t.processes().get(1).error().status());
+        assertTrue(t.ok(), t.toString());
+    }
+
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void cancellingTheFutureEndsTheWaitAndNothingIsForced() throws Exception {
@@ -437,16 +757,104 @@ class ProcessKillerTest {
         CompletableFuture<KillResult> f = ProcessKiller.killAsync(
                 pid,
                 Signal.BREAK,
-                KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(20)));
+                KillOptions.defaults().waitFor(Duration.ofSeconds(30)).forceAfter(Duration.ofSeconds(5)));
         Thread.sleep(300);
-        long began = System.nanoTime();
         assertTrue(
                 f.cancel(true),
                 () -> "finished before the cancel: "
                         + f.handle((o, e) -> String.valueOf(o != null ? o : e)).join());
         assertThrows(CancellationException.class, f::join);
-        assertTrue(target.isAlive(), "not forced");
-        assertFalse(target.waitFor(1, TimeUnit.SECONDS), "still running");
-        assertTrue(System.nanoTime() - began < TimeUnit.SECONDS.toNanos(5));
+        // Past forceAfter: a cancel that never reached the library would have it ended by now.
+        assertFalse(target.waitFor(8, TimeUnit.SECONDS), "forced after the cancel");
+    }
+
+    /** The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp). */
+    @Test
+    void onlyAnAbsoluteFolderIsUnpackedTo() {
+        for (String path : new String[] {
+            "C:\\helpers",
+            "c:/helpers",
+            "\\\\server\\share",
+            "//server/share/helpers/",
+            "\\\\.a\\share",
+            longPath(32763)
+        }) {
+            assertTrue(WkNative.isAbsoluteFolder(path), path);
+        }
+        for (String path : new String[] {
+            "",
+            "C:",
+            "1:\\helpers",
+            "relative\\helpers",
+            "\\no-drive",
+            "\\\\server",
+            "\\\\server\\",
+            "\\\\\\share",
+            "\\\\?\\C:\\helpers",
+            "//?/C:/helpers",
+            "\\\\.\\C:\\helpers",
+            "\\\\?\\UNC\\server\\share",
+            longPath(32767)
+        }) {
+            assertFalse(WkNative.isAbsoluteFolder(path), path);
+        }
+    }
+
+    private static String longPath(int length) {
+        char[] name = new char[length];
+        java.util.Arrays.fill(name, 'a');
+        return "C:\\" + new String(name);
+    }
+
+    /** An elevated token, one with uiAccess, and one with a flag that can't be read (null). */
+    @Test
+    void uiAccessCountsAsElevated() {
+        final int elevation = 20; // TOKEN_INFORMATION_CLASS
+        final int uiAccess = 26;
+        assertFalse(WkNative.Elevation.countsAsElevated(c -> 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == elevation ? 1 : 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == uiAccess ? 1 : 0));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == elevation ? null : Integer.valueOf(0)));
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> c == uiAccess ? null : Integer.valueOf(0)));
+    }
+
+    /** A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void unpackRefusesARelativeFolder() throws IOException {
+        java.nio.file.Path relative = Files.createTempDirectory(Paths.get("target"), "wk-relative");
+        java.nio.file.Path device = Files.createTempDirectory("wk-device");
+        for (String base : new String[] {relative.toString(), "\\\\?\\" + device}) {
+            IllegalStateException e = assertThrows(IllegalStateException.class, () -> WkNative.unpack(base));
+            assertTrue(e.getMessage().contains("LOCALAPPDATA is not an absolute path"), e.getMessage());
+        }
+        Files.delete(relative); // fails if anything was written there
+        Files.delete(device);
+    }
+
+    /** The folder in -Dwindowskill.dir follows the same rule: a relative one would be under the current folder. */
+    @Test
+    void aRelativeLibraryFolderIsRefused() {
+        IllegalStateException e =
+                assertThrows(IllegalStateException.class, () -> WkNative.libraryFolder("wk-relative"));
+        assertTrue(e.getMessage().contains("windowskill.dir is not an absolute path"), e.getMessage());
+        assertEquals(Paths.get("C:\\helpers"), WkNative.libraryFolder("C:\\helpers"));
+    }
+
+    /** The uiAccess flag can be read, and this program doesn't have it; an unreadable token counts as elevated. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void theUiAccessFlagIsRead() {
+        final int uiAccess = 26; // TokenUIAccess
+        WkNative.Elevation.Kernel32 kernel32 = Native.load("kernel32", WkNative.Elevation.Kernel32.class);
+        WkNative.Elevation.Advapi32 advapi32 = Native.load("advapi32", WkNative.Elevation.Advapi32.class);
+        PointerByReference token = new PointerByReference();
+        assertTrue(advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), WkNative.Elevation.TOKEN_QUERY, token));
+        try {
+            assertEquals(Integer.valueOf(0), WkNative.Elevation.tokenFlag(advapi32, token.getValue(), uiAccess));
+        } finally {
+            kernel32.CloseHandle(token.getValue());
+        }
+        assertTrue(WkNative.Elevation.countsAsElevated(c -> WkNative.Elevation.tokenFlag(advapi32, null, c)));
     }
 }

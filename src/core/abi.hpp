@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include "windows_kill.h"
 
@@ -18,6 +19,14 @@ namespace wk::core {
  */
 constexpr bool valid_pid(std::uint32_t pid) {
     return pid != 0 && (pid & 3u) == 0;
+}
+
+/*
+ * A process handle to look at: not NULL, and not INVALID_HANDLE_VALUE (-1), what a failed call may have returned. That
+ * is also what GetCurrentProcess() returns, so a handle that was never opened would mean the calling process.
+ */
+inline bool valid_handle(const void* process) {
+    return process != nullptr && reinterpret_cast<std::intptr_t>(process) != -1;
 }
 
 /* Larger structs are refused: no real caller's struct comes near it, and it bounds the scan below. */
@@ -47,6 +56,25 @@ inline bool tail_is_zero(const void* data, std::uint32_t size, std::size_t own) 
         }
     }
     return true;
+}
+
+/*
+ * A struct_size that may be 0 is usable: 0 (the 4.0 layout), or at least the 4.0 size and made of whole fields.
+ * Never compared with this library's own size: a caller built for 4.0 passes the 4.0 size to every 4.x.
+ */
+constexpr bool size_ok(std::uint32_t size, std::uint32_t size_4_0) {
+    return size == 0 || (size >= size_4_0 && whole_fields(size));
+}
+
+/*
+ * Fills a caller's output struct as far as both sides know it: `asked` is its size (0: the 4.0 layout), and a
+ * larger one than this library's gets this library's fields. struct_size is set to the bytes filled.
+ */
+template <typename T> void copy_out(const T& own, void* out, std::uint32_t asked, std::uint32_t size_4_0) {
+    const std::uint32_t size = asked == 0 ? size_4_0 : asked;
+    T copy = own;
+    copy.struct_size = size < sizeof(T) ? size : static_cast<std::uint32_t>(sizeof(T));
+    std::memcpy(out, &copy, copy.struct_size);
 }
 
 /* The status for OpenProcess's error: no such PID (ERROR_INVALID_PARAMETER), denied, or other. */

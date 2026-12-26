@@ -77,6 +77,12 @@ endif()
 if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
+# Identical files from the same sources: /Brepro puts a hash of the content where cl and link would write the
+# build time. Only in the configurations without /INCREMENTAL, which needs the time; the release builds Release.
+if(MSVC)
+    add_compile_options($<$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<CONFIG:Release,MinSizeRel>>:/Brepro>)
+    add_link_options($<$<CONFIG:Release,MinSizeRel>:/Brepro>)
+endif()
 
 option(WK_BUILD_TESTS "Build unit tests" ON)
 option(WK_WERROR "Treat compiler warnings as errors" OFF)
@@ -146,9 +152,14 @@ if(WIN32)
 
     # Only x64 builds use the 32-bit helper (for 32-bit targets).
     if(WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
-        add_custom_command(TARGET windows_kill POST_BUILD
+        # A target of its own, for the library and the command line both: two builds at once don't write the same file.
+        add_custom_target(wk-copy-helper-x86
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:windows_kill>" "$<TARGET_FILE_DIR:wk-cli>"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WK_HELPER_X86}"
-                    "$<TARGET_FILE_DIR:windows_kill>/wk-helper-x86.exe")
+                    "$<TARGET_FILE_DIR:windows_kill>/wk-helper-x86.exe"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WK_HELPER_X86}"
+                    "$<TARGET_FILE_DIR:wk-cli>/wk-helper-x86.exe")
+        add_dependencies(windows_kill wk-copy-helper-x86)
     endif()
 endif()
 
@@ -225,6 +236,9 @@ target_include_directories(wk-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${
 if(WIN32)
     target_sources(wk-cli PRIVATE src/helper/wk_helper.cpp src/helper/ctrl_routine_finder.cpp)
     target_compile_definitions(wk-cli PRIVATE WK_SELF_HELPER _WIN32_WINNT=0x0A00)
+    if(TARGET wk-copy-helper-x86)
+        add_dependencies(wk-cli wk-copy-helper-x86)
+    endif()
     if(MINGW)
         target_link_options(wk-cli PRIVATE -municode) # wmain: the arguments as typed
     endif()
@@ -246,6 +260,15 @@ if(WK_BUILD_TESTS)
         target_compile_definitions(wk_unit_tests PRIVATE _WIN32_WINNT=0x0A00)
     endif()
     add_test(NAME unit_tests COMMAND wk_unit_tests)
+
+    # What the command line says for a result that no test can bring about.
+    add_executable(wk_cli_text_test tests/cli_text_test.cpp $<TARGET_OBJECTS:wk_core>)
+    target_link_libraries(wk_cli_text_test PRIVATE ${WK_CORE_SYSTEM_LIBS})
+    target_include_directories(wk_cli_text_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(wk_cli_text_test PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
+    add_test(NAME cli_text_not_looked COMMAND wk_cli_text_test)
+    set_tests_properties(cli_text_not_looked PROPERTIES PASS_REGULAR_EXPRESSION
+        "^Error: can't look for children started later, so some may still be running \\(win32 error 8\\)\\.[\r\n]+$")
 
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
@@ -301,7 +324,48 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_method_trailing_comma 1 ARGS --method=helper, -SIGINT 1236 EXPECT "Unknown method in --method=helper,")
     wk_cli_test(cli_zero_pid 1 ARGS -SIGINT 0 EXPECT "Invalid pid: 0")
     wk_cli_test(cli_unaligned_pid 1 ARGS -SIGINT 1233 EXPECT "Invalid pid: 1233 \\(a Windows process ID never has its two low bits set\\)")
-    wk_cli_test(cli_list_shutdown 0 ARGS -l EXPECT "\\(6\\) \\(SIGSHUTDOWN\\)")
+    # -l: the numbers that mean the same signal elsewhere; SIGCLOSE and SIGSHUTDOWN, which have none, by name only.
+    wk_cli_test(cli_list_numbers 0 ARGS -l EXPECT "\\(21\\) \\(SIGBREAK\\)" "\\(15\\) \\(SIGTERM\\)" "[^ ]\\(SIGCLOSE\\) :" "[^ ]\\(SIGSHUTDOWN\\) :")
+    wk_cli_test(cli_signal_21 1 ARGS -21 EXPECT "Not enough argument")
+    # Numbers that mean another signal on Linux and macOS (and were ours before 4.0.0-beta.22) are refused. A ; would
+    # split the pattern, so . stands for it.
+    wk_cli_test(cli_old_number_1 1 ARGS -1 1236 EXPECT "Signal type -1 not supported: -1 is SIGHUP on Linux and macOS. for Ctrl\\+Break use -SIGBREAK or -21\\.")
+    wk_cli_test(cli_old_number_3 1 ARGS -3 1236 EXPECT "-3 is SIGQUIT on Linux and macOS. the nearest here is Ctrl\\+Break, -SIGBREAK\\. The console close event is -SIGCLOSE")
+    wk_cli_test(cli_list_alone 1 ARGS -l --json EXPECT "-l goes alone, with no other argument")
+    wk_cli_test(cli_list_with_signal 1 ARGS -SIGINT -l 1236 EXPECT "-l goes alone, with no other argument")
+    wk_cli_test(cli_old_number_6 1 ARGS -6 1236 EXPECT "-6 is SIGABRT on Linux and macOS. for the shutdown event use -SIGSHUTDOWN")
+    # A name in any case, with or without SIG, and -s NAME, as POSIX kill takes them. --explain sends nothing, and
+    # --json shows which signal was read. No process has PID 4294967292: Windows says so (3), the Linux build has no
+    # method (6).
+    if(WIN32)
+        set(wk_explain_code 3)
+    else()
+        set(wk_explain_code 6)
+    endif()
+    set(i 0)
+    foreach(spelling IN ITEMS "-int:SIGINT" "-Int:SIGINT" "-INT:SIGINT" "-sigint:SIGINT" "-SiGbReAk:SIGBREAK"
+                              "-break:SIGBREAK" "-term:SIGTERM" "-Kill:SIGKILL" "-close:SIGCLOSE" "-SigShutdown:SIGSHUTDOWN"
+                              "-s INT:SIGINT" "-s sigint:SIGINT" "-s Break:SIGBREAK" "-s SIGCLOSE:SIGCLOSE")
+        string(REPLACE ":" ";" pair "${spelling}")
+        list(GET pair 0 given)
+        list(GET pair 1 expected)
+        wk_cli_test(cli_signal_spelling_${i} ${wk_explain_code} ARGS ${given} --explain --json 4294967292
+                    EXPECT "\"signal\":\"${expected}\"")
+        math(EXPR i "${i} + 1")
+    endforeach()
+    wk_cli_test(cli_s_zero ${wk_explain_code} ARGS -s 0 --json 4294967292 EXPECT "\"signal\":\"0\"")
+    wk_cli_test(cli_s_number 1 ARGS -s 21 1236 EXPECT "Signal type -s 21 not supported: -s takes a name, as POSIX kill does \\(-s BREAK\\), or 0\\. A number goes alone: -21\\.")
+    wk_cli_test(cli_s_number_2 1 ARGS -s 2 1236 EXPECT "\\(-s INT\\), or 0\\. A number goes alone: -2\\.")
+    wk_cli_test(cli_s_missing 1 ARGS -s EXPECT "-s needs a signal name, as in -s INT\\.")
+    wk_cli_test(cli_s_unknown 1 ARGS -s FOO 1236 EXPECT "Signal type -s FOO not supported\\.")
+    wk_cli_test(cli_s_two_signals 1 ARGS -s INT -TERM 1236 EXPECT "Only one signal type can be given")
+    wk_cli_test(cli_s_old_number_1 1 ARGS -s 1 1236 EXPECT "Signal type -s 1 not supported: 1 is SIGHUP on Linux and macOS. for Ctrl\\+Break use -SIGBREAK or -21\\.")
+    wk_cli_test(cli_s_old_number_3 1 ARGS -s 3 1236 EXPECT "Signal type -s 3 not supported: 3 is SIGQUIT on Linux and macOS")
+    wk_cli_test(cli_s_old_number_6 1 ARGS -s 6 1236 EXPECT "Signal type -s 6 not supported: 6 is SIGABRT on Linux and macOS")
+    wk_cli_test(cli_bare_sig 1 ARGS -SIG 1236 EXPECT "Signal type -SIG not supported\\.")
+    wk_cli_test(cli_sig_twice 1 ARGS -SIGSIGINT 1236 EXPECT "Signal type -SIGSIGINT not supported\\.")
+    wk_cli_test(cli_capital_s 1 ARGS -S INT 1236 EXPECT "Signal type -S not supported\\.")
+    wk_cli_test(cli_hup_name 1 ARGS -HUP 1236 EXPECT "Signal type -HUP not supported\\.")
     wk_cli_test(cli_end_prompt_alone 1 ARGS -SIGINT --end-batch-prompt 1236 EXPECT "--end-batch-prompt is for --tree and --descendants-only")
     wk_cli_test(cli_signal_without_pid 1 ARGS -SIGINT EXPECT "Not enough argument")
     wk_cli_test(cli_negative_wait 1 ARGS -SIGTERM 1236 --wait=-1 EXPECT "Invalid --wait=-1")
@@ -322,6 +386,8 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_service_empty 1 ARGS --service= EXPECT "--service needs a service name")
     if(WIN32)
         wk_cli_test(cli_service_missing 3 ARGS --service=wk-no-such-service-here EXPECT "could not stop service wk-no-such-service-here: no such process \\(win32 error 1060\\)")
+        wk_cli_test(cli_service_missing_json 3 ARGS --service=wk-no-such-service-here --json
+                    EXPECT "\"pid\":0,\"method\":null,\"status\":\"no-such-process\",\"win32_error\":1060,")
         # Caller text in --json is escaped: a backslash (an invalid name, win32 error 123) prints as \u005c.
         wk_cli_test(cli_service_json_escaped 2 ARGS --service=wk\\\\no --json EXPECT "\"service\":\"wk\\\\u005cno\"")
     endif()
@@ -331,6 +397,13 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_wait_below_force_after 1 ARGS -SIGINT --force-after=200 --wait=100 1236 EXPECT "--wait can't be less than --force-after")
     wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_exists_with_trace 1 ARGS -0 --trace 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_explain_with_exists 1 ARGS --explain -0 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_wait 1 ARGS --explain -SIGINT --wait=100 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_force_after 1 ARGS --explain -SIGINT --force-after=100 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_tree 1 ARGS --explain -SIGINT --tree 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_descendants 1 ARGS --explain -SIGINT --descendants-only 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_trace 1 ARGS --explain -SIGINT --trace 1236 EXPECT "--explain is about one send")
+    wk_cli_test(cli_explain_with_service 1 ARGS --explain --service=wk-x EXPECT "--explain is about one send")
     wk_cli_test(cli_old_break_flag 1 ARGS -SIGINT --break-if-ignored 1236 EXPECT "Unknown option --break-if-ignored")
     wk_cli_test(cli_old_children_flag 1 ARGS -SIGINT --children 1236 EXPECT "Unknown option --children")
     wk_cli_test(cli_value_without_equals 1 ARGS -SIGINT --wait 100 1236 EXPECT "Unknown option --wait. A value goes after =")
@@ -354,6 +427,10 @@ if(WK_BUILD_TESTS)
         wk_cli_test(cli_sigterm_flags 3 ARGS -SIGTERM --allow-end-session --allow-thread-quit 4294967292 EXPECT "Error: Pid doesn't exist")
         wk_cli_test(cli_close_end_value 3 ARGS -SIGCLOSE --close-ends-process=1000 4294967292 EXPECT "Error: Pid doesn't exist")
         wk_cli_test(cli_method_list 3 ARGS --method=kernel32,helper,window -SIGINT 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_explain_missing 3 ARGS --explain -SIGINT 4294967292
+                    EXPECT "Would fail: no such process.*Nothing was sent")
+        wk_cli_test(cli_explain_missing_json 3 ARGS --explain -SIGINT --json 4294967292
+                    EXPECT "^\\{\"sent\":false,\"pid\":4294967292,\"signal\":\"SIGINT\",\"would_send\":null,\"status\":\"no-such-process\"")
         wk_cli_test(cli_service_force_after_missing 3 ARGS --service=wk-no-such-service-here --force-after=100
                     EXPECT "could not stop service wk-no-such-service-here: no such process")
         wk_cli_test(cli_exists_missing_json 3 ARGS -0 --json 4294967292
@@ -396,8 +473,9 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk_ctrl_child wk_stuck_helper wk_old_helper)
         add_executable(wk_stuck_helper tests/integration/stuck_helper.cpp)
         add_executable(wk_old_helper tests/integration/old_helper.cpp)
+        add_executable(wk_end_failed_helper tests/integration/end_failed_helper.cpp)
         # Copied to a folder of its own and run as the helper there: no runtime DLL, like the real one.
-        set_property(TARGET wk_stuck_helper wk_old_helper
+        set_property(TARGET wk_stuck_helper wk_old_helper wk_end_failed_helper
                      PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
         # The helper's CtrlRoutine finder must find the same address as the export, where there is one.
@@ -418,9 +496,12 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk-cli wk_ctrl_child wk_sibling_host)
         wk_test_program(wk_sibling_break_test SOURCES tests/integration/sibling_break_test.cpp
                         DEPENDS wk_ctrl_child wk_sibling_host)
-        wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp DEPENDS wk-cli wk_ctrl_child)
+        wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp
+                        DEPENDS wk-cli wk_ctrl_child wk_end_failed_helper)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
         wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
+        wk_test_program(wk_explain_test LIBRARY SOURCES tests/integration/explain_test.cpp
+                        DEPENDS wk-cli wk_ctrl_child wk_gui_child)
         # Leaks (handles, threads, memory over thousands of calls) and many threads at once.
         wk_test_program(wk_stress_test LIBRARY SOURCES tests/integration/stress_test.cpp DEPENDS wk_ctrl_child)
         target_link_libraries(wk_stress_test PRIVATE psapi)
@@ -456,7 +537,15 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
         add_test(NAME stress COMMAND wk_stress_test ${WK_CHILD} ${WK_TEST_SCRATCH})
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
-        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI})
+        add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
+        add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
+        # Services that don't answer their stop: 6 minutes on GitHub's runners, 1.5 with Windows' own limit. So once,
+        # in the 64-bit build, and it skips itself on a pull request: a push, the scheduled runs and one by hand run it.
+        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+            add_test(NAME service_unanswered COMMAND wk_service_test $<TARGET_FILE:wk_test_service> unanswered)
+            set_tests_properties(service_unanswered PROPERTIES RUN_SERIAL TRUE TIMEOUT 900 SKIP_RETURN_CODE 77
+                                 LABELS integration)
+        endif()
         # The shared scenarios (tests/vectors/scenarios.json) through the CLI; every package runs them too.
         # Not where there's no PowerShell to run it: a cross-build on Linux, which runs no integration test.
         find_program(WK_POWERSHELL NAMES powershell pwsh HINTS "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0")
@@ -464,14 +553,18 @@ if(WK_BUILD_TESTS)
             add_test(NAME scenarios COMMAND ${WK_POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File
                      ${CMAKE_CURRENT_SOURCE_DIR}/tests/scenarios.ps1 ${WK_CLI} $<TARGET_FILE:wk_scenario_target>)
             set_tests_properties(scenarios PROPERTIES RUN_SERIAL TRUE TIMEOUT 600 LABELS integration)
+            # What --tree reaches under Git Bash, as the docs say; skipped where Git isn't installed.
+            add_test(NAME git_bash_tree COMMAND ${WK_POWERSHELL} -NoProfile -ExecutionPolicy Bypass -File
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/git_bash_tree.ps1 ${WK_CLI} $<TARGET_FILE:wk_tree_node>)
+            set_tests_properties(git_bash_tree PROPERTIES RUN_SERIAL TRUE TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS integration)
         endif()
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree send_wait service
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service
                              PROPERTIES LABELS integration)
     endif()
 endif()
@@ -508,12 +601,13 @@ if(WK_BUILD_NODE)
         COMMENT "Node-API import library (${machine})")
     add_custom_target(wk-node-implib DEPENDS "${node_lib}")
 
-    add_library(wk-node MODULE bindings/node/addon/addon.cpp bindings/node/addon/delay_load_hook.cpp
-                ${WK_CORE_SOURCES})
+    # cli.cpp: the command line, for the package's windows-kill command; it uses the helpers next to the addon.
+    add_library(wk-node MODULE bindings/node/addon/addon.cpp bindings/node/addon/cli.cpp
+                bindings/node/addon/delay_load_hook.cpp ${WK_CORE_SOURCES})
     target_include_directories(wk-node PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src
                                "${WK_NODE_API_HEADERS}/include")
     # Node-API version 8: everything the addon needs, and the widest support. Raise it on purpose only.
-    target_compile_definitions(wk-node PRIVATE NAPI_VERSION=8 _WIN32_WINNT=0x0A00)
+    target_compile_definitions(wk-node PRIVATE NAPI_VERSION=8 _WIN32_WINNT=0x0A00 "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
     wk_library_warnings(wk-node)
     target_link_libraries(wk-node PRIVATE "${node_lib}" delayimp ${WK_CORE_SYSTEM_LIBS})
     target_link_options(wk-node PRIVATE /DELAYLOAD:node.exe)
@@ -565,9 +659,9 @@ if(WK_FUZZ)
     endforeach()
 endif()
 
-foreach(t wk-cli wk-helper wk_unit_tests wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
-        wk_handle_caller wk_stuck_helper wk_old_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
-        wk_scenario_target)
+foreach(t wk-cli wk-helper wk_unit_tests wk_cli_text_test wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
+        wk_handle_caller wk_stuck_helper wk_old_helper wk_end_failed_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
+        wk_scenario_target wk_explain_test)
     if(TARGET ${t})
         wk_apply_warnings(${t})
     endif()

@@ -8,12 +8,14 @@ run while a call blocks.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ._version import LIBRARY_VERSION
 
@@ -90,6 +92,31 @@ class _TreeResult(ctypes.Structure):
     ]
 
 
+class _MethodCheck(ctypes.Structure):
+    _fields_ = [("check", ctypes.c_uint32), ("reason", ctypes.c_int32), ("win32_error", ctypes.c_uint32)]
+
+
+class Explanation(ctypes.Structure):
+    """wk_explanation, as the library fills it."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("status", ctypes.c_int32),
+        ("method", ctypes.c_uint32),
+        ("win32_error", ctypes.c_uint32),
+        ("reason", ctypes.c_int32),
+        ("notes", ctypes.c_uint32),
+        ("machine", ctypes.c_uint32),
+        ("subsystem", ctypes.c_uint32),
+        ("ignores_ctrl_c", ctypes.c_int32),
+        ("others_on_console", ctypes.c_int32),
+        ("kernel32", _MethodCheck),
+        ("helper", _MethodCheck),
+        ("window", _MethodCheck),
+        ("terminate", _MethodCheck),
+    ]
+
+
 @dataclass
 class Outcome:
     """One process's outcome, as the library reports it, plus whether it exited during the wait."""
@@ -103,6 +130,24 @@ class Outcome:
     skipped: bool = False
     exited: int = -1  # -1: not waited for; 0: still running after the wait; 1: exited
     forced: bool = False  # still running at force_after_ms, and SIGKILL succeeded
+
+
+class TraceEvent(ctypes.Structure):
+    """wk_trace_event: one line of the debug trace."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("pid", ctypes.c_uint32),
+        ("signal", ctypes.c_int32),
+        ("method", ctypes.c_uint32),
+        ("outcome", ctypes.c_int32),
+        ("win32_error", ctypes.c_uint32),
+        ("notes", ctypes.c_uint32),
+        ("text", ctypes.c_char_p),
+    ]
+
+
+_TRACE_FN = ctypes.CFUNCTYPE(None, ctypes.POINTER(TraceEvent), ctypes.c_void_p)  # wk_trace_fn, __cdecl
 
 
 @dataclass
@@ -168,6 +213,18 @@ class _Library:
         self.process_exists = dll.wk_process_exists
         self.process_exists.argtypes = [u32, ctypes.POINTER(_Result)]
         self.process_exists.restype = i32
+        self.explain = dll.wk_explain
+        self.explain.argtypes = [u32, i32, ctypes.POINTER(_Options), ctypes.POINTER(Explanation)]
+        self.explain.restype = i32
+        self.status_string = dll.wk_status_string
+        self.status_string.argtypes = [i32]
+        self.status_string.restype = ctypes.c_char_p
+        self.reason_string = dll.wk_reason_string
+        self.reason_string.argtypes = [i32]
+        self.reason_string.restype = ctypes.c_char_p
+        self.set_trace = dll.wk_set_trace
+        self.set_trace.argtypes = [ctypes.c_void_p, ctypes.c_void_p]  # a _TRACE_FN's address, or None (NULL)
+        self.set_trace.restype = None
 
 
 _lock = threading.Lock()
@@ -317,6 +374,24 @@ def exists(pid: int) -> Outcome:
     return Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
 
 
+def explain(pid: int, sig: int, methods: int, flags: int, close_end_ms: int) -> Explanation:
+    """wk_explain: what wk_send would do with these arguments. Nothing is sent."""
+    opts = _options(methods, flags, close_end_ms)
+    result = Explanation(ctypes.sizeof(Explanation))
+    library().explain(pid, sig, ctypes.byref(opts), ctypes.byref(result))
+    return result
+
+
+def status_text(status: int) -> str:
+    """wk_status_string: the library's words for a status, as windows-kill.exe prints them."""
+    return bytes(library().status_string(status)).decode("ascii", "replace")
+
+
+def reason_text(reason: int) -> str:
+    """wk_reason_string."""
+    return bytes(library().reason_string(reason)).decode("ascii", "replace")
+
+
 def tree(
     pid: int,
     sig: int,
@@ -347,3 +422,30 @@ def tree(
     finally:
         lib.free_results(entries)
     return out
+
+
+_trace: Callable[[TraceEvent], object] | None = None
+_trace_lock = threading.Lock()
+
+
+def _deliver(event: Any, _context: object) -> None:
+    """What the library calls, on the thread that sends, with the GIL taken by ctypes. Nothing may leave it: the
+    library is in the middle of a send."""
+    callback = _trace
+    if callback is not None:
+        with contextlib.suppress(Exception):  # dropped, as set_trace says; the send goes on
+            callback(event.contents)
+
+
+# One for the life of the process, never freed: a send already under way may still call it after set_trace(None).
+_on_trace = _TRACE_FN(_deliver)
+_on_trace_address = ctypes.cast(_on_trace, ctypes.c_void_p).value
+
+
+def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
+    """wk_set_trace: the debug trace's lines to callback, or (None) to stderr again."""
+    global _trace
+    lib = library()
+    with _trace_lock:  # the two together, or two calls at once could leave them apart
+        _trace = callback
+        lib.set_trace(_on_trace_address if callback is not None else None, None)

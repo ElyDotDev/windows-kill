@@ -18,9 +18,11 @@
 
 use std::ffi::CStr;
 use std::fmt;
+use std::os::raw::c_void;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 mod sys;
@@ -59,6 +61,19 @@ impl Signal {
             Signal::Kill => sys::WK_SIGKILL,
         }
     }
+
+    fn from_raw(raw: sys::wk_signal) -> Option<Signal> {
+        [
+            Signal::Int,
+            Signal::Break,
+            Signal::Close,
+            Signal::Shutdown,
+            Signal::Term,
+            Signal::Kill,
+        ]
+        .into_iter()
+        .find(|s| s.raw() == raw)
+    }
 }
 
 /// A way of delivering a signal. The default list is right for nearly everyone.
@@ -73,6 +88,10 @@ pub enum Method {
     Window,
     /// `TerminateProcess` ([`Signal::Kill`]).
     Terminate,
+    /// The stop asked of the Service Control Manager. Only for results: [`stop_service`]'s has it once the stop was
+    /// asked for, an [`Error::result`] too. In [`Options::methods`] the library refuses it, with
+    /// [`ErrorKind::InvalidArgument`]. Added in 4.0.0-beta.22.
+    Service,
 }
 
 impl Method {
@@ -82,6 +101,7 @@ impl Method {
             Method::Kernel32 => sys::WK_METHOD_KERNEL32_LOOKUP,
             Method::Window => sys::WK_METHOD_WINDOW_CLOSE,
             Method::Terminate => sys::WK_METHOD_TERMINATE,
+            Method::Service => sys::WK_METHOD_SERVICE_CONTROL,
         }
     }
 
@@ -91,6 +111,7 @@ impl Method {
             sys::WK_METHOD_KERNEL32_LOOKUP => Some(Method::Kernel32),
             sys::WK_METHOD_WINDOW_CLOSE => Some(Method::Window),
             sys::WK_METHOD_TERMINATE => Some(Method::Terminate),
+            sys::WK_METHOD_SERVICE_CONTROL => Some(Method::Service),
             _ => None,
         }
     }
@@ -177,7 +198,9 @@ impl Options {
     }
 
     /// [`Signal::Close`] only: wait up to this long (at most an hour) for the close handler to return, then
-    /// end the process if it's still running, as Windows does on a real console close. Not for trees.
+    /// end the process if it's still running, as Windows does on a real console close. A positive time under
+    /// 1 ms is 1 ms. A zero time, another signal, or a tree is [`ErrorKind::InvalidArgument`], and nothing is
+    /// sent.
     pub fn close_ends_process(mut self, within: Duration) -> Self {
         self.close_ends_process = Some(within);
         self
@@ -189,7 +212,7 @@ impl Options {
         self
     }
 
-    /// Write each delivery attempt to stderr.
+    /// Write each delivery attempt to stderr, or to the function given to [`set_trace`].
     pub fn trace(mut self, trace: bool) -> Self {
         self.trace = trace;
         self
@@ -245,7 +268,8 @@ impl Options {
             None => sys::WK_METHOD_DEFAULT,
         };
         let close_end_ms = match self.close_ends_process {
-            Some(d) => ms(d, sys::WK_CLOSE_END_MS_MAX)?.max(1),
+            Some(d) if d.is_zero() => return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // 0 is off in C
+            Some(d) => ms(d, sys::WK_CLOSE_END_MS_MAX)?,
             None => 0,
         };
         let opts = sys::wk_options {
@@ -393,10 +417,26 @@ pub enum Reason {
     Other(i32),
 }
 
+impl Reason {
+    fn from_raw(raw: sys::wk_reason) -> Option<Reason> {
+        match raw {
+            0 => None,
+            1 => Some(Reason::NotSupported),
+            2 => Some(Reason::FlagRequired),
+            3 => Some(Reason::HelperMissing),
+            4 => Some(Reason::SharedConsole),
+            5 => Some(Reason::NoWindow),
+            6 => Some(Reason::HelperMismatch),
+            7 => Some(Reason::OthersOnConsole),
+            8 => Some(Reason::RoutineMismatch),
+            other => Some(Reason::Other(other)),
+        }
+    }
+}
+
 /// A signal that wasn't sent, or a tree that couldn't be listed. With [`ErrorKind::System`] the signal may have been
 /// sent all the same: the result's `method` is then the method whose outcome is unknown (its helper timed out, say),
-/// and sending again could signal the process twice. With `method: None`, nothing was sent; [`stop_service`] never
-/// names a method, so there it doesn't tell.
+/// and sending again could signal the process twice. With `method: None`, nothing was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
@@ -423,18 +463,7 @@ impl Error {
             sys::WK_ERR_CANCELLED => ErrorKind::Cancelled,
             _ => ErrorKind::System,
         };
-        let reason = match reason {
-            0 => None,
-            1 => Some(Reason::NotSupported),
-            2 => Some(Reason::FlagRequired),
-            3 => Some(Reason::HelperMissing),
-            4 => Some(Reason::SharedConsole),
-            5 => Some(Reason::NoWindow),
-            6 => Some(Reason::HelperMismatch),
-            7 => Some(Reason::OthersOnConsole),
-            8 => Some(Reason::RoutineMismatch),
-            other => Some(Reason::Other(other)),
-        };
+        let reason = Reason::from_raw(reason);
         Error {
             kind,
             pid,
@@ -542,9 +571,125 @@ pub fn exists(pid: u32) -> Result<bool, Error> {
     }
 }
 
+/// What [`explain`] says of one method.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Check {
+    /// Not enabled for this send, or the process couldn't be opened.
+    NotTried,
+    /// Nothing seen would stop it.
+    Passed,
+    /// The same, but only the attempt tells whether it works.
+    Unsure,
+    /// It would not send: `reason` or `win32_error` says why.
+    Refused,
+}
+
+/// One method's check in an [`Explanation`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct MethodCheck {
+    pub check: Check,
+    /// [`Check::Refused`]: why, unless `win32_error` says it.
+    pub reason: Option<Reason>,
+    /// [`Check::Refused`]: the Windows error, such as 5 (access denied); 0 if none.
+    pub win32_error: u32,
+}
+
+impl MethodCheck {
+    fn from_raw(c: &sys::wk_method_check) -> Self {
+        let check = match c.check {
+            sys::WK_CHECK_NOT_TRIED => Check::NotTried,
+            sys::WK_CHECK_PASSED => Check::Passed,
+            sys::WK_CHECK_UNSURE => Check::Unsure,
+            _ => Check::Refused,
+        };
+        MethodCheck {
+            check,
+            reason: Reason::from_raw(c.reason),
+            win32_error: c.win32_error,
+        }
+    }
+}
+
+/// What [`kill`] would do with the same arguments, as the library's `wk_explain` tells; nothing was sent. No promise:
+/// the process can change before a send. Added in 4.0.0-beta.22.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Explanation {
+    /// What the send would give: `Ok` with the method that would go first (and `requested`, `ctrl_c_ignored`,
+    /// `sent_break`, `gui_program` as it would set them), or the [`Error`] it is known to give. `Ok` means only that
+    /// nothing seen would stop it: look at that method's check, which is [`Check::Unsure`] when only the attempt can
+    /// tell.
+    pub outcome: Result<KillResult, Error>,
+    /// What the process runs: `IMAGE_FILE_MACHINE_AMD64` (0x8664), `_I386` (0x14C), `_ARM64` (0xAA64), ...; 0: unknown.
+    pub machine: u32,
+    /// 2: a GUI program; 3: a console program; 0: unknown.
+    pub subsystem: u32,
+    /// Whether the process ignores Ctrl+C, whatever the signal; `None`: unknown.
+    pub ignores_ctrl_c: Option<bool>,
+    /// `None`: not checked (always so in this version).
+    pub others_on_console: Option<bool>,
+    /// The methods' checks, in the order they would be tried.
+    pub kernel32: MethodCheck,
+    pub helper: MethodCheck,
+    pub window: MethodCheck,
+    pub terminate: MethodCheck,
+}
+
+/// What [`kill`] would do with `signal` and `options`, and why; nothing is sent, no helper started and no process
+/// ended. The process is opened and read. A send that would fail is in [`Explanation::outcome`]. The wait,
+/// `force_after`, `trace` and `cancel` of `options` don't apply, as nothing is sent. Off Windows the outcome is
+/// [`ErrorKind::MethodUnavailable`] with [`Reason::NotSupported`]. Added in 4.0.0-beta.22.
+pub fn explain(pid: u32, signal: Signal, options: &Options) -> Explanation {
+    let mut e = sys::wk_explanation {
+        struct_size: std::mem::size_of::<sys::wk_explanation>() as u32,
+        ignores_ctrl_c: -1,
+        others_on_console: -1,
+        ..Default::default()
+    };
+    let checked = options.raw(signal).and_then(|(opts, _)| {
+        if options.descendants_only || options.end_batch_prompt {
+            return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0));
+        }
+        Ok(opts)
+    });
+    let result = match checked {
+        Err(error) => Err(Error { pid, ..error }),
+        Ok(opts) => {
+            ensure_helpers(); // the helper method's check looks for its helper
+            unsafe { sys::wk_explain(pid, signal.raw(), &opts, &mut e) };
+            outcome(&sys::wk_process_result {
+                pid,
+                status: e.status,
+                method_used: e.method,
+                win32_error: e.win32_error,
+                reason: e.reason,
+                notes: e.notes,
+                exited: -1,
+                ..Default::default()
+            })
+        }
+    };
+    let known = |v: i32| if v < 0 { None } else { Some(v != 0) };
+    Explanation {
+        outcome: result,
+        machine: e.machine,
+        subsystem: e.subsystem,
+        ignores_ctrl_c: known(e.ignores_ctrl_c),
+        others_on_console: known(e.others_on_console),
+        kernel32: MethodCheck::from_raw(&e.kernel32),
+        helper: MethodCheck::from_raw(&e.helper),
+        window: MethodCheck::from_raw(&e.window),
+        terminate: MethodCheck::from_raw(&e.terminate),
+    }
+}
+
 /// [`kill`] for a process you hold a handle to, such as a [`std::process::Child`] (`child.as_handle()`):
-/// while the handle is open, its PID can't go to another process. The handle needs `SYNCHRONIZE` to wait and
-/// `PROCESS_TERMINATE` to force; a `Child`'s has both. It is not closed.
+/// while the handle is open, its PID can't go to another process. The handle needs `PROCESS_QUERY_LIMITED_INFORMATION`
+/// and `SYNCHRONIZE`, even without a wait, and `PROCESS_TERMINATE` to force; a `Child`'s has all three. It is not closed. `INVALID_HANDLE_VALUE`, which
+/// `GetCurrentProcess()` returns too, is [`ErrorKind::InvalidArgument`], and nothing is sent; pass this process's PID to
+/// [`kill`] instead.
 #[cfg(windows)]
 pub fn kill_handle(
     process: std::os::windows::io::BorrowedHandle<'_>,
@@ -577,7 +722,8 @@ pub fn kill_handle(
 /// Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service
 /// name, as `sc query` shows. [`Options::wait`] waits for it to stop ([`KillResult::exited`]); a service that
 /// shares its process (svchost) stops without the process exiting. [`Options::force_after`] ends its process
-/// if it hasn't stopped by then, only for a service with a process of its own. Of the other options only
+/// if it hasn't stopped by then, only for a service with a process of its own, and after a stop it didn't answer
+/// only if it reports that it is stopping. Of the other options only
 /// [`Options::ctrl_c_exit_code`], [`Options::trace`] and [`Options::cancel`] apply. `Ok` with `requested`
 /// once the stop was asked for, and `pid` the service's process. [`ErrorKind::NoSuchProcess`] for a service
 /// that doesn't exist or isn't running. Usually needs administrator rights. Windows only. Added in
@@ -610,7 +756,7 @@ pub struct KillTreeEntry {
     pub result: Result<KillResult, Error>,
 }
 
-/// A tree's outcome, deepest process first, the process itself last.
+/// A tree's outcome, deepest process first, then the process itself, then children that a forced end found later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct KillTreeResult {
@@ -635,20 +781,41 @@ impl KillTreeResult {
 /// [`Signal::Break`] a `cmd.exe` with children is skipped (see [`KillTreeEntry::skipped`]). `Err` only when
 /// the tree couldn't be listed, with nothing sent; each process's own result is in [`KillTreeResult::processes`].
 pub fn kill_tree(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
-    kill_tree_pid(pid, signal, options)
+    kill_tree_root(ptr::null_mut(), pid, signal, options)
 }
 
-/// [`kill_tree`] for a process you started: while `child` holds its handle (until it is dropped or waited for),
-/// its PID can't go to another process. Added in 4.0.0-beta.16.
+/// [`kill_tree`] for a process you hold a handle to: while the handle is open, its PID can't go to another process, so
+/// the tree is its own, also once it has exited: the children it left running are signaled, and its own entry is
+/// [`ErrorKind::NoSuchProcess`]. The handle needs `PROCESS_QUERY_LIMITED_INFORMATION` and `SYNCHRONIZE`, and
+/// `PROCESS_TERMINATE` to force. It is not closed. One without that access, or to this process, is
+/// [`ErrorKind::InvalidArgument`], and nothing is sent. Added in 4.0.0-beta.22.
+#[cfg(windows)]
+pub fn kill_tree_handle(
+    process: std::os::windows::io::BorrowedHandle<'_>,
+    signal: Signal,
+    options: &Options,
+) -> Result<KillTreeResult, Error> {
+    use std::os::windows::io::AsRawHandle;
+    kill_tree_root(process.as_raw_handle().cast(), 0, signal, options)
+}
+
+/// [`kill_tree`] for a process you started, through its handle, which `child` holds until it is dropped (a wait doesn't
+/// close it): its PID can't go to another process, also once it has exited. The children it left running are then
+/// signaled, as with `kill_tree_handle`. Added in 4.0.0-beta.16.
 pub fn kill_tree_child(
     child: &std::process::Child,
     signal: Signal,
     options: &Options,
 ) -> Result<KillTreeResult, Error> {
-    kill_tree_pid(child.id(), signal, options)
+    #[cfg(windows)]
+    let process = std::os::windows::io::AsRawHandle::as_raw_handle(child).cast();
+    #[cfg(not(windows))]
+    let process = ptr::null_mut();
+    kill_tree_root(process, child.id(), signal, options)
 }
 
-fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
+/// The tree of `process`, a handle, or, when that is null, of `pid`, which is also the PID an [`Error`] names.
+fn kill_tree_root(process: *mut c_void, pid: u32, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
     let (opts, wait) = options.raw(signal).map_err(|e| Error { pid, ..e })?;
     ensure_helpers();
     let mut entries: *mut sys::wk_process_result = ptr::null_mut();
@@ -657,16 +824,13 @@ fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTree
         entry_size: std::mem::size_of::<sys::wk_process_result>() as u32,
         ..Default::default()
     };
+    let (sig, cancel) = (signal.raw(), options.raw_cancel());
     unsafe {
-        sys::wk_send_tree(
-            pid,
-            signal.raw(),
-            &opts,
-            &wait,
-            options.raw_cancel(),
-            &mut entries,
-            &mut t,
-        )
+        if process.is_null() {
+            sys::wk_send_tree(pid, sig, &opts, &wait, cancel, &mut entries, &mut t)
+        } else {
+            sys::wk_send_tree_handle(process, sig, &opts, &wait, cancel, &mut entries, &mut t)
+        }
     };
     let list: Vec<sys::wk_process_result> = if entries.is_null() {
         Vec::new()
@@ -711,9 +875,108 @@ fn kill_tree_pid(pid: u32, signal: Signal, options: &Options) -> Result<KillTree
     })
 }
 
-/// The library's version, as written in its header: "4.0.0-beta.21".
+/// The library's version, as written in its header: "4.0.0-beta.22".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
+}
+
+/// What a traced attempt came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TraceOutcome {
+    /// The signal was sent, or this attempt ended the process.
+    Delivered,
+    /// The method doesn't apply here, or lacks what it needs; nothing was sent.
+    NotAttempted,
+    /// It was tried and failed: nothing was sent, or it didn't end the process.
+    Failed,
+    /// Asked for, but the target may still refuse (as [`KillResult::requested`]).
+    Requested,
+    /// A helper's outcome is unknown: the signal may have been sent.
+    Unknown,
+}
+
+/// One line of the debug trace ([`Options::trace`]), as [`set_trace`]'s function gets it. The C header's
+/// `wk_trace_event` says what each field holds for each kind of line: an attempt with one method, a forced end, a
+/// `cmd.exe` ended at its question, and a service stop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TraceEvent {
+    /// The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has none.
+    pub pid: u32,
+    /// What this attempt was to send; `None` for a service stop, which sends none.
+    pub signal: Option<Signal>,
+    /// The method; a forced end is [`Method::Terminate`], a service stop [`Method::Service`].
+    pub method: Option<Method>,
+    pub outcome: TraceOutcome,
+    /// The attempt's own Windows error, 0 if none is known.
+    pub win32_error: u32,
+    /// As in [`KillResult`], for this attempt alone.
+    pub others_may_have_received: bool,
+    /// As in [`KillResult`], for this attempt alone.
+    pub process_not_ended: bool,
+    /// The line stderr would get, without its end. For people to read: its words can change in any release.
+    pub text: String,
+}
+
+type TraceFn = dyn Fn(&TraceEvent) + Send + Sync;
+
+/// The function set with set_trace. Each line takes its own reference, so a replaced one lives until its last
+/// call has returned.
+static TRACE: Mutex<Option<Arc<TraceFn>>> = Mutex::new(None);
+
+/// Gives the debug trace's lines ([`Options::trace`]) to `callback` instead of stderr, for a program that has no
+/// stderr to look at, such as a GUI program or a service. One for the whole process: it replaces the one before.
+/// [`clear_trace`] goes back to stderr. Added in 4.0.0-beta.22.
+///
+/// - It runs on the thread that made the traced call, before that call returns, and on several threads at once
+///   when several send.
+/// - A panic in it is caught and dropped: that line is lost, and the send goes on.
+/// - It must not call this crate (a traced send in it would call it again), and should return quickly: the send
+///   waits for it, so the next process of a tree gets its signal later.
+/// - A send already running may still call the one before for a moment after this returns.
+pub fn set_trace<F: Fn(&TraceEvent) + Send + Sync + 'static>(callback: F) {
+    replace_trace(Some(Arc::new(callback)));
+}
+
+/// Takes away [`set_trace`]'s function: the trace goes to stderr again. Added in 4.0.0-beta.22.
+pub fn clear_trace() {
+    replace_trace(None);
+}
+
+fn replace_trace(next: Option<Arc<TraceFn>>) {
+    let mut slot = TRACE.lock().unwrap_or_else(PoisonError::into_inner);
+    let native: sys::wk_trace_fn = if next.is_some() { Some(on_trace) } else { None };
+    let former = std::mem::replace(&mut *slot, next);
+    unsafe { sys::wk_set_trace(native, ptr::null_mut()) }; // under the lock, so the two always agree
+    drop(slot);
+    drop(former); // after the lock: dropping it may run the program's code
+}
+
+/// What the library calls. No panic leaves it: its caller is the library, in the middle of a send.
+unsafe extern "C" fn on_trace(event: *const sys::wk_trace_event, _context: *mut c_void) {
+    let Some(callback) = TRACE.lock().unwrap_or_else(PoisonError::into_inner).clone() else {
+        return; // taken away since this line began
+    };
+    let _ = catch_unwind(AssertUnwindSafe(move || {
+        let e = unsafe { &*event };
+        callback(&TraceEvent {
+            pid: e.pid,
+            signal: Signal::from_raw(e.signal),
+            method: Method::from_bit(e.method),
+            outcome: match e.outcome {
+                sys::WK_TRACE_DELIVERED => TraceOutcome::Delivered,
+                sys::WK_TRACE_NOT_ATTEMPTED => TraceOutcome::NotAttempted,
+                sys::WK_TRACE_FAILED => TraceOutcome::Failed,
+                sys::WK_TRACE_REQUESTED => TraceOutcome::Requested,
+                _ => TraceOutcome::Unknown,
+            },
+            win32_error: e.win32_error,
+            others_may_have_received: e.notes & sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
+            process_not_ended: e.notes & sys::WK_NOTE_PROCESS_NOT_ENDED != 0,
+            text: text(e.text),
+        });
+    }));
 }
 
 static HELPERS_READY: OnceLock<()> = OnceLock::new();
@@ -746,8 +1009,8 @@ fn set_library_helper_dir(_dir: &Path) -> Result<(), Error> {
 
 /// Once per process: the carried helpers, written to a cache folder (each checked byte for byte, and
 /// replaced if it differs), and the library pointed there. If that fails, the methods that need a helper
-/// report it missing; the others still work. Not in an elevated process: the cache is in the user's own
-/// profile, where their unelevated programs could swap a helper for one that would then run elevated.
+/// report it missing; the others still work. Not if elevated: the cache is in the user's own profile, where
+/// their other programs could swap a helper for one that would then run with this process's rights.
 fn ensure_helpers() {
     HELPERS_READY.get_or_init(|| {
         if let Some(dir) = helper_cache() {
@@ -756,7 +1019,8 @@ fn ensure_helpers() {
     });
 }
 
-/// The cache folder with the carried helpers written to it, or None: none carried, elevated, or not writable.
+/// The cache folder with the carried helpers written to it, or None: none carried, elevated, no absolute
+/// LOCALAPPDATA, or not writable.
 fn helper_cache() -> Option<std::path::PathBuf> {
     if HELPERS.is_empty() || elevated() {
         return None;
@@ -764,32 +1028,40 @@ fn helper_cache() -> Option<std::path::PathBuf> {
     write_helpers()
 }
 
-/// Whether this process runs elevated (or that can't be told: then as if it did, the safe side).
+#[cfg(windows)]
+#[link(name = "advapi32")]
+extern "system" {
+    fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+    fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32) -> i32;
+}
+#[cfg(windows)]
+extern "system" {
+    fn GetCurrentProcess() -> *mut c_void;
+    fn CloseHandle(handle: *mut c_void) -> i32;
+}
+#[cfg(windows)]
+const TOKEN_QUERY: u32 = 0x0008;
+
+/// Whether this process runs elevated or with uiAccess (or that can't be told: then as if it did, the safe side).
 #[cfg(windows)]
 fn elevated() -> bool {
-    use std::os::raw::c_void;
-    #[link(name = "advapi32")]
-    extern "system" {
-        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
-        fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, size: u32, returned: *mut u32)
-            -> i32;
-    }
-    extern "system" {
-        fn GetCurrentProcess() -> *mut c_void;
-        fn CloseHandle(handle: *mut c_void) -> i32;
-    }
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_ELEVATION: u32 = 20;
     let mut token = ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return true;
     }
-    let mut elevation = 0u32;
-    let mut size = 0u32;
-    let info = (&mut elevation as *mut u32).cast();
-    let ok = unsafe { GetTokenInformation(token, TOKEN_ELEVATION, info, 4, &mut size) };
+    let elevated = counts_as_elevated(|class| token_flag(token, class));
     unsafe { CloseHandle(token) };
-    ok == 0 || elevation != 0
+    elevated
+}
+
+/// A DWORD of the token's, such as TokenElevation. None if it can't be read.
+#[cfg(windows)]
+fn token_flag(token: *mut c_void, class: u32) -> Option<u32> {
+    let mut value = 0u32;
+    let mut size = 0u32;
+    let info = (&mut value as *mut u32).cast();
+    let ok = unsafe { GetTokenInformation(token, class, info, 4, &mut size) };
+    (ok != 0).then_some(value)
 }
 
 #[cfg(not(windows))]
@@ -797,9 +1069,45 @@ fn elevated() -> bool {
     false
 }
 
+/// Whether a token has more rights than the user's ordinary programs: it is elevated, or has the uiAccess flag,
+/// which lets a program control elevated windows. A flag that can't be read (None) counts as set.
+#[cfg(any(windows, test))]
+fn counts_as_elevated(token_flag: impl Fn(u32) -> Option<u32>) -> bool {
+    const TOKEN_ELEVATION: u32 = 20;
+    const TOKEN_UI_ACCESS: u32 = 26;
+    [TOKEN_ELEVATION, TOKEN_UI_ACCESS]
+        .iter()
+        .any(|class| token_flag(*class) != Some(0))
+}
+
+/// Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
+/// rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+fn is_absolute_folder(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    let path = text.as_bytes();
+    let separator = |c: u8| c == b'\\' || c == b'/';
+    let drive = path.len() >= 3 && path[0].is_ascii_alphabetic() && path[1] == b':' && separator(path[2]);
+    let mut unc = path.len() >= 5 && separator(path[0]) && separator(path[1]) && !separator(path[2]);
+    if unc {
+        let i = path[2..]
+            .iter()
+            .position(|c| separator(*c))
+            .map_or(path.len(), |n| n + 2);
+        let device = i == 3 && (path[2] == b'?' || path[2] == b'.');
+        unc = !device && i + 1 < path.len() && !separator(path[i + 1]);
+    }
+    (drive || unc) && text.encode_utf16().count() < 32767
+}
+
 fn write_helpers() -> Option<std::path::PathBuf> {
+    write_helpers_in(Path::new(&std::env::var_os("LOCALAPPDATA")?))
+}
+
+fn write_helpers_in(base: &Path) -> Option<std::path::PathBuf> {
     // Never the temp folder: other users may write there, and swap a helper before it runs.
-    let base = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    if !is_absolute_folder(base) {
+        return None;
+    }
     let dir = base.join("windows-kill").join(format!(
         "{}-{}-{HELPERS_HASH}",
         env!("CARGO_PKG_VERSION"),
@@ -831,6 +1139,66 @@ fn write_helpers() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// set_trace's function gets each line as the library gives it, a panic in it goes no further, and clear_trace
+    /// takes it away. The library's own call is made here: off Windows no send attempts anything.
+    #[test]
+    fn set_trace_gets_each_line_and_drops_a_panic() {
+        let line = |signal, method, outcome, notes, text: &std::ffi::CString| sys::wk_trace_event {
+            struct_size: std::mem::size_of::<sys::wk_trace_event>() as u32,
+            pid: 4120,
+            signal,
+            method,
+            outcome,
+            win32_error: 5,
+            notes,
+            text: text.as_ptr(),
+        };
+        let attempt_text = std::ffi::CString::new("[windows-kill] method=helper-attach attempt=2").unwrap();
+        let attempt = line(
+            sys::WK_SIGINT,
+            sys::WK_METHOD_HELPER_ATTACH,
+            sys::WK_TRACE_FAILED,
+            sys::WK_NOTE_OTHERS_MAY_HAVE_RECEIVED,
+            &attempt_text,
+        );
+        let stop_text = std::ffi::CString::new("stop").unwrap();
+        let stop = line(
+            0,
+            sys::WK_METHOD_SERVICE_CONTROL,
+            sys::WK_TRACE_REQUESTED,
+            0,
+            &stop_text,
+        );
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let keep = got.clone();
+        set_trace(move |e| keep.lock().unwrap().push(e.clone()));
+        unsafe { on_trace(&attempt, ptr::null_mut()) };
+        unsafe { on_trace(&stop, ptr::null_mut()) };
+        set_trace(|_| panic!("dropped"));
+        unsafe { on_trace(&attempt, ptr::null_mut()) };
+        clear_trace();
+        unsafe { on_trace(&attempt, ptr::null_mut()) }; // none set: nothing to call
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            got[0],
+            TraceEvent {
+                pid: 4120,
+                signal: Some(Signal::Int),
+                method: Some(Method::Helper),
+                outcome: TraceOutcome::Failed,
+                win32_error: 5,
+                others_may_have_received: true,
+                process_not_ended: false,
+                text: "[windows-kill] method=helper-attach attempt=2".into(),
+            }
+        );
+        assert_eq!(
+            (got[1].signal, got[1].method, got[1].outcome),
+            (None, Some(Method::Service), TraceOutcome::Requested)
+        );
+    }
 
     /// Every status and reason in tests/vectors/result-names.json, shared by every package's tests, maps to the
     /// variant of that name (NoSuchProcess for no-such-process). Skipped in the published crate, which has no tests/.
@@ -872,6 +1240,31 @@ mod tests {
         for (raw, name) in reasons {
             let reason = Error::new(sys::WK_ERR_METHOD_UNAVAILABLE, 0, raw, 0).reason.unwrap();
             assert_eq!(kebab(format!("{reason:?}")), name, "reason {raw}");
+        }
+    }
+
+    /// wk_explanation is the header's 4.0 layout; off Windows the outcome is the library's "not supported", and wrong
+    /// options are refused before the library is asked.
+    #[test]
+    fn explain_fills_the_headers_explanation() {
+        assert_eq!(std::mem::size_of::<sys::wk_explanation>(), 88); // WK_EXPLANATION_SIZE_4_0
+        let refused = explain(1236, Signal::Int, &Options::new().descendants_only(true));
+        assert_eq!(refused.outcome.unwrap_err().kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            (refused.ignores_ctrl_c, refused.kernel32.check),
+            (None, Check::NotTried)
+        );
+        let too_long = Options::new().close_ends_process(Duration::from_secs(4000));
+        let error = explain(1236, Signal::Close, &too_long).outcome.unwrap_err();
+        assert_eq!((error.kind, error.pid), (ErrorKind::InvalidArgument, 1236));
+        if cfg!(not(windows)) {
+            let e = explain(1236, Signal::Int, &Options::new());
+            let error = e.outcome.unwrap_err();
+            assert_eq!(
+                (error.kind, error.reason),
+                (ErrorKind::MethodUnavailable, Some(Reason::NotSupported))
+            );
+            assert_eq!((e.machine, e.subsystem, e.others_on_console), (0, 0, None));
         }
     }
 
@@ -975,6 +1368,25 @@ mod tests {
             kill(pid, Signal::Int, &end_prompt).unwrap_err().kind,
             ErrorKind::InvalidArgument
         );
+    }
+
+    /// `close_ends_process` takes a time above zero (under 1 ms is 1 ms), and `Signal::Close` only.
+    #[test]
+    fn close_ends_process_needs_a_time_and_signal_close() {
+        let pid = 0x7FFF_FFF0; // no such process, and a valid PID
+        let zero = Options::new().close_ends_process(Duration::ZERO);
+        let err = kill(pid, Signal::Close, &zero).unwrap_err();
+        assert_eq!((err.kind, err.pid), (ErrorKind::InvalidArgument, pid));
+        assert!(kill_tree(pid, Signal::Close, &zero).is_err() && stop_service("wk-x", &zero).is_err());
+        let nano = Options::new().close_ends_process(Duration::from_nanos(1));
+        assert_eq!(nano.raw(Signal::Close).unwrap().0.close_end_ms, 1);
+        assert_ne!(
+            kill(pid, Signal::Close, &nano).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+        for signal in [Signal::Int, Signal::Break, Signal::Shutdown, Signal::Term, Signal::Kill] {
+            assert_eq!(kill(pid, signal, &nano).unwrap_err().kind, ErrorKind::InvalidArgument);
+        }
     }
 
     /// Each option becomes its bit or field in the library's structs; each method's bit maps back to it.
@@ -1086,6 +1498,31 @@ mod tests {
         assert!(result.ctrl_c_ignored && !result.sent_break);
     }
 
+    /// A service stop that failed names its method once the stop was asked for, and none before that.
+    #[test]
+    fn a_failed_service_stop_tells_whether_it_was_asked_for() {
+        for (method_used, method) in [(0x40, Some(Method::Service)), (0, None)] {
+            let err = outcome(&sys::wk_process_result {
+                method_used,
+                ..raw_result(sys::WK_ERR_SYSTEM, 0, -1)
+            })
+            .unwrap_err();
+            assert_eq!((err.kind, err.result.unwrap().method), (ErrorKind::System, method));
+        }
+    }
+
+    /// `Method::Service` is only for results: the library refuses it as an option, before it looks for anything.
+    #[test]
+    fn the_service_method_is_refused_as_an_option() {
+        let options = Options::new().methods(&[Method::Service]);
+        for err in [
+            kill(0x7FFF_FFF0, Signal::Int, &options).unwrap_err(),
+            stop_service("wk-no-such-service-here", &options).unwrap_err(),
+        ] {
+            assert_eq!(err.kind, ErrorKind::InvalidArgument);
+        }
+    }
+
     /// A tree is ok when nothing was unopened and each process got the signal (or had exited) and, waited
     /// for, exited.
     #[test]
@@ -1154,6 +1591,78 @@ mod tests {
         if !HELPERS.is_empty() {
             assert_eq!(helper_cache().is_none(), elevated());
         }
+    }
+
+    /// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+    #[test]
+    fn only_an_absolute_folder_is_written_to() {
+        let long = |length| format!("C:\\{}", "a".repeat(length));
+        for path in [
+            r"C:\helpers",
+            "c:/helpers",
+            r"\\server\share",
+            "//server/share/helpers/",
+            r"\\.a\share",
+            &long(32763),
+        ] {
+            assert!(is_absolute_folder(Path::new(path)), "{path}");
+        }
+        for path in [
+            "",
+            "C:",
+            r"1:\helpers",
+            r"relative\helpers",
+            r"\no-drive",
+            r"\\server",
+            r"\\server\",
+            r"\\\share",
+            r"\\?\C:\helpers",
+            "//?/C:/helpers",
+            r"\\.\C:\helpers",
+            r"\\?\UNC\server\share",
+            &long(32767),
+        ] {
+            assert!(!is_absolute_folder(Path::new(path)), "{path}");
+        }
+    }
+
+    /// A relative LOCALAPPDATA would put the helpers under the current folder: refused, with nothing written.
+    #[test]
+    fn a_relative_folder_is_not_written_to() {
+        let relative = format!("wk-relative-{}", std::process::id()); // no other run's folder
+        let device = format!(r"\\?\{}", std::env::temp_dir().join(&relative).display());
+        for base in [&relative, &device] {
+            assert!(!Path::new(base).exists(), "{base} is there already");
+            assert_eq!(write_helpers_in(Path::new(base)), None);
+            assert!(!Path::new(base).exists(), "{base}");
+        }
+    }
+
+    /// An elevated token, one with uiAccess, and one with a flag that can't be read (None).
+    #[test]
+    fn ui_access_counts_as_elevated() {
+        assert!(!counts_as_elevated(|_| Some(0)));
+        // TokenElevation and TokenUIAccess
+        for class in [20, 26] {
+            assert!(counts_as_elevated(|c| Some(u32::from(c == class))), "{class} set");
+            assert!(counts_as_elevated(|c| (c != class).then_some(0)), "{class} unreadable");
+        }
+    }
+
+    /// The uiAccess flag can be read, and this program doesn't have it; an unreadable token counts as elevated.
+    #[cfg(windows)]
+    #[test]
+    fn the_ui_access_flag_is_read() {
+        const UI_ACCESS: u32 = 26; // TokenUIAccess
+        let mut token = ptr::null_mut();
+        assert_ne!(
+            unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) },
+            0
+        );
+        let flag = token_flag(token, UI_ACCESS);
+        unsafe { CloseHandle(token) };
+        assert_eq!(flag, Some(0));
+        assert!(counts_as_elevated(|class| token_flag(ptr::null_mut(), class)));
     }
 
     #[cfg(windows)]

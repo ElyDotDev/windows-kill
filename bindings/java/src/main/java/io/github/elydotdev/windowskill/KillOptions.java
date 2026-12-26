@@ -63,9 +63,9 @@ public final class KillOptions {
     }
 
     /**
-     * Wait up to this long (at most an hour) for the process to exit; {@link KillResult#exited()} tells whether it
-     * did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile is never
-     * mistaken for it.
+     * Wait up to this long (at most 4294967294 ms, about 49 days) for the process to exit; {@link KillResult#exited()}
+     * tells whether it did. Waits are on a handle held from before the signal, so a process given the same PID meanwhile
+     * is never mistaken for it.
      */
     public KillOptions waitFor(Duration wait) {
         return new KillOptions(
@@ -211,7 +211,9 @@ public final class KillOptions {
 
     /**
      * {@link Signal#CLOSE} only: wait up to this long (at most an hour) for the close handler to return, then end
-     * the process if it's still running, as Windows does on a real console close. Not for trees.
+     * the process if it's still running, as Windows does on a real console close. A positive time under 1 ms is 1 ms;
+     * with zero, the call throws {@link IllegalArgumentException}. With another signal, or for a tree, it throws a
+     * {@link WindowsKillException} with {@link KillStatus#INVALID_ARGUMENT}, and nothing is sent.
      */
     public KillOptions closeEndsProcess(Duration handlerTime) {
         return new KillOptions(
@@ -247,7 +249,7 @@ public final class KillOptions {
                 allowThreadQuit);
     }
 
-    /** Write each delivery attempt to stderr. */
+    /** Write each delivery attempt to stderr, or give it to the function set with {@link ProcessKiller#setTrace}. */
     public KillOptions trace(boolean on) {
         return new KillOptions(
                 wait,
@@ -355,9 +357,13 @@ public final class KillOptions {
                 | (ctrlCExitCode ? WkNative.FLAG_CTRL_C_EXIT_CODE : 0)
                 | (allowThreadQuit ? WkNative.FLAG_ALLOW_THREAD_QUIT : 0)
                 | (signal == Signal.KILL ? WkNative.FLAG_ALLOW_TERMINATE : 0); // naming KILL is the opt-in
-        o.closeEndMs = closeEndsProcess == null
-                ? 0
-                : (int) Math.max(ms(closeEndsProcess, WkNative.CLOSE_END_MS_MAX, "closeEndsProcess"), 1);
+        if (closeEndsProcess != null) {
+            if (closeEndsProcess.isZero()) { // to the library, 0 is "don't end it"
+                throw new IllegalArgumentException(
+                        "windows-kill: closeEndsProcess must be above 0, up to " + WkNative.CLOSE_END_MS_MAX + " ms");
+            }
+            o.closeEndMs = (int) ms(closeEndsProcess, WkNative.CLOSE_END_MS_MAX, "closeEndsProcess");
+        }
         return o;
     }
 

@@ -1,7 +1,18 @@
 // windows-kill: process.kill that works on Windows. The v4 API is in kill.ts; the 0.3 interface,
 // deprecated, in legacy.ts.
 import type * as types from './kill.js';
-import { kill, killSync, killTree, killTreeSync, stopService, stopServiceSync, WindowsKillError } from './kill.js';
+import {
+  exists,
+  explain,
+  kill,
+  killSync,
+  killTree,
+  killTreeSync,
+  setTrace,
+  stopService,
+  stopServiceSync,
+  WindowsKillError,
+} from './kill.js';
 import { windowsKill, type LegacyKill, type LegacyOptions } from './legacy.js';
 import { version } from './version.js';
 
@@ -14,10 +25,13 @@ interface WindowsKillModule {
    * @deprecated The 0.3 interface: use kill() or killSync() instead. Removed in 5.0.0.
    */
   (options?: LegacyOptions): LegacyKill;
+  exists: typeof exists;
+  explain: typeof explain;
   kill: typeof kill;
   killSync: typeof killSync;
   killTree: typeof killTree;
   killTreeSync: typeof killTreeSync;
+  setTrace: typeof setTrace;
   stopService: typeof stopService;
   stopServiceSync: typeof stopServiceSync;
   WindowsKillError: typeof WindowsKillError;
@@ -25,10 +39,13 @@ interface WindowsKillModule {
 }
 
 const cjs: WindowsKillModule = Object.assign(windowsKill, {
+  exists,
+  explain,
   kill,
   killSync,
   killTree,
   killTreeSync,
+  setTrace,
   stopService,
   stopServiceSync,
   WindowsKillError,
@@ -47,6 +64,10 @@ declare namespace cjs {
   export type KillTreeOptions = types.KillTreeOptions;
   export type KillSyncOptions = types.KillSyncOptions;
   export type KillTreeSyncOptions = types.KillTreeSyncOptions;
+  export type ExplainOptions = types.ExplainOptions;
+  export type KillCheck = types.KillCheck;
+  export type KillMethodCheck = types.KillMethodCheck;
+  export type KillExplanation = types.KillExplanation;
   export type KillResult = types.KillResult;
   export type KillDelivered = types.KillDelivered;
   export type KillNotDelivered = types.KillNotDelivered;
@@ -55,6 +76,8 @@ declare namespace cjs {
   export type WindowsKillErrorCode = types.WindowsKillErrorCode;
   export type StopServiceOptions = types.StopServiceOptions;
   export type StopServiceResult = types.StopServiceResult;
+  export type TraceEvent = types.TraceEvent;
+  export type TraceOutcome = types.TraceOutcome;
   export type WindowsKillError = types.WindowsKillError;
 }
 

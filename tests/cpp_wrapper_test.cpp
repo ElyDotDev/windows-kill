@@ -3,10 +3,31 @@
  * floor. Sends no real signal, so it runs on any platform; the Windows integration test
  * (helper_attach_test) also sends one through the wrapper.
  */
+#include "windows_kill.h"
+
+#if defined(_WIN32)
+#  include <windows.h>
+#endif
+
+/* wk_cancel_create, or its failure, as the wrapper below calls it. */
+static bool g_no_cancel = false;
+static wk_cancel* create_cancel() {
+    if (!g_no_cancel) {
+        return wk_cancel_create();
+    }
+#if defined(_WIN32)
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+#endif
+    return nullptr;
+}
+#define wk_cancel_create create_cancel
 #include "windows_kill.hpp"
+#undef wk_cancel_create
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -121,11 +142,40 @@ void test_null_handle() {
     CHECK(thrown);
 }
 
+/* explain reports as wk_explain does, and never throws. */
+void test_explain() {
+    static_assert(noexcept(wk::explain(1236, wk::signal::sigint)));
+    static_assert(static_cast<std::uint32_t>(wk::check::refused) == WK_CHECK_REFUSED);
+    const wk::explanation bad = wk::explain(0, wk::signal::sigint);
+    CHECK(bad.status == wk::status::invalid_argument);
+    CHECK(!bad);
+    CHECK(!bad.ignores_ctrl_c.has_value() && !bad.others_on_console.has_value());
+    const wk::explanation none = wk::explain(0x7FFFFFF0u, wk::signal::sigint);
+#if defined(_WIN32)
+    CHECK(none.status == wk::status::no_such_process);
+    CHECK(none.kernel32.check == wk::check::not_tried);
+#else
+    CHECK(none.status == wk::status::method_unavailable);
+    CHECK(none.reason == wk::reason::not_supported);
+    CHECK(none.kernel32.check == wk::check::refused);
+#endif
+    CHECK(none.terminate.check == wk::check::not_tried);
+}
+
 /* An empty method list is refused rather than read as the default set. */
 void test_empty_method_list() {
     wk::options opts;
     opts.methods = wk::method::none;
     CHECK(wk::try_send(0xFFFFFFF0u, wk::signal::sigint, opts).status == wk::status::invalid_argument);
+}
+
+/* close_end_ms goes with sigclose only; with another signal the error says invalid argument. */
+void test_close_end_needs_sigclose() {
+    wk::options opts;
+    opts.close_end_ms = 1000;
+    CHECK(wk::try_send(0x7FFFFFF0u, wk::signal::sigint, opts).status == wk::status::invalid_argument);
+    CHECK(wk::try_send(0x7FFFFFF0u, wk::signal::sigclose, opts).status != wk::status::invalid_argument);
+    CHECK(wk::try_send_wait(0x7FFFFFF0u, wk::signal::sigterm, opts).status == wk::status::invalid_argument);
 }
 
 /* The error message names the status, the reason, and the Win32 error. */
@@ -170,6 +220,24 @@ void test_open_descendants_errors() {
     CHECK(moved.release().empty());
 }
 
+/* A cancel that can't be made throws with wk_cancel_create's error. */
+void test_cancel_not_made() {
+    g_no_cancel = true;
+    bool threw = false;
+    try {
+        const wk::cancel none;
+    } catch (const wk::error& e) {
+#if defined(_WIN32)
+        const std::uint32_t expected = ERROR_NOT_ENOUGH_MEMORY;
+#else
+        const std::uint32_t expected = 0;
+#endif
+        threw = e.status() == wk::status::system && e.win32_error() == expected;
+    }
+    g_no_cancel = false;
+    CHECK(threw);
+}
+
 /* The wait, tree, service and helper-folder wrappers pass the C API's answers through. */
 void test_wait_tree_service() {
     CHECK(wk::try_send_wait(0, wk::signal::sigint).status == wk::status::invalid_argument);
@@ -188,6 +256,14 @@ void test_wait_tree_service() {
         (void)wk::send_tree(0, wk::signal::sigint);
     } catch (const wk::error& e) {
         threw = e.status() != wk::status::ok;
+    }
+    CHECK(threw);
+
+    threw = false;
+    try {
+        (void)wk::send_tree_handle(nullptr, wk::signal::sigint);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
     }
     CHECK(threw);
 
@@ -216,6 +292,63 @@ void test_wait_tree_service() {
 #endif
 }
 
+/*
+ * set_trace: the event's fields, a callback that throws, one that is replaced, and none. The C callback is called as
+ * the library would: a traced send needs a target, which only the Windows integration tests start.
+ */
+void test_trace() {
+    const wk_trace_event line{sizeof(wk_trace_event), 1236, WK_SIGBREAK, WK_METHOD_HELPER_ATTACH,
+                              WK_TRACE_UNKNOWN,       1460, 1,           "the line"};
+    const wk_trace_event service{sizeof(wk_trace_event), 0, 0, WK_METHOD_SERVICE_CONTROL, WK_TRACE_REQUESTED, 0, 0, ""};
+    const auto send_line = [](const wk_trace_event& event) {
+        wk::detail::on_trace(&event, &wk::detail::the_trace());
+    };
+    int calls = 0;
+    wk::set_trace([&](const wk::trace_event& e) {
+        ++calls;
+        CHECK(e.pid == 1236 && e.signal == wk::signal::sigbreak && e.method == wk::method::helper_attach);
+        CHECK(e.outcome == wk::trace_outcome::unknown && e.win32_error == 1460 && e.notes == 1);
+        CHECK(std::strcmp(e.text, "the line") == 0);
+    });
+    send_line(line);
+    CHECK(calls == 1);
+
+    wk::set_trace([&](const wk::trace_event& e) {
+        ++calls;
+        CHECK(!e.signal && e.method == wk::method::service_control && e.outcome == wk::trace_outcome::requested);
+        throw std::runtime_error("dropped");
+    });
+    send_line(service); /* returns: nothing is thrown through the library */
+    CHECK(calls == 2);
+
+    /* One that takes itself away while it runs lives until it returns; then it is freed. */
+    auto owned = std::make_shared<int>(7);
+    const std::weak_ptr<int> watch = owned;
+    wk::set_trace([&calls, owned](const wk::trace_event&) {
+        wk::set_trace(nullptr);
+        calls += *owned;
+    });
+    owned.reset();
+    CHECK(!watch.expired());
+    send_line(line);
+    CHECK(calls == 9 && watch.expired());
+    send_line(line); /* none is set: the line is dropped */
+    CHECK(calls == 9);
+
+#if !defined(_WIN32)
+    /* Off Windows a send tries its methods without a target. */
+    std::string text;
+    wk::set_trace([&text](const wk::trace_event& e) {
+        text += e.text;
+        text += '|';
+    });
+    (void)wk::try_send(1236, wk::signal::sigint, {wk::method::kernel32_lookup, wk::flag::debug_trace});
+    (void)wk::try_send(1236, wk::signal::sigint, {wk::method::kernel32_lookup});
+    wk::set_trace(nullptr);
+    CHECK(text == "[windows-kill] method=kernel32-lookup attempt=1 win32_error=0 notes=0x0|");
+#endif
+}
+
 int main() {
     try {
         test_wait_tree_service();
@@ -230,8 +363,12 @@ int main() {
     test_invalid_pid();
     test_null_handle();
     test_empty_method_list();
+    test_explain();
+    test_close_end_needs_sigclose();
     test_error_message();
+    test_cancel_not_made();
     test_open_descendants_errors();
+    test_trace();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

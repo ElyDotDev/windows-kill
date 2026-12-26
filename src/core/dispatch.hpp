@@ -1,8 +1,11 @@
 #ifndef WK_CORE_DISPATCH_HPP
 #define WK_CORE_DISPATCH_HPP
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+
 #include "windows_kill.h"
 
 namespace wk::core {
@@ -40,6 +43,11 @@ struct Request {
      * WINDOW_CLOSE uses KERNEL32_LOOKUP's for console programs, does so only if that one is enabled.
      */
     std::uint32_t methods = 0;
+    /*
+     * TERMINATE, for a caller that holds a lock: set to true if the process can't be ended because it is exiting
+     * already, instead of waiting for it here. nullptr: wait.
+     */
+    bool* exiting = nullptr;
 };
 
 struct Outcome {
@@ -48,6 +56,7 @@ struct Outcome {
     wk_reason reason = WK_REASON_NONE; /* set when a method is NotAttempted, to explain why */
     bool not_attached = false;         /* the console attach failed; win32_error is its error */
     std::uint32_t notes = 0;           /* WK_NOTE_* for a delivered send, copied to wk_result.notes */
+    bool unsure = false;               /* a check's only: Delivered, but only the send tells whether it works */
 };
 
 using StrategyFn = Outcome (*)(const Request&);
@@ -56,6 +65,7 @@ struct Strategy {
     wk_method method;
     const char* name;
     StrategyFn run;
+    StrategyFn check = nullptr; /* the checks `run` makes before it sends, alone (strategies.hpp) */
 };
 
 /*
@@ -67,19 +77,21 @@ constexpr std::uint32_t kDefaultMethods = WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_
 /*
  * The methods to try, from the caller's list and flags. With the default set (the WK_METHOD_DEFAULT
  * marker), the marker is replaced by kDefaultMethods, other bits add to it, and each
- * WK_FLAG_ALLOW_* also adds its method, so the flag alone is enough. A list without the marker was
- * narrowed by the caller and is used as given: a flag then only permits a method already listed.
+ * WK_FLAG_ALLOW_* also adds its method, so the flag alone is enough. WK_SIGKILL adds its one method too, which says
+ * itself that the flag is missing. A list without the marker was narrowed by the caller and is used as given: a flag
+ * then only permits a method already listed.
  */
-std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags);
+std::uint32_t enabled_methods(std::uint32_t methods, std::uint32_t flags, wk_signal sig);
 
 /* One of the six signals. */
 bool valid_signal(wk_signal sig);
 
 /*
  * Checks a caller's options (NULL allowed) and fills the methods to try (expanded, never the
- * WK_METHOD_DEFAULT marker), the flags and close_end_ms. False if the options are invalid.
+ * WK_METHOD_DEFAULT marker), the flags and close_end_ms. False if the options are invalid, or not for `sig`.
  */
-bool resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags, std::uint32_t& close_end_ms);
+bool resolve_options(const wk_options* opts, wk_signal sig, std::uint32_t& methods, std::uint32_t& flags,
+                     std::uint32_t& close_end_ms);
 
 /*
  * The last WK_REASON_* value. wk_reason is an integer, not an enum, so no compiler warns about a
@@ -103,6 +115,39 @@ wk_result dispatch_send(const Request& request, std::uint32_t methods);
 
 /* Same as dispatch_send, but with the strategy table given. Unit tests use it to inject strategies. */
 wk_result dispatch_send_with(const Request& request, std::uint32_t methods, const Strategy* table, std::size_t count);
+
+/*
+ * What dispatch_send would do, with each method's check in place of the method: nothing is sent. Fills the result
+ * fields and the methods' checks of `explanation`; the rest is the caller's. May throw std::bad_alloc.
+ */
+void dispatch_explain(const Request& request, std::uint32_t methods, wk_explanation& explanation);
+
+/* Same as dispatch_explain, but with the strategy table given, for unit tests. */
+void dispatch_explain_with(const Request& request, std::uint32_t methods, const Strategy* table, std::size_t count,
+                           wk_explanation& explanation);
+
+/* A buffer for a trace line's text: all of them are shorter. */
+constexpr std::size_t kTraceText = 160;
+
+/*
+ * The one way out for a line of the debug trace: to wk_set_trace's callback, or stderr. The caller has looked at
+ * WK_FLAG_DEBUG_TRACE, holds no lock, and fills every field but struct_size. noexcept: the callers' handlers would take
+ * an exception out of the callback for a failed allocation, with nothing sent.
+ */
+void trace(wk_trace_event event) noexcept;
+
+/* wk_set_trace. */
+void set_trace(wk_trace_fn fn, void* context) noexcept;
+
+/* Whether the target ignores Ctrl+C; empty if that can't be read. */
+std::optional<bool> target_ignores_ctrl_c(const Request& request);
+
+/*
+ * wk_send, but for its result struct; may throw std::bad_alloc, with nothing sent. `cancelled` (may be null) is looked
+ * at once the target is open, last before the send: WK_ERR_CANCELLED if it is set.
+ */
+wk_result send_by_pid(std::uint32_t pid, wk_signal sig, const wk_options* opts,
+                      const std::atomic<bool>* cancelled = nullptr);
 
 } // namespace wk::core
 

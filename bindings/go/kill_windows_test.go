@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,7 +28,15 @@ func system32(name string) string {
 
 func ping(t *testing.T) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(system32("ping.exe"), "-n", "30", "127.0.0.1")
+	return start(t, "ping.exe", "-n", "30", "127.0.0.1")
+}
+
+// start starts ping, or a cmd.exe that runs it, in a console of its own, and returns once ping printed its first
+// reply: it sets its Ctrl handler after its header, the first line that isn't empty, and before that reply. Without
+// the handler, Ctrl+Break ends it.
+func start(t *testing.T, name string, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(system32(name), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -37,13 +46,27 @@ func ping(t *testing.T) *exec.Cmd {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		KillTreeProcess(context.Background(), cmd.Process, SigKill, nil) // and what it started
 		cmd.Process.Kill()
 		cmd.Wait()
 	})
-	// Its first line comes after it set its Ctrl handler; a fixed sleep was sometimes too short on CI, and
-	// Ctrl+Break then ended it through the default handler.
-	if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
-		t.Fatal(err)
+	replied := make(chan bool, 1)
+	go func() {
+		texts := 0
+		for lines := bufio.NewScanner(out); texts < 2 && lines.Scan(); {
+			if len(lines.Bytes()) > 0 {
+				texts++
+			}
+		}
+		replied <- texts == 2
+	}()
+	select {
+	case ok := <-replied:
+		if !ok {
+			t.Fatalf("%s ended before ping printed a reply", name)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("ping printed no reply within 30 s")
 	}
 	return cmd
 }
@@ -71,6 +94,36 @@ func TestCtrlCAndTheWait(t *testing.T) {
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Wait: 10 * time.Second})
 	if err != nil || !out.Waited || !out.Exited || out.Forced {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestTheTraceGoesToSetTracesFunctionDuringTheCall(t *testing.T) {
+	cmd := ping(t)
+	pid := uint32(cmd.Process.Pid)
+	var lines []TraceEvent // no lock: the function runs on this goroutine, before Kill returns
+	if err := SetTrace(func(e TraceEvent) {
+		if e.PID == pid {
+			lines = append(lines, e)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Kill(context.Background(), pid, SigInt, &Options{Trace: true, Wait: 10 * time.Second})
+	if err := SetTrace(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+	var delivered []TraceEvent
+	for _, e := range lines {
+		if e.Outcome == TraceDelivered {
+			delivered = append(delivered, e)
+		}
+	}
+	if len(delivered) != 1 || delivered[0].Method != out.Method || delivered[0].Signal != SigInt ||
+		!strings.HasPrefix(delivered[0].Text, "[windows-kill] method=") {
+		t.Fatalf("%+v", lines)
 	}
 }
 
@@ -133,7 +186,7 @@ func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
 	if _, err := Kill(ctx, uint32(cmd.Process.Pid), SigInt, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a done context sent anyway: %v", err)
 	}
-	// Done after withCancel's own check: the library sends nothing, and its status is the context's error.
+	// Done once the call has begun: the library sends nothing, and its status is the context's error.
 	late, cancelLate := context.WithCancel(context.Background())
 	err = withCancel(late, func(cancel uintptr) uintptr {
 		cancelLate()
@@ -147,17 +200,44 @@ func TestCancellingTheContextEndsTheWaitAndNothingIsForced(t *testing.T) {
 	}
 }
 
-func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
-	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "ping -n 30 127.0.0.1 >nul")
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+// Done already, the library still checks the arguments first, and then sends nothing: no process has this PID.
+func TestWrongArgumentsComeBeforeADoneContext(t *testing.T) {
+	const missing = 0x7FFFFFF0
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := map[string]func(pid uint32, sig Signal, opts *Options) error{
+		"Kill": func(pid uint32, sig Signal, opts *Options) error { _, err := Kill(done, pid, sig, opts); return err },
+		"KillTree": func(pid uint32, sig Signal, opts *Options) error {
+			_, err := KillTree(done, pid, sig, opts)
+			return err
+		},
 	}
-	defer func() {
-		cmd.Process.Kill()
-		cmd.Wait()
-	}()
-	time.Sleep(time.Second)
+	for name, call := range calls {
+		if err := call(missing, SigInt, &Options{Wait: time.Second}); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: right arguments: %v", name, err)
+		}
+		for what, err := range map[string]error{
+			"a PID Windows never gives out": call(missing+1, SigInt, nil),
+			"an unknown signal":             call(missing, 99, nil),
+			"no methods":                    call(missing, SigInt, &Options{Methods: []Method{}}),
+			"a wait below ForceAfter":       call(missing, SigInt, &Options{Wait: time.Second, ForceAfter: 2 * time.Second}),
+		} {
+			if e := (*Error)(nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+				t.Errorf("%s: %s: %v", name, what, err)
+			}
+		}
+	}
+	if _, err := StopService(done, "wk-no-such-service", nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("StopService: right arguments: %v", err)
+	}
+	_, err := StopService(done, "wk-no-such-service", &Options{Methods: []Method{MethodHelper}})
+	if e := (*Error)(nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Errorf("StopService: methods: %v", err)
+	}
+}
+
+func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
+	cmd := start(t, "cmd.exe", "/d", "/c", system32("ping.exe"), "-n", "30", "127.0.0.1")
 	tree, err := KillTreeProcess(context.Background(), cmd.Process, SigInt, &Options{Wait: 10 * time.Second})
 	if err != nil || len(tree.Processes) != 2 || !tree.OK() {
 		t.Fatalf("%+v %v", tree, err)
@@ -167,11 +247,115 @@ func TestATreeSkipsItsCmdAndEndsWithItsChild(t *testing.T) {
 	}
 }
 
+// exitedCmd starts a cmd.exe that starts a ping and exits, and returns a handle to it. It isn't waited for with
+// cmd.Wait, which would close cmd.Process's own.
+func exitedCmd(t *testing.T) (*exec.Cmd, syscall.Handle) {
+	t.Helper()
+	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "start", "/b", system32("ping.exe"), "-n", "30", "127.0.0.1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	h, err := syscall.OpenProcess(syscall.SYNCHRONIZE|0x1000, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		syscall.CloseHandle(h)
+		cmd.Wait()
+	})
+	if r, _ := syscall.WaitForSingleObject(h, 10000); r != syscall.WAIT_OBJECT_0 {
+		t.Fatal("cmd.exe didn't exit")
+	}
+	return cmd, h
+}
+
+// The children an exited process left running are reached through its handle.
+func TestATreeWhoseRootHasExited(t *testing.T) {
+	opts := &Options{Wait: 5 * time.Second}
+	check := func(tree KillTreeResult, err error, pid int) {
+		t.Helper()
+		if err != nil || len(tree.Processes) != 2 || !tree.OK() || !tree.Processes[0].Result.Exited {
+			t.Fatalf("%+v %v", tree, err)
+		}
+		var e *Error
+		if p := tree.Processes[1]; p.PID != uint32(pid) || !errors.As(p.Err, &e) || e.Status != NoSuchProcess {
+			t.Fatalf("%+v", tree)
+		}
+	}
+	cmd, h := exitedCmd(t)
+	tree, err := KillTreeHandle(context.Background(), h, SigKill, opts)
+	check(tree, err, cmd.Process.Pid)
+	cmd, _ = exitedCmd(t)
+	tree, err = KillTreeProcess(context.Background(), cmd.Process, SigKill, opts)
+	check(tree, err, cmd.Process.Pid)
+}
+
+// The handle of an os.FindProcess can't end the process: the library opens one that can.
+func TestATreeOfAFoundProcessIsForced(t *testing.T) {
+	cmd := ping(t)
+	p, err := os.FindProcess(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release()
+	tree, err := KillTreeProcess(context.Background(), p, SigKill, &Options{Wait: 10 * time.Second})
+	if err != nil || !tree.OK() || len(tree.Processes) != 1 || !tree.Processes[0].Result.Exited {
+		t.Fatalf("%+v %v", tree, err)
+	}
+}
+
+// What this process started, through its own os.Process.
+func TestATreeOfThisProcess(t *testing.T) {
+	cmd := ping(t)
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer self.Release()
+	// The window method doesn't send Ctrl+C: this only lists. Nothing is signaled unless the ping is alone.
+	tree, err := KillTreeProcess(context.Background(), self, SigInt, &Options{Methods: []Method{MethodWindow}, DescendantsOnly: true})
+	if err != nil || len(tree.Processes) != 1 || tree.Processes[0].PID != uint32(cmd.Process.Pid) {
+		t.Fatalf("%+v %v", tree, err)
+	}
+	tree, err = KillTreeProcess(context.Background(), self, SigInt, &Options{Wait: 10 * time.Second, DescendantsOnly: true})
+	if err != nil || !tree.OK() || len(tree.Processes) != 1 || !tree.Processes[0].Result.Exited {
+		t.Fatalf("%+v %v", tree, err)
+	}
+}
+
 func TestSigkillEndsIt(t *testing.T) {
 	cmd := ping(t)
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigKill, &Options{Wait: 5 * time.Second})
 	if err != nil || !out.Exited {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestExplainSaysWhatASendWouldDoAndSendsNothing(t *testing.T) {
+	cmd := ping(t)
+	pid := uint32(cmd.Process.Pid)
+	e, err := Explain(pid, SigInt, nil)
+	// Unsure through a helper: a 64-bit ping from a 32-bit test.
+	if err != nil || e.Result.Method != MethodKernel32 || (e.Kernel32.Check != CheckPassed && e.Kernel32.Check != CheckUnsure) ||
+		e.Terminate.Check != CheckNotTried || e.Subsystem != 3 || e.Machine == 0 || e.OthersChecked ||
+		(e.CtrlCKnown && e.IgnoresCtrlC) {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if e, err := Explain(pid, SigKill, nil); err != nil || e.Result.Method != MethodTerminate || e.Terminate.Check != CheckPassed {
+		t.Fatalf("%+v %v", e, err)
+	}
+	var wrong *Error
+	if e, err := Explain(0x7FFFFFF0, SigInt, nil); !errors.As(err, &wrong) || wrong.Status != NoSuchProcess ||
+		e.Kernel32.Check != CheckNotTried {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if _, err := Explain(pid, SigClose, &Options{CloseEndsProcess: 61 * time.Minute}); !errors.As(err, &wrong) ||
+		wrong.Status != InvalidArgument {
+		t.Fatalf("%v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if alive, err := Exists(pid); !alive || err != nil {
+		t.Fatalf("nothing was sent, yet ping is gone: %v", err)
 	}
 }
 
@@ -223,8 +407,15 @@ func TestErrors(t *testing.T) {
 		t.Fatalf("SigKill with ForceAfter: %v", err)
 	}
 	_, err = StopService(context.Background(), "wk-no-such-service-here", nil)
-	if !errors.As(err, &e) || e.Status != NoSuchProcess || e.Win32Error != 1060 {
+	if !errors.As(err, &e) || e.Status != NoSuchProcess || e.Win32Error != 1060 || e.Result.Method != 0 {
 		t.Fatalf("a missing service: %v", err)
+	}
+	service := &Options{Methods: []Method{MethodService}} // only for results
+	if _, err = StopService(context.Background(), "wk-no-such-service-here", service); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("MethodService for a service stop: %v", err)
+	}
+	if _, err = Kill(context.Background(), 0x7FFFFFF0, SigInt, service); !errors.As(err, &e) || e.Status != InvalidArgument {
+		t.Fatalf("MethodService for a signal: %v", err)
 	}
 	if _, err = StopService(context.Background(), "", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("an empty name: %v", err)
@@ -251,8 +442,20 @@ func TestUnpackWritesTheEmbeddedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"windows_kill.dll"} {
-		want, _ := embedded.ReadFile(embeddedDir + "/" + name)
+	// What each architecture carries, as the Python wheels and the NuGet package do.
+	names := map[string][]string{
+		"amd64": {"windows_kill.dll", "wk-helper-x64.exe", "wk-helper-x86.exe"},
+		"386":   {"windows_kill.dll", "wk-helper-x86.exe"},
+		"arm64": {"windows_kill.dll", "wk-helper-arm64.exe"},
+	}[runtime.GOARCH]
+	if len(names) == 0 {
+		t.Fatalf("no list of files for %s", runtime.GOARCH)
+	}
+	for _, name := range names {
+		want, err := embedded.ReadFile(embeddedDir + "/" + name)
+		if err != nil {
+			t.Fatalf("not carried: %v", err)
+		}
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("%s: %v", name, err)
@@ -317,6 +520,18 @@ func TestBadArgumentsSendNothing(t *testing.T) {
 		}
 	}
 	var e *Error
+	// CloseEndsProcess is for SigClose; zero is not set, with any signal.
+	for _, sig := range []Signal{SigInt, SigBreak, SigShutdown, SigTerm, SigKill} {
+		if _, err := Kill(ctx, 0x7FFFFFF0, sig, &Options{CloseEndsProcess: time.Second}); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("Kill %v with CloseEndsProcess: %v", sig, err)
+		}
+		if _, err := Kill(ctx, 0x7FFFFFF0, sig, &Options{CloseEndsProcess: 0}); !errors.As(err, &e) || e.Status != NoSuchProcess {
+			t.Fatalf("Kill %v with CloseEndsProcess 0: %v", sig, err)
+		}
+	}
+	if _, err := Kill(ctx, 0x7FFFFFF0, SigClose, &Options{CloseEndsProcess: time.Second}); !errors.As(err, &e) || e.Status != NoSuchProcess {
+		t.Fatalf("Kill SigClose with CloseEndsProcess: %v", err)
+	}
 	if _, err := StopService(ctx, "wk\x00x", nil); !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("a name with a NUL: %v", err)
 	}
@@ -326,6 +541,11 @@ func TestBadArgumentsSendNothing(t *testing.T) {
 	if _, err := KillHandle(ctx, syscall.Handle(0), SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
 		t.Fatalf("KillHandle without a handle: %v", err)
 	}
+	for _, h := range []syscall.Handle{0, syscall.InvalidHandle} { // InvalidHandle is also this process's own
+		if _, err := KillTreeHandle(ctx, h, SigInt, nil); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("KillTreeHandle(%v): %v", h, err)
+		}
+	}
 }
 
 // An *Error names its reason in the library's words.
@@ -333,5 +553,40 @@ func TestErrorTextNamesTheReason(t *testing.T) {
 	text := (&Error{Status: MethodUnavailable, Reason: ReasonNoWindow}).Error()
 	if !strings.Contains(text, ": ") || strings.Contains(text, "reason 5") {
 		t.Fatalf("%q", text)
+	}
+}
+
+// A relative LOCALAPPDATA would put the DLL under the current folder: refused, with nothing written.
+func TestUnpackRefusesARelativeFolder(t *testing.T) {
+	relative, err := os.MkdirTemp(".", "wk-relative")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(relative)
+	for _, base := range []string{relative, `\\?\` + t.TempDir()} {
+		t.Setenv("LOCALAPPDATA", base)
+		dir, err := unpack()
+		if err == nil || !strings.Contains(err.Error(), "LOCALAPPDATA is not an absolute path") {
+			t.Errorf("%s: %q %v", base, dir, err)
+		}
+		if _, err := os.Stat(filepath.Join(base, "windows-kill")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was written to: %v", base, err)
+		}
+	}
+}
+
+// The uiAccess flag can be read, and this program doesn't have it; a token that can't be read counts as elevated.
+func TestTheUIAccessFlagIsRead(t *testing.T) {
+	const uiAccess = 26 // TokenUIAccess
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer token.Close()
+	if value, err := tokenFlag(token, uiAccess); err != nil || value != 0 {
+		t.Errorf("uiAccess: %d %v", value, err)
+	}
+	if !countsAsElevated(func(class uint32) (uint32, error) { return tokenFlag(0, class) }) {
+		t.Error("no token, and not elevated")
 	}
 }

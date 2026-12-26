@@ -25,7 +25,10 @@ from typing import Any, Literal, Protocol, TypeVar, Union, runtime_checkable
 from . import _native
 
 __all__ = [
+    "KillCheck",
+    "KillExplanation",
     "KillMethod",
+    "KillMethodCheck",
     "KillReason",
     "KillResult",
     "KillSignal",
@@ -34,13 +37,18 @@ __all__ = [
     "KillTreeEntry",
     "KillTreeListStatus",
     "KillTreeResult",
+    "TraceEvent",
+    "TraceOutcome",
     "WindowsKillError",
     "WindowsKillErrorCode",
     "WindowsSignal",
+    "exists",
+    "explain",
     "kill",
     "kill_async",
     "kill_tree",
     "kill_tree_async",
+    "set_trace",
 ]
 
 WindowsSignal = Literal["SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE", "SIGSHUTDOWN"]
@@ -78,6 +86,17 @@ KillReason = Literal[
     "routine-mismatch",
 ]
 
+TraceOutcome = Literal["delivered", "not-attempted", "failed", "requested", "unknown"]
+"""What a traced attempt came to: 'delivered' (sent, or this attempt ended the process), 'not-attempted' (the
+method doesn't apply here, or lacks what it needs), 'failed' (tried, and nothing was sent, or it didn't end the
+process), 'requested' (asked for; the target may still refuse) or 'unknown' (a helper's outcome is unknown: it may
+have been sent)."""
+
+KillCheck = Literal["not-tried", "passed", "unsure", "refused"]
+"""What explain says of one method: 'not-tried' (not enabled for this send, or the process couldn't be opened),
+'passed' (nothing seen would stop it), 'unsure' (the same, but only the attempt tells whether it works), or
+'refused' (it would not send: reason or win32_error says why)."""
+
 WindowsKillErrorCode = Literal[
     "ESRCH",  # no such process
     "EPERM",  # not allowed to signal it (an elevated process, say)
@@ -100,7 +119,7 @@ KillTarget = Union[int, _HasPid]
 """A process ID, or anything with a `pid`: subprocess.Popen, asyncio.subprocess.Process."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class KillResult:
     ok: bool
     """The signal was delivered, or (requested) the request was posted."""
@@ -134,8 +153,11 @@ class KillResult:
     """With force_after: it was still running then, and SIGKILL was sent."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class KillTreeEntry(KillResult):
+    """One process of a tree. pid is 0 in an entry for no process: a forced end couldn't look for children started
+    later, so some may still be running (status 'system', added in 4.0.0b22)."""
+
     skipped: bool
     """Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it would
     ask "Terminate batch job (Y/N)?" and wait; left alone, it goes on when its children exit. It still asks if
@@ -143,7 +165,7 @@ class KillTreeEntry(KillResult):
     4.0.0b14)."""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class KillTreeResult:
     ok: bool
     """The outcome: every process was signaled (or skipped, or had exited), and with wait, every one exited."""
@@ -155,7 +177,58 @@ class KillTreeResult:
     unopened: int
     """Descendants this process can't open (an elevated process, say): not signaled."""
     processes: tuple[KillTreeEntry, ...]
-    """Deepest first; the process itself last (unless descendants_only)."""
+    """Deepest first, then the process itself (unless descendants_only), then children a forced end found later."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class KillMethodCheck:
+    """One method's check in a KillExplanation."""
+
+    check: KillCheck
+    reason: KillReason | None
+    """'refused': why, unless win32_error says it."""
+    win32_error: int
+    """'refused': the Windows error, such as 5 (access denied); 0 if none."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class KillExplanation:
+    """What kill() would do with the same arguments, as the library's wk_explain tells; nothing was sent. ok means
+    only that nothing seen would stop the send: look at the check of `method`, which is 'unsure' when only the attempt
+    can tell. No promise: the process can change before a send (added in 4.0.0b22)."""
+
+    ok: bool
+    """Nothing seen would stop the send (status 'ok' or 'requested')."""
+    requested: bool
+    """SIGTERM: the close request would be posted, and the program may still refuse it."""
+    pid: int
+    signal: str | int
+    """As given."""
+    method: KillMethod | None
+    """The method that would go first; None if none would."""
+    status: KillStatus
+    """The status the send would give: an error is one it is known to give."""
+    reason: KillReason | None
+    win32_error: int
+    ctrl_c_ignored: bool
+    """SIGINT would be delivered, but the process ignores Ctrl+C, so nothing would happen."""
+    sent_break: bool
+    """break_if_ctrl_c_ignored: SIGBREAK would go instead of SIGINT."""
+    gui_program: bool
+    """A console signal would go to a GUI program (see KillResult.gui_program)."""
+    machine: int
+    """What the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14C), _ARM64 (0xAA64), ...; 0: unknown."""
+    subsystem: int
+    """2: a GUI program; 3: a console program; 0: unknown."""
+    ignores_ctrl_c: bool | None
+    """Whether the process ignores Ctrl+C, whatever the signal; None: unknown."""
+    others_on_console: bool | None
+    """None: not checked (always so in this version)."""
+    kernel32: KillMethodCheck
+    """The methods' checks, in the order they would be tried."""
+    helper: KillMethodCheck
+    window: KillMethodCheck
+    terminate: KillMethodCheck
 
 
 _ERRNOS: dict[str, int] = {
@@ -240,19 +313,44 @@ def _rebuild_error(
     return _error(code, message, pid, result)
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TraceEvent:
+    """One line of the debug trace (trace=True), as set_trace's callback gets it: an attempt with one method, a
+    forced end, a cmd.exe ended at its question, or a service stop. The library's wk_trace_event (added in
+    4.0.0b22)."""
+
+    pid: int
+    """The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has none."""
+    signal: WindowsSignal | None
+    """What this attempt was to send; None for a service stop, which sends none."""
+    method: KillMethod | Literal["service"] | None
+    """A forced end is 'terminate', a service stop 'service'."""
+    outcome: TraceOutcome
+    win32_error: int
+    """The attempt's own Windows error, 0 if none is known."""
+    others_may_have_received: bool
+    """As in KillResult, for this attempt alone."""
+    process_not_ended: bool
+    """As in KillResult, for this attempt alone."""
+    text: str
+    """The line stderr would get, without its end. For people to read: its words can change in any release."""
+
+
 # ---- Arguments ----------------------------------------------------------------------------------------
 
 _IS_WINDOWS = sys.platform == "win32"
 
+# The library's numbers (WK_SIG*).
 _SIGNAL_NUMBERS: dict[str, int] = {
-    "SIGBREAK": 1,
+    "SIGBREAK": 21,
     "SIGINT": 2,
-    "SIGCLOSE": 3,
-    "SIGSHUTDOWN": 6,
+    "SIGCLOSE": 0x101,
+    "SIGSHUTDOWN": 0x102,
     "SIGKILL": 9,
     "SIGTERM": 15,
 }
-# Node's numbers for these on Windows; Python's signal module uses the same for SIGINT, SIGBREAK, SIGTERM.
+# The numbers a caller may pass: the library's, which are Node's on Windows and, for SIGINT, SIGBREAK and SIGTERM,
+# Python's signal module's. SIGCLOSE and SIGSHUTDOWN have none.
 _NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "SIGBREAK"}
 # signal.CTRL_C_EVENT and CTRL_BREAK_EVENT, as os.kill takes them on Windows.
 _CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT": "SIGBREAK"}
@@ -260,6 +358,7 @@ _CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT
 _METHOD_BITS: dict[str, int] = {"helper": 0x01, "kernel32": 0x02, "window": 0x10, "terminate": 0x20}
 _BIT_METHODS: dict[int, KillMethod] = {0x01: "helper", 0x02: "kernel32", 0x10: "window", 0x20: "terminate"}
 _METHOD_DEFAULT = 0x80000000
+_METHOD_SERVICE = 0x40  # results only, so not in _METHOD_BITS
 _FLAG_TRACE = 0x01
 _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
@@ -376,7 +475,7 @@ def _check_bool(name: str, value: object) -> bool:
 class _Request:
     pid: int
     signal: str | int  # as given, for the result
-    wk_signal: int | None  # the library's number; None when os.kill (or the existence check) handles it
+    wk_signal: int | None  # the library's number; None when it has none, or os.kill sends it
     methods: int
     flags: int
     close_end_ms: int
@@ -385,7 +484,7 @@ class _Request:
     include_root: bool
     end_batch_prompt: bool
     exists_check: bool  # signal 0 on Windows
-    unsupported: bool  # Windows: a signal it doesn't send, or a PID it never gives out
+    unsupported: bool  # a signal this platform doesn't send, or a PID Windows never gives out
 
 
 def _prepare(
@@ -417,6 +516,8 @@ def _prepare(
             wait_ms = min(force_ms + 5000, _MAX_WAIT_MS)
         elif wait_ms < force_ms:
             raise ValueError("The wait option must not be less than force_after")
+    if given == 0 and wait_ms >= 0:
+        raise ValueError("wait does not apply to signal 0")
     request = _Request(
         pid=pid,
         signal=given,
@@ -457,9 +558,12 @@ def _prepare(
                 raise ValueError(f"Unknown method {method!r}; the methods are {', '.join(_METHOD_BITS)}")
             request.methods |= bit
 
-    name = (_NUMBER_NAMES.get(given) if _IS_WINDOWS else None) if isinstance(given, int) else given
+    # The library's number for the signal, for a tree on every platform: trees are Windows only. Else off Windows,
+    # os.kill sends it.
+    by_library = _IS_WINDOWS or tree
+    name = (_NUMBER_NAMES.get(given) if by_library else None) if isinstance(given, int) else given
     wk_signal = _SIGNAL_NUMBERS.get(name) if name is not None else None
-    request.wk_signal = wk_signal if _IS_WINDOWS else None
+    request.wk_signal = wk_signal if by_library else None
     # SIGKILL terminates, as os.kill does; naming it is the opt-in the library's flag stands for.
     if wk_signal == _SIGNAL_NUMBERS["SIGKILL"]:
         request.flags |= _FLAG_ALLOW_TERMINATE
@@ -473,17 +577,17 @@ def _prepare(
             if close_ends_process is True
             else _check_ms("close_ends_process", close_ends_process, _MAX_CLOSE_END_MS, min_ms=1)
         )
-    if _IS_WINDOWS:
-        if given == 0:
-            if wait_ms >= 0:
-                raise ValueError("wait does not apply to signal 0")
-            if tree:
-                raise ValueError("kill_tree does not take signal 0")
-            request.exists_check = True
-            # OpenProcess ignores a PID's two low bits: it would answer for pid & ~3.
-            request.unsupported = pid & _native.PID_IGNORED_BITS != 0
-        elif request.wk_signal is None:
-            request.unsupported = True
+    if given == 0:
+        if tree:
+            raise ValueError("kill_tree does not take signal 0")
+        request.exists_check = _IS_WINDOWS
+        # OpenProcess ignores a PID's two low bits: it would answer for pid & ~3.
+        request.unsupported = _IS_WINDOWS and pid & _native.PID_IGNORED_BITS != 0
+    elif by_library:
+        request.unsupported = wk_signal is None
+    else:
+        # A number is the system's to judge, and Linux looks for the process first.
+        request.unsupported = isinstance(given, str) and given not in _signal.Signals.__members__
     return request
 
 
@@ -524,22 +628,22 @@ def _tree_status(status: KillStatus) -> KillTreeListStatus:
 def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
     r = _from_native(request, o)
     return KillTreeEntry(
-        r.ok,
-        r.requested,
-        r.pid,
-        r.signal,
-        r.method,
-        r.status,
-        r.reason,
-        r.win32_error,
-        r.others_may_have_received,
-        r.process_not_ended,
-        r.ctrl_c_ignored,
-        r.sent_break,
-        r.gui_program,
-        r.exited,
-        r.forced,
-        o.skipped,
+        ok=r.ok,
+        requested=r.requested,
+        pid=o.pid,  # the library's own, 0 too: that entry is no process, least of all the root
+        signal=r.signal,
+        method=r.method,
+        status=r.status,
+        reason=r.reason,
+        win32_error=r.win32_error,
+        others_may_have_received=r.others_may_have_received,
+        process_not_ended=r.process_not_ended,
+        ctrl_c_ignored=r.ctrl_c_ignored,
+        sent_break=r.sent_break,
+        gui_program=r.gui_program,
+        exited=r.exited,
+        forced=r.forced,
+        skipped=o.skipped,
     )
 
 
@@ -551,7 +655,14 @@ def _from_native_tree(request: _Request, t: _native.TreeOutcome) -> KillTreeResu
         and t.unopened == 0
         and all((p.ok or p.skipped or p.status == "no-such-process") and p.exited is not False for p in processes)
     )
-    return KillTreeResult(ok, listed, request.pid, request.signal, t.unopened, processes)
+    return KillTreeResult(
+        ok=ok,
+        list_status=listed,
+        pid=request.pid,
+        signal=request.signal,
+        unopened=t.unopened,
+        processes=processes,
+    )
 
 
 def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kill"] | None) -> KillResult:
@@ -575,16 +686,8 @@ def _plain_result(request: _Request, status: KillStatus, method: Literal["os.kil
 
 
 def _via_os_kill(request: _Request, pidfd: int | None = None) -> KillResult:
-    """os.kill(), as a KillResult (off Windows), or through a pidfd when there is one. An unknown signal name
-    is 'invalid-argument'."""
-    number: int
-    if isinstance(request.signal, int):
-        number = request.signal
-    else:
-        found = getattr(_signal, request.signal, None) if request.signal.startswith("SIG") else None
-        if not isinstance(found, _signal.Signals):
-            return _plain_result(request, "invalid-argument", None)
-        number = int(found)
+    """os.kill(), as a KillResult (off Windows), or through a pidfd when there is one."""
+    number = request.signal if isinstance(request.signal, int) else _signal.Signals[request.signal].value
     try:
         _signal_off_windows(request.pid, number, pidfd)
     except ProcessLookupError:
@@ -614,6 +717,8 @@ def _not_windows_signal(sig: str | int) -> bool:
 
 
 def _describe(result: KillResult) -> str:
+    if result.pid == 0:
+        return f"can't look for children started later, so some may still be running (win32 error {result.win32_error})"
     if result.status == "no-such-process":
         return f"no process {result.pid}"
     if result.status == "permission":
@@ -670,7 +775,7 @@ def _tree_error_for(result: KillTreeResult, include_root: bool) -> WindowsKillEr
         elif listed == "invalid-argument":
             text = (
                 f"{result.pid} is not a PID Windows gives out"
-                if result.pid & _native.PID_IGNORED_BITS
+                if _IS_WINDOWS and result.pid & _native.PID_IGNORED_BITS
                 else f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
                 "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
             )
@@ -867,10 +972,10 @@ def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
 
 
 def _send(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillResult:
+    if request.unsupported:  # wrong arguments first, then the process: the library's order
+        return _plain_result(request, "invalid-argument", None)
     if _has_exited(target):
         return _plain_result(request, "no-such-process", None)
-    if request.unsupported:
-        return _plain_result(request, "invalid-argument", None)
     if request.exists_check:
         return _from_native(request, _native.exists(request.pid))
     if request.wk_signal is None:
@@ -1022,19 +1127,166 @@ def kill(
     return _finish(_interruptible(lambda cancel: _send(target, request, cancel), request.wait_ms >= 0), reject)
 
 
+def exists(target: KillTarget) -> bool:
+    """Whether the process exists, as POSIX kill(pid, 0) tells; nothing is sent. kill(target, 0) as a bool:
+    True also for a process this account may not open (another user's, or an elevated one). Raises a
+    WindowsKillError for a PID Windows never gives out (either of its two low bits set) or an open that failed
+    otherwise. The answer can be out of date at once: the process may exit. Off Windows, os.kill(pid, 0).
+    Added in 4.0.0b22.
+
+    Not os.kill(pid, 0) on Windows: signal.CTRL_C_EVENT is 0 there, so that sends Ctrl+C to every process on
+    the caller's console. Here 0 is the check, and signal.CTRL_C_EVENT passed as the enum member is SIGINT."""
+    result = kill(target, 0, reject=False)
+    if result.status in ("ok", "permission"):
+        return True
+    if result.status == "no-such-process":
+        return False
+    raise _error_for(result) or _error("ERR_WINDOWS_KILL_SYSTEM", "kill: no answer", result.pid, result)
+
+
+_TRACE_OUTCOMES: tuple[TraceOutcome, ...] = ("delivered", "not-attempted", "failed", "requested", "unknown")
+_SIGNAL_NAMES: dict[int, WindowsSignal] = {
+    2: "SIGINT",
+    21: "SIGBREAK",
+    15: "SIGTERM",
+    9: "SIGKILL",
+    0x101: "SIGCLOSE",
+    0x102: "SIGSHUTDOWN",
+}
+
+
+def _trace_event(e: Any) -> TraceEvent:
+    return TraceEvent(
+        pid=e.pid,
+        signal=_SIGNAL_NAMES.get(e.signal),
+        method="service" if e.method == _METHOD_SERVICE else _BIT_METHODS.get(e.method),
+        outcome=_TRACE_OUTCOMES[e.outcome] if 0 <= e.outcome < len(_TRACE_OUTCOMES) else "unknown",
+        win32_error=e.win32_error,
+        others_may_have_received=e.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
+        process_not_ended=e.notes & _NOTE_PROCESS_NOT_ENDED != 0,
+        text=bytes(e.text or b"").decode("utf-8", "replace"),
+    )
+
+
+def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
+    """Gives the debug trace's lines (trace=True) to callback instead of stderr, for a program that has no stderr to
+    look at, such as a GUI program or a service; None goes back to stderr. One for the whole process: it replaces the
+    one before. The library's wk_set_trace (added in 4.0.0b22).
+
+    callback runs on the thread that sends, before the call returns: the caller's, or for a call with a wait and the
+    async forms, the thread the package runs it on. When several threads send, it runs on several at once. An
+    exception from it is dropped: that line is lost, and the send goes on. It must not call windows-kill (a traced
+    send in it would call it again), and should return quickly: the send waits for it, so the next process of a
+    tree gets its signal later. A send already running may still call the one before for a moment after this
+    returns. Off Windows nothing is traced, and this does nothing."""
+    if callback is not None and not callable(callback):
+        raise TypeError("set_trace takes a function, or None")
+    if not _IS_WINDOWS:
+        return
+    _native.set_trace(None if callback is None else lambda e: callback(_trace_event(e)))
+
+
+_CHECK_NAMES: tuple[KillCheck, ...] = ("not-tried", "passed", "unsure", "refused")
+
+
+def _reason_name(reason: int) -> KillReason | None:
+    return _REASON_NAMES[reason] if 0 <= reason < len(_REASON_NAMES) else None
+
+
+def _method_check(c: Any) -> KillMethodCheck:
+    check: KillCheck = _CHECK_NAMES[c.check] if c.check < len(_CHECK_NAMES) else "refused"
+    return KillMethodCheck(check=check, reason=_reason_name(c.reason), win32_error=c.win32_error)
+
+
+def _explanation(request: _Request, e: Any) -> KillExplanation:
+    status = _status_name(e.status)
+    return KillExplanation(
+        ok=status in ("ok", "requested"),
+        requested=status == "requested",
+        pid=request.pid,
+        signal=request.signal,
+        method=_BIT_METHODS.get(e.method),
+        status=status,
+        reason=_reason_name(e.reason),
+        win32_error=e.win32_error,
+        ctrl_c_ignored=e.notes & _NOTE_CTRL_C_IGNORED != 0,
+        sent_break=e.notes & _NOTE_SENT_BREAK != 0,
+        gui_program=e.notes & _NOTE_GUI_PROGRAM != 0,
+        machine=e.machine,
+        subsystem=e.subsystem,
+        ignores_ctrl_c=None if e.ignores_ctrl_c < 0 else e.ignores_ctrl_c != 0,
+        others_on_console=None if e.others_on_console < 0 else e.others_on_console != 0,
+        kernel32=_method_check(e.kernel32),
+        helper=_method_check(e.helper),
+        window=_method_check(e.window),
+        terminate=_method_check(e.terminate),
+    )
+
+
+def _explain(target: object, request: _Request) -> KillExplanation:
+    if request.wk_signal is None:  # wrong arguments first, then the process, as in _send
+        return _explanation(request, _native.Explanation(status=1, ignores_ctrl_c=-1, others_on_console=-1))
+    if _has_exited(target):
+        return _explanation(request, _native.Explanation(status=2, ignores_ctrl_c=-1, others_on_console=-1))
+    return _explanation(
+        request, _native.explain(request.pid, request.wk_signal, request.methods, request.flags, request.close_end_ms)
+    )
+
+
+def explain(
+    target: KillTarget,
+    signal: KillSignal = "SIGTERM",
+    *,
+    allow_console_wide: bool = False,
+    close_ends_process: float | bool | None = None,
+    methods: Sequence[KillMethod] | None = None,
+    allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
+) -> KillExplanation:
+    """What kill(target, signal, ...) would do with the same options, and why; nothing is sent, no helper started and
+    no process ended. The process is opened and read. A send that would fail is the answer, not an error: this raises
+    only for wrong arguments (signal 0: use exists). Windows only: raises a WindowsKillError ENOTSUP elsewhere, where
+    kill() is os.kill. The library's wk_explain (added in 4.0.0b22)."""
+    request = _prepare(
+        target,
+        signal,
+        wait=None,
+        methods=methods,
+        trace=False,
+        allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
+        allow_console_wide=allow_console_wide,
+        close_ends_process=close_ends_process,
+        tree=False,
+    )
+    if request.signal == 0:
+        raise ValueError("explain does not take signal 0: exists() checks that a process exists")
+    if not _IS_WINDOWS:
+        raise _not_on_this_platform("explain is supported on Windows only", request.pid)
+    return _explain(target, request)
+
+
 def _check_tree(target: object, request: _Request) -> KillTreeResult | int:
     """The library's signal number to go on, or the result when nothing can be sent. Off Windows it raises
-    ENOTSUP, reject or not: there is no tree to report on."""
+    ENOTSUP for a signal that trees take, reject or not: there is no tree to report on."""
 
     def nothing_sent(status: KillTreeListStatus) -> KillTreeResult:
-        return KillTreeResult(False, status, request.pid, request.signal, 0, ())
+        return KillTreeResult(
+            ok=False, list_status=status, pid=request.pid, signal=request.signal, unopened=0, processes=()
+        )
 
+    if request.wk_signal is None:
+        return nothing_sent("invalid-argument")  # first, as in _send
     # An exited process: its PID may be another process's now, and so would the tree found from it.
     if _has_exited(target):
         return nothing_sent("no-such-process")
     if not _IS_WINDOWS:
         raise _not_on_this_platform("kill_tree is supported on Windows only", request.pid)
-    return request.wk_signal if request.wk_signal is not None else nothing_sent("invalid-argument")
+    return request.wk_signal
 
 
 def _finish_tree(result: KillTreeResult, reject: bool, include_root: bool) -> KillTreeResult:
@@ -1266,7 +1518,7 @@ async def kill_tree_async(
     return _finish_tree(result, reject, request.include_root)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class StopServiceResult:
     """What stop_service did (added in 4.0.0b15)."""
 
@@ -1275,6 +1527,9 @@ class StopServiceResult:
     service: str
     pid: int
     """The service's process, 0 if it couldn't be read."""
+    method: Literal["service"] | None
+    """'service' once the stop was asked for, also when the call then failed; None: nothing was asked. Only for
+    results: it is no KillMethod, and the methods option refuses it (added in 4.0.0b22)."""
     status: KillStatus
     """'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running."""
     win32_error: int
@@ -1284,26 +1539,14 @@ class StopServiceResult:
     """With force_after: it hadn't stopped by then, and its process was ended."""
 
 
-def stop_service(
-    name: str,
-    *,
-    wait: float | None = None,
-    force_after: float | None = None,
-    reject: bool = True,
-    ctrl_c_exit_code: bool = False,
-    trace: bool = False,
-) -> StopServiceResult:
-    """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
-    as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
-    (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
-    stopped by then; only for a service with a process of its own. Usually needs administrator rights. Raises a
-    WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still running after the wait),
-    unless reject is False. Windows only (added in 4.0.0b15)."""
+def _prepare_service(
+    name: object, wait: object, force_after: object, ctrl_c_exit_code: object, trace: object
+) -> tuple[int, int, int]:
+    """The arguments, checked: the flags, and the two times in milliseconds (-1: none)."""
     if not isinstance(name, str) or not name:
         raise TypeError("The service name must be a non-empty str")
     if "\0" in name:
         raise ValueError("The service name must not contain NUL")  # C would read only up to it
-    reject = _check_bool("reject", reject)
     wait_ms = -1 if wait is None else _check_ms("wait", wait, _MAX_WAIT_MS)
     force_ms = -1 if force_after is None else _check_ms("force_after", force_after, _MAX_WAIT_MS)
     if force_ms >= 0:
@@ -1316,12 +1559,16 @@ def stop_service(
     )
     if not _IS_WINDOWS:
         raise _error("ENOTSUP", f"stop_service ENOTSUP: Windows services on {sys.platform}")
-    o = _interruptible(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel), wait_ms >= 0)
+    return flags, wait_ms, force_ms
+
+
+def _finish_service(name: str, o: _native.Outcome, reject: bool) -> StopServiceResult:
     status = _status_name(o.status)
     result = StopServiceResult(
         ok=status in ("ok", "requested"),
         service=name,
         pid=o.pid,
+        method="service" if o.method == _METHOD_SERVICE else None,
         status=status,
         win32_error=o.win32_error,
         exited=None if o.exited < 0 else o.exited == 1,
@@ -1340,3 +1587,43 @@ def stop_service(
             "ETIMEDOUT", f"stop_service ETIMEDOUT: service {name} has not stopped after the wait", o.pid, result
         )
     return result
+
+
+def stop_service(
+    name: str,
+    *,
+    wait: float | None = None,
+    force_after: float | None = None,
+    reject: bool = True,
+    ctrl_c_exit_code: bool = False,
+    trace: bool = False,
+) -> StopServiceResult:
+    """Stops a Windows service through the Service Control Manager, as `sc stop` does. `name` is its service name,
+    as `sc query` shows. With `wait` (seconds), waits for the service to stop: a service that shares its process
+    (svchost) stops without the process exiting. With `force_after` (seconds), ends its process if it hasn't
+    stopped by then; only for a service with a process of its own, and after a stop it didn't answer only if it
+    reports that it is stopping. Usually needs administrator rights. Raises a
+    WindowsKillError on failure (ESRCH: no such service, or not running; ETIMEDOUT: still running after the wait),
+    unless reject is False. Windows only (added in 4.0.0b15)."""
+    reject = _check_bool("reject", reject)
+    flags, wait_ms, force_ms = _prepare_service(name, wait, force_after, ctrl_c_exit_code, trace)
+    o = _interruptible(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel), wait_ms >= 0)
+    return _finish_service(name, o, reject)
+
+
+async def stop_service_async(
+    name: str,
+    *,
+    wait: float | None = None,
+    force_after: float | None = None,
+    reject: bool = True,
+    ctrl_c_exit_code: bool = False,
+    trace: bool = False,
+) -> StopServiceResult:
+    """stop_service(), awaitable: the call runs on a thread of its own. Invalid arguments raise before it starts.
+    Cancelling the task ends a wait at once, and nothing is forced after it; the stop was asked for already (added in
+    4.0.0b22)."""
+    reject = _check_bool("reject", reject)
+    flags, wait_ms, force_ms = _prepare_service(name, wait, force_after, ctrl_c_exit_code, trace)
+    o = await _on_own_thread(lambda cancel: _native.stop_service(name, flags, wait_ms, force_ms, cancel))
+    return _finish_service(name, o, reject)

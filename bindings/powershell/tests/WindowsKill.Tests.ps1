@@ -6,8 +6,8 @@ BeforeAll {
     $module = Join-Path $PSScriptRoot '..\WindowsKill\WindowsKill.psd1'
     Import-Module $module -Force
 
-    # ping in a hidden console of its own (CreateNoWindow), returned once it printed its first line, which
-    # comes after it set its Ctrl handler.
+    # ping in a hidden console of its own (CreateNoWindow), returned once it printed its first reply: it sets its
+    # Ctrl handler after its header, the first line that isn't empty, and before that reply.
     function Start-Target {
         $info = [System.Diagnostics.ProcessStartInfo]::new('ping', '-n 60 127.0.0.1')
         $info.UseShellExecute = $false
@@ -15,7 +15,12 @@ BeforeAll {
         $info.RedirectStandardOutput = $true
         $p = [System.Diagnostics.Process]::Start($info)
         $script:started.Add($p)
-        while ($p.StandardOutput.ReadLine() -eq '') { }
+        for ($texts = 0; $texts -lt 2) {
+            $line = $p.StandardOutput.ReadLineAsync()
+            if (-not $line.Wait(30000)) { throw "ping printed $texts of 2 lines, and nothing more within 30 s" }
+            if ($null -eq $line.Result) { throw 'ping ended before it printed a reply' }
+            if ($line.Result -ne '') { $texts++ }
+        }
         $p
     }
     $script:started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
@@ -141,16 +146,73 @@ Describe 'Send-ProcessSignal' {
         }
     }
 
+    It 'passes -Method, -Trace and -ForceAfter 0, and shows the trace' {
+        # Stand-ins for the CLI: each writes a trace line to stderr. One succeeds, the other fails.
+        $line = '>&2 echo [windows-kill] method=stub'
+        $sent = Join-Path $TestDrive 'wk-trace-stub.cmd'
+        Set-Content $sent -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', $line, '>&2 echo [windows-kill] method=stub2', 'echo {"ok":true,"pid":4,"ctrl_c_ignored":false}'
+        $failed = Join-Path $TestDrive 'wk-failing-stub.cmd'
+        Set-Content $failed -Encoding Ascii -Value '@echo off', $line, 'exit /b 6'
+        InModuleScope WindowsKill -Parameters @{ sent = $sent; failed = $failed } {
+            $saved = $script:Exe
+            $argsFile = Join-Path (Split-Path $sent) 'args.txt'
+            try {
+                $script:Exe = $sent
+                Send-ProcessSignal 4 SIGINT -InformationVariable shown | Out-Null
+                Get-Content $argsFile | Should -Not -Match '--method|--trace|--force-after'
+                $shown | Should -BeNullOrEmpty
+                (Send-ProcessSignal 4 SIGINT -Method Helper, kernel32 -ForceAfter 0 -Trace -InformationVariable shown 6>$null).Ok | Should -BeTrue
+                Get-Content $argsFile | Should -Match '--method=helper,kernel32 --trace --force-after=0 4'
+                # A record for each line, tagged.
+                $shown.MessageData | Should -Be '[windows-kill] method=stub', '[windows-kill] method=stub2'
+                $shown | ForEach-Object { $_.Tags | Should -Contain 'WindowsKill.Trace' }
+                (Send-ServiceStop x -ForceAfter 0 -Trace -InformationVariable shown 6>$null).Ok | Should -BeTrue
+                Get-Content $argsFile | Should -Match '--trace --force-after=0 "--service=x"'
+                $shown.MessageData | Should -Be '[windows-kill] method=stub', '[windows-kill] method=stub2'
+
+                $script:Exe = $failed
+                { Send-ProcessSignal 4 SIGINT -Trace -ErrorAction Stop } | Should -Throw '*method=stub*'
+                { Send-ServiceStop x -Trace -ErrorAction Stop } | Should -Throw '*method=stub*'
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'refuses an unknown or empty -Method and a negative -ForceAfter' {
+        $refused = 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal 4 SIGINT -Method service } | Should -Throw -ErrorId $refused
+        { Send-ProcessSignal 4 SIGINT -Method @() } | Should -Throw -ErrorId $refused
+        { Send-ProcessSignal 4 SIGINT -ForceAfter -1 } | Should -Throw -ErrorId $refused
+        { Send-ServiceStop x -ForceAfter -1 } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ServiceStop'
+    }
+
+    It 'sends with the -Method it is given, and says so with -Trace' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGINT -Method helper -Trace -Wait 10 -InformationVariable shown 6>$null
+        $result.Method | Should -Be 'helper'
+        $result.Exited | Should -BeTrue
+        "$shown" | Should -Match 'helper'
+    }
+
+    It 'ends one that ignores the signal at once with -ForceAfter 0' {
+        $target = Start-Target
+        $result = Send-ProcessSignal $target.Id SIGBREAK -ForceAfter 0
+        $result.Forced | Should -BeTrue
+        $result.Exited | Should -BeTrue
+    }
+
     It 'Send-ServiceStop passes the name, -Wait and -ForceAfter to the command line' {
         $stub = Join-Path $TestDrive 'wk-service-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"service":"My Svc","pid":4,' +
-            '"status":"requested","win32_error":0,"exited":true,"forced":false}')
+            '"method":"service","status":"requested","win32_error":0,"exited":true,"forced":false}')
         InModuleScope WindowsKill -Parameters @{ stub = $stub } {
             $saved = $script:Exe
             $script:Exe = $stub
             try {
                 $result = Send-ServiceStop 'My Svc' -Wait 2 -ForceAfter 1
                 $result.PSObject.TypeNames[0] | Should -Be 'WindowsKill.StopServiceResult'
+                $result.Method | Should -Be 'service'
                 $result.Exited | Should -BeTrue
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2000 --force-after=1000 "--service=My Svc"'
                 { Send-ServiceStop 'a"b' } | Should -Throw
@@ -164,6 +226,8 @@ Describe 'Send-ProcessSignal' {
     It 'Send-ServiceStop of a missing service is ObjectNotFound' {
         Send-ServiceStop 'wk-no-such-service-here' -ErrorVariable err -ErrorAction SilentlyContinue
         $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+        $err[0].TargetObject.PSObject.Properties.Name | Should -Contain 'Method'
+        $err[0].TargetObject.Method | Should -BeNullOrEmpty # nothing was asked
     }
 
     It 'Test-Process tells whether a process exists, and refuses a PID with its low bits set' {
@@ -201,6 +265,51 @@ Describe 'Send-ProcessSignal' {
         $result = Send-ProcessSignal $target.Id SIGSHUTDOWN -Wait 10
         $result.Method | Should -Be 'kernel32'
         $result.Exited | Should -BeTrue
+    }
+
+    It 'Get-ProcessSignalExplanation says what a send would do, and sends nothing' {
+        $target = Start-Target
+        $e = Get-ProcessSignalExplanation $target.Id SIGINT
+        $e.PSObject.TypeNames[0] | Should -Be 'WindowsKill.KillExplanation'
+        $e.Sent | Should -BeFalse
+        ($e.Pid, $e.Signal, $e.WouldSend, $e.Status, $e.Method) | Should -Be @($target.Id, 'SIGINT', 'SIGINT', 'ok', 'kernel32')
+        $e.Program | Should -Be 'console'
+        $e.Methods.Kernel32.Check | Should -Be 'passed'
+        $e.Methods.Terminate.Check | Should -Be 'not-tried'
+        (Get-ProcessSignalExplanation $target.Id SIGKILL).Methods.Terminate.Check | Should -Be 'passed' # no extra switch
+        $gone = Get-ProcessSignalExplanation 0x7FFFFFF0 SIGINT # a send that would fail is the answer, not an error
+        ($gone.Status, $gone.WouldSend) | Should -Be @('no-such-process', $null)
+        Start-Sleep -Milliseconds 500
+        $target.HasExited | Should -BeFalse
+        Stop-Process -Id $target.Id -Force
+    }
+
+    It 'Get-ProcessSignalExplanation passes its options to the command line' {
+        $stub = Join-Path $TestDrive 'wk-explain-stub.cmd'
+        Set-Content (Join-Path $TestDrive 'explain.json') -Encoding Ascii -Value ('{"sent":false,"pid":4,"signal":"SIGCLOSE",' +
+            '"would_send":null,"status":"method-unavailable","method":null,"reason":"not-supported","win32_error":0,"machine":"x64",' +
+            '"program":"gui","ctrl_c_ignored":null,"others_on_console":"not-checked","methods":{"kernel32":{"check":"refused",' +
+            '"reason":"not-supported","win32_error":0},"helper":{"check":"not-tried","reason":null,"win32_error":0},' +
+            '"window":{"check":"refused","reason":null,"win32_error":5},"terminate":{"check":"not-tried","reason":null,"win32_error":0}}}')
+        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', 'type "%~dp0explain.json"', 'exit /b 6'
+        InModuleScope WindowsKill -Parameters @{ stub = $stub } {
+            $saved = $script:Exe
+            $script:Exe = $stub
+            try {
+                $e = Get-ProcessSignalExplanation 4 SIGCLOSE -CloseEndsProcess 2.5 -Method window, kernel32 -AllowEndSession -ErrorAction Stop
+                $passed = Get-Content (Join-Path (Split-Path $stub) 'args.txt')
+                $passed | Should -Match '^--explain -SIGCLOSE --json '
+                $passed | Should -Match '--allow-end-session'
+                $passed | Should -Match '--method=window,kernel32'
+                $passed | Should -Match '--close-ends-process=2500 4$'
+                ($e.Status, $e.Reason, $e.Machine, $e.CtrlCIgnored) | Should -Be @('method-unavailable', 'not-supported', 'x64', $null)
+                $e.Methods.PSObject.TypeNames[0] | Should -Be 'WindowsKill.MethodChecks'
+                ($e.Methods.Window.Check, $e.Methods.Window.Win32Error) | Should -Be @('refused', 5)
+                $e.Methods.Kernel32.PSObject.TypeNames[0] | Should -Be 'WindowsKill.MethodCheck'
+            } finally {
+                $script:Exe = $saved
+            }
+        }
     }
 
     It 'does nothing with -WhatIf' {

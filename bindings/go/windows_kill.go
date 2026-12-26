@@ -12,32 +12,32 @@ package windowskill
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"runtime"
-	"syscall"
+	"sync/atomic"
 	"time"
+	"unicode/utf16"
+	"unsafe"
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
-const Version = "4.0.0-beta.21"
+const Version = "4.0.0-beta.22"
 
 // Signal is what to send.
 type Signal int32
 
 const (
 	// SigBreak is Ctrl+Break (CTRL_BREAK_EVENT).
-	SigBreak Signal = 1
+	SigBreak Signal = 21
 	// SigInt is Ctrl+C (CTRL_C_EVENT).
 	SigInt Signal = 2
 	// SigClose is the console close event, as when the target's console window is closed; to the target only.
-	SigClose Signal = 3
+	SigClose Signal = 0x101
 	// SigShutdown is the shutdown event (CTRL_SHUTDOWN_EVENT), as when Windows shuts down or a Windows
 	// container stops; to the target only. A Go program sees it as syscall.SIGTERM with signal.Notify; .NET
 	// apps on the Generic Host stop gracefully on it. Without a handler, it ends the program. Added in
 	// 4.0.0-beta.14.
-	SigShutdown Signal = 6
+	SigShutdown Signal = 0x102
 	// SigKill ends the process at once (TerminateProcess), with no cleanup. Its children keep running.
 	SigKill Signal = 9
 	// SigTerm asks the program to close: WM_CLOSE to its windows, or the close event for a console program
@@ -57,6 +57,10 @@ const (
 	MethodWindow Method = 0x10
 	// MethodTerminate: TerminateProcess (SigKill).
 	MethodTerminate Method = 0x20
+	// MethodService: the stop asked of the Service Control Manager. Only for results: StopService's has it once the
+	// stop was asked for, an *Error's Result too. In Options.Methods the library refuses it, with InvalidArgument.
+	// Added in 4.0.0-beta.22.
+	MethodService Method = 0x40
 )
 
 // Options says how to send, and what to do after. A nil *Options sends with the default methods and
@@ -64,6 +68,7 @@ const (
 type Options struct {
 	// Wait is how long to wait for the process to exit; KillResult.Exited tells whether it did. Waits are on a
 	// handle held from before the signal, so a process given the same PID meanwhile is never mistaken for it.
+	// Zero means not set: no wait, unless ForceAfter is set.
 	Wait time.Duration
 
 	// ForceAfter: if the process is still running this long after the signal, try to end it
@@ -71,7 +76,8 @@ type Options struct {
 	// least 1 s more for it to exit. Forced tells whether ending it was accepted; Exited whether it then
 	// exited. Only once
 	// the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end
-	// of the last send attempt; a skipped cmd.exe is never forced. Not with SigKill.
+	// of the last send attempt; a skipped cmd.exe is never forced. Not with SigKill. Zero means not set: never
+	// forced.
 	ForceAfter time.Duration
 
 	// AllowConsoleWide: when the target can only be reached through its console, signal every process on
@@ -98,14 +104,15 @@ type Options struct {
 	CtrlCExitCode bool
 
 	// CloseEndsProcess (SigClose only): wait up to this long (at most an hour) for the close handler to
-	// return, then end the process if it's still running, as Windows does on a real console close. Not for
-	// trees.
+	// return, then end the process if it's still running, as Windows does on a real console close. Zero is not
+	// set: the process isn't ended. A positive time under 1 ms is 1 ms. With another signal, or for a tree, a
+	// time is an *Error with InvalidArgument, and nothing is sent.
 	CloseEndsProcess time.Duration
 
 	// Methods are the delivery methods to try, in the library's order; nil for the default.
 	Methods []Method
 
-	// Trace writes each delivery attempt to stderr.
+	// Trace writes each delivery attempt to stderr, or gives it to the function set with SetTrace.
 	Trace bool
 
 	// DescendantsOnly (trees only): signal the descendants, not the process itself. With none, the tree
@@ -232,7 +239,8 @@ type KillTreeEntry struct {
 	Err error
 }
 
-// KillTreeResult is a tree's outcome, deepest process first, the process itself last.
+// KillTreeResult is a tree's outcome, deepest process first, then the process itself, then children that a
+// forced end found later.
 type KillTreeResult struct {
 	Processes []KillTreeEntry
 
@@ -258,7 +266,141 @@ func (t *KillTreeResult) OK() bool {
 	return true
 }
 
+// Check is what Explain says of one method.
+type Check uint32
+
+const (
+	CheckNotTried Check = 0 // not enabled for this send, or the process couldn't be opened
+	CheckPassed   Check = 1 // nothing seen would stop it
+	CheckUnsure   Check = 2 // the same, but only the attempt tells whether it works
+	CheckRefused  Check = 3 // it would not send: Reason or Win32Error says why
+)
+
+// MethodCheck is one method's check in an Explanation.
+type MethodCheck struct {
+	Check Check
+
+	// Reason (CheckRefused): why, unless Win32Error says it.
+	Reason Reason
+
+	// Win32Error (CheckRefused): the Windows error, such as 5 (access denied); 0 if none.
+	Win32Error uint32
+}
+
+// Explanation is what Kill would do with the same arguments, as the library's wk_explain tells; nothing was sent. No
+// promise: the process can change before a send. Added in 4.0.0-beta.22.
+type Explanation struct {
+	// Result is what the send would give, when it would succeed: the method that would go first, and Requested,
+	// CtrlCIgnored, SentBreak and GUIProgram as it would set them. That means only that nothing seen would stop it:
+	// look at that method's check, which is CheckUnsure when only the attempt can tell.
+	Result KillResult
+
+	// Machine is what the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14C), _ARM64 (0xAA64), ...; 0:
+	// unknown.
+	Machine uint32
+
+	// Subsystem: 2 a GUI program, 3 a console program, 0 unknown.
+	Subsystem uint32
+
+	// CtrlCKnown: IgnoresCtrlC tells whether the process ignores Ctrl+C, whatever the signal.
+	CtrlCKnown   bool
+	IgnoresCtrlC bool
+
+	// OthersChecked: OthersOnConsole tells whether other processes share its console. Never so in this version.
+	OthersChecked   bool
+	OthersOnConsole bool
+
+	// The methods' checks, in the order they would be tried.
+	Kernel32  MethodCheck
+	Helper    MethodCheck
+	Window    MethodCheck
+	Terminate MethodCheck
+}
+
+// TraceOutcome is what a traced attempt came to.
+type TraceOutcome int32
+
+const (
+	// TraceDelivered: the signal was sent, or this attempt ended the process.
+	TraceDelivered TraceOutcome = 0
+	// TraceNotAttempted: the method doesn't apply here, or lacks what it needs; nothing was sent.
+	TraceNotAttempted TraceOutcome = 1
+	// TraceFailed: it was tried and failed: nothing was sent, or it didn't end the process.
+	TraceFailed TraceOutcome = 2
+	// TraceRequested: asked for, but the target may still refuse (as KillResult.Requested).
+	TraceRequested TraceOutcome = 3
+	// TraceUnknown: a helper's outcome is unknown: the signal may have been sent.
+	TraceUnknown TraceOutcome = 4
+)
+
+// TraceEvent is one line of the debug trace (Options.Trace), as the function set with SetTrace gets it: an attempt
+// with one method, a forced end, a cmd.exe ended at its question, or a service stop. The C header's wk_trace_event
+// says what each field holds for each. Added in 4.0.0-beta.22.
+type TraceEvent struct {
+	// PID is the process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has
+	// none.
+	PID uint32
+	// Signal is what this attempt was to send; 0 for a service stop, which sends none.
+	Signal Signal
+	// Method: MethodTerminate for a forced end, MethodService for a service stop.
+	Method  Method
+	Outcome TraceOutcome
+	// Win32Error is the attempt's own Windows error, 0 if none is known.
+	Win32Error uint32
+	// OthersMayHaveReceived and ProcessNotEnded are as in KillResult, for this attempt alone.
+	OthersMayHaveReceived bool
+	ProcessNotEnded       bool
+	// Text is the line stderr would get, without its end. For people to read: its words can change in any release.
+	Text string
+}
+
+// traceFn is the function set with SetTrace, or nil.
+var traceFn atomic.Pointer[func(TraceEvent)]
+
+// deliver gives a line of the library's to the function set with SetTrace. No panic leaves it: its caller is the
+// library, in the middle of a send.
+func deliver(e *traceEvent) {
+	fn := traceFn.Load()
+	if fn == nil {
+		return // taken away since this line began
+	}
+	defer func() { _ = recover() }() // dropped, as SetTrace says
+	(*fn)(TraceEvent{
+		PID:                   e.pid,
+		Signal:                Signal(e.signal),
+		Method:                Method(e.method),
+		Outcome:               TraceOutcome(e.outcome),
+		Win32Error:            e.win32Error,
+		OthersMayHaveReceived: e.notes&noteOthersMayHave != 0,
+		ProcessNotEnded:       e.notes&noteProcessNotEnded != 0,
+		Text:                  goString(e.text),
+	})
+}
+
+// goString copies a C string.
+func goString(p *byte) string {
+	if p == nil {
+		return ""
+	}
+	n := 0
+	for *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
+		n++
+	}
+	return string(unsafe.Slice(p, n))
+}
+
 // The C API's structs (include/windows_kill.h).
+
+type traceEvent struct {
+	structSize uint32
+	pid        uint32
+	signal     int32
+	method     uint32
+	outcome    int32
+	win32Error uint32
+	notes      uint32
+	text       *byte
+}
 
 type options struct {
 	structSize uint32
@@ -294,6 +436,48 @@ type processResult struct {
 	exited     int32
 	forced     uint32
 	skipped    uint32
+}
+
+type methodCheck struct {
+	check      uint32
+	reason     int32
+	win32Error uint32
+}
+
+type explanation struct {
+	structSize      uint32
+	status          int32
+	method          uint32
+	win32Error      uint32
+	reason          int32
+	notes           uint32
+	machine         uint32
+	subsystem       uint32
+	ignoresCtrlC    int32
+	othersOnConsole int32
+	kernel32        methodCheck
+	helper          methodCheck
+	window          methodCheck
+	terminate       methodCheck
+}
+
+func (c methodCheck) public() MethodCheck {
+	return MethodCheck{Check: Check(min(c.check, uint32(CheckRefused))), Reason: Reason(c.reason), Win32Error: c.win32Error}
+}
+
+// explained is e as an Explanation, and the *Error the send would give, if any.
+func (e *explanation) explained(pid uint32) (Explanation, error) {
+	r := processResult{pid: pid, status: e.status, methodUsed: e.method, win32Error: e.win32Error, reason: e.reason,
+		notes: e.notes, exited: -1}
+	out := Explanation{
+		Machine: e.machine, Subsystem: e.subsystem,
+		CtrlCKnown: e.ignoresCtrlC >= 0, IgnoresCtrlC: e.ignoresCtrlC > 0,
+		OthersChecked: e.othersOnConsole >= 0, OthersOnConsole: e.othersOnConsole > 0,
+		Kernel32: e.kernel32.public(), Helper: e.helper.public(), Window: e.window.public(), Terminate: e.terminate.public(),
+	}
+	var err error
+	out.Result, err = r.result()
+	return out, err
 }
 
 type treeResult struct {
@@ -426,19 +610,42 @@ func (r *processResult) treeProcess() KillTreeEntry {
 }
 
 // KillTreeProcess is KillTree for a process you started: p's handle is kept open for the whole call, so its
-// PID can't go to another process meanwhile. A nil p, or one that no longer holds its handle (waited for, or
-// released), is an *Error with InvalidArgument. Don't call Wait or Release on p from another goroutine until
-// it returns; with Go before 1.23, a released p that wasn't waited for isn't detected. Added in 4.0.0-beta.16.
+// PID can't go to another process meanwhile, also once it has exited: the children it left running are then signaled. A
+// nil p, or one that no longer holds its handle (waited for, or released), is an *Error with InvalidArgument. Don't call
+// Wait or Release on p from another goroutine until it returns; with Go before 1.23, a released p that wasn't waited for
+// isn't detected. Added in 4.0.0-beta.16.
 func KillTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Options) (KillTreeResult, error) {
 	if p == nil || p.Pid <= 0 {
 		return KillTreeResult{}, &Error{Status: InvalidArgument}
 	}
-	// Signal 0 sends nothing; it tells whether p's handle is closed: ErrProcessDone once waited for, EINVAL once
-	// released (Wait releases it too, since Go 1.23).
-	if err := p.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.EINVAL) {
-		return KillTreeResult{}, &Error{Status: InvalidArgument, PID: uint32(p.Pid)}
+	return killTreeProcess(ctx, p, sig, opts)
+}
+
+// countsAsElevated tells whether a token has more rights than the user's ordinary programs: it is elevated, or has the
+// uiAccess flag, which lets a program control elevated windows. A flag that can't be read counts as set.
+func countsAsElevated(tokenFlag func(class uint32) (uint32, error)) bool {
+	const tokenElevation, tokenUIAccess = 20, 26
+	for _, class := range []uint32{tokenElevation, tokenUIAccess} {
+		if value, err := tokenFlag(class); err != nil || value != 0 {
+			return true
+		}
 	}
-	tree, err := KillTree(ctx, uint32(p.Pid), sig, opts)
-	runtime.KeepAlive(p) // its finalizer would close the handle that holds the PID
-	return tree, err
+	return false
+}
+
+// isAbsoluteFolder tells whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path.
+// The library's own rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+func isAbsoluteFolder(path string) bool {
+	separator := func(c byte) bool { return c == '\\' || c == '/' }
+	drive := len(path) >= 3 && path[0]|0x20 >= 'a' && path[0]|0x20 <= 'z' && path[1] == ':' && separator(path[2])
+	unc := len(path) >= 5 && separator(path[0]) && separator(path[1]) && !separator(path[2])
+	if unc {
+		i := 2
+		for i < len(path) && !separator(path[i]) {
+			i++
+		}
+		device := i == 3 && (path[2] == '?' || path[2] == '.')
+		unc = !device && i+1 < len(path) && !separator(path[i+1])
+	}
+	return (drive || unc) && len(utf16.Encode([]rune(path))) < 32767
 }

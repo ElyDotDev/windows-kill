@@ -7,6 +7,8 @@
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#how-it-works)
 [![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
+## Send Ctrl+C to another process from PowerShell
+
 `Stop-Process` ends a process on the spot: no chance to save, flush or clean up. `Send-ProcessSignal` asks it to stop the way Ctrl+C in its window would, and only that process gets it, not the rest of its console.
 
 ```powershell
@@ -23,16 +25,19 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | --- | --- |
 | `-Id` | The process ID. Objects from `Get-Process` bind from the pipeline. |
 | `-Signal` | `SIGINT` (Ctrl+C), `SIGBREAK` (Ctrl+Break), `SIGCLOSE` (the console close), `SIGSHUTDOWN` (the shutdown event, as when Windows shuts down: .NET apps on the Generic Host stop gracefully on it), `SIGTERM` (the default: asks the app to close, as clicking X would) or `SIGKILL` (ends it at once). |
-| `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?"; if a child of it ends by Ctrl+C it asks all the same, and `-EndBatchPrompt` ends it then (not for an interactive `cmd.exe`, which it would close). |
+| `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A process started after they were listed isn't signaled, but when its parent is ended by force (`SIGKILL` or `-ForceAfter`), it is ended too (since 4.0.0-beta.22); such processes come after the given process in `Processes`. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?"; if a child of it ends by Ctrl+C it asks all the same, and `-EndBatchPrompt` ends it then (not for an interactive `cmd.exe`, which it would close). Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). |
 | `-DescendantsOnly` | Signals only its descendants. |
+| `-EndBatchPrompt` | With `-Tree` or `-DescendantsOnly`, for `SIGINT` and `SIGBREAK`: a skipped `cmd.exe` asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C, and waits. This ends it then, once all its children have exited, and reports it as forced. Watched for within `-Wait` (with only `-ForceAfter`, that plus 5 seconds; make `-Wait` longer than `-ForceAfter`, or a `cmd.exe` whose child was forced keeps asking), or for 5 seconds without either. Not for an interactive `cmd.exe`, which it would close. |
 | `-Wait` | Seconds to wait for it to exit, at most 3600 (one hour). Still running then is an error. |
-| `-ForceAfter` | Seconds after which a process still running is ended, at most 3600. Nothing is forced if the signal itself didn't get through. |
+| `-ForceAfter` | Seconds after which a process still running is ended, at most 3600; 0 is right after the signal (allowed since 4.0.0-beta.22). Nothing is forced if the signal itself didn't get through. |
 | `-AllowConsoleWide` | Lets Ctrl+C and Ctrl+Break reach the whole console when the target can't be signaled alone. |
 | `-AllowEndSession` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `flag-required`. |
 | `-AllowThreadQuit` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `no-window`. Added in 4.0.0-beta.15. |
 | `-BreakIfCtrlCIgnored` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send SIGCLOSE or SIGTERM to end it. |
 | `-CtrlCExitCode` | `SIGKILL` and `-ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `-CloseEndsProcess` | With `SIGCLOSE`, seconds to wait for its close handler to return, then end the process if it's still running, as a real console close does (Windows gives it 5). Not for trees. Before 4.0.0-beta.20, a switch that always waited 5 seconds. |
+| `-Method` | Delivery methods to allow: `kernel32`, `helper`, `window`, `terminate`, one or more. The default is right for nearly everyone. Where security software blocks the usual method, `-Method helper` sends Ctrl+C and Ctrl+Break without it. Added in 4.0.0-beta.22. |
+| `-Trace` | Shows each delivery attempt: on the information stream (`6>` redirects it), or in the error's message when the command fails. Each line is a record of its own, tagged `WindowsKill.Trace`: `-InformationVariable lines` collects them, and `$lines.MessageData` has the text. The lines come once the command line has ended, as its output does. Added in 4.0.0-beta.22. |
 
 It supports `-WhatIf` and `-Confirm`.
 
@@ -42,7 +47,7 @@ A process started in a new process group without a console of its own (and anyth
 
 ## Send-ServiceStop
 
-Stops a Windows service through the Service Control Manager, as `Stop-Service` and `sc stop` do, then with `-Wait` waits for it to stop and with `-ForceAfter` ends its process if it hasn't (only for a service with a process of its own: for one that shares an `svchost` process, a driver, or a service already starting or stopping, it is refused and nothing is sent, so leave it out, and the service stops without that process exiting). `-Name` is its service name, as `sc query` shows; `Get-Service` objects bind from the pipeline. `-CtrlCExitCode` and the one-hour limit on both times are as above. It usually needs an elevated PowerShell, supports `-WhatIf` and `-Confirm`, and gives a `WindowsKill.StopServiceResult`: `Ok`, `Requested`, `Service`, `Pid`, `Status`, `Win32Error`, `Exited`, `Forced`. Errors are as for `Send-ProcessSignal`: `ObjectNotFound` for a service that doesn't exist or isn't running. Added in 4.0.0-beta.15.
+Stops a Windows service through the Service Control Manager, as `Stop-Service` and `sc stop` do, then with `-Wait` waits for it to stop and with `-ForceAfter` ends its process if it hasn't (only for a service with a process of its own: for one that shares an `svchost` process, a driver, or a service already starting or stopping, it is refused and nothing is sent, so leave it out, and the service stops without that process exiting). A service that doesn't answer the stop holds the call up: Windows gives it 30 seconds, on some machines minutes. The stop then counts as asked for, and `-Wait` and `-ForceAfter` start. `-ForceAfter` then ends the process only if the service reports that it is stopping: one that hangs without reporting that is left running, and the result has `Forced` and `Exited` false, with `Win32Error` 1053 (since 4.0.0-beta.22). `-Name` is its service name, as `sc query` shows; `Get-Service` objects bind from the pipeline. `-CtrlCExitCode`, `-Trace` and the one-hour limit on both times are as above. It usually needs an elevated PowerShell, supports `-WhatIf` and `-Confirm`, and gives a `WindowsKill.StopServiceResult`: `Ok`, `Requested`, `Service`, `Pid`, `Method`, `Status`, `Win32Error`, `Exited`, `Forced`. `Method` is `service` once the stop was asked for, also when the command then failed, and `$null` if nothing was asked (added in 4.0.0-beta.22). Errors are as for `Send-ProcessSignal`: `ObjectNotFound` for a service that doesn't exist or isn't running. Added in 4.0.0-beta.15.
 
 ```powershell
 Send-ServiceStop MyService -Wait 30 -ForceAfter 20
@@ -54,6 +59,14 @@ Tells whether a process exists, as POSIX `kill(pid, 0)` does; nothing is sent. `
 
 ```powershell
 if (Test-Process 1236) { Send-ProcessSignal 1236 SIGINT -Wait 10 }
+```
+
+## Get-ProcessSignalExplanation
+
+Tells what `Send-ProcessSignal` with the same `-Signal` and options would do, and why; nothing is sent, no helper started and no process ended. It runs `windows-kill.exe --explain --json`, and returns its result: `Status`, `Method` (the one that would go first), `Reason`, `Win32Error` and `WouldSend` as the send would give them, `Machine` (`x64`, `x86`, `arm64`, `arm`), `Program` (`gui`, `console`), `CtrlCIgnored` (`$null`: unknown), and `Methods`: `Kernel32`, `Helper`, `Window` and `Terminate`, each with `Check` (`not-tried`, `passed`, `unsure`, `refused`), `Reason` and `Win32Error`. A send that would fail is the answer, not an error. `Status` `ok` means only that nothing seen would stop it: `unsure` marks a method only the attempt can tell about. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. It takes `-AllowConsoleWide`, `-AllowEndSession`, `-AllowThreadQuit`, `-BreakIfCtrlCIgnored`, `-CtrlCExitCode`, `-CloseEndsProcess` and `-Method`, as `Send-ProcessSignal` does. Added in 4.0.0-beta.22.
+
+```powershell
+Get-ProcessSignalExplanation 1236 SIGINT | Select-Object Status, Method, CtrlCIgnored
 ```
 
 ## How it works

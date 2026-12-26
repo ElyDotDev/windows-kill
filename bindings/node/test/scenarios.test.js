@@ -1,6 +1,7 @@
 // The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
 // WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
-// they're skipped. Each runs the target of its own architecture: a caller of another one takes other paths.
+// they're skipped, or fail with WK_SCENARIOS_REQUIRED. Each runs the target of its own architecture: a caller of
+// another one takes other paths.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -26,14 +27,17 @@ const { scenarios } = /** @type {{ scenarios: Scenario[] }} */ (
 
 /** @param {string} mode */
 function start(mode) {
-  const run = spawnSync(/** @type {string} */ (target), [mode], { encoding: 'utf8', timeout: 60000 });
+  assert.ok(target, 'WK_SCENARIO_TARGETS is not set');
+  const run = spawnSync(target, [mode], { encoding: 'utf8', timeout: 60000 });
   assert.equal(run.status, 0, run.stderr);
   return Number(run.stdout.trim());
 }
 
+const skip = !target && !process.env.WK_SCENARIOS_REQUIRED && 'WK_SCENARIO_TARGETS is not set';
+
 // No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
 for (const s of scenarios) {
-  test(`scenario ${s.name}`, { skip: !target && 'WK_SCENARIO_TARGETS is not set', timeout: 120000 }, async () => {
+  test(`scenario ${s.name}`, { skip, timeout: 120000 }, async () => {
     const pid = start(s.target);
     if (s.call === 'exists') {
       assert.equal(wk.killSync(pid, 0, { reject: false }).ok, s.exists);

@@ -18,10 +18,10 @@ pub const WK_ERR_SYSTEM: wk_status = 6;
 pub const WK_REQUESTED: wk_status = 7;
 pub const WK_ERR_CANCELLED: wk_status = 9;
 
-pub const WK_SIGBREAK: wk_signal = 1;
+pub const WK_SIGBREAK: wk_signal = 21;
 pub const WK_SIGINT: wk_signal = 2;
-pub const WK_SIGCLOSE: wk_signal = 3;
-pub const WK_SIGSHUTDOWN: wk_signal = 6;
+pub const WK_SIGCLOSE: wk_signal = 0x101;
+pub const WK_SIGSHUTDOWN: wk_signal = 0x102;
 pub const WK_SIGKILL: wk_signal = 9;
 pub const WK_SIGTERM: wk_signal = 15;
 
@@ -29,6 +29,7 @@ pub const WK_METHOD_HELPER_ATTACH: u32 = 0x01;
 pub const WK_METHOD_KERNEL32_LOOKUP: u32 = 0x02;
 pub const WK_METHOD_WINDOW_CLOSE: u32 = 0x10;
 pub const WK_METHOD_TERMINATE: u32 = 0x20;
+pub const WK_METHOD_SERVICE_CONTROL: u32 = 0x40;
 pub const WK_METHOD_DEFAULT: u32 = 0x8000_0000;
 
 pub const WK_FLAG_DEBUG_TRACE: u32 = 0x01;
@@ -105,6 +106,60 @@ pub struct wk_tree_result {
     pub entry_size: u32,
 }
 
+pub type wk_check = u32;
+pub const WK_CHECK_NOT_TRIED: wk_check = 0;
+pub const WK_CHECK_PASSED: wk_check = 1;
+pub const WK_CHECK_UNSURE: wk_check = 2;
+pub const WK_CHECK_REFUSED: wk_check = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct wk_method_check {
+    pub check: wk_check,
+    pub reason: wk_reason,
+    pub win32_error: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct wk_explanation {
+    pub struct_size: u32,
+    pub status: wk_status,
+    pub method: u32,
+    pub win32_error: u32,
+    pub reason: wk_reason,
+    pub notes: u32,
+    pub machine: u32,
+    pub subsystem: u32,
+    pub ignores_ctrl_c: i32,
+    pub others_on_console: i32,
+    pub kernel32: wk_method_check,
+    pub helper: wk_method_check,
+    pub window: wk_method_check,
+    pub terminate: wk_method_check,
+}
+
+pub type wk_trace_outcome = i32;
+pub const WK_TRACE_DELIVERED: wk_trace_outcome = 0;
+pub const WK_TRACE_NOT_ATTEMPTED: wk_trace_outcome = 1;
+pub const WK_TRACE_FAILED: wk_trace_outcome = 2;
+pub const WK_TRACE_REQUESTED: wk_trace_outcome = 3;
+pub const WK_TRACE_UNKNOWN: wk_trace_outcome = 4;
+
+#[repr(C)]
+pub struct wk_trace_event {
+    pub struct_size: u32,
+    pub pid: u32,
+    pub signal: wk_signal,
+    pub method: u32,
+    pub outcome: wk_trace_outcome,
+    pub win32_error: u32,
+    pub notes: u32,
+    pub text: *const c_char,
+}
+
+pub type wk_trace_fn = Option<unsafe extern "C" fn(event: *const wk_trace_event, context: *mut c_void)>;
+
 #[repr(C)]
 pub struct wk_cancel {
     _private: [u8; 0],
@@ -137,6 +192,15 @@ extern "C" {
         entries: *mut *mut wk_process_result,
         result: *mut wk_tree_result,
     ) -> wk_status;
+    pub fn wk_send_tree_handle(
+        process: *mut c_void,
+        sig: wk_signal,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        cancel: *mut wk_cancel,
+        entries: *mut *mut wk_process_result,
+        result: *mut wk_tree_result,
+    ) -> wk_status;
     pub fn wk_stop_service(
         name: *const u16,
         opts: *const wk_options,
@@ -145,11 +209,14 @@ extern "C" {
         result: *mut wk_process_result,
     ) -> wk_status;
     pub fn wk_process_exists(pid: u32, result: *mut wk_result) -> wk_status;
+    pub fn wk_explain(pid: u32, sig: wk_signal, opts: *const wk_options, explanation: *mut wk_explanation)
+        -> wk_status;
     pub fn wk_free_results(entries: *mut wk_process_result);
     pub fn wk_cancel_create() -> *mut wk_cancel;
     pub fn wk_cancel_set(cancel: *mut wk_cancel);
     pub fn wk_cancel_free(cancel: *mut wk_cancel);
     pub fn wk_set_helper_dir(directory: *const u16) -> wk_status;
+    pub fn wk_set_trace(f: wk_trace_fn, context: *mut c_void);
     pub fn wk_version_string() -> *const c_char;
     pub fn wk_status_string(status: wk_status) -> *const c_char;
     pub fn wk_reason_string(reason: wk_reason) -> *const c_char;

@@ -14,7 +14,7 @@
 #define FROZEN(expr) _Static_assert(expr, #expr)
 
 /* Every field is 4 bytes on every architecture: enums too. */
-FROZEN(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reason) == 4);
+FROZEN(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reason) == 4 && sizeof(wk_trace_outcome) == 4);
 
 FROZEN(sizeof(wk_options) == 16);
 FROZEN(offsetof(wk_options, struct_size) == 0);
@@ -56,10 +56,42 @@ FROZEN(offsetof(wk_tree_result, count) == 12);
 FROZEN(offsetof(wk_tree_result, unopened) == 16);
 FROZEN(offsetof(wk_tree_result, entry_size) == 20);
 
-FROZEN(WK_SIGBREAK == 1);
+FROZEN(sizeof(wk_method_check) == 12);
+FROZEN(offsetof(wk_method_check, check) == 0);
+FROZEN(offsetof(wk_method_check, reason) == 4);
+FROZEN(offsetof(wk_method_check, win32_error) == 8);
+
+FROZEN(sizeof(wk_explanation) == 88);
+FROZEN(offsetof(wk_explanation, struct_size) == 0);
+FROZEN(offsetof(wk_explanation, status) == 4);
+FROZEN(offsetof(wk_explanation, method) == 8);
+FROZEN(offsetof(wk_explanation, win32_error) == 12);
+FROZEN(offsetof(wk_explanation, reason) == 16);
+FROZEN(offsetof(wk_explanation, notes) == 20);
+FROZEN(offsetof(wk_explanation, machine) == 24);
+FROZEN(offsetof(wk_explanation, subsystem) == 28);
+FROZEN(offsetof(wk_explanation, ignores_ctrl_c) == 32);
+FROZEN(offsetof(wk_explanation, others_on_console) == 36);
+FROZEN(offsetof(wk_explanation, kernel32) == 40);
+FROZEN(offsetof(wk_explanation, helper) == 52);
+FROZEN(offsetof(wk_explanation, window) == 64);
+FROZEN(offsetof(wk_explanation, terminate) == 76);
+
+/* The only struct with a pointer, so its size differs; a new field goes after `text`. */
+FROZEN(sizeof(wk_trace_event) == (sizeof(void*) == 8 ? 40 : 32));
+FROZEN(offsetof(wk_trace_event, struct_size) == 0);
+FROZEN(offsetof(wk_trace_event, pid) == 4);
+FROZEN(offsetof(wk_trace_event, signal) == 8);
+FROZEN(offsetof(wk_trace_event, method) == 12);
+FROZEN(offsetof(wk_trace_event, outcome) == 16);
+FROZEN(offsetof(wk_trace_event, win32_error) == 20);
+FROZEN(offsetof(wk_trace_event, notes) == 24);
+FROZEN(offsetof(wk_trace_event, text) == (sizeof(void*) == 8 ? 32 : 28));
+
+FROZEN(WK_SIGBREAK == 21);
 FROZEN(WK_SIGINT == 2);
-FROZEN(WK_SIGCLOSE == 3);
-FROZEN(WK_SIGSHUTDOWN == 6);
+FROZEN(WK_SIGCLOSE == 0x101);
+FROZEN(WK_SIGSHUTDOWN == 0x102);
 FROZEN(WK_SIGKILL == 9);
 FROZEN(WK_SIGTERM == 15);
 FROZEN(WK_OK == 0);
@@ -102,6 +134,19 @@ FROZEN(WK_NOTE_CTRL_C_IGNORED == 0x00000004u);
 FROZEN(WK_NOTE_SENT_BREAK == 0x00000008u);
 FROZEN(WK_NOTE_GUI_PROGRAM == 0x00000010u);
 FROZEN(WK_RESULT_SIZE_4_0 == 24u);
+FROZEN(WK_WAIT_OPTIONS_SIZE_4_0 == 16u);
+FROZEN(WK_PROCESS_RESULT_SIZE_4_0 == 40u);
+FROZEN(WK_TREE_RESULT_SIZE_4_0 == 24u);
+FROZEN(WK_EXPLANATION_SIZE_4_0 == 88u);
+FROZEN(WK_CHECK_NOT_TRIED == 0u);
+FROZEN(WK_CHECK_PASSED == 1u);
+FROZEN(WK_CHECK_UNSURE == 2u);
+FROZEN(WK_CHECK_REFUSED == 3u);
+FROZEN(WK_TRACE_DELIVERED == 0);
+FROZEN(WK_TRACE_NOT_ATTEMPTED == 1);
+FROZEN(WK_TRACE_FAILED == 2);
+FROZEN(WK_TRACE_REQUESTED == 3);
+FROZEN(WK_TRACE_UNKNOWN == 4);
 FROZEN(WK_NO_WAIT == 0xFFFFFFFFu);
 FROZEN(WK_NO_FORCE == 0xFFFFFFFFu);
 FROZEN(WK_MAX_WAIT == 0xFFFFFFFEu);
@@ -129,8 +174,11 @@ int main(void) {
         "wk_send_wait",
         "wk_send_wait_handle",
         "wk_send_tree",
+        "wk_send_tree_handle",
         "wk_free_results",
         "wk_stop_service",
+        "wk_explain",
+        "wk_set_trace",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {

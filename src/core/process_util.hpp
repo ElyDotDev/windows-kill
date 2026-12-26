@@ -2,7 +2,9 @@
 #define WK_CORE_PROCESS_UTIL_HPP
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace wk::core {
 
@@ -53,10 +55,38 @@ bool process_is_wow64(void* process);
 /* True if this process is running under WOW64. */
 bool self_is_wow64();
 
-/* IMAGE_FILE_MACHINE_ARM64, kept here so the portable code below does not need windows.h. */
+/* IMAGE_FILE_MACHINE_ARM64, AMD64 and I386, kept here so the portable code below does not need windows.h. */
 constexpr unsigned short kMachineArm64 = 0xAA64;
+constexpr unsigned short kMachineAmd64 = 0x8664;
+constexpr unsigned short kMachineI386 = 0x014C;
 
-/* The system's native machine type (from IsWow64Process2), or 0 if the system cannot tell. */
+/* GetNativeSystemInfo's wProcessorArchitecture as a machine type (x86, x64 or ARM64), or 0 for any other. */
+constexpr unsigned short machine_of_architecture(unsigned short architecture) {
+    switch (architecture) {
+        case 0: /* PROCESSOR_ARCHITECTURE_INTEL */
+            return kMachineI386;
+        case 9: /* PROCESSOR_ARCHITECTURE_AMD64 */
+            return kMachineAmd64;
+        case 12: /* PROCESSOR_ARCHITECTURE_ARM64 */
+            return kMachineArm64;
+        default:
+            return 0;
+    }
+}
+
+/*
+ * A process's machine type from the native one and IsWow64Process, where kernel32.dll has no
+ * IsWow64Process2 (Windows Server 2016, build 14393). Exact on x64 and x86 Windows; 0 on
+ * any other, as on ARM64 Windows a WOW64 process may be x86 or ARM32, and x64 runs emulated.
+ */
+constexpr unsigned short machine_from_wow64(unsigned short native, bool wow64) {
+    if (native == kMachineAmd64) {
+        return wow64 ? kMachineI386 : kMachineAmd64;
+    }
+    return native == kMachineI386 && !wow64 ? kMachineI386 : 0;
+}
+
+/* The system's native machine type (IsWow64Process2, or GetNativeSystemInfo), or 0 if the system cannot tell. */
 unsigned short native_machine();
 
 /*
@@ -64,9 +94,13 @@ unsigned short native_machine();
  * Uses GetProcessInformation(ProcessMachineTypeInfo) where it exists (Windows 11 and later), which
  * tells an x64 process under ARM64 emulation from a native ARM64 one. Elsewhere it uses
  * IsWow64Process2, which cannot tell those apart on ARM64 Windows, so a non-WOW64 process there
- * is reported as 0.
+ * is reported as 0; and without it, IsWow64Process (machine_from_wow64).
  */
 unsigned short running_machine(void* process);
+
+/* What native_machine and running_machine fall back to without IsWow64Process2 (the unit tests compare them). */
+unsigned short native_machine_without_wow64_2();
+unsigned short running_machine_without_wow64_2(void* process);
 
 /* running_machine of this process, looked up once. */
 unsigned short self_machine();
@@ -74,8 +108,8 @@ unsigned short self_machine();
 /*
  * Whether two processes run the same machine code, from their machine types (0 = unknown), the
  * native machine, and their WOW64 flags. Known types are compared; if only one is known, the other
- * couldn't be queried, so the answer is false (never assume a match). With both unknown (Windows
- * without IsWow64Process2), ARM64 Windows gives false (x64 emulation makes the WOW64 flags
+ * couldn't be queried, so the answer is false (never assume a match). With both unknown (both
+ * queries failed), ARM64 Windows gives false (x64 emulation makes the WOW64 flags
  * unreliable there); other systems compare the WOW64 flags, since they run only x64 and x86 code.
  */
 constexpr bool machines_match(unsigned short self, unsigned short target, unsigned short native, bool self_wow64,
@@ -132,8 +166,29 @@ bool target_exited(void* process);
 /* The PID of `process` (a HANDLE), or 0 if it can't be read (needs PROCESS_QUERY_LIMITED_INFORMATION). */
 std::uint32_t target_pid(void* process);
 
-/* When `process` started, as a FILETIME in one number. False if it can't be read. */
-bool process_start_time(void* process, std::uint64_t& out);
+/* When `process` started, as a FILETIME in one number, and when it exited (0 while it runs). False if unreadable. */
+bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited = nullptr);
+
+/* When the process with this PID started, as process_start_time gives it; 0 if not known. */
+struct ProcessStart {
+    std::uint32_t pid;
+    std::uint64_t started;
+};
+
+/*
+ * Every process's start time, without opening any: for those this process may not open. False, with `out` empty, if
+ * Windows doesn't tell, or what it says of this process is wrong. Doesn't throw. Windows only.
+ */
+bool list_process_starts(std::vector<ProcessStart>& out) noexcept;
+
+/* True only if `starts` says that `pid` started before `time`; false when its start isn't known. */
+bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, std::uint64_t time);
+
+/*
+ * The PID `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) names as its parent's, or 0 if it can't be
+ * read. Read through the handle, so it is this process's, not one of an earlier process with its PID.
+ */
+std::uint32_t parent_pid(void* process);
 
 /*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console
@@ -142,20 +197,35 @@ bool process_start_time(void* process, std::uint64_t& out);
  */
 bool is_console_program(void* process);
 
+/* The subsystem of the image `process` was started from (IMAGE_SUBSYSTEM_*), as loaded; 0 if it can't be read. */
+std::uint32_t image_subsystem(void* process);
+
 /* True only if `process` is known to be a GUI program (IMAGE_SUBSYSTEM_WINDOWS_GUI); false if unreadable. */
 bool is_gui_program(void* process);
 
 /*
- * Whether `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ) ignores
- * Ctrl+C; false when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
+ * Whether Windows may refuse this process's window messages to `process` (UIPI): true if its integrity level is higher
+ * than this process's (an elevated one, say), or if either can't be read.
  */
-bool ignores_ctrl_c(void* process);
+bool may_refuse_messages(void* process);
+
+/*
+ * Whether `process` (a handle with PROCESS_QUERY_LIMITED_INFORMATION and PROCESS_VM_READ) ignores
+ * Ctrl+C; empty when that can't be read. See WK_NOTE_CTRL_C_IGNORED.
+ */
+std::optional<bool> ignores_ctrl_c(void* process);
 
 /*
  * Launches the helper with the protocol version and `args`, waits for it, and returns its exit code.
  * `extra_wait_ms` is added to the usual helper timeout, for a helper that waits on purpose.
  */
 HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms = 0);
+
+/*
+ * The launch_error run_helper would give because the helper's file isn't where it looks for it; 0 if the file is there,
+ * or that can't be told. Starts nothing.
+ */
+std::uint32_t missing_helper_error(HelperProgram program);
 
 } // namespace wk::core
 

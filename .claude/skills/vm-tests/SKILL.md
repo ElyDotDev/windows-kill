@@ -14,8 +14,10 @@ State what will happen and on which VMs, then wait for an explicit yes. A run, o
 `scripts/vm-hosts.txt` (git-ignored; its format is in `scripts/vm-hosts.example.txt`), or only on those that
 `WK_VMS` names:
 
-- creates `C:\wk\<branch>`, the current branch's own folder (`feat/x` is `feat-x`), or empties the one an
-  earlier run left;
+- creates `C:\wk\<branch>-<hash>`, the current branch's own folder (`feat/x` is `feat-x-` and 8 hex digits of
+  the name's SHA-256), or empties the one an earlier run left. Folders without the hash are from older
+  versions of the script, and no run uses or empties them, except `C:\wk\handlers`: `tests/handlers/run-vm.sh`
+  uses it. Only the maintainer deletes any of them;
 - ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`, any branch's;
 - copies the binaries and `run-vm-tests.ps1` there;
 - creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
@@ -47,12 +49,12 @@ Print VM names and outcomes, not addresses or account details, unless the mainta
 ## Reading the result
 
 Each VM's block has `MACHINE:` and `BUILD:` lines, one line per test (`PASS`, `FAIL` or `TIMEOUT`, with exit
-code and time), skipped checks, and for a failure its `FAILED` lines and last output lines; then `SUMMARY:`.
-The `== overview` section has one line per VM.
+code and time), skipped checks, `time:` lines with the time of each part (`cli_tree` gives them), and for a
+failure its `FAILED` lines and last output lines; then `SUMMARY:`. The `== overview` section has one line per VM.
 
-The exit code alone can't be trusted: 1 means a test failed **or** a VM didn't finish (2 is a setup error,
-such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each VM's overview line, and
-classify each VM:
+The exit code alone can't be trusted: 1 means a test failed, a VM didn't finish **or** its task may
+still be there (2 is a setup error, such as no hosts file, no binaries or an unknown name in `WK_VMS`). Quote each
+VM's overview line, and classify each VM:
 
 - **passed:** `SUMMARY: N passed, 0 failed, 0 timed out, of N; K with skipped checks`. Say "passed the VM
   subset (N tests)", and list the skipped checks.
@@ -60,6 +62,9 @@ classify each VM:
   `FAILED` lines.
 - **unavailable:** `cannot reach`, `<user> is not logged on`, `could not empty`, `copy failed` or `could not start
   the tests`, shown as `did not finish` in the overview. Not a test failure.
+- **cleanup not confirmed:** `could not confirm that the task wk_tests is deleted` after a `SUMMARY`: report the
+  test result, and that the task may still be on the VM (it wasn't deleted, or the connection failed). Without a
+  `SUMMARY` it was the cleanup before the run, and no test ran: **unavailable**.
 - **interrupted:** the run stopped (exit 129, 130 or 143, or no overview): the suite may still be running on the
   VMs, until it ends or the next run ends it. Or a VM printed `not-finished` (no result within about an hour).
 - **not run:** a VM not in the hosts file, or named in the overview's `left out by WK_VMS` line; x86 tests

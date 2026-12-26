@@ -4,6 +4,23 @@ windows-kill sends what Windows has: Ctrl+C, Ctrl+Break, the console close event
 
 The short version: **`SIGINT` (Ctrl+C) is the one every runtime treats as "stop gracefully".** It runs Python's `KeyboardInterrupt` and `atexit`, .NET's `CancelKeyPress`, Go's `signal.Notify`, Java's shutdown hooks, and PowerShell's `finally` and `clean` blocks. Use the others when the target ignores Ctrl+C (see [Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing)) or listens for something else.
 
+## Signal numbers
+
+The rule: a number is Windows' own where its C runtime has one (2, 15 and 21, as in Node.js and Python), otherwise POSIX's (9). Signals only windows-kill has take numbers from its own range, 0x100 to 0x1FF, which is reserved for them. 1, 3 and 6 never get a meaning other than POSIX's `SIGHUP`, `SIGQUIT` and `SIGABRT`. Elsewhere 21 is another signal (`SIGTTIN` on macOS and most Linux), so a number from there is best passed on by name. The command line takes these numbers (`-2`, `-9`, `-15`, `-21`) and the names, as POSIX `kill` does: in any case, with or without `SIG` (`-SIGINT`, `-INT`, `-int`), and after `-s` (`-s INT`, `-s SIGINT`, `-s 0`). Like POSIX's `-s`, which takes a name or 0, `-s` refuses a number: `-s 21` says to write `-21`. Each package takes its own names (see its README).
+
+| Name | windows-kill | Linux, macOS | Windows C runtime, Node.js |
+|---|---|---|---|
+| `SIGINT` | 2 | 2 | 2 |
+| `SIGKILL` | 9 | 9 | 9 in Node.js; none in the C runtime |
+| `SIGTERM` | 15 | 15 | 15 |
+| `SIGBREAK` | 21 | none (21 is `SIGTTIN` on most) | 21 |
+| `SIGCLOSE` | 0x101 (257): C, Go and .NET constants only | none | none |
+| `SIGSHUTDOWN` | 0x102 (258): C, Go and .NET constants only | none | none |
+
+`SIGCLOSE` and `SIGSHUTDOWN` have no number anywhere else, so theirs come from windows-kill's own range. You always write the name: `-SIGCLOSE` on the command line, `WK_SIGCLOSE` in C, `'SIGCLOSE'` in npm and Python, `SigClose` in Go, `Signal.Close` in .NET. 0 checks that the process exists and sends nothing (`-0`, and 0 in npm and Python, as POSIX's `kill`); the C API refuses it (use `wk_process_exists`). Every package also has it as a function: `exists` in npm, Python, Java and Rust, `Exists` in Go and .NET. Python's own `os.kill(pid, 0)` on Windows sends Ctrl+C instead, since `signal.CTRL_C_EVENT` is 0 there.
+
+Before 4.0.0-beta.22, `SIGBREAK` was 1, `SIGCLOSE` 3 and `SIGSHUTDOWN` 6. On Linux and macOS those are `SIGHUP`, `SIGQUIT` and `SIGABRT`, so the command line now refuses `-1`, `-3` and `-6` (and `-s 1`, `-s 3`, `-s 6`) with a hint (for `-3`, often typed for a JVM's thread dump, the nearest here is Ctrl+Break: `-SIGBREAK`), and the C API refuses 1, 3 and 6 (`WK_ERR_INVALID_ARGUMENT`).
+
 ## Tested
 
 Each target was a small program in a console of its own (Electron has none), sent each signal by `windows-kill` 4.0.0-beta.21 (x64) on Windows 11 26H2 (build 26300.10251). "Exits" means that the program ended because of the signal; "exits at once", that Windows ended it with exit code 0xC000013A and none of its code ran.
@@ -47,7 +64,7 @@ Things to know:
 
 ## How long a handler has
 
-A real console close gives the program's handler a few seconds, then Windows ends the program. windows-kill's `SIGCLOSE` runs the handler in that one process only, and Windows doesn't end the program afterwards: a handler that says "I'll handle it" can keep it running (Python above kept running until its sleep was over, and Java until its shutdown hook was done). Add `--close-ends-process` (`closeEndsProcess`) to end the program once its handler returns, or after 5 seconds if it hasn't, as a real console close would: a handler that hands its cleanup to another thread and returns gets no more time; `--close-ends-process=MS` (`closeEndsProcess: MS`) sets another limit.
+A real console close gives the program's handler a few seconds, then Windows ends the program. windows-kill's `SIGCLOSE` runs the handler in that one process only, and Windows doesn't end the program afterwards: a handler that says "I'll handle it" can keep it running (Python above kept running until its sleep was over, and Java until its shutdown hook was done). Add `--close-ends-process` (`closeEndsProcess`) to end the program once its handler returns, or after 5 seconds if it hasn't, as a real console close would: a handler that hands its cleanup to another thread and returns gets no more time; `--close-ends-process=MS` (`closeEndsProcess: MS`) sets another limit. It goes with `SIGCLOSE` only: with another signal it is refused and nothing is sent, and so is a time of 0. In C and C++, `close_end_ms` 0 means off, and in Go a zero `CloseEndsProcess` means not set.
 
 **Don't add it for Python or Java**: the handler that Windows calls in them returns at once, so the program was ended before Python's `signal.signal()` handler or Java's shutdown hook ran. Without it, both ran. The .NET, Go, Node.js and tokio programs above got the same handler with it as without.
 

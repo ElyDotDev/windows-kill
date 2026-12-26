@@ -103,14 +103,15 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
         DeleteFileW(path->c_str());
     }
 
-    /* The host runs on a new console and starts both children on it. */
+    /* The host runs on a new console and starts both children on it. The job ends whatever is left of the three. */
+    const Job job;
     Child host;
     const std::wstring host_args = L"\"" + child_exe + L"\" \"" + target_marker + L"\" \"" + target_ready + L"\" \"" +
                                    sibling_marker + L"\" \"" + sibling_ready + L"\"" +
                                    (alone      ? L" ignore-alone"
                                     : ignoring ? L" ignore"
                                                : L"");
-    if (!launch(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
+    if (!job.start(host_exe, host_args, CREATE_NEW_CONSOLE, host)) {
         std::fprintf(stderr, "could not start the host console\n");
         ++failures;
         return;
@@ -122,7 +123,6 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
         (!alone && !read_pid(sibling_ready, kReadyTimeoutMs, sibling_pid))) {
         std::fprintf(stderr, "target or sibling did not start\n");
         ++failures;
-        TerminateProcess(host.info.hProcess, 1);
         release(host);
         return;
     }
@@ -151,7 +151,6 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     if (!launched) {
         std::fprintf(stderr, "could not start the CLI (error %lu)\n", launch_error);
         ++failures;
-        TerminateProcess(host.info.hProcess, 1);
         release(host);
         return;
     }
@@ -191,19 +190,6 @@ void run_case(const std::wstring& host_exe, const std::wstring& child_exe, const
     CHECK(!sibling_got);
     std::printf("%ls: CLI exit=%ld, target signaled: %s, sibling on the same console signaled: %s\n", tag.c_str(),
                 sender_exit, target_got ? "yes" : "no", sibling_got ? "yes" : "no");
-
-    /* End the children and the host. The sibling and target may already have exited. */
-    for (const DWORD pid : {target_pid, sibling_pid}) {
-        if (pid == 0) {
-            continue;
-        }
-        HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-        if (p != nullptr) {
-            TerminateProcess(p, 1);
-            CloseHandle(p);
-        }
-    }
-    TerminateProcess(host.info.hProcess, 1);
     release(host);
 }
 

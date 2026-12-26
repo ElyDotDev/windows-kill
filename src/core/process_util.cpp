@@ -26,6 +26,15 @@ bool is_helper_directory_path(const std::wstring& value) {
     return (drive || unc) && value.size() < 32767;
 }
 
+bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, std::uint64_t time) {
+    for (const ProcessStart& start : starts) {
+        if (start.pid == pid) {
+            return start.started != 0 && start.started < time;
+        }
+    }
+    return false;
+}
+
 bool g_self_helper = false;
 
 } // namespace wk::core
@@ -34,7 +43,9 @@ bool g_self_helper = false;
 
 #  include <windows.h>
 
+#  include <algorithm>
 #  include <cstddef>
+#  include <cstring>
 
 namespace wk::core {
 
@@ -42,6 +53,7 @@ namespace {
 
 using IsWow64Process2Fn = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
 using IsWow64ProcessFn = BOOL(WINAPI*)(HANDLE, PBOOL);
+using GetNativeSystemInfoFn = void(WINAPI*)(LPSYSTEM_INFO);
 
 /*
  * A kernel32 function that not every supported Windows has, looked up at run time; nullptr if
@@ -331,10 +343,7 @@ NtQueryInformationProcessFn query_process_fn() {
 
 } // namespace
 
-namespace {
-
-/* The subsystem of the image `process` was started from, as loaded; 0 if it can't be read. */
-ULONG image_subsystem(void* process) {
+std::uint32_t image_subsystem(void* process) {
     const NtQueryInformationProcessFn query = query_process_fn();
     if (query == nullptr) {
         return 0;
@@ -346,14 +355,38 @@ ULONG image_subsystem(void* process) {
     return info.subsystem_type;
 }
 
-} // namespace
-
 bool is_console_program(void* process) {
     return image_subsystem(process) == IMAGE_SUBSYSTEM_WINDOWS_CUI;
 }
 
 bool is_gui_program(void* process) {
     return image_subsystem(process) == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+}
+
+namespace {
+
+/* The integrity level of `process` (SECURITY_MANDATORY_*_RID); empty if it can't be read. */
+std::optional<DWORD> integrity_level(HANDLE process) {
+    HANDLE opened = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &opened)) {
+        return std::nullopt;
+    }
+    const wk::common::UniqueHandle token{opened};
+    alignas(TOKEN_MANDATORY_LABEL) BYTE label[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    DWORD size = 0;
+    if (!GetTokenInformation(token.get(), TokenIntegrityLevel, label, sizeof(label), &size)) {
+        return std::nullopt;
+    }
+    const PSID sid = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(label)->Label.Sid;
+    return *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1u);
+}
+
+} // namespace
+
+bool may_refuse_messages(void* process) {
+    const std::optional<DWORD> own = integrity_level(GetCurrentProcess());
+    const std::optional<DWORD> target = integrity_level(static_cast<HANDLE>(process));
+    return !own || !target || *target > *own;
 }
 
 namespace {
@@ -390,11 +423,11 @@ constexpr ULONG kIgnoreCtrlC = 0x1;
 
 } // namespace
 
-bool ignores_ctrl_c(void* process) {
+std::optional<bool> ignores_ctrl_c(void* process) {
     const HANDLE handle = static_cast<HANDLE>(process);
     const NtQueryInformationProcessFn query = query_process_fn();
     if (query == nullptr) {
-        return false;
+        return std::nullopt;
     }
     ULONG flags = 0;
     switch (route_to_target(process)) {
@@ -402,14 +435,14 @@ bool ignores_ctrl_c(void* process) {
             /* Our own pointer size: a WOW64 caller gets a WOW64 target's 32-bit PEB here. */
             ProcessBasicInformation info{};
             if (query(handle, kProcessBasicInformation, &info, sizeof(info), nullptr) < 0) {
-                return false;
+                return std::nullopt;
             }
             const std::uintptr_t peb = reinterpret_cast<std::uintptr_t>(info.peb);
             constexpr bool wide = sizeof(void*) == 8;
             std::uintptr_t parameters = 0;
             if (!read_remote(handle, peb + (wide ? kPebParameters64 : kPebParameters32), parameters) ||
                 !read_remote(handle, parameters + (wide ? kConsoleFlags64 : kConsoleFlags32), flags)) {
-                return false;
+                return std::nullopt;
             }
             break;
         }
@@ -417,35 +450,129 @@ bool ignores_ctrl_c(void* process) {
             /* A 32-bit target of this 64-bit process: its 32-bit PEB, which its 32-bit kernelbase reads. */
             ULONG_PTR peb32 = 0;
             if (query(handle, kProcessWow64Information, &peb32, sizeof(peb32), nullptr) < 0) {
-                return false;
+                return std::nullopt;
             }
             std::uint32_t parameters = 0;
             if (!read_remote(handle, peb32 + kPebParameters32, parameters) ||
                 !read_remote(handle, std::uintptr_t{parameters} + kConsoleFlags32, flags)) {
-                return false;
+                return std::nullopt;
             }
             break;
         }
         case TargetRoute::Unsupported:
-            return false;
+            return std::nullopt;
     }
     return (flags & kIgnoreCtrlC) != 0;
+}
+
+std::uint32_t parent_pid(void* process) {
+    const NtQueryInformationProcessFn query = query_process_fn();
+    ProcessBasicInformation info{};
+    if (query == nullptr ||
+        query(static_cast<HANDLE>(process), kProcessBasicInformation, &info, sizeof(info), nullptr) < 0) {
+        return 0;
+    }
+    return static_cast<std::uint32_t>(info.parent_pid);
 }
 
 std::uint32_t target_pid(void* process) {
     return GetProcessId(static_cast<HANDLE>(process));
 }
 
-bool process_start_time(void* process, std::uint64_t& out) {
+bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited) {
     FILETIME created{};
-    FILETIME exited{};
+    FILETIME ended{};
     FILETIME kernel{};
     FILETIME user{};
-    if (!GetProcessTimes(static_cast<HANDLE>(process), &created, &exited, &kernel, &user)) {
+    if (!GetProcessTimes(static_cast<HANDLE>(process), &created, &ended, &kernel, &user)) {
         return false;
     }
     out = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+    if (exited != nullptr) {
+        *exited = (static_cast<std::uint64_t>(ended.dwHighDateTime) << 32) | ended.dwLowDateTime;
+    }
     return true;
+}
+
+namespace {
+
+/*
+ * The start of SYSTEM_PROCESS_INFORMATION, which NtQuerySystemInformation returns for SystemProcessInformation, one
+ * for each process. Microsoft documents the call, the class and the other fields used here, but not create_time: it is
+ * in the bytes called Reserved1, so list_process_starts checks it.
+ */
+struct SystemProcessInformation {
+    ULONG next_entry_offset; /* 0 in the last one */
+    ULONG number_of_threads;
+    std::uint64_t reserved[3];
+    std::uint64_t create_time;
+    std::uint64_t user_time;
+    std::uint64_t kernel_time;
+    USHORT image_name_length;
+    USHORT image_name_maximum_length;
+    void* image_name;
+    LONG base_priority;
+    ULONG_PTR pid;
+};
+static_assert(offsetof(SystemProcessInformation, create_time) == 32);
+static_assert(offsetof(SystemProcessInformation, image_name_length) == 56); /* 8 + Reserved1[48] */
+static_assert(offsetof(SystemProcessInformation, pid) == (sizeof(void*) == 8 ? 80 : 68));
+
+constexpr int kSystemProcessInformation = 5;
+constexpr LONG kInfoLengthMismatch = static_cast<LONG>(0xC0000004); /* STATUS_INFO_LENGTH_MISMATCH */
+
+using NtQuerySystemInformationFn = LONG(WINAPI*)(int, PVOID, ULONG, PULONG);
+
+/* Fills `buffer` with those structures. Returns their length in bytes, 0 if the call fails. */
+ULONG query_processes(std::vector<std::uint64_t>& buffer) {
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto query =
+        ntdll == nullptr
+            ? nullptr
+            : wk::common::function_cast<NtQuerySystemInformationFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
+    /* The first call, with no buffer, asks for the size; processes can start between two calls. */
+    for (int attempt = 0; query != nullptr && attempt < 5; ++attempt) {
+        const auto given = static_cast<ULONG>(buffer.size() * sizeof(std::uint64_t));
+        ULONG size = 0;
+        const LONG status = query(kSystemProcessInformation, buffer.data(), given, &size);
+        if (status != kInfoLengthMismatch) {
+            return status >= 0 && size <= given ? size : 0;
+        }
+        buffer.resize(size / sizeof(std::uint64_t) + 8192); /* 64 KiB more than it needs */
+    }
+    return 0;
+}
+
+} // namespace
+
+bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
+    out.clear();
+    try {
+        std::vector<std::uint64_t> buffer;
+        const ULONG size = query_processes(buffer);
+        const auto* const bytes = reinterpret_cast<const unsigned char*>(buffer.data());
+        SystemProcessInformation info{};
+        for (std::size_t at = 0; at + sizeof(info) <= size; at += info.next_entry_offset) {
+            std::memcpy(&info, bytes + at, sizeof(info));
+            out.push_back(ProcessStart{static_cast<std::uint32_t>(info.pid), info.create_time});
+            if (info.next_entry_offset == 0) {
+                break;
+            }
+        }
+        /* create_time isn't documented: trusted only while it is right about this process. */
+        std::uint64_t self = 0;
+        const auto right = [&self](const ProcessStart& start) {
+            return start.pid == GetCurrentProcessId() && start.started == self;
+        };
+        if (process_start_time(GetCurrentProcess(), self) && std::any_of(out.begin(), out.end(), right)) {
+            return true;
+        }
+    } catch (...) { /* std::bad_alloc: not known, as when the call fails */
+        out.clear();
+        return false;
+    }
+    out.clear();
+    return false;
 }
 
 /* This process's machine and WOW64 state never change, so they are looked up once. */
@@ -465,10 +592,29 @@ unsigned short native_machine_uncached() {
             return native;
         }
     }
-    return 0;
+    return native_machine_without_wow64_2();
 }
 
 } // namespace
+
+unsigned short native_machine_without_wow64_2() {
+    static const auto get_native_fn = load_kernel32<GetNativeSystemInfoFn>("GetNativeSystemInfo");
+    if (const auto get_native = get_native_fn) {
+        SYSTEM_INFO info{};
+        get_native(&info);
+        return machine_of_architecture(info.wProcessorArchitecture);
+    }
+    return 0;
+}
+
+unsigned short running_machine_without_wow64_2(void* process) {
+    static const auto is_wow64_fn = load_kernel32<IsWow64ProcessFn>("IsWow64Process");
+    BOOL wow64 = FALSE;
+    if (is_wow64_fn != nullptr && is_wow64_fn(static_cast<HANDLE>(process), &wow64)) {
+        return machine_from_wow64(native_machine_without_wow64_2(), wow64 != FALSE);
+    }
+    return 0;
+}
 
 unsigned short native_machine() {
     static const unsigned short cached = native_machine_uncached();
@@ -504,7 +650,7 @@ unsigned short running_machine(void* process) {
          */
         return native == kMachineArm64 ? 0 : native;
     }
-    return 0;
+    return running_machine_without_wow64_2(handle);
 }
 
 unsigned short self_machine() {
@@ -516,7 +662,7 @@ TargetRoute route_to_target(void* process) {
     const unsigned short caller = self_machine();
     const unsigned short target = running_machine(process);
     const unsigned short native = native_machine();
-    /* WOW64 state matters only when neither machine type is known (Windows without IsWow64Process2). */
+    /* WOW64 state matters only when neither machine type is known (both queries failed). */
     const bool types_known = caller != 0 || target != 0;
     const bool caller_wow64 = !types_known && self_is_wow64();
     const bool target_wow64 = !types_known && process_is_wow64(process);
@@ -530,9 +676,10 @@ TargetRoute route_to_target(void* process) {
     return TargetRoute::Unsupported;
 }
 
-HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
-    std::wstring path;
-    std::wstring mode_argument;
+namespace {
+
+/* The helper's file, and the arguments that make it a helper. Returns 0, or the error that kept it from being found. */
+std::uint32_t find_helper(HelperProgram program, std::wstring& path, std::wstring& mode_argument) {
     if (g_self_helper && program == HelperProgram::Native) {
         /*
          * The command-line tool is its own native helper: the same build, so the protocol always
@@ -540,7 +687,7 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
          */
         static const PathOrError self = module_path(nullptr);
         if (self.error != 0) {
-            return {false, self.error, 0};
+            return self.error;
         }
         path = self.path;
         mode_argument = std::wstring(wk::common::kHelperModeArgument) + L" ";
@@ -548,9 +695,33 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
     if (path.empty()) {
         std::wstring directory;
         if (const std::uint32_t error = helper_directory(directory); error != 0) {
-            return {false, error, 0};
+            return error;
         }
         path = directory + (program == HelperProgram::X86 ? L"wk-helper-x86.exe" : native_helper_name());
+    }
+    return 0;
+}
+
+} // namespace
+
+std::uint32_t missing_helper_error(HelperProgram program) {
+    std::wstring path;
+    std::wstring mode_argument;
+    if (const std::uint32_t error = find_helper(program, path, mode_argument); error != 0) {
+        return error;
+    }
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return 0;
+    }
+    const DWORD error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? error : 0;
+}
+
+HelperResult run_helper(HelperProgram program, const std::wstring& args, std::uint32_t extra_wait_ms) {
+    std::wstring path;
+    std::wstring mode_argument;
+    if (const std::uint32_t error = find_helper(program, path, mode_argument); error != 0) {
+        return {false, error, 0};
     }
     /* The protocol version goes first, so a helper from another version refuses (helper_codes.hpp). */
     std::wstring command_line =
@@ -611,6 +782,12 @@ unsigned short native_machine() {
 unsigned short running_machine(void*) {
     return 0;
 }
+unsigned short native_machine_without_wow64_2() {
+    return 0;
+}
+unsigned short running_machine_without_wow64_2(void*) {
+    return 0;
+}
 unsigned short self_machine() {
     return 0;
 }
@@ -632,20 +809,36 @@ WaitState poll_target(void*) {
 bool target_exited(void*) {
     return false;
 }
+std::uint32_t parent_pid(void*) {
+    return 0;
+}
 std::uint32_t target_pid(void*) {
     return 0;
 }
-bool process_start_time(void*, std::uint64_t&) {
+bool process_start_time(void*, std::uint64_t&, std::uint64_t*) {
+    return false;
+}
+bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
+    out.clear();
     return false;
 }
 bool is_console_program(void*) {
     return false;
 }
+bool may_refuse_messages(void*) {
+    return true;
+}
 bool is_gui_program(void*) {
     return false;
 }
-bool ignores_ctrl_c(void*) {
-    return false;
+std::uint32_t image_subsystem(void*) {
+    return 0;
+}
+std::optional<bool> ignores_ctrl_c(void*) {
+    return std::nullopt;
+}
+std::uint32_t missing_helper_error(HelperProgram) {
+    return 0;
 }
 HelperResult run_helper(HelperProgram, const std::wstring&, std::uint32_t) {
     return {false, 0, 0};
