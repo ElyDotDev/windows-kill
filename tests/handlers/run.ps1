@@ -293,27 +293,20 @@ Add-Recipe 'scheduled task, End skips finally' "$task end" '' '^$' @{
 }
 
 # Luanti, with the test game in luanti\: a world of its own for each case, with a file in it once the server is up,
-# and another from its shutdown hook.
+# and another from its shutdown hook. Its Windows build is a GUI program: --console gives it a console (this script's).
 $heading = 'Stop a game server'
 $send = Get-RecipeCommand $heading
 $server = "`"$luanti`" --server --gameid wktest --world `"<LOG>.world`" --port 31<N> --logfile `"<LOG>.luanti`""
 $up = { param($case) Test-Path "$($case.log).world\ready.txt" }
 $saved = { param($log) (Test-Path "$log.world\shutdown.txt") -and (Test-Path "$log.world\env_meta.txt") }
-Add-Recipe 'game server, Luanti' $server $send '^$' @{ ready = $up; check = $saved; limit = 70 }
-Add-Recipe 'game server, Luanti, no window' $server $send '^$' @{
-    ready = $up; check = $saved; limit = 70; console = 0x8000000
-}
-Add-Recipe 'game server, Luanti, no console' $server $send '^$' @{ ready = $up; check = $saved; limit = 70; console = 8 }
-Add-Recipe 'game server, Luanti, ended by force instead' $server '-SIGKILL --allow-terminate --wait=5000' '^$' @{
-    ready = $up; check = { param($log) -not (Test-Path "$log.world\shutdown.txt") }
-}
-Add-Recipe 'game server, Luanti ignores Ctrl+Break' $server '-SIGBREAK --wait=5000' '^$' @{
-    ready = $up; exit = 8; stays = $true; limit = 3
-}
+$unsaved = { param($log) -not (Test-Path "$log.world\shutdown.txt") }
 Add-Recipe 'game server, Luanti --console' "$server --console" $send '^$' @{ ready = $up; check = $saved; limit = 70 }
 Add-Recipe 'game server, Luanti --console ignores Ctrl+Break' "$server --console" '-SIGBREAK --wait=5000' '^$' @{
     ready = $up; exit = 8; stays = $true; limit = 3
 }
+Add-Recipe 'game server, Luanti without a console is ended unsaved' $server $send '^$' @{ ready = $up; check = $unsaved }
+Add-Recipe 'game server, Luanti, ended by force instead' "$server --console" '-SIGKILL --allow-terminate --wait=5000' `
+    '^$' @{ ready = $up; check = $unsaved }
 
 $send = Get-RecipeCommand 'Stop a program that has no window'
 $want = '^SIGINT handler; atexit$'

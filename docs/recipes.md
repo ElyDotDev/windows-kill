@@ -13,7 +13,7 @@ Ctrl+C stops the running command and runs `finally` (Windows PowerShell 5.1 and 
 
 ## Stop a scheduled task so its script finishes
 
-Task Scheduler's End ends the task's program at once: tried with `schtasks /End`, a PowerShell script's `finally` block didn't run. To let the script finish, have it write its PID when it starts:
+Task Scheduler's End ends the task's program at once: tried with `schtasks /End`, a PowerShell script's `finally` block didn't run, and the script exited with code 1067 (`ERROR_PROCESS_ABORTED`). To let the script finish, have it write its PID when it starts:
 
 ```powershell
 Set-Content "$env:TEMP\my-task.pid" $PID # at the top of the task's script
@@ -50,9 +50,9 @@ Many console servers (game servers, databases, build daemons) save their state w
 windows-kill -SIGINT --wait=60000 --force-after=55000 <pid>
 ```
 
-A game server that saves on Ctrl+C gets it this way whether its console window is shown, hidden or missing. Server managers often stop servers by their window instead: WindowsGSM, for one, [types Ctrl+C into the server's console window](https://github.com/WindowsGSM/WindowsGSM/blob/3459bb6087b9ccf00d5179fe834aee4e5b3fad56/WindowsGSM/GameServer/CE.cs#L104-L117) after bringing it to the front, and for a server started without a window calls `CloseMainWindow()`, which [does nothing for a process with no main window](https://learn.microsoft.com/dotnet/api/system.diagnostics.process.closemainwindow). windows-kill needs neither the window nor the keyboard (see [Stop a program that has no window](#stop-a-program-that-has-no-window)).
+A console server that saves on Ctrl+C gets it this way whether its console window is shown, hidden or missing (see [Stop a program that has no window](#stop-a-program-that-has-no-window)). Server managers often stop servers by their window instead: WindowsGSM, for one, [types Ctrl+C into the server's console window](https://github.com/WindowsGSM/WindowsGSM/blob/3459bb6087b9ccf00d5179fe834aee4e5b3fad56/WindowsGSM/GameServer/CE.cs#L104-L117) after bringing it to the front, and for a server started without a window calls `CloseMainWindow()`, which [does nothing for a process with no main window](https://learn.microsoft.com/dotnet/api/system.diagnostics.process.closemainwindow). windows-kill needs neither the window nor the keyboard.
 
-Tried with a Luanti 5.18.1 server: after Ctrl+C its shutdown hooks ran and it saved the world, in a console window of its own, with a hidden one (`CREATE_NO_WINDOW`) and with no console at all (`DETACHED_PROCESS`); ended by force, it didn't. Send Ctrl+C, not Ctrl+Break, unless your server's documentation says otherwise: Luanti [takes no notice of Ctrl+Break](https://github.com/luanti-org/luanti/blob/5.18.1/src/porting.cpp#L145-L167), and a program without a Ctrl+Break handler is ended at once.
+A server built as a GUI program needs a console for this. Luanti's Windows build is one: tried with Luanti 5.18.1, a server with no console was ended by the Ctrl+C at once, with no shutdown hooks and nothing saved (exit code 0xC000013A, and windows-kill's note that the target is a GUI program). Started with `--console`, which [attaches it to its parent's console, or opens one](https://github.com/luanti-org/luanti/blob/5.18.1/src/porting.cpp#L843-L856), it ran its shutdown hooks and saved the world on Ctrl+C; ended by force, it didn't. So try your server once: exit code 0xC000013A after Ctrl+C means it didn't save. Send Ctrl+C, not Ctrl+Break, unless your server's documentation says otherwise: Luanti [takes no notice of Ctrl+Break](https://github.com/luanti-org/luanti/blob/5.18.1/src/porting.cpp#L145-L167), and a program without a Ctrl+Break handler is ended at once.
 
 ## Stop a program that has no window
 
@@ -60,7 +60,7 @@ Tried with a Luanti 5.18.1 server: after Ctrl+C its shutdown hooks ran and it sa
 windows-kill -SIGINT --wait=10000 <pid>
 ```
 
-A console program started with its console hidden (`CREATE_NO_WINDOW`, or .NET's `CreateNoWindow = true`) or with no console at all (`DETACHED_PROCESS`) still gets Ctrl+C, and its handlers run: windows-kill starts a thread in it at Windows' Ctrl handler, which needs no window and no console (see [Programs without a console](signals.md#programs-without-a-console)). Tried with a Python program with a `SIGINT` handler, started both ways. What works through a window has nothing to work with here: `CloseMainWindow()` returns `false`, and `SIGTERM`, with no window to close, gives the program the console close event instead.
+A console program started with its console hidden (`CREATE_NO_WINDOW`, or .NET's `CreateNoWindow = true`) or with no console at all (`DETACHED_PROCESS`) still gets Ctrl+C, and its handlers run: windows-kill starts a thread in it at Windows' Ctrl handler, which needs no window and no console (see [Programs without a console](signals.md#programs-without-a-console)). Tried with a Python program with a `SIGINT` handler, started both ways. This is about console programs: a GUI program with no console may be ended at once instead (see [Stop a game server](#stop-a-game-server-with-or-without-a-console-window)). What works through a window has nothing to work with here: `CloseMainWindow()` returns `false`, and `SIGTERM`, with no window to close, gives the program the console close event instead.
 
 ## Stop PostgreSQL without a recovery at the next start
 
@@ -80,7 +80,7 @@ windows-kill -SIGBREAK --wait=60000 --force-after=55000 <pid>
 
 `llama-server` takes Ctrl+C and Ctrl+Break the same way ([its console handler](https://github.com/ggml-org/llama.cpp/blob/b13714/tools/server/server.cpp#L412-L416)): it shuts down, and with `--cache-disk` it [saves its prompt cache to disk](https://github.com/ggml-org/llama.cpp/blob/b13714/tools/server/README.md#prompt-cache-on-disk) first, so the next start doesn't process the same prompts again. Ended by force, it loses what was only in RAM. Send Ctrl+Break: a server started in a new process group, as launchers often start it, ignores Ctrl+C, but not Ctrl+Break. Send it once: a second one ends the server at once.
 
-Tried with llama.cpp b13714 (the CPU build) and a 19 MB model, after one prompt: Ctrl+Break and Ctrl+C each left the prompt in the `--cache-disk` folder, also with the server in a new process group for Ctrl+Break; a forced end left nothing there.
+Tried with llama.cpp b13714 (the CPU build) and a 19 MB model, after one prompt: Ctrl+Break and Ctrl+C each left the prompt in the `--cache-disk` folder; a forced end left nothing there. In a new process group on its parent's console, the server ignored Ctrl+C and saved on Ctrl+Break.
 
 ## Close a desktop app (Electron, WinForms, WPF) the way the user would
 
