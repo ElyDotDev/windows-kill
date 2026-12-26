@@ -141,7 +141,8 @@ public sealed record KillOptions
     /// <summary>The delivery methods to try, in the library's order; null for the default.</summary>
     public Methods? Methods { get; init; }
 
-    /// <summary>Write each delivery attempt to stderr.</summary>
+    /// <summary>Write each delivery attempt to stderr, or give it to the function set with
+    /// <see cref="ProcessKiller.SetTrace"/>.</summary>
     public bool Trace { get; init; }
 
     /// <summary>Trees only: signal the descendants, not the process itself. With none, the tree fails with
@@ -193,6 +194,55 @@ public sealed record KillResult
     /// ended it at once (exit code 0xC000013A), with no chance to save. <see cref="Signal.Term"/> asks it to close.
     /// Added in 4.0.0-beta.16.</summary>
     public bool GuiProgram { get; init; }
+}
+
+/// <summary>What a traced attempt came to (<see cref="TraceEvent.Outcome"/>). Added in 4.0.0-beta.22.</summary>
+public enum TraceOutcome
+{
+    /// <summary>The signal was sent, or this attempt ended the process.</summary>
+    Delivered = 0,
+    /// <summary>The method doesn't apply here, or lacks what it needs; nothing was sent.</summary>
+    NotAttempted = 1,
+    /// <summary>It was tried and failed: nothing was sent, or it didn't end the process.</summary>
+    Failed = 2,
+    /// <summary>Asked for, but the target may still refuse (as <see cref="KillResult.Requested"/>).</summary>
+    Requested = 3,
+    /// <summary>A helper's outcome is unknown: the signal may have been sent.</summary>
+    Unknown = 4,
+}
+
+/// <summary>One line of the debug trace (<see cref="KillOptions.Trace"/>), as the function given to
+/// <see cref="ProcessKiller.SetTrace"/> gets it: an attempt with one method, a forced end, a cmd.exe ended at its
+/// question, or a service stop. The C header's wk_trace_event says what each field holds for each. Added in
+/// 4.0.0-beta.22.</summary>
+public sealed record TraceEvent
+{
+    /// <summary>The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has
+    /// none.</summary>
+    public int ProcessId { get; init; }
+
+    /// <summary>What this attempt was to send; null for a service stop, which sends none.</summary>
+    public Signal? Signal { get; init; }
+
+    /// <summary>The method: <see cref="Methods.Terminate"/> for a forced end, <see cref="Methods.Service"/> for a
+    /// service stop.</summary>
+    public Methods Method { get; init; }
+
+    /// <summary>What the attempt came to.</summary>
+    public TraceOutcome Outcome { get; init; }
+
+    /// <summary>The attempt's own Windows error, 0 if none is known.</summary>
+    public int Win32Error { get; init; }
+
+    /// <summary>As <see cref="KillResult.OthersMayHaveReceived"/>, for this attempt alone.</summary>
+    public bool OthersMayHaveReceived { get; init; }
+
+    /// <summary>As <see cref="KillResult.ProcessNotEnded"/>, for this attempt alone.</summary>
+    public bool ProcessNotEnded { get; init; }
+
+    /// <summary>The line stderr would get, without its end. For people to read: its words can change in any
+    /// release.</summary>
+    public string Text { get; init; } = "";
 }
 
 /// <summary>What <see cref="ProcessKiller.Explain"/> says of one method.</summary>
@@ -677,6 +727,56 @@ public static class ProcessKiller
         var handle = TreeHandleOf(process); // read here, so a remote process throws at once
         var processId = process.Id;
         return OnOwnThread(() => KillTree(processId, handle, signal, options, cancellationToken));
+    }
+
+    private static volatile Action<TraceEvent>? _trace;
+    private static readonly object TraceLock = new();
+
+    /// <summary>Gives the debug trace's lines (<see cref="KillOptions.Trace"/>) to <paramref name="callback"/> instead
+    /// of stderr, for a program that has no stderr to look at, such as a GUI program or a service; null goes back to
+    /// stderr. There is one for the whole process: it replaces the one before. Added in 4.0.0-beta.22.
+    /// <para>It runs on the thread that sends, before the call returns: the caller's, or for the async methods, the
+    /// thread they run on. When several threads send, it runs on several at once. An exception from it is dropped: that
+    /// line is lost, and the send goes on. It must not call this class (a traced send in it would call it again), and
+    /// should return quickly: the send waits for it, so the next process of a tree gets its signal later. A send
+    /// already running may still call the one before for a moment after this returns.</para></summary>
+    /// <exception cref="InvalidOperationException">windows_kill.dll is another version than the package.</exception>
+    public static unsafe void SetTrace(Action<TraceEvent>? callback)
+    {
+        ThrowIfVersionProblem();
+        lock (TraceLock) // both together, or two calls at once could leave them apart
+        {
+            _trace = callback;
+            Native.wk_set_trace(callback != null ? &OnTrace : null, IntPtr.Zero);
+        }
+    }
+
+    // What the library calls, on the thread that sends. No exception may leave it: the library is in the middle of a
+    // send, and the runtime would end the process.
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+    private static unsafe void OnTrace(Native.TraceEvent* e, IntPtr context)
+    {
+        var callback = _trace;
+        if (callback == null)
+            return; // taken away since this line began
+        try
+        {
+            callback(new TraceEvent
+            {
+                ProcessId = (int)e->Pid,
+                Signal = e->Signal == 0 ? null : (Signal)e->Signal,
+                Method = (Methods)e->Method,
+                Outcome = (TraceOutcome)e->Outcome,
+                Win32Error = (int)e->Win32Error,
+                OthersMayHaveReceived = (e->Notes & Native.NoteOthersMayHaveReceived) != 0,
+                ProcessNotEnded = (e->Notes & Native.NoteProcessNotEnded) != 0,
+                Text = Marshal.PtrToStringUTF8(e->Text) ?? "",
+            });
+        }
+        catch (Exception)
+        {
+            // dropped, as SetTrace says
+        }
     }
 
     private static void ThrowIfVersionProblem()

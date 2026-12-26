@@ -97,6 +97,36 @@ func TestCtrlCAndTheWait(t *testing.T) {
 	}
 }
 
+func TestTheTraceGoesToSetTracesFunctionDuringTheCall(t *testing.T) {
+	cmd := ping(t)
+	pid := uint32(cmd.Process.Pid)
+	var lines []TraceEvent // no lock: the function runs on this goroutine, before Kill returns
+	if err := SetTrace(func(e TraceEvent) {
+		if e.PID == pid {
+			lines = append(lines, e)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := Kill(context.Background(), pid, SigInt, &Options{Trace: true, Wait: 10 * time.Second})
+	if err := SetTrace(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !out.Exited {
+		t.Fatalf("%+v %v", out, err)
+	}
+	var delivered []TraceEvent
+	for _, e := range lines {
+		if e.Outcome == TraceDelivered {
+			delivered = append(delivered, e)
+		}
+	}
+	if len(delivered) != 1 || delivered[0].Method != out.Method || delivered[0].Signal != SigInt ||
+		!strings.HasPrefix(delivered[0].Text, "[windows-kill] method=") {
+		t.Fatalf("%+v", lines)
+	}
+}
+
 func TestShutdownThroughKernel32(t *testing.T) {
 	cmd := ping(t) // it handles Ctrl+C and Ctrl+Break only: the shutdown event ends it
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigShutdown, &Options{Wait: 10 * time.Second})

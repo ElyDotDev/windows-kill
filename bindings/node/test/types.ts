@@ -73,6 +73,12 @@ async function accepted(): Promise<void> {
   await killTree(1234, 'SIGINT', { allowConsoleWide: false, closeEndsProcess: false });
   const alive: boolean = windowsKill.exists(1234) && exists({ pid: 1234 });
   use(alive);
+  windowsKill.setTrace((e: wk.TraceEvent) => {
+    const outcome: wk.TraceOutcome = e.outcome;
+    const method: wk.KillMethod | 'service' | null = e.method;
+    use(outcome, method, e.text);
+  });
+  windowsKill.setTrace(null);
   const explained: wk.KillExplanation = explain(1234, 'SIGINT', { breakIfCtrlCIgnored: true, methods: ['kernel32'] });
   const check: wk.KillCheck = explained.helper.check;
   const firstMethod: wk.KillMethod | null = windowsKill.explain(child).method;

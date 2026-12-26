@@ -26,7 +26,7 @@ windows-kill is one C library with a C API ([include/windows_kill.h](../include/
 
 ## The debug trace
 
-With `WK_FLAG_DEBUG_TRACE` (`--trace`) the library writes a line for each attempt: one per method tried, a forced end, a `cmd.exe` ended at its question, and a service stop. Every line goes through one function, `trace` in `src/core/dispatch.cpp`, which gives it to the callback set with `wk_set_trace`, or to stderr. It reads the callback and its context as a pair under a lock, and calls it with no lock held; so must its callers, since a callback, or a full stderr pipe, can take any time. The helpers write no trace, and an explanation has no attempts.
+With `WK_FLAG_DEBUG_TRACE` (`--trace`) the library writes a line for each attempt: one per method tried, a forced end, a `cmd.exe` ended at its question, and a service stop. Every line goes through one function, `trace` in `src/core/dispatch.cpp`, which gives it to the callback set with `wk_set_trace`, or to stderr. It reads the callback and its context as a pair under a lock, and calls it with no lock held; so must its callers, since a callback, or a full stderr pipe, can take any time. The helpers write no trace, and an explanation has no attempts. The packages set it through their own `set_trace`/`setTrace`/`SetTrace`: .NET, Go, Java, Python and Rust run the program's function on the thread that sends, as the library calls it, and catch what it throws. The npm addon never calls JavaScript from there: a traced call collects its lines in a thread-local list (`on_trace` in `addon.cpp`) and returns them with its result, and `kill.ts` gives them to the function on the JavaScript thread.
 
 ## An explanation
 

@@ -8,12 +8,14 @@ run while a call blocks.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ._version import LIBRARY_VERSION
 
@@ -130,6 +132,24 @@ class Outcome:
     forced: bool = False  # still running at force_after_ms, and SIGKILL succeeded
 
 
+class TraceEvent(ctypes.Structure):
+    """wk_trace_event: one line of the debug trace."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("pid", ctypes.c_uint32),
+        ("signal", ctypes.c_int32),
+        ("method", ctypes.c_uint32),
+        ("outcome", ctypes.c_int32),
+        ("win32_error", ctypes.c_uint32),
+        ("notes", ctypes.c_uint32),
+        ("text", ctypes.c_char_p),
+    ]
+
+
+_TRACE_FN = ctypes.CFUNCTYPE(None, ctypes.POINTER(TraceEvent), ctypes.c_void_p)  # wk_trace_fn, __cdecl
+
+
 @dataclass
 class TreeOutcome:
     status: int = WK_OK  # of opening the process and listing its descendants
@@ -202,6 +222,9 @@ class _Library:
         self.reason_string = dll.wk_reason_string
         self.reason_string.argtypes = [i32]
         self.reason_string.restype = ctypes.c_char_p
+        self.set_trace = dll.wk_set_trace
+        self.set_trace.argtypes = [_TRACE_FN, ctypes.c_void_p]
+        self.set_trace.restype = None
 
 
 _lock = threading.Lock()
@@ -399,3 +422,29 @@ def tree(
     finally:
         lib.free_results(entries)
     return out
+
+
+_trace: Callable[[TraceEvent], object] | None = None
+_trace_lock = threading.Lock()
+
+
+def _deliver(event: Any, _context: object) -> None:
+    """What the library calls, on the thread that sends, with the GIL taken by ctypes. Nothing may leave it: the
+    library is in the middle of a send."""
+    callback = _trace
+    if callback is not None:
+        with contextlib.suppress(Exception):  # dropped, as set_trace says; the send goes on
+            callback(event.contents)
+
+
+# One for the life of the process, never freed: a send already under way may still call it after set_trace(None).
+_on_trace = _TRACE_FN(_deliver)
+
+
+def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
+    """wk_set_trace: the debug trace's lines to callback, or (None) to stderr again."""
+    global _trace
+    lib = library()
+    with _trace_lock:  # the two together, or two calls at once could leave them apart
+        _trace = callback
+        lib.set_trace(_on_trace if callback is not None else None, None)
