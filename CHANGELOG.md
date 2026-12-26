@@ -130,6 +130,7 @@ Still a beta: details may change before 4.0.0.
 - More search words in the packages' keywords and tags: sigterm, taskkill, terminate and graceful where they fit, and tree-kill, child-process and subprocess in npm and Python. The Rust crate, which may have five, now has ctrl-c, signal, kill, sigterm and graceful-shutdown.
 - New page, docs/stoppable-programs.md: how to make a program stop cleanly on Windows on Ctrl+C, Ctrl+Break, the close and shutdown events and `WM_CLOSE`, with a handler and its traps for C and C++, .NET, Go, Java, Node.js, Python, Rust and PowerShell.
 - New recipes in docs/recipes.md: interrupt a command in a PowerShell or Python session and keep the session; stop a program behind a launcher (a venv's `python.exe`, a PyInstaller one-file program); test what a program does at shutdown with `SIGSHUTDOWN`; stop a Playwright web server so its shutdown runs; stop a Windows container's app with a preStop hook. `tests/handlers` runs the first three.
+- New Agent Skill for AI coding agents, skills/stopping-windows-processes: how to stop a process on Windows safely with windows-kill. It picks the process the agent started, never one found by name, nor the agent itself or its parents, asks with Ctrl+C or a window close before it forces, and reads the exit code or `--json`. It isn't one of the repository's own contributor skills in `.claude/skills/`.
 - docs/recipes.md has recipes for game servers (and ones built as GUI programs, which need a console), programs with no window, PostgreSQL, `llama-server`, kiosk restarts, a Windows service's child processes, scheduled tasks (Task Scheduler's End skips a script's `finally`), asyncio and Node.js worker threads, and `q` on ffmpeg's stdin. Each was tried on a Windows runner.
 
 ### Build
@@ -161,6 +162,7 @@ Still a beta: details may change before 4.0.0.
 - A release starts only when all of CI has passed on its commit, and waits for a run that is still going. Before anything is published, every package is tested on ARM64 as shipped; before, only the zip, the npm package and the wheel were. Its jobs have time limits too.
 - The tool that builds the Python wheels is checked by its hash (`hatchling`, and what it needs), like CI's other Python tools. Before, the release downloaded it by its version only.
 - The packages' tests on Windows wait until a program they started is ready, not a fixed time that a slow machine can outlast. For `ping` that is its first reply: it prints its header before it sets its Ctrl handler. A Rust or .NET test that fails no longer leaves its processes running.
+- CI runs Application Verifier once a week, with the mutation tests: every test of the x64 and x86 builds, with its handle, heap, lock, memory, TLS, exception, thread-pool, leak and SRW lock checks on each program they start, both helpers and the command line among them. It fails on a crash or a stop that isn't a known one, and keeps the logs, dumps and PDBs when it fails.
 
 ## 4.0.0-beta.21
 
