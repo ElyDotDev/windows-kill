@@ -27,6 +27,8 @@ function ConvertTo-Result($json, [string]$typeName) {
     foreach ($p in $json.PSObject.Properties) {
         $value = $p.Value
         if ($p.Name -eq 'processes') { $value = @($value | ForEach-Object { ConvertTo-Result $_ 'WindowsKill.KillResult' }) }
+        if ($p.Name -eq 'methods') { $value = ConvertTo-Result $value 'WindowsKill.MethodChecks' }
+        if ($typeName -eq 'WindowsKill.MethodChecks') { $value = ConvertTo-Result $value 'WindowsKill.MethodCheck' }
         $properties[(ConvertTo-PascalCase $p.Name)] = $value
     }
     [pscustomobject]$properties
@@ -341,4 +343,84 @@ function Test-Process {
     }
 }
 
-Export-ModuleMember -Function Send-ProcessSignal, Send-ServiceStop, Test-Process
+function Get-ProcessSignalExplanation {
+    <#
+    .SYNOPSIS
+    Tells what Send-ProcessSignal would do, and why, without sending anything.
+
+    .DESCRIPTION
+    Looks at the process and says what Send-ProcessSignal with the same -Signal and options would do: which method
+    would go first, why the others wouldn't, whether the process ignores Ctrl+C, and the Status and Reason the send
+    would give. Nothing is sent, no helper started and no process ended. It runs windows-kill.exe --explain --json and
+    returns its result: Sent (always false), Pid, Signal, WouldSend (the signal that would go, $null if none), Status,
+    Method, Reason, Win32Error, Machine (x64, x86, arm64, arm or $null), Program (gui, console or $null),
+    CtrlCIgnored ($null: unknown), OthersOnConsole ('not-checked'), and Methods: Kernel32, Helper, Window and
+    Terminate, each with Check (not-tried, passed, unsure or refused), Reason and Win32Error. A send that would fail
+    is the answer, not an error. Status ok means only that nothing seen would stop it: 'unsure' marks a method only
+    the attempt can tell about. No promise: the process can change before a send. Added in 4.0.0-beta.22.
+
+    .PARAMETER Id
+    The process ID. Process objects from Get-Process bind to it from the pipeline.
+
+    .PARAMETER Signal
+    As for Send-ProcessSignal.
+
+    .EXAMPLE
+    Get-ProcessSignalExplanation 1234 SIGINT
+
+    .EXAMPLE
+    (Get-ProcessSignalExplanation 1234 SIGINT).Methods.Helper.Check
+    #>
+    [CmdletBinding()]
+    [OutputType('WindowsKill.KillExplanation')]
+    param(
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
+        [ValidateRange(1, [int]::MaxValue)]
+        [int[]]$Id,
+        [Parameter(Position = 1)]
+        [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
+        [string]$Signal = 'SIGTERM',
+        [switch]$AllowConsoleWide,
+        [switch]$AllowEndSession,
+        [switch]$AllowThreadQuit,
+        [switch]$BreakIfCtrlCIgnored,
+        [switch]$CtrlCExitCode,
+        [ValidateRange(0.001, 3600)]
+        [double]$CloseEndsProcess = -1,
+        [ValidateNotNullOrEmpty()]
+        [ValidateSet('kernel32', 'helper', 'window', 'terminate')]
+        [string[]]$Method
+    )
+    begin {
+        if (-not (Test-Path -LiteralPath $script:Exe)) {
+            throw "windows-kill: $($script:Exe) is missing; reinstall the module."
+        }
+        $options = [System.Collections.Generic.List[string]]::new()
+        $options.Add('--explain')
+        $options.Add("-$($Signal.ToUpperInvariant())")
+        $options.Add('--json')
+        if ($Signal -eq 'SIGKILL') { $options.Add('--allow-terminate') } # as Send-ProcessSignal
+        if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
+        if ($AllowEndSession) { $options.Add('--allow-end-session') }
+        if ($AllowThreadQuit) { $options.Add('--allow-thread-quit') }
+        if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ctrl-c-ignored') }
+        if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
+        if ($Method) { $options.Add("--method=$(($Method -join ',').ToLowerInvariant())") }
+        if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
+            $options.Add("--close-ends-process=$([math]::Ceiling($CloseEndsProcess * 1000))")
+        }
+    }
+    process {
+        foreach ($processId in $Id) {
+            $run = Invoke-WindowsKill ((@($options) + "$processId") -join ' ')
+            # The exit code is the one the send would fail with: the answer, not an error.
+            if ($run.Stdout.Trim()) {
+                ConvertTo-Result ($run.Stdout | ConvertFrom-Json) 'WindowsKill.KillExplanation'
+                continue
+            }
+            $PSCmdlet.WriteError((New-WindowsKillError "process $processId" $run.Code $null $run.Stderr))
+        }
+    }
+}
+
+Export-ModuleMember -Function Send-ProcessSignal, Send-ServiceStop, Test-Process, Get-ProcessSignalExplanation

@@ -359,7 +359,7 @@ void print_help() {
                 "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
                 "                     code it would fail with. No promise: the process can change.\n"
                 "                     Not with --wait, --force-after, --tree, --descendants-only,\n"
-                "                     --service, --trace, -0, a search or -\n"
+                "                     --service, --trace or -0\n"
                 "  --trace            print each delivery attempt to stderr\n"
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
                 "                     code is the same\n"
@@ -1501,12 +1501,14 @@ int run(int argc, char* argv[]) {
     const bool search = port != 0 || search_text[0] != nullptr || search_text[1] != nullptr ||
                         search_text[2] != nullptr || search_text[3] != nullptr;
     const bool from_stdin = pid_text != nullptr && std::strcmp(pid_text, "-") == 0;
-    if (explain &&
-        (service != nullptr || tree || children || end_prompt || wait_requested || force_after_ms >= 0 ||
-         (flags & WK_FLAG_DEBUG_TRACE) != 0 || (signal != nullptr && signal->sig == 0) || search || from_stdin)) {
+    if (explain && (service != nullptr || tree || children || end_prompt || wait_requested || force_after_ms >= 0 ||
+                    (flags & WK_FLAG_DEBUG_TRACE) != 0 || (signal != nullptr && signal->sig == 0))) {
         std::fprintf(stderr, "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
-                             "--descendants-only, --end-batch-prompt, --service, --trace, -0, a search or -. Use -h "
-                             "for help.\n");
+                             "--descendants-only, --end-batch-prompt, --service, --trace or -0. Use -h for help.\n");
+        return kUsage;
+    }
+    if (explain && (search || from_stdin)) {
+        std::fprintf(stderr, "--explain explains one send to one pid: not with a search or -. Use -h for help.\n");
         return kUsage;
     }
     if (search && pid_text != nullptr) {

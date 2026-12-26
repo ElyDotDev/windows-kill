@@ -195,6 +195,73 @@ public sealed record KillResult
     public bool GuiProgram { get; init; }
 }
 
+/// <summary>What <see cref="ProcessKiller.Explain"/> says of one method.</summary>
+public enum KillCheck
+{
+    /// <summary>Not enabled for this send, or the process couldn't be opened.</summary>
+    NotTried = 0,
+    /// <summary>Nothing seen would stop it.</summary>
+    Passed = 1,
+    /// <summary>The same, but only the attempt tells whether it works.</summary>
+    Unsure = 2,
+    /// <summary>It would not send: <see cref="MethodCheck.Reason"/> or <see cref="MethodCheck.Win32Error"/> says why.</summary>
+    Refused = 3,
+}
+
+/// <summary>One method's check in a <see cref="KillExplanation"/>.</summary>
+public sealed record MethodCheck
+{
+    /// <summary>What the check found.</summary>
+    public KillCheck Check { get; init; }
+
+    /// <summary><see cref="KillCheck.Refused"/>: why, unless <see cref="Win32Error"/> says it.</summary>
+    public KillReason Reason { get; init; }
+
+    /// <summary><see cref="KillCheck.Refused"/>: the Windows error, such as 5 (access denied); 0 if none.</summary>
+    public int Win32Error { get; init; }
+}
+
+/// <summary>What <see cref="ProcessKiller.Kill(int, Signal, KillOptions?, CancellationToken)"/> would do with the same
+/// arguments, as the library's wk_explain tells; nothing was sent. No promise: the process can change before a send.
+/// Added in 4.0.0-beta.22.</summary>
+public sealed record KillExplanation
+{
+    /// <summary>What the send would give, when it would succeed: the method that would go first, and
+    /// <see cref="KillResult.Requested"/>, <see cref="KillResult.CtrlCIgnored"/>, <see cref="KillResult.SentBreak"/> and
+    /// <see cref="KillResult.GuiProgram"/> as it would set them. That means only that nothing seen would stop it: look at
+    /// that method's check, which is <see cref="KillCheck.Unsure"/> when only the attempt can tell. Null when the send
+    /// would fail.</summary>
+    public KillResult? Result { get; init; }
+
+    /// <summary>What the send is known to throw; null if nothing seen would stop it.</summary>
+    public WindowsKillException? Error { get; init; }
+
+    /// <summary>What the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14C), _ARM64 (0xAA64), ...;
+    /// 0: unknown.</summary>
+    public int Machine { get; init; }
+
+    /// <summary>2: a GUI program; 3: a console program; 0: unknown.</summary>
+    public int Subsystem { get; init; }
+
+    /// <summary>Whether the process ignores Ctrl+C, whatever the signal; null: unknown.</summary>
+    public bool? IgnoresCtrlC { get; init; }
+
+    /// <summary>Null: not checked (always so in this version).</summary>
+    public bool? OthersOnConsole { get; init; }
+
+    /// <summary>The kernel32 method's check. The methods go in this order: kernel32, helper, window, terminate.</summary>
+    public MethodCheck Kernel32 { get; init; } = new();
+
+    /// <summary>The helper method's check.</summary>
+    public MethodCheck Helper { get; init; } = new();
+
+    /// <summary>The window method's check.</summary>
+    public MethodCheck Window { get; init; } = new();
+
+    /// <summary>The terminate method's check.</summary>
+    public MethodCheck Terminate { get; init; } = new();
+}
+
 /// <summary>A signal that wasn't sent, or a tree that couldn't be listed. With <see cref="KillStatus.System"/> the signal
 /// may have been sent all the same: the <see cref="Result"/>'s <see cref="KillResult.Method"/> is then the method whose
 /// outcome is unknown (its helper timed out, say), and sending again could signal the process twice. With
@@ -365,6 +432,62 @@ public static class ProcessKiller
             Native.StatusOk or (int)KillStatus.Permission => true,
             (int)KillStatus.NoSuchProcess => false,
             _ => throw new WindowsKillException((KillStatus)status, processId, (KillReason)r.Reason, (int)r.Win32Error),
+        };
+    }
+
+    /// <summary>What <see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> would do with the same arguments,
+    /// and why; nothing is sent, no helper started and no process ended. The process is opened and read. A send that
+    /// would fail is the answer (<see cref="KillExplanation.Error"/>), not an exception of this call.
+    /// <see cref="KillOptions.Wait"/>, <see cref="KillOptions.ForceAfter"/> and <see cref="KillOptions.Trace"/> don't apply,
+    /// as nothing is sent. Added in 4.0.0-beta.22.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is negative or
+    /// too long, or <see cref="KillOptions.CloseEndsProcess"/> is zero.</exception>
+    public static KillExplanation Explain(int processId, Signal signal, KillOptions? options = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(processId);
+        var (opts, _) = Raw(signal, options);
+        ThrowIfVersionProblem();
+        var e = new Native.Explanation { StructSize = (uint)Marshal.SizeOf<Native.Explanation>() };
+        Native.wk_explain((uint)processId, (int)signal, ref opts, ref e);
+        return Explained(e, processId);
+    }
+
+    private static MethodCheck Check(Native.MethodCheck c) =>
+        new() { Check = (KillCheck)Math.Min(c.Check, (uint)KillCheck.Refused), Reason = (KillReason)c.Reason, Win32Error = (int)c.Win32Error };
+
+    private static KillExplanation Explained(Native.Explanation e, int processId)
+    {
+        KillResult? result = null;
+        WindowsKillException? error = null;
+        try
+        {
+            result = Result(new Native.ProcessResult
+            {
+                Pid = (uint)processId,
+                Status = e.Status,
+                MethodUsed = e.Method,
+                Win32Error = e.Win32Error,
+                Reason = e.Reason,
+                Notes = e.Notes,
+                Exited = -1,
+            });
+        }
+        catch (WindowsKillException failed)
+        {
+            error = failed;
+        }
+        return new KillExplanation
+        {
+            Result = result,
+            Error = error,
+            Machine = (int)e.Machine,
+            Subsystem = (int)e.Subsystem,
+            IgnoresCtrlC = e.IgnoresCtrlC < 0 ? null : e.IgnoresCtrlC != 0,
+            OthersOnConsole = e.OthersOnConsole < 0 ? null : e.OthersOnConsole != 0,
+            Kernel32 = Check(e.Kernel32),
+            Helper = Check(e.Helper),
+            Window = Check(e.Window),
+            Terminate = Check(e.Terminate),
         };
     }
 

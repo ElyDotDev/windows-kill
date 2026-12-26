@@ -3,6 +3,7 @@
 import type * as types from './kill.js';
 import {
   exists,
+  explain,
   kill,
   killSync,
   killTree,
@@ -24,6 +25,7 @@ interface WindowsKillModule {
    */
   (options?: LegacyOptions): LegacyKill;
   exists: typeof exists;
+  explain: typeof explain;
   kill: typeof kill;
   killSync: typeof killSync;
   killTree: typeof killTree;
@@ -36,6 +38,7 @@ interface WindowsKillModule {
 
 const cjs: WindowsKillModule = Object.assign(windowsKill, {
   exists,
+  explain,
   kill,
   killSync,
   killTree,
@@ -58,6 +61,10 @@ declare namespace cjs {
   export type KillTreeOptions = types.KillTreeOptions;
   export type KillSyncOptions = types.KillSyncOptions;
   export type KillTreeSyncOptions = types.KillTreeSyncOptions;
+  export type ExplainOptions = types.ExplainOptions;
+  export type KillCheck = types.KillCheck;
+  export type KillMethodCheck = types.KillMethodCheck;
+  export type KillExplanation = types.KillExplanation;
   export type KillResult = types.KillResult;
   export type KillDelivered = types.KillDelivered;
   export type KillNotDelivered = types.KillNotDelivered;

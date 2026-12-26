@@ -6,7 +6,14 @@
 import type { ChildProcess } from 'node:child_process';
 import { constants } from 'node:os';
 import { debuglog } from 'node:util';
-import { loadNative, type Cancelable, type NativeOutcome, type NativeTree } from './native.js';
+import {
+  loadNative,
+  type Cancelable,
+  type NativeCheck,
+  type NativeExplanation,
+  type NativeOutcome,
+  type NativeTree,
+} from './native.js';
 
 // NODE_DEBUG=windows-kill: each call's outcome, and the library's trace of each delivery attempt.
 const debug = debuglog('windows-kill');
@@ -255,6 +262,64 @@ export type KillTreeResult =
       /** Descendants this process can't open (an elevated process, say): not signaled. */
       unopened: number;
     });
+
+/** The options of explain: those of killSync that shape the send. */
+export type ExplainOptions = Omit<KillSyncOptions, 'wait' | 'forceAfter' | 'reject' | 'trace'>;
+
+/**
+ * What explain says of one method: 'not-tried' (not enabled for this send, or the process couldn't be opened),
+ * 'passed' (nothing seen would stop it), 'unsure' (the same, but only the attempt tells whether it works), or
+ * 'refused' (it would not send: reason or win32Error says why).
+ */
+export type KillCheck = 'not-tried' | 'passed' | 'unsure' | 'refused';
+
+/** One method's check in a KillExplanation. */
+export interface KillMethodCheck {
+  check: KillCheck;
+  /** 'refused': why, unless win32Error says it. */
+  reason: KillReason | null;
+  /** 'refused': the Windows error, such as 5 (access denied); 0 if none. */
+  win32Error: number;
+}
+
+/**
+ * What kill() would do with the same arguments, as the library's wk_explain tells; nothing was sent. ok means only
+ * that nothing seen would stop the send: look at the check of `method`, which is 'unsure' when only the attempt can
+ * tell. No promise: the process can change before a send (added in 4.0.0-beta.22).
+ */
+export interface KillExplanation {
+  /** Nothing seen would stop the send (status 'ok' or 'requested'). */
+  ok: boolean;
+  /** SIGTERM: the close request would be posted, and the app may still refuse it. */
+  requested: boolean;
+  pid: number;
+  signal: string | number;
+  /** The method that would go first; null if none would. */
+  method: KillMethod | null;
+  /** The status the send would give: an error is one it is known to give. */
+  status: KillStatus;
+  reason: KillReason | null;
+  win32Error: number;
+  /** SIGINT would be delivered, but the process ignores Ctrl+C, so nothing would happen. */
+  ctrlCIgnored: boolean;
+  /** breakIfCtrlCIgnored: SIGBREAK would go instead of SIGINT. */
+  sentBreak: boolean;
+  /** A console signal would go to a GUI program (see KillResult's guiProgram). */
+  guiProgram: boolean;
+  /** What the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14c), _ARM64 (0xaa64), ...; 0: unknown. */
+  machine: number;
+  /** 2: a GUI program; 3: a console program; 0: unknown. */
+  subsystem: number;
+  /** Whether the process ignores Ctrl+C, whatever the signal; null: unknown. */
+  ignoresCtrlC: boolean | null;
+  /** null: not checked (always so in this version). */
+  othersOnConsole: boolean | null;
+  /** The methods' checks, in the order they would be tried. */
+  kernel32: KillMethodCheck;
+  helper: KillMethodCheck;
+  window: KillMethodCheck;
+  terminate: KillMethodCheck;
+}
 
 /**
  * A WindowsKillError's code. Node's own where process.kill has one; ETIMEDOUT after `wait`; ENOTSUP for
@@ -1157,6 +1222,80 @@ export function exists(target: KillTarget): boolean {
     return false;
   }
   throw errorFor(result) ?? new WindowsKillError('ERR_WINDOWS_KILL_SYSTEM', 'kill: no answer', result.pid, result);
+}
+
+const checkNames: readonly KillCheck[] = ['not-tried', 'passed', 'unsure', 'refused'];
+
+function methodCheck(c: NativeCheck): KillMethodCheck {
+  return { check: checkNames[c.check] ?? 'refused', reason: reasonNames[c.reason] ?? null, win32Error: c.win32Error };
+}
+
+/** What the package answers itself, as sendBlocking does: nothing is known of the process. */
+function nothingKnown(status: number): NativeExplanation {
+  const none = { check: 0, reason: 0, win32Error: 0 };
+  return {
+    status,
+    method: 0,
+    win32Error: 0,
+    reason: 0,
+    notes: 0,
+    machine: 0,
+    subsystem: 0,
+    ignoresCtrlC: -1,
+    othersOnConsole: -1,
+    kernel32: none,
+    helper: none,
+    window: none,
+    terminate: none,
+  };
+}
+
+/**
+ * What kill(target, signal, options) would do, and why; nothing is sent, no helper started and no process ended. The
+ * process is opened and read. A send that would fail is the answer, not an error: this throws only for wrong
+ * arguments (signal 0: use exists). Windows only: throws a WindowsKillError ENOTSUP elsewhere, where kill() is
+ * process.kill(). The library's wk_explain (added in 4.0.0-beta.22).
+ */
+export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: ExplainOptions): KillExplanation {
+  const request = prepare(target, signal, options, false, true);
+  if (request.waitMs >= 0) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'explain is about the send: it takes no wait or forceAfter');
+  }
+  if (request.signal === 0) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'explain does not take signal 0: exists() checks that a process exists');
+  }
+  if (!isWindows) {
+    throw notOnThisPlatform('explain is supported on Windows only', request.pid);
+  }
+  // Wrong arguments first, then the process, as in sendBlocking.
+  const e =
+    request.wkSignal === undefined
+      ? nothingKnown(statusInvalidArgument)
+      : hasExited(target)
+        ? nothingKnown(2)
+        : loadNative().explain(request.pid, request.wkSignal, request.methods, request.flags, request.closeEndMs);
+  const status = statusNames[e.status] ?? 'system';
+  return {
+    ok: status === 'ok' || status === 'requested',
+    requested: status === 'requested',
+    pid: request.pid,
+    signal: request.signal,
+    method: bitMethods.get(e.method) ?? null,
+    status,
+    reason: reasonNames[e.reason] ?? null,
+    win32Error: e.win32Error,
+    ctrlCIgnored: (e.notes & noteCtrlCIgnored) !== 0,
+    sentBreak: (e.notes & noteSentBreak) !== 0,
+    guiProgram: (e.notes & noteGuiProgram) !== 0,
+    machine: e.machine,
+    subsystem: e.subsystem,
+    ignoresCtrlC: e.ignoresCtrlC < 0 ? null : e.ignoresCtrlC !== 0,
+    othersOnConsole: e.othersOnConsole < 0 ? null : e.othersOnConsole !== 0,
+    kernel32: methodCheck(e.kernel32),
+    helper: methodCheck(e.helper),
+    window: methodCheck(e.window),
+    terminate: methodCheck(e.terminate),
+  };
 }
 
 /**

@@ -30,6 +30,32 @@ export interface NativeTree {
   entries: NativeOutcome[];
 }
 
+/** One method's check in a NativeExplanation (wk_method_check). */
+export interface NativeCheck {
+  check: number;
+  reason: number;
+  win32Error: number;
+}
+
+/** wk_explanation, as the addon reports it. */
+export interface NativeExplanation {
+  status: number;
+  method: number;
+  win32Error: number;
+  reason: number;
+  notes: number;
+  machine: number;
+  subsystem: number;
+  /** 1: yes; 0: no; -1: unknown. */
+  ignoresCtrlC: number;
+  /** -1: not checked. */
+  othersOnConsole: number;
+  kernel32: NativeCheck;
+  helper: NativeCheck;
+  window: NativeCheck;
+  terminate: NativeCheck;
+}
+
 export interface Native {
   send(
     pid: number,
@@ -84,6 +110,8 @@ export interface Native {
   ): Cancelable<NativeOutcome>;
   /** wk_process_exists: signal 0. Nothing is sent. */
   exists(pid: number): NativeOutcome;
+  /** wk_explain: what a send would do. Nothing is sent. */
+  explain(pid: number, signal: number, methods: number, flags: number, closeEndMs: number): NativeExplanation;
   version(): string;
   /** The command line (addon/cli.cpp) with these arguments, after the program's name; returns its exit code. */
   cli(args: string[]): number;
