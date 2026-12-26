@@ -86,6 +86,20 @@ bool set_dacl(const std::wstring& dacl) {
     return set;
 }
 
+/* Turns off SeDebugPrivilege in this process's token, where it's on (inherited from an elevated caller that turned it
+   on): with it, this process would open itself whatever its DACL says. */
+void debug_privilege_off() {
+    HANDLE token = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
+        TOKEN_PRIVILEGES off{};
+        off.PrivilegeCount = 1;
+        if (LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &off.Privileges[0].Luid)) {
+            AdjustTokenPrivileges(token, FALSE, &off, 0, nullptr, nullptr);
+        }
+        CloseHandle(token);
+    }
+}
+
 bool can_open(DWORD access) {
     const HANDLE self = OpenProcess(access, FALSE, GetCurrentProcessId());
     if (self != nullptr) {
@@ -146,6 +160,7 @@ int wmain(int argc, wchar_t* argv[]) {
         return 4;
     }
 
+    debug_privilege_off();
     const bool sync = can_open(SYNCHRONIZE);
     const bool query = can_open(PROCESS_QUERY_LIMITED_INFORMATION);
     const bool terminate = can_open(PROCESS_TERMINATE);
