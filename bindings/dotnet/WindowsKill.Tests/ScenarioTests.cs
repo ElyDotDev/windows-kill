@@ -14,8 +14,8 @@ using Xunit;
 namespace WindowsKill.Tests;
 
 // The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
-// WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere they
-// pass without sending anything. Each runs the target of its own architecture: a caller of another one takes other paths.
+// WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere they're
+// skipped, or fail with WK_SCENARIOS_REQUIRED (CI; the adapter's xUnit.FailSkips hides a skip, and passes). Each runs the target of its own architecture: a caller of another one takes other paths.
 public class ScenarioTests
 {
     static readonly string? Targets = Environment.GetEnvironmentVariable("WK_SCENARIO_TARGETS");
@@ -24,6 +24,12 @@ public class ScenarioTests
         ? null
         : Path.Combine(Targets, System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
             "wk_scenario_target.exe");
+
+    sealed class ScenarioTheoryAttribute : TheoryAttribute
+    {
+        public ScenarioTheoryAttribute() => Skip =
+            Target == null && Environment.GetEnvironmentVariable("WK_SCENARIOS_REQUIRED") == null ? "WK_SCENARIO_TARGETS is not set" : null;
+    }
 
     static JsonElement[] Load()
     {
@@ -51,14 +57,11 @@ public class ScenarioTests
     }
 
     // No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
-    [Theory]
+    [ScenarioTheory]
     [MemberData(nameof(Names))]
     public void Scenario(string name)
     {
-        if (Target == null)
-        {
-            return;
-        }
+        Assert.True(Target != null, "WK_SCENARIO_TARGETS is not set");
         var s = Load().Single(x => x.GetProperty("name").GetString() == name);
         string Text(string key) => s.GetProperty(key).ToString();
         bool Has(string key) => s.TryGetProperty(key, out _);

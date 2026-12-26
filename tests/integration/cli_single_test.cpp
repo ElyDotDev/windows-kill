@@ -8,8 +8,12 @@
  *   - It carries the app icon (icon group 1), as Explorer shows it.
  *   - The helper mode refuses a missing or wrong protocol version (kHelperProtocolMismatch).
  *   - -SIGINT --method=helper reaches a child alone on its console: only the helper mode can do that.
+ *   - The line scripts read after a send ("Signal sent successfully. type: ... | pid: ... | method: ..."), exactly,
+ *     for SIGINT, SIGTERM (its "Request sent" line) and SIGKILL, each to a child of its own.
  *   - In a 64-bit x64 build, a 32-bit target: --method=kernel32 needs wk-helper-x86.exe, which isn't
  *     there, so nothing is sent (exit 6); the default methods reach it through the helper mode.
+ *   - In a 64-bit x64 build, -SIGCLOSE --close-ends-process when the process couldn't be ended (a stand-in for
+ *     wk-helper-x86.exe says so): exit 8 and an error while it runs, exit 0 and no error once it has exited.
  *   - In a 64-bit x64 build, through a symbolic link to the built CLI (as winget makes), the
  *     kernel32 method still finds wk-helper-x86.exe next to the real file. Skipped where this account
  *     can't create a link (no administrator rights or Developer Mode), or without that helper.
@@ -19,7 +23,8 @@
 #include <windows.h>
 
 #include <cstdio>
-#include <cstring>
+#include <cwchar>
+#include <iterator>
 #include <string>
 
 #include "../../src/common/helper_codes.hpp"
@@ -44,36 +49,45 @@ long run_cli(const std::wstring& exe, const std::wstring& args) {
     return code;
 }
 
-/* Runs the CLI with its stdout in `out` (a file), with no console; returns its exit code (-1 on a timeout). */
-long run_cli_to_file(const std::wstring& exe, const std::wstring& args, const std::wstring& out) {
-    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
-    const HANDLE file = CreateFileW(out.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS,
-                                    FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return -2;
+/*
+ * Starts a wk_ctrl_child on a console of its own and sends to it with the CLI: `args` with the child's PID for %lu.
+ * Checks exit 0, the whole output (`said`, with the PID for %lu) and, as `signaled`, whether the child's handler ran.
+ */
+bool check_send(const std::wstring& cli, const std::wstring& child_exe, const std::wstring& dir, const wchar_t* args,
+                const char* said, bool signaled) {
+    const std::wstring marker = dir + L"\\child-signaled.txt";
+    const std::wstring ready = dir + L"\\child-ready.txt";
+    const std::wstring out = dir + L"\\cli-sent.txt";
+    DeleteFileW(marker.c_str());
+    DeleteFileW(ready.c_str());
+    Child child;
+    if (!launch(child_exe, L"\"" + marker + L"\" \"" + ready + L"\"", CREATE_NEW_CONSOLE, child)) {
+        std::fprintf(stderr, "could not start the child\n");
+        return false;
     }
-    std::wstring command = L"\"" + exe + L"\" " + args;
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdOutput = file;
-    startup.hStdError = file;
-    PROCESS_INFORMATION info{};
-    const BOOL started = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                                        nullptr, &startup, &info);
-    CloseHandle(file);
-    if (!started) {
-        return -2;
+    DWORD pid = 0;
+    if (!read_pid(ready, kReadyTimeoutMs, pid)) {
+        std::fprintf(stderr, "the child did not start\n");
+        TerminateProcess(child.info.hProcess, 1);
+        release(child);
+        return false;
     }
-    DWORD code = 0;
-    const bool exited = WaitForSingleObject(info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0;
-    if (!exited) {
-        TerminateProcess(info.hProcess, 1);
+    wchar_t command[128] = {0};
+    std::swprintf(command, std::size(command), args, static_cast<unsigned long>(pid));
+    char expected[160] = {0};
+    std::snprintf(expected, sizeof(expected), said, static_cast<unsigned long>(pid));
+    const long code = run_cli_to_file(cli, command, out);
+    std::string text = take_text(out);
+    std::erase(text, '\r');
+    const long child_exit = wait_for_exit(child, kExitTimeoutMs);
+    const bool got = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
+    std::printf("windows-kill %ls: exit=%ld, child exit=%ld, signaled=%s, output: %s", command, code, child_exit,
+                got ? "yes" : "no", text.c_str());
+    if (child_exit == -1) {
+        TerminateProcess(child.info.hProcess, 1);
     }
-    GetExitCodeProcess(info.hProcess, &code);
-    CloseHandle(info.hThread);
-    CloseHandle(info.hProcess);
-    return exited ? static_cast<long>(code) : -1;
+    release(child);
+    return code == 0 && text == expected && got == signaled && child_exit != -1;
 }
 
 #if defined(_M_X64) || defined(__x86_64__)
@@ -98,13 +112,6 @@ bool start_cmd32(const std::wstring& cmd32, const std::wstring& ready, Child& ta
     }
     Sleep(kSettleMs); /* and back at its prompt */
     return true;
-}
-
-void end_process(DWORD pid) {
-    if (HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, pid)) {
-        TerminateProcess(p, 1);
-        CloseHandle(p);
-    }
 }
 #endif
 
@@ -152,19 +159,11 @@ int wmain(int argc, wchar_t* argv[]) {
      * comes back as wk\u0022\u005c\u00e9. */
     const std::wstring json_out = dir + L"\\cli-json-escaped.txt";
     const long escaped = run_cli_to_file(cli, L"--json \"--service=wk\\\"\\\u00e9\"", json_out);
-    const HANDLE json_file =
-        CreateFileW(json_out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    char json[512] = {0};
-    DWORD json_read = 0;
-    if (json_file != INVALID_HANDLE_VALUE) {
-        ReadFile(json_file, json, sizeof(json) - 1, &json_read, nullptr);
-        CloseHandle(json_file);
-    }
-    DeleteFileW(json_out.c_str());
-    std::printf("--json with an odd service name: exit=%ld %s", escaped, json);
+    const std::string json = take_text(json_out);
+    std::printf("--json with an odd service name: exit=%ld %s", escaped, json.c_str());
     CHECK(escaped == 2);
-    CHECK(std::strstr(json, "{\"ok\":false,\"requested\":false,\"service\":\"wk\\u0022\\u005c\\u00e9\",") == json);
-    CHECK(std::strstr(json, "\"status\":\"invalid-argument\",\"win32_error\":123,") != nullptr);
+    CHECK(json.starts_with("{\"ok\":false,\"requested\":false,\"service\":\"wk\\u0022\\u005c\\u00e9\","));
+    CHECK(json.find("\"status\":\"invalid-argument\",\"win32_error\":123,") != std::string::npos);
 
     /* The app icon is built in: icon group 1, the one Explorer shows. Read as data, so any bitness loads. */
     bool has_icon = false;
@@ -185,34 +184,15 @@ int wmain(int argc, wchar_t* argv[]) {
     CHECK(no_protocol == expected_mismatch);
     CHECK(wrong_protocol == expected_mismatch);
 
-    /* Ctrl+C through the console method, which runs the helper: the CLI itself, in helper mode. */
-    const std::wstring marker = dir + L"\\child-signaled.txt";
-    const std::wstring ready = dir + L"\\child-ready.txt";
-    DeleteFileW(marker.c_str());
-    DeleteFileW(ready.c_str());
-    Child child;
-    if (!launch(child_exe, L"\"" + marker + L"\" \"" + ready + L"\"", CREATE_NEW_CONSOLE, child)) {
-        std::fprintf(stderr, "could not start the child\n");
-        return 1;
-    }
-    DWORD child_pid = 0;
-    if (!read_pid(ready, kReadyTimeoutMs, child_pid)) {
-        std::fprintf(stderr, "the child did not start\n");
-        TerminateProcess(child.info.hProcess, 1);
-        release(child);
-        return 1;
-    }
-    const long helper_exit = run_cli(cli, L"-SIGINT " + std::to_wstring(child_pid) + L" --method=helper");
-    const long child_exit = wait_for_exit(child, kExitTimeoutMs);
-    const bool child_got = GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES;
-    std::printf("--method=helper exit=%ld child exit=%ld signaled=%s\n", helper_exit, child_exit,
-                child_got ? "yes" : "no");
-    CHECK(helper_exit == 0);
-    CHECK(child_got);
-    if (child_exit == -1) {
-        TerminateProcess(child.info.hProcess, 1);
-    }
-    release(child);
+    /* Ctrl+C through the console method, which runs the helper: the CLI itself, in helper mode. Then the line scripts
+       read, for a Ctrl event, SIGTERM and SIGKILL. */
+    CHECK(check_send(cli, child_exe, dir, L"-SIGINT %lu --method=helper",
+                     "Signal sent successfully. type: SIGINT | pid: %lu | method: helper\n", true));
+    /* SIGTERM to a console program is the close event, asked of the program: "Request sent", not "successfully". */
+    CHECK(check_send(cli, child_exe, dir, L"-SIGTERM %lu",
+                     "Request sent (the app may still refuse). type: SIGTERM | pid: %lu | method: window\n", true));
+    CHECK(check_send(cli, child_exe, dir, L"-SIGKILL %lu --allow-terminate",
+                     "Signal sent successfully. type: SIGKILL | pid: %lu | method: terminate\n", false));
 
 #if defined(_M_X64) || defined(__x86_64__)
     /* A 32-bit target. wk-helper-x86.exe isn't in the folder, so the kernel32 method can't run. */
@@ -239,12 +219,40 @@ int wmain(int argc, wchar_t* argv[]) {
         CHECK(kernel32_exit == 6);
         CHECK(alive);
         CHECK(default_exit == 0);
-        end_process(target.info.dwProcessId);
+        TerminateProcess(target.info.hProcess, 1);
         release(target);
+
+        /* The close event sent, but the process not ended: the stand-in helper leaves it running with 1, and has ended
+           it with 2. */
+        const std::wstring built_dir = built_cli.substr(0, built_cli.find_last_of(L"\\/") + 1);
+        const std::wstring stand_in = dir + L"\\wk-helper-x86.exe";
+        CHECK(CopyFileW((built_dir + L"wk_end_failed_helper.exe").c_str(), stand_in.c_str(), FALSE));
+        Child close_target;
+        if (!start_cmd32(cmd32, ready32, close_target)) {
+            std::fprintf(stderr, "could not start the 32-bit cmd.exe for the close check\n");
+            return 1;
+        }
+        const std::wstring close_out = dir + L"\\cli-close.txt";
+        const std::wstring close = L"-SIGCLOSE --method=kernel32 --wait=0 " +
+                                   std::to_wstring(close_target.info.dwProcessId) + L" --close-ends-process=";
+        const long running_exit = run_cli_to_file(cli, close + L"1", close_out);
+        const std::string running = take_text(close_out);
+        const long gone_exit = run_cli_to_file(cli, close + L"2", close_out);
+        const std::string gone = take_text(close_out);
+        std::printf("not ended, still running: exit=%ld\n%snot ended, but exited: exit=%ld\n%s", running_exit,
+                    running.c_str(), gone_exit, gone.c_str());
+        CHECK(running_exit == 8);
+        CHECK(running.find("still running and could not be ended (win32 error 5)") != std::string::npos);
+        CHECK(gone_exit == 0);
+        CHECK(gone.find("Signal sent successfully.") != std::string::npos);
+        CHECK(gone.find("has exited.") != std::string::npos);
+        CHECK(gone.find("could not be ended") == std::string::npos);
+        TerminateProcess(close_target.info.hProcess, 1);
+        release(close_target);
+        DeleteFileW(stand_in.c_str());
 
         /* A link to the built CLI, whose folder has wk-helper-x86.exe: the helper is found next to the real file.
            On a target of its own, so the check doesn't rest on the one above surviving its Ctrl+C. */
-        const std::wstring built_dir = built_cli.substr(0, built_cli.find_last_of(L"\\/") + 1);
         const std::wstring link_dir = dir + L"-link";
         const std::wstring link = link_dir + L"\\windows-kill.exe";
         CreateDirectoryW(link_dir.c_str(), nullptr);
@@ -269,7 +277,7 @@ int wmain(int argc, wchar_t* argv[]) {
             std::printf("32-bit target through a link: --method=kernel32 exit=%ld\n", link_exit);
             CHECK(link_exit == 0);
             DeleteFileW(link.c_str());
-            end_process(link_target.info.dwProcessId);
+            TerminateProcess(link_target.info.hProcess, 1);
             release(link_target);
         }
     }

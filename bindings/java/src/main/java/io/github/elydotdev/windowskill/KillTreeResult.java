@@ -13,7 +13,7 @@ public final class KillTreeResult {
         this.unopened = unopened;
     }
 
-    /** Deepest process first, the process itself last. */
+    /** Deepest process first, then the process itself, then children that a forced end found later. */
     public List<KillTreeEntry> processes() {
         return processes;
     }

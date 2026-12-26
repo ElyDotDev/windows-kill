@@ -39,12 +39,44 @@ permissions:
   contents: read
 
 jobs:
+  # All of CI must have passed on this very commit: the run that the push to develop started, or one by hand. A pull
+  # request's run doesn't count, since it leaves jobs out. A dry run only says how it stands.
+  ci-passed:
+    name: CI passed on this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      actions: read
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - name: Wait for CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in {1..90}; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=100" \
+              --jq '[.workflow_runs[] | select(.event != "pull_request") | .conclusion // "running"] | join(" ")')
+            echo "CI on $GITHUB_SHA: ${runs:-no run}"
+            case " $runs " in
+              *" success "*) exit 0 ;;
+              *" running "*) [ "$PUBLISH" = true ] || break; sleep 60 ;;
+              *) break ;;
+            esac
+          done
+          [ "$PUBLISH" = true ] || { echo "::notice::CI has not passed on this commit; a release would stop here."; exit 0; }
+          echo "::error::CI has not passed on this commit. Run it (gh workflow run ci.yml --ref $GITHUB_REF_NAME), then run this job again."
+          exit 1
+
   # The release zips' ARM64 build is cross-compiled on x64 below; this builds the same commit on an
   # ARM64 machine and runs the library's tests there, and the release waits for it. The npm package and
   # the wheel are tested on ARM64 in verify-arm64, as shipped.
   test-arm64:
     name: Test ARM64 on ARM64
+    needs: ci-passed
     runs-on: windows-11-arm
+    timeout-minutes: 30
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -75,11 +107,15 @@ jobs:
     name: Build and draft the release
     needs: test-arm64
     runs-on: windows-latest
+    timeout-minutes: 120 # about 13 without signing, which waits up to an hour for its approval
     permissions:
       contents: write     # create the release
       id-token: write     # sign the provenance attestation
       attestations: write # store it
       actions: read       # SignPath reads this run's details and downloads the unsigned artifact
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
+      WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -170,6 +206,22 @@ jobs:
       - name: Package
         shell: pwsh
         run: ./scripts/package-release.ps1 -Build build-msvc -Out dist -Tag $env:TAG
+      # The shared scenarios' target (tests/vectors/scenarios.json), as in ci.yml, for the packages' tests below, all
+      # x64; and the exe the npm command is compared with. A test program: it stays in scenario-targets/ and its own artifact, which nothing is packed from.
+      - name: The shared scenarios' target
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force scenario-targets/x64 | Out-Null
+          Copy-Item build-msvc/x64/Release/wk_scenario_target.exe scenario-targets/x64
+          Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
+          Add-Content $env:GITHUB_ENV "WK_CLI_EXE=$env:GITHUB_WORKSPACE\build-msvc\x64\Release\windows-kill.exe"
+      # The ARM64 one, for verify-arm64 only. A week: enough to run that job again after a failure.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arm64-scenario-target
+          path: build-msvc/arm64/Release/wk_scenario_target.exe
+          if-no-files-found: error
+          retention-days: 7
       # The npm package: the addon and helpers of each architecture (each checked to be there and built
       # for its machine), tested here on x64, packed into dist/ next to the zips and added to
       # SHA256SUMS.txt.
@@ -227,10 +279,10 @@ jobs:
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             $env:WK_WHEEL_PLATFORM = $pair[1] # '' (the pure wheel) unsets it
-            python -m build --wheel --outdir wheels
+            python -m build --wheel --no-isolation --outdir wheels
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          python -m pip install --force-reinstall (Get-Item wheels/*-win_amd64.whl).FullName
+          python -m pip install --force-reinstall --no-deps --only-binary :all: (Get-Item wheels/*-win_amd64.whl).FullName # nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -250,6 +302,8 @@ jobs:
       # the zips, and SHA256SUMS.txt.
       - name: Rust, Go and .NET packages
         shell: pwsh
+        env:
+          WK_SCENARIOS_REQUIRED: '1' # .NET: without their target the shared scenarios fail, not skip
         run: |
           $arches = @(
             @{ Build = 'x64'; Wheel = 'win_amd64'; Rust = 'x86_64'; Go = 'amd64'; NuGet = 'win-x64' },
@@ -269,7 +323,7 @@ jobs:
           Copy-Item -Recurse include bindings/rust/native/
           Copy-Item -Recurse src/core, src/common bindings/rust/native/src/
           Push-Location bindings/rust
-          cargo test -- --test-threads=1
+          cargo test -- --test-threads=1 --include-ignored # the shared scenarios, which fail without their target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo package --allow-dirty --list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -398,12 +452,16 @@ jobs:
           if ($env:TAG.Contains('-')) { $options += '--prerelease' }
           gh release create $env:TAG @files @options
 
-  # The ARM64 files this release ships, as built and signed in `release` (the zip, the npm package and the
-  # wheel), tested on an ARM64 machine before anything is published.
+  # The ARM64 files this release ships, as built and signed in `release` (the zip and every package), tested on an ARM64
+  # machine before anything is published.
   verify-arm64:
     name: Test the shipped ARM64 files on ARM64
     needs: release
     runs-on: windows-11-arm
+    timeout-minutes: 30
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
+      WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
@@ -423,6 +481,14 @@ jobs:
         with:
           name: python-wheels
           path: shipped
+      # For the packages' tests below, laid out as in ci.yml.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arm64-scenario-target
+          path: scenario-targets/arm64
+      - name: The shared scenarios' target
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "WK_SCENARIO_TARGETS=$env:GITHUB_WORKSPACE\scenario-targets"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false # a release never restores a cache another branch could have written
@@ -449,7 +515,8 @@ jobs:
           if (-not $child.WaitForExit(15000)) { $child.Kill(); throw 'the Node.js process did not exit after SIGBREAK' }
           $got = (Get-Content $log -Raw).Trim()
           if ($got -ne "$($child.Id) SIGBREAK") { throw "logged '$got'" }
-      # The package's own tests, run on the shipped dist/ and prebuilds/ instead of a build.
+      # The package's own tests, run on the shipped dist/ and prebuilds/ instead of a build, its command compared with
+      # the zip's exe.
       - name: npm package
         working-directory: bindings/node
         shell: pwsh
@@ -460,7 +527,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item -Recurse -Force dist, prebuilds -ErrorAction SilentlyContinue
           Copy-Item -Recurse "$env:RUNNER_TEMP/package/dist", "$env:RUNNER_TEMP/package/prebuilds" .
+          $env:WK_CLI_EXE = (Get-ChildItem "$env:RUNNER_TEMP/zip" -Recurse -Filter windows-kill.exe | Select-Object -First 1).FullName
           npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The shipped .tgz itself, installed as a user's project gets it, and its windows-kill command run.
+          $app = "$env:RUNNER_TEMP/npm-app"
+          New-Item -ItemType Directory $app | Out-Null
+          Set-Content "$app/package.json" '{ "name": "wk-npm-app", "private": true }'
+          # The .tgz this run built and ships, which has no dependencies.
+          npm install --prefix $app --no-audit --no-fund --ignore-scripts (Get-Item ../../shipped/*.tgz).FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$app/node_modules/.bin/windows-kill.cmd" --version
+          if ($LASTEXITCODE -ne 0) { throw "windows-kill --version exited with $LASTEXITCODE" }
+          & "$app/node_modules/.bin/windows-kill.cmd" -0 1073741820 # a PID no process has
+          if ($LASTEXITCODE -ne 3) { throw "windows-kill -0 1073741820 exited with $LASTEXITCODE, not 3" }
+          exit 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
@@ -477,9 +558,64 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --require-hashes -r "$env:RUNNER_TEMP/requirements.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install (Get-Item ../../shipped/*-win_arm64.whl).FullName
+          python -m pip install --no-deps --only-binary :all: (Get-Item ../../shipped/*-win_arm64.whl).FullName # nothing from PyPI
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest
+      # The files that the publish jobs take, in their places. The crate builds the library from its own copy.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-files
+          path: bindings/rust
+      - name: Rust crate
+        working-directory: bindings/rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test -- --test-threads=1 --include-ignored # the shared scenarios, which fail without their target
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-bin
+          path: bindings/go/bin
+      - name: Go module
+        working-directory: bindings/go
+        shell: pwsh
+        run: |
+          go test -c -o wktest/windowskill.test.exe . # the DLL next to it: an elevated run doesn't use the cache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item bin/arm64/* wktest/
+          ./wktest/windowskill.test.exe '-test.count=1'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-package
+          path: bindings/dotnet/artifacts
+      - name: NuGet package
+        working-directory: bindings/dotnet
+        run: dotnet test WindowsKill.Tests -c Release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: powershell-module
+          path: bindings/powershell/WindowsKill
+      - name: PowerShell module
+        shell: pwsh
+        run: |
+          powershell -NoProfile -File bindings/powershell/test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File bindings/powershell/test.ps1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: java-package
+          path: bindings/java
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          architecture: aarch64
+      - name: Java package
+        working-directory: bindings/java
+        shell: pwsh
+        # Elevated here, so not from the user's cache folder: the shipped ARM64 files.
+        run: mvn -B -ntp verify "-Dwindowskill.dir=$PWD\src\main\resources\io\github\elydotdev\windowskill\native\arm64"
 
   # Stages the npm package on npmjs.com through trusted publishing (GitHub's OIDC token: no npm token is
   # stored anywhere; npm adds provenance). Nothing is public yet: the version goes out only when it is
@@ -489,6 +625,7 @@ jobs:
     name: Stage the npm package
     needs: verify-arm64
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: ${{ github.event_name == 'push' && 'npm' || '' }}
     permissions:
       contents: read
@@ -529,6 +666,7 @@ jobs:
     name: Publish to PyPI
     needs: verify-arm64
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'pypi' || '' }}
       url: https://pypi.org/project/windows-kill/
@@ -558,6 +696,7 @@ jobs:
     name: Publish to crates.io
     needs: verify-arm64
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'crates-io' || '' }}
       url: https://crates.io/crates/windows-kill
@@ -593,6 +732,7 @@ jobs:
     name: Publish to NuGet
     needs: verify-arm64
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'nuget' || '' }}
       url: https://www.nuget.org/packages/WindowsKill
@@ -627,6 +767,7 @@ jobs:
     name: Publish to the PowerShell Gallery
     needs: verify-arm64
     runs-on: windows-latest
+    timeout-minutes: 30
     environment:
       name: ${{ github.event_name == 'push' && 'psgallery' || '' }}
       url: https://www.powershellgallery.com/packages/WindowsKill
@@ -660,6 +801,7 @@ jobs:
     name: Publish to Maven Central
     needs: verify-arm64
     runs-on: ubuntu-latest
+    timeout-minutes: 150 # pom.xml waits up to 2 hours for Central to publish
     environment:
       name: ${{ github.event_name == 'push' && 'maven-central' || '' }}
       url: https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill
@@ -712,6 +854,7 @@ jobs:
     name: Tag the Go module
     needs: verify-arm64
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: ${{ github.event_name == 'push' && 'go-releases' || '' }}
     permissions:
       contents: write # the go-releases branch and the module's tag
@@ -762,6 +905,7 @@ jobs:
       !cancelled() && ((github.event_name == 'push' && contains(needs.*.result, 'success'))
       || (github.event_name == 'workflow_dispatch' && inputs.smoke != ''))
     runs-on: windows-latest
+    timeout-minutes: 180 # up to 20 for each registry (retry.ps1)
     env:
       TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.smoke }}
     defaults:

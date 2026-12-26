@@ -15,8 +15,8 @@
 # The VMs run in parallel. Results are printed per VM, in the file's order, once all are done (each test's
 # status and time, the checks it skipped, and for a failure its FAILED lines and the end of its output),
 # then an overview line per VM, and the VMs that WK_VMS left out. Each branch has its own folder on the VMs,
-# C:\wk\<branch>, emptied at the start of its run; it keeps test-results.txt and every test's full output in
-# test-out-<name>.txt. Exits 1 if a test failed or a VM didn't finish.
+# C:\wk\<branch>-<hash of its name>, emptied at the start of its run; it keeps test-results.txt and every test's full
+# output in test-out-<name>.txt. Exits 1 if a test failed, a VM didn't finish, or its task may still be there.
 # The suite runs as the scheduled task wk_tests, deleted at the end. After an interrupted run it may go on on the
 # VMs, but never starts by itself; the next run ends and deletes it.
 # One run at a time, across all worktrees of this clone: a second one waits. The suites share each VM's desktop
@@ -33,10 +33,12 @@ hosts="$here/vm-hosts.txt"
 [[ -f "$hosts" ]] || hosts="$git_dir/../scripts/vm-hosts.txt"
 [[ -f "$hosts" ]] || { echo "missing $hosts (one line per VM: <name> <user>@<ip>)"; exit 2; }
 
-# The branch as a folder name: feat/x is feat-x. Cut to 40, since schtasks /TR takes 261 characters.
+# The branch as a folder name: feat/x is feat-x-<hash>. The hash keeps apart names that would read the same (feat-x, a
+# long name cut, another case) and the folder of tests/handlers/run-vm.sh. At most 40, since schtasks /TR takes 261
+# characters.
 branch="$(git -C "$here" branch --show-current)"
 [[ -n "$branch" ]] || branch="$(git -C "$here" rev-parse --short HEAD)" # a detached HEAD
-slug="$(printf '%s' "$branch" | tr -c 'A-Za-z0-9' '-' | cut -c1-40)"
+slug="$(printf '%s' "$branch" | tr -c 'A-Za-z0-9' '-' | cut -c1-31)-$(printf '%s' "$branch" | sha256sum | cut -c1-8)"
 dir="C:\\wk\\$slug"
 scp_dir="C:/wk/$slug"
 
@@ -49,10 +51,12 @@ while IFS= read -r f; do files+=("$f"); done < <(find "$build" -maxdepth 1 \( -n
 
 # Ends and deletes the VM's task, of any branch, then ends its test processes and waits until they have exited: they
 # would disturb the next run, and a process lets go of its files only then. The task first, or it starts more.
-# Fails if the task is still there, or the VM can't be reached.
+# Fails, and says so, if the task is still there or the VM can't be reached.
+task_left="could not confirm that the task wk_tests is deleted"
 # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
 stop_suite() {
-    ssh_ "$1" 'schtasks /End /TN wk_tests >nul 2>&1 & schtasks /Delete /TN wk_tests /F >nul 2>&1 & powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Path -like \"C:\wk\*\" }; $p | Stop-Process -Force -ErrorAction SilentlyContinue; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue" & schtasks /Query /TN wk_tests >nul 2>&1 && exit 1 || exit 0' >/dev/null 2>&1
+    ssh_ "$1" 'schtasks /End /TN wk_tests >nul 2>&1 & schtasks /Delete /TN wk_tests /F >nul 2>&1 & powershell -NoProfile -Command "$p = Get-Process | Where-Object { $_.Path -like \"C:\wk\*\" }; $p | Stop-Process -Force -ErrorAction SilentlyContinue; $p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue" & schtasks /Query /TN wk_tests >nul 2>&1 && exit 1 || exit 0' >/dev/null 2>&1 \
+        || { echo "  $task_left; the next run tries again"; return 1; }
 }
 
 # One VM: copy, start the suite in its desktop session, wait for the results. Output goes to stdout.
@@ -67,7 +71,7 @@ run_vm() {
     # console window closed) is still logged on, and the task runs in it.
     ssh_ "$target" "query user $user 2>nul | findstr /i /r \"Active Disc\" >nul" >/dev/null 2>&1 \
         || { echo "  $user is not logged on; log it on and run again"; return; }
-    stop_suite "$target" # an interrupted run may still be going on there
+    stop_suite "$target" || return # an interrupted run may still be going on there
     # Empty the folder, so no x86 test of an older build runs. A file can stay locked for a moment after its
     # process ends: a few tries, here and in the copy.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
@@ -92,7 +96,7 @@ run_vm() {
     # The run takes a few minutes; poll the results file.
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
     ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 600;$i++){ if (Test-Path '"$dir"'\test-results.txt) { if (Select-String -Path '"$dir"'\test-results.txt -Pattern ^CTEST -Quiet) { break } }; Start-Sleep -Seconds 6 }; if (Test-Path '"$dir"'\test-results.txt) { Get-Content '"$dir"'\test-results.txt } else { echo not-finished }"' 2>&1 | tr -d '\r' | sed 's/^/  /'
-    stop_suite "$target" || echo "  could not delete the task wk_tests; the next run does"
+    stop_suite "$target"
 }
 
 vms="${WK_VMS:-}"
@@ -155,14 +159,15 @@ for i in "${!names[@]}"; do
     echo
 done
 # One line per VM: its Windows, then the counts; a VM without a SUMMARY didn't finish. Exits 1 if any VM
-# failed a test or didn't finish, so a script can tell.
+# failed a test, didn't finish or may have kept its task, so a script can tell.
 echo "== overview"
 failed=0
 for i in "${!names[@]}"; do
     machine="$(sed -n 's/^  MACHINE: \([^,]*\),.*/\1/p' "$out_dir/$i.txt")"
     summary="$(sed -n 's/^  SUMMARY: //p' "$out_dir/$i.txt")"
-    printf '  %-16s %-55s %s\n' "${names[$i]}" "${machine:-?}" "${summary:-did not finish}"
-    if [[ -z "$summary" ]] || ! grep -q ' 0 failed, 0 timed out,' <<< "$summary"; then failed=1; fi
+    left="$(grep -o "^  $task_left" "$out_dir/$i.txt")"
+    printf '  %-16s %-55s %s\n' "${names[$i]}" "${machine:-?}" "${summary:-did not finish}${left:+; $task_left}"
+    if [[ -z "$summary" || -n "$left" ]] || ! grep -q ' 0 failed, 0 timed out,' <<< "$summary"; then failed=1; fi
 done
 [[ "${#left_out[@]}" -eq 0 ]] || echo "  not run, left out by WK_VMS: ${left_out[*]}"
 exit "$failed"

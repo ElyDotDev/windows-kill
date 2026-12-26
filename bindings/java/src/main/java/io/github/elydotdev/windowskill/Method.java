@@ -12,7 +12,14 @@ public enum Method {
     /** WM_CLOSE to the target's windows ({@link Signal#TERM}). */
     WINDOW(0x10),
     /** TerminateProcess ({@link Signal#KILL}). */
-    TERMINATE(0x20);
+    TERMINATE(0x20),
+    /**
+     * The stop asked of the Service Control Manager. Only for results: {@code stopService}'s has it once the stop was
+     * asked for, a {@link WindowsKillException#result()} too. In {@link KillOptions#methods} the library refuses it, with
+     * {@link KillStatus#INVALID_ARGUMENT}; so {@code EnumSet.allOf(Method.class)} is refused there. Added in
+     * 4.0.0-beta.22.
+     */
+    SERVICE(0x40);
 
     final int bit;
 

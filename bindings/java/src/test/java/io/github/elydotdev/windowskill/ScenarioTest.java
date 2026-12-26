@@ -1,7 +1,9 @@
 package io.github.elydotdev.windowskill;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -21,12 +23,12 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
  * The shared scenarios (tests/vectors/scenarios.json), each a real send through this package's API. They run where
  * WK_SCENARIO_TARGETS names the folder of wk_scenario_target.exe per architecture (CI's Windows jobs); elsewhere
- * they're skipped. Each runs the target of its own architecture: a caller of another one takes other paths.
+ * they're skipped, or fail with WK_SCENARIOS_REQUIRED. Each runs the target of its own architecture: a caller of
+ * another one takes other paths.
  */
 class ScenarioTest {
     private static final Pattern PAIR = Pattern.compile("\"(\\w+)\": (\"[^\"]*\"|[^,}]+)");
@@ -76,12 +78,15 @@ class ScenarioTest {
 
     // No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
     @TestFactory
-    @EnabledIfEnvironmentVariable(named = "WK_SCENARIO_TARGETS", matches = ".+")
     List<DynamicTest> everySharedScenario() throws IOException {
+        String targets = System.getenv().getOrDefault("WK_SCENARIO_TARGETS", "");
+        boolean required =
+                !System.getenv().getOrDefault("WK_SCENARIOS_REQUIRED", "").isEmpty();
+        assumeTrue(required || !targets.isEmpty(), "WK_SCENARIO_TARGETS is not set");
+        assertFalse(targets.isEmpty(), "WK_SCENARIO_TARGETS is not set");
         String arch = System.getProperty("os.arch");
         arch = arch.equals("amd64") ? "x64" : arch.equals("aarch64") ? "arm64" : "x86";
-        String target = Paths.get(System.getenv("WK_SCENARIO_TARGETS"), arch, "wk_scenario_target.exe")
-                .toString();
+        String target = Paths.get(targets, arch, "wk_scenario_target.exe").toString();
         String json =
                 new String(Files.readAllBytes(Paths.get("../../tests/vectors/scenarios.json")), StandardCharsets.UTF_8);
         List<DynamicTest> tests = new ArrayList<>();

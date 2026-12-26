@@ -44,6 +44,7 @@
 #include "ctrl_routine_finder.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
@@ -93,21 +94,23 @@ BOOL WINAPI swallow_ctrl(DWORD /*ctrl_type*/) {
  * that long for the handler and ends the process if it is still running.
  */
 DWORD inject_ctrl_routine(DWORD target_pid, std::uintptr_t routine, DWORD event, DWORD end_after_ms) {
-    const DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
-                         PROCESS_VM_READ | (end_after_ms != 0 ? SYNCHRONIZE | PROCESS_TERMINATE : 0);
-    const wk::common::UniqueHandle process{OpenProcess(access, FALSE, target_pid)};
+    const wk::common::UniqueHandle process{
+        OpenProcess(wk::common::ctrl_thread_access(end_after_ms), FALSE, target_pid)};
     if (!process) {
         return error_exit(GetLastError());
     }
 
     DWORD error = 0;
-    switch (wk::common::start_ctrl_thread(process.get(), routine, event, end_after_ms, error)) {
-        case wk::common::CtrlThread::Mismatch:
+    switch (wk::common::check_routine_in_target(process.get(), routine, &error)) {
+        case wk::common::RoutineCheck::Different:
             return wk::common::kHelperRoutineMismatch;
-        case wk::common::CtrlThread::Failed:
+        case wk::common::RoutineCheck::Unreadable:
             return error_exit(error);
-        case wk::common::CtrlThread::Started:
+        case wk::common::RoutineCheck::Same:
             break;
+    }
+    if (!wk::common::start_ctrl_thread(process.get(), routine, event, end_after_ms, error)) {
+        return error_exit(error);
     }
     /* The event is delivered either way; a failure to end the process is still reported. */
     return error == 0 ? wk::common::kHelperSent : wk::common::helper_end_failure_code(error);
@@ -308,21 +311,30 @@ int helper_main(int argc, wchar_t* argv[]) {
         return static_cast<int>(error_exit(error));
     }
 
-    /* The event is delivered asynchronously. Keep attached briefly so it isn't dropped. */
-    Sleep(wk::common::kEventDeliveryMs);
-
     /*
+     * The event is delivered asynchronously. Keep attached briefly so it isn't dropped.
+     *
      * Target-only mode checked that the target was alone, but a process may have joined between that
-     * check and the end of the delivery wait, and the event may have reached it. List the console
-     * again now, before detaching, and report any newcomer. The signal was sent either way. If the
-     * list can't be read, assume someone joined: the note errs toward a warning.
+     * check and the end of the delivery wait, and the event may have reached it. List the console now
+     * and every few milliseconds until the wait ends, before detaching, and report any newcomer: one
+     * looked for only at the end may already have been ended by the event. A newcomer that joins and
+     * exits between two looks is still missed. The signal was sent either way. If a list can't be
+     * read, assume someone joined: the note errs toward a warning.
      */
+    constexpr DWORD kLookEveryMs = 10;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(wk::common::kEventDeliveryMs);
     std::uint32_t exit_code = wk::common::kHelperSent;
-    if (!console_wide) {
-        std::vector<DWORD> after;
-        if (!console_processes(after, error) || wk::common::others_joined(on_console, after)) {
-            exit_code = wk::common::kHelperSentOthersJoined;
+    for (;;) {
+        if (!console_wide && exit_code == wk::common::kHelperSent) {
+            std::vector<DWORD> now;
+            if (!console_processes(now, error) || wk::common::others_joined(on_console, now)) {
+                exit_code = wk::common::kHelperSentOthersJoined;
+            }
         }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        Sleep(kLookEveryMs);
     }
     FreeConsole();
     return static_cast<int>(exit_code);

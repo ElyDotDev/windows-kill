@@ -4,3 +4,5 @@ rules:
     ignore:
       # CI's npm test app installs the package this run built, and Electron at exact versions; nothing it makes is shipped.
       - ci.yml
+      # verify-arm64 installs the npm package this run built and ships, to run its command (no dependencies). Line only.
+      - release.yml:538

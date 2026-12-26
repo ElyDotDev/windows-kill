@@ -14,9 +14,18 @@
  *       wk::try_send_handle(h, wk::signal::sigint);
  *   }
  *
+ *   wk::match m;                                              // by what it runs: name, path, port...
+ *   m.name = L"node.exe";
+ *   for (void* h : wk::open_matching(m)) { wk::try_send_handle(h, wk::signal::sigint); }
+ *
+ *   wk::explanation e = wk::explain(pid, wk::signal::sigint);   // what a send would do; sends nothing
+ *
  *   wk::send_wait(pid, wk::signal::sigint, {}, {10000, 5000});  // wait 10 s, end it after 5 s
  *   wk::tree_result t = wk::send_tree(pid, wk::signal::sigint); // one entry per process
+ *   wk::send_tree_handle(child_handle, wk::signal::sigint);     // its tree, also once it has exited
  *   wk::stop_service(L"MyService", {}, {30000, 20000});         // usually needs administrator rights
+ *
+ *   wk::set_trace([](const wk::trace_event& e) { log(e.text); }); // flag::debug_trace's lines, not on stderr
  *
  * send() returns normally for wk::status::ok and wk::status::requested. A requested result
  * (WK_SIGTERM) means the request was posted but the target may still refuse it, so check
@@ -29,13 +38,21 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "windows_kill.h"
+
+#if defined(_WIN32)
+/* As windows.h declares it, which this header doesn't include. */
+extern "C" __declspec(dllimport) unsigned long __stdcall GetLastError(void);
+#endif
 
 namespace wk {
 
@@ -59,6 +76,8 @@ enum class status : int {
     requested = WK_REQUESTED,
     buffer_too_small = WK_ERR_BUFFER_TOO_SMALL,
     cancelled = WK_ERR_CANCELLED,
+    protected_match = WK_ERR_PROTECTED_MATCH,
+    ancestors_unknown = WK_ERR_ANCESTORS_UNKNOWN,
 };
 
 enum class reason : int {
@@ -116,7 +135,10 @@ constexpr flag operator&(flag a, flag b) noexcept {
 struct options {
     method methods = method::defaults;
     flag flags = flag::none;
-    /* wk_options.close_end_ms: for sigclose, end the process after waiting this long for its handler. */
+    /*
+     * wk_options.close_end_ms: for sigclose, end the process after waiting this long for its handler. 0: don't.
+     * Any other value with another signal is status::invalid_argument, and nothing is sent.
+     */
     std::uint32_t close_end_ms = 0;
 };
 
@@ -230,8 +252,8 @@ inline result send(std::uint32_t pid, signal sig, const options& opts = {}) {
 
 /*
  * Sends a signal to a process given by its handle (a Windows HANDLE), as wk_send_handle does: the
- * PID can't be reused while the handle is open. The handle is not closed. Never throws, so check
- * the result.
+ * PID can't be reused while the handle is open. The handle is not closed. NULL and INVALID_HANDLE_VALUE,
+ * which GetCurrentProcess() returns too, are invalid_argument. Never throws, so check the result.
  */
 [[nodiscard]] inline result try_send_handle(void* process, signal sig, const options& opts = {}) noexcept {
     const wk_options c_opts = detail::to_c(opts);
@@ -260,7 +282,7 @@ inline result send_handle(void* process, signal sig, const options& opts = {}) {
 
 /*
  * Whether process pid exists: true when it does, even one this process may not open (permission); false when no
- * process has that PID. Throws wk::error otherwise (a PID with its low bits set, a failed open).
+ * process has that PID. Throws wk::error otherwise (0, a PID with its low bits set, a failed open). 4 (System) exists.
  */
 inline bool process_exists(std::uint32_t pid) {
     const result r = try_process_exists(pid);
@@ -271,6 +293,72 @@ inline bool process_exists(std::uint32_t pid) {
         return false;
     }
     throw error(r);
+}
+
+/* What an explanation says of one method (wk_check). */
+enum class check : std::uint32_t {
+    not_tried = WK_CHECK_NOT_TRIED,
+    passed = WK_CHECK_PASSED,
+    unsure = WK_CHECK_UNSURE, /* it would be tried, but only the attempt tells whether it works */
+    refused = WK_CHECK_REFUSED,
+};
+
+struct method_check {
+    wk::check check = wk::check::not_tried;
+    wk::reason reason = wk::reason::none; /* refused: why, unless win32_error says it */
+    std::uint32_t win32_error = 0;
+};
+
+/*
+ * What a send would do (wk_explanation). The result part is the one the send is expected to give, method_used the
+ * method that would go first: succeeded() means that nothing seen would stop the send, not that anything was sent.
+ */
+struct explanation : result {
+    std::uint32_t machine = 0;             /* IMAGE_FILE_MACHINE_* of what the target runs; 0: unknown */
+    std::uint32_t subsystem = 0;           /* IMAGE_SUBSYSTEM_*: 2 a GUI program, 3 a console program; 0: unknown */
+    std::optional<bool> ignores_ctrl_c;    /* empty: unknown */
+    std::optional<bool> others_on_console; /* empty: not checked. Always so in this version */
+    method_check kernel32;                 /* the methods, in the order they would be tried */
+    method_check helper;
+    method_check window;
+    method_check terminate;
+};
+
+namespace detail {
+
+inline method_check from_c(const wk_method_check& c) noexcept {
+    return method_check{static_cast<wk::check>(c.check), static_cast<wk::reason>(c.reason), c.win32_error};
+}
+
+/* A yes, no or -1 for not known. */
+inline std::optional<bool> known(std::int32_t value) noexcept {
+    return value < 0 ? std::nullopt : std::optional<bool>(value != 0);
+}
+
+} // namespace detail
+
+/*
+ * What send(pid, sig, opts) would do, as wk_explain tells: nothing is sent. Never throws: a send that would fail is
+ * the answer, not an error of this call, and so is status::invalid_argument. Added in 4.0.0-beta.22.
+ */
+[[nodiscard]] inline explanation explain(std::uint32_t pid, signal sig, const options& opts = {}) noexcept {
+    const wk_options c_opts = detail::to_c(opts);
+    wk_explanation c{};
+    c.struct_size = static_cast<std::uint32_t>(sizeof(wk_explanation));
+    /* Its status is in the explanation as well, which is read below. */
+    static_cast<void>(wk_explain(pid, static_cast<wk_signal>(sig), &c_opts, &c));
+    explanation e;
+    static_cast<result&>(e) = result{static_cast<wk::status>(c.status), static_cast<wk::method>(c.method),
+                                     c.win32_error, static_cast<wk::reason>(c.reason), c.notes};
+    e.machine = c.machine;
+    e.subsystem = c.subsystem;
+    e.ignores_ctrl_c = detail::known(c.ignores_ctrl_c);
+    e.others_on_console = detail::known(c.others_on_console);
+    e.kernel32 = detail::from_c(c.kernel32);
+    e.helper = detail::from_c(c.helper);
+    e.window = detail::from_c(c.window);
+    e.terminate = detail::from_c(c.terminate);
+    return e;
 }
 
 /* What to wait for after a send (wk_wait_options). The defaults: no wait, no force. */
@@ -302,15 +390,17 @@ private:
     wk::process_result process_result_;
 };
 
-/* What send_tree did: one entry per process, deepest first, the root last. */
+/* What send_tree or send_tree_handle did: one entry per process, deepest first, then the root, then children a forced
+ * end found later. */
 struct tree_result {
     std::vector<process_result> entries;
-    std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled */
+    std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled, not ended */
 };
 
 /*
  * Ends a wait from another thread (wk_cancel): set() wakes it at once, and nothing is forced after it. A call
- * whose cancel is set before its signal is sent sends nothing: status::cancelled.
+ * whose cancel is set before its signal is sent sends nothing: status::cancelled, also for a target that doesn't
+ * exist. An invalid argument is said first.
  * Owns the C object; move-only. Keep it alive while a call uses it. Throws wk::error (system) if it
  * can't be made.
  */
@@ -320,6 +410,9 @@ public:
         if (handle_ == nullptr) {
             wk::result r;
             r.status = wk::status::system;
+#if defined(_WIN32)
+            r.win32_error = GetLastError(); /* wk_cancel_create's */
+#endif
             throw error(r);
         }
     }
@@ -422,12 +515,11 @@ inline process_result send_wait_handle(void* process, signal sig, const options&
     return detail::checked(try_send_wait_handle(process, sig, opts, wait, cancel_by));
 }
 
-/*
- * Sends to a process tree (wk_send_tree). Throws wk::error when the tree can't be listed (nothing was sent
- * then); each process's own outcome is in its entry, so check them.
- */
-inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts = {}, const wait_options& wait = {},
-                             const cancel* cancel_by = nullptr) {
+namespace detail {
+
+/* What send_tree and send_tree_handle share: `send` is the C call, given the arguments after the root's. */
+template <typename Send>
+tree_result tree_send(signal sig, const options& opts, const wait_options& wait, const cancel* cancel_by, Send send) {
     const wk_options c_opts = detail::to_c(opts);
     const wk_wait_options c_wait = detail::to_c(wait);
     wk_tree_result c_tree{};
@@ -436,7 +528,7 @@ inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts 
     wk_process_result* c_entries = nullptr;
     /* Its status is in the result as well, which is read below. */
     static_cast<void>(
-        wk_send_tree(pid, static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &c_entries, &c_tree));
+        send(static_cast<wk_signal>(sig), &c_opts, &c_wait, detail::to_c(cancel_by), &c_entries, &c_tree));
     /* Freed however this ends, a bad_alloc below included. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(c_entries, wk_free_results);
     if (c_tree.status != WK_OK) {
@@ -452,6 +544,30 @@ inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts 
         out.entries.push_back(detail::from_c(c_entries[i]));
     }
     return out;
+}
+
+} // namespace detail
+
+/*
+ * Sends to a process tree (wk_send_tree). Throws wk::error when the tree can't be listed (nothing was sent
+ * then); each process's own outcome is in its entry, so check them.
+ */
+inline tree_result send_tree(std::uint32_t pid, signal sig, const options& opts = {}, const wait_options& wait = {},
+                             const cancel* cancel_by = nullptr) {
+    return detail::tree_send(sig, opts, wait, cancel_by, [pid](auto... rest) {
+        return wk_send_tree(pid, rest...);
+    });
+}
+
+/*
+ * send_tree for a root given by a process handle you hold (not closed), as wk_send_tree_handle: also for one that has
+ * exited and left children running. Added in 4.0.0-beta.22.
+ */
+inline tree_result send_tree_handle(void* process, signal sig, const options& opts = {}, const wait_options& wait = {},
+                                    const cancel* cancel_by = nullptr) {
+    return detail::tree_send(sig, opts, wait, cancel_by, [process](auto... rest) {
+        return wk_send_tree_handle(process, rest...);
+    });
 }
 
 /* Stops a Windows service by its service name (wk_stop_service). Never throws, so check the result. */
@@ -483,6 +599,94 @@ inline void set_helper_dir(const wchar_t* directory) {
         r.status = static_cast<wk::status>(status);
         throw error(r);
     }
+}
+
+/* What a traced attempt came to (wk_trace_outcome). */
+enum class trace_outcome : int {
+    delivered = WK_TRACE_DELIVERED,
+    not_attempted = WK_TRACE_NOT_ATTEMPTED,
+    failed = WK_TRACE_FAILED,
+    requested = WK_TRACE_REQUESTED,
+    unknown = WK_TRACE_UNKNOWN,
+};
+
+/* One line of the debug trace (wk_trace_event, which says what each field holds for each kind of line). */
+struct trace_event {
+    std::uint32_t pid = 0;
+    std::optional<wk::signal> signal; /* empty: a service stop, which sends none */
+    wk::method method = wk::method::none;
+    trace_outcome outcome = trace_outcome::delivered;
+    std::uint32_t win32_error = 0;
+    std::uint32_t notes = 0;
+    const char* text = ""; /* the line, without its end; valid only until the callback returns */
+};
+
+using trace_callback = std::function<void(const trace_event&)>;
+
+namespace detail {
+
+struct trace_state {
+    std::mutex lock;
+    std::shared_ptr<const trace_callback> callback;
+};
+
+/* Never destroyed: another thread may still send while the program ends. */
+inline trace_state& the_trace() {
+    static trace_state& state = *new trace_state;
+    return state;
+}
+
+/* What the library calls. No exception leaves it: its caller is the library, in the middle of a send. */
+inline void WK_CALL on_trace(const wk_trace_event* c, void* context) noexcept {
+    try {
+        trace_state& state = *static_cast<trace_state*>(context);
+        std::shared_ptr<const trace_callback> callback;
+        {
+            const std::lock_guard<std::mutex> locked(state.lock);
+            callback = state.callback; /* keeps it alive for this call, whatever set_trace does meanwhile */
+        }
+        if (callback == nullptr) {
+            return; /* taken away since this line began */
+        }
+        trace_event e;
+        e.pid = c->pid;
+        if (c->signal != 0) {
+            e.signal = static_cast<wk::signal>(c->signal);
+        }
+        e.method = static_cast<wk::method>(c->method);
+        e.outcome = static_cast<trace_outcome>(c->outcome);
+        e.win32_error = c->win32_error;
+        e.notes = c->notes;
+        e.text = c->text;
+        (*callback)(e);
+    } catch (...) { // NOLINT(bugprone-empty-catch): dropped, as set_trace says
+    }
+}
+
+} // namespace detail
+
+/*
+ * Sets the function that gets the debug trace's lines instead of stderr (wk_set_trace, whose rules on threads and on
+ * calling the library hold here too). An empty one, or nullptr, goes back to stderr. Added in 4.0.0-beta.22.
+ *
+ *   - An exception the function throws is caught and dropped: that line is lost, and the send goes on as without it.
+ *   - The function object is kept until its last call has returned, so replacing it is safe at any time. What it only
+ *     refers to (a captured reference or pointer) isn't: a send that was running already may still call the former
+ *     function after set_trace returns. Let the function own what it uses (a captured shared_ptr), or keep that alive.
+ *   - Its destructor may run on a thread that sends.
+ *   - A line under way while the function is taken away can be lost.
+ *
+ * Throws std::bad_alloc, or what copying the function throws; nothing changes then.
+ */
+inline void set_trace(trace_callback callback) {
+    std::shared_ptr<const trace_callback> next;
+    if (callback) {
+        next = std::make_shared<const trace_callback>(std::move(callback));
+    }
+    detail::trace_state& state = detail::the_trace();
+    const std::lock_guard<std::mutex> locked(state.lock); /* both together, or two calls at once could mix */
+    state.callback.swap(next);
+    wk_set_trace(state.callback != nullptr ? detail::on_trace : nullptr, &state);
 }
 
 class descendants;
@@ -577,12 +781,51 @@ template <typename Open> descendants open_descendants(Open open) {
 
 /*
  * The descendants of the process a handle you hold refers to (needs PROCESS_QUERY_LIMITED_INFORMATION;
- * not closed). Throws wk::error.
+ * not closed; not INVALID_HANDLE_VALUE or GetCurrentProcess()). Throws wk::error.
  */
 [[nodiscard]] inline descendants open_descendants_handle(void* process) {
     return detail::open_descendants(
         [process](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
             return wk_open_descendants_handle(process, handles, capacity, count, unopened);
+        });
+}
+
+/* Handles from open_matching: the same owner as open_descendants', in the order found. */
+using matches = descendants;
+
+/*
+ * What open_matching looks for: every field that is set must match (see wk_match in windows_kill.h). Empty strings and
+ * port 0 are "any"; at least one must be set.
+ */
+struct match {
+    std::wstring name;                    /* the program's file name, exactly, case ignored: L"node.exe" */
+    std::wstring path;                    /* its full path, exactly */
+    std::wstring directory;               /* a folder it is in, at any depth */
+    std::wstring command_line;            /* text its command line contains, case ignored */
+    std::uint32_t port = 0;               /* a TCP port it listens on */
+    bool allow_unknown_ancestors = false; /* WK_MATCH_ALLOW_UNKNOWN_ANCESTORS */
+};
+
+/*
+ * The processes that match, as held handles; none is an empty list. Never this process or its ancestors: if one of them
+ * matches, it throws wk::error with status::protected_match, and with status::ancestors_unknown when they can't be told
+ * (Git Bash). Throws wk::error for the other errors too.
+ */
+[[nodiscard]] inline matches open_matching(const match& m) {
+    const auto text = [](const std::wstring& value) {
+        return value.empty() ? nullptr : value.c_str();
+    };
+    wk_match c{};
+    c.struct_size = sizeof(c);
+    c.flags = m.allow_unknown_ancestors ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u;
+    c.port = m.port;
+    c.name = text(m.name);
+    c.path = text(m.path);
+    c.directory = text(m.directory);
+    c.command_line = text(m.command_line);
+    return detail::open_descendants(
+        [&c](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
+            return wk_open_matching(&c, handles, capacity, count, unopened);
         });
 }
 
@@ -598,7 +841,7 @@ inline version_info version() noexcept {
     return version_info{(v >> 16) & 0xFFu, (v >> 8) & 0xFFu, v & 0xFFu};
 }
 
-/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.21"). */
+/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.22"). */
 inline const char* version_string() noexcept {
     return wk_version_string();
 }

@@ -1,6 +1,6 @@
 {
   "name": "windows-kill",
-  "version": "4.0.0-beta.21",
+  "version": "4.0.0-beta.22",
   "description": "process.kill that works on Windows: send Ctrl+C, Ctrl+Break, close and terminate to a process or a process tree",
   "keywords": [
     "kill",
@@ -13,7 +13,14 @@
     "process",
     "process-tree",
     "graceful-shutdown",
-    "GenerateConsoleCtrlEvent"
+    "GenerateConsoleCtrlEvent",
+    "sigterm",
+    "taskkill",
+    "tree-kill",
+    "terminate",
+    "stop",
+    "child-process",
+    "graceful"
   ],
   "homepage": "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/node#readme",
   "bugs": {
@@ -36,6 +43,9 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "windows-kill": "dist/cli.js"
+  },
   "files": [
     "dist/",
     "prebuilds/",

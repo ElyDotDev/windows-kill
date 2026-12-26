@@ -10,7 +10,7 @@
  *   WM_ENDSESSION (TRUE) writes "endsession" and exits. "hidden-refuse" answers FALSE and stays.
  *   "hidden-slow" has two hidden windows: one agrees, the other answers only after 6 s (too late).
  *   "windowless" has no window, only a message loop: when the loop ends (WM_QUIT) it writes "quit" and exits.
- *   "ctrl-handler" registers a Ctrl handler, as Electron or a Python signal handler does: on a console event it
+ *   "ctrl-handler" registers a Ctrl handler, as a Python signal handler does: on a console event it
  *   writes "ctrl <event>" and exits with 0. Without it, a console event ends this GUI program at once.
  *   "owned" keeps its main window hidden and shows only a window that main window owns, like a lone dialog.
  *   "message-only" has only a message-only window (HWND_MESSAGE), which isn't a window for SIGTERM: when its loop

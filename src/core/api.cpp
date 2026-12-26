@@ -1,7 +1,7 @@
 #include "windows_kill.h"
 
 #include <cstddef>
-#include <cstring>
+#include <optional>
 
 #include "abi.hpp"
 #include "dispatch.hpp"
@@ -59,7 +59,8 @@ static_assert(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reas
 /* The status values are ABI too: callers compare them as numbers. */
 static_assert(WK_OK == 0 && WK_ERR_INVALID_ARGUMENT == 1 && WK_ERR_NO_SUCH_PROCESS == 2 && WK_ERR_PERMISSION == 3 &&
                   WK_ERR_NOT_ATTACHED == 4 && WK_ERR_METHOD_UNAVAILABLE == 5 && WK_ERR_SYSTEM == 6 &&
-                  WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8 && WK_ERR_CANCELLED == 9,
+                  WK_REQUESTED == 7 && WK_ERR_BUFFER_TOO_SMALL == 8 && WK_ERR_CANCELLED == 9 &&
+                  WK_ERR_PROTECTED_MATCH == 10 && WK_ERR_ANCESTORS_UNKNOWN == 11,
               "wk_status values are ABI");
 static_assert(WK_REASON_NONE == 0 && WK_REASON_NOT_SUPPORTED == 1 && WK_REASON_FLAG_REQUIRED == 2 &&
                   WK_REASON_HELPER_MISSING == 3 && WK_REASON_SHARED_CONSOLE == 4 && WK_REASON_NO_WINDOW == 5 &&
@@ -90,13 +91,14 @@ bool wk::core::valid_signal(wk_signal sig) {
            sig == WK_SIGKILL;
 }
 
-/* Returns false if the options struct is malformed; the outputs are filled otherwise. */
-bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, std::uint32_t& flags,
+/* Returns false if the options struct is malformed or asks for what `sig` can't do; the outputs are filled otherwise.
+ */
+bool wk::core::resolve_options(const wk_options* opts, wk_signal sig, std::uint32_t& methods, std::uint32_t& flags,
                                std::uint32_t& close_end_ms) {
     close_end_ms = 0;
     if (opts == nullptr) {
         flags = 0;
-        methods = wk::core::enabled_methods(WK_METHOD_DEFAULT, flags);
+        methods = wk::core::enabled_methods(WK_METHOD_DEFAULT, flags, sig);
         return true;
     }
     /*
@@ -108,7 +110,7 @@ bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, s
         return false;
     }
     if (opts->struct_size >= offsetof(wk_options, close_end_ms) + sizeof(opts->close_end_ms)) {
-        if (opts->close_end_ms > WK_CLOSE_END_MS_MAX) {
+        if (opts->close_end_ms > WK_CLOSE_END_MS_MAX || (opts->close_end_ms != 0 && sig != WK_SIGCLOSE)) {
             return false;
         }
         close_end_ms = opts->close_end_ms;
@@ -118,7 +120,7 @@ bool wk::core::resolve_options(const wk_options* opts, std::uint32_t& methods, s
         return false;
     }
     flags = opts->flags;
-    methods = wk::core::enabled_methods(opts->methods, flags);
+    methods = wk::core::enabled_methods(opts->methods, flags, sig);
     return true;
 }
 
@@ -127,6 +129,7 @@ using wk::core::resolve_options;
 using wk::core::valid_signal;
 
 static_assert(sizeof(wk_result) == WK_RESULT_SIZE_4_0, "wk_result grew: add a WK_RESULT_SIZE_ for the new layout");
+static_assert(sizeof(wk_explanation) == WK_EXPLANATION_SIZE_4_0 && sizeof(wk_method_check) == 12);
 
 wk_result with_status(wk_status status) {
     wk_result r{};
@@ -173,32 +176,24 @@ private:
     void* process_;
 };
 
-/*
- * A caller's result struct is usable: none, or a struct_size of 0 (the 4.0 layout), or at least that
- * and made of whole fields.
- */
+/* A caller's result struct is usable: none, or a size the library can fill. */
 bool result_size_ok(const wk_result* out) {
-    return out == nullptr || out->struct_size == 0 ||
-           (out->struct_size >= WK_RESULT_SIZE_4_0 && whole_fields(out->struct_size));
+    return out == nullptr || wk::core::size_ok(out->struct_size, WK_RESULT_SIZE_4_0);
 }
 
-/*
- * Copies the result out, if the caller asked for it, and returns its status. Fills as much as both
- * sides know: struct_size 0 means the 4.0 layout; a larger size than this library's gets this
- * library's fields. struct_size is written back as the bytes filled. Every send ends here.
- */
+/* Copies the result out, if the caller asked for it, and returns its status. Every send ends here. */
 wk_status deliver(const wk_result& r, wk_result* out) {
     if (out != nullptr) {
-        const std::uint32_t asked = out->struct_size == 0 ? WK_RESULT_SIZE_4_0 : out->struct_size;
-        const std::uint32_t filled = asked < sizeof(wk_result) ? asked : static_cast<std::uint32_t>(sizeof(wk_result));
-        wk_result copy = r;
-        copy.struct_size = filled;
-        std::memcpy(out, &copy, filled);
+        wk::core::copy_out(r, out, out->struct_size, WK_RESULT_SIZE_4_0);
     }
     return r.status;
 }
 
-wk_result send_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
+/*
+ * What a send by PID and its explanation share: the arguments, then the target, opened and running. `then` gets the
+ * request, with the target held until it returns, and the methods; its result is the call's.
+ */
+template <typename Then> wk_result with_target(std::uint32_t pid, wk_signal sig, const wk_options* opts, Then then) {
     if (!wk::core::valid_pid(pid) || !valid_signal(sig)) {
         return invalid();
     }
@@ -206,7 +201,7 @@ wk_result send_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
     std::uint32_t methods = 0;
     std::uint32_t flags = 0;
     std::uint32_t close_end_ms = 0;
-    if (!resolve_options(opts, methods, flags, close_end_ms)) {
+    if (!resolve_options(opts, sig, methods, flags, close_end_ms)) {
         return invalid();
     }
 
@@ -230,12 +225,39 @@ wk_result send_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts) {
 
     wk::core::Request request{pid, sig, flags, close_end_ms};
     request.process = process;
-    return wk::core::dispatch_send(request, methods);
+    return then(request, methods);
+}
+
+} // namespace
+
+wk_result wk::core::send_by_pid(std::uint32_t pid, wk_signal sig, const wk_options* opts,
+                                const std::atomic<bool>* cancelled) {
+    return with_target(pid, sig, opts, [cancelled](const Request& request, std::uint32_t methods) {
+        return cancelled != nullptr && *cancelled ? with_status(WK_ERR_CANCELLED) : dispatch_send(request, methods);
+    });
+}
+
+namespace {
+
+/* wk_explain: what send_by_pid would do. `out` is zeroed but for what starts as unknown. */
+void explain_by_pid(uint32_t pid, wk_signal sig, const wk_options* opts, wk_explanation& out) {
+    const wk_result result =
+        with_target(pid, sig, opts, [&out](const wk::core::Request& request, std::uint32_t methods) {
+            out.machine = wk::core::running_machine(request.process);
+            out.subsystem = wk::core::image_subsystem(request.process);
+            if (const std::optional<bool> ignored = wk::core::target_ignores_ctrl_c(request)) {
+                out.ignores_ctrl_c = *ignored ? 1 : 0;
+            }
+            wk::core::dispatch_explain(request, methods, out);
+            return wk_result{0, out.status, out.method, out.win32_error, out.reason, out.notes};
+        });
+    out.status = result.status; /* or why the target never got as far */
+    out.win32_error = result.win32_error;
 }
 
 /* wk_process_exists: open the process as a send would, and see that it hasn't exited. Nothing is sent. */
 wk_result exists_by_pid(uint32_t pid) {
-    if (!wk::core::valid_pid(pid)) {
+    if (!wk::core::valid_pid(pid) && pid != 4) { /* 4 (System) is answered: nothing is sent */
         return invalid();
     }
 #if defined(_WIN32)
@@ -254,14 +276,14 @@ wk_result exists_by_pid(uint32_t pid) {
 }
 
 wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
-    if (process == nullptr || !valid_signal(sig)) {
+    if (!wk::core::valid_handle(process) || !valid_signal(sig)) {
         return invalid();
     }
 
     std::uint32_t methods = 0;
     std::uint32_t flags = 0;
     std::uint32_t close_end_ms = 0;
-    if (!resolve_options(opts, methods, flags, close_end_ms)) {
+    if (!resolve_options(opts, sig, methods, flags, close_end_ms)) {
         return invalid();
     }
 
@@ -297,7 +319,7 @@ wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, w
      * a method sends: a method that sent ends the chain at once. So an error is a truthful answer.
      */
     try {
-        return deliver(send_by_pid(pid, sig, opts), result);
+        return deliver(wk::core::send_by_pid(pid, sig, opts), result);
     } catch (...) {
         return deliver(out_of_memory(), result);
     }
@@ -308,6 +330,26 @@ wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result) {
         return WK_ERR_INVALID_ARGUMENT;
     }
     return deliver(exists_by_pid(pid), result);
+}
+
+wk_status WK_CALL wk_explain(uint32_t pid, wk_signal sig, const wk_options* opts, wk_explanation* explanation) {
+    if (explanation != nullptr && !wk::core::size_ok(explanation->struct_size, WK_EXPLANATION_SIZE_4_0)) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    wk_explanation own{};
+    own.ignores_ctrl_c = -1;
+    own.others_on_console = -1;
+    try {
+        explain_by_pid(pid, sig, opts, own);
+    } catch (...) { /* std::bad_alloc */
+        const wk_result failed = out_of_memory();
+        own.status = failed.status;
+        own.win32_error = failed.win32_error;
+    }
+    if (explanation != nullptr) {
+        wk::core::copy_out(own, explanation, explanation->struct_size, WK_EXPLANATION_SIZE_4_0);
+    }
+    return own.status;
 }
 
 wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result) {
@@ -370,6 +412,10 @@ const char* WK_CALL wk_status_string(wk_status status) {
             return "buffer too small";
         case WK_ERR_CANCELLED:
             return "cancelled, nothing sent";
+        case WK_ERR_PROTECTED_MATCH:
+            return "a match is this process, one of its ancestors, or PID 0 or 4; nothing returned";
+        case WK_ERR_ANCESTORS_UNKNOWN:
+            return "who started this process can't be told (Git Bash, MSYS2, Cygwin); nothing returned";
     }
     return "unknown status";
 }
@@ -388,6 +434,10 @@ wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory) {
     } catch (...) { /* std::bad_alloc: nothing changed */
         return WK_ERR_SYSTEM;
     }
+}
+
+void WK_CALL wk_set_trace(wk_trace_fn fn, void* context) {
+    wk::core::set_trace(fn, context);
 }
 
 } // extern "C"

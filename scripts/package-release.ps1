@@ -41,6 +41,15 @@ $binaries = @{
 $docs = @('LICENSE', 'README.md', 'CHANGELOG.md')
 $headers = @('windows_kill.h', 'windows_kill.hpp')
 
+# Every zip entry gets the same time, so the same commit gives the same zips: SOURCE_DATE_EPOCH if set, else the
+# commit's time. UTC, whatever the machine's time zone: the zip stores the clock time of this offset.
+$epoch = $env:SOURCE_DATE_EPOCH
+if (-not $epoch) {
+    $epoch = git -C $repo log -1 --format=%ct
+    if ($LASTEXITCODE -ne 0 -or -not $epoch) { throw 'no commit time from git; set SOURCE_DATE_EPOCH' }
+}
+$stamp = [DateTimeOffset]::FromUnixTimeSeconds([long]$epoch)
+
 New-Item -ItemType Directory -Force $Out | Out-Null
 $stage = Join-Path $Out 'stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -63,8 +72,15 @@ foreach ($arch in 'x86', 'x64', 'arm64') {
     try {
         foreach ($file in Get-ChildItem -Recurse -File $root) {
             $entry = $name + '/' + $file.FullName.Substring($root.Length + 1).Replace('\', '/')
-            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive, $file.FullName, $entry, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            $item = $archive.CreateEntry($entry, [System.IO.Compression.CompressionLevel]::Optimal)
+            $item.LastWriteTime = $stamp
+            $to = $item.Open()
+            try {
+                $in = [System.IO.File]::OpenRead($file.FullName)
+                try { $in.CopyTo($to) } finally { $in.Dispose() }
+            } finally {
+                $to.Dispose()
+            }
         }
     } finally {
         $archive.Dispose()

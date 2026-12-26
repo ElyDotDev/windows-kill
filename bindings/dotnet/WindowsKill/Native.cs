@@ -102,7 +102,36 @@ internal static partial class Native
 
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_send_tree_handle(SafeProcessHandle process, int sig, ref Options opts, ref WaitOptions wait,
+        IntPtr cancel, out IntPtr entries, ref TreeResult result);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int wk_process_exists(uint pid, ref Result result);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MethodCheck
+    {
+        public uint Check;
+        public int Reason;
+        public uint Win32Error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Explanation
+    {
+        public uint StructSize;
+        public int Status;
+        public uint Method, Win32Error;
+        public int Reason;
+        public uint Notes, Machine, Subsystem;
+        public int IgnoresCtrlC, OthersOnConsole;
+        public MethodCheck Kernel32, Helper, Window, Terminate;
+    }
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_explain(uint pid, int sig, ref Options opts, ref Explanation explanation);
 
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -131,6 +160,25 @@ internal static partial class Native
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial IntPtr wk_reason_string(int reason);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct TraceEvent
+    {
+        public uint StructSize, Pid;
+        public int Signal;
+        public uint Method;
+        public int Outcome;
+        public uint Win32Error, Notes;
+        public IntPtr Text;
+    }
+
+    /// <summary>wk_trace_fn.</summary>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void TraceFn(IntPtr traceEvent, IntPtr context);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial void wk_set_trace(IntPtr fn, IntPtr context);
 
     internal static string Text(IntPtr s) => Marshal.PtrToStringAnsi(s) ?? "";
 }

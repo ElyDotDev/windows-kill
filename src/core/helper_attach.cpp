@@ -21,10 +21,31 @@
 
 namespace wk::core {
 
-Outcome helper_attach(const Request& request) {
+namespace {
+
+/* What comes before the helper is started, for a send and an explanation. Delivered: nothing is in the way. */
+Outcome check(const Request& request) {
     if (!is_ctrl_signal(request.sig)) {
         /* Only Ctrl+C and Ctrl+Break may use this path. Any other signal sent here would become Ctrl+C. */
         return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+    }
+    return {Attempt::Delivered, 0};
+}
+
+} // namespace
+
+Outcome helper_attach_check(const Request& request) {
+    Outcome checked = check(request);
+    if (checked.attempt == Attempt::Delivered) {
+        checked = helper_present(HelperProgram::Native);
+        checked.unsure = true; /* the target's console, and who is on it, is seen only from that console */
+    }
+    return checked;
+}
+
+Outcome helper_attach(const Request& request) {
+    if (const Outcome checked = check(request); checked.attempt != Attempt::Delivered) {
+        return checked;
     }
 
     /* "console" refuses when other processes share the target's console; "console-wide" allows it. */
@@ -43,6 +64,9 @@ Outcome helper_attach(const Request& request) {
 
 namespace wk::core {
 
+Outcome helper_attach_check(const Request&) {
+    return {Attempt::NotAttempted, 0};
+}
 Outcome helper_attach(const Request&) {
     return {Attempt::NotAttempted, 0};
 }

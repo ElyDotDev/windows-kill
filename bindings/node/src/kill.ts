@@ -4,8 +4,17 @@
 // reach the target process only, SIGTERM asks it to close, SIGCLOSE sends the console close event,
 // SIGSHUTDOWN the shutdown event, SIGKILL terminates it. Everywhere else, kill() is process.kill().
 import type { ChildProcess } from 'node:child_process';
+import { constants } from 'node:os';
 import { debuglog } from 'node:util';
-import { loadNative, type Cancelable, type NativeOutcome, type NativeTree } from './native.js';
+import {
+  loadNative,
+  type Cancelable,
+  type NativeCheck,
+  type NativeExplanation,
+  type NativeOutcome,
+  type NativeTraceLine,
+  type NativeTree,
+} from './native.js';
 
 // NODE_DEBUG=windows-kill: each call's outcome, and the library's trace of each delivery attempt.
 const debug = debuglog('windows-kill');
@@ -122,7 +131,7 @@ export interface KillOptions {
   closeEndsProcess?: number | boolean | undefined;
   /**
    * Wait up to this many milliseconds for the process to exit after the signal. With forceAfter, it defaults
-   * to forceAfter + 5000 and must be at least forceAfter.
+   * to forceAfter + 5000 and must be at least forceAfter. Not with signal 0.
    */
   wait?: number | undefined;
   /**
@@ -138,10 +147,10 @@ export interface KillOptions {
    * reason as cause), even with reject: false. Aborted before the call, nothing is sent; during the wait,
    * the signal was sent already, the wait ends at once, and nothing is forced after it. The error's result is
    * what the call would have given with reject: false, and is read the same way; undefined if the abort kept it
-   * from sending (added in 4.0.0-beta.20).
+   * from sending (added in 4.0.0-beta.20). Wrong arguments give their own error, aborted or not.
    */
   cancelSignal?: AbortSignal | undefined;
-  /** Write each delivery attempt to stderr. Windows only. */
+  /** Write each delivery attempt to stderr, or give it to setTrace's function. Windows only. */
   trace?: boolean | undefined;
   /**
    * false: resolve (or return) the result even when the signal wasn't sent, instead of rejecting
@@ -151,6 +160,10 @@ export interface KillOptions {
 }
 
 export interface KillTreeOptions extends Omit<KillOptions, 'allowConsoleWide' | 'closeEndsProcess'> {
+  /** Not for trees, which signal each process alone: only false is accepted. */
+  allowConsoleWide?: false | undefined;
+  /** Not for trees: only false is accepted (added in 4.0.0-beta.22). */
+  closeEndsProcess?: false | undefined;
   /** Signal the process's descendants only, not the process itself. Default false. Renamed from includeRoot (its
    *  opposite) in 4.0.0-beta.16. */
   descendantsOnly?: boolean | undefined;
@@ -214,6 +227,10 @@ export interface KillNotDelivered extends KillResultCommon {
 /** The outcome of a kill: check ok, which narrows status and reason. */
 export type KillResult = KillDelivered | KillNotDelivered;
 
+/**
+ * One process of a tree. pid is 0 in an entry for no process: a forced end couldn't look for children started
+ * later, so some may still be running (status 'system', added in 4.0.0-beta.22).
+ */
 export type KillTreeEntry = KillResult & {
   /**
    * Not signaled: a cmd.exe with child processes, for SIGINT and SIGBREAK. Running a batch file, it
@@ -226,7 +243,7 @@ export type KillTreeEntry = KillResult & {
 interface KillTreeResultCommon {
   pid: number;
   signal: string | number;
-  /** Deepest first; the process itself last (unless descendantsOnly). */
+  /** Deepest first, then the process itself (unless descendantsOnly), then children a forced end found later. */
   processes: KillTreeEntry[];
 }
 
@@ -246,6 +263,64 @@ export type KillTreeResult =
       /** Descendants this process can't open (an elevated process, say): not signaled. */
       unopened: number;
     });
+
+/** The options of explain: those of killSync that shape the send. */
+export type ExplainOptions = Omit<KillSyncOptions, 'wait' | 'forceAfter' | 'reject' | 'trace'>;
+
+/**
+ * What explain says of one method: 'not-tried' (not enabled for this send, or the process couldn't be opened),
+ * 'passed' (nothing seen would stop it), 'unsure' (the same, but only the attempt tells whether it works), or
+ * 'refused' (it would not send: reason or win32Error says why).
+ */
+export type KillCheck = 'not-tried' | 'passed' | 'unsure' | 'refused';
+
+/** One method's check in a KillExplanation. */
+export interface KillMethodCheck {
+  check: KillCheck;
+  /** 'refused': why, unless win32Error says it. */
+  reason: KillReason | null;
+  /** 'refused': the Windows error, such as 5 (access denied); 0 if none. */
+  win32Error: number;
+}
+
+/**
+ * What kill() would do with the same arguments, as the library's wk_explain tells; nothing was sent. ok means only
+ * that nothing seen would stop the send: look at the check of `method`, which is 'unsure' when only the attempt can
+ * tell. No promise: the process can change before a send (added in 4.0.0-beta.22).
+ */
+export interface KillExplanation {
+  /** Nothing seen would stop the send (status 'ok' or 'requested'). */
+  ok: boolean;
+  /** SIGTERM: the close request would be posted, and the app may still refuse it. */
+  requested: boolean;
+  pid: number;
+  signal: string | number;
+  /** The method that would go first; null if none would. */
+  method: KillMethod | null;
+  /** The status the send would give: an error is one it is known to give. */
+  status: KillStatus;
+  reason: KillReason | null;
+  win32Error: number;
+  /** SIGINT would be delivered, but the process ignores Ctrl+C, so nothing would happen. */
+  ctrlCIgnored: boolean;
+  /** breakIfCtrlCIgnored: SIGBREAK would go instead of SIGINT. */
+  sentBreak: boolean;
+  /** A console signal would go to a GUI program (see KillResult's guiProgram). */
+  guiProgram: boolean;
+  /** What the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14c), _ARM64 (0xaa64), ...; 0: unknown. */
+  machine: number;
+  /** 2: a GUI program; 3: a console program; 0: unknown. */
+  subsystem: number;
+  /** Whether the process ignores Ctrl+C, whatever the signal; null: unknown. */
+  ignoresCtrlC: boolean | null;
+  /** null: not checked (always so in this version). */
+  othersOnConsole: boolean | null;
+  /** The methods' checks, in the order they would be tried. */
+  kernel32: KillMethodCheck;
+  helper: KillMethodCheck;
+  window: KillMethodCheck;
+  terminate: KillMethodCheck;
+}
 
 /**
  * A WindowsKillError's code. Node's own where process.kill has one; ETIMEDOUT after `wait`; ENOTSUP for
@@ -314,15 +389,16 @@ function argError(code: 'ERR_INVALID_ARG_TYPE' | 'ERR_INVALID_ARG_VALUE' | 'ERR_
 
 const isWindows = process.platform === 'win32';
 
+// The library's numbers (WK_SIG*).
 const signalNumbers: Readonly<Record<WindowsSignal, number>> = {
-  SIGBREAK: 1,
+  SIGBREAK: 21,
   SIGINT: 2,
-  SIGCLOSE: 3,
-  SIGSHUTDOWN: 6,
+  SIGCLOSE: 0x101,
+  SIGSHUTDOWN: 0x102,
   SIGKILL: 9,
   SIGTERM: 15,
 };
-// Node's numbers for these on Windows (os.constants.signals).
+// Node's numbers for these on Windows (os.constants.signals), the library's too. SIGCLOSE and SIGSHUTDOWN have none.
 const nodeNumbers: Readonly<Record<number, WindowsSignal>> = {
   2: 'SIGINT',
   9: 'SIGKILL',
@@ -340,6 +416,7 @@ const bitMethods = new Map<number, KillMethod>(
   Object.entries(methodBits).map(([name, bit]) => [bit, name as KillMethod]),
 );
 const methodDefault = 0x80000000;
+const methodService = 0x40; // results only, so not in methodBits
 const flagTrace = 0x01;
 const flagAllowTerminate = 0x08;
 const flagAllowConsoleWide = 0x10;
@@ -488,7 +565,7 @@ interface Request {
   pid: number;
   /** As given (name or number), for the result. */
   signal: string | number;
-  /** The library's signal number; undefined when process.kill() handles it. */
+  /** The library's signal number; undefined when it has none, or process.kill() sends it. */
   wkSignal: number | undefined;
   methods: number;
   flags: number;
@@ -500,7 +577,7 @@ interface Request {
   cancelSignal: AbortSignal | undefined;
   includeRoot: boolean;
   endBatchPrompt: boolean;
-  /** Windows: a signal it doesn't send (SIGHUP, say); the result is 'invalid-argument'. */
+  /** A signal this platform doesn't send (SIGHUP on Windows, say); the result is 'invalid-argument'. */
   unsupported: boolean;
   /** Windows: signal 0, the library's wk_process_exists. */
   exists: boolean;
@@ -521,6 +598,9 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     if (given === 'SIGKILL' || given === 9 || given === 0) {
       throw argError('ERR_INVALID_ARG_VALUE', `forceAfter does not apply to signal ${String(given)}`);
     }
+  }
+  if (given === 0 && wait >= 0) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'wait does not apply to signal 0');
   }
   const request: Request = {
     pid,
@@ -544,13 +624,21 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
       'The "includeRoot" option was renamed in 4.0.0-beta.16: use descendantsOnly: true for includeRoot: false',
     );
   }
-  if (tree && options.allowConsoleWide !== undefined) {
+  // Ignored, descendantsOnly would signal the one process it means to spare.
+  if (!tree && (!request.includeRoot || request.endBatchPrompt)) {
+    throw argError(
+      'ERR_INVALID_ARG_VALUE',
+      'descendantsOnly and endBatchPrompt are for trees: use killTree or killTreeSync',
+    );
+  }
+  if (tree && checkBool('allowConsoleWide', options.allowConsoleWide)) {
     throw argError(
       'ERR_INVALID_ARG_VALUE',
       "killTree signals each process alone: allowConsoleWide would signal a console's processes twice",
     );
   }
-  if (tree && options.closeEndsProcess !== undefined) {
+  const closeEndsProcess: unknown = options.closeEndsProcess;
+  if (tree && closeEndsProcess !== undefined && closeEndsProcess !== false) {
     throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take closeEndsProcess');
   }
   if (checkBool('trace', options.trace)) request.flags |= flagTrace;
@@ -577,32 +665,32 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
     }
   }
 
-  // The library's number for the signal; off Windows, process.kill() takes every signal.
-  const name = typeof given === 'number' ? (isWindows ? nodeNumbers[given] : undefined) : given;
+  // The library's number for the signal, for a tree on every platform: trees are Windows only. Else off Windows,
+  // process.kill() sends it.
+  const byLibrary = isWindows || tree;
+  const name = typeof given === 'number' ? (byLibrary ? nodeNumbers[given] : undefined) : given;
   const wkSignal =
     name !== undefined && Object.hasOwn(signalNumbers, name) ? signalNumbers[name as WindowsSignal] : undefined;
-  request.wkSignal = isWindows ? wkSignal : undefined;
+  request.wkSignal = byLibrary ? wkSignal : undefined;
   // SIGKILL terminates, as process.kill does; naming it is the opt-in the library's flag stands for.
   if (wkSignal === signalNumbers.SIGKILL) request.flags |= flagAllowTerminate;
-  if (options.closeEndsProcess !== undefined && options.closeEndsProcess !== false) {
+  if (closeEndsProcess !== undefined && closeEndsProcess !== false) {
     if (wkSignal !== signalNumbers.SIGCLOSE) {
       throw argError('ERR_INVALID_ARG_VALUE', 'closeEndsProcess applies to SIGCLOSE only');
     }
     request.closeEndMs =
-      options.closeEndsProcess === true ? 5000 : checkMs('closeEndsProcess', options.closeEndsProcess, 1, maxCloseEnd);
+      closeEndsProcess === true ? 5000 : checkMs('closeEndsProcess', closeEndsProcess, 1, maxCloseEnd);
   }
-  if (isWindows) {
-    if (given === 0) {
-      request.exists = true; // nothing is sent: wk_process_exists, which refuses a PID with its low bits set
-      if (wait >= 0) {
-        throw argError('ERR_INVALID_ARG_VALUE', 'wait does not apply to signal 0');
-      }
-      if (tree) {
-        throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
-      }
-    } else if (request.wkSignal === undefined) {
-      request.unsupported = true;
+  if (given === 0) {
+    if (tree) {
+      throw argError('ERR_INVALID_ARG_VALUE', 'killTree does not take signal 0');
     }
+    request.exists = isWindows; // nothing is sent: wk_process_exists, which refuses a PID with its low bits set
+  } else if (byLibrary) {
+    request.unsupported = wkSignal === undefined;
+  } else {
+    // A number is the system's to judge, and Linux looks for the process first.
+    request.unsupported = typeof given === 'string' && !Object.hasOwn(constants.signals, given);
   }
   return request;
 }
@@ -645,7 +733,12 @@ function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
 
 function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
   const listed = treeStatus(statusNames[t.status]);
-  const processes = t.entries.map((e): KillTreeEntry => ({ ...fromNative(request, e), skipped: e.skipped }));
+  // The library's own pid, 0 too: that entry is no process, least of all the root.
+  const processes = t.entries.map((e): KillTreeEntry => ({
+    ...fromNative(request, e),
+    pid: e.pid,
+    skipped: e.skipped,
+  }));
   const ok =
     listed === 'ok' &&
     t.unopened === 0 &&
@@ -713,6 +806,9 @@ const reasonText: Readonly<Record<KillReason, string>> = {
 };
 
 function describe(result: KillResult): string {
+  if (result.pid === 0) {
+    return `can't look for children started later, so some may still be running (win32 error ${result.win32Error})`;
+  }
   switch (result.status) {
     case 'no-such-process':
       return `no process ${result.pid}`;
@@ -777,7 +873,7 @@ function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKill
           ? `no process ${result.pid}`
           : `process ${result.pid} has no child processes, or doesn't exist`
         : listed === 'invalid-argument'
-          ? result.pid % 4 !== 0
+          ? isWindows && result.pid % 4 !== 0
             ? `${result.pid} is not a PID Windows gives out`
             : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
           : `can't list the child processes of ${result.pid}`;
@@ -890,14 +986,16 @@ function notOnThisPlatform(what: string, pid: number): WindowsKillError {
 
 // ---- The API -----------------------------------------------------------------------------------
 
+/** WK_ERR_INVALID_ARGUMENT: the library checks the arguments before the cancel, and sent nothing. */
+const statusInvalidArgument = 1;
 /** WK_ERR_CANCELLED: the abort came before the library sent anything. */
 const statusCancelled = 9;
 
 /**
  * Awaits a native Promise form, cancelling its wait if cancelSignal aborts; then rejects with an AbortError
- * if it did, with toResult's result unless nothing was sent.
+ * if it did, with toResult's result unless nothing was sent. Refused arguments are the outcome, aborted or not.
  */
-async function cancelable<T extends { status: number }>(
+async function cancelable<T extends { status: number; trace?: NativeTraceLine[] }>(
   call: Cancelable<T>,
   cancelSignal: AbortSignal | undefined,
   toResult: (outcome: T) => KillResult | KillTreeResult | StopServiceResult,
@@ -908,12 +1006,12 @@ async function cancelable<T extends { status: number }>(
   };
   cancelSignal?.addEventListener('abort', onAbort, { once: true });
   try {
-    outcome = await call;
+    outcome = traced(await call);
   } finally {
     // A native failure (out of memory) is thrown as it is, aborted or not: the signal may have been sent.
     cancelSignal?.removeEventListener('abort', onAbort);
   }
-  if (cancelSignal?.aborted === true) {
+  if (cancelSignal?.aborted === true && outcome.status !== statusInvalidArgument) {
     throw abortError(cancelSignal, outcome.status === statusCancelled ? undefined : toResult(outcome));
   }
   return outcome;
@@ -953,17 +1051,23 @@ async function sendAsync(
   options: KillOptions | undefined,
 ): Promise<KillResult> {
   const request = prepare(target, signal, options, false, false);
-  throwIfAborted(request.cancelSignal);
-  if (hasExited(target)) {
-    return posixResult(request, 'no-such-process');
-  }
+  // Wrong arguments first, then an abort, then the process: the library's order, so it is asked when aborted too.
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
   }
+  const aborted = request.cancelSignal?.aborted === true;
+  if (!aborted && hasExited(target)) {
+    return posixResult(request, 'no-such-process');
+  }
   if (request.exists) {
-    return fromNative(request, loadNative().exists(request.pid));
+    const result = fromNative(request, loadNative().exists(request.pid));
+    if (result.status !== 'invalid-argument') {
+      throwIfAborted(request.cancelSignal);
+    }
+    return result;
   }
   if (request.wkSignal === undefined) {
+    throwIfAborted(request.cancelSignal);
     const result = viaProcessKill(request);
     if (result.ok && request.waitMs >= 0) {
       try {
@@ -987,6 +1091,8 @@ async function sendAsync(
       request.waitMs,
       request.forceAfterMs,
       true,
+      aborted,
+      collects(request.flags),
     ),
     request.cancelSignal,
     (o) => fromNative(request, o),
@@ -996,11 +1102,11 @@ async function sendAsync(
 
 function sendBlocking(target: KillTarget, signal: KillSignal, options: KillSyncOptions | undefined): KillResult {
   const request = prepare(target, signal, options, false, true);
-  if (hasExited(target)) {
-    return posixResult(request, 'no-such-process');
-  }
   if (request.unsupported) {
     return posixResult(request, 'invalid-argument');
+  }
+  if (hasExited(target)) {
+    return posixResult(request, 'no-such-process');
   }
   if (request.exists) {
     return fromNative(request, loadNative().exists(request.pid));
@@ -1018,15 +1124,19 @@ function sendBlocking(target: KillTarget, signal: KillSignal, options: KillSyncO
   }
   return fromNative(
     request,
-    loadNative().send(
-      request.pid,
-      request.wkSignal,
-      request.methods,
-      request.flags,
-      request.closeEndMs,
-      request.waitMs,
-      request.forceAfterMs,
-      false,
+    traced(
+      loadNative().send(
+        request.pid,
+        request.wkSignal,
+        request.methods,
+        request.flags,
+        request.closeEndMs,
+        request.waitMs,
+        request.forceAfterMs,
+        false,
+        undefined,
+        collects(request.flags),
+      ),
     ),
   );
 }
@@ -1104,8 +1214,183 @@ export function killSync(target: KillTarget, signal: KillSignal = 'SIGTERM', opt
 }
 
 /**
+ * Whether the process exists, as POSIX kill(pid, 0) tells; nothing is sent. killSync(target, 0) as a boolean: true
+ * also for a process this account may not open (another user's, or an elevated one). Throws a WindowsKillError for a
+ * PID Windows never gives out (either of its two low bits set) or an open that failed otherwise. The answer can be out
+ * of date at once: the process may exit. Off Windows, process.kill(pid, 0). Added in 4.0.0-beta.22.
+ */
+export function exists(target: KillTarget): boolean {
+  const result = sendBlocking(target, 0, undefined);
+  if (result.status === 'ok' || result.status === 'permission') {
+    return true;
+  }
+  if (result.status === 'no-such-process') {
+    return false;
+  }
+  throw errorFor(result) ?? new WindowsKillError('ERR_WINDOWS_KILL_SYSTEM', 'kill: no answer', result.pid, result);
+}
+
+// ---- The trace -------------------------------------------------------------------------------------
+
+/** What a traced attempt came to (added in 4.0.0-beta.22). */
+export type TraceOutcome = 'delivered' | 'not-attempted' | 'failed' | 'requested' | 'unknown';
+
+/**
+ * One line of the debug trace (the trace option), as setTrace's function gets it: an attempt with one method, a forced
+ * end, a cmd.exe ended at its question, or a service stop. The library's wk_trace_event (added in 4.0.0-beta.22).
+ */
+export interface TraceEvent {
+  /** The process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has none. */
+  pid: number;
+  /** What this attempt was to send; null for a service stop, which sends none. */
+  signal: WindowsSignal | null;
+  /** A forced end is 'terminate', a service stop 'service'. */
+  method: KillMethod | 'service' | null;
+  /**
+   * 'delivered' (sent, or this attempt ended the process), 'not-attempted' (the method doesn't apply here, or lacks
+   * what it needs), 'failed' (tried, and nothing was sent, or it didn't end the process), 'requested' (asked for; the
+   * target may still refuse) or 'unknown' (a helper's outcome is unknown: it may have been sent).
+   */
+  outcome: TraceOutcome;
+  /** The attempt's own Windows error, 0 if none is known. */
+  win32Error: number;
+  /** As in KillResult, for this attempt alone. */
+  othersMayHaveReceived: boolean;
+  /** As in KillResult, for this attempt alone. */
+  processNotEnded: boolean;
+  /** The line stderr would get, without its end. For people to read: its words can change in any release. */
+  text: string;
+}
+
+const traceOutcomes: readonly TraceOutcome[] = ['delivered', 'not-attempted', 'failed', 'requested', 'unknown'];
+const signalNames = new Map<number, WindowsSignal>(
+  Object.entries(signalNumbers).map(([name, n]) => [n, name as WindowsSignal]),
+);
+let traceCallback: ((event: TraceEvent) => void) | null = null;
+
+/**
+ * Gives the debug trace's lines (the trace option) to callback instead of stderr, for a program that has no stderr to
+ * look at, such as a GUI program or a service; null goes back to stderr. One for this thread (a Worker sets its own).
+ * Windows only; elsewhere nothing is traced, and it is never called. The library's wk_set_trace (added in
+ * 4.0.0-beta.22).
+ *
+ * It runs on this JavaScript thread, never on the library's: the native call keeps the lines of a traced call, and they
+ * reach callback in their order right after it, before a Sync function returns or the promise settles. It may call
+ * windows-kill. An exception from it is dropped: that line is lost, and the rest still come.
+ */
+export function setTrace(callback: ((event: TraceEvent) => void) | null): void {
+  if (callback !== null && typeof callback !== 'function') {
+    throw argError('ERR_INVALID_ARG_TYPE', 'setTrace takes a function, or null');
+  }
+  if (callback !== null && isWindows) {
+    loadNative().enableTrace();
+  }
+  traceCallback = callback;
+}
+
+/** Whether a call with these flags collects its trace lines for setTrace's function. */
+function collects(flags: number): boolean {
+  return (flags & flagTrace) !== 0 && traceCallback !== null;
+}
+
+/** A native outcome, after its trace lines went to setTrace's function. */
+function traced<T extends { trace?: NativeTraceLine[] }>(outcome: T): T {
+  for (const line of outcome.trace ?? []) {
+    try {
+      traceCallback?.({
+        pid: line.pid,
+        signal: signalNames.get(line.signal) ?? null,
+        method: line.method === methodService ? 'service' : (bitMethods.get(line.method) ?? null),
+        outcome: traceOutcomes[line.outcome] ?? 'unknown',
+        win32Error: line.win32Error,
+        othersMayHaveReceived: (line.notes & noteOthersMayHaveReceived) !== 0,
+        processNotEnded: (line.notes & noteProcessNotEnded) !== 0,
+        text: line.text,
+      });
+    } catch {
+      /* dropped, as setTrace says */
+    }
+  }
+  return outcome;
+}
+
+const checkNames: readonly KillCheck[] = ['not-tried', 'passed', 'unsure', 'refused'];
+
+function methodCheck(c: NativeCheck): KillMethodCheck {
+  return { check: checkNames[c.check] ?? 'refused', reason: reasonNames[c.reason] ?? null, win32Error: c.win32Error };
+}
+
+/** What the package answers itself, as sendBlocking does: nothing is known of the process. */
+function nothingKnown(status: number): NativeExplanation {
+  const none = { check: 0, reason: 0, win32Error: 0 };
+  return {
+    status,
+    method: 0,
+    win32Error: 0,
+    reason: 0,
+    notes: 0,
+    machine: 0,
+    subsystem: 0,
+    ignoresCtrlC: -1,
+    othersOnConsole: -1,
+    kernel32: none,
+    helper: none,
+    window: none,
+    terminate: none,
+  };
+}
+
+/**
+ * What kill(target, signal, options) would do, and why; nothing is sent, no helper started and no process ended. The
+ * process is opened and read. A send that would fail is the answer, not an error: this throws only for wrong
+ * arguments (signal 0: use exists). Windows only: throws a WindowsKillError ENOTSUP elsewhere, where kill() is
+ * process.kill(). The library's wk_explain (added in 4.0.0-beta.22).
+ */
+export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: ExplainOptions): KillExplanation {
+  const request = prepare(target, signal, options, false, true);
+  if (request.waitMs >= 0) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'explain is about the send: it takes no wait or forceAfter');
+  }
+  if (request.signal === 0) {
+    throw argError('ERR_INVALID_ARG_VALUE', 'explain does not take signal 0: exists() checks that a process exists');
+  }
+  if (!isWindows) {
+    throw notOnThisPlatform('explain is supported on Windows only', request.pid);
+  }
+  // Wrong arguments first, then the process, as in sendBlocking.
+  const e =
+    request.wkSignal === undefined
+      ? nothingKnown(statusInvalidArgument)
+      : hasExited(target)
+        ? nothingKnown(2)
+        : loadNative().explain(request.pid, request.wkSignal, request.methods, request.flags, request.closeEndMs);
+  const status = statusNames[e.status] ?? 'system';
+  return {
+    ok: status === 'ok' || status === 'requested',
+    requested: status === 'requested',
+    pid: request.pid,
+    signal: request.signal,
+    method: bitMethods.get(e.method) ?? null,
+    status,
+    reason: reasonNames[e.reason] ?? null,
+    win32Error: e.win32Error,
+    ctrlCIgnored: (e.notes & noteCtrlCIgnored) !== 0,
+    sentBreak: (e.notes & noteSentBreak) !== 0,
+    guiProgram: (e.notes & noteGuiProgram) !== 0,
+    machine: e.machine,
+    subsystem: e.subsystem,
+    ignoresCtrlC: e.ignoresCtrlC < 0 ? null : e.ignoresCtrlC !== 0,
+    othersOnConsole: e.othersOnConsole < 0 ? null : e.othersOnConsole !== 0,
+    kernel32: methodCheck(e.kernel32),
+    helper: methodCheck(e.helper),
+    window: methodCheck(e.window),
+    terminate: methodCheck(e.terminate),
+  };
+}
+
+/**
  * Before a tree is looked for: the library's signal number to go on, or the result when nothing can be
- * sent. Off Windows it throws ENOTSUP, reject or not: there is no tree to report on.
+ * sent. Off Windows it throws ENOTSUP for a signal that trees take, reject or not: there is no tree to report on.
  */
 function checkTree(target: KillTarget, request: Request): KillTreeResult | number {
   const nothingSent = (status: KillTreeListStatus): KillTreeResult => ({
@@ -1116,14 +1401,19 @@ function checkTree(target: KillTarget, request: Request): KillTreeResult | numbe
     unopened: 0,
     processes: [],
   });
-  // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it.
-  if (hasExited(target)) {
+  if (request.wkSignal === undefined) {
+    return nothingSent('invalid-argument'); // first, as in sendAsync
+  }
+  // An exited ChildProcess: its PID may be another process's now, and so would the tree found from it. Aborted, the
+  // library looks at no process.
+  if (request.cancelSignal?.aborted !== true && hasExited(target)) {
     return nothingSent('no-such-process');
   }
   if (!isWindows) {
+    throwIfAborted(request.cancelSignal);
     throw notOnThisPlatform('killTree is supported on Windows only', request.pid);
   }
-  return request.wkSignal ?? nothingSent('invalid-argument');
+  return request.wkSignal;
 }
 
 /** The tree's result, or its WindowsKillError when it failed and options.reject isn't false. */
@@ -1157,7 +1447,6 @@ export async function killTree(
 ): Promise<KillTreeResult> {
   const reject = rejects(options);
   const request = prepare(target, signal, options, true, false);
-  throwIfAborted(request.cancelSignal);
   const wkSignal = checkTree(target, request);
   if (typeof wkSignal !== 'number') {
     return finishTree('killTree', wkSignal, reject, request.includeRoot);
@@ -1172,6 +1461,8 @@ export async function killTree(
       request.waitMs,
       request.forceAfterMs,
       true,
+      request.cancelSignal?.aborted === true,
+      collects(request.flags),
     ),
     request.cancelSignal,
     (t) => fromNativeTree(request, t),
@@ -1191,15 +1482,19 @@ export function killTreeSync(
   if (typeof wkSignal !== 'number') {
     return finishTree('killTreeSync', wkSignal, reject, request.includeRoot);
   }
-  const tree = loadNative().tree(
-    request.pid,
-    wkSignal,
-    request.methods,
-    request.flags,
-    treeFlags(request),
-    request.waitMs,
-    request.forceAfterMs,
-    false,
+  const tree = traced(
+    loadNative().tree(
+      request.pid,
+      wkSignal,
+      request.methods,
+      request.flags,
+      treeFlags(request),
+      request.waitMs,
+      request.forceAfterMs,
+      false,
+      undefined,
+      collects(request.flags),
+    ),
   );
   return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
 }
@@ -1212,33 +1507,49 @@ export interface StopServiceOptions {
   /**
    * End the service's process if it hasn't stopped this many milliseconds after the stop, through a handle held
    * from before it. Only for a service with a process of its own: one that shares its process (svchost) is
-   * refused with EINVAL, and nothing is sent.
+   * refused with EINVAL, and nothing is sent. After a stop it didn't answer, only if it reports that it is stopping.
    */
   forceAfter?: number | undefined;
   /** forceAfter ends the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT) instead of 1. */
   ctrlCExitCode?: boolean | undefined;
-  /** Promise form only: aborting it ends the wait at once, and the call rejects with an AbortError. */
+  /**
+   * Promise form only: aborting it ends the wait, and the call rejects with an AbortError. At once, but for a service
+   * that doesn't answer the stop: only when Windows gives up on it (30 seconds, on some machines minutes).
+   */
   cancelSignal?: AbortSignal | undefined;
-  /** Write what was done to stderr. */
+  /** Write what was done to stderr, or give it to setTrace's function. */
   trace?: boolean | undefined;
   /** false: resolve the result even when the stop failed, instead of rejecting; check result.ok. Default true. */
   reject?: boolean | undefined;
 }
 
-export interface StopServiceResult {
-  /** The stop was asked for. The service decides how to stop, so it may still be running. */
-  ok: boolean;
+interface StopServiceResultCommon {
   service: string;
   /** The service's process, 0 if it couldn't be read. */
   pid: number;
-  /** 'requested' when ok; 'no-such-process' for a service that doesn't exist or isn't running. */
-  status: KillStatus;
+  /**
+   * 'service' once the stop was asked for, also when the call then failed; null: nothing was asked. Only for results:
+   * it is no KillMethod, and methods refuses it (added in 4.0.0-beta.22).
+   */
+  method: 'service' | null;
   win32Error: number;
   /** With wait: whether the service reached the stopped state in time; undefined without wait. */
   exited: boolean | undefined;
   /** With forceAfter: it hadn't stopped by then, and its process was ended. */
   forced: boolean;
 }
+
+/**
+ * The outcome of a stopService. ok: the stop was asked for (the service decides how to stop, so it may still be
+ * running); it narrows status.
+ */
+export type StopServiceResult =
+  | (StopServiceResultCommon & { ok: true; status: 'ok' | 'requested' })
+  | (StopServiceResultCommon & {
+      ok: false;
+      /** 'no-such-process' for a service that doesn't exist or isn't running. */
+      status: Exclude<KillStatus, 'ok' | 'requested'>;
+    });
 
 interface ServiceRequest {
   name: string;
@@ -1278,15 +1589,16 @@ function prepareService(name: unknown, rawOptions: unknown, sync: boolean): Serv
 function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolean): StopServiceResult {
   const status = statusNames[o.status] ?? 'system';
   const ok = status === 'ok' || status === 'requested';
-  const result: StopServiceResult = {
+  const result = {
     ok,
     service: request.name,
     pid: o.pid,
+    method: o.method === methodService ? 'service' : null,
     status,
     win32Error: o.win32Error,
     exited: o.exited < 0 ? undefined : o.exited === 1,
     forced: o.forced,
-  };
+  } as StopServiceResult;
   if (reject && !ok) {
     const code = errorCodes[status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
     throw new WindowsKillError(
@@ -1319,7 +1631,14 @@ export async function stopService(name: string, options?: StopServiceOptions): P
   const request = prepareService(name, options, false);
   throwIfAborted(request.cancelSignal);
   const outcome = await cancelable(
-    loadNative().stopService(request.name, request.flags, request.waitMs, request.forceAfterMs, true),
+    loadNative().stopService(
+      request.name,
+      request.flags,
+      request.waitMs,
+      request.forceAfterMs,
+      true,
+      collects(request.flags),
+    ),
     request.cancelSignal,
     (o) => serviceResult(request, o, false),
   );
@@ -1330,6 +1649,15 @@ export async function stopService(name: string, options?: StopServiceOptions): P
 export function stopServiceSync(name: string, options?: Omit<StopServiceOptions, 'cancelSignal'>): StopServiceResult {
   const reject = rejects(options);
   const request = prepareService(name, options, true);
-  const outcome = loadNative().stopService(request.name, request.flags, request.waitMs, request.forceAfterMs, false);
+  const outcome = traced(
+    loadNative().stopService(
+      request.name,
+      request.flags,
+      request.waitMs,
+      request.forceAfterMs,
+      false,
+      collects(request.flags),
+    ),
+  );
   return serviceResult(request, outcome, reject);
 }

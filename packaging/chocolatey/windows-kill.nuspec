@@ -15,7 +15,7 @@
     <projectSourceUrl>https://github.com/ElyDotDev/windows-kill</projectSourceUrl>
     <docsUrl>https://github.com/ElyDotDev/windows-kill#readme</docsUrl>
     <bugTrackerUrl>https://github.com/ElyDotDev/windows-kill/issues</bugTrackerUrl>
-    <tags>windows-kill kill signal sigint sigbreak ctrl-c ctrl-break console process cli</tags>
+    <tags>windows-kill kill signal sigint sigbreak ctrl-c ctrl-break sigterm console process process-tree taskkill terminate graceful cli</tags>
     <summary>Send signals to Windows processes by PID, like POSIX kill.</summary>
     <description><![CDATA[Send signals to Windows processes by PID, like POSIX `kill`.
 
@@ -24,8 +24,9 @@ Ctrl+C (`-SIGINT`) and Ctrl+Break (`-SIGBREAK`) go to the target process only, s
 ## Signals
 
 * `-SIGINT` / `-2`: Ctrl+C
-* `-SIGBREAK` / `-1`: Ctrl+Break
-* `-SIGCLOSE` / `-3`: the console close event
+* `-SIGBREAK` / `-21`: Ctrl+Break
+* `-SIGCLOSE`: the console close event
+* `-SIGSHUTDOWN`: the shutdown event, as when Windows shuts down or a container stops
 * `-SIGTERM` / `-15`: asks the app to close (WM_CLOSE, or a close event for a console app)
 * `-SIGKILL` / `-9`: TerminateProcess, with `--allow-terminate`
 

@@ -15,6 +15,7 @@ import {
   scratch,
   rejection,
   startInOwnConsole,
+  started,
   startReady,
   targetEnv,
 } from './helpers.js';
@@ -49,6 +50,22 @@ test('the addon and its helpers are in place', { skip }, () => {
   }
 });
 
+test('cleanup ends a process known only by its PID, and not one that got the PID later', options, async (t) => {
+  const pid = await startInOwnConsole('SIGINT', join(scratch(), 'log.txt'));
+  t.after(() => {
+    cleanup([pid]);
+  });
+  const isRunning = () => wk.killSync(pid, 0, { reject: false }).ok;
+  started([pid], undefined, Date.now() - 3600000); // told before this process started: not the one it was told of
+  cleanup([pid]);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(isRunning(), true);
+  started([pid]);
+  cleanup([pid]);
+  for (let i = 0; i < 100 && isRunning(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(isRunning(), false);
+});
+
 test('SIGINT reaches the target once', options, async (t) => {
   const { child, pid, log } = await startChild(t);
   const result = await wk.kill(child, 'SIGINT', { wait: 15000 });
@@ -60,6 +77,38 @@ test('SIGINT reaches the target once', options, async (t) => {
   assert.equal(result.exited, true);
   await exited(child);
   assert.deepEqual(logged(log), [`${pid} SIGINT`]);
+});
+
+test('setTrace gets the trace on this thread, before the call returns or its promise settles', options, async (t) => {
+  t.after(() => {
+    wk.setTrace(null);
+  });
+  /** @type {import('windows-kill').TraceEvent[]} */
+  const lines = [];
+  wk.setTrace((e) => {
+    lines.push(e);
+    wk.exists(e.pid); // it runs after the native call, so it may call windows-kill
+    throw new Error('dropped'); // and the next line still comes
+  });
+  const delivered = () => lines.filter((e) => e.outcome === 'delivered');
+  for (const blocking of [true, false]) {
+    lines.length = 0;
+    const { child, pid } = await startChild(t);
+    const result = blocking
+      ? wk.killSync(pid, 'SIGINT', { trace: true })
+      : await wk.kill(pid, 'SIGINT', { trace: true, wait: 15000 });
+    assert.equal(delivered().length, 1, JSON.stringify(lines));
+    assert.equal(delivered()[0].pid, pid);
+    assert.equal(delivered()[0].method, result.method);
+    assert.equal(delivered()[0].signal, 'SIGINT');
+    assert.match(delivered()[0].text, /^\[windows-kill\] method=/);
+    await exited(child);
+  }
+  lines.length = 0;
+  const { child, pid } = await startChild(t);
+  wk.killSync(pid, 'SIGINT'); // not traced
+  assert.deepEqual(lines, []);
+  await exited(child);
 });
 
 test("SIGBREAK, by Node's signal number, blocking", options, async (t) => {
@@ -231,10 +280,8 @@ console.log('ready ' + process.pid);
 `,
   );
   const { child, pids } = await startReady(process.execPath, [root], 2);
-  /** @type {number[]} */
-  const all = [...pids];
   t.after(() => {
-    cleanup(all);
+    cleanup(pids); // the cmd.exe and its ping end by themselves, 5 s after the script
   });
   const rootExit = new Promise((resolve) => {
     child.once('exit', () => {
@@ -243,7 +290,6 @@ console.log('ready ' + process.pid);
   });
   const started = Date.now();
   const result = await wk.killTree(child, 'SIGINT', { forceAfter: 300, wait: 4000, reject: false });
-  all.push(...result.processes.map((p) => p.pid));
   const cmd = result.processes.find((p) => p.skipped);
   assert.ok(cmd !== undefined, 'the cmd.exe was skipped');
   assert.equal(cmd.forced, false);
@@ -652,20 +698,49 @@ test('a detached child ignores Ctrl+C, and the result says so', options, async (
   // detached: a new process group with no console of its own, which Windows starts with Ctrl+C off.
   // Node itself, so the child has the caller's architecture: an x64 Node emulated on ARM64 can't reach a
   // native ARM64 one (ping, say) without a console.
-  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
-    detached: true,
-    stdio: 'ignore',
-    env: targetEnv(),
-  });
+  const code = "console.log('ready ' + process.pid); setTimeout(() => {}, 30000)";
+  const { child, pids } = await startReady(process.execPath, ['-e', code], 1, { detached: true, windowsHide: false });
   t.after(() => {
-    child.kill();
-  });
-  await new Promise((resolve) => {
-    setTimeout(resolve, 1500);
+    cleanup(pids);
   });
   const result = wk.killSync(/** @type {number} */ (child.pid), 'SIGINT', { reject: false });
   assert.equal(result.status, 'ok', JSON.stringify(result));
   assert.equal(result.ctrlCIgnored, true, JSON.stringify(result));
+});
+
+test('explain says what a send would do, and sends nothing', options, async (t) => {
+  const { child, pid, log } = await startChild(t);
+  const e = wk.explain(child, 'SIGINT');
+  assert.deepEqual(
+    [e.ok, e.status, e.method, e.pid, e.signal],
+    [true, 'ok', 'kernel32', pid, 'SIGINT'],
+    JSON.stringify(e),
+  );
+  assert.equal(e.kernel32.check, 'passed');
+  assert.equal(e.terminate.check, 'not-tried');
+  assert.deepEqual([e.subsystem, e.othersOnConsole], [3, null]);
+  assert.notEqual(e.machine, 0);
+  const killing = wk.explain(pid, 'SIGKILL');
+  assert.deepEqual([killing.method, killing.terminate.check], ['terminate', 'passed']);
+  const gone = wk.explain(noSuchPid, 'SIGINT');
+  assert.deepEqual([gone.ok, gone.status, gone.kernel32.check], [false, 'no-such-process', 'not-tried']);
+  assert.equal(wk.explain(noSuchPid, 'SIGHUP').status, 'invalid-argument');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(child.exitCode, null);
+  assert.deepEqual(logged(log), []);
+
+  // A detached child ignores Ctrl+C: the explanation says so, and that SIGBREAK would go with the flag.
+  const code = "console.log('ready ' + process.pid); setTimeout(() => {}, 30000)";
+  const detached = await startReady(process.execPath, ['-e', code], 1, { detached: true, windowsHide: false });
+  t.after(() => {
+    cleanup(detached.pids);
+  });
+  const ignored = wk.explain(detached.pids[0], 'SIGINT', { breakIfCtrlCIgnored: true });
+  assert.deepEqual(
+    [ignored.ignoresCtrlC, ignored.ctrlCIgnored, ignored.sentBreak],
+    [true, true, true],
+    JSON.stringify(ignored),
+  );
 });
 
 test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs', options, async (t) => {
@@ -675,6 +750,7 @@ test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs
   const script =
     "process.on('SIGBREAK', () => process.exit(42)); require('fs').writeFileSync(process.argv[1], ''); setTimeout(() => {}, 30000)";
   const child = spawn(process.execPath, ['-e', script, ready], { detached: true, stdio: 'ignore', env: targetEnv() });
+  started([], child);
   const exitCode = new Promise((resolve) => {
     child.on('exit', (code) => {
       resolve(code);
@@ -699,11 +775,23 @@ test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs
   assert.equal(await exitCode, 42, 'the SIGBREAK handler ran');
 });
 
+test('wrong arguments with a cancelSignal already aborted', options, async () => {
+  const cancelSignal = AbortSignal.abort();
+  for (const call of [wk.kill, wk.killTree]) {
+    await assert.rejects(call(noSuchPid + 1, 'SIGINT', { cancelSignal }), { code: 'EINVAL' });
+    await assert.rejects(call(noSuchPid, 'SIGHUP', { cancelSignal }), { code: 'EINVAL' });
+    await assert.rejects(call(noSuchPid, 'SIGINT', { cancelSignal, wait: 1000 }), { code: 'ABORT_ERR' });
+  }
+  await assert.rejects(wk.kill(noSuchPid + 1, 0, { cancelSignal }), { code: 'EINVAL' });
+  await assert.rejects(wk.kill(noSuchPid, 0, { cancelSignal }), { code: 'ABORT_ERR' });
+});
+
 test('stopService of a missing service', options, async () => {
   await assert.rejects(wk.stopService('wk-no-such-service-here'), { code: 'ESRCH', win32Error: 1060 });
   const result = wk.stopServiceSync('wk-no-such-service-here', { reject: false });
   assert.equal(result.ok, false);
   assert.equal(result.status, 'no-such-process');
+  assert.equal(result.method, null, 'nothing was asked');
   assert.equal(result.win32Error, 1060);
   assert.equal(result.exited, undefined, 'not waited for: undefined, as in kill');
 

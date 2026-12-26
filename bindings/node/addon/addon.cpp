@@ -8,20 +8,26 @@
  * No C++ exception leaves this file, as none leaves the C library: one that can only come from running
  * out of memory becomes WK_ERR_SYSTEM with ERROR_NOT_ENOUGH_MEMORY (run_safely).
  *
- *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async)
+ *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async[, cancelled])
  *       -> { status, method, win32Error, reason, notes, exited, forced }
- *   tree(pid, signal, methods, flags, treeFlags, waitMs, forceAfterMs, async)
+ *   tree(pid, signal, methods, flags, treeFlags, waitMs, forceAfterMs, async[, cancelled])
  *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
  *            notes, exited, forced }] }
  *   stopService(name, flags, waitMs, forceAfterMs, async)
  *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
- *   version() -> "4.0.0-beta.21"
+ *   enableTrace()   (wk_set_trace, once: each call's trace lines to the call itself, see on_trace)
+ *   version() -> "4.0.0-beta.22"
+ *   cli(args) -> exit code   (the command line, cli.cpp: its output goes to this process's stdout and stderr)
  *
+ * send, tree and stopService take one more argument, collect (default false): with WK_FLAG_DEBUG_TRACE and enableTrace,
+ * the call's trace lines come back in its result as trace: [{ pid, signal, method, outcome, win32Error, notes, text }],
+ * in the order they happened, instead of going to stderr.
  * waitMs is -1 for no wait. exited is -1 (not waited for), 0 (still running) or 1 (exited).
  * forceAfterMs is -1, or how long after the signal a process still running is sent SIGKILL (forced);
  * it needs a wait at least that long. The Promise form's promise has a cancel() method: it ends the wait
- * at once (cancelled), and nothing is forced after it. The JavaScript layer checks the arguments; this
- * file only refuses what it can't convert.
+ * at once (cancelled), and nothing is forced after it. cancelled, which the Promise form needs, sets the cancel
+ * before the call: the library then checks the arguments and sends nothing. The JavaScript layer checks the arguments;
+ * this file only refuses what it can't convert.
  */
 #ifndef NAPI_VERSION
 #  define NAPI_VERSION 8
@@ -31,15 +37,51 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "windows_kill.h"
 
+int wk_node_cli(int argc, wchar_t* argv[]) noexcept; /* cli.cpp */
+
 namespace {
+
+/* One line of the debug trace (wk_trace_event), copied: the library's text lives only during its call. */
+struct TraceLine {
+    uint32_t pid = 0;
+    wk_signal sig = 0;
+    uint32_t method = 0;
+    wk_trace_outcome outcome = 0;
+    uint32_t win32_error = 0;
+    uint32_t notes = 0;
+    std::string text;
+};
+
+/*
+ * The lines of the call this thread is making, when the call collects them (run_safely). Never JavaScript from here:
+ * the library calls on the thread that sends, which is a Promise form's own thread or, for a blocking form, the
+ * JavaScript thread in the middle of a native call. The lines go back with the call's result, and the JavaScript layer
+ * gives them to setTrace's function on the JavaScript thread, before the call returns or its promise settles.
+ */
+thread_local std::vector<TraceLine>* t_trace = nullptr;
+
+/* wk_set_trace's function, once enableTrace has set it. A call that doesn't collect gets stderr, as without one. */
+void WK_CALL on_trace(const wk_trace_event* e, void*) noexcept {
+    if (t_trace == nullptr) {
+        std::fprintf(stderr, "%s\n", e->text);
+        std::fflush(stderr);
+        return;
+    }
+    try {
+        t_trace->push_back(TraceLine{e->pid, e->signal, e->method, e->outcome, e->win32_error, e->notes, e->text});
+    } catch (...) { // NOLINT(bugprone-empty-catch): out of memory, and that line is lost; the send goes on
+    }
+}
 
 /* One send's outcome, as the library reports it, plus whether the process exited during the wait. */
 struct SendOutcome {
@@ -48,6 +90,7 @@ struct SendOutcome {
     wk_result result{};
     int32_t exited = -1;
     bool forced = false; /* sent SIGKILL after force_after_ms, and that succeeded */
+    std::vector<TraceLine> trace;
 };
 
 /* A Promise job's wk_cancel, set by the promise's cancel(); null in the blocking form. */
@@ -66,6 +109,7 @@ struct SendRequest {
     int64_t wait_ms = -1;
     int64_t force_after_ms = -1;
     std::shared_ptr<Cancel> cancel;
+    bool collect = false; /* the trace's lines into the outcome */
 };
 
 struct TreeRequest {
@@ -76,6 +120,7 @@ struct TreeRequest {
     int64_t wait_ms = -1;
     int64_t force_after_ms = -1;
     std::shared_ptr<Cancel> cancel;
+    bool collect = false; /* the trace's lines into the outcome */
 };
 
 struct ServiceRequest {
@@ -85,6 +130,7 @@ struct ServiceRequest {
     int64_t wait_ms = -1;
     int64_t force_after_ms = -1;
     std::shared_ptr<Cancel> cancel;
+    bool collect = false; /* the trace's lines into the outcome */
 };
 
 void free_results(wk_process_result* entries) {
@@ -98,6 +144,7 @@ struct TreeOutcome {
     /* The library's own array, kept as it is: nothing is allocated once the tree was signaled. */
     std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> entries{nullptr, free_results};
     uint32_t count = 0;
+    std::vector<TraceLine> trace;
 };
 
 /* -1 (none) or a time in ms, as the library takes it. */
@@ -146,6 +193,7 @@ TreeOutcome run_tree(const TreeRequest& request) {
     TreeOutcome out;
     wk_process_result* entries = nullptr;
     wk_tree_result tree{};
+    tree.entry_size = sizeof(wk_process_result); /* the array is indexed */
     wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
                  &entries, &tree);
     out.entries.reset(entries);
@@ -170,19 +218,25 @@ void set_system_error(TreeOutcome& out, uint32_t error) {
     out.win32_error = error;
 }
 
-/* run(request), with any exception turned into WK_ERR_SYSTEM (ERROR_NOT_ENOUGH_MEMORY). */
+/* run(request), with any exception turned into WK_ERR_SYSTEM (ERROR_NOT_ENOUGH_MEMORY), and the trace's lines in it if
+   the request collects them. */
 template <typename Outcome, typename Request>
 Outcome run_safely(Outcome (*run)(const Request&), const Request& request) noexcept {
+    std::vector<TraceLine> lines;
+    t_trace = request.collect ? &lines : nullptr;
+    Outcome out{};
     try {
-        return run(request);
+        out = run(request);
     } catch (...) {
-        Outcome out{};
+        out = Outcome{};
         if constexpr (std::is_same_v<Outcome, SendOutcome>) {
             out.pid = request.pid;
         }
         set_system_error(out, ERROR_NOT_ENOUGH_MEMORY);
-        return out;
     }
+    t_trace = nullptr;
+    out.trace = std::move(lines);
+    return out;
 }
 
 /* ---- JavaScript conversions ---------------------------------------------------------------- */
@@ -210,6 +264,32 @@ bool set_bool(napi_env env, napi_value object, const char* name, bool value) {
     return napi_get_boolean(env, value, &v) == napi_ok && napi_set_named_property(env, object, name, v) == napi_ok;
 }
 
+/* The trace's lines as result.trace, if there are any. */
+bool set_trace_lines(napi_env env, napi_value object, const std::vector<TraceLine>& lines) {
+    if (lines.empty()) {
+        return true;
+    }
+    napi_value array;
+    if (napi_create_array_with_length(env, lines.size(), &array) != napi_ok) {
+        return false;
+    }
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const TraceLine& l = lines[i];
+        napi_value line;
+        napi_value text;
+        if (napi_create_object(env, &line) != napi_ok || !set_number(env, line, "pid", l.pid) ||
+            !set_number(env, line, "signal", l.sig) || !set_number(env, line, "method", l.method) ||
+            !set_number(env, line, "outcome", l.outcome) || !set_number(env, line, "win32Error", l.win32_error) ||
+            !set_number(env, line, "notes", l.notes) ||
+            napi_create_string_utf8(env, l.text.c_str(), l.text.size(), &text) != napi_ok ||
+            napi_set_named_property(env, line, "text", text) != napi_ok ||
+            napi_set_element(env, array, static_cast<uint32_t>(i), line) != napi_ok) {
+            return false;
+        }
+    }
+    return napi_set_named_property(env, object, "trace", array) == napi_ok;
+}
+
 napi_value outcome_to_js(napi_env env, const SendOutcome& o) {
     napi_value object;
     WK_NAPI(napi_create_object(env, &object));
@@ -218,7 +298,8 @@ napi_value outcome_to_js(napi_env env, const SendOutcome& o) {
         !set_number(env, object, "method", o.result.method_used) ||
         !set_number(env, object, "win32Error", o.result.win32_error) ||
         !set_number(env, object, "reason", o.result.reason) || !set_number(env, object, "notes", o.result.notes) ||
-        !set_number(env, object, "exited", o.exited) || !set_bool(env, object, "forced", o.forced)) {
+        !set_number(env, object, "exited", o.exited) || !set_bool(env, object, "forced", o.forced) ||
+        !set_trace_lines(env, object, o.trace)) {
         return nullptr;
     }
     return object;
@@ -237,7 +318,7 @@ napi_value tree_to_js(napi_env env, const TreeOutcome& t) {
         WK_NAPI(napi_set_element(env, entries, i, entry));
     }
     if (!set_number(env, object, "status", t.status) || !set_number(env, object, "win32Error", t.win32_error) ||
-        !set_number(env, object, "unopened", t.unopened)) {
+        !set_number(env, object, "unopened", t.unopened) || !set_trace_lines(env, object, t.trace)) {
         return nullptr;
     }
     WK_NAPI(napi_set_named_property(env, object, "entries", entries));
@@ -265,6 +346,16 @@ bool get_wait(napi_env env, napi_value value, int64_t* out) {
 
 bool get_bool(napi_env env, napi_value value, bool* out) {
     return napi_get_value_bool(env, value, out) == napi_ok;
+}
+
+/* An argument that may be left out: false then. */
+bool get_optional_bool(napi_env env, napi_value value, bool* out) {
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, value, &type) != napi_ok) {
+        return false;
+    }
+    *out = false;
+    return type == napi_undefined || get_bool(env, value, out);
 }
 
 /* ---- Promise forms ------------------------------------------------------------------------- */
@@ -436,8 +527,8 @@ napi_value start_job(napi_env env, const Request& request, const char* name) {
 
 /* ---- Exported functions -------------------------------------------------------------------- */
 
-/* The Promise form's cancel event; false (an exception pending) if it can't be made. */
-template <typename Request> bool make_cancel(napi_env env, Request& request) {
+/* The Promise form's cancel event, set already if `cancelled`; false (an exception pending) if it can't be made. */
+template <typename Request> bool make_cancel(napi_env env, Request& request, bool cancelled = false) {
     try {
         request.cancel = std::make_shared<Cancel>();
     } catch (...) {
@@ -446,26 +537,31 @@ template <typename Request> bool make_cancel(napi_env env, Request& request) {
         napi_throw_error(env, nullptr, "windows-kill: could not create an event");
         return false;
     }
+    if (cancelled) {
+        wk_cancel_set(request.cancel->native);
+    }
     return true;
 }
 
 napi_value js_send(napi_env env, napi_callback_info info) {
-    size_t argc = 8;
-    napi_value argv[8];
+    size_t argc = 10;
+    napi_value argv[10]; /* filled with undefined past argc */
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     SendRequest request;
     uint32_t sig = 0;
     bool async = false;
+    bool cancelled = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc != 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+    if (argc < 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
         !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
         !get_uint32(env, argv[4], &request.opts.close_end_ms) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async)) {
+        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async) ||
+        (async && !get_bool(env, argv[8], &cancelled)) || !get_optional_bool(env, argv[9], &request.collect)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native send");
     }
     request.sig = static_cast<wk_signal>(sig);
     if (async) {
-        if (!make_cancel(env, request)) {
+        if (!make_cancel(env, request, cancelled)) {
             return nullptr;
         }
         return start_job<SendRequest, SendOutcome, run_send, outcome_to_js>(env, request, "windows-kill:send");
@@ -487,18 +583,58 @@ napi_value js_exists(napi_env env, napi_callback_info info) {
     return outcome_to_js(env, o);
 }
 
-napi_value js_stop_service(napi_env env, napi_callback_info info) {
+bool set_check(napi_env env, napi_value object, const char* name, const wk_method_check& c) {
+    napi_value check;
+    return napi_create_object(env, &check) == napi_ok && set_number(env, check, "check", c.check) &&
+           set_number(env, check, "reason", c.reason) && set_number(env, check, "win32Error", c.win32_error) &&
+           napi_set_named_property(env, object, name, check) == napi_ok;
+}
+
+/* wk_explain: what a send would do; nothing is sent. Blocking, as it only opens and reads the process. */
+napi_value js_explain(napi_env env, napi_callback_info info) {
     size_t argc = 5;
     napi_value argv[5];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    uint32_t pid = 0;
+    uint32_t sig = 0;
+    wk_options opts{};
+    opts.struct_size = sizeof(wk_options);
+    if (argc != 5 || !get_uint32(env, argv[0], &pid) || !get_uint32(env, argv[1], &sig) ||
+        !get_uint32(env, argv[2], &opts.methods) || !get_uint32(env, argv[3], &opts.flags) ||
+        !get_uint32(env, argv[4], &opts.close_end_ms)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native explain");
+    }
+    wk_explanation e{};
+    e.struct_size = sizeof(wk_explanation);
+    wk_explain(pid, static_cast<wk_signal>(sig), &opts, &e);
+    napi_value object;
+    WK_NAPI(napi_create_object(env, &object));
+    if (!set_number(env, object, "status", e.status) || !set_number(env, object, "method", e.method) ||
+        !set_number(env, object, "win32Error", e.win32_error) || !set_number(env, object, "reason", e.reason) ||
+        !set_number(env, object, "notes", e.notes) || !set_number(env, object, "machine", e.machine) ||
+        !set_number(env, object, "subsystem", e.subsystem) ||
+        !set_number(env, object, "ignoresCtrlC", e.ignores_ctrl_c) ||
+        !set_number(env, object, "othersOnConsole", e.others_on_console) ||
+        !set_check(env, object, "kernel32", e.kernel32) || !set_check(env, object, "helper", e.helper) ||
+        !set_check(env, object, "window", e.window) || !set_check(env, object, "terminate", e.terminate)) {
+        return nullptr;
+    }
+    return object;
+}
+
+napi_value js_stop_service(napi_env env, napi_callback_info info) {
+    size_t argc = 6;
+    napi_value argv[6]; /* filled with undefined past argc */
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     ServiceRequest request;
     bool async = false;
     size_t length = 0;
     request.opts.struct_size = sizeof(wk_options);
     request.opts.methods = WK_METHOD_DEFAULT;
-    if (argc != 5 || napi_get_value_string_utf16(env, argv[0], nullptr, 0, &length) != napi_ok || length == 0 ||
+    if (argc < 5 || napi_get_value_string_utf16(env, argv[0], nullptr, 0, &length) != napi_ok || length == 0 ||
         !get_uint32(env, argv[1], &request.opts.flags) || !get_wait(env, argv[2], &request.wait_ms) ||
-        !get_wait(env, argv[3], &request.force_after_ms) || !get_bool(env, argv[4], &async)) {
+        !get_wait(env, argv[3], &request.force_after_ms) || !get_bool(env, argv[4], &async) ||
+        !get_optional_bool(env, argv[5], &request.collect)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native stopService");
     }
     try {
@@ -521,22 +657,24 @@ napi_value js_stop_service(napi_env env, napi_callback_info info) {
 }
 
 napi_value js_tree(napi_env env, napi_callback_info info) {
-    size_t argc = 8;
-    napi_value argv[8];
+    size_t argc = 10;
+    napi_value argv[10]; /* filled with undefined past argc */
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     TreeRequest request;
     uint32_t sig = 0;
     bool async = false;
+    bool cancelled = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc != 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
+    if (argc < 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
         !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
         !get_uint32(env, argv[4], &request.tree_flags) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async)) {
+        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async) ||
+        (async && !get_bool(env, argv[8], &cancelled)) || !get_optional_bool(env, argv[9], &request.collect)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native tree");
     }
     request.sig = static_cast<wk_signal>(sig);
     if (async) {
-        if (!make_cancel(env, request)) {
+        if (!make_cancel(env, request, cancelled)) {
             return nullptr;
         }
         return start_job<TreeRequest, TreeOutcome, run_tree, tree_to_js>(env, request, "windows-kill:tree");
@@ -548,6 +686,55 @@ napi_value js_version(napi_env env, napi_callback_info) {
     napi_value v;
     WK_NAPI(napi_create_string_utf8(env, wk_version_string(), NAPI_AUTO_LENGTH, &v));
     return v;
+}
+
+/* enableTrace(): the library's trace to on_trace from now on, for the whole process (every Worker shares the library).
+   Without a collecting call, a line still goes to stderr, so it is never taken back. */
+napi_value js_enable_trace(napi_env, napi_callback_info) {
+    wk_set_trace(on_trace, nullptr);
+    return nullptr;
+}
+
+/* The command line with these arguments, after argv[0], in UTF-16 as wmain takes them. It blocks until it ends. */
+napi_value js_cli(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    bool array = false;
+    uint32_t count = 0;
+    if (argc != 1 || napi_is_array(env, argv[0], &array) != napi_ok || !array ||
+        napi_get_array_length(env, argv[0], &count) != napi_ok) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native cli");
+    }
+    std::vector<std::wstring> args;
+    std::vector<wchar_t*> pointers;
+    try {
+        args.resize(static_cast<size_t>(count) + 1);
+        args[0] = L"windows-kill";
+        for (uint32_t i = 0; i < count; ++i) {
+            napi_value item;
+            size_t length = 0;
+            WK_NAPI(napi_get_element(env, argv[0], i, &item));
+            if (napi_get_value_string_utf16(env, item, nullptr, 0, &length) != napi_ok) {
+                return throw_type_error(env, "windows-kill: bad arguments to the native cli");
+            }
+            std::wstring& arg = args[static_cast<size_t>(i) + 1];
+            arg.resize(length + 1);
+            WK_NAPI(
+                napi_get_value_string_utf16(env, item, reinterpret_cast<char16_t*>(arg.data()), length + 1, &length));
+            arg.resize(length);
+        }
+        for (std::wstring& arg : args) {
+            pointers.push_back(arg.data());
+        }
+        pointers.push_back(nullptr);
+    } catch (...) {
+        napi_throw_error(env, nullptr, "windows-kill: out of memory");
+        return nullptr;
+    }
+    napi_value code;
+    WK_NAPI(napi_create_int32(env, wk_node_cli(static_cast<int>(args.size()), pointers.data()), &code));
+    return code;
 }
 
 } // namespace
@@ -569,7 +756,10 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
         {"tree", nullptr, js_tree, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"stopService", nullptr, js_stop_service, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"exists", nullptr, js_exists, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"explain", nullptr, js_explain, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"enableTrace", nullptr, js_enable_trace, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"cli", nullptr, js_cli, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {
         return nullptr;

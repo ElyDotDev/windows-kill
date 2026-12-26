@@ -4,26 +4,25 @@ What windows-kill plans for the next year or so, and what it won't do. Plans cha
 
 ## 4.0.0
 
-The first stable release of the rewrite: the C library, the command line, and the npm, Python, Rust, Go, .NET, Java and PowerShell packages, all released together and equally supported. After 4.0.0 the API follows semantic versioning: no breaking change before 5.0.0.
+The first stable release of the rewrite: the C library, the command line, and the npm, Python, Rust, Go, .NET, Java and PowerShell packages, all released together and equally supported. After 4.0.0 the API follows semantic versioning: no breaking change before 5.0.0. A later 4.x may still drop a Node.js version whose support has ended; Windows Server 2016 stays supported for all of 4.x.
 
 Also planned for 4.0.0, but not certain, as some designs aren't settled yet. Each new feature is opt-in.
 
-- A tree send that takes the root's handle (`wk_send_tree_handle`), so no package has to pass a PID for a process it holds.
-- A tracing callback, in place of today's trace to stderr.
-- A dry run that reports what would be sent and why (the console, the process group, Ctrl+C ignored, the architecture, the method), sending nothing.
+- A tracing callback, in place of today's trace to stderr: in the C library (`wk_set_trace`) and the C++ wrapper since 4.0.0-beta.22, still planned in the packages.
+- A dry run that reports what would be sent and why (the console, the process group, Ctrl+C ignored, the architecture, the method), sending nothing: in the C library (`wk_explain`) and the command line (`--explain`) since 4.0.0-beta.22, still planned in the packages.
 - Choosing targets by port or name, or reading PIDs from stdin.
-- Start a process so it can be stopped cleanly later: its own console or group as needed, in a job object that ends the whole tree as a last resort, even after its first process has exited.
-- `windows-kill run -- <command>`: run a command, pass Ctrl+C to its tree, end it on a second Ctrl+C or a timeout, and exit with its exit code.
-- Package helpers on top: an object that stops its process when it goes out of scope (Rust, .NET, Java, Python), and Go's `exec.Cmd.Cancel` ready-made.
 - More recipes: kiosk and SCADA restarts, task runners that wait for their tree, services' child processes.
 
 ## After 4.0.0
 
 - The packages in more places: Chocolatey, Scoop, winget, vcpkg, Conan Center, MSYS2. They need the published release.
+- Start a process so it can be stopped cleanly later: its own console or group as needed, in a job object that ends the whole tree as a last resort, even after its first process has exited.
+- `windows-kill run -- <command>`: run a command, pass Ctrl+C to its tree, end it on a second Ctrl+C or a timeout, and exit with its exit code.
+- Package helpers on top: an object that stops its process when it goes out of scope (Rust, .NET, Java, Python), and Go's `exec.Cmd.Cancel` ready-made.
 
 ## 5.0.0
 
-Removes what 4.x keeps only for old users: the npm package's 0.3 interface (deprecated in 4.0) and the `includeRoot` option.
+Removes what 4.x keeps only for old users: the npm package's 0.3 interface (deprecated in 4.0), and its check that refuses the old `includeRoot` option (which throws in 4.x, so it is not ignored and the root signaled).
 
 ## What windows-kill won't do
 

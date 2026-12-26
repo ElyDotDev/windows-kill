@@ -47,7 +47,7 @@ namespace {
 
 struct Scan {
     DWORD pid;
-    DWORD owned;  /* top-level windows owned by the target */
+    DWORD owned;  /* the target's windows that take WM_CLOSE */
     DWORD posted; /* of those, WM_CLOSE posted successfully */
     DWORD error;  /* last PostMessage error, if any */
 };
@@ -63,19 +63,19 @@ bool is_console_or_ime_class(const wchar_t* class_name) {
            wcscmp(class_name, L"Default IME") == 0;
 }
 
-BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
-    Scan* scan = reinterpret_cast<Scan*>(lparam);
+/* Whether SIGTERM closes this window: one of the target's own. */
+bool takes_close(HWND window, DWORD pid) {
     DWORD owner = 0;
     GetWindowThreadProcessId(window, &owner);
-    if (owner != scan->pid) {
-        return TRUE;
+    if (owner != pid) {
+        return false;
     }
     /*
      * Only visible windows with no owner are the app's own windows, as taskkill uses. Hidden
      * windows (COM's, for example) and owned dialogs are internal to the app, so they are not closed.
      */
     if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) != nullptr) {
-        return TRUE;
+        return false;
     }
     /*
      * A console window is not the app's own window. WM_CLOSE to it closes the console, and the
@@ -85,7 +85,18 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
      */
     wchar_t class_name[64] = {0};
     GetClassNameW(window, class_name, 64);
-    if (is_console_or_ime_class(class_name)) {
+    return !is_console_or_ime_class(class_name);
+}
+
+BOOL CALLBACK count_close(HWND window, LPARAM lparam) {
+    Scan* scan = reinterpret_cast<Scan*>(lparam);
+    scan->owned += takes_close(window, scan->pid) ? 1 : 0;
+    return TRUE;
+}
+
+BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
+    Scan* scan = reinterpret_cast<Scan*>(lparam);
+    if (!takes_close(window, scan->pid)) {
         return TRUE;
     }
     ++scan->owned;
@@ -245,11 +256,8 @@ DWORD WINAPI end_session_worker(LPVOID parameter) {
     FreeLibraryAndExitThread(library, 0); /* doesn't return into the library */
 }
 
-/* SIGTERM for a GUI program with no window: WM_QUIT to its threads, if allowed (see the top of the file). */
+/* SIGTERM for a GUI program with no window: WM_QUIT to its threads (see the top of the file). */
 Outcome thread_quit(const Request& request) {
-    if ((request.flags & WK_FLAG_ALLOW_THREAD_QUIT) == 0) {
-        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
-    }
     const HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (raw == INVALID_HANDLE_VALUE) { /* not nullptr, which UniqueHandle takes for empty */
         return {Attempt::Failed, GetLastError()};
@@ -287,27 +295,11 @@ Outcome thread_quit(const Request& request) {
 }
 
 /*
- * SIGTERM for a GUI program with only hidden windows: the end-session messages (see the top of the file).
+ * SIGTERM for a GUI program with only hidden windows: the end-session messages to them (see the top of the file).
  * On a new thread: SendMessageTimeoutW ignores its timeout for a window whose thread shares the sender's
  * input queue (AttachThreadInput, or a cross-process parent window), and a new thread shares no one's.
  */
-Outcome end_session(const Request& request) {
-    HiddenScan scan{request.pid, {}};
-    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
-    if (scan.out_of_memory) {
-        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
-    }
-    if (scan.windows.empty()) {
-        return thread_quit(request);
-    }
-    if (scan.visible) {
-        /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
-           end-session is for apps with only hidden windows. */
-        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
-    }
-    if ((request.flags & WK_FLAG_ALLOW_END_SESSION) == 0) {
-        return {Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
-    }
+Outcome end_session(const Request& request, HiddenScan& scan) {
     /* The deadline starts now: a worker that starts late (the loader lock, say) sends no query after it. */
     const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     std::shared_ptr<EndSessionJob> job;
@@ -373,12 +365,50 @@ Outcome end_session(const Request& request) {
     return job->outcome;
 }
 
+/* How check() found SIGTERM would ask this target. */
+enum class Ask { Windows, CloseEvent, EndSession, ThreadQuit };
+
+/* The hidden windows of a GUI or background program, and what may be sent to it. `scan` is filled. */
+Outcome check_hidden(const Request& request, Ask& ask, HiddenScan& scan) {
+    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
+    if (scan.out_of_memory) {
+        return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
+    }
+    if (scan.windows.empty()) {
+        ask = Ask::ThreadQuit;
+        return (request.flags & WK_FLAG_ALLOW_THREAD_QUIT) != 0
+                   ? Outcome{Attempt::Requested, 0}
+                   : Outcome{Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+    if (scan.visible) {
+        /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
+           end-session is for apps with only hidden windows. */
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    }
+    ask = Ask::EndSession;
+    return (request.flags & WK_FLAG_ALLOW_END_SESSION) != 0
+               ? Outcome{Attempt::Requested, 0}
+               : Outcome{Attempt::NotAttempted, 0, WK_REASON_FLAG_REQUIRED};
+}
+
 /*
- * SIGTERM for a target without a window: a target-only close event, for console programs only. It
- * starts a thread in the target, as KERNEL32_LOOKUP does, so it runs only when that method is enabled.
- * Any other program gets the end-session messages, if allowed.
+ * What comes before anything is posted or sent, for a send and an explanation. Requested: `ask` says how.
+ *
+ * A target without a window that takes WM_CLOSE gets a target-only close event if it is a console program. That starts
+ * a thread in the target, as KERNEL32_LOOKUP does, so only when that method is enabled; that method makes its own
+ * checks. Any other program gets the end-session messages or WM_QUIT, if allowed.
  */
-Outcome close_console_program(const Request& request) {
+Outcome check(const Request& request, Ask& ask, HiddenScan& hidden) {
+    if (request.sig != WK_SIGTERM) {
+        return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+    }
+    Scan scan{request.pid, 0, 0, 0};
+    EnumWindows(count_close, reinterpret_cast<LPARAM>(&scan));
+    if (scan.owned != 0) {
+        ask = Ask::Windows;
+        return {Attempt::Requested, 0};
+    }
+
     bool console = false;
     if (request.process != nullptr) {
         console = is_console_program(request.process);
@@ -391,17 +421,31 @@ Outcome close_console_program(const Request& request) {
         console = is_console_program(process.get());
     }
     if (!console) {
-        /* A GUI or background program with no visible window: its hidden ones, if allowed. */
-        return end_session(request);
+        return check_hidden(request, ask, hidden);
     }
     if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
     }
+    ask = Ask::CloseEvent;
+    return {Attempt::Requested, 0};
+}
 
+/* WM_CLOSE to the target's windows. */
+Outcome close_windows(const Request& request) {
+    Scan scan{request.pid, 0, 0, 0};
+    EnumWindows(post_close, reinterpret_cast<LPARAM>(&scan));
+    if (scan.owned == 0) {
+        return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW}; /* gone since check() saw it */
+    }
+    return scan.posted == 0 ? Outcome{Attempt::Failed, scan.error} : Outcome{Attempt::Requested, 0};
+}
+
+/* The console program's close event, through `kernel32`: KERNEL32_LOOKUP itself, or its check. */
+Outcome close_event(const Request& request, StrategyFn kernel32) {
     Request close = request;
     close.sig = WK_SIGCLOSE;
     close.close_end_ms = 0;
-    Outcome outcome = kernel32_lookup(close);
+    Outcome outcome = kernel32(close);
     if (outcome.attempt == Attempt::Delivered) {
         /* The handler may keep the program running, as WM_CLOSE may be refused. */
         outcome.attempt = Attempt::Requested;
@@ -412,21 +456,38 @@ Outcome close_console_program(const Request& request) {
 
 } // namespace
 
+Outcome window_close_check(const Request& request) {
+    Ask ask = Ask::Windows;
+    HiddenScan hidden{request.pid, {}};
+    Outcome checked = check(request, ask, hidden);
+    if (checked.attempt == Attempt::Requested) {
+        if (ask == Ask::CloseEvent) {
+            return close_event(request, kernel32_lookup_check);
+        }
+        /* A thread's message queue shows only from posting to it, and whether Windows lets a message through to a
+           program with higher rights only from sending it. */
+        checked.unsure = ask == Ask::ThreadQuit || may_refuse_messages(request.process);
+    }
+    return checked;
+}
+
 Outcome window_close(const Request& request) {
-    if (request.sig != WK_SIGTERM) {
-        return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
+    Ask ask = Ask::Windows;
+    HiddenScan hidden{request.pid, {}};
+    if (const Outcome checked = check(request, ask, hidden); checked.attempt != Attempt::Requested) {
+        return checked;
     }
-
-    Scan scan{request.pid, 0, 0, 0};
-    EnumWindows(post_close, reinterpret_cast<LPARAM>(&scan));
-
-    if (scan.owned == 0) {
-        return close_console_program(request);
+    switch (ask) {
+        case Ask::Windows:
+            return close_windows(request);
+        case Ask::CloseEvent:
+            return close_event(request, kernel32_lookup);
+        case Ask::EndSession:
+            return end_session(request, hidden);
+        case Ask::ThreadQuit:
+            break;
     }
-    if (scan.posted == 0) {
-        return {Attempt::Failed, scan.error};
-    }
-    return {Attempt::Requested, 0};
+    return thread_quit(request);
 }
 
 } // namespace wk::core
@@ -435,6 +496,9 @@ Outcome window_close(const Request& request) {
 
 namespace wk::core {
 
+Outcome window_close_check(const Request&) {
+    return {Attempt::NotAttempted, 0};
+}
 Outcome window_close(const Request&) {
     return {Attempt::NotAttempted, 0};
 }
