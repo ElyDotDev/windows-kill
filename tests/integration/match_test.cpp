@@ -253,7 +253,7 @@ void test_searches(const std::wstring& tag) {
     CHECK(start_target(beside, L"", i));
     CHECK(run_cli(kKill + L"-", out, std::to_string(f.pid) + "\r\n " + std::to_string(i.pid) + "\n") == 0);
     CHECK(ended(f) && ended(i));
-    CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: 12x4"));
+    CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
     CHECK(run_cli(kKill + L"-", out, " \n") == 1 && has(out, "No pid on stdin"));
     /* This test started windows-kill: a PID on stdin that is its ancestor is refused. -0, so that nothing would be sent
        even if it weren't. */

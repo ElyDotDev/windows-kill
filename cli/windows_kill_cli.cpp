@@ -1149,7 +1149,9 @@ bool read_stdin_pids(std::vector<uint32_t>& out) {
         const bool digits = word.size() <= 10 && std::strspn(word.c_str(), "0123456789") == word.size();
         const unsigned long long value = digits ? std::strtoull(word.c_str(), nullptr, 10) : 0;
         if (value == 0 || value > 0xFFFFFFFFull || (value & 3u) != 0) {
-            std::fprintf(stderr, "Invalid pid on stdin: %s. Use -h for help.\n", word.c_str());
+            // Not echoed: stdin can hold terminal escapes.
+            std::fprintf(stderr, "Invalid pid on stdin: each must be a number above 0 that 4 divides. Use -h for "
+                                 "help.\n");
             return false;
         }
         if (std::find(out.begin(), out.end(), static_cast<uint32_t>(value)) == out.end()) {
