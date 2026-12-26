@@ -110,6 +110,8 @@ void trace(wk_trace_event event) noexcept {
         target.fn(&event, target.context);
     } else {
         std::fprintf(stderr, "%s\n", event.text);
+        /* Each line now: MinGW's printf on msvcrt.dll gives a redirected stderr a 4 KB buffer, written at exit. */
+        std::fflush(stderr);
     }
 }
 
