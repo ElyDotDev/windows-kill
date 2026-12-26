@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Command line
+- A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
+
 ### Command line and packages
 - Go's `Options` can ask for a wait or a force of 0, as the command line's `--wait=0` and `--force-after=0` and the other packages can: `Wait: windowskill.Immediately` only checks whether the process has exited, and `ForceAfter: windowskill.Immediately` ends it right after the signal. A zero `Wait` or `ForceAfter` is still not set; other negative times are still `InvalidArgument`.
 - A status the package doesn't know (one a later library could add) is `System` in .NET (`KillStatus.System`) and Go, as in the other packages; it kept the library's number, which matched no constant. A reason Java doesn't know is still `KillReason.NONE`, and the new `reasonCode()` of `WindowsKillException` and `MethodCheck` keeps its number.
