@@ -403,7 +403,7 @@ void test_higher_integrity(const std::wstring& cli) {
         std::wstring args;
     } cases[] = {{kKinds[4], L"-SIGTERM"}, {kKinds[5], L"--allow-end-session -SIGTERM"}};
     for (const auto& c : cases) {
-        const Target target(c.kind);
+        Target target(c.kind); /* not const: on Server Core it is waited for */
         if (!target.started()) {
             continue;
         }
