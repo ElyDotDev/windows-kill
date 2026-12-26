@@ -1,7 +1,9 @@
 package io.github.elydotdev.windowskill;
 
+import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.WString;
+import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.ptr.PointerByReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -218,6 +220,123 @@ public final class ProcessKiller {
     /** {@link #killTree(Process, Signal, KillOptions)} with the default options: no wait. */
     public static KillTreeResult killTree(Process process, Signal signal) {
         return killTree(process, signal, KillOptions.defaults());
+    }
+
+    /**
+     * The processes that match {@code match}, held (see {@link MatchedProcess}): close each when done. No match is an
+     * empty list. Processes this account can't open are left out. Added in 4.0.0-beta.23.
+     *
+     * @throws WindowsKillException {@code PROTECTED_MATCH} or {@code ANCESTORS_UNKNOWN} when the search is refused,
+     *     with nothing found; {@code INVALID_ARGUMENT} for nothing set, an empty text or a port above 65535
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static List<MatchedProcess> find(ProcessMatch match) {
+        return search(match).processes;
+    }
+
+    /**
+     * {@link #kill(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.23.
+     *
+     * @throws IllegalStateException {@code process} is closed
+     */
+    public static KillResult kill(MatchedProcess process, Signal signal, KillOptions options) {
+        int sig = signal.value;
+        WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        WkNative.lib().wk_send_wait_handle(process.handle(), sig, o, w, null, r);
+        return outcome(r);
+    }
+
+    /**
+     * {@link #killTree(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.23.
+     *
+     * @throws IllegalStateException {@code process} is closed
+     */
+    public static KillTreeResult killTree(MatchedProcess process, Signal signal, KillOptions options) {
+        return killTreeCall(process.pid(), process.handle(), signal, options).apply(null);
+    }
+
+    /**
+     * Sends {@code signal} to the processes that match {@code match}, each through the handle {@link #find} holds, as
+     * {@link #kill(MatchedProcess, Signal, KillOptions)} does: one entry each in the result, as for a tree. Added in
+     * 4.0.0-beta.23.
+     *
+     * @throws WindowsKillException nothing was sent: several matches without {@link ProcessMatch#all} ({@code
+     *     SEVERAL_MATCHES}, as the command line's --all); no match ({@code NO_SUCH_PROCESS}, or {@code PERMISSION} if
+     *     some matched but couldn't be opened); or the search was refused, as for {@link #find}
+     */
+    public static KillTreeResult killMatching(ProcessMatch match, Signal signal, KillOptions options) {
+        options.raw(signal); // wrong options first, before the search
+        Found found = search(match);
+        try {
+            int count = found.processes.size();
+            if (count == 0) {
+                int status = found.unopened != 0 ? 3 : 2; // PERMISSION, NO_SUCH_PROCESS
+                throw new WindowsKillException(status, 0, 0, 0, null);
+            }
+            if (count > 1 && !match.all) {
+                throw new WindowsKillException(KillStatus.SEVERAL_MATCHES_VALUE, 0, 0, 0, null);
+            }
+            List<KillTreeEntry> processes = new ArrayList<>();
+            for (MatchedProcess p : found.processes) {
+                try {
+                    processes.add(new KillTreeEntry(p.pid(), false, kill(p, signal, options), null));
+                } catch (WindowsKillException e) {
+                    processes.add(new KillTreeEntry(p.pid(), false, null, e));
+                }
+            }
+            return new KillTreeResult(processes, found.unopened);
+        } finally {
+            for (MatchedProcess p : found.processes) {
+                p.close();
+            }
+        }
+    }
+
+    /** {@link #killMatching(ProcessMatch, Signal, KillOptions)} with the default options: no wait. */
+    public static KillTreeResult killMatching(ProcessMatch match, Signal signal) {
+        return killMatching(match, signal, KillOptions.defaults());
+    }
+
+    private static final class Found {
+        final List<MatchedProcess> processes = new ArrayList<>();
+        int unopened;
+    }
+
+    private static Found search(ProcessMatch match) {
+        if (match == null) {
+            throw new NullPointerException("match");
+        }
+        WkNative.Wk lib = WkNative.lib();
+        WkNative.Match m = new WkNative.Match();
+        m.flags = match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0;
+        m.port = match.port;
+        m.name = match.name == null ? null : new WString(match.name);
+        m.path = match.path == null ? null : new WString(match.path);
+        m.directory = match.directory == null ? null : new WString(match.directory);
+        m.commandLine = match.commandLine == null ? null : new WString(match.commandLine);
+        Pointer[] handles = new Pointer[16];
+        IntByReference count = new IntByReference();
+        IntByReference unopened = new IntByReference();
+        int status;
+        for (int attempt = 0; ; attempt++) {
+            status = lib.wk_open_matching(m, handles, handles.length, count, unopened);
+            if (status != WkNative.STATUS_BUFFER_TOO_SMALL || attempt == 4) {
+                break;
+            }
+            handles = new Pointer[count.getValue() + 16]; // the list may grow meanwhile
+        }
+        if (status != WkNative.STATUS_OK) {
+            throw new WindowsKillException(status, 0, 0, 0, null);
+        }
+        WkNative.ProcessIds kernel32 = Native.load("kernel32", WkNative.ProcessIds.class);
+        Found found = new Found();
+        found.unopened = unopened.getValue();
+        for (int i = 0; i < count.getValue(); i++) {
+            found.processes.add(new MatchedProcess(kernel32.GetProcessId(handles[i]) & 0xFFFFFFFFL, handles[i]));
+        }
+        return found;
     }
 
     /**

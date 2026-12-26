@@ -24,6 +24,9 @@ public final class WindowsKillException extends RuntimeException {
     }
 
     private static String describe(int status, long pid, int reason, int win32Error) {
+        if (status == KillStatus.SEVERAL_MATCHES_VALUE) {
+            return "windows-kill: several processes match; nothing was sent (ProcessMatch.all signals all of them)";
+        }
         WkNative.Wk lib = WkNative.lib();
         StringBuilder text = new StringBuilder("windows-kill: ").append(lib.wk_status_string(status));
         if (pid != 0) {
