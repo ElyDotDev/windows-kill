@@ -284,7 +284,6 @@ Describe 'Send-ProcessSignal' {
 
     It 'Get-ProcessSignalExplanation passes its options to the command line' {
         $stub = Join-Path $TestDrive 'wk-explain-stub.cmd'
-        # The JSON is in its own file: cmd can lose its place in a batch file after a long echo line.
         Set-Content (Join-Path $TestDrive 'explain.json') -Encoding Ascii -Value ('{"sent":false,"pid":4,"signal":"SIGCLOSE",' +
             '"would_send":null,"status":"method-unavailable","method":null,"reason":"not-supported","win32_error":0,"machine":"x64",' +
             '"program":"gui","ctrl_c_ignored":null,"others_on_console":"not-checked","methods":{"kernel32":{"check":"refused",' +
