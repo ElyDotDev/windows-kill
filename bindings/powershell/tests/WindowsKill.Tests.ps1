@@ -284,11 +284,13 @@ Describe 'Send-ProcessSignal' {
 
     It 'Get-ProcessSignalExplanation passes its options to the command line' {
         $stub = Join-Path $TestDrive 'wk-explain-stub.cmd'
-        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"sent":false,"pid":4,"signal":"SIGCLOSE",' +
+        # The JSON is in its own file: cmd can lose its place in a batch file after a long echo line.
+        Set-Content (Join-Path $TestDrive 'explain.json') -Encoding Ascii -Value ('{"sent":false,"pid":4,"signal":"SIGCLOSE",' +
             '"would_send":null,"status":"method-unavailable","method":null,"reason":"not-supported","win32_error":0,"machine":"x64",' +
             '"program":"gui","ctrl_c_ignored":null,"others_on_console":"not-checked","methods":{"kernel32":{"check":"refused",' +
             '"reason":"not-supported","win32_error":0},"helper":{"check":"not-tried","reason":null,"win32_error":0},' +
-            '"window":{"check":"refused","reason":null,"win32_error":5},"terminate":{"check":"not-tried","reason":null,"win32_error":0}}}', 'exit /b 6')
+            '"window":{"check":"refused","reason":null,"win32_error":5},"terminate":{"check":"not-tried","reason":null,"win32_error":0}}}')
+        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', 'type "%~dp0explain.json"', 'exit /b 6'
         InModuleScope WindowsKill -Parameters @{ stub = $stub } {
             $saved = $script:Exe
             $script:Exe = $stub
