@@ -106,6 +106,39 @@ pub struct wk_tree_result {
     pub entry_size: u32,
 }
 
+pub type wk_check = u32;
+pub const WK_CHECK_NOT_TRIED: wk_check = 0;
+pub const WK_CHECK_PASSED: wk_check = 1;
+pub const WK_CHECK_UNSURE: wk_check = 2;
+pub const WK_CHECK_REFUSED: wk_check = 3;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct wk_method_check {
+    pub check: wk_check,
+    pub reason: wk_reason,
+    pub win32_error: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct wk_explanation {
+    pub struct_size: u32,
+    pub status: wk_status,
+    pub method: u32,
+    pub win32_error: u32,
+    pub reason: wk_reason,
+    pub notes: u32,
+    pub machine: u32,
+    pub subsystem: u32,
+    pub ignores_ctrl_c: i32,
+    pub others_on_console: i32,
+    pub kernel32: wk_method_check,
+    pub helper: wk_method_check,
+    pub window: wk_method_check,
+    pub terminate: wk_method_check,
+}
+
 #[repr(C)]
 pub struct wk_cancel {
     _private: [u8; 0],
@@ -155,6 +188,8 @@ extern "C" {
         result: *mut wk_process_result,
     ) -> wk_status;
     pub fn wk_process_exists(pid: u32, result: *mut wk_result) -> wk_status;
+    pub fn wk_explain(pid: u32, sig: wk_signal, opts: *const wk_options, explanation: *mut wk_explanation)
+        -> wk_status;
     pub fn wk_free_results(entries: *mut wk_process_result);
     pub fn wk_cancel_create() -> *mut wk_cancel;
     pub fn wk_cancel_set(cancel: *mut wk_cancel);

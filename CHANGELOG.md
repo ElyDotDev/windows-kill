@@ -76,6 +76,8 @@ Still a beta: details may change before 4.0.0.
   - Go has a name for it, `MethodService`, and .NET `Methods.Service`. The value, 0x40, is the same as before.
   - **Breaking:** the method was `null` in Java and `None` in Rust. It is `Method.SERVICE` and `Method::Service` now. In Java, `KillOptions.methods(EnumSet.allOf(Method.class))` is refused with `INVALID_ARGUMENT`, since that set now has `SERVICE` in it.
   - npm's and Python's `StopServiceResult` has a `method`: `'service'`, or `null` (`None`). **Breaking:** Python code that creates a `StopServiceResult` itself must pass it, after `pid`.
+- Every package can say what a send would do, and send nothing, the way `--explain` does: `explain` in npm, Python and Rust, `Explain` in Go, `ProcessKiller.Explain` in .NET, `ProcessKiller.explain` in Java, and `Get-ProcessSignalExplanation` in PowerShell. The answer has the status, method and reason the send would give, the program's architecture and kind, whether it ignores Ctrl+C, and each method's check (`not-tried`, `passed`, `unsure` or `refused`) with its reason. A send that would fail is the answer, not an error. Naming SIGKILL allows terminate, as a send does. It is the library's `wk_explain` (PowerShell runs `windows-kill.exe --explain --json`).
+  - npm and Python refuse signal 0 (use `exists`) and throw `ENOTSUP` off Windows, as their other calls do. Python's `windows-kill` command takes `--explain` and `--explain --json`, with the exe's output.
 
 ### .NET, Go and npm packages
 - **Breaking:** wrong arguments give their own error also when the token, context or `cancelSignal` was cancelled before the call, as in the library: the arguments are checked first, then the cancel, then the process. The answer was "cancelled" before:

@@ -42,6 +42,8 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 
 `Exists(pid)` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything: true also for one this account can't open (another user's, or an elevated one). It takes no `ctx`: it only opens the process. Added in 4.0.0-beta.16.
 
+`Explain(pid, sig, opts)` tells what `Kill` would do with the same arguments, and why, without sending anything: no helper started, no process ended. The error is the `*Error` the send is known to give (or not an `*Error`, when the library can't be loaded); the `Explanation` has the checks either way: `Result` (the method that would go first, and `Requested`, `CtrlCIgnored`, `SentBreak`, `GUIProgram`, when the send would succeed), `Machine` and `Subsystem` (`IMAGE_FILE_MACHINE_*` and `IMAGE_SUBSYSTEM_*` numbers, 0 if unknown), `IgnoresCtrlC` (with `CtrlCKnown`), `OthersOnConsole` (with `OthersChecked`, never set in this version), and `Kernel32`, `Helper`, `Window` and `Terminate`, each a `MethodCheck` with `Check` (`CheckNotTried`, `CheckPassed`, `CheckUnsure`, `CheckRefused`), `Reason` and `Win32Error`. No error means only that nothing seen would stop the send: `CheckUnsure` marks a method only the attempt can tell about. `Wait`, `ForceAfter` and `Trace` don't apply. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. Added in 4.0.0-beta.22.
+
 | Signal | On Windows |
 | --- | --- |
 | `SigInt` | Ctrl+C. |

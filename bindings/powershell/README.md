@@ -60,6 +60,14 @@ Tells whether a process exists, as POSIX `kill(pid, 0)` does; nothing is sent. `
 if (Test-Process 1236) { Send-ProcessSignal 1236 SIGINT -Wait 10 }
 ```
 
+## Get-ProcessSignalExplanation
+
+Tells what `Send-ProcessSignal` with the same `-Signal` and options would do, and why; nothing is sent, no helper started and no process ended. It runs `windows-kill.exe --explain --json`, and returns its result: `Status`, `Method` (the one that would go first), `Reason`, `Win32Error` and `WouldSend` as the send would give them, `Machine` (`x64`, `x86`, `arm64`, `arm`), `Program` (`gui`, `console`), `CtrlCIgnored` (`$null`: unknown), and `Methods`: `Kernel32`, `Helper`, `Window` and `Terminate`, each with `Check` (`not-tried`, `passed`, `unsure`, `refused`), `Reason` and `Win32Error`. A send that would fail is the answer, not an error. `Status` `ok` means only that nothing seen would stop it: `unsure` marks a method only the attempt can tell about. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. It takes `-AllowConsoleWide`, `-AllowEndSession`, `-AllowThreadQuit`, `-BreakIfCtrlCIgnored`, `-CtrlCExitCode`, `-CloseEndsProcess` and `-Method`, as `Send-ProcessSignal` does. Added in 4.0.0-beta.22.
+
+```powershell
+Get-ProcessSignalExplanation 1236 SIGINT | Select-Object Status, Method, CtrlCIgnored
+```
+
 ## How it works
 
 The module carries `windows-kill.exe` for each architecture and runs the one for your machine, with `--json`. In a 64-bit PowerShell, `wk-helper-x86.exe` next to it reaches 32-bit programs. See the [main README](https://github.com/ElyDotDev/windows-kill#readme) for what each signal does.
