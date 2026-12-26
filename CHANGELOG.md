@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Command line
+- A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
