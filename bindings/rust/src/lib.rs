@@ -875,7 +875,7 @@ fn kill_tree_root(process: *mut c_void, pid: u32, signal: Signal, options: &Opti
     })
 }
 
-/// The library's version, as written in its header: "4.0.0-beta.22".
+/// The library's version, as written in its header: "4.0.0-beta.23".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
 }
