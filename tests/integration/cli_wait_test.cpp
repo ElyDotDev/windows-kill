@@ -16,7 +16,7 @@
  *   4. --wait=0 checks at once: a refusing child is still running (exit 8).
  *   5. --json: a normal child's result as one JSON object on stdout.
  *   6. --force-after: the refusing child is ended once the time is up (exit 0); with --ctrl-c-exit-code, by
- *      Ctrl+C's exit code.
+ *      Ctrl+C's exit code. The request didn't work, so its line still says the app may refuse.
  */
 #include <windows.h>
 
@@ -116,9 +116,13 @@ int wmain(int argc, wchar_t* argv[]) {
                         alive_after(child.info.hProcess, 0) ? "yes" : "no");
             /* 6. --force-after: still running after 500 ms, so it's ended, and the wait sees it exit. */
             const ULONGLONG began = GetTickCount64();
+            std::string force_text;
             const long force_code =
-                run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --force-after=500 --ctrl-c-exit-code");
+                run_cli_output(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --force-after=500 --ctrl-c-exit-code",
+                               dir + L"\\wait-force.txt", force_text);
             CHECK(force_code == 0);
+            CHECK(force_text.find("Signal sent successfully (the app may still refuse). type: SIGTERM") !=
+                  std::string::npos);
             CHECK(WaitForSingleObject(child.info.hProcess, 0) == WAIT_OBJECT_0);
             CHECK(GetTickCount64() - began < 4000);
             DWORD code = 0;
