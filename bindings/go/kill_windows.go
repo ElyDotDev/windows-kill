@@ -82,7 +82,8 @@ func Explain(pid uint32, sig Signal, opts *Options) (Explanation, error) {
 }
 
 // KillHandle is Kill for a process you hold a handle to: while the handle is open, its PID can't go to
-// another process. The handle needs SYNCHRONIZE to wait and PROCESS_TERMINATE to force. It is not closed.
+// another process. The handle needs PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait, and
+// PROCESS_TERMINATE to force. It is not closed.
 // syscall.InvalidHandle, which syscall.GetCurrentProcess returns too, is an *Error with InvalidArgument, and nothing is
 // sent; pass this process's PID to Kill instead.
 func KillHandle(ctx context.Context, process syscall.Handle, sig Signal, opts *Options) (KillResult, error) {

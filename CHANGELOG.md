@@ -47,6 +47,7 @@ Still a beta: details may change before 4.0.0.
 - A forced end's look for later children checks the program it has opened too, so it can't end a console's host (`conhost.exe`) that got the PID of a child that had just exited.
 - C++: the `wk::error` from `wk::cancel`'s constructor has the Windows error, as the C API does. It was 0.
 - `wk_explain` on Windows Server 2016 knows the process's architecture (`machine`, and the `--explain` text and `--json`). It was 0 there, for every process: that build's `kernel32.dll` has no `IsWow64Process2`. The library now falls back to `IsWow64Process` and `GetNativeSystemInfo`, which is exact on x64 and x86 Windows.
+- The default trace (`WK_FLAG_DEBUG_TRACE` with no `wk_set_trace` function, and the command line's `--trace`) writes each line to stderr as it happens in a MinGW-w64 build against `msvcrt.dll`. With stderr on a pipe or a file, its lines came out only every 4 KB or at exit.
 
 ### Command line
 - `--tree` says "can't look for children started later, so some may still be running" when a forced end couldn't look for them, as the npm and Python packages do. It said only "system error".
@@ -100,6 +101,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Python package
 - `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
+- The `windows-kill` command prints `--wait not applied: the signal was not sent (status …)` when a send with `--wait` or `--force-after` fails, and the exe's lines for a missing process (`Error: Pid doesn't exist.`), a refusal, a target without a console it can reach, others on its console, and a system error. `-SIGKILL` without `--allow-terminate` goes to the library as the exe's does, so `--method` and `--trace` apply; they were ignored. Its README no longer promises the exe's exact messages, and says that it doesn't turn on the debug privilege.
 - **Breaking:** `wait` with signal `0` raises `ValueError` on every platform, as it did on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - The `windows-kill` command exits with 8 for a process that is still running only when `--wait` or `--force-after` asked for a wait, as `windows-kill.exe` does. With `--end-batch-prompt` and no wait, it could exit with 8 for a `cmd.exe` that it had just ended.
 - **Breaking:** the fields of `KillResult`, `KillTreeEntry`, `KillTreeResult` and `StopServiceResult` go by name only, to create one or in a `match` pattern, so that a later 4.x can add fields anywhere. Reading them is unchanged.

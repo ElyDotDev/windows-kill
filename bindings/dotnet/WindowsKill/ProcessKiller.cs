@@ -625,7 +625,9 @@ public static class ProcessKiller
     /// .NET opened a handle to it (one from <see cref="Process.GetProcessById(int)"/>, say) throws
     /// <see cref="WindowsKillException"/> with that status, and nothing is sent. But .NET opens it by its PID: if that is
     /// another process's by then, the signal goes to that one's tree. Read <see cref="Process.SafeHandle"/> while the
-    /// process runs to rule that out, and to reach its children after it has exited. A process on another machine
+    /// process runs to rule that out, and to reach its children after it has exited. For a process this one didn't start,
+    /// .NET opens the handle with full access: a process that refuses it throws <see cref="WindowsKillException"/> with
+    /// <see cref="KillStatus.Permission"/>, and nothing is sent. A process on another machine
     /// throws <see cref="NotSupportedException"/>, as <see cref="Kill(Process, Signal, KillOptions?, CancellationToken)"/>
     /// does. Added in 4.0.0-beta.16.</summary>
     public static KillTreeResult KillTree(Process process, Signal signal, KillOptions? options = null,

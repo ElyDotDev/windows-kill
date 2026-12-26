@@ -92,8 +92,6 @@ final class WkNative {
         String wk_status_string(int status);
 
         String wk_reason_string(int reason);
-
-        int wk_set_helper_dir(WString directory);
     }
 
     @Structure.FieldOrder({"structSize", "methods", "flags", "closeEndMs"})
