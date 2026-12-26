@@ -184,7 +184,7 @@ def test_set_trace_gives_each_line_to_the_callback_and_drops_an_exception(monkey
     _native._on_trace(ctypes.pointer(line), None)  # dropped: nothing leaves the callback
     wk.set_trace(None)
     _native._on_trace(ctypes.pointer(line), None)
-    assert native == [_native._on_trace, _native._on_trace, None]
+    assert native == [_native._on_trace_address, _native._on_trace_address, None]
     assert got == [
         wk.TraceEvent(
             pid=4120,

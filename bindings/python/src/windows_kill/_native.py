@@ -223,7 +223,7 @@ class _Library:
         self.reason_string.argtypes = [i32]
         self.reason_string.restype = ctypes.c_char_p
         self.set_trace = dll.wk_set_trace
-        self.set_trace.argtypes = [_TRACE_FN, ctypes.c_void_p]
+        self.set_trace.argtypes = [ctypes.c_void_p, ctypes.c_void_p]  # a _TRACE_FN's address, or None (NULL)
         self.set_trace.restype = None
 
 
@@ -439,6 +439,7 @@ def _deliver(event: Any, _context: object) -> None:
 
 # One for the life of the process, never freed: a send already under way may still call it after set_trace(None).
 _on_trace = _TRACE_FN(_deliver)
+_on_trace_address = ctypes.cast(_on_trace, ctypes.c_void_p).value
 
 
 def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
@@ -447,4 +448,4 @@ def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
     lib = library()
     with _trace_lock:  # the two together, or two calls at once could leave them apart
         _trace = callback
-        lib.set_trace(_on_trace if callback is not None else None, None)
+        lib.set_trace(_on_trace_address if callback is not None else None, None)
