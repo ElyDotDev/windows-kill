@@ -1,7 +1,7 @@
 <#
 Times taskkill, Stop-Process and windows-kill ending processes this script starts itself, for docs/comparison.md.
 
-Usage (Windows, in a desktop session): scripts/bench/taskkill.ps1 -WindowsKill path\to\windows-kill.exe [-Runs 10]
+Usage (Windows, in a desktop session): scripts/bench/taskkill.ps1 -WindowsKill path\to\windows-kill.exe [-Runs 20]
 
 Each run starts a fresh target (one process, or a tree), opens a handle to every process in it, then times from the
 call to the moment every one of those handles is signaled (the whole target gone). A call counts as failed when the
@@ -18,7 +18,7 @@ parents and system processes can't be reached. Nothing is looked up by name.
 #>
 param(
     [Parameter(Mandatory)][string]$WindowsKill,
-    [int]$Runs = 10,
+    [int]$Runs = 20,
     [int]$TimeoutMs = 10000,
     [string]$Out = (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'out\bench')
 )
@@ -90,8 +90,17 @@ function Start-Target([string]$Kind, [int]$Fanout, [int]$Depth) {
     New-Item -ItemType Directory -Path $ready | Out-Null
     $expected = 0
     for ($i = 0; $i -le $Depth; $i++) { $expected += [math]::Pow($Fanout, $i) }
-    # A console target gets a console of its own (shell execute), so no signal can reach this script's console.
-    $root = Start-Process -FilePath $exe[$Kind] -ArgumentList "`"$ready`"", $Fanout, $Depth, $Kind -PassThru -WindowStyle Minimized
+    # A console target gets a console of its own (shell execute, or CREATE_NO_WINDOW), never this script's.
+    $mode = if ($Kind -eq 'window') { 'window' } else { 'console' }
+    if ($Kind -eq 'hidden') {
+        # A console with no window (CREATE_NO_WINDOW), as programs usually start a child: its own, not this script's.
+        $start = New-Object System.Diagnostics.ProcessStartInfo $exe[$mode], "`"$ready`" $Fanout $Depth $mode"
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $root = [System.Diagnostics.Process]::Start($start)
+    } else {
+        $root = Start-Process -FilePath $exe[$mode] -ArgumentList "`"$ready`"", $Fanout, $Depth, $mode -PassThru -WindowStyle Minimized
+    }
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while (@(Get-ChildItem $ready).Count -lt $expected) {
         if ([DateTime]::UtcNow -gt $deadline -or $root.HasExited) { throw "the $Kind target didn't get ready" }
@@ -100,7 +109,7 @@ function Start-Target([string]$Kind, [int]$Fanout, [int]$Depth) {
     $processes = foreach ($file in Get-ChildItem $ready) {
         $p = [System.Diagnostics.Process]::GetProcessById([int]$file.Name)
         $null = $p.Handle # opened now: from here on this object is that process, even if the PID is reused
-        if ($p.MainModule.FileName -ne $exe[$Kind]) { throw "PID $($file.Name) isn't a benchmark target" }
+        if ($p.MainModule.FileName -ne $exe[$mode]) { throw "PID $($file.Name) isn't a benchmark target" }
         $p
     }
     Remove-Item -Recurse $ready
@@ -110,7 +119,7 @@ function Start-Target([string]$Kind, [int]$Fanout, [int]$Depth) {
 # The methods, each a tool's arguments ({0} is the root PID) or a script block. Graceful for windows-kill is
 # -SIGINT (Ctrl+C) for a console target and -SIGTERM (WM_CLOSE) for a window target.
 function Get-Method([string]$Kind) {
-    $graceful = if ($Kind -eq 'console') { '-SIGINT' } else { '-SIGTERM' }
+    $graceful = if ($Kind -eq 'window') { '-SIGTERM' } else { '-SIGINT' }
     [ordered]@{
         'taskkill /PID'                   = @($taskkill, '/PID {0}')
         'taskkill /PID /T'                = @($taskkill, '/PID {0} /T')
@@ -178,10 +187,12 @@ function Measure-Call($Method, $Target) {
 
 $scenarios = @(
     @{ Name = 'console, 1 process'; Kind = 'console'; Fanout = 0; Depth = 0; Tree = $false },
+    @{ Name = 'console without a window, 1 process'; Kind = 'hidden'; Fanout = 0; Depth = 0; Tree = $false },
     @{ Name = 'window, 1 process'; Kind = 'window'; Fanout = 0; Depth = 0; Tree = $false },
     @{ Name = 'console tree, 4 processes'; Kind = 'console'; Fanout = 3; Depth = 1; Tree = $true },
     @{ Name = 'console tree, 13 processes'; Kind = 'console'; Fanout = 3; Depth = 2; Tree = $true },
     @{ Name = 'console tree, 31 processes'; Kind = 'console'; Fanout = 5; Depth = 2; Tree = $true },
+    @{ Name = 'console tree without a window, 13 processes'; Kind = 'hidden'; Fanout = 3; Depth = 2; Tree = $true },
     @{ Name = 'window tree, 13 processes'; Kind = 'window'; Fanout = 3; Depth = 2; Tree = $true }
 )
 
@@ -206,10 +217,11 @@ $results | Export-Csv -NoTypeInformation -Path (Join-Path $Out 'results.csv')
 function Get-Median([double[]]$Sorted) {
     ($Sorted[[math]::Floor(($Sorted.Count - 1) / 2)] + $Sorted[[math]::Ceiling(($Sorted.Count - 1) / 2)]) / 2
 }
-$cpu = (Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0').ProcessorNameString.Trim()
-$os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$reg = { param($key, $name) [Microsoft.Win32.Registry]::GetValue("HKEY_LOCAL_MACHINE\$key", $name, '') }
+$cpu = (& $reg 'HARDWARE\DESCRIPTION\System\CentralProcessor\0' 'ProcessorNameString').Trim()
+$os = 'ProductName', 'CurrentBuild', 'UBR' | ForEach-Object { & $reg 'SOFTWARE\Microsoft\Windows NT\CurrentVersion' $_ }
 ''
-"Machine: $($os.ProductName) build $($os.CurrentBuild).$($os.UBR), image $env:ImageOS $env:ImageVersion, $cpu, $([Environment]::ProcessorCount) logical CPUs"
+"Machine: $($os[0]) build $($os[1]).$($os[2]), image $env:ImageOS $env:ImageVersion, $cpu, $([Environment]::ProcessorCount) logical CPUs"
 "taskkill.exe $((Get-Item $taskkill).VersionInfo.ProductVersion); windows-kill $(& $WindowsKill --version); PowerShell $($PSVersionTable.PSVersion)"
 "$Runs runs each, timeout $TimeoutMs ms. Times in ms from the call to the whole target gone."
 ''
