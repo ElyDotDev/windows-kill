@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       mutation:
-        description: The mutation tests too (up to 4 hours)
+        description: The weekly jobs too, the mutation tests (up to 4 hours) and Application Verifier
         type: boolean
         default: false
 
@@ -987,6 +987,125 @@ jobs:
           path: |
             build-asan/Testing/
             build-asan/test-scratch/
+
+  # Weekly, with the mutation tests: every test of the x64 and x86 builds (build-msvc.ps1's, with PDBs) under
+  # Application Verifier, on each program they build: the tests, the children they start, both helpers and the CLI, and
+  # so the library in each. A stop is logged with its stack and doesn't break; a crash goes to cdb, which logs it and
+  # writes a dump. Red on a crash, and on any stop that isn't a known one (the check below says why each is known).
+  msvc-appverif:
+    name: MSVC Application Verifier (weekly)
+    if: inputs.mutation
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      AV_OUT: ${{ github.workspace }}\av-out
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: pwsh
+        env:
+          CFLAGS: /Zi
+          CXXFLAGS: /Zi
+          LDFLAGS: /DEBUG /OPT:REF /OPT:ICF
+        run: ./scripts/build-msvc.ps1 -Out build-msvc -Arch x86,x64
+      - name: Build log
+        if: failure()
+        shell: pwsh
+        run: Get-Content build-msvc/build-msvc.log -ErrorAction SilentlyContinue
+      - name: Turn on Application Verifier
+        shell: pwsh
+        run: |
+          $av = "$env:SystemRoot\System32\appverif.exe" # the runner's Windows SDK installs it
+          $names = Get-ChildItem build-msvc/x64/Release, build-msvc/x86/Release -Filter *.exe | ForEach-Object Name |
+            Sort-Object -Unique
+          & $av -enable Exceptions Handles Heaps Leak Locks Memory SRWLock Threadpool TLS -for @names
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Every stop of those layers: logged with its stack, and no break into a debugger (0x181).
+          $stops = @(0x1..0x14) + (0x200..0x209) + (0x210..0x215) + (0x250..0x257) + (0x300..0x305) + (0x350..0x352) +
+                   (0x600..0x610) + (0x612..0x61E) + 0x650 + (0x700..0x70D) + (0x900..0x906) | ForEach-Object { '0x{0:X}' -f $_ }
+          & $av -configure @stops -for @names -with ErrorReport=0x181
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A crash (page heap turns a heap overrun into one): cdb logs the stacks, writes a dump and ends the process.
+          New-Item -ItemType Directory -Force "$env:AV_OUT\jit" | Out-Null
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers"
+          $sym = "srv*C:\symcache*https://msdl.microsoft.com/download/symbols;$PWD\build-msvc\x64\Release;$PWD\build-msvc\x86\Release"
+          $cmds = ".logopen /t $env:AV_OUT\jit\crash.log; !analyze -v; !avrf; ~*kP 60; .dump /ma /u $env:AV_OUT\jit\crash.dmp; .logclose; q"
+          foreach ($pair in @(@('SOFTWARE', 'x64'), @('SOFTWARE\WOW6432Node', 'x86'))) {
+            $aedebug = "HKLM:\$($pair[0])\Microsoft\Windows NT\CurrentVersion\AeDebug"
+            Set-ItemProperty $aedebug Debugger "`"$kits\$($pair[1])\cdb.exe`" -p %ld -e %ld -g -y `"$sym`" -c `"$cmds`""
+            Set-ItemProperty $aedebug Auto '1'
+          }
+          New-Item -Force 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' | Out-Null
+          Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting' DontShowUI 1 -Type DWord
+      # x64 first (its tests start 32-bit programs too), then x86, each architecture's logs in a folder of their own.
+      # The test service's logs are in the system profile, the 32-bit one's under SysWOW64.
+      - name: Test
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($arch in 'x64', 'x86') {
+            New-Item -ItemType Directory -Force "build-msvc/$arch/test-scratch" | Out-Null
+            ctest --test-dir "build-msvc/$arch" -C Release --output-on-failure --no-tests=error --timeout 900
+            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+            foreach ($profile in "$env:USERPROFILE", "$env:SystemRoot\System32\config\systemprofile",
+                                 "$env:SystemRoot\SysWOW64\config\systemprofile") {
+              if (-not (Test-Path "$profile\AppVerifierLogs")) { continue }
+              $to = "$env:AV_OUT\dat\$arch\$(Split-Path -Leaf (Split-Path $profile))-$(Split-Path -Leaf $profile)"
+              New-Item -ItemType Directory -Force $to | Out-Null
+              Move-Item "$profile\AppVerifierLogs\*" $to
+            }
+          }
+          exit $failed
+      - name: Check the logs
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $av = "$env:SystemRoot\System32\appverif.exe"
+          # Known stops, not faults:
+          $known = @(
+            # Application Verifier's own write at the 64-bit helper's exit, to the console handles that FreeConsole left.
+            @{ image = 'wk-helper-x64.exe'; stop = '0x300'; stack = 'KERNELBASE!GetFileType[\s\S]*\bverifier!' },
+            # Tests that pass an event handle on purpose: GetProcessId refuses it, and so the library does.
+            @{ image = 'wk_unit_tests.exe'; stop = '0x305'; stack = 'KERNELBASE!GetProcessId[\s\S]*!test_handle_and_exists_arguments\+' },
+            @{ image = 'wk_send_wait_test.exe'; stop = '0x305'; stack = 'KERNELBASE!GetProcessId[\s\S]*(::test_cancel|!test_tree_handle)\+' }
+          )
+          $dats = @(Get-ChildItem "$env:AV_OUT\dat" -Recurse -Filter *.dat -ErrorAction SilentlyContinue)
+          if (-not $dats) { Write-Output '::error::no Application Verifier logs: it was not on'; exit 1 }
+          $bad = 0; $counts = @{}
+          foreach ($dat in $dats) {
+            $xml = [IO.Path]::ChangeExtension($dat.FullName, '.xml')
+            & $av -logtoxml $dat.FullName $xml *> $null
+            if (-not (Test-Path $xml)) { Write-Output "::error::could not read $($dat.FullName)"; $bad++; continue }
+            $image = $dat.Name -replace '\.\d+\.dat$', ''
+            $arch = $dat.Directory.Parent.Name
+            foreach ($entry in [regex]::Matches((Get-Content -Raw $xml), '<avrf:logEntry[\s\S]*?</avrf:logEntry>').Value) {
+              $stop = [regex]::Match($entry, 'StopCode="([^"]*)"').Groups[1].Value
+              $isKnown = @($known | Where-Object { $_.image -eq $image -and $_.stop -eq $stop -and $entry -match $_.stack }).Count -gt 0
+              $key = "$arch $image $stop $(if ($isKnown) { 'known' } else { 'NEW' })"
+              $counts[$key] = 1 + $counts[$key]
+              if (-not $isKnown) { $bad++; Write-Output "::error::$arch $image stop $stop"; $entry }
+            }
+          }
+          "$($dats.Count) logs; stops by architecture, program and code:"
+          $counts.GetEnumerator() | Sort-Object Name | ForEach-Object { '{0,6}  {1}' -f $_.Value, $_.Name }
+          if (Test-Path "$env:AV_OUT\jit\*") { Write-Output '::error::a program crashed'; Get-Content "$env:AV_OUT\jit\*.log"; $bad++ }
+          exit ([int]($bad -gt 0))
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || cancelled() # cancelled: also what a job at its time limit is
+        with:
+          name: failed-msvc-appverif
+          path: |
+            av-out/
+            build-msvc/*/Testing/
+            build-msvc/*/test-scratch/
+            build-msvc/x*/Release/*.exe
+            build-msvc/x*/Release/*.dll
+            build-msvc/x*/Release/*.pdb
 
   # ARM64 built and tested on an ARM64 machine.
   msvc-arm64:
@@ -2129,6 +2248,7 @@ jobs:
       - node-runtimes
       - msvc-2022
       - msvc-asan
+      - msvc-appverif
       - msvc-arm64
       - x64-on-arm64
       - rust
