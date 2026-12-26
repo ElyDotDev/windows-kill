@@ -11,6 +11,7 @@ public final class WindowsKillException extends RuntimeException {
     private final KillStatus status;
     private final long pid;
     private final KillReason reason;
+    private final int reasonCode;
     private final int win32Error;
     private final KillResult result;
 
@@ -19,6 +20,7 @@ public final class WindowsKillException extends RuntimeException {
         this.status = KillStatus.of(status);
         this.pid = pid;
         this.reason = KillReason.of(reason);
+        this.reasonCode = reason;
         this.win32Error = win32Error;
         this.result = result;
     }
@@ -51,6 +53,14 @@ public final class WindowsKillException extends RuntimeException {
     /** Why no method could deliver it. */
     public KillReason reason() {
         return reason;
+    }
+
+    /**
+     * The library's number for {@link #reason()}, also for a reason this version doesn't know, which {@link #reason()}
+     * gives as {@link KillReason#NONE}. Added in 4.0.0-beta.23.
+     */
+    public int reasonCode() {
+        return reasonCode;
     }
 
     /** The Windows error behind it, 0 if none. */
