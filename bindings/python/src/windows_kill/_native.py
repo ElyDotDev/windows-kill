@@ -92,6 +92,18 @@ class _TreeResult(ctypes.Structure):
     ]
 
 
+class _Match(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("port", ctypes.c_uint32),
+        ("name", ctypes.c_wchar_p),
+        ("path", ctypes.c_wchar_p),
+        ("directory", ctypes.c_wchar_p),
+        ("command_line", ctypes.c_wchar_p),
+    ]
+
+
 class _MethodCheck(ctypes.Structure):
     _fields_ = [("check", ctypes.c_uint32), ("reason", ctypes.c_int32), ("win32_error", ctypes.c_uint32)]
 
@@ -194,6 +206,18 @@ class _Library:
             ctypes.POINTER(_ProcessResult),
         ]
         self.stop_service.restype = i32
+        self.open_matching = dll.wk_open_matching
+        self.open_matching.argtypes = [
+            ctypes.POINTER(_Match),
+            ctypes.POINTER(handle),
+            u32,
+            ctypes.POINTER(u32),
+            ctypes.POINTER(u32),
+        ]
+        self.open_matching.restype = i32
+        self.close_handles = dll.wk_close_handles
+        self.close_handles.argtypes = [ctypes.POINTER(handle), u32]
+        self.close_handles.restype = None
         self.free_results = dll.wk_free_results
         self.free_results.argtypes = [ctypes.POINTER(_ProcessResult)]
         self.free_results.restype = None
@@ -422,6 +446,43 @@ def tree(
     finally:
         lib.free_results(entries)
     return out
+
+
+_MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x1
+_BUFFER_TOO_SMALL = 8
+
+
+def open_matching(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    port: int,
+    allow_unknown_ancestors: bool,
+) -> tuple[int, list[tuple[int, int]], int]:
+    """wk_open_matching: (status, [(pid, handle)], unopened). The handles are held; close_handle each."""
+    lib = library()
+    flags = _MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0
+    match = _Match(ctypes.sizeof(_Match), flags, port, name, path, directory, command_line)
+    count, unopened = ctypes.c_uint32(), ctypes.c_uint32()
+    capacity = 16
+    for attempt in range(5):
+        handles = (ctypes.c_void_p * capacity)()
+        status = lib.open_matching(ctypes.byref(match), handles, capacity, ctypes.byref(count), ctypes.byref(unopened))
+        if status != _BUFFER_TOO_SMALL or attempt == 4:
+            break
+        capacity = count.value + 16  # the list may grow meanwhile
+    if status != WK_OK:
+        return status, [], 0
+    if sys.platform != "win32":  # library() has refused already; this tells mypy
+        return status, [], 0
+    get_pid = ctypes.WinDLL("kernel32").GetProcessId
+    get_pid.argtypes, get_pid.restype = [ctypes.c_void_p], ctypes.c_uint32
+    return status, [(get_pid(h), h) for h in handles[: count.value] if h], unopened.value
+
+
+def close_handle(handle: int) -> None:
+    library().close_handles((ctypes.c_void_p * 1)(handle), 1)
 
 
 _trace: Callable[[TraceEvent], object] | None = None

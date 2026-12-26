@@ -37,6 +37,7 @@ __all__ = [
     "KillTreeEntry",
     "KillTreeListStatus",
     "KillTreeResult",
+    "MatchedProcess",
     "TraceEvent",
     "TraceOutcome",
     "WindowsKillError",
@@ -44,8 +45,10 @@ __all__ = [
     "WindowsSignal",
     "exists",
     "explain",
+    "find",
     "kill",
     "kill_async",
+    "kill_matching",
     "kill_tree",
     "kill_tree_async",
     "set_trace",
@@ -70,10 +73,22 @@ KillStatus = Literal[
     "not-attached",
     "method-unavailable",
     "system",
+    "protected-match",
+    "ancestors-unknown",
 ]
-KillTreeListStatus = Literal["ok", "no-such-process", "permission", "invalid-argument", "system"]
-"""Of listing a process and its descendants: 'ok' (found; KillTreeResult.ok is the outcome), or why
-nothing was sent."""
+"""'protected-match' and 'ancestors-unknown': a search that was refused (see find; added in 4.0.0b23)."""
+KillTreeListStatus = Literal[
+    "ok",
+    "no-such-process",
+    "permission",
+    "invalid-argument",
+    "system",
+    "protected-match",
+    "ancestors-unknown",
+    "several-matches",
+]
+"""Of listing a process and its descendants, or of kill_matching's search: 'ok' (found; KillTreeResult.ok is the
+outcome), or why nothing was sent."""
 
 KillReason = Literal[
     "not-supported",
@@ -106,6 +121,9 @@ WindowsKillErrorCode = Literal[
     "ERR_WINDOWS_KILL_NOT_ATTACHED",  # the target has no console this can reach
     "ERR_WINDOWS_KILL_NO_METHOD",  # no delivery method could send it; see error.reason
     "ERR_WINDOWS_KILL_SYSTEM",  # an unexpected Windows error; see error.win32_error
+    "ERR_WINDOWS_KILL_PROTECTED_MATCH",  # a search matched this process, one that started it, or PID 0 or 4
+    "ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN",  # a search can't tell who started this process (Git Bash)
+    "ERR_WINDOWS_KILL_SEVERAL_MATCHES",  # kill_matching found several processes without all=True
 ]
 
 
@@ -384,6 +402,9 @@ _STATUS_NAMES: tuple[KillStatus, ...] = (
     "system",
     "requested",
     "system",  # 8, buffer too small: only from listing, which retries it
+    "system",  # 9, cancelled: Python's own cancel is raised instead
+    "protected-match",
+    "ancestors-unknown",
 )
 _REASON_NAMES: tuple[KillReason | None, ...] = (
     None,
@@ -396,7 +417,7 @@ _REASON_NAMES: tuple[KillReason | None, ...] = (
     "others-on-console",
     "routine-mismatch",
 )
-_ERROR_CODES: dict[KillStatus, WindowsKillErrorCode | None] = {
+_ERROR_CODES: dict[str, WindowsKillErrorCode | None] = {
     "ok": None,
     "requested": None,
     "invalid-argument": "EINVAL",
@@ -405,6 +426,8 @@ _ERROR_CODES: dict[KillStatus, WindowsKillErrorCode | None] = {
     "not-attached": "ERR_WINDOWS_KILL_NOT_ATTACHED",
     "method-unavailable": "ERR_WINDOWS_KILL_NO_METHOD",
     "system": "ERR_WINDOWS_KILL_SYSTEM",
+    "protected-match": "ERR_WINDOWS_KILL_PROTECTED_MATCH",
+    "ancestors-unknown": "ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN",
 }
 
 
@@ -620,7 +643,7 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
 
 
 def _tree_status(status: KillStatus) -> KillTreeListStatus:
-    if status in ("ok", "no-such-process", "permission", "invalid-argument"):
+    if status in ("ok", "no-such-process", "permission", "invalid-argument", "protected-match", "ancestors-unknown"):
         return status
     return "system"
 
@@ -1142,6 +1165,182 @@ def exists(target: KillTarget) -> bool:
     if result.status == "no-such-process":
         return False
     raise _error_for(result) or _error("ERR_WINDOWS_KILL_SYSTEM", "kill: no answer", result.pid, result)
+
+
+# ---- Searches -----------------------------------------------------------------------------------------
+
+
+class MatchedProcess:
+    """A process find() found, held open: while it is, its PID can't go to another process, so kill(),
+    kill_tree() and explain() given it reach the process that was found. close() it, or use it in a with
+    block, when done; pid is None from then on. Added in 4.0.0b23."""
+
+    __slots__ = ("_handle", "_pid")
+
+    def __init__(self, pid: int, handle: int) -> None:
+        self._pid = pid
+        self._handle = handle
+
+    @property
+    def pid(self) -> int | None:
+        return self._pid if self._handle else None
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, 0
+        if handle:
+            _native.close_handle(handle)
+
+    def __enter__(self) -> MatchedProcess:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.close()
+
+    def __repr__(self) -> str:
+        return f"MatchedProcess(pid={self.pid})"
+
+
+def _find(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    port: int | None,
+    allow_unknown_ancestors: bool,
+) -> tuple[KillTreeListStatus, list[MatchedProcess], int]:
+    if not _IS_WINDOWS:
+        raise _not_on_this_platform("find is supported on Windows only", 0)
+    if port is not None and (isinstance(port, bool) or not isinstance(port, int)):
+        raise TypeError("The port must be an int")
+    status, found, unopened = _native.open_matching(
+        name, path, directory, command_line, port or 0, _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
+    )
+    return _tree_status(_status_name(status)), [MatchedProcess(pid, handle) for pid, handle in found], unopened
+
+
+def _search_error(status: KillTreeListStatus) -> WindowsKillError:
+    code = _ERROR_CODES.get(status) or "ERR_WINDOWS_KILL_SYSTEM"
+    texts = {
+        "protected-match": "a process that matches is this process, one that started it, or PID 0 or 4",
+        "ancestors-unknown": "can't tell who started this process (an MSYS2 or Cygwin program above it has a "
+        "parent that has exited), so a match could be one of them; allow_unknown_ancestors searches all the same",
+        "invalid-argument": "set at least one of name, path, directory, command_line and port, none of them empty, "
+        "and port from 1 to 65535",
+    }
+    text = texts.get(status, "can't look for the processes")
+    return _error(code, f"find {code}: {text}; nothing sent")
+
+
+def find(
+    *,
+    name: str | None = None,
+    path: str | None = None,
+    directory: str | None = None,
+    command_line: str | None = None,
+    port: int | None = None,
+    allow_unknown_ancestors: bool = False,
+) -> list[MatchedProcess]:
+    """The processes that match every argument given (at least one), held (see MatchedProcess): name, the
+    program's file name ('node.exe'); path, its full path; directory, a folder it is in at any depth; command_line,
+    text its command line contains; port, a TCP port it listens on. Case ignored, no wildcards. No match is [].
+
+    Never found: this process, the processes that started it, PID 0 and 4. If one of them matches, it raises
+    ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line skips them instead. It raises
+    ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told (Git Bash), unless
+    allow_unknown_ancestors. Processes this account can't open are left out. Windows only: raises ENOTSUP
+    elsewhere. Added in 4.0.0b23."""
+    status, found, _ = _find(name, path, directory, command_line, port, allow_unknown_ancestors)
+    if status != "ok":
+        raise _search_error(status)
+    return found
+
+
+def _all_done(entries: tuple[KillTreeEntry, ...]) -> bool:
+    return all((p.ok or p.status == "no-such-process") and p.exited is not False for p in entries)
+
+
+def kill_matching(
+    signal: KillSignal = "SIGTERM",
+    *,
+    name: str | None = None,
+    path: str | None = None,
+    directory: str | None = None,
+    command_line: str | None = None,
+    port: int | None = None,
+    all: bool = False,  # the command line's --all
+    allow_unknown_ancestors: bool = False,
+    reject: bool = True,
+    **options: Any,
+) -> KillTreeResult:
+    """Sends a signal to the processes find() finds with these arguments, each as kill() does, through the hold
+    find() keeps; `options` are kill()'s. Several matches are refused unless all=True, as the command line's
+    --all: list_status 'several-matches', nothing sent. No match is 'no-such-process' ('permission' if some
+    couldn't be opened). Raises a WindowsKillError, with the KillTreeResult as `result`, when nothing was sent or a
+    process wasn't signaled; with reject False it returns the KillTreeResult either way. pid is 0. Windows only.
+    Added in 4.0.0b23."""
+    reject = _check_bool("reject", reject)
+    _check_bool("all", all)
+    listed, found, unopened = _find(name, path, directory, command_line, port, allow_unknown_ancestors)
+    if listed == "ok" and not found:
+        listed = "permission" if unopened else "no-such-process"
+    elif listed == "ok" and len(found) > 1 and not all:
+        listed = "several-matches"
+    try:
+        entries = tuple(
+            KillTreeEntry(**{f: getattr(r, f) for f in KillResult.__dataclass_fields__}, skipped=False)
+            for r in (kill(p, signal, reject=False, **options) for p in (found if listed == "ok" else ()))
+        )
+    finally:
+        for p in found:
+            p.close()
+    result = KillTreeResult(
+        ok=listed == "ok" and unopened == 0 and _all_done(entries),
+        list_status=listed,
+        pid=0,
+        signal=_check_signal(signal),
+        unopened=unopened,
+        processes=entries,
+    )
+    if reject and not result.ok:
+        if listed == "several-matches":
+            raise _error(
+                "ERR_WINDOWS_KILL_SEVERAL_MATCHES",
+                f"kill_matching ERR_WINDOWS_KILL_SEVERAL_MATCHES: {len(found)} processes match "
+                f"({', '.join(str(p._pid) for p in found)}); nothing sent: all=True signals all of them",
+                None,
+                result,
+            )
+        if listed in ("no-such-process", "permission"):
+            code = _ERROR_CODES[listed] or "ERR_WINDOWS_KILL_SYSTEM"
+            text = (
+                "no process matches"
+                if listed == "no-such-process"
+                else f"{unopened} matching process(es) can't be opened"
+            )
+            raise _error(code, f"kill_matching {code}: {text}; nothing sent", None, result)
+        if listed != "ok":
+            error = _search_error(listed)
+            raise _error(error.code, str(error), None, result)
+        failed = next((p for p in entries if not p.ok and p.status != "no-such-process"), None)
+        if failed is not None:
+            code = _ERROR_CODES[failed.status] or "ERR_WINDOWS_KILL_SYSTEM"
+            raise _error(code, f"kill_matching {code}: {_describe(failed)}", failed.pid, result)
+        if unopened:
+            raise _error(
+                "EPERM",
+                f"kill_matching EPERM: {unopened} matching process(es) can't be opened by this process and were "
+                "not signaled",
+                None,
+                result,
+            )
+        raise _error(
+            "ETIMEDOUT", "kill_matching ETIMEDOUT: matching processes are still running after the wait", None, result
+        )
+    return result
 
 
 _TRACE_OUTCOMES: tuple[TraceOutcome, ...] = ("delivered", "not-attempted", "failed", "requested", "unknown")
