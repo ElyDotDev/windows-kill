@@ -77,6 +77,8 @@ final class WkNative {
 
         int wk_process_exists(int pid, Result result);
 
+        int wk_explain(int pid, int sig, Options opts, Explanation explanation);
+
         void wk_free_results(Pointer entries);
 
         Pointer wk_cancel_create();
@@ -160,6 +162,50 @@ final class WkNative {
         public int notes;
 
         public Result() {
+            structSize = size();
+        }
+    }
+
+    @Structure.FieldOrder({"check", "reason", "win32Error"})
+    public static class MethodCheck extends Structure {
+        public int check;
+        public int reason;
+        public int win32Error;
+    }
+
+    @Structure.FieldOrder({
+        "structSize",
+        "status",
+        "method",
+        "win32Error",
+        "reason",
+        "notes",
+        "machine",
+        "subsystem",
+        "ignoresCtrlC",
+        "othersOnConsole",
+        "kernel32",
+        "helper",
+        "window",
+        "terminate"
+    })
+    public static final class Explanation extends Structure {
+        public int structSize;
+        public int status;
+        public int method;
+        public int win32Error;
+        public int reason;
+        public int notes;
+        public int machine;
+        public int subsystem;
+        public int ignoresCtrlC = -1;
+        public int othersOnConsole = -1;
+        public MethodCheck kernel32 = new MethodCheck();
+        public MethodCheck helper = new MethodCheck();
+        public MethodCheck window = new MethodCheck();
+        public MethodCheck terminate = new MethodCheck();
+
+        public Explanation() {
             structSize = size();
         }
     }

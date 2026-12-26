@@ -64,6 +64,23 @@ func Exists(pid uint32) (bool, error) {
 	return false, &Error{Status: Status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
 }
 
+// Explain tells what Kill(ctx, pid, sig, opts) would do, and why; nothing is sent, no helper started and no process
+// ended. The process is opened and read. The error is the *Error the send is known to give, with the checks in the
+// Explanation all the same; or not an *Error when the library can't be loaded. Wait, ForceAfter and Trace don't apply,
+// as nothing is sent. It takes no context: it only opens the process. Added in 4.0.0-beta.22.
+func Explain(pid uint32, sig Signal, opts *Options) (Explanation, error) {
+	o, _, ok := opts.raw(sig)
+	if !ok {
+		return Explanation{}, &Error{Status: InvalidArgument, PID: pid}
+	}
+	if err := load(); err != nil {
+		return Explanation{}, err
+	}
+	e := &explanation{structSize: uint32(unsafe.Sizeof(explanation{}))}
+	procExplain.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(e)))
+	return e.explained(pid)
+}
+
 // KillHandle is Kill for a process you hold a handle to: while the handle is open, its PID can't go to
 // another process. The handle needs PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait, and
 // PROCESS_TERMINATE to force. It is not closed.
@@ -247,6 +264,7 @@ var (
 	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
 	procProcessExists  *syscall.Proc
+	procExplain        *syscall.Proc
 	procCancelCreate   *syscall.Proc
 	procCancelSet      *syscall.Proc
 	procCancelFree     *syscall.Proc
@@ -317,6 +335,7 @@ func open(path string) error {
 		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
 		"wk_process_exists":   &procProcessExists,
+		"wk_explain":          &procExplain,
 		"wk_cancel_create":    &procCancelCreate,
 		"wk_cancel_set":       &procCancelSet,
 		"wk_cancel_free":      &procCancelFree,

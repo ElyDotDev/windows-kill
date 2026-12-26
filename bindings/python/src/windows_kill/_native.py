@@ -90,6 +90,31 @@ class _TreeResult(ctypes.Structure):
     ]
 
 
+class _MethodCheck(ctypes.Structure):
+    _fields_ = [("check", ctypes.c_uint32), ("reason", ctypes.c_int32), ("win32_error", ctypes.c_uint32)]
+
+
+class Explanation(ctypes.Structure):
+    """wk_explanation, as the library fills it."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("status", ctypes.c_int32),
+        ("method", ctypes.c_uint32),
+        ("win32_error", ctypes.c_uint32),
+        ("reason", ctypes.c_int32),
+        ("notes", ctypes.c_uint32),
+        ("machine", ctypes.c_uint32),
+        ("subsystem", ctypes.c_uint32),
+        ("ignores_ctrl_c", ctypes.c_int32),
+        ("others_on_console", ctypes.c_int32),
+        ("kernel32", _MethodCheck),
+        ("helper", _MethodCheck),
+        ("window", _MethodCheck),
+        ("terminate", _MethodCheck),
+    ]
+
+
 @dataclass
 class Outcome:
     """One process's outcome, as the library reports it, plus whether it exited during the wait."""
@@ -168,6 +193,15 @@ class _Library:
         self.process_exists = dll.wk_process_exists
         self.process_exists.argtypes = [u32, ctypes.POINTER(_Result)]
         self.process_exists.restype = i32
+        self.explain = dll.wk_explain
+        self.explain.argtypes = [u32, i32, ctypes.POINTER(_Options), ctypes.POINTER(Explanation)]
+        self.explain.restype = i32
+        self.status_string = dll.wk_status_string
+        self.status_string.argtypes = [i32]
+        self.status_string.restype = ctypes.c_char_p
+        self.reason_string = dll.wk_reason_string
+        self.reason_string.argtypes = [i32]
+        self.reason_string.restype = ctypes.c_char_p
 
 
 _lock = threading.Lock()
@@ -315,6 +349,24 @@ def exists(pid: int) -> Outcome:
     result = _Result(ctypes.sizeof(_Result))
     library().process_exists(pid, ctypes.byref(result))
     return Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
+
+
+def explain(pid: int, sig: int, methods: int, flags: int, close_end_ms: int) -> Explanation:
+    """wk_explain: what wk_send would do with these arguments. Nothing is sent."""
+    opts = _options(methods, flags, close_end_ms)
+    result = Explanation(ctypes.sizeof(Explanation))
+    library().explain(pid, sig, ctypes.byref(opts), ctypes.byref(result))
+    return result
+
+
+def status_text(status: int) -> str:
+    """wk_status_string: the library's words for a status, as windows-kill.exe prints them."""
+    return bytes(library().status_string(status)).decode("ascii", "replace")
+
+
+def reason_text(reason: int) -> str:
+    """wk_reason_string."""
+    return bytes(library().reason_string(reason)).decode("ascii", "replace")
 
 
 def tree(

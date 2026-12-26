@@ -8,7 +8,10 @@ Importing the package loads nothing; the library is loaded on the first call tha
 """
 
 from ._api import (
+    KillCheck,
+    KillExplanation,
     KillMethod,
+    KillMethodCheck,
     KillReason,
     KillResult,
     KillSignal,
@@ -22,6 +25,7 @@ from ._api import (
     WindowsKillErrorCode,
     WindowsSignal,
     exists,
+    explain,
     kill,
     kill_async,
     kill_tree,
@@ -32,7 +36,10 @@ from ._api import (
 from ._version import __version__
 
 __all__ = [
+    "KillCheck",
+    "KillExplanation",
     "KillMethod",
+    "KillMethodCheck",
     "KillReason",
     "KillResult",
     "KillSignal",
@@ -47,6 +54,7 @@ __all__ = [
     "WindowsSignal",
     "__version__",
     "exists",
+    "explain",
     "kill",
     "kill_async",
     "kill_tree",

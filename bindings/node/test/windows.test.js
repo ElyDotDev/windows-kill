@@ -676,6 +676,41 @@ test('a detached child ignores Ctrl+C, and the result says so', options, async (
   assert.equal(result.ctrlCIgnored, true, JSON.stringify(result));
 });
 
+test('explain says what a send would do, and sends nothing', options, async (t) => {
+  const { child, pid, log } = await startChild(t);
+  const e = wk.explain(child, 'SIGINT');
+  assert.deepEqual(
+    [e.ok, e.status, e.method, e.pid, e.signal],
+    [true, 'ok', 'kernel32', pid, 'SIGINT'],
+    JSON.stringify(e),
+  );
+  assert.equal(e.kernel32.check, 'passed');
+  assert.equal(e.terminate.check, 'not-tried');
+  assert.deepEqual([e.subsystem, e.othersOnConsole], [3, null]);
+  assert.notEqual(e.machine, 0);
+  const killing = wk.explain(pid, 'SIGKILL');
+  assert.deepEqual([killing.method, killing.terminate.check], ['terminate', 'passed']);
+  const gone = wk.explain(noSuchPid, 'SIGINT');
+  assert.deepEqual([gone.ok, gone.status, gone.kernel32.check], [false, 'no-such-process', 'not-tried']);
+  assert.equal(wk.explain(noSuchPid, 'SIGHUP').status, 'invalid-argument');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(child.exitCode, null);
+  assert.deepEqual(logged(log), []);
+
+  // A detached child ignores Ctrl+C: the explanation says so, and that SIGBREAK would go with the flag.
+  const code = "console.log('ready ' + process.pid); setTimeout(() => {}, 30000)";
+  const detached = await startReady(process.execPath, ['-e', code], 1, { detached: true, windowsHide: false });
+  t.after(() => {
+    cleanup(detached.pids);
+  });
+  const ignored = wk.explain(detached.pids[0], 'SIGINT', { breakIfCtrlCIgnored: true });
+  assert.deepEqual(
+    [ignored.ignoresCtrlC, ignored.ctrlCIgnored, ignored.sentBreak],
+    [true, true, true],
+    JSON.stringify(ignored),
+  );
+});
+
 test('breakIfCtrlCIgnored sends SIGBREAK to a detached child, whose handler runs', options, async (t) => {
   // The child writes its ready file once the handler is in, and exits 42 from the handler: Windows' default
   // Ctrl+Break handling would end it with another code.

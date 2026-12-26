@@ -25,7 +25,10 @@ from typing import Any, Literal, Protocol, TypeVar, Union, runtime_checkable
 from . import _native
 
 __all__ = [
+    "KillCheck",
+    "KillExplanation",
     "KillMethod",
+    "KillMethodCheck",
     "KillReason",
     "KillResult",
     "KillSignal",
@@ -38,6 +41,7 @@ __all__ = [
     "WindowsKillErrorCode",
     "WindowsSignal",
     "exists",
+    "explain",
     "kill",
     "kill_async",
     "kill_tree",
@@ -78,6 +82,11 @@ KillReason = Literal[
     "others-on-console",
     "routine-mismatch",
 ]
+
+KillCheck = Literal["not-tried", "passed", "unsure", "refused"]
+"""What explain says of one method: 'not-tried' (not enabled for this send, or the process couldn't be opened),
+'passed' (nothing seen would stop it), 'unsure' (the same, but only the attempt tells whether it works), or
+'refused' (it would not send: reason or win32_error says why)."""
 
 WindowsKillErrorCode = Literal[
     "ESRCH",  # no such process
@@ -160,6 +169,57 @@ class KillTreeResult:
     """Descendants this process can't open (an elevated process, say): not signaled."""
     processes: tuple[KillTreeEntry, ...]
     """Deepest first, then the process itself (unless descendants_only), then children a forced end found later."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class KillMethodCheck:
+    """One method's check in a KillExplanation."""
+
+    check: KillCheck
+    reason: KillReason | None
+    """'refused': why, unless win32_error says it."""
+    win32_error: int
+    """'refused': the Windows error, such as 5 (access denied); 0 if none."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class KillExplanation:
+    """What kill() would do with the same arguments, as the library's wk_explain tells; nothing was sent. ok means
+    only that nothing seen would stop the send: look at the check of `method`, which is 'unsure' when only the attempt
+    can tell. No promise: the process can change before a send (added in 4.0.0b22)."""
+
+    ok: bool
+    """Nothing seen would stop the send (status 'ok' or 'requested')."""
+    requested: bool
+    """SIGTERM: the close request would be posted, and the program may still refuse it."""
+    pid: int
+    signal: str | int
+    """As given."""
+    method: KillMethod | None
+    """The method that would go first; None if none would."""
+    status: KillStatus
+    """The status the send would give: an error is one it is known to give."""
+    reason: KillReason | None
+    win32_error: int
+    ctrl_c_ignored: bool
+    """SIGINT would be delivered, but the process ignores Ctrl+C, so nothing would happen."""
+    sent_break: bool
+    """break_if_ctrl_c_ignored: SIGBREAK would go instead of SIGINT."""
+    gui_program: bool
+    """A console signal would go to a GUI program (see KillResult.gui_program)."""
+    machine: int
+    """What the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14C), _ARM64 (0xAA64), ...; 0: unknown."""
+    subsystem: int
+    """2: a GUI program; 3: a console program; 0: unknown."""
+    ignores_ctrl_c: bool | None
+    """Whether the process ignores Ctrl+C, whatever the signal; None: unknown."""
+    others_on_console: bool | None
+    """None: not checked (always so in this version)."""
+    kernel32: KillMethodCheck
+    """The methods' checks, in the order they would be tried."""
+    helper: KillMethodCheck
+    window: KillMethodCheck
+    terminate: KillMethodCheck
 
 
 _ERRNOS: dict[str, int] = {
@@ -1050,6 +1110,90 @@ def exists(target: KillTarget) -> bool:
     if result.status == "no-such-process":
         return False
     raise _error_for(result) or _error("ERR_WINDOWS_KILL_SYSTEM", "kill: no answer", result.pid, result)
+
+
+_CHECK_NAMES: tuple[KillCheck, ...] = ("not-tried", "passed", "unsure", "refused")
+
+
+def _reason_name(reason: int) -> KillReason | None:
+    return _REASON_NAMES[reason] if 0 <= reason < len(_REASON_NAMES) else None
+
+
+def _method_check(c: Any) -> KillMethodCheck:
+    check: KillCheck = _CHECK_NAMES[c.check] if c.check < len(_CHECK_NAMES) else "refused"
+    return KillMethodCheck(check=check, reason=_reason_name(c.reason), win32_error=c.win32_error)
+
+
+def _explanation(request: _Request, e: Any) -> KillExplanation:
+    status = _status_name(e.status)
+    return KillExplanation(
+        ok=status in ("ok", "requested"),
+        requested=status == "requested",
+        pid=request.pid,
+        signal=request.signal,
+        method=_BIT_METHODS.get(e.method),
+        status=status,
+        reason=_reason_name(e.reason),
+        win32_error=e.win32_error,
+        ctrl_c_ignored=e.notes & _NOTE_CTRL_C_IGNORED != 0,
+        sent_break=e.notes & _NOTE_SENT_BREAK != 0,
+        gui_program=e.notes & _NOTE_GUI_PROGRAM != 0,
+        machine=e.machine,
+        subsystem=e.subsystem,
+        ignores_ctrl_c=None if e.ignores_ctrl_c < 0 else e.ignores_ctrl_c != 0,
+        others_on_console=None if e.others_on_console < 0 else e.others_on_console != 0,
+        kernel32=_method_check(e.kernel32),
+        helper=_method_check(e.helper),
+        window=_method_check(e.window),
+        terminate=_method_check(e.terminate),
+    )
+
+
+def _explain(target: object, request: _Request) -> KillExplanation:
+    if request.wk_signal is None:  # wrong arguments first, then the process, as in _send
+        return _explanation(request, _native.Explanation(status=1, ignores_ctrl_c=-1, others_on_console=-1))
+    if _has_exited(target):
+        return _explanation(request, _native.Explanation(status=2, ignores_ctrl_c=-1, others_on_console=-1))
+    return _explanation(
+        request, _native.explain(request.pid, request.wk_signal, request.methods, request.flags, request.close_end_ms)
+    )
+
+
+def explain(
+    target: KillTarget,
+    signal: KillSignal = "SIGTERM",
+    *,
+    allow_console_wide: bool = False,
+    close_ends_process: float | bool | None = None,
+    methods: Sequence[KillMethod] | None = None,
+    allow_end_session: bool = False,
+    allow_thread_quit: bool = False,
+    break_if_ctrl_c_ignored: bool = False,
+    ctrl_c_exit_code: bool = False,
+) -> KillExplanation:
+    """What kill(target, signal, ...) would do with the same options, and why; nothing is sent, no helper started and
+    no process ended. The process is opened and read. A send that would fail is the answer, not an error: this raises
+    only for wrong arguments (signal 0: use exists). Windows only: raises a WindowsKillError ENOTSUP elsewhere, where
+    kill() is os.kill. The library's wk_explain (added in 4.0.0b22)."""
+    request = _prepare(
+        target,
+        signal,
+        wait=None,
+        methods=methods,
+        trace=False,
+        allow_end_session=allow_end_session,
+        allow_thread_quit=allow_thread_quit,
+        break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
+        ctrl_c_exit_code=ctrl_c_exit_code,
+        allow_console_wide=allow_console_wide,
+        close_ends_process=close_ends_process,
+        tree=False,
+    )
+    if request.signal == 0:
+        raise ValueError("explain does not take signal 0: exists() checks that a process exists")
+    if not _IS_WINDOWS:
+        raise _not_on_this_platform("explain is supported on Windows only", request.pid)
+    return _explain(target, request)
 
 
 def _check_tree(target: object, request: _Request) -> KillTreeResult | int:

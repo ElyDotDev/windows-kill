@@ -8,7 +8,7 @@
     Description          = 'Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process or process tree, wait for it to exit, and end it if it has not. A graceful alternative to Stop-Process.'
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
-    FunctionsToExport    = @('Send-ProcessSignal', 'Send-ServiceStop', 'Test-Process')
+    FunctionsToExport    = @('Send-ProcessSignal', 'Send-ServiceStop', 'Test-Process', 'Get-ProcessSignalExplanation')
     CmdletsToExport      = @()
     VariablesToExport    = @()
     AliasesToExport      = @()

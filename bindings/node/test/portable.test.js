@@ -16,7 +16,16 @@ const pkg = /** @type {{ version: string }} */ (
 );
 
 test('exports', () => {
-  for (const name of ['exists', 'kill', 'killSync', 'killTree', 'killTreeSync', 'stopService', 'stopServiceSync']) {
+  for (const name of [
+    'exists',
+    'explain',
+    'kill',
+    'killSync',
+    'killTree',
+    'killTreeSync',
+    'stopService',
+    'stopServiceSync',
+  ]) {
     assert.equal(typeof wk[name], 'function', name);
   }
   assert.equal(typeof wk.WindowsKillError, 'function');
@@ -28,6 +37,7 @@ test('require() loads the same module', () => {
   const required = /** @type {typeof wk} */ (createRequire(import.meta.url)('windows-kill'));
   assert.equal(required.kill, wk.kill);
   assert.equal(required.exists, wk.exists);
+  assert.equal(required.explain, wk.explain);
   assert.equal(required.version, pkg.version);
 });
 
@@ -183,7 +193,7 @@ function withAddon(members, body) {
     fs.existsSync = () => true;
     syncBuiltinESMExports();
     Module._load = () => addon;
-    const { kill, killSync, killTree, killTreeSync, stopServiceSync } = await import('windows-kill');
+    const { explain, kill, killSync, killTree, killTreeSync, stopServiceSync } = await import('windows-kill');
     ${body}`;
   const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
@@ -562,6 +572,79 @@ test('exists is signal 0 as a boolean', async () => {
   if (isWindows) {
     assert.throws(() => wk.exists(noSuchPid + 1), { code: 'EINVAL' }); // a PID Windows never gives out
   }
+});
+
+test('explain checks its arguments, and is for Windows only', () => {
+  assert.throws(() => wk.explain(noSuchPid, 0), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
+  assert.throws(() => wk.explain('123', 'SIGINT'), { code: 'ERR_INVALID_ARG_TYPE' });
+  assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { methods: [] }), { code: 'ERR_INVALID_ARG_VALUE' });
+  assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
+  // @ts-expect-error not an option of explain
+  assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { wait: 10 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  if (!isWindows) {
+    assert.throws(() => wk.explain(noSuchPid, 'SIGINT'), { code: 'ENOTSUP' });
+  }
+});
+
+test("an explanation is the library's, and what the package answers itself asks nothing of it", () => {
+  const { stdout, stderr } = withAddon(
+    `explain: (...args) => {
+      calls.push(args);
+      const check = (c, reason = 0, win32Error = 0) => ({ check: c, reason, win32Error });
+      return { status: 7, method: 2, win32Error: 0, reason: 0, notes: 0x1c, machine: 0x8664, subsystem: 3,
+        ignoresCtrlC: 1, othersOnConsole: -1, kernel32: check(2), helper: check(3, 4), window: check(3, 0, 5),
+        terminate: check(0) };
+    }`,
+    `
+    var calls = [];
+    const e = explain(${noSuchPid}, 'SIGINT', { breakIfCtrlCIgnored: true });
+    explain(${noSuchPid}, 'SIGKILL', { methods: ['terminate'] });
+    explain(${noSuchPid}, 'SIGCLOSE', { closeEndsProcess: 2000 });
+    const unsupported = explain(${noSuchPid}, 'SIGHUP');
+    const ended = explain({ pid: ${noSuchPid}, exitCode: 0 }, 'SIGINT');
+    console.log(JSON.stringify({ e, calls, unsupported: unsupported.status, ended }));`,
+  );
+  const out =
+    /** @type {{ e: wk.KillExplanation, calls: number[][], unsupported: string, ended: wk.KillExplanation } | null} */ (
+      JSON.parse(stdout || 'null')
+    );
+  assert.deepEqual(
+    out?.calls,
+    [
+      [noSuchPid, 2, 0x80000000, 0x40, 0],
+      [noSuchPid, 9, 0x20, 0x08, 0],
+      [noSuchPid, 0x101, 0x80000000, 0, 2000],
+    ],
+    stderr,
+  );
+  /** @type {(c: wk.KillCheck, reason?: wk.KillReason | null, win32Error?: number) => wk.KillMethodCheck} */
+  const check = (c, reason = null, win32Error = 0) => ({ check: c, reason, win32Error });
+  assert.deepEqual(out.e, {
+    ok: true,
+    requested: true,
+    pid: noSuchPid,
+    signal: 'SIGINT',
+    method: 'kernel32',
+    status: 'requested',
+    reason: null,
+    win32Error: 0,
+    ctrlCIgnored: true,
+    sentBreak: true,
+    guiProgram: true,
+    machine: 0x8664,
+    subsystem: 3,
+    ignoresCtrlC: true,
+    othersOnConsole: null,
+    kernel32: check('unsure'),
+    helper: check('refused', 'shared-console'),
+    window: check('refused', null, 5),
+    terminate: check('not-tried'),
+  });
+  assert.equal(out.unsupported, 'invalid-argument');
+  assert.deepEqual(
+    [out.ended.status, out.ended.method, out.ended.ignoresCtrlC, out.ended.kernel32],
+    ['no-such-process', null, null, check('not-tried')],
+  );
 });
 
 test('killTree refuses signal 0, and names the signal it does not take', async () => {

@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import {
   exists,
+  explain,
   kill,
   killSync,
   killTree,
@@ -72,6 +73,13 @@ async function accepted(): Promise<void> {
   await killTree(1234, 'SIGINT', { allowConsoleWide: false, closeEndsProcess: false });
   const alive: boolean = windowsKill.exists(1234) && exists({ pid: 1234 });
   use(alive);
+  const explained: wk.KillExplanation = explain(1234, 'SIGINT', { breakIfCtrlCIgnored: true, methods: ['kernel32'] });
+  const check: wk.KillCheck = explained.helper.check;
+  const firstMethod: wk.KillMethod | null = windowsKill.explain(child).method;
+  const ignores: boolean | null = explained.ignoresCtrlC;
+  use(check, firstMethod, ignores);
+  // @ts-expect-error explain sends nothing, so it has no wait
+  explain(1234, 'SIGINT', { wait: 1000 });
   const stopped = windowsKill.stopServiceSync('Spooler', { reject: false });
   if (stopped.ok) {
     const asked: 'ok' | 'requested' = stopped.status;

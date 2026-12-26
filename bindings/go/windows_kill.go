@@ -264,6 +264,57 @@ func (t *KillTreeResult) OK() bool {
 	return true
 }
 
+// Check is what Explain says of one method.
+type Check uint32
+
+const (
+	CheckNotTried Check = 0 // not enabled for this send, or the process couldn't be opened
+	CheckPassed   Check = 1 // nothing seen would stop it
+	CheckUnsure   Check = 2 // the same, but only the attempt tells whether it works
+	CheckRefused  Check = 3 // it would not send: Reason or Win32Error says why
+)
+
+// MethodCheck is one method's check in an Explanation.
+type MethodCheck struct {
+	Check Check
+
+	// Reason (CheckRefused): why, unless Win32Error says it.
+	Reason Reason
+
+	// Win32Error (CheckRefused): the Windows error, such as 5 (access denied); 0 if none.
+	Win32Error uint32
+}
+
+// Explanation is what Kill would do with the same arguments, as the library's wk_explain tells; nothing was sent. No
+// promise: the process can change before a send. Added in 4.0.0-beta.22.
+type Explanation struct {
+	// Result is what the send would give, when it would succeed: the method that would go first, and Requested,
+	// CtrlCIgnored, SentBreak and GUIProgram as it would set them. That means only that nothing seen would stop it:
+	// look at that method's check, which is CheckUnsure when only the attempt can tell.
+	Result KillResult
+
+	// Machine is what the process runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386 (0x14C), _ARM64 (0xAA64), ...; 0:
+	// unknown.
+	Machine uint32
+
+	// Subsystem: 2 a GUI program, 3 a console program, 0 unknown.
+	Subsystem uint32
+
+	// CtrlCKnown: IgnoresCtrlC tells whether the process ignores Ctrl+C, whatever the signal.
+	CtrlCKnown   bool
+	IgnoresCtrlC bool
+
+	// OthersChecked: OthersOnConsole tells whether other processes share its console. Never so in this version.
+	OthersChecked   bool
+	OthersOnConsole bool
+
+	// The methods' checks, in the order they would be tried.
+	Kernel32  MethodCheck
+	Helper    MethodCheck
+	Window    MethodCheck
+	Terminate MethodCheck
+}
+
 // The C API's structs (include/windows_kill.h).
 
 type options struct {
@@ -300,6 +351,48 @@ type processResult struct {
 	exited     int32
 	forced     uint32
 	skipped    uint32
+}
+
+type methodCheck struct {
+	check      uint32
+	reason     int32
+	win32Error uint32
+}
+
+type explanation struct {
+	structSize      uint32
+	status          int32
+	method          uint32
+	win32Error      uint32
+	reason          int32
+	notes           uint32
+	machine         uint32
+	subsystem       uint32
+	ignoresCtrlC    int32
+	othersOnConsole int32
+	kernel32        methodCheck
+	helper          methodCheck
+	window          methodCheck
+	terminate       methodCheck
+}
+
+func (c methodCheck) public() MethodCheck {
+	return MethodCheck{Check: Check(min(c.check, uint32(CheckRefused))), Reason: Reason(c.reason), Win32Error: c.win32Error}
+}
+
+// explained is e as an Explanation, and the *Error the send would give, if any.
+func (e *explanation) explained(pid uint32) (Explanation, error) {
+	r := processResult{pid: pid, status: e.status, methodUsed: e.method, win32Error: e.win32Error, reason: e.reason,
+		notes: e.notes, exited: -1}
+	out := Explanation{
+		Machine: e.machine, Subsystem: e.subsystem,
+		CtrlCKnown: e.ignoresCtrlC >= 0, IgnoresCtrlC: e.ignoresCtrlC > 0,
+		OthersChecked: e.othersOnConsole >= 0, OthersOnConsole: e.othersOnConsole > 0,
+		Kernel32: e.kernel32.public(), Helper: e.helper.public(), Window: e.window.public(), Terminate: e.terminate.public(),
+	}
+	var err error
+	out.Result, err = r.result()
+	return out, err
 }
 
 type treeResult struct {

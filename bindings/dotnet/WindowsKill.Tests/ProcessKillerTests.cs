@@ -216,6 +216,69 @@ public sealed class ProcessKillerTests : IDisposable
     }
 
     [Fact]
+    public void AnExplanationIsTheLibrarys()
+    {
+        var type = typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+Explanation", throwOnError: true)!;
+        Assert.Equal(88, Marshal.SizeOf(type)); // WK_EXPLANATION_SIZE_4_0
+        object e = Activator.CreateInstance(type)!;
+        void Set(string field, object value) => type.GetField(field)!.SetValue(e, value);
+        object Check(uint check, int reason, uint error)
+        {
+            object c = Activator.CreateInstance(typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+MethodCheck", throwOnError: true)!)!;
+            c.GetType().GetField("Check")!.SetValue(c, check);
+            c.GetType().GetField("Reason")!.SetValue(c, reason);
+            c.GetType().GetField("Win32Error")!.SetValue(c, error);
+            return c;
+        }
+        Set("Status", 7); // requested
+        Set("Method", (uint)Methods.Kernel32);
+        Set("Notes", 0x1Cu); // Ctrl+C ignored, Ctrl+Break instead, a GUI program
+        Set("Machine", 0x8664u);
+        Set("Subsystem", 3u);
+        Set("IgnoresCtrlC", 1);
+        Set("OthersOnConsole", -1);
+        Set("Kernel32", Check(2, 0, 0));
+        Set("Helper", Check(3, (int)KillReason.SharedConsole, 0));
+        Set("Window", Check(3, 0, 5));
+        var map = typeof(ProcessKiller).GetMethod("Explained", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var x = Assert.IsType<KillExplanation>(map.Invoke(null, new[] { e, 1236 }));
+        Assert.Null(x.Error);
+        Assert.Equal(new KillResult { ProcessId = 1236, Method = Methods.Kernel32, Requested = true, CtrlCIgnored = true, SentBreak = true, GuiProgram = true }, x.Result);
+        Assert.Equal((0x8664, 3, (bool?)true, (bool?)null), (x.Machine, x.Subsystem, x.IgnoresCtrlC, x.OthersOnConsole));
+        Assert.Equal(new MethodCheck { Check = KillCheck.Unsure }, x.Kernel32);
+        Assert.Equal(new MethodCheck { Check = KillCheck.Refused, Reason = KillReason.SharedConsole }, x.Helper);
+        Assert.Equal(new MethodCheck { Check = KillCheck.Refused, Win32Error = 5 }, x.Window);
+        Assert.Equal(new MethodCheck(), x.Terminate);
+        Set("Status", (int)KillStatus.MethodUnavailable);
+        Set("Reason", (int)KillReason.FlagRequired);
+        var failing = Assert.IsType<KillExplanation>(map.Invoke(null, new[] { e, 1236 }));
+        Assert.Null(failing.Result);
+        Assert.Equal((KillStatus.MethodUnavailable, KillReason.FlagRequired, 1236), (failing.Error!.Status, failing.Error.Reason, failing.Error.ProcessId));
+    }
+
+    [Fact]
+    public void ExplainSaysWhatASendWouldDoAndSendsNothing()
+    {
+        var p = Ping();
+        var e = ProcessKiller.Explain(p.Id, Signal.Int);
+        Assert.Null(e.Error);
+        Assert.Equal((p.Id, Methods.Kernel32), (e.Result!.ProcessId, e.Result.Method));
+        Assert.Contains(e.Kernel32.Check, new[] { KillCheck.Passed, KillCheck.Unsure }); // unsure through a helper (x86)
+        Assert.Equal(KillCheck.NotTried, e.Terminate.Check);
+        Assert.Equal((3, (bool?)null), (e.Subsystem, e.OthersOnConsole));
+        Assert.NotEqual(0, e.Machine);
+        Assert.NotEqual(true, e.IgnoresCtrlC); // ping in a console of its own takes Ctrl+C
+        var killing = ProcessKiller.Explain(p.Id, Signal.Kill);
+        Assert.Equal((Methods.Terminate, KillCheck.Passed), (killing.Result!.Method, killing.Terminate.Check));
+        var gone = ProcessKiller.Explain(0x7FFFFFF0, Signal.Int);
+        Assert.Equal((KillStatus.NoSuchProcess, KillCheck.NotTried), (gone.Error!.Status, gone.Kernel32.Check));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Explain(-4, Signal.Int));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Explain(p.Id, Signal.Close, new KillOptions { CloseEndsProcess = TimeSpan.Zero }));
+        Thread.Sleep(500);
+        Assert.False(p.HasExited); // nothing was sent
+    }
+
+    [Fact]
     public void AnotherVersionsLibraryIsRefused()
     {
         var mismatch = typeof(ProcessKiller).GetMethod("Mismatch", BindingFlags.NonPublic | BindingFlags.Static)!;

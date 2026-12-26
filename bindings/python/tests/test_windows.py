@@ -134,6 +134,25 @@ def test_sigshutdown_through_kernel32(pids: list[int]) -> None:
     assert process.wait(15) == 0xC000013A, "no handler for it: Windows' default ends the process"
 
 
+def test_explain_says_what_a_send_would_do_and_sends_nothing(pids: list[int]) -> None:
+    process, started, log = start_child()
+    pids.extend(started)
+    e = wk.explain(process, "SIGINT")
+    assert (e.ok, e.status, e.method, e.pid, e.signal) == (True, "ok", "kernel32", started[0], "SIGINT")
+    assert e.kernel32.check == "passed"
+    assert e.terminate.check == "not-tried"
+    assert (e.subsystem, e.others_on_console) == (3, None)
+    assert e.machine != 0
+    killing = wk.explain(process, "SIGKILL")
+    assert (killing.method, killing.terminate.check) == ("terminate", "passed")
+    gone = wk.explain(NO_SUCH_PID, "SIGINT")
+    assert (gone.ok, gone.status, gone.kernel32.check) == (False, "no-such-process", "not-tried")
+    assert wk.explain(NO_SUCH_PID, "SIGHUP").status == "invalid-argument"
+    time.sleep(0.5)
+    assert process.poll() is None
+    assert logged(log) == []
+
+
 def test_wait_times_out_when_the_process_stays(pids: list[int]) -> None:
     _, pid = start_stays()
     pids.append(pid)

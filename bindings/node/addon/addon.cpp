@@ -498,6 +498,45 @@ napi_value js_exists(napi_env env, napi_callback_info info) {
     return outcome_to_js(env, o);
 }
 
+bool set_check(napi_env env, napi_value object, const char* name, const wk_method_check& c) {
+    napi_value check;
+    return napi_create_object(env, &check) == napi_ok && set_number(env, check, "check", c.check) &&
+           set_number(env, check, "reason", c.reason) && set_number(env, check, "win32Error", c.win32_error) &&
+           napi_set_named_property(env, object, name, check) == napi_ok;
+}
+
+/* wk_explain: what a send would do; nothing is sent. Blocking, as it only opens and reads the process. */
+napi_value js_explain(napi_env env, napi_callback_info info) {
+    size_t argc = 5;
+    napi_value argv[5];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    uint32_t pid = 0;
+    uint32_t sig = 0;
+    wk_options opts{};
+    opts.struct_size = sizeof(wk_options);
+    if (argc != 5 || !get_uint32(env, argv[0], &pid) || !get_uint32(env, argv[1], &sig) ||
+        !get_uint32(env, argv[2], &opts.methods) || !get_uint32(env, argv[3], &opts.flags) ||
+        !get_uint32(env, argv[4], &opts.close_end_ms)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native explain");
+    }
+    wk_explanation e{};
+    e.struct_size = sizeof(wk_explanation);
+    wk_explain(pid, static_cast<wk_signal>(sig), &opts, &e);
+    napi_value object;
+    WK_NAPI(napi_create_object(env, &object));
+    if (!set_number(env, object, "status", e.status) || !set_number(env, object, "method", e.method) ||
+        !set_number(env, object, "win32Error", e.win32_error) || !set_number(env, object, "reason", e.reason) ||
+        !set_number(env, object, "notes", e.notes) || !set_number(env, object, "machine", e.machine) ||
+        !set_number(env, object, "subsystem", e.subsystem) ||
+        !set_number(env, object, "ignoresCtrlC", e.ignores_ctrl_c) ||
+        !set_number(env, object, "othersOnConsole", e.others_on_console) ||
+        !set_check(env, object, "kernel32", e.kernel32) || !set_check(env, object, "helper", e.helper) ||
+        !set_check(env, object, "window", e.window) || !set_check(env, object, "terminate", e.terminate)) {
+        return nullptr;
+    }
+    return object;
+}
+
 napi_value js_stop_service(napi_env env, napi_callback_info info) {
     size_t argc = 5;
     napi_value argv[5];
@@ -624,6 +663,7 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
         {"tree", nullptr, js_tree, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"stopService", nullptr, js_stop_service, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"exists", nullptr, js_exists, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"explain", nullptr, js_explain, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"cli", nullptr, js_cli, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     };

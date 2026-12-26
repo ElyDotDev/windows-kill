@@ -13,11 +13,17 @@ import json
 import sys
 from collections.abc import Sequence
 
+from . import _native
 from ._api import (
     _FLAG_ALLOW_TERMINATE,
+    _REASON_NAMES,
+    _STATUS_NAMES,
+    KillExplanation,
+    KillReason,
     KillResult,
     KillTreeResult,
     _describe,
+    _explain,
     _finish_tree,
     _prepare,
     _send,
@@ -142,6 +148,12 @@ Options:
                      service name, as `sc query` shows) through the Service Control
                      Manager. --wait waits for it to stop; --force-after ends its
                      process, if it has one of its own. Usually needs admin rights
+  --explain          say what the send would do and why, and send nothing: is the
+                     process there, does it ignore Ctrl+C, which methods would be
+                     tried. Exit 0 if nothing seen would stop the send, or else the
+                     code it would fail with. No promise: the process can change.
+                     Not with --wait, --force-after, --tree, --descendants-only,
+                     --service, --trace or -0
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
@@ -184,6 +196,25 @@ def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
     data = dataclasses.asdict(value)
     data["ok"] = ok
     return json.dumps(data, separators=(",", ":"))
+
+
+def _hint(reason: KillReason | None, sig: str | int) -> str | None:
+    """What the option that would help says, for the failures that have one."""
+    if reason == "others-on-console":
+        return (
+            "the target can't be signaled alone, and other processes share its console. --allow-console-wide "
+            "signals all of them (try --trace)."
+        )
+    if reason == "flag-required" and sig == "SIGKILL":
+        return "-SIGKILL needs --allow-terminate."
+    if reason == "flag-required" and sig == "SIGTERM":
+        return "the app has no visible window. --allow-end-session asks it to close the way an installer does."
+    if reason == "no-window" and sig == "SIGTERM":
+        return (
+            "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
+            "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE)."
+        )
+    return None
 
 
 def _not_ended(result: KillResult) -> bool:
@@ -234,25 +265,8 @@ def _report(result: KillResult) -> None:
         print("Not enough permission to send the signal.", file=sys.stderr)
     elif result.status == "not-attached":
         print("Error: the target process isn't attached to a console this tool can reach.", file=sys.stderr)
-    elif result.reason == "others-on-console":
-        print(
-            "Error: the target can't be signaled alone, and other processes share its console. --allow-console-wide "
-            "signals all of them (try --trace).",
-            file=sys.stderr,
-        )
-    elif result.reason == "flag-required" and result.signal == "SIGKILL":
-        print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
-    elif result.reason == "flag-required" and result.signal == "SIGTERM":
-        print(
-            "Error: the app has no visible window. --allow-end-session asks it to close the way an installer does.",
-            file=sys.stderr,
-        )
-    elif result.reason == "no-window" and result.signal == "SIGTERM":
-        print(
-            "Error: the target has no window that SIGTERM can close. If it has no top-level window at all and runs a"
-            " message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).",
-            file=sys.stderr,
-        )
+    elif (hint := _hint(result.reason, result.signal)) is not None:
+        print(f"Error: {hint}", file=sys.stderr)
     elif result.status != "method-unavailable" and result.pid != 0:  # pid 0: a tree's entry for no process
         print(f"Error: {_STATUS_TEXT[result.status]} (win32 error {result.win32_error})", file=sys.stderr)
     else:
@@ -292,6 +306,104 @@ def _run_exists(pid: int, as_json: bool) -> int:
     else:
         _report(result)
     return _EXIT_CODES[result.status]
+
+
+# windows-kill.exe's names for IMAGE_FILE_MACHINE_* (in --json, then in text) and IMAGE_SUBSYSTEM_*.
+_MACHINES = {
+    0x8664: ("x64", "64-bit"),
+    0x014C: ("x86", "32-bit"),
+    0xAA64: ("arm64", "ARM64"),
+    0x01C4: ("arm", "32-bit ARM"),
+}
+_PROGRAMS = {2: "gui", 3: "console"}
+
+
+def _would(e: KillExplanation, sig: str, unsure: bool, close_end_ms: int) -> str:
+    """The line on the send as a whole. `unsure`: only the attempt tells whether the first method works."""
+    if not e.ok:
+        hint = _hint(e.reason, sig)
+        if hint is not None:
+            return f"Would fail: {hint}"
+        line = f"Would fail: {_native.status_text(_STATUS_NAMES.index(e.status))}"
+        if e.reason is not None:
+            line += f": {_native.reason_text(_REASON_NAMES.index(e.reason))}"
+        if e.win32_error:
+            line += f" (win32 error {e.win32_error})"
+        return line + "."
+    line = f"Would {'try to send' if unsure else 'send'} {sig} with: {e.method or 'none'}."
+    if e.sent_break:
+        line += " Not SIGINT, which it ignores (--break-if-ctrl-c-ignored)."
+    elif e.ctrl_c_ignored:
+        line += " Nothing would happen: use -SIGBREAK, or --break-if-ctrl-c-ignored."
+    if e.gui_program and (e.sent_break or not e.ctrl_c_ignored):
+        line += (
+            " Unless this GUI program set up a Ctrl handler of its own, Windows would end it at once, without asking"
+            " it to save: -SIGTERM asks it to close."
+        )
+    if e.requested:
+        line += " The app may still refuse."
+    if close_end_ms:
+        line += f" Then its process would be ended, once its handler returns or after {close_end_ms} ms."
+    return line
+
+
+def _run_explain(pid: int, sig: str, options: dict[str, object], as_json: bool) -> int:
+    """--explain: what the send would do (wk_explain); nothing is sent."""
+    allowed = options.pop("allow_terminate")
+    methods = options.pop("methods", None)
+    request = _prepare(pid, sig, wait=None, methods=methods, trace=False, tree=False, **options)
+    # As the executable: the terminate flag is --allow-terminate's, not what naming SIGKILL sets in kill().
+    request.flags = request.flags & ~_FLAG_ALLOW_TERMINATE | (_FLAG_ALLOW_TERMINATE if allowed else 0)
+    e = _explain(pid, request)
+    would = "SIGBREAK" if e.sent_break else sig
+    checks = {"kernel32": e.kernel32, "helper": e.helper, "window": e.window, "terminate": e.terminate}
+    machine = _MACHINES.get(e.machine)
+    code = _EXIT_CODES[e.status]
+    if as_json:
+        data = {
+            "sent": False,
+            "pid": pid,
+            "signal": sig,
+            "would_send": would if e.ok else None,
+            "status": e.status,
+            "method": e.method,
+            "reason": e.reason,
+            "win32_error": e.win32_error,
+            "machine": machine[0] if machine else None,
+            "program": _PROGRAMS.get(e.subsystem),
+            "ctrl_c_ignored": e.ignores_ctrl_c,
+            "others_on_console": "not-checked",
+            "methods": {name: dataclasses.asdict(c) for name, c in checks.items()},
+        }
+        print(json.dumps(data, separators=(",", ":")))
+        return code
+    # All not tried, and nothing known of it: it doesn't exist, or can't be opened.
+    opened = any(c.check != "not-tried" for c in checks.values()) or e.machine != 0 or e.subsystem != 0
+    if opened:
+        program = {2: "GUI program", 3: "console program"}.get(e.subsystem, "program")
+        ctrl_c = {None: "Whether it ignores Ctrl+C can't be read.", True: "It ignores Ctrl+C."}.get(
+            e.ignores_ctrl_c, "It doesn't ignore Ctrl+C."
+        )
+        print(f"PID {pid}: {machine[1] + ' ' if machine else ''}{program}. {ctrl_c}")
+    unsure = e.method is not None and checks[e.method].check == "unsure"
+    print(_would(e, would, unsure, request.close_end_ms))
+    if opened:
+        first = True
+        for name, c in checks.items():
+            if c.check in ("passed", "unsure"):
+                then = "first" if first else "if those before it fail"
+                only = "; only the attempt tells whether it works" if c.check == "unsure" else ""
+                print(f"  {name:<10} would be tried {then}{only}")
+                first = False
+            elif c.check == "refused" and (c.reason is not None or c.win32_error == 0):
+                print(f"  {name:<10} would not send ({c.reason or 'not-supported'})")
+            elif c.check == "refused":
+                print(f"  {name:<10} would fail (win32 error {c.win32_error})")
+            else:
+                print(f"  {name:<10} not enabled")
+        print("Others on its console: not checked.")
+    print("Nothing was sent.")
+    return code
 
 
 def _run_one(
@@ -497,7 +609,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     wait_ms: int | None = None
     force_after_ms: int | None = None
     close_end_ms = 0
-    tree = children = as_json = False
+    tree = children = as_json = explain = False
     service: str | None = None
     options: dict[str, object] = {"allow_terminate": False}
     rest = iter(args)
@@ -556,6 +668,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             children = True
         elif arg == "--end-batch-prompt":
             options["end_batch_prompt"] = True
+        elif arg == "--explain":
+            explain = True
         elif arg == "--trace":
             options["trace"] = True
         elif arg == "--json":
@@ -588,6 +702,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             pid_text = arg
 
+    if explain and (
+        service is not None
+        or tree
+        or children
+        or options.get("end_batch_prompt")
+        or wait_ms is not None
+        or force_after_ms is not None
+        or options.get("trace")
+        or sig == "0"
+    ):
+        return _usage(
+            "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
+            "--descendants-only, --end-batch-prompt, --service, --trace or -0."
+        )
     if service is not None:
         allowed = {"allow_terminate", "trace", "ctrl_c_exit_code"}
         if sig or pid_text or tree or children or close_end_ms or set(options) - allowed or options["allow_terminate"]:
@@ -642,6 +770,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000
     try:
+        if explain:
+            return _run_explain(pid, sig, options, as_json)
         if sig == "0":
             return _run_exists(pid, as_json)
         if tree or children:
