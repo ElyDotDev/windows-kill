@@ -1,6 +1,7 @@
 /*
- * The command line's text for a tree entry with PID 0: a forced end that couldn't look for later children, which no
- * test can bring about. CTest compares the output.
+ * The command line's text for results no test can bring about: a tree entry with PID 0 (a forced end that couldn't
+ * look for later children), and SIGTERM's no-window failure for a target in another session (that needs a second
+ * Windows session). CTest compares the output.
  */
 #define main wk_cli_main
 #define wmain wk_cli_wmain
@@ -14,5 +15,6 @@ int main() {
     entry.win32_error = 8;
     entry.exited = -1;
     print_result(entry, WK_SIGKILL, entry.pid);
+    std::fprintf(stderr, "%s\n", no_window_hint(2).c_str()); /* stderr, as the error above: kept in order */
     return 0;
 }

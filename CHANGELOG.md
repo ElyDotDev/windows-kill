@@ -4,6 +4,15 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Command line
+- `-SIGTERM` to a window in another session (sent from SSH, a service or a scheduled task in session 0) fails with `no-window`, as before, but the error now says that the target runs in another session, whose windows can't be reached from this one, and what works instead: running windows-kill in that session, `-SIGKILL --allow-terminate`, or a console signal for a console program. It suggested `--allow-thread-quit`, which doesn't reach it either. Python's `windows-kill` command says the same. `--json`, the exit code and the library are unchanged.
+
+### Docs
+- [Signal from SSH, a service, a scheduled task or another session](docs/recipes.md#signal-from-ssh-a-service-a-scheduled-task-or-another-session): what reaches a program in another session, as tried on Windows 11 from SSH and from a task as SYSTEM.
+
+### Tests
+- `tests/handlers/run-vm.sh` creates its relay tasks through `relay-task.ps1`, which registers the one as the user with an S4U logon through Task Scheduler's PowerShell module instead of `schtasks /NP`, waits until the relay has started, and otherwise prints why (the task's last result). For every task it starts, a failure now shows the command's output.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.

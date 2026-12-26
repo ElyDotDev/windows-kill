@@ -447,8 +447,37 @@ wk_signal sent_signal(const wk_process_result& result, wk_signal sig) {
     return (result.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : sig;
 }
 
-/* What the option that would help says, for the failures that have one; nullptr for the others. */
-const char* failure_hint(wk_reason reason, wk_signal sig) {
+/* The target's session when it isn't this process's, whose windows can't be reached from here; -1 otherwise, or when
+   either can't be read. */
+long long other_session([[maybe_unused]] unsigned long pid) {
+#if defined(_WIN32)
+    DWORD mine = 0;
+    DWORD theirs = 0;
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &mine) != 0 && ProcessIdToSessionId(pid, &theirs) != 0 &&
+        mine != theirs) {
+        return theirs;
+    }
+#endif
+    return -1;
+}
+
+/* SIGTERM's no-window failure. `session`: the target's, from other_session. */
+std::string no_window_hint(long long session) {
+    if (session < 0) {
+        return "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
+               "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).";
+    }
+    const std::string n = std::to_string(session);
+    return "the target runs in session " + n +
+           ", and a window in another session can't be reached from this one (nor can --allow-thread-quit reach "
+           "it). Run windows-kill in session " +
+           n +
+           " to close it with -SIGTERM. From here, -SIGKILL --allow-terminate ends it, and a console program takes "
+           "-SIGINT, -SIGBREAK or -SIGCLOSE.";
+}
+
+/* What the option that would help says, for the failures that have one; empty for the others. */
+std::string failure_hint(wk_reason reason, wk_signal sig, unsigned long pid) {
     if (reason == WK_REASON_OTHERS_ON_CONSOLE) {
         return "the target can't be signaled alone, and other processes share its console. --allow-console-wide "
                "signals all of them (try --trace).";
@@ -460,10 +489,9 @@ const char* failure_hint(wk_reason reason, wk_signal sig) {
         return "the app has no visible window. --allow-end-session asks it to close the way an installer does.";
     }
     if (reason == WK_REASON_NO_WINDOW && sig == WK_SIGTERM) {
-        return "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
-               "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).";
+        return no_window_hint(other_session(pid));
     }
-    return nullptr;
+    return {};
 }
 
 void print_result(const wk_process_result& result, wk_signal asked, unsigned long pid) {
@@ -514,8 +542,8 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
             std::fprintf(stderr, "Error: the target process isn't attached to a console this tool can reach.\n");
             break;
         case WK_ERR_METHOD_UNAVAILABLE:
-            if (const char* hint = failure_hint(result.reason, sig); hint != nullptr) {
-                std::fprintf(stderr, "Error: %s\n", hint);
+            if (const std::string hint = failure_hint(result.reason, sig, pid); !hint.empty()) {
+                std::fprintf(stderr, "Error: %s\n", hint.c_str());
             } else {
                 std::fprintf(stderr, "Error: no delivery method succeeded: %s (try --trace).\n",
                              wk_reason_string(result.reason));
@@ -698,10 +726,10 @@ void print_target(const wk_explanation& e, unsigned long pid) {
 
 /* The line on the send as a whole. `unsure`: only the attempt tells whether the first method works. `close_end_ms`:
    --close-ends-process, or 0. */
-void print_would(const wk_explanation& e, wk_signal sig, bool unsure, uint32_t close_end_ms) {
+void print_would(const wk_explanation& e, unsigned long pid, wk_signal sig, bool unsure, uint32_t close_end_ms) {
     if (!wk_succeeded(e.status)) {
-        if (const char* hint = failure_hint(e.reason, sig); hint != nullptr) {
-            std::printf("Would fail: %s\n", hint);
+        if (const std::string hint = failure_hint(e.reason, sig, pid); !hint.empty()) {
+            std::printf("Would fail: %s\n", hint.c_str());
             return;
         }
         std::printf("Would fail: %s", wk_status_string(e.status));
@@ -757,7 +785,7 @@ int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
     if (opened) {
         print_target(e, static_cast<unsigned long>(pid));
     }
-    print_would(e, sig, unsure, opts.close_end_ms);
+    print_would(e, static_cast<unsigned long>(pid), sig, unsure, opts.close_end_ms);
     if (opened) {
         bool first = true;
         for (const NamedCheck& c : checks) {

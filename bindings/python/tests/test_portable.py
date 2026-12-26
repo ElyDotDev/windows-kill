@@ -990,6 +990,30 @@ def test_the_command_reports_errors_as_the_exe_does(
     assert capsys.readouterr().err == ""  # the exe prints no text with --json either
 
 
+@pytest.mark.parametrize(
+    ("session", "err"),
+    [
+        (None, "Error: the target has no window that SIGTERM can close. If it has no top-level window at all"),
+        (
+            2,
+            "Error: the target runs in session 2, and a window in another session can't be reached from this one "
+            "(nor can --allow-thread-quit reach it). Run windows-kill in session 2 to close it with -SIGTERM. From "
+            "here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or -SIGCLOSE.\n",
+        ),
+    ],
+)
+def test_a_window_in_another_session_is_named_as_such(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], session: int | None, err: str
+) -> None:
+    failed = a_result(
+        ok=False, pid=1236, signal="SIGTERM", method=None, status="method-unavailable", reason="no-window"
+    )
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: failed)
+    monkeypatch.setattr(cli, "_other_session", lambda pid: session if pid == failed.pid else pytest.fail(str(pid)))
+    assert main(["-SIGTERM", str(failed.pid)]) == 6
+    assert capsys.readouterr().err.startswith(err)
+
+
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
     return wk.KillTreeResult(
         ok=list_status == "ok",
