@@ -64,6 +64,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `stop_service(name, *, wait=None, force_after=None, reject=True, ctrl_c_exit_code=False, trace=False)` | Stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name (as `sc query` shows). `wait` waits for it to stop; `force_after` ends its process if it hasn't by then (only a service with a process of its own; refused, with nothing sent, for a shared `svchost` process, a driver, or a service already starting or stopping). Returns a `StopServiceResult` (`ok`, `service`, `pid`, `method`, `status`, `win32_error`, `exited`, `forced`). `method` is `"service"` once the stop was asked for, also when the call then failed, and `None` if nothing was asked; it is only for results, and the `methods` option refuses it (added in 4.0.0b22). A service that doesn't answer the stop holds the call up: Windows gives it 30 seconds, on some machines minutes, and a cancel doesn't shorten that. The stop then counts as asked for, and `wait` and `force_after` start. `force_after` then ends the process only if the service reports that it is stopping: one that hangs without reporting that is left running, and the result has `forced` and `exited` false, with `win32_error` 1053 (since 4.0.0b22). Usually needs administrator rights. Windows only; added in 4.0.0b15. |
 | `exists(target)` | `bool`: whether the process exists, as POSIX `kill(pid, 0)` tells; nothing is sent. `kill(target, 0)` as a bool: `True` also for a process this account can't open. Raises `EINVAL` for a PID Windows never gives out. Not `os.kill(pid, 0)`: on Windows `signal.CTRL_C_EVENT` is 0, so that sends Ctrl+C to every process on your console. Off Windows, `os.kill(pid, 0)`. Added in 4.0.0b22. |
 | `explain(target, signal="SIGTERM", *, allow_console_wide=False, close_ends_process=None, methods=None, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False, ctrl_c_exit_code=False)` | `KillExplanation`: what `kill` with the same signal and options would do, and why; nothing is sent, no helper started and no process ended. `status`, `method` (the one that would go first), `reason`, `win32_error`, `ok`, `requested`, `ctrl_c_ignored`, `sent_break` and `gui_program` as the send would give them; `machine` and `subsystem` (`IMAGE_FILE_MACHINE_*` and `IMAGE_SUBSYSTEM_*` numbers, 0 if unknown), `ignores_ctrl_c` and `others_on_console` (`None`: unknown, or not checked); and `kernel32`, `helper`, `window`, `terminate`, each a `KillMethodCheck` with `check` (`"not-tried"`, `"passed"`, `"unsure"`, `"refused"`), `reason` and `win32_error`. A send that would fail is the answer, not an error: it raises only for wrong arguments and signal 0 (use `exists`). `ok` means only that nothing seen would stop it: `"unsure"` marks a method only the attempt can tell about. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. Windows only: raises `ENOTSUP` elsewhere. The library's `wk_explain`; added in 4.0.0b22. |
+| `set_trace(callback)` | Gives the lines of the trace (`trace=True`) to `callback` instead of stderr, for a program with no stderr to look at, such as a GUI program or a service; `None` goes back to stderr. Each is a `TraceEvent` with `pid`, `signal` (`None` for a service stop), `method` (`"service"` for a service stop), `outcome` (`"delivered"`, `"not-attempted"`, `"failed"`, `"requested"`, `"unknown"`), `win32_error`, `others_may_have_received`, `process_not_ended` and `text`, the line stderr would get. One for the whole process. It runs on the thread that sends, before the call returns: yours, or for a call with a `wait` and the async forms, the package's thread for it; on several at once when several threads send. An exception from it is dropped, and the send goes on. It must not call windows-kill, and should return quickly. Off Windows nothing is traced, and it does nothing. The library's `wk_set_trace`; added in 4.0.0b22. |
 | `kill_async(...)`, `kill_tree_async(...)`, `stop_service_async(...)` | The same, awaitable (`stop_service_async` added in 4.0.0b22). |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
 
@@ -101,7 +102,7 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 | `ctrl_c_exit_code` | `bool` | `SIGKILL` and `force_after` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. Added in 4.0.0b14. |
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
 | `methods` | `Sequence[KillMethod]` | Delivery methods to allow: `"kernel32"`, `"helper"`, `"window"`, `"terminate"`. The default is right for nearly everyone. |
-| `trace` | `bool` | Write each delivery attempt to stderr. |
+| `trace` | `bool` | Write each delivery attempt to stderr, or give it to `set_trace`'s callback. |
 | `descendants_only` | `bool` | Trees only: `True` signals the descendants alone, not the process itself; with none, `ESRCH` (`list_status` `"no-such-process"`). Default `False`. Renamed from `include_root` (its opposite) in 4.0.0b16. |
 | `end_batch_prompt` | `bool` | Trees only: end a skipped `cmd.exe` that asks "Terminate batch job (Y/N)?" after a child of it ended by Ctrl+C. Not for an interactive `cmd.exe`, which it would close. See [Process trees](#process-trees). Added in 4.0.0b14. |
 
@@ -173,11 +174,20 @@ logging.basicConfig()
 logging.getLogger("windows_kill").setLevel(logging.DEBUG)
 ```
 
-Add `trace=True` to see each delivery attempt too.
+Add `trace=True` to see each delivery attempt too, on stderr; `set_trace` puts those lines in the log instead:
+
+```python
+import logging
+
+import windows_kill
+
+windows_kill.set_trace(lambda e: logging.getLogger("windows_kill").debug(e.text))
+windows_kill.kill(pid, "SIGINT", trace=True)
+```
 
 ### Types
 
-The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntry`, the aliases `KillSignal` and `KillTarget`, and the `Literal` types `WindowsSignal`, `KillMethod`, `KillStatus`, `KillReason`, `KillTreeListStatus` and `WindowsKillErrorCode`.
+The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntry`, `TraceEvent`, the aliases `KillSignal` and `KillTarget`, and the `Literal` types `WindowsSignal`, `KillMethod`, `KillStatus`, `KillReason`, `KillTreeListStatus`, `TraceOutcome` and `WindowsKillErrorCode`.
 
 ## Command line
 

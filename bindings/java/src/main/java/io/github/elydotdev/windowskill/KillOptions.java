@@ -249,7 +249,7 @@ public final class KillOptions {
                 allowThreadQuit);
     }
 
-    /** Write each delivery attempt to stderr. */
+    /** Write each delivery attempt to stderr, or give it to the function set with {@link ProcessKiller#setTrace}. */
     public KillOptions trace(boolean on) {
         return new KillOptions(
                 wait,

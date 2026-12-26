@@ -139,6 +139,27 @@ pub struct wk_explanation {
     pub terminate: wk_method_check,
 }
 
+pub type wk_trace_outcome = i32;
+pub const WK_TRACE_DELIVERED: wk_trace_outcome = 0;
+pub const WK_TRACE_NOT_ATTEMPTED: wk_trace_outcome = 1;
+pub const WK_TRACE_FAILED: wk_trace_outcome = 2;
+pub const WK_TRACE_REQUESTED: wk_trace_outcome = 3;
+pub const WK_TRACE_UNKNOWN: wk_trace_outcome = 4;
+
+#[repr(C)]
+pub struct wk_trace_event {
+    pub struct_size: u32,
+    pub pid: u32,
+    pub signal: wk_signal,
+    pub method: u32,
+    pub outcome: wk_trace_outcome,
+    pub win32_error: u32,
+    pub notes: u32,
+    pub text: *const c_char,
+}
+
+pub type wk_trace_fn = Option<unsafe extern "C" fn(event: *const wk_trace_event, context: *mut c_void)>;
+
 #[repr(C)]
 pub struct wk_cancel {
     _private: [u8; 0],
@@ -195,6 +216,7 @@ extern "C" {
     pub fn wk_cancel_set(cancel: *mut wk_cancel);
     pub fn wk_cancel_free(cancel: *mut wk_cancel);
     pub fn wk_set_helper_dir(directory: *const u16) -> wk_status;
+    pub fn wk_set_trace(f: wk_trace_fn, context: *mut c_void);
     pub fn wk_version_string() -> *const c_char;
     pub fn wk_status_string(status: wk_status) -> *const c_char;
     pub fn wk_reason_string(reason: wk_reason) -> *const c_char;

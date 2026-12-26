@@ -16,6 +16,28 @@ import (
 	"unsafe"
 )
 
+// The library's side of SetTrace is Windows'; what it calls is tested here with lines made up as the library makes
+// them.
+func TestATraceLineReachesTheFunctionAndAPanicIsDropped(t *testing.T) {
+	text := []byte("[windows-kill] method=helper-attach attempt=2\x00")
+	line := traceEvent{uint32(unsafe.Sizeof(traceEvent{})), 4120, int32(SigInt), uint32(MethodHelper), 2, 5, 0x01, &text[0]}
+	var got []TraceEvent
+	fn := func(e TraceEvent) { got = append(got, e) }
+	traceFn.Store(&fn)
+	defer traceFn.Store(nil)
+	deliver(&line)
+	panics := func(TraceEvent) { panic("dropped") }
+	traceFn.Store(&panics)
+	deliver(&line)
+	traceFn.Store(nil)
+	deliver(&line)
+	want := TraceEvent{PID: 4120, Signal: SigInt, Method: MethodHelper, Outcome: TraceFailed, Win32Error: 5,
+		OthersMayHaveReceived: true, Text: "[windows-kill] method=helper-attach attempt=2"}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 	o, w, ok := (*Options)(nil).raw(SigInt)
 	if !ok || o.methods != methodDefault || o.flags != 0 || w.waitMs != noWait || w.forceAfterMs != noWait {
