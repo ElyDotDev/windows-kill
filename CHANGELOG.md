@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `WK_SIGKILL` (and every package's and the command line's forced end) to a process that is exiting already, and that refuses `SYNCHRONIZE`, now waits up to 1000 ms for it as for any other, and reports `WK_ERR_NO_SUCH_PROCESS` once it has exited. Without `SYNCHRONIZE` that wait failed at once, and the answer was `WK_ERR_PERMISSION`. The library now asks every 10 ms whether it has exited, by its exit code; one that exits with code 259 still reads as running.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
