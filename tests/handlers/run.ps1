@@ -159,6 +159,7 @@ the sending itself). Optional:
   check    a script block, given the case's log path and the target: more to test, $true if it's fine
   ready    seconds to wait instead of for the .ready file
   childFolder  where recipe.mjs starts its child
+  via      which relay.ps1 sends the signal, from another session: ssh, system or user
 #>
 $cases = New-Object System.Collections.Generic.List[hashtable]
 
@@ -187,6 +188,23 @@ $probes = [ordered]@{
 foreach ($probe in $probes.Keys) {
     foreach ($signal in '-SIGINT', '-SIGBREAK', '-SIGCLOSE', '-SIGTERM', '-SIGSHUTDOWN', '-SIGCLOSE --close-ends-process') {
         $cases.Add(@{ name = "$probe | $signal"; start = $probes[$probe]; send = "$signal --json"; limit = 20 })
+    }
+}
+
+# A console program and a window in this session, signaled from here and, through relay.ps1, from session 0.
+$senders = [ordered]@{ '' = 'here'; ssh = 'SSH'; system = 'a task as SYSTEM'; user = 'a task as the user' }
+$targets = [ordered]@{
+    'console program' = $probes['Node.js, process.on()'], '-SIGINT', '-SIGBREAK', '-SIGCLOSE', '-SIGTERM'
+    'window'          = "`"$here\probe-windows.exe`" forms", '-SIGTERM', '-SIGTERM --allow-thread-quit',
+    '-SIGKILL --allow-terminate'
+}
+foreach ($via in $senders.Keys) {
+    foreach ($target in $targets.Keys) {
+        $start, $signals = $targets[$target]
+        foreach ($signal in $signals) {
+            $name = "sender $($senders[$via]) | $target | $signal"
+            $cases.Add(@{ name = $name; start = $start; send = "$signal --json"; limit = 20; via = $via })
+        }
     }
 }
 
@@ -293,6 +311,15 @@ function Start-Case([hashtable]$case, [int]$number) {
 }
 
 function Send-Signal([hashtable]$case) {
+    if ($case.via) {
+        # relay.ps1 sends it from another session and answers in <n>.res.
+        $request = Join-Path $here "relay\$($case.via)\$([IO.Path]::GetFileNameWithoutExtension($case.log))"
+        New-Item -ItemType Directory -Force (Split-Path $request) | Out-Null
+        [IO.File]::WriteAllText("$request.tmp", "$($case.send) $($case.target.Id)")
+        Move-Item "$request.tmp" "$request.req" # whole, or not there
+        $case.answer = "$request.res"
+        return
+    }
     $info = New-Object Diagnostics.ProcessStartInfo $wk, "$($case.send) $($case.target.Id)"
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -329,6 +356,8 @@ function Step-Case([hashtable]$case) {
         return $false
     }
     if ($gone -and -not $case.outcome) { $case.outcome = 'exited 0x{0:X8} after {1:N1} s' -f $case.target.ExitCode, $seconds }
+    # No answer within a minute: no relay runs (run.ps1 without run-vm.sh), or it refused to start.
+    if ($case.answer -and -not (Test-Path $case.answer) -and $seconds -lt 60) { return $false }
     if ($case.cli -and -not $case.cli.HasExited) {
         # Its own waits end within a minute; one that hangs is ended, and shows as cli -1.
         if ($seconds -gt $case.limit + 60) { $case.cli.Kill() }
@@ -353,10 +382,20 @@ function Get-Result([hashtable]$case) {
         $output = ($case.stdout.Result + $case.stderr.Result).Trim() -replace '\s+', ' '
         $line += " | cli $($case.cli.ExitCode): $output"
     }
+    if ($case.answer) {
+        $code, $output = -1, "no answer from relay $($case.via)"
+        if (Test-Path $case.answer) { $code, $output = [IO.File]::ReadAllText($case.answer) -split "`n", 2 }
+        $line += " | cli ${code}: $($output.Trim() -replace '\s+', ' ')"
+    }
     if ($case.name -notlike 'recipe: *') { return $line }
     $ok = $case.outcome -ne 'never got ready' -and $case.target.Exited -ne [bool]$case.stays -and $left -eq 0 -and
     $log -match $case.want -and (-not $case.cli -or $case.cli.ExitCode -eq [int]$case.exit) -and
     (-not $case.check -or (& $case.check $case.log $case.target))
+    # What a server that never answered wrote to stderr is the only trace of why.
+    $stderr = "$($case.log).stderr"
+    if (-not $ok -and (Test-Path $stderr)) {
+        $line += " | stderr: $(([IO.File]::ReadAllText($stderr)).Trim() -replace '\s+', ' ')"
+    }
     "$(if ($ok) { 'PASS' } else { 'FAIL' }) $line"
 }
 
@@ -409,6 +448,10 @@ try {
 } finally {
     foreach ($case in $running) { if ($case.target) { $case.target.Dispose() } }
     $out.Insert($out.Count - 1, "Windows Terminal: $terminal")
+    $out.Insert($out.Count - 1, "run.ps1: session $((Get-Process -Id $PID).SessionId)")
+    foreach ($relay in @(Get-ChildItem (Join-Path $here 'relay') -Filter *.txt -ErrorAction SilentlyContinue)) {
+        $out.Insert($out.Count - 1, [IO.File]::ReadAllText($relay.FullName).Trim())
+    }
     foreach ($case in $selected) { if ($case.result) { $out.Add($case.result) } }
     $out.Add(('DONE: {0} of {1} cases, {2} recipes failed, {3:N0} s' -f @($selected | Where-Object { $_.result }).Count,
             $selected.Count, @($selected | Where-Object { $_.result -like 'FAIL *' }).Count, $clock.Elapsed.TotalSeconds))
