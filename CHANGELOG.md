@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.0-beta.23
+
+Still a beta: details may change before 4.0.0.
+
+### Documentation
+- docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
