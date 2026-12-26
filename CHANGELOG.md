@@ -114,6 +114,7 @@ Still a beta: details may change before 4.0.0.
 - The README, docs/recipes.md and the packages' READMEs say what a tree send misses under Git Bash, MSYS2 or Cygwin: an MSYS program that bash started (`sh`, a script, npm's `npm`) and everything under it, since its Windows parent has exited. docs/recipes.md says what to do instead, and a test in CI checks it.
 - The notes for ctrlc-windows users say how the npm package does with two of ctrlc-windows' open bugs: its helper runs in a packaged Electron app, with the prebuilds unpacked, and no console window flashes.
 - The README says what runs in a Nano Server container: the x64 command line sends Ctrl+C and Ctrl+Break there (tested on ltsc2022 and ltsc2025), and 32-bit builds don't start, since Nano Server has no WoW64.
+- New recipes in docs/recipes.md: interrupt a command in a PowerShell or Python session and keep the session; stop a program behind a launcher (a venv's `python.exe`, a PyInstaller one-file program); test what a program does at shutdown with `SIGSHUTDOWN`; stop a Playwright web server so its shutdown runs; stop a Windows container's app with a preStop hook. `tests/handlers` runs the first three.
 
 ### Build
 - The same commit builds the same files. MSVC's Release builds use `/Brepro`, so the native files no longer hold the build time, nor do the npm package and the wheels that carry them, and the release zips give every entry the commit's time, or `SOURCE_DATE_EPOCH`. A build in another folder still differs in a few bytes.
