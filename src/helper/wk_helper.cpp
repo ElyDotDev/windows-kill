@@ -44,6 +44,7 @@
 #include "ctrl_routine_finder.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
@@ -310,21 +311,30 @@ int helper_main(int argc, wchar_t* argv[]) {
         return static_cast<int>(error_exit(error));
     }
 
-    /* The event is delivered asynchronously. Keep attached briefly so it isn't dropped. */
-    Sleep(wk::common::kEventDeliveryMs);
-
     /*
+     * The event is delivered asynchronously. Keep attached briefly so it isn't dropped.
+     *
      * Target-only mode checked that the target was alone, but a process may have joined between that
-     * check and the end of the delivery wait, and the event may have reached it. List the console
-     * again now, before detaching, and report any newcomer. The signal was sent either way. If the
-     * list can't be read, assume someone joined: the note errs toward a warning.
+     * check and the end of the delivery wait, and the event may have reached it. List the console now
+     * and every few milliseconds until the wait ends, before detaching, and report any newcomer: one
+     * looked for only at the end may already have been ended by the event. A newcomer that joins and
+     * exits between two looks is still missed. The signal was sent either way. If a list can't be
+     * read, assume someone joined: the note errs toward a warning.
      */
+    constexpr DWORD kLookEveryMs = 10;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(wk::common::kEventDeliveryMs);
     std::uint32_t exit_code = wk::common::kHelperSent;
-    if (!console_wide) {
-        std::vector<DWORD> after;
-        if (!console_processes(after, error) || wk::common::others_joined(on_console, after)) {
-            exit_code = wk::common::kHelperSentOthersJoined;
+    for (;;) {
+        if (!console_wide && exit_code == wk::common::kHelperSent) {
+            std::vector<DWORD> now;
+            if (!console_processes(now, error) || wk::common::others_joined(on_console, now)) {
+                exit_code = wk::common::kHelperSentOthersJoined;
+            }
         }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            break;
+        }
+        Sleep(kLookEveryMs);
     }
     FreeConsole();
     return static_cast<int>(exit_code);
