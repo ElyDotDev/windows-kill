@@ -39,9 +39,9 @@ What it needs. The apt packages (for `c`, `rust` and `java`) are system-wide, in
 ## What CI runs
 - **A pull request** runs the jobs its files can change, with each package on the versions that differ most. The one check to look at is `CI result`.
 - **Each push to `develop`, and each night,** everything runs: every version, 32-bit MinGW-w64, Bun and Electron, and every package manager. The nightly run adds AddressSanitizer and longer fuzzing. It runs on the release branch while there is one.
-- **Weekly:** mutation testing, and the npm and Python tests on macOS.
+- **Weekly:** mutation testing, Application Verifier, and the npm and Python tests on macOS.
 
-To run everything on a branch of this repository: `gh workflow run ci.yml --ref <branch>` (`-f mutation=true` for the mutation tests too).
+To run everything on a branch of this repository: `gh workflow run ci.yml --ref <branch>` (`-f mutation=true` for the weekly mutation tests and Application Verifier too).
 
 ## Building and testing the library
 See [Build from source](README.md#build-from-source-cmake) for the basics. The CMake options:
