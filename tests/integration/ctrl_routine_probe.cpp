@@ -5,8 +5,8 @@
  * without the export, since it never looks the name up.
  *
  * The finder raises Ctrl+Break on its own console and refuses a shared one, so the probe starts a
- * copy of itself with a console of its own (CREATE_NO_WINDOW, as the library starts the helper)
- * and returns that copy's exit code: 0 on a match.
+ * copy of itself with a console and process group of its own (CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, as the
+ * library starts the helper) and returns that copy's exit code: 0 on a match.
  */
 #include <windows.h>
 
@@ -64,8 +64,8 @@ int wmain(int argc, wchar_t** argv) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};
-    if (!CreateProcessW(path, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
-                        &info)) {
+    if (!CreateProcessW(path, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                        nullptr, nullptr, &startup, &info)) {
         std::fprintf(stderr, "could not start the probe: %lu\n", GetLastError());
         return 1;
     }
