@@ -1,6 +1,9 @@
 # SonarQube Cloud: bugs, code smells and duplication in every language, with a quality gate on each pull
-# request. The C and C++ are analyzed from an MSVC build run under Sonar's build wrapper. Does nothing until
-# the SONAR_TOKEN secret is set (a token from sonarcloud.io, with automatic analysis turned off there).
+# request. The C and C++ are analyzed from an MSVC build run under Sonar's build wrapper. Each job signs in
+# with no stored secret (secretless analysis): SonarSource's auth action trades the job's GitHub OIDC token
+# for a 30-minute token scoped to one project. It needs "Enable secretless analysis for GitHub Actions" turned on
+# in the organization (Administration > Organization settings > Analysis), both projects bound to this
+# repository, and automatic analysis off. A fork's pull request gets no OIDC token, so it isn't analyzed.
 name: SonarQube
 
 on:
@@ -21,62 +24,70 @@ jobs:
     name: SonarQube Cloud
     runs-on: windows-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # the OIDC token the auth action trades for a SonarQube Cloud token
     env:
       BUILD_WRAPPER_OUT_DIR: build-wrapper-out
-      HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+      SCAN: ${{ github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
-      - name: Token
-        if: env.HAVE_TOKEN != 'true'
+      - name: Fork
+        if: env.SCAN != 'true'
         run: |
-          echo "::notice::SONAR_TOKEN is not set (or this is a fork's pull request): no analysis."
+          echo "::notice::A fork's pull request gets no OIDC token: no analysis."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # blame data, for new-code detection
       # Sonar's install-build-wrapper action needs unzip, which Windows runners lack: the same file, by hand.
       - name: Install the build wrapper
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         shell: pwsh
         run: |
           curl.exe -sSfLo build-wrapper.zip https://sonarcloud.io/static/cpp/build-wrapper-win-x86.zip
           Expand-Archive build-wrapper.zip $env:RUNNER_TEMP
           Add-Content $env:GITHUB_PATH (Get-ChildItem $env:RUNNER_TEMP -Recurse -Filter build-wrapper-win-x86-64.exe | Select-Object -First 1).DirectoryName
       - name: Build under the build wrapper (MSVC, x64)
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         shell: pwsh
         run: build-wrapper-win-x86-64 --out-dir $env:BUILD_WRAPPER_OUT_DIR pwsh -NoProfile -File scripts/build-msvc.ps1 -Out build-sonar -Arch x64
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         with:
           distribution: temurin
           java-version: 21
       - name: Compile the Java binding (its analyzer reads the classes)
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         working-directory: bindings/java
         run: mvn -B -ntp -q test-compile
       # Its dependencies' jars, for the analyzer to resolve their types (sonar.java.libraries, test.libraries).
       - name: Java dependency jars
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         working-directory: bindings/java
         run: |
           mvn -B -ntp -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/libs" &&
           mvn -B -ntp -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies "-DincludeScope=test" "-DoutputDirectory=target/test-libs"
-      # The Java binding's dependency graph (test scope too) for Sonar's dependency scan, made here, without the
-      # Sonar token, so the scan itself never runs Maven (sonar.sca.mavenNoResolve in sonar-project.properties).
+      # The Java binding's dependency graph (test scope too) for Sonar's dependency scan, made here, before the
+      # Sonar sign-in, so the scan itself never runs Maven (sonar.sca.mavenNoResolve in sonar-project.properties).
       - name: Java dependencies as a CycloneDX SBOM
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         working-directory: bindings/java
         # Quoted: pwsh splits an unquoted -Dname=a.b at the dot.
         run: mvn -B -ntp -q org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom "-DincludeTestScope=true" "-DoutputFormat=json" "-DoutputName=windows-kill-java.cdx" "-DoutputDirectory=target"
+      # Right before the scan: the token lasts 30 minutes, and the steps before never see it (exported as SONAR_TOKEN
+      # to the steps after this one).
+      - name: Sign in to SonarQube Cloud
+        if: env.SCAN == 'true'
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          project-key: ElyDotDev_windows-kill # needed: the repository is bound to two projects
       - name: Scan
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >
             --define sonar.cfamily.compile-commands=${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json
@@ -88,21 +99,29 @@ jobs:
     name: SonarQube Cloud (C#)
     runs-on: windows-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # the OIDC token the auth action trades for a SonarQube Cloud token
     env:
-      HAVE_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+      SCAN: ${{ github.event_name != 'pull_request' || !github.event.pull_request.head.repo.fork }}
     steps:
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.HAVE_TOKEN == 'true'
+        if: env.SCAN == 'true'
         with:
           persist-credentials: false
           fetch-depth: 0 # blame data, for new-code detection
+      # Right before the scan: the token lasts 30 minutes, and the steps before never see it (exported as SONAR_TOKEN
+      # to the steps after this one).
+      - name: Sign in to SonarQube Cloud
+        if: env.SCAN == 'true'
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          project-key: ElyDotDev_windows-kill-dotnet # needed: the repository is bound to two projects
       - name: Scan
-        if: env.HAVE_TOKEN == 'true'
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        if: env.SCAN == 'true'
         run: |
           dotnet tool install dotnet-sonarscanner --version 12.1.0 --tool-path "$env:RUNNER_TEMP\sonar"
           $scanner = "$env:RUNNER_TEMP\sonar\dotnet-sonarscanner.exe"
