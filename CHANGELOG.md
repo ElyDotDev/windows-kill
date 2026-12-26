@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.0-beta.23
+
+Still a beta: details may change before 4.0.0.
+
+### Command line
+- A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
@@ -56,7 +63,6 @@ Still a beta: details may change before 4.0.0.
 - `wk_open_matching` (C++: `wk::open_matching`) finds processes by their program's name, full path, folder (at any depth; `C:\App` doesn't take in `C:\App2`), command line text or listening TCP port, as held handles to signal with `wk_send_handle` and the like, and the command line has the same as `--name`, `--path`, `--directory`, `--command-line` and `--port`, with `--all`, and `-` for PIDs from stdin. It never returns the caller, its ancestors, PID 0 or 4: if one matches, nothing is returned, `WK_ERR_PROTECTED_MATCH` (exit code 9). A search by command line skips the caller and its ancestors instead, as the text is in their command lines (windows-kill's own, a `cmd /c` that ran it). Under Git Bash, MSYS2 and Cygwin, whose short-lived processes can hide who started the caller, a search is refused with `WK_ERR_ANCESTORS_UNKNOWN` (exit code 9) unless `WK_MATCH_ALLOW_UNKNOWN_ANCESTORS` (`--allow-unknown-ancestors`) is set. On the command line several matches are refused without `--all` (exit code 9). The language packages get it in a later release. See [By name, port or folder](README.md#by-name-port-or-folder).
 
 ### Command line
-- A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
 - `--tree` says "can't look for children started later, so some may still be running" when a forced end couldn't look for them, as the npm and Python packages do. It said only "system error".
 
 ### Command line, Python package and PowerShell module
