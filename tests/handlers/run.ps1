@@ -59,7 +59,8 @@ public sealed class Target : IDisposable {
 
     static void Check(bool ok) { if (!ok) throw new Win32Exception(); }
 
-    public Target(string command, string folder) {
+    // console: CREATE_NEW_CONSOLE (0x10), CREATE_NO_WINDOW (0x8000000), DETACHED_PROCESS (0x8), with any other flag.
+    public Target(string command, string folder, int console) {
         job = CreateJobObjectW(IntPtr.Zero, null);
         Check(job != IntPtr.Zero);
         try {
@@ -71,9 +72,9 @@ public sealed class Target : IDisposable {
             startup.Flags = 1; // STARTF_USESHOWWINDOW
             startup.Show = 4; // SW_SHOWNOACTIVATE
             Info info;
-            // CREATE_NEW_CONSOLE | CREATE_SUSPENDED: it runs once it's in the job.
-            Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, 0x14, IntPtr.Zero,
-                folder, ref startup, out info));
+            // CREATE_SUSPENDED: it runs once it's in the job.
+            Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, console | 4,
+                IntPtr.Zero, folder, ref startup, out info));
             process = info.Process;
             Id = info.Id;
             try {
@@ -119,9 +120,16 @@ $node = "$Runtimes\node\node.exe"
 $electron = "$Runtimes\electron\electron.exe"
 $ffmpeg = "$Runtimes\ffmpeg\bin\ffmpeg.exe"
 $ps5 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+$pgsql = "$Runtimes\pgsql\bin"
+$luanti = "$Runtimes\luanti\bin\luanti.exe"
+$llama = "$Runtimes\llama"
+$venv = "$Runtimes\venv\Scripts\python.exe" # made by hand from a full Python: the embeddable one has no venv
+$admin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
+    'Administrators')
 $env:PATH = "$Runtimes\node;$env:PATH" # npm and npx, for this script and what it starts
 $env:POWERSHELL_TELEMETRY_OPTOUT = '1'
 $env:POWERSHELL_UPDATECHECK = 'Off'
+$env:LUANTI_GAME_PATH = Join-Path $here 'luanti' # its test game
 
 # A native program's first line of output, for the versions.
 function Get-FirstLine([string]$file, [string[]]$arguments) {
@@ -157,9 +165,13 @@ the sending itself). Optional:
   stays    the target must still run at the end
   limit    how many seconds the target gets, after the send, to exit
   check    a script block, given the case's log path and the target: more to test, $true if it's fine
-  ready    seconds to wait instead of for the .ready file
+  ready    seconds to wait instead of for the .ready file, or a script block, given the case, that returns $true
+           once the target is ready
+  before   a script block, given the case's log path, run before the target starts
+  console  the target's console flags for CreateProcess: 0x10 (a console of its own) by default
   childFolder  where recipe.mjs starts its child
   via      which relay.ps1 sends the signal, from another session: ssh, system or user
+In start, <LOG> is the case's log path and <N> its number in three digits (n in the case).
 #>
 $cases = New-Object System.Collections.Generic.List[hashtable]
 
@@ -300,14 +312,184 @@ Add-Recipe 'thread dump' $dumping (Get-RecipeCommand 'Get a thread dump') '^$' @
     }
 }
 
+# A recipe's code block, as written there, after a prelude that logs what runs, in a file of its own here.
+function Save-RecipeCode([string]$heading, [string]$language, [string]$file, [string]$prelude, [hashtable]$replace = @{}) {
+    $section = @($recipes | Where-Object { $_.StartsWith($heading) })
+    $found = if ($section.Count -eq 1) { [regex]::Match($section[0], '(?s)```' + $language + '\n(.*?)```') }
+    if (-not $found -or -not $found.Success) { throw "docs/recipes.md has no $language block under '$heading'" }
+    $code = $found.Groups[1].Value
+    foreach ($line in $replace.Keys) {
+        if (-not $code.Contains($line)) { throw "the recipe no longer has the line: $line" }
+        $code = $code.Replace($line, $replace[$line])
+    }
+    [IO.File]::WriteAllText((Join-Path $here $file), $prelude + $code)
+}
+
+Add-Recipe 'ffmpeg, q on its stdin' ("cmd.exe /d /s /c `"(ping -n 6 127.0.0.1 >nul & echo q) | `"$ffmpeg`" -y -re -f " +
+    "lavfi -i testsrc=size=320x240:rate=30 -t 60 `"<LOG>.mp4`"`"") '' '^$' @{ check = { param($log) Test-Video "$log.mp4" } }
+
+$heading = 'Stop a scheduled task'
+$task = "`"$ps5`" -NoProfile -ExecutionPolicy Bypass -File task.ps1"
+Add-Recipe 'scheduled task' "$task send $(Get-RecipeCommand $heading)" '' '^finally$' @{
+    limit = 90; check = { param($log) (Get-Content "$log.task" -Raw) -match '(?s)windows-kill exit 0 .*exited True' }
+}
+Add-Recipe 'scheduled task, End skips finally' "$task end" '' '^$' @{
+    limit = 60; check = { param($log) (Get-Content "$log.task" -Raw) -match '(?s)schtasks /End exit 0.*exited True' }
+}
+
+# Luanti, with the test game in luanti\: a world of its own for each case, with a file in it once the server is up,
+# and another from its shutdown hook. Its Windows build is a GUI program: --console gives it a console (this script's).
+$heading = 'Stop a game server'
+$send = Get-RecipeCommand $heading
+$server = "`"$luanti`" --server --gameid wktest --world `"<LOG>.world`" --port 31<N> --logfile `"<LOG>.luanti`""
+$up = { param($case) Test-Path "$($case.log).world\ready.txt" }
+$saved = { param($log) (Test-Path "$log.world\shutdown.txt") -and (Test-Path "$log.world\env_meta.txt") }
+$unsaved = { param($log) -not (Test-Path "$log.world\shutdown.txt") }
+Add-Recipe 'game server, Luanti --console' "$server --console" $send '^$' @{ ready = $up; check = $saved; limit = 70 }
+Add-Recipe 'game server, Luanti --console ignores Ctrl+Break' "$server --console" '-SIGBREAK --wait=5000' '^$' @{
+    ready = $up; exit = 8; stays = $true; limit = 3
+}
+Add-Recipe 'game server, Luanti without a console is ended unsaved' $server $send '^$' @{ ready = $up; check = $unsaved }
+Add-Recipe 'game server, Luanti, ended by force instead' "$server --console" '-SIGKILL --allow-terminate --wait=5000' `
+    '^$' @{ ready = $up; check = $unsaved }
+
+$send = Get-RecipeCommand 'Stop a program that has no window'
+$want = '^SIGINT handler; atexit$'
+Add-Recipe 'no window, Python' $probes['Python, signal.signal()'] $send $want @{ console = 0x8000000 }
+Add-Recipe 'no console, Python' $probes['Python, signal.signal()'] $send $want @{ console = 8 }
+
+# A data folder of its own for each case. What the next start sees: the state in pg_control, and what a start in
+# single-user mode (which exits at the end of its input) logs.
+$heading = 'Stop PostgreSQL'
+$pgServer = "`"$pgsql\postgres.exe`" -D `"<LOG>.pg`" -p 33<N>"
+$pgInit = {
+    param($log)
+    $ErrorActionPreference = 'Continue' # its progress goes to stderr
+    & "$pgsql\initdb.exe" -D "$log.pg" -U postgres -A trust --no-sync 2>&1 | Out-File "$log.initdb"
+}
+$pgUp = { param($case) & "$pgsql\pg_isready.exe" -q -h 127.0.0.1 -p "33$($case.n)"; $LASTEXITCODE -eq 0 }
+function Get-PgNextStart([string]$log) {
+    $ErrorActionPreference = 'Continue'
+    $state = "$(& "$pgsql\pg_controldata.exe" -D "$log.pg" | Select-String 'cluster state')"
+    $start = "$(& cmd.exe /d /c "`"$pgsql\postgres.exe`" --single -D `"$log.pg`" postgres < NUL 2>&1")"
+    Set-Content "$log.next-start" "$state`r`n$start"
+    if ($state -match 'shut down$' -and $start -notmatch 'automatic recovery') { 'clean' }
+    elseif ($state -match 'in production$' -and $start -match 'automatic recovery in progress') { 'recovery' }
+}
+Add-Recipe 'PostgreSQL' $pgServer (Get-RecipeCommand $heading) '^$' @{
+    before = $pgInit; ready = $pgUp; limit = 70; check = { param($log) (Get-PgNextStart $log) -eq 'clean' }
+}
+Add-Recipe 'PostgreSQL, ended by force instead' $pgServer '-SIGKILL --allow-terminate --wait=5000' '^$' @{
+    before = $pgInit; ready = $pgUp; check = { param($log) (Get-PgNextStart $log) -eq 'recovery' }
+}
+
+# Ready once it has answered a prompt, which it then holds in its RAM cache.
+$heading = 'Stop `llama-server`'
+$send = Get-RecipeCommand $heading
+$llamaServer = "`"$llama\llama-server.exe`" -m `"$llama\stories15M-q4_0.gguf`" --port 32<N> -c 512 -np 1 -t 2 " +
+"--cache-ram 256 --cache-disk `"<LOG>.cache`" --cache-disk-min-tokens 16"
+$cacheFolder = { param($log) New-Item -ItemType Directory "$log.cache" | Out-Null }
+$answered = {
+    param($case)
+    $prompt = 'Once upon a time there was a little cat who lived in a big house with a garden full of flowers, and'
+    $body = @{ prompt = $prompt; n_predict = 8 } | ConvertTo-Json
+    try {
+        Invoke-RestMethod "http://127.0.0.1:32$($case.n)/completion" -Method Post -ContentType 'application/json' `
+            -Body $body -TimeoutSec 30 | Out-Null
+        $true
+    } catch { $false }
+}
+$cached = { param($log) @(Get-ChildItem "$log.cache" -File | Where-Object Extension -NE '.lock').Count -gt 0 }
+$llamaCase = @{ before = $cacheFolder; ready = $answered; check = $cached; limit = 70 }
+$group = 0x200 # a new process group on this script's console, which turns Ctrl+C off
+Add-Recipe 'llama-server' $llamaServer $send '^$' $llamaCase
+Add-Recipe 'llama-server, Ctrl+C' $llamaServer $send.Replace('-SIGBREAK', '-SIGINT') '^$' $llamaCase
+Add-Recipe 'llama-server, new process group' $llamaServer $send '^$' ($llamaCase + @{ console = $group })
+Add-Recipe 'llama-server, new process group ignores Ctrl+C' $llamaServer '-SIGINT --wait=5000' '^$' @{
+    before = $cacheFolder; ready = $answered; console = $group; exit = 8; stays = $true; limit = 3
+}
+Add-Recipe 'llama-server, ended by force instead' $llamaServer '-SIGKILL --allow-terminate --wait=5000' '^$' @{
+    before = $cacheFolder; ready = $answered; check = { param($log) -not (& $cached $log) }
+}
+
+$send = Get-RecipeCommand 'Restart a kiosk'
+Add-Recipe 'kiosk, WinForms' "`"$here\probe-windows.exe`" forms" $send '^FormClosing TaskManagerClosing$'
+Add-Recipe 'kiosk, window that refuses is ended' "`"$electron`" probe.cjs refuse" $send '^window close$'
+Add-Recipe 'kiosk, tray app is refused' "`"$electron`" probe.cjs tray" $send '^$' @{ exit = 6; stays = $true; limit = 3 }
+
+if (Test-Path $venv) {
+    $send = Get-RecipeCommand 'Stop a program behind a launcher'
+    Add-Recipe 'venv launcher, --tree' "`"$venv`" probe.py handlers" $send '^SIGINT handler; atexit$'
+    Add-Recipe 'venv launcher, without --tree nothing happens' "`"$venv`" probe.py handlers" '-SIGINT --wait=3000' '^$' @{
+        exit = 8; stays = $true; limit = 3
+    }
+}
+
+# It installs a service: elevated only.
+if ($admin) {
+    $send = Get-RecipeCommand 'Stop the programs a Windows service started'
+    Add-Recipe 'service children' "`"$ps5`" -NoProfile -ExecutionPolicy Bypass -File service.ps1 `"$python`" $send" '' `
+        '^SIGINT handler; atexit$' @{ limit = 90; check = { param($log)
+            (Get-Content "$log.service" -Raw) -match '(?s)children: windows-kill exit 0 .*service: windows-kill exit 0'
+        }
+    }
+}
+
+$heading = 'Let asyncio code clean up'
+Save-RecipeCode $heading 'python' 'recipe-asyncio.py' @'
+# The recipe's serve() and save(), which log what runs. The recipe follows.
+import asyncio as _asyncio
+import os as _os
+
+
+def _log(text):
+    with open(_os.environ["PROBE_LOG"], "a") as f:
+        f.write(text + "\n")
+
+
+async def serve():
+    open(_os.environ["PROBE_LOG"] + ".ready", "w").close()
+    await _asyncio.sleep(15)
+    _log("slept to the end")
+
+
+async def save():
+    _log("cancelled")
+    await _asyncio.sleep(1)
+    _log("saved")
+
+
+'@
+Add-Recipe 'asyncio' "`"$python`" recipe-asyncio.py" (Get-RecipeCommand $heading) '^cancelled; saved$'
+
+$heading = 'Stop a Node.js program with worker threads'
+Save-RecipeCode $heading 'js' 'recipe-worker.mjs' @'
+// Logs what runs; the recipe follows. Imports are hoisted, so its own come first all the same.
+import { appendFileSync as wkAppend, writeFileSync as wkWrite } from 'node:fs';
+import { isMainThread as wkMain } from 'node:worker_threads';
+
+const wkLog = (text) => wkAppend(process.env.PROBE_LOG, text + '\n');
+globalThis.save = async () => {
+  wkLog('stop');
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  wkLog('saved');
+};
+if (wkMain) setTimeout(() => wkWrite(process.env.PROBE_LOG + '.ready', ''), 1000);
+
+'@ @{ "// ... finish and save the worker's work ..." = 'await globalThis.save();' }
+Add-Recipe 'Node.js worker threads' "`"$node`" recipe-worker.mjs" (Get-RecipeCommand $heading) '^stop; saved$'
+
 function Start-Case([hashtable]$case, [int]$number) {
     $case.log = Join-Path $logs ('{0:D3}.txt' -f $number)
     $env:PROBE_LOG = $case.log
     $env:PROBE_CWD = $case.childFolder
     if (-not $case.limit) { $case.limit = 30 }
     $case.state = 'starting'
+    $case.n = '{0:D3}' -f $number
+    if ($case.before) { & $case.before $case.log }
     $case.since = [Diagnostics.Stopwatch]::StartNew()
-    $case.target = New-Object Target $case.start.Replace('<LOG>', $case.log), $here
+    $console = if ($case.console) { $case.console } else { 0x10 }
+    $case.target = New-Object Target $case.start.Replace('<LOG>', $case.log).Replace('<N>', $case.n), $here, $console
 }
 
 function Send-Signal([hashtable]$case) {
@@ -337,6 +519,7 @@ function Step-Case([hashtable]$case) {
     $gone = $case.target.Exited
     if ($case.state -eq 'starting') {
         if (-not $case.send) { $ready = $true }
+        elseif ($case.ready -is [scriptblock]) { $ready = & $case.ready $case }
         elseif ($case.ready) { $ready = $seconds -ge $case.ready }
         else { $ready = Test-Path "$($case.log).ready" }
         if ($ready -and -not $gone) {
@@ -416,6 +599,10 @@ $out.Add("PowerShell: $(Get-FirstLine $pwsh '--version'), Windows PowerShell $($
 $out.Add("Node.js: $(Get-FirstLine $node '--version')")
 $out.Add("Electron: $((Get-Content "$Runtimes\electron\version" -ErrorAction SilentlyContinue))")
 $out.Add("ffmpeg: $(Get-FirstLine $ffmpeg '-version')")
+$out.Add("PostgreSQL: $(Get-FirstLine "$pgsql\postgres.exe" '--version')")
+$out.Add("Luanti: $((Get-Item $luanti -ErrorAction SilentlyContinue).VersionInfo.ProductVersion)")
+$out.Add("llama.cpp: $(& { $ErrorActionPreference = 'Continue'; "$(& "$llama\llama-server.exe" --version 2>&1 | Select-String '^version')" })")
+$out.Add("Python venv: $(if (Test-Path $venv) { Get-FirstLine $venv '--version' } else { 'none' })")
 $out.Add((Get-Content (Join-Path $here 'versions.txt'))) # what build.sh built with
 $out.Add('')
 
