@@ -363,6 +363,12 @@ jobs:
       - name: Integration tests
         shell: msys2 {0}
         run: ctest --test-dir build -L integration --output-on-failure --output-junit junit-integration.xml
+      # What each call does with a target that refuses SYNCHRONIZE (tests/sync_experiment.ps1): recorded in this log,
+      # elevated, then again without SeDebugPrivilege. Fails only if its targets weren't usable.
+      - name: SYNCHRONIZE experiment
+        if: matrix.msystem == 'UCRT64'
+        shell: powershell
+        run: ./tests/sync_experiment.ps1 build/windows-kill.exe build/wk_sync_target.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled() # cancelled: also what a job at its time limit is
         with:
