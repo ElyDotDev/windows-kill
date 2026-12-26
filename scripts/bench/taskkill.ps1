@@ -137,6 +137,7 @@ function Get-Method([string]$Kind) {
 function Measure-Call($Method, $Target) {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $tool = $null
+    $output = @()
     $code = 0
     if ($Method -is [scriptblock]) {
         try { & $Method $Target.Root } catch { $code = 1 }
@@ -147,8 +148,7 @@ function Measure-Call($Method, $Target) {
         $start.RedirectStandardOutput = $true
         $start.RedirectStandardError = $true
         $tool = [System.Diagnostics.Process]::Start($start)
-        $tool.StandardOutput.ReadToEndAsync() | Out-Null # drained, so a full pipe can't block it
-        $tool.StandardError.ReadToEndAsync() | Out-Null
+        $output = $tool.StandardOutput.ReadToEndAsync(), $tool.StandardError.ReadToEndAsync() # drained as it runs
     }
     # Waits for every target process and the tool at once. After a tool reports failure the target gets one more
     # second, not the whole timeout.
@@ -182,7 +182,9 @@ function Measure-Call($Method, $Target) {
         try { if (-not $p.HasExited) { $p.Kill() } } catch {} # cleanup: it may exit between the check and Kill()
         $null = $p.WaitForExit(5000)
     }
-    [pscustomobject]@{ Ms = if ($outcome -eq 'ok') { $ms } else { $null }; Outcome = $outcome; Code = $code }
+    # What the tool printed, on one line, for a call that wasn't ok.
+    $message = if ($outcome -eq 'failed') { (($output | ForEach-Object { $_.Result }) -join ' ' -replace '\s+', ' ').Trim() }
+    [pscustomobject]@{ Ms = if ($outcome -eq 'ok') { $ms } else { $null }; Outcome = $outcome; Code = $code; Message = $message }
 }
 
 $scenarios = @(
@@ -207,7 +209,7 @@ for ($run = 1; $run -le $Runs; $run++) {
             $target = Start-Target $s.Kind $s.Fanout $s.Depth
             Start-Sleep -Milliseconds 200 # let the starts settle
             $r = Measure-Call $methods[$name] $target
-            $results.Add([pscustomobject]@{ Scenario = $s.Name; Method = $name; Run = $run; Ms = $r.Ms; Outcome = $r.Outcome; Code = $r.Code })
+            $results.Add([pscustomobject]@{ Scenario = $s.Name; Method = $name; Run = $run; Ms = $r.Ms; Outcome = $r.Outcome; Code = $r.Code; Message = $r.Message })
         }
     }
     Write-Information "run $run of $Runs done" -InformationAction Continue
@@ -234,5 +236,5 @@ foreach ($g in $results | Group-Object Scenario, Method) {
     $stats = if ($times.Count) { '{0:N0} | {1:N0} | {2:N0}' -f (Get-Median $times), $times[0], $times[-1] } else { '- | - | -' }
     "| $($first.Scenario) | ``$($first.Method)`` | $stats | $(& $count 'ok') | $(& $count 'failed') | $(& $count 'stuck') |"
 }
-$codes = $results | Where-Object Outcome -NE 'ok' | Group-Object Scenario, Method, Code | ForEach-Object { "$($_.Name): $($_.Count)" }
-if ($codes) { ''; 'Not ok (target, method, exit code: count):'; $codes }
+$codes = $results | Where-Object Outcome -NE 'ok' | Group-Object Scenario, Method, Code, Message | ForEach-Object { "$($_.Name): $($_.Count)" }
+if ($codes) { ''; 'Not ok (target, method, exit code, output: count):'; $codes }
