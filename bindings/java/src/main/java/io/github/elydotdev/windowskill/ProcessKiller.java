@@ -69,6 +69,45 @@ public final class ProcessKiller {
     }
 
     /**
+     * What {@link #kill(long, Signal, KillOptions)} would do with the same arguments, and why; nothing is sent, no helper
+     * started and no process ended. The process is opened and read. A send that would fail is the answer ({@link
+     * KillExplanation#error()}), not an exception of this call. The wait, {@code forceAfter} and {@code trace} of {@code
+     * options} don't apply, as nothing is sent. Added in 4.0.0-beta.22.
+     *
+     * @throws IllegalArgumentException {@code pid} is not a process ID (0, negative, or over 32 bits), a time is negative
+     *     or too long, or {@code closeEndsProcess} is zero
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static KillExplanation explain(long pid, Signal signal, KillOptions options) {
+        int id = pid32(pid);
+        WkNative.Options o = options.raw(signal);
+        WkNative.Explanation e = new WkNative.Explanation();
+        WkNative.lib().wk_explain(id, signal.value, o, e);
+        return explained(e, id);
+    }
+
+    /** {@link #explain(long, Signal, KillOptions)} with the default options. */
+    public static KillExplanation explain(long pid, Signal signal) {
+        return explain(pid, signal, KillOptions.defaults());
+    }
+
+    static KillExplanation explained(WkNative.Explanation e, int pid) {
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        r.pid = pid;
+        r.status = e.status;
+        r.methodUsed = e.method;
+        r.win32Error = e.win32Error;
+        r.reason = e.reason;
+        r.notes = e.notes;
+        r.exited = -1;
+        try {
+            return new KillExplanation(e, outcome(r), null);
+        } catch (WindowsKillException failed) {
+            return new KillExplanation(e, null, failed);
+        }
+    }
+
+    /**
      * Sends {@code signal} to process {@code pid} and all its descendants, the way the command line's --tree does:
      * deepest first, each one alone, through handles held from before the first send. For {@link Signal#INT} and
      * {@link Signal#BREAK} a cmd.exe with children is skipped (see {@link KillTreeEntry#skipped()}).

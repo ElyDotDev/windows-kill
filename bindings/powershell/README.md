@@ -25,8 +25,9 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | --- | --- |
 | `-Id` | The process ID. Objects from `Get-Process` bind from the pipeline. |
 | `-Signal` | `SIGINT` (Ctrl+C), `SIGBREAK` (Ctrl+Break), `SIGCLOSE` (the console close), `SIGSHUTDOWN` (the shutdown event, as when Windows shuts down: .NET apps on the Generic Host stop gracefully on it), `SIGTERM` (the default: asks the app to close, as clicking X would) or `SIGKILL` (ends it at once). |
-| `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A process started after they were listed isn't signaled, but when its parent is ended by force (`SIGKILL` or `-ForceAfter`), it is ended too (since 4.0.0-beta.22), and comes last in `Processes`. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?"; if a child of it ends by Ctrl+C it asks all the same, and `-EndBatchPrompt` ends it then (not for an interactive `cmd.exe`, which it would close). Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). |
+| `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A process started after they were listed isn't signaled, but when its parent is ended by force (`SIGKILL` or `-ForceAfter`), it is ended too (since 4.0.0-beta.22); such processes come after the given process in `Processes`. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?"; if a child of it ends by Ctrl+C it asks all the same, and `-EndBatchPrompt` ends it then (not for an interactive `cmd.exe`, which it would close). Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). |
 | `-DescendantsOnly` | Signals only its descendants. |
+| `-EndBatchPrompt` | With `-Tree` or `-DescendantsOnly`, for `SIGINT` and `SIGBREAK`: a skipped `cmd.exe` asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C, and waits. This ends it then, once all its children have exited, and reports it as forced. Watched for within `-Wait` (with only `-ForceAfter`, that plus 5 seconds; make `-Wait` longer than `-ForceAfter`, or a `cmd.exe` whose child was forced keeps asking), or for 5 seconds without either. Not for an interactive `cmd.exe`, which it would close. |
 | `-Wait` | Seconds to wait for it to exit, at most 3600 (one hour). Still running then is an error. |
 | `-ForceAfter` | Seconds after which a process still running is ended, at most 3600; 0 is right after the signal (allowed since 4.0.0-beta.22). Nothing is forced if the signal itself didn't get through. |
 | `-AllowConsoleWide` | Lets Ctrl+C and Ctrl+Break reach the whole console when the target can't be signaled alone. |
@@ -58,6 +59,14 @@ Tells whether a process exists, as POSIX `kill(pid, 0)` does; nothing is sent. `
 
 ```powershell
 if (Test-Process 1236) { Send-ProcessSignal 1236 SIGINT -Wait 10 }
+```
+
+## Get-ProcessSignalExplanation
+
+Tells what `Send-ProcessSignal` with the same `-Signal` and options would do, and why; nothing is sent, no helper started and no process ended. It runs `windows-kill.exe --explain --json`, and returns its result: `Status`, `Method` (the one that would go first), `Reason`, `Win32Error` and `WouldSend` as the send would give them, `Machine` (`x64`, `x86`, `arm64`, `arm`), `Program` (`gui`, `console`), `CtrlCIgnored` (`$null`: unknown), and `Methods`: `Kernel32`, `Helper`, `Window` and `Terminate`, each with `Check` (`not-tried`, `passed`, `unsure`, `refused`), `Reason` and `Win32Error`. A send that would fail is the answer, not an error. `Status` `ok` means only that nothing seen would stop it: `unsure` marks a method only the attempt can tell about. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. It takes `-AllowConsoleWide`, `-AllowEndSession`, `-AllowThreadQuit`, `-BreakIfCtrlCIgnored`, `-CtrlCExitCode`, `-CloseEndsProcess` and `-Method`, as `Send-ProcessSignal` does. Added in 4.0.0-beta.22.
+
+```powershell
+Get-ProcessSignalExplanation 1236 SIGINT | Select-Object Status, Method, CtrlCIgnored
 ```
 
 ## How it works

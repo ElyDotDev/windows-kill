@@ -109,6 +109,30 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int wk_process_exists(uint pid, ref Result result);
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MethodCheck
+    {
+        public uint Check;
+        public int Reason;
+        public uint Win32Error;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Explanation
+    {
+        public uint StructSize;
+        public int Status;
+        public uint Method, Win32Error;
+        public int Reason;
+        public uint Notes, Machine, Subsystem;
+        public int IgnoresCtrlC, OthersOnConsole;
+        public MethodCheck Kernel32, Helper, Window, Terminate;
+    }
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_explain(uint pid, int sig, ref Options opts, ref Explanation explanation);
+
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial void wk_free_results(IntPtr entries);

@@ -7,11 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
@@ -35,6 +37,33 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 		if _, _, ok := bad.raw(SigInt); ok {
 			t.Errorf("%+v was accepted", bad)
 		}
+	}
+}
+
+func TestAnExplanationIsTheLibrarys(t *testing.T) {
+	if size := unsafe.Sizeof(explanation{}); size != 88 { // WK_EXPLANATION_SIZE_4_0
+		t.Fatalf("wk_explanation is %d bytes", size)
+	}
+	e := explanation{status: statusRequested, method: uint32(MethodKernel32), notes: noteCtrlCIgnored | noteSentBreak | noteGUIProgram,
+		machine: 0x8664, subsystem: 3, ignoresCtrlC: 1, othersOnConsole: -1,
+		kernel32: methodCheck{check: 2}, helper: methodCheck{check: 3, reason: 4}, window: methodCheck{check: 3, win32Error: 5}}
+	out, err := e.explained(1236)
+	want := Explanation{
+		Result:  KillResult{PID: 1236, Method: MethodKernel32, Requested: true, CtrlCIgnored: true, SentBreak: true, GUIProgram: true},
+		Machine: 0x8664, Subsystem: 3, CtrlCKnown: true, IgnoresCtrlC: true,
+		Kernel32: MethodCheck{Check: CheckUnsure}, Helper: MethodCheck{Check: CheckRefused, Reason: ReasonSharedConsole},
+		Window: MethodCheck{Check: CheckRefused, Win32Error: 5},
+	}
+	if err != nil || !reflect.DeepEqual(out, want) {
+		t.Fatalf("%+v %v", out, err)
+	}
+	failing := explanation{status: int32(MethodUnavailable), reason: int32(ReasonFlagRequired), ignoresCtrlC: -1, othersOnConsole: -1,
+		terminate: methodCheck{check: 3, reason: 2}}
+	out, err = failing.explained(1236)
+	var wrong *Error
+	if !errors.As(err, &wrong) || wrong.Status != MethodUnavailable || wrong.Reason != ReasonFlagRequired || wrong.PID != 1236 ||
+		out.CtrlCKnown || out.Terminate.Check != CheckRefused || out.Result != (KillResult{}) {
+		t.Fatalf("%+v %v", out, err)
 	}
 }
 

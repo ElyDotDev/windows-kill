@@ -403,6 +403,23 @@ pub enum Reason {
     Other(i32),
 }
 
+impl Reason {
+    fn from_raw(raw: sys::wk_reason) -> Option<Reason> {
+        match raw {
+            0 => None,
+            1 => Some(Reason::NotSupported),
+            2 => Some(Reason::FlagRequired),
+            3 => Some(Reason::HelperMissing),
+            4 => Some(Reason::SharedConsole),
+            5 => Some(Reason::NoWindow),
+            6 => Some(Reason::HelperMismatch),
+            7 => Some(Reason::OthersOnConsole),
+            8 => Some(Reason::RoutineMismatch),
+            other => Some(Reason::Other(other)),
+        }
+    }
+}
+
 /// A signal that wasn't sent, or a tree that couldn't be listed. With [`ErrorKind::System`] the signal may have been
 /// sent all the same: the result's `method` is then the method whose outcome is unknown (its helper timed out, say),
 /// and sending again could signal the process twice. With `method: None`, nothing was sent.
@@ -432,18 +449,7 @@ impl Error {
             sys::WK_ERR_CANCELLED => ErrorKind::Cancelled,
             _ => ErrorKind::System,
         };
-        let reason = match reason {
-            0 => None,
-            1 => Some(Reason::NotSupported),
-            2 => Some(Reason::FlagRequired),
-            3 => Some(Reason::HelperMissing),
-            4 => Some(Reason::SharedConsole),
-            5 => Some(Reason::NoWindow),
-            6 => Some(Reason::HelperMismatch),
-            7 => Some(Reason::OthersOnConsole),
-            8 => Some(Reason::RoutineMismatch),
-            other => Some(Reason::Other(other)),
-        };
+        let reason = Reason::from_raw(reason);
         Error {
             kind,
             pid,
@@ -551,9 +557,123 @@ pub fn exists(pid: u32) -> Result<bool, Error> {
     }
 }
 
+/// What [`explain`] says of one method.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Check {
+    /// Not enabled for this send, or the process couldn't be opened.
+    NotTried,
+    /// Nothing seen would stop it.
+    Passed,
+    /// The same, but only the attempt tells whether it works.
+    Unsure,
+    /// It would not send: `reason` or `win32_error` says why.
+    Refused,
+}
+
+/// One method's check in an [`Explanation`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct MethodCheck {
+    pub check: Check,
+    /// [`Check::Refused`]: why, unless `win32_error` says it.
+    pub reason: Option<Reason>,
+    /// [`Check::Refused`]: the Windows error, such as 5 (access denied); 0 if none.
+    pub win32_error: u32,
+}
+
+impl MethodCheck {
+    fn from_raw(c: &sys::wk_method_check) -> Self {
+        let check = match c.check {
+            sys::WK_CHECK_NOT_TRIED => Check::NotTried,
+            sys::WK_CHECK_PASSED => Check::Passed,
+            sys::WK_CHECK_UNSURE => Check::Unsure,
+            _ => Check::Refused,
+        };
+        MethodCheck {
+            check,
+            reason: Reason::from_raw(c.reason),
+            win32_error: c.win32_error,
+        }
+    }
+}
+
+/// What [`kill`] would do with the same arguments, as the library's `wk_explain` tells; nothing was sent. No promise:
+/// the process can change before a send. Added in 4.0.0-beta.22.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Explanation {
+    /// What the send would give: `Ok` with the method that would go first (and `requested`, `ctrl_c_ignored`,
+    /// `sent_break`, `gui_program` as it would set them), or the [`Error`] it is known to give. `Ok` means only that
+    /// nothing seen would stop it: look at that method's check, which is [`Check::Unsure`] when only the attempt can
+    /// tell.
+    pub outcome: Result<KillResult, Error>,
+    /// What the process runs: `IMAGE_FILE_MACHINE_AMD64` (0x8664), `_I386` (0x14C), `_ARM64` (0xAA64), ...; 0: unknown.
+    pub machine: u32,
+    /// 2: a GUI program; 3: a console program; 0: unknown.
+    pub subsystem: u32,
+    /// Whether the process ignores Ctrl+C, whatever the signal; `None`: unknown.
+    pub ignores_ctrl_c: Option<bool>,
+    /// `None`: not checked (always so in this version).
+    pub others_on_console: Option<bool>,
+    /// The methods' checks, in the order they would be tried.
+    pub kernel32: MethodCheck,
+    pub helper: MethodCheck,
+    pub window: MethodCheck,
+    pub terminate: MethodCheck,
+}
+
+/// What [`kill`] would do with `signal` and `options`, and why; nothing is sent, no helper started and no process
+/// ended. The process is opened and read. A send that would fail is in [`Explanation::outcome`]. The wait,
+/// `force_after`, `trace` and `cancel` of `options` don't apply, as nothing is sent. Off Windows the outcome is
+/// [`ErrorKind::MethodUnavailable`] with [`Reason::NotSupported`]. Added in 4.0.0-beta.22.
+pub fn explain(pid: u32, signal: Signal, options: &Options) -> Explanation {
+    let mut e = sys::wk_explanation {
+        struct_size: std::mem::size_of::<sys::wk_explanation>() as u32,
+        ignores_ctrl_c: -1,
+        others_on_console: -1,
+        ..Default::default()
+    };
+    let checked = options.raw(signal).and_then(|(opts, _)| {
+        if options.descendants_only || options.end_batch_prompt {
+            return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0));
+        }
+        Ok(opts)
+    });
+    let result = match checked {
+        Err(error) => Err(Error { pid, ..error }),
+        Ok(opts) => {
+            ensure_helpers(); // the helper method's check looks for its helper
+            unsafe { sys::wk_explain(pid, signal.raw(), &opts, &mut e) };
+            outcome(&sys::wk_process_result {
+                pid,
+                status: e.status,
+                method_used: e.method,
+                win32_error: e.win32_error,
+                reason: e.reason,
+                notes: e.notes,
+                exited: -1,
+                ..Default::default()
+            })
+        }
+    };
+    let known = |v: i32| if v < 0 { None } else { Some(v != 0) };
+    Explanation {
+        outcome: result,
+        machine: e.machine,
+        subsystem: e.subsystem,
+        ignores_ctrl_c: known(e.ignores_ctrl_c),
+        others_on_console: known(e.others_on_console),
+        kernel32: MethodCheck::from_raw(&e.kernel32),
+        helper: MethodCheck::from_raw(&e.helper),
+        window: MethodCheck::from_raw(&e.window),
+        terminate: MethodCheck::from_raw(&e.terminate),
+    }
+}
+
 /// [`kill`] for a process you hold a handle to, such as a [`std::process::Child`] (`child.as_handle()`):
-/// while the handle is open, its PID can't go to another process. The handle needs `SYNCHRONIZE` to wait and
-/// `PROCESS_TERMINATE` to force; a `Child`'s has both. It is not closed. `INVALID_HANDLE_VALUE`, which
+/// while the handle is open, its PID can't go to another process. The handle needs `PROCESS_QUERY_LIMITED_INFORMATION`
+/// and `SYNCHRONIZE`, even without a wait, and `PROCESS_TERMINATE` to force; a `Child`'s has all three. It is not closed. `INVALID_HANDLE_VALUE`, which
 /// `GetCurrentProcess()` returns too, is [`ErrorKind::InvalidArgument`], and nothing is sent; pass this process's PID to
 /// [`kill`] instead.
 #[cfg(windows)]
@@ -947,6 +1067,31 @@ mod tests {
         for (raw, name) in reasons {
             let reason = Error::new(sys::WK_ERR_METHOD_UNAVAILABLE, 0, raw, 0).reason.unwrap();
             assert_eq!(kebab(format!("{reason:?}")), name, "reason {raw}");
+        }
+    }
+
+    /// wk_explanation is the header's 4.0 layout; off Windows the outcome is the library's "not supported", and wrong
+    /// options are refused before the library is asked.
+    #[test]
+    fn explain_fills_the_headers_explanation() {
+        assert_eq!(std::mem::size_of::<sys::wk_explanation>(), 88); // WK_EXPLANATION_SIZE_4_0
+        let refused = explain(1236, Signal::Int, &Options::new().descendants_only(true));
+        assert_eq!(refused.outcome.unwrap_err().kind, ErrorKind::InvalidArgument);
+        assert_eq!(
+            (refused.ignores_ctrl_c, refused.kernel32.check),
+            (None, Check::NotTried)
+        );
+        let too_long = Options::new().close_ends_process(Duration::from_secs(4000));
+        let error = explain(1236, Signal::Close, &too_long).outcome.unwrap_err();
+        assert_eq!((error.kind, error.pid), (ErrorKind::InvalidArgument, 1236));
+        if cfg!(not(windows)) {
+            let e = explain(1236, Signal::Int, &Options::new());
+            let error = e.outcome.unwrap_err();
+            assert_eq!(
+                (error.kind, error.reason),
+                (ErrorKind::MethodUnavailable, Some(Reason::NotSupported))
+            );
+            assert_eq!((e.machine, e.subsystem, e.others_on_console), (0, 0, None));
         }
     }
 

@@ -11,7 +11,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use windows_kill::{
-    exists, kill, kill_handle, kill_tree, kill_tree_child, kill_tree_handle, Cancel, ErrorKind, Options, Signal,
+    exists, explain, kill, kill_handle, kill_tree, kill_tree_child, kill_tree_handle, Cancel, Check, ErrorKind, Method,
+    Options, Signal,
 };
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
@@ -229,6 +230,34 @@ fn exists_tells_whether_a_process_exists() {
     assert!(exists(4).unwrap(), "System exists, though this process may not open it");
     assert!(!exists(0x7FFF_FFF0).unwrap());
     assert_eq!(exists(1233).unwrap_err().kind, ErrorKind::InvalidArgument);
+}
+
+#[test]
+fn explain_says_what_a_send_would_do_and_sends_nothing() {
+    let mut child = ping();
+    let e = explain(child.id(), Signal::Int, &Options::new());
+    let outcome = e.outcome.clone().unwrap();
+    assert_eq!(
+        (outcome.pid, outcome.method, outcome.exited),
+        (child.id(), Some(Method::Kernel32), None)
+    );
+    assert!(matches!(e.kernel32.check, Check::Passed | Check::Unsure), "{e:?}"); // unsure through a helper (x86)
+    assert_eq!(e.terminate.check, Check::NotTried);
+    assert_eq!((e.subsystem, e.others_on_console), (3, None));
+    assert_ne!(
+        e.ignores_ctrl_c,
+        Some(true),
+        "ping in a console of its own takes Ctrl+C"
+    );
+    assert_ne!(e.machine, 0);
+    let killing = explain(child.id(), Signal::Kill, &Options::new());
+    assert_eq!(killing.outcome.unwrap().method, Some(Method::Terminate));
+    assert_eq!(killing.terminate.check, Check::Passed);
+    let gone = explain(0x7FFF_FFF0, Signal::Int, &Options::new());
+    assert_eq!(gone.outcome.unwrap_err().kind, ErrorKind::NoSuchProcess);
+    assert_eq!(gone.kernel32.check, Check::NotTried);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "nothing was sent");
 }
 
 #[test]

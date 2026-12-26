@@ -301,6 +301,34 @@ func TestSigkillEndsIt(t *testing.T) {
 	}
 }
 
+func TestExplainSaysWhatASendWouldDoAndSendsNothing(t *testing.T) {
+	cmd := ping(t)
+	pid := uint32(cmd.Process.Pid)
+	e, err := Explain(pid, SigInt, nil)
+	// Unsure through a helper: a 64-bit ping from a 32-bit test.
+	if err != nil || e.Result.Method != MethodKernel32 || (e.Kernel32.Check != CheckPassed && e.Kernel32.Check != CheckUnsure) ||
+		e.Terminate.Check != CheckNotTried || e.Subsystem != 3 || e.Machine == 0 || e.OthersChecked ||
+		(e.CtrlCKnown && e.IgnoresCtrlC) {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if e, err := Explain(pid, SigKill, nil); err != nil || e.Result.Method != MethodTerminate || e.Terminate.Check != CheckPassed {
+		t.Fatalf("%+v %v", e, err)
+	}
+	var wrong *Error
+	if e, err := Explain(0x7FFFFFF0, SigInt, nil); !errors.As(err, &wrong) || wrong.Status != NoSuchProcess ||
+		e.Kernel32.Check != CheckNotTried {
+		t.Fatalf("%+v %v", e, err)
+	}
+	if _, err := Explain(pid, SigClose, &Options{CloseEndsProcess: 61 * time.Minute}); !errors.As(err, &wrong) ||
+		wrong.Status != InvalidArgument {
+		t.Fatalf("%v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if alive, err := Exists(pid); !alive || err != nil {
+		t.Fatalf("nothing was sent, yet ping is gone: %v", err)
+	}
+}
+
 func TestTheCarriedHelperRuns(t *testing.T) {
 	cmd := ping(t)
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Methods: []Method{MethodHelper}, Wait: 10 * time.Second})

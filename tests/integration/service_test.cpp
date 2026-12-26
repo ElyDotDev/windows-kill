@@ -10,8 +10,8 @@
  *     started again by the time of the force, that ends nothing, and the result and the trace say so: not while the
  *     service runs, nor while it stops in its new process.
  *   - with windows-kill.exe given: its --service on a service that stops (--wait: exit 0), one that hangs
- *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended), and the --json line of the
- *     first and the last.
+ *     (--wait only: exit 8, still running; --force-after: exit 0, its process ended), and the --json line and the
+ *     whole text output of the first and the last.
  *   - one that accepts no stop: WK_ERR_METHOD_UNAVAILABLE, with no wait and no force. One already stopping:
  *     WK_REQUESTED, or refused with a force.
  * With "unanswered" for the last arguments, only services whose control handler doesn't return from the stop, all at
@@ -90,6 +90,19 @@ bool stopped_json(const std::string& json, const std::string& name, bool forced)
     const std::string rest = R"(,"method":"service","status":"requested","win32_error":0,"exited":true,"forced":)" +
                              std::string(forced ? "true}" : "false}");
     return json.starts_with(start) && !json.starts_with(start + "0") && json.find(rest) != std::string::npos;
+}
+
+/* The text --service prints for that stop, whole: any PID but 0, and the line for a forced end (--force-after=1000). */
+bool stopped_text(std::string text, const std::string& name, bool forced) {
+    std::erase(text, '\r');
+    const std::string start = "Stop requested. service: " + name + " | pid: ";
+    const std::size_t end = text.find('\n');
+    const std::string rest =
+        (forced ? "Service " + name + " had not stopped after 1000 ms: its process was ended.\n" : std::string()) +
+        "Service " + name + " stopped.\n";
+    return text.starts_with(start) && !text.starts_with(start + "0") && end != std::string::npos &&
+           end > start.size() && text.find_first_not_of("0123456789", start.size()) == end &&
+           text.substr(end + 1) == rest;
 }
 
 DWORD pid_of(SC_HANDLE service) {
@@ -535,17 +548,21 @@ int wmain(int argc, wchar_t* argv[]) {
         const std::wstring cli = argv[2];
         const std::wstring json_out = std::wstring(argv[3]) + L"\\service-json.txt";
         const std::string narrow_tag = std::to_string(GetCurrentProcessId());
-        const std::wstring cli_stops = L"wk-test-cli-stops-" + tag;
-        if (install(manager, cli_stops, exe + L" stops")) {
-            const long code = run_cli_to_file(cli, L"--json --service=" + cli_stops + L" --wait=10000", json_out);
-            const std::string json = take_text(json_out);
-            std::printf("--service --wait on a service that stops: exit=%ld %s", code, json.c_str());
-            CHECK(code == 0);
-            CHECK(stopped_json(json, "wk-test-cli-stops-" + narrow_tag, false));
-        } else {
-            ++failures;
+        for (const bool as_json : {true, false}) {
+            const std::string name = (as_json ? "wk-test-cli-stops-" : "wk-test-cli-stops-text-") + narrow_tag;
+            const std::wstring cli_stops = (as_json ? L"wk-test-cli-stops-" : L"wk-test-cli-stops-text-") + tag;
+            if (install(manager, cli_stops, exe + L" stops")) {
+                const long code = run_cli_to_file(
+                    cli, (as_json ? L"--json --service=" : L"--service=") + cli_stops + L" --wait=10000", json_out);
+                const std::string said = take_text(json_out);
+                std::printf("--service --wait on a service that stops: exit=%ld %s", code, said.c_str());
+                CHECK(code == 0);
+                CHECK(as_json ? stopped_json(said, name, false) : stopped_text(said, name, false));
+            } else {
+                ++failures;
+            }
+            uninstall(manager, cli_stops);
         }
-        uninstall(manager, cli_stops);
         const std::wstring cli_hangs = L"wk-test-cli-hangs-" + tag;
         if (install(manager, cli_hangs, exe + L" hangs")) {
             const long waited = run_cli(cli, L"--service=" + cli_hangs + L" --wait=500");
@@ -559,18 +576,22 @@ int wmain(int argc, wchar_t* argv[]) {
             ++failures;
         }
         uninstall(manager, cli_hangs);
-        const std::wstring cli_forced = L"wk-test-cli-forced-" + tag;
-        if (install(manager, cli_forced, exe + L" hangs")) {
-            const long code =
-                run_cli_to_file(cli, L"--json --service=" + cli_forced + L" --force-after=1000", json_out);
-            const std::string json = take_text(json_out);
-            std::printf("--service --force-after on a service that hangs: exit=%ld %s", code, json.c_str());
-            CHECK(code == 0);
-            CHECK(stopped_json(json, "wk-test-cli-forced-" + narrow_tag, true));
-        } else {
-            ++failures;
+        for (const bool as_json : {true, false}) {
+            const std::string name = (as_json ? "wk-test-cli-forced-" : "wk-test-cli-forced-text-") + narrow_tag;
+            const std::wstring cli_forced = (as_json ? L"wk-test-cli-forced-" : L"wk-test-cli-forced-text-") + tag;
+            if (install(manager, cli_forced, exe + L" hangs")) {
+                const long code = run_cli_to_file(
+                    cli, (as_json ? L"--json --service=" : L"--service=") + cli_forced + L" --force-after=1000",
+                    json_out);
+                const std::string said = take_text(json_out);
+                std::printf("--service --force-after on a service that hangs: exit=%ld %s", code, said.c_str());
+                CHECK(code == 0);
+                CHECK(as_json ? stopped_json(said, name, true) : stopped_text(said, name, true));
+            } else {
+                ++failures;
+            }
+            uninstall(manager, cli_forced);
         }
-        uninstall(manager, cli_forced);
         for (const bool as_json : {true, false}) {
             const std::wstring cli_dies = (as_json ? L"wk-test-cli-dies-json-" : L"wk-test-cli-dies-") + tag;
             if (install(manager, cli_dies, exe + L" dies")) {

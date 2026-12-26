@@ -258,6 +258,33 @@ Add-Recipe 'MCP, in Python' "`"$python`" mcp.py python $npm save" '' '^SIGINT; .
 
 Add-Recipe 'a shutdown handler under test' "$recipe `"Test a shutdown handler`"" '' '^SIGINT; saved; recipe done$'
 
+$send = Get-RecipeCommand 'Test what a program does at shutdown'
+Add-Recipe 'shutdown event, .NET 10 Generic Host' $probes['.NET 10, Generic Host'] $send '^ApplicationStopping; ApplicationStopped'
+Add-Recipe 'shutdown event, Go signal.Notify' $probes['Go, signal.Notify'] $send '^Notify terminated$'
+
+# session.mjs sends the recipe's line itself, to the shell it keeps a pipe to.
+$session = "`"$node`" session.mjs `"$(Get-RecipeCommand 'Interrupt a command')`""
+$want = '^windows-kill 0; state=42; exited 7$'
+Add-Recipe 'session, PowerShell 7' "$session powershell `"$pwsh`" -NoLogo -NoProfile -Command -" '' $want
+Add-Recipe 'session, Windows PowerShell 5.1' "$session powershell `"$ps5`" -NoLogo -NoProfile -Command -" '' $want
+# Once it has had a KeyboardInterrupt, Python exits with 0xC000013A, whatever code it's given.
+Add-Recipe 'session, Python' "$session python `"$python`" -q -i" '' ($want -replace ' 7', ' 3221225786')
+
+# Launchers that start the real program as a child. Only where they were made: see README.md.
+$send = Get-RecipeCommand 'Stop a program behind a launcher'
+$launchers = [ordered]@{
+    'venv python'          = "`"$Runtimes\venv\Scripts\python.exe`" probe.py default"
+    'PyInstaller one-file' = "`"$here\probe-onefile.exe`" default"
+}
+foreach ($name in $launchers.Keys) {
+    if (-not (Test-Path ($launchers[$name] -split '"')[1])) { continue }
+    Add-Recipe "launcher, $name" $launchers[$name] $send '^KeyboardInterrupt; atexit$'
+    # What the PID alone does: the cases behind the recipe's warning.
+    foreach ($signal in '-SIGINT --wait=5000', '-SIGKILL --allow-terminate --wait=5000') {
+        $cases.Add(@{ name = "$name, the launcher alone | $signal"; start = $launchers[$name]; send = "$signal --json"; limit = 20 })
+    }
+}
+
 # The dump goes to the JVM's stdout: here, to a file as well.
 $dumping = "`"$java`" -XX:+UnlockDiagnosticVMOptions -XX:+LogVMOutput -XX:LogFile=`"<LOG>.dump`" -cp . Probe"
 Add-Recipe 'thread dump' $dumping (Get-RecipeCommand 'Get a thread dump') '^$' @{

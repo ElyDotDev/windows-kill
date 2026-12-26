@@ -47,6 +47,7 @@ Still a beta: details may change before 4.0.0.
 - A forced end's look for later children checks the program it has opened too, so it can't end a console's host (`conhost.exe`) that got the PID of a child that had just exited.
 - C++: the `wk::error` from `wk::cancel`'s constructor has the Windows error, as the C API does. It was 0.
 - `wk_explain` on Windows Server 2016 knows the process's architecture (`machine`, and the `--explain` text and `--json`). It was 0 there, for every process: that build's `kernel32.dll` has no `IsWow64Process2`. The library now falls back to `IsWow64Process` and `GetNativeSystemInfo`, which is exact on x64 and x86 Windows.
+- The default trace (`WK_FLAG_DEBUG_TRACE` with no `wk_set_trace` function, and the command line's `--trace`) writes each line to stderr as it happens in a MinGW-w64 build against `msvcrt.dll`. With stderr on a pipe or a file, its lines came out only every 4 KB or at exit.
 
 ### Command line
 - `--tree` says "can't look for children started later, so some may still be running" when a forced end couldn't look for them, as the npm and Python packages do. It said only "system error".
@@ -76,6 +77,8 @@ Still a beta: details may change before 4.0.0.
   - Go has a name for it, `MethodService`, and .NET `Methods.Service`. The value, 0x40, is the same as before.
   - **Breaking:** the method was `null` in Java and `None` in Rust. It is `Method.SERVICE` and `Method::Service` now. In Java, `KillOptions.methods(EnumSet.allOf(Method.class))` is refused with `INVALID_ARGUMENT`, since that set now has `SERVICE` in it.
   - npm's and Python's `StopServiceResult` has a `method`: `'service'`, or `null` (`None`). **Breaking:** Python code that creates a `StopServiceResult` itself must pass it, after `pid`.
+- Every package can say what a send would do, and send nothing, the way `--explain` does: `explain` in npm, Python and Rust, `Explain` in Go, `ProcessKiller.Explain` in .NET, `ProcessKiller.explain` in Java, and `Get-ProcessSignalExplanation` in PowerShell. The answer has the status, method and reason the send would give, the program's architecture and kind, whether it ignores Ctrl+C, and each method's check (`not-tried`, `passed`, `unsure` or `refused`) with its reason. A send that would fail is the answer, not an error. Naming SIGKILL allows terminate, as a send does. It is the library's `wk_explain` (PowerShell runs `windows-kill.exe --explain --json`).
+  - npm and Python refuse signal 0 (use `exists`) and throw `ENOTSUP` off Windows, as their other calls do. Python's `windows-kill` command takes `--explain` and `--explain --json`, with the exe's output.
 
 ### .NET, Go and npm packages
 - **Breaking:** wrong arguments give their own error also when the token, context or `cancelSignal` was cancelled before the call, as in the library: the arguments are checked first, then the cancel, then the process. The answer was "cancelled" before:
@@ -98,6 +101,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Python package
 - `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
+- The `windows-kill` command prints `--wait not applied: the signal was not sent (status …)` when a send with `--wait` or `--force-after` fails, and the exe's lines for a missing process (`Error: Pid doesn't exist.`), a refusal, a target without a console it can reach, others on its console, and a system error. `-SIGKILL` without `--allow-terminate` goes to the library as the exe's does, so `--method` and `--trace` apply; they were ignored. Its README no longer promises the exe's exact messages, and says that it doesn't turn on the debug privilege.
 - **Breaking:** `wait` with signal `0` raises `ValueError` on every platform, as it did on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - The `windows-kill` command exits with 8 for a process that is still running only when `--wait` or `--force-after` asked for a wait, as `windows-kill.exe` does. With `--end-batch-prompt` and no wait, it could exit with 8 for a `cmd.exe` that it had just ended.
 - **Breaking:** the fields of `KillResult`, `KillTreeEntry`, `KillTreeResult` and `StopServiceResult` go by name only, to create one or in a `match` pattern, so that a later 4.x can add fields anywhere. Reading them is unchanged.
@@ -125,7 +129,8 @@ Still a beta: details may change before 4.0.0.
 - Headings with the words people search for: taskkill's "This process can only be terminated forcefully (with /F option)" and Python's `send_signal(CTRL_C_EVENT)` taking down the parent in docs/comparison.md, "Terminate batch job (Y/N)?" in the README, and sending Ctrl+C to another process in the PowerShell README.
 - More search words in the packages' keywords and tags: sigterm, taskkill, terminate and graceful where they fit, and tree-kill, child-process and subprocess in npm and Python. The Rust crate, which may have five, now has ctrl-c, signal, kill, sigterm and graceful-shutdown.
 - New page, docs/stoppable-programs.md: how to make a program stop cleanly on Windows on Ctrl+C, Ctrl+Break, the close and shutdown events and `WM_CLOSE`, with a handler and its traps for C and C++, .NET, Go, Java, Node.js, Python, Rust and PowerShell.
-- docs/recipes.md has recipes for game servers (and ones built as GUI programs, which need a console), programs with no window, PostgreSQL, `llama-server`, kiosk restarts, a venv's launcher, a Windows service's child processes, scheduled tasks (Task Scheduler's End skips a script's `finally`), asyncio and Node.js worker threads, and `q` on ffmpeg's stdin. Each was tried on a Windows runner.
+- New recipes in docs/recipes.md: interrupt a command in a PowerShell or Python session and keep the session; stop a program behind a launcher (a venv's `python.exe`, a PyInstaller one-file program); test what a program does at shutdown with `SIGSHUTDOWN`; stop a Playwright web server so its shutdown runs; stop a Windows container's app with a preStop hook. `tests/handlers` runs the first three.
+- docs/recipes.md has recipes for game servers (and ones built as GUI programs, which need a console), programs with no window, PostgreSQL, `llama-server`, kiosk restarts, a Windows service's child processes, scheduled tasks (Task Scheduler's End skips a script's `finally`), asyncio and Node.js worker threads, and `q` on ffmpeg's stdin. Each was tried on a Windows runner.
 
 ### Build
 - The same commit builds the same files. MSVC's Release builds use `/Brepro`, so the native files no longer hold the build time, nor do the npm package and the wheels that carry them, and the release zips give every entry the commit's time, or `SOURCE_DATE_EPOCH`. A build in another folder still differs in a few bytes.

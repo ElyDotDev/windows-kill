@@ -265,6 +265,51 @@ Describe 'Send-ProcessSignal' {
         $result.Exited | Should -BeTrue
     }
 
+    It 'Get-ProcessSignalExplanation says what a send would do, and sends nothing' {
+        $target = Start-Target
+        $e = Get-ProcessSignalExplanation $target.Id SIGINT
+        $e.PSObject.TypeNames[0] | Should -Be 'WindowsKill.KillExplanation'
+        $e.Sent | Should -BeFalse
+        ($e.Pid, $e.Signal, $e.WouldSend, $e.Status, $e.Method) | Should -Be @($target.Id, 'SIGINT', 'SIGINT', 'ok', 'kernel32')
+        $e.Program | Should -Be 'console'
+        $e.Methods.Kernel32.Check | Should -Be 'passed'
+        $e.Methods.Terminate.Check | Should -Be 'not-tried'
+        (Get-ProcessSignalExplanation $target.Id SIGKILL).Methods.Terminate.Check | Should -Be 'passed' # no extra switch
+        $gone = Get-ProcessSignalExplanation 0x7FFFFFF0 SIGINT # a send that would fail is the answer, not an error
+        ($gone.Status, $gone.WouldSend) | Should -Be @('no-such-process', $null)
+        Start-Sleep -Milliseconds 500
+        $target.HasExited | Should -BeFalse
+        Stop-Process -Id $target.Id -Force
+    }
+
+    It 'Get-ProcessSignalExplanation passes its options to the command line' {
+        $stub = Join-Path $TestDrive 'wk-explain-stub.cmd'
+        Set-Content (Join-Path $TestDrive 'explain.json') -Encoding Ascii -Value ('{"sent":false,"pid":4,"signal":"SIGCLOSE",' +
+            '"would_send":null,"status":"method-unavailable","method":null,"reason":"not-supported","win32_error":0,"machine":"x64",' +
+            '"program":"gui","ctrl_c_ignored":null,"others_on_console":"not-checked","methods":{"kernel32":{"check":"refused",' +
+            '"reason":"not-supported","win32_error":0},"helper":{"check":"not-tried","reason":null,"win32_error":0},' +
+            '"window":{"check":"refused","reason":null,"win32_error":5},"terminate":{"check":"not-tried","reason":null,"win32_error":0}}}')
+        Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', 'type "%~dp0explain.json"', 'exit /b 6'
+        InModuleScope WindowsKill -Parameters @{ stub = $stub } {
+            $saved = $script:Exe
+            $script:Exe = $stub
+            try {
+                $e = Get-ProcessSignalExplanation 4 SIGCLOSE -CloseEndsProcess 2.5 -Method window, kernel32 -AllowEndSession -ErrorAction Stop
+                $passed = Get-Content (Join-Path (Split-Path $stub) 'args.txt')
+                $passed | Should -Match '^--explain -SIGCLOSE --json '
+                $passed | Should -Match '--allow-end-session'
+                $passed | Should -Match '--method=window,kernel32'
+                $passed | Should -Match '--close-ends-process=2500 4$'
+                ($e.Status, $e.Reason, $e.Machine, $e.CtrlCIgnored) | Should -Be @('method-unavailable', 'not-supported', 'x64', $null)
+                $e.Methods.PSObject.TypeNames[0] | Should -Be 'WindowsKill.MethodChecks'
+                ($e.Methods.Window.Check, $e.Methods.Window.Win32Error) | Should -Be @('refused', 5)
+                $e.Methods.Kernel32.PSObject.TypeNames[0] | Should -Be 'WindowsKill.MethodCheck'
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
     It 'does nothing with -WhatIf' {
         $target = Start-Target
         Send-ProcessSignal $target.Id SIGKILL -WhatIf | Should -BeNullOrEmpty

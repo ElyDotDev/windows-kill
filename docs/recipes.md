@@ -109,7 +109,7 @@ The PID you have often belongs to a wrapper, not the program doing the work: `np
 
 A file watcher gets the Ctrl+C too, and may end its program before that has saved: under `node --watch`, a server that needs a second to save was gone before it had. If the save matters, signal the program itself first, by its own PID and without `--tree`.
 
-A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone. It's watched for within the wait: `--wait`, or with only `--force-after` that time plus 5 seconds (10 seconds below); without either, for up to 5 seconds:
+A skipped `cmd.exe` still asks "Terminate batch job (Y/N)?" when the program it ran ends by Ctrl+C (exit code 0xC000013A, Python's `KeyboardInterrupt` included), and then waits for an answer that never comes. Add `--end-batch-prompt` to end it once its children are gone. It's watched for within the wait: `--wait`, or with only `--force-after` that time plus 5 seconds (10 seconds below); without either, for up to 5 seconds. With both, make `--wait` longer than `--force-after`: with the two equal, the watch is over when a child is forced, and its `cmd.exe` keeps asking:
 
 ```sh
 windows-kill -SIGINT --tree --end-batch-prompt --force-after=5000 <pid>
@@ -203,14 +203,17 @@ What to do instead:
 - **Start Windows programs from bash itself** (`node server.js &`), not through `sh -c` or a script; or start the tree from PowerShell or `cmd`.
 - **Signal an MSYS program from bash**, with bash's `kill -INT <pid>`. A Ctrl+C from windows-kill reaches it, but the MSYS runtime decides what it does with it: a `sleep` started with `&` kept running after it, and after Ctrl+Break too.
 
-
-## Stop a program behind a launcher: a venv's `python.exe`
+## Stop a program behind a launcher: a venv's `python.exe`, a PyInstaller one-file program
 
 ```sh
 windows-kill -SIGINT --tree --wait=10000 <pid>
 ```
 
-Some launchers start the real program as a child, ignore Ctrl+C themselves, and stay until it exits. A Python virtual environment's `python.exe` is one: it [ignores every console event](https://github.com/python/cpython/blob/3.14/PC/venvlauncher.c#L375-L379) and waits for the Python it started. A Ctrl+C to the launcher's PID alone does nothing: the launcher's handler takes it, and both keep running. `--tree` sends it to the Python under it as well, and the launcher exits when that does. `npm run` and other wrappers are in [Stop a whole tree](#stop-a-whole-tree-npm-run-npx-cmd-c-file-watchers).
+Some programs run as two processes: a launcher, whose PID you have, and the real program, which the launcher starts as its child and waits for. A venv's `Scripts\python.exe` is such a launcher: since Python 3.7.2, [venv](https://docs.python.org/3/library/venv.html) puts a launcher there instead of a copy of the interpreter. So is a PyInstaller one-file program, whose first process unpacks the program and then starts it ([how it works](https://pyinstaller.org/en/stable/operating-mode.html#how-the-one-file-program-works)). Both launchers ignore Ctrl+C, since in a console their child gets the same Ctrl+C (the venv launcher [ignores every console event](https://github.com/python/cpython/blob/d9f84e0a076ab92f844795f7d3fc8377679ccb6d/PC/venvlauncher.c#L375-L379)), so a Ctrl+C sent to the launcher alone does nothing, and the program runs on. `--tree` sends it to the program too, and the launcher exits once the program has. `npm run` and other wrappers are in [Stop a whole tree](#stop-a-whole-tree-npm-run-npx-cmd-c-file-watchers).
+
+Ended by force, the two differ. The venv launcher keeps the interpreter in a job object that ends it with the launcher, but what Python starts is outside that job ([venvlauncher.c](https://github.com/python/cpython/blob/d9f84e0a076ab92f844795f7d3fc8377679ccb6d/PC/venvlauncher.c#L408-L455)). A PyInstaller program keeps running when its launcher is ended, and its unpacked files stay in the temporary folder. Add `--force-after` for a program that may not exit: it ends what is left of the tree, not only the launcher.
+
+On GitHub's Windows Server 2022 and 2025 runners, with Python 3.14 and PyInstaller 6.22, `--tree` ran the program's `KeyboardInterrupt` and `atexit` behind both launchers. Ctrl+C to the launcher alone was ignored, and the program slept on to its end. A forced end of the launcher alone also ended the venv's interpreter, but left the PyInstaller program running.
 
 ## Stop the programs a Windows service started
 
@@ -283,6 +286,72 @@ await kill(child, 'SIGINT', { wait: 10000 }); // rejects with ETIMEDOUT if it di
 ```
 
 Don't start the child with `detached: true`: that makes it ignore Ctrl+C. GitHub Actions' Git Bash shell also starts programs with Ctrl+C turned off; use `shell: pwsh` for such steps.
+
+## Test what a program does at shutdown, or when its container stops
+
+```sh
+windows-kill -SIGSHUTDOWN --wait=10000 <pid>
+```
+
+When Windows shuts down, console programs get the shutdown event, not Ctrl+C, and so does a Windows container's entrypoint when Docker stops the container. `SIGSHUTDOWN` sends that event to one process, so a test can check what the program does then without shutting anything down; with `--wait`, windows-kill exits with an error if the program is still running 10 seconds later. A .NET Generic Host app (ASP.NET Core, a worker service) runs its graceful stop, Go's `signal.Notify` gets `syscall.SIGTERM`, Java runs its shutdown hooks and tokio's `ctrl_shutdown()` fires; Node.js, PowerShell and Python without a handler exit at once, with no cleanup (see [Which handler each signal reaches](signals.md)). On GitHub's Windows Server 2022 and 2025 runners, a .NET 10 host logged `ApplicationStopping` and `ApplicationStopped`, and a Go program's channel got `SIGTERM`.
+
+## Stop a Playwright web server so its shutdown runs
+
+Playwright's `webServer` ends the server on Windows with `taskkill /T /F` ([its code](https://github.com/microsoft/playwright/blob/7b024dac676c720c80178b46844a92347ce83f21/packages/utils/processLauncher.ts#L274-L277)), and ignores its `gracefulShutdown` option there, as [its documentation](https://playwright.dev/docs/test-webserver) says: a server that saves or cleans up on Ctrl+C never gets to. Start the server yourself in a global setup file instead, and return the teardown, which Playwright calls after the tests:
+
+```js
+import { spawn } from 'node:child_process';
+import { killTree } from 'windows-kill';
+
+export default async function globalSetup() {
+  const server = spawn('npm run start', { shell: true, stdio: 'inherit' });
+  for (let tries = 1; ; tries++) {
+    try {
+      await fetch('http://localhost:3000');
+      break;
+    } catch (error) {
+      if (tries === 100) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+  // Playwright calls this after the tests.
+  return () => killTree(server, 'SIGINT', { forceAfter: 5000, endBatchPrompt: true });
+}
+```
+
+Name it in `playwright.config` with `globalSetup`, in place of `webServer`. With `shell: true`, `npm run start` runs as `cmd.exe`, npm, another `cmd.exe` and the server, and `killTree` sends Ctrl+C to each, deepest first, then ends what is left after 5 seconds. On GitHub's Windows runner with Playwright 1.66, the server's `SIGINT` listener ran and saved; under `webServer` with `gracefulShutdown: { signal: 'SIGINT' }`, it got no signal at all. `killTree` works on Windows only: on Linux and macOS, keep `webServer`, whose `gracefulShutdown` works there.
+
+## Stop a Windows container's app cleanly: a preStop hook
+
+When Docker stops a Windows container, the entrypoint gets the shutdown event, and Windows ends every process 5 seconds later ([Kubernetes on Windows](https://kubernetes.io/docs/concepts/windows/intro/)). A program that cleans up only on Ctrl+C, as Node.js and Python programs do, is ended without its cleanup (see [Which handler each signal reaches](signals.md)). A Kubernetes `preStop` hook runs before that, and can send Ctrl+C instead. Have the entrypoint script write its PID to a file, here in PowerShell:
+
+```powershell
+$PID | Set-Content C:\app\pid.txt
+& C:\app\node.exe C:\app\server.js
+```
+
+Then send Ctrl+C to that tree in the hook:
+
+```yaml
+lifecycle:
+  preStop:
+    exec:
+      command: ["powershell", "-NoProfile", "-Command", "C:\\wk\\windows-kill.exe -SIGINT --tree --wait=20000 (Get-Content C:\\app\\pid.txt)"]
+```
+
+The app gets Ctrl+C first, then PowerShell, which stops the script. Keep `--wait` under the pod's `terminationGracePeriodSeconds` (30 seconds by default), which counts the hook's time too. With Docker alone, run the same command with `docker exec` before `docker stop`, but don't wait for `docker exec` without a limit: it didn't return once the container had exited.
+
+This was tried with Docker 29.7 on GitHub's Windows Server 2022 runner, a `servercore:ltsc2022` image and `docker exec` in place of Kubernetes: the Node.js app's `SIGINT` listener ran and saved, and the container exited with 0. With `docker stop` alone, the app was ended within a second, with exit code 0xC000013A and no cleanup. Kubernetes itself wasn't tried.
+
+## Interrupt a command in a PowerShell or Python session, and keep the session
+
+```sh
+windows-kill -SIGINT <pid>
+```
+
+An agent or tool that keeps a shell open, writing commands to PowerShell or Python through a pipe, can stop a command that hangs without losing the session: send Ctrl+C to the shell's process. Only the running command stops, the rest of its line included; variables, imports and the current folder stay, and the shell reads the next command. Leave out `--wait`: the shell doesn't exit, so the wait would only time out. In Node.js that is `kill(child, 'SIGINT')`, in Python `windows_kill.kill(proc, "SIGINT")`; both return once the Ctrl+C is sent. Don't start the shell in a new process group (Node's `detached: true`), which makes it ignore Ctrl+C.
+
+On GitHub's Windows Server 2022 and 2025 runners, PowerShell 7.6 and Windows PowerShell 5.1 (started with `-NoLogo -NoProfile -Command -`) and Python 3.14 (`python -q -i`) each stopped a 60-second sleep at once, then printed a variable set before it and went on taking commands. Once Python has had a `KeyboardInterrupt`, it exits with 0xC000013A whatever code it's given ([`Py_RunMain`](https://github.com/python/cpython/blob/d9f84e0a076ab92f844795f7d3fc8377679ccb6d/Modules/main.c#L838-L858)). A shell in a pseudoconsole, as in a terminal, wasn't tried.
 
 ## Get a thread dump from a background JVM
 
