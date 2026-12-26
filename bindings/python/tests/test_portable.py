@@ -716,6 +716,11 @@ def an_entry(**changes: Any) -> wk.KillTreeEntry:
     [
         ({"requested": True, "status": "requested"}, "Signal sent successfully (the app may still refuse).", ""),
         ({"requested": True, "status": "requested", "exited": True}, "Signal sent successfully. type", ""),
+        (
+            {"requested": True, "status": "requested", "exited": True, "forced": True},
+            "Signal sent successfully (the app may still refuse).",
+            "",
+        ),
         ({"process_not_ended": True, "win32_error": 5}, "Signal sent. type", "could not be ended (win32 error 5)"),
         ({"process_not_ended": True, "win32_error": 5, "exited": True}, "Signal sent successfully.", ""),
         ({"others_may_have_received": True}, "Signal sent successfully.", "another process joined"),

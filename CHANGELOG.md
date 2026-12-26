@@ -52,7 +52,7 @@ Still a beta: details may change before 4.0.0.
 - The default trace (`WK_FLAG_DEBUG_TRACE` with no `wk_set_trace` function, and the command line's `--trace`) writes each line to stderr as it happens in a MinGW-w64 build against `msvcrt.dll`. With stderr on a pipe or a file, its lines came out only every 4 KB or at exit.
 
 ### Command line
-- A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit. It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
+- A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
 - `--tree` says "can't look for children started later, so some may still be running" when a forced end couldn't look for them, as the npm and Python packages do. It said only "system error".
 
 ### Command line, Python package and PowerShell module
