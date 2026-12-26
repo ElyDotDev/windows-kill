@@ -97,8 +97,10 @@ DWORD console_process_count(DWORD& error) {
 DWORD find_ctrl_routine(std::uintptr_t& address, DWORD shared_console_code) {
     address = 0;
     /*
-     * The library starts the helper with CREATE_NO_WINDOW, which gives it a console of its own.
-     * Raise the event only if that holds: on a shared console, the other processes would get it too.
+     * The library starts the helper with CREATE_NO_WINDOW, which gives it a console of its own, and
+     * CREATE_NEW_PROCESS_GROUP, so the event below goes to the helper's group alone: a process that
+     * attaches to this console after the check isn't in it. Raise the event only if the console is
+     * the helper's alone: on a shared console, the other processes would get it too.
      */
     DWORD count_error = 0;
     const DWORD on_console = console_process_count(count_error);
@@ -120,7 +122,7 @@ DWORD find_ctrl_routine(std::uintptr_t& address, DWORD shared_console_code) {
         return error;
     }
     /* Ctrl+Break, not Ctrl+C: a Ctrl+C ignore flag inherited from the caller would block Ctrl+C. */
-    if (!GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)) {
+    if (!GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, GetCurrentProcessId())) {
         const DWORD error = GetLastError();
         /* No event was raised, so no handler is running: remove it before closing what it uses. */
         SetConsoleCtrlHandler(on_ctrl, FALSE);
