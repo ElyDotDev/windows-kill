@@ -61,6 +61,11 @@ The MinGW-w64 build fails in a folder with an apostrophe in its path (`it's/`): 
 powershell -ExecutionPolicy Bypass -File scripts\run-vm-tests.ps1 -Dir C:\path\to\binaries
 ```
 
+Two experiments are run by hand, not by `ctest` or CI. They record what windows-kill does and assert little:
+
+- [tests/handlers](tests/handlers/README.md): how real programs react to each signal, and whether the recipes work.
+- `tests/sync_experiment.ps1`: what each call does with a process that refuses `SYNCHRONIZE`, or another access right, by a caller with and without the debug privilege (see [Security](docs/security.md#what-you-can-expect)). Its target is `wk_sync_target.exe`, built with the tests. On Windows: `powershell -ExecutionPolicy Bypass -File tests\sync_experiment.ps1 <windows-kill.exe> <wk_sync_target.exe>`. On a test VM, from Linux or WSL, after the maintainer's yes: `WK_KEY=<Windows path of the VM key> tests/sync_experiment_vm.sh <vm name> out/check-mingw out/check-mingw32`, which runs it limited, then elevated.
+
 The version lives in `include/windows_kill.h`; the npm and Python packages must carry the same one.
 
 ## Working on the npm package

@@ -528,6 +528,8 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk-cli wk_ctrl_child wk_end_failed_helper)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
         wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
+        # The target of tests/sync_experiment.ps1, which is run by hand (CONTRIBUTING.md), not by CTest or CI.
+        wk_test_program(wk_sync_target SOURCES tests/integration/sync_target.cpp)
         wk_test_program(wk_explain_test LIBRARY SOURCES tests/integration/explain_test.cpp
                         DEPENDS wk-cli wk_ctrl_child wk_gui_child)
         # Leaks (handles, threads, memory over thousands of calls) and many threads at once.
@@ -693,7 +695,7 @@ endif()
 
 foreach(t wk-cli wk-helper wk_unit_tests wk_cli_text_test wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
         wk_handle_caller wk_stuck_helper wk_old_helper wk_end_failed_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
-        wk_scenario_target wk_explain_test)
+        wk_scenario_target wk_sync_target wk_explain_test)
     if(TARGET ${t})
         wk_apply_warnings(${t})
     endif()

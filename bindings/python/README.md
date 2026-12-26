@@ -88,6 +88,8 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 
 > A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those, or pass `break_if_ctrl_c_ignored=True` to have it sent in that case.
 
+> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `force_after` and `kill_tree` send it nothing and raise `PermissionError`; in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md#what-you-can-expect).
+
 ### Options
 
 | Option | Type | |

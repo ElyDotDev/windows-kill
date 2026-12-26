@@ -769,8 +769,8 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION info{};
 
-    if (!CreateProcessW(path.c_str(), command_line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                        &startup, &info)) {
+    if (!CreateProcessW(path.c_str(), command_line.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &startup, &info)) {
         return {false, GetLastError(), 0};
     }
     const UniqueHandle helper_thread{info.hThread};
