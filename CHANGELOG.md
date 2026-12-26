@@ -168,6 +168,7 @@ Still a beta: details may change before 4.0.0.
 - The tool that builds the Python wheels is checked by its hash (`hatchling`, and what it needs), like CI's other Python tools. Before, the release downloaded it by its version only.
 - The packages' tests on Windows wait until a program they started is ready, not a fixed time that a slow machine can outlast. For `ping` that is its first reply: it prints its header before it sets its Ctrl handler. A Rust or .NET test that fails no longer leaves its processes running.
 - CI runs Application Verifier once a week, with the mutation tests: every test of the x64 and x86 builds, with its handle, heap, lock, memory, TLS, exception, thread-pool, leak and SRW lock checks on each program they start, both helpers and the command line among them. It fails on a crash or a stop that isn't a known one, and keeps the logs, dumps and PDBs when it fails.
+- `tests/isolation` prepares two VM runs that haven't happened yet: a target inside a microsoft/mxc process container (an AppContainer agent sandbox), signaled from outside it and from inside it, and an elevated target under Administrator protection, signaled by a caller that isn't elevated (and the other way round). Its README has the prediction for each case, from the documentation and the source.
 
 ## 4.0.0-beta.21
 
