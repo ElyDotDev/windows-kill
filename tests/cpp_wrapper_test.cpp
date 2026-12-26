@@ -220,6 +220,39 @@ void test_open_descendants_errors() {
     CHECK(moved.release().empty());
 }
 
+/* open_matching: nothing set is invalid_argument; this process's own path is protected_match. */
+void test_open_matching_errors() {
+    bool threw = false;
+    try {
+        (void)wk::open_matching(wk::match{});
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    wk::match m;
+    m.path = self;
+    m.allow_unknown_ancestors = true; /* this test may run under Git Bash */
+    threw = false;
+    try {
+        (void)wk::open_matching(m);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::protected_match;
+    }
+    CHECK(threw);
+    m.path += L".none";
+    bool empty = false;
+    try {
+        empty = wk::open_matching(m).empty();
+    } catch (const wk::error& e) {
+        std::fprintf(stderr, "open_matching: %s\n", e.what());
+    }
+    CHECK(empty);
+#endif
+}
+
 /* A cancel that can't be made throws with wk_cancel_create's error. */
 void test_cancel_not_made() {
     g_no_cancel = true;
@@ -368,6 +401,7 @@ int main() {
     test_error_message();
     test_cancel_not_made();
     test_open_descendants_errors();
+    test_open_matching_errors();
     test_trace();
 
     if (failures != 0) {

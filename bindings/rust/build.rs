@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 const SOURCES: &[&str] = &[
     "api.cpp",
     "descendants.cpp",
+    "matching.cpp",
     "dispatch.cpp",
     "process_util.cpp",
     "helper_attach.cpp",

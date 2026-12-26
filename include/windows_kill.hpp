@@ -14,6 +14,10 @@
  *       wk::try_send_handle(h, wk::signal::sigint);
  *   }
  *
+ *   wk::match m;                                              // by what it runs: name, path, port...
+ *   m.name = L"node.exe";
+ *   for (void* h : wk::open_matching(m)) { wk::try_send_handle(h, wk::signal::sigint); }
+ *
  *   wk::explanation e = wk::explain(pid, wk::signal::sigint);   // what a send would do; sends nothing
  *
  *   wk::send_wait(pid, wk::signal::sigint, {}, {10000, 5000});  // wait 10 s, end it after 5 s
@@ -72,6 +76,8 @@ enum class status : int {
     requested = WK_REQUESTED,
     buffer_too_small = WK_ERR_BUFFER_TOO_SMALL,
     cancelled = WK_ERR_CANCELLED,
+    protected_match = WK_ERR_PROTECTED_MATCH,
+    ancestors_unknown = WK_ERR_ANCESTORS_UNKNOWN,
 };
 
 enum class reason : int {
@@ -781,6 +787,45 @@ template <typename Open> descendants open_descendants(Open open) {
     return detail::open_descendants(
         [process](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
             return wk_open_descendants_handle(process, handles, capacity, count, unopened);
+        });
+}
+
+/* Handles from open_matching: the same owner as open_descendants', in the order found. */
+using matches = descendants;
+
+/*
+ * What open_matching looks for: every field that is set must match (see wk_match in windows_kill.h). Empty strings and
+ * port 0 are "any"; at least one must be set.
+ */
+struct match {
+    std::wstring name;                    /* the program's file name, exactly, case ignored: L"node.exe" */
+    std::wstring path;                    /* its full path, exactly */
+    std::wstring directory;               /* a folder it is in, at any depth */
+    std::wstring command_line;            /* text its command line contains, case ignored */
+    std::uint32_t port = 0;               /* a TCP port it listens on */
+    bool allow_unknown_ancestors = false; /* WK_MATCH_ALLOW_UNKNOWN_ANCESTORS */
+};
+
+/*
+ * The processes that match, as held handles; none is an empty list. Never this process or its ancestors: if one of them
+ * matches, it throws wk::error with status::protected_match, and with status::ancestors_unknown when they can't be told
+ * (Git Bash). Throws wk::error for the other errors too.
+ */
+[[nodiscard]] inline matches open_matching(const match& m) {
+    const auto text = [](const std::wstring& value) {
+        return value.empty() ? nullptr : value.c_str();
+    };
+    wk_match c{};
+    c.struct_size = sizeof(c);
+    c.flags = m.allow_unknown_ancestors ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u;
+    c.port = m.port;
+    c.name = text(m.name);
+    c.path = text(m.path);
+    c.directory = text(m.directory);
+    c.command_line = text(m.command_line);
+    return detail::open_descendants(
+        [&c](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
+            return wk_open_matching(&c, handles, capacity, count, unopened);
         });
 }
 

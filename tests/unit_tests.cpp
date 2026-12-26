@@ -21,6 +21,7 @@
 #include "../src/core/abi.hpp"
 #include "../src/core/descendants.hpp"
 #include "../src/core/dispatch.hpp"
+#include "../src/core/matching.hpp"
 #include "../src/core/process_util.hpp"
 #include "../src/core/strategies.hpp"
 #include "../src/core/helper_outcome.hpp"
@@ -127,6 +128,175 @@ void test_rejects_short_options_struct() {
     opts.methods = WK_METHOD_DEFAULT;
     wk_result r = send_pid(kNoSuchPid, WK_SIGINT, &opts);
     CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* wk_open_matching refuses bad arguments the same way on every platform, and clears its outputs. */
+void test_open_matching_arguments() {
+    std::uint32_t count = 7;
+    std::uint32_t unopened = 7;
+    void* handles[2] = {nullptr, nullptr};
+    wk_match m{};
+    m.name = L"wk-no-such-program.exe";
+    m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; /* this test may run under Git Bash */
+    CHECK(wk_open_matching(nullptr, handles, 2, &count, &unopened) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(count == 0 && unopened == 0);
+    CHECK(wk_open_matching(&m, handles, 2, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_open_matching(&m, nullptr, 2, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    wk_match none{};
+    CHECK(wk_open_matching(&none, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT); /* nothing to look for */
+    wk_match bad = m;
+    bad.port = 65536;
+    CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    bad = m;
+    bad.flags = 2;
+    CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    for (const wchar_t* wk_match::* field :
+         {&wk_match::name, &wk_match::path, &wk_match::directory, &wk_match::command_line}) {
+        bad = m;
+        bad.*field = L"";
+        CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
+    for (const std::uint32_t size : {4u, 6u, WK_MATCH_SIZE_4_0 - 4u, WK_MATCH_SIZE_4_0 + 2u, 4100u}) {
+        bad = m;
+        bad.struct_size = size;
+        CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
+    /* A newer caller's larger struct: taken only if what this library doesn't know is 0. */
+    struct Larger {
+        wk_match match;
+        std::uint32_t later;
+    } larger{};
+    larger.match = m;
+    larger.match.struct_size = sizeof(larger);
+    larger.later = 1;
+    CHECK(wk_open_matching(&larger.match, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    larger.later = 0;
+#if defined(_WIN32)
+    CHECK(wk_open_matching(&larger.match, nullptr, 0, &count, nullptr) == WK_OK && count == 0); /* no match */
+    m.struct_size = sizeof(m);
+    m.port = 1; /* TCPMUX: nothing listens there */
+    CHECK(wk_open_matching(&m, handles, 2, &count, &unopened) == WK_OK && count == 0 && unopened == 0);
+#else
+    CHECK(wk_open_matching(&larger.match, nullptr, 0, &count, nullptr) == WK_ERR_SYSTEM);
+#endif
+}
+
+#if defined(_WIN32)
+/* Runs a copy of this test at `exe` in its sleeping mode (--target), with `extra` after it. */
+bool start_copy(const std::wstring& exe, const std::wstring& extra, PROCESS_INFORMATION& child) {
+    std::wstring command = L"\"" + exe + L"\" --target " + extra;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    return CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                          &startup, &child) != FALSE;
+}
+
+/* wk_open_matching with `m`, the PIDs it found in `pids`; the handles are closed. */
+wk_status match_pids(wk_match m, std::vector<std::uint32_t>& pids) {
+    m.flags |= WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; /* this test may run under Git Bash */
+    void* handles[8] = {};
+    std::uint32_t count = 0;
+    const wk_status status = wk_open_matching(&m, handles, 8, &count, nullptr);
+    pids.clear();
+    for (std::uint32_t i = 0; status == WK_OK && i < count; ++i) {
+        pids.push_back(GetProcessId(handles[i]));
+    }
+    wk_close_handles(handles, count < 8 ? count : 8);
+    return status;
+}
+#endif
+
+/*
+ * What a search finds: copies of this test with a name of their own, in a folder and in one whose name begins with that
+ * folder's (C:\App and C:\App2), and never this process or its ancestors. Only the copies are ended.
+ */
+void test_open_matching_finds() {
+#if defined(_WIN32)
+    wk::core::Ancestry ancestry;
+    wk::core::read_ancestry(ancestry);
+    CHECK(!ancestry.pids.empty() && ancestry.pids[0] == GetCurrentProcessId());
+    CHECK(ancestry.pids.size() >= 2); /* ctest, or the shell, is still running */
+    CHECK(wk::core::check_not_protected({GetCurrentProcessId()}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) ==
+          WK_ERR_PROTECTED_MATCH);
+    CHECK(wk::core::check_not_protected({4}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk::core::check_not_protected({kNoSuchPid}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const std::wstring self_path = self;
+    std::vector<std::uint32_t> pids;
+    wk_match m{};
+    m.path = self_path.c_str();
+    CHECK(match_pids(m, pids) == WK_ERR_PROTECTED_MATCH); /* this process itself */
+    m = wk_match{};
+    m.name = self_path.c_str() + self_path.find_last_of(L'\\') + 1;
+    CHECK(match_pids(m, pids) == WK_ERR_PROTECTED_MATCH);
+
+    wchar_t temp[MAX_PATH];
+    CHECK(GetTempPathW(MAX_PATH, temp) != 0);
+    const std::wstring tag = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    const std::wstring dir = std::wstring(temp) + L"wk-match-" + tag;
+    const std::wstring sibling = dir + L"2"; /* C:\App2 next to C:\App */
+    const std::wstring name = L"wkm" + tag + L".exe";
+    const std::wstring first = dir + L"\\" + name;
+    const std::wstring second = sibling + L"\\" + name;
+    PROCESS_INFORMATION a{};
+    PROCESS_INFORMATION b{};
+    const std::wstring token = L"wk-token-" + tag;
+    const bool ready = CreateDirectoryW(dir.c_str(), nullptr) && CreateDirectoryW(sibling.c_str(), nullptr) &&
+                       CopyFileW(self, first.c_str(), TRUE) && CopyFileW(self, second.c_str(), TRUE) &&
+                       start_copy(first, L"", a) && start_copy(second, token, b);
+    CHECK(ready);
+    if (ready) {
+        Sleep(500); /* their command lines and paths are there from the start; this is for the loader only */
+        m = wk_match{};
+        m.name = name.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2);
+        std::wstring upper = name;
+        for (wchar_t& c : upper) {
+            c = static_cast<wchar_t>(c >= L'a' && c <= L'z' ? c - L'a' + L'A' : c);
+        }
+        m.name = upper.c_str(); /* case ignored */
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2);
+        void* one[1] = {nullptr};
+        std::uint32_t count = 0;
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS;
+        CHECK(wk_open_matching(&m, one, 1, &count, nullptr) == WK_ERR_BUFFER_TOO_SMALL && count == 2 &&
+              one[0] == nullptr);
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, nullptr) == WK_OK && count == 2);
+        m = wk_match{};
+        m.path = first.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == a.dwProcessId);
+        m = wk_match{};
+        m.directory = dir.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == a.dwProcessId);
+        const std::wstring with_slash = dir + L"\\";
+        m.directory = with_slash.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == a.dwProcessId);
+        m = wk_match{};
+        m.command_line = token.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == b.dwProcessId);
+        m.name = name.c_str();
+        m.path = first.c_str(); /* every field must match: the token is the other copy's */
+        CHECK(match_pids(m, pids) == WK_OK && pids.empty());
+        m = wk_match{};
+        m.directory = temp;
+        m.name = name.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2); /* at any depth */
+    }
+    for (PROCESS_INFORMATION* child : {&a, &b}) {
+        if (child->hProcess != nullptr) {
+            TerminateProcess(child->hProcess, 0);
+            WaitForSingleObject(child->hProcess, 5000);
+            CloseHandle(child->hThread);
+            CloseHandle(child->hProcess);
+        }
+    }
+    DeleteFileW(first.c_str());
+    DeleteFileW(second.c_str());
+    RemoveDirectoryW(dir.c_str());
+    RemoveDirectoryW(sibling.c_str());
+#endif
 }
 
 /* wk_open_descendants refuses bad arguments the same way on every platform, and clears its outputs. */
@@ -1175,7 +1345,9 @@ void test_every_status_has_text() {
                              WK_ERR_SYSTEM,
                              WK_REQUESTED,
                              WK_ERR_BUFFER_TOO_SMALL,
-                             WK_ERR_CANCELLED};
+                             WK_ERR_CANCELLED,
+                             WK_ERR_PROTECTED_MATCH,
+                             WK_ERR_ANCESTORS_UNKNOWN};
     std::vector<std::string> seen;
     for (const wk_status status : all) {
         const std::string text = wk_status_string(status);
@@ -2029,6 +2201,8 @@ int main(int argc, char** argv) {
     test_resolve_options_expands_defaults();
     test_options_unknown_tail();
     test_open_descendants_arguments();
+    test_open_matching_arguments();
+    test_open_matching_finds();
     test_every_status_has_text();
     test_newer_library_older_caller();
     test_wait_struct_sizes();

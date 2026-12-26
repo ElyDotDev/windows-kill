@@ -191,6 +191,12 @@ bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, 
 std::uint32_t parent_pid(void* process);
 
 /*
+ * The command line of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION), read through the handle; false if it
+ * can't be read. Throws std::bad_alloc.
+ */
+bool process_command_line(void* process, std::wstring& out);
+
+/*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console
  * program (subsystem IMAGE_SUBSYSTEM_WINDOWS_CUI). Read from the image as loaded, not from the file,
  * which may be unreadable to the caller or replaced since. False if it isn't, or if that can't be read.

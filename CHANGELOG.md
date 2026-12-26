@@ -49,6 +49,9 @@ Still a beta: details may change before 4.0.0.
 - `wk_explain` on Windows Server 2016 knows the process's architecture (`machine`, and the `--explain` text and `--json`). It was 0 there, for every process: that build's `kernel32.dll` has no `IsWow64Process2`. The library now falls back to `IsWow64Process` and `GetNativeSystemInfo`, which is exact on x64 and x86 Windows.
 - The default trace (`WK_FLAG_DEBUG_TRACE` with no `wk_set_trace` function, and the command line's `--trace`) writes each line to stderr as it happens in a MinGW-w64 build against `msvcrt.dll`. With stderr on a pipe or a file, its lines came out only every 4 KB or at exit.
 
+### Library and command line: processes by name, port or folder
+- `wk_open_matching` (C++: `wk::open_matching`) finds processes by their program's name, full path, folder (at any depth; `C:\App` doesn't take in `C:\App2`), command line text or listening TCP port, as held handles to signal with `wk_send_handle` and the like, and the command line has the same as `--name`, `--path`, `--directory`, `--command-line` and `--port`, with `--all`, and `-` for PIDs from stdin. It never returns the caller, its ancestors, PID 0 or 4: if one matches, nothing is returned, `WK_ERR_PROTECTED_MATCH` (exit code 9). Under Git Bash, MSYS2 and Cygwin, whose short-lived processes can hide who started the caller, a search is refused with `WK_ERR_ANCESTORS_UNKNOWN` (exit code 9) unless `WK_MATCH_ALLOW_UNKNOWN_ANCESTORS` (`--allow-unknown-ancestors`) is set. On the command line several matches are refused without `--all` (exit code 9). The language packages get it in a later release. See [By name, port or folder](README.md#by-name-port-or-folder).
+
 ### Command line
 - `--tree` says "can't look for children started later, so some may still be running" when a forced end couldn't look for them, as the npm and Python packages do. It said only "system error".
 
