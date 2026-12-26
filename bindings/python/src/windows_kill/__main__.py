@@ -227,7 +227,7 @@ def _report(result: KillResult) -> None:
     sent = "SIGBREAK" if result.sent_break else result.signal
     line = f"type: {sent} | pid: {result.pid} | method: {result.method or 'none'}"
     if result.requested:
-        print(f"Request sent (the app may still refuse). {line}")
+        print(f"Signal sent successfully{'' if result.exited else ' (the app may still refuse)'}. {line}")
     elif result.ok and _not_ended(result):
         print(f"Signal sent. {line}")
         print(

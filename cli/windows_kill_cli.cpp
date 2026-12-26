@@ -416,8 +416,9 @@ const char* failure_hint(wk_reason reason, wk_signal sig) {
 void print_result(const wk_process_result& result, wk_signal asked, unsigned long pid) {
     const wk_signal sig = sent_signal(result, asked);
     if (result.status == WK_REQUESTED) {
-        std::printf("Request sent (the app may still refuse). type: %s | pid: %lu | method: %s\n", signal_name(sig),
-                    pid, method_name(result.method_used));
+        std::printf("Signal sent successfully%s. type: %s | pid: %lu | method: %s\n",
+                    result.exited == 1 ? "" : " (the app may still refuse)", signal_name(sig), pid,
+                    method_name(result.method_used));
         return;
     }
     if (close_end_failed(result)) {
