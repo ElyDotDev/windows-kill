@@ -231,6 +231,10 @@ void test_open_matching_finds() {
     m = wk_match{};
     m.name = self_path.c_str() + self_path.find_last_of(L'\\') + 1;
     CHECK(match_pids(m, pids) == WK_ERR_PROTECTED_MATCH);
+    const std::wstring too_long(40000, L'a'); /* past what GetFullPathNameW makes full */
+    m = wk_match{};
+    m.path = too_long.c_str();
+    CHECK(match_pids(m, pids) == WK_ERR_INVALID_ARGUMENT);
 
     wchar_t temp[MAX_PATH];
     CHECK(GetTempPathW(MAX_PATH, temp) != 0);

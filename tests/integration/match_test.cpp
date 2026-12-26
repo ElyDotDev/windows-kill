@@ -257,6 +257,7 @@ void test_searches(const std::wstring& tag) {
     CHECK(ended(f) && ended(i));
     CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
     CHECK(run_cli(kKill + L"-", out, " \n") == 1 && has(out, "No pid on stdin"));
+    CHECK(run_cli(L"-0 -", out, "2147483632\n") == 3); /* no such process: its exit code; -0 sends nothing */
     /* This test started windows-kill: a PID on stdin that is its ancestor is refused. -0, so that nothing would be sent
        even if it weren't. */
     CHECK(run_cli(L"-0 -", out, std::to_string(GetCurrentProcessId()) + "\n") == 9 &&
