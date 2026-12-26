@@ -120,6 +120,8 @@ Still a beta: details may change before 4.0.0.
 - The README, docs/recipes.md and the packages' READMEs say what a tree send misses under Git Bash, MSYS2 or Cygwin: an MSYS program that bash started (`sh`, a script, npm's `npm`) and everything under it, since its Windows parent has exited. docs/recipes.md says what to do instead, and a test in CI checks it.
 - The notes for ctrlc-windows users say how the npm package does with two of ctrlc-windows' open bugs: its helper runs in a packaged Electron app, with the prebuilds unpacked, and no console window flashes.
 - The README says what runs in a Nano Server container: the x64 command line sends Ctrl+C and Ctrl+Break there (tested on ltsc2022 and ltsc2025), and 32-bit builds don't start, since Nano Server has no WoW64.
+- Headings with the words people search for: taskkill's "This process can only be terminated forcefully (with /F option)" and Python's `send_signal(CTRL_C_EVENT)` taking down the parent in docs/comparison.md, "Terminate batch job (Y/N)?" in the README, and sending Ctrl+C to another process in the PowerShell README.
+- More search words in the packages' keywords and tags: sigterm, taskkill, terminate and graceful where they fit, and tree-kill, child-process and subprocess in npm and Python. The Rust crate, which may have five, now has ctrl-c, signal, kill, sigterm and graceful-shutdown.
 - New page, docs/stoppable-programs.md: how to make a program stop cleanly on Windows on Ctrl+C, Ctrl+Break, the close and shutdown events and `WM_CLOSE`, with a handler and its traps for C and C++, .NET, Go, Java, Node.js, Python, Rust and PowerShell.
 
 ### Build

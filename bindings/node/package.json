@@ -13,7 +13,14 @@
     "process",
     "process-tree",
     "graceful-shutdown",
-    "GenerateConsoleCtrlEvent"
+    "GenerateConsoleCtrlEvent",
+    "sigterm",
+    "taskkill",
+    "tree-kill",
+    "terminate",
+    "stop",
+    "child-process",
+    "graceful"
   ],
   "homepage": "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/node#readme",
   "bugs": {

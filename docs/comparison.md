@@ -16,9 +16,18 @@ You want a program on Windows to shut down the way Ctrl+C would: run its cleanup
 
 ## taskkill and Stop-Process
 
-`taskkill /PID 4320` sends `WM_CLOSE` to the program's windows, the same as clicking X. That's fine for a window app, but a console program has no window, so taskkill tells you it "can only be terminated forcefully". `taskkill /F` and PowerShell's `Stop-Process` call TerminateProcess: the program ends on the spot, with no cleanup.
+`taskkill /PID 4320` sends `WM_CLOSE` to the program's windows, the same as clicking X. That's fine for a window app, but a console program has no window. `taskkill /F` and PowerShell's `Stop-Process` call TerminateProcess: the program ends on the spot, with no cleanup.
 
 windows-kill's `SIGTERM` does what taskkill does for window apps, and gives console programs their close event instead of refusing. Its `SIGINT` is the real Ctrl+C, which taskkill can't send at all.
+
+### This process can only be terminated forcefully (with /F option)
+
+taskkill prints this for a console program (`node`, `python`, `ffmpeg`, a server in a terminal): it has no window to send `WM_CLOSE` to, and taskkill has no other way to ask. `/F` would end it at once, with no cleanup. To let it shut down, send it Ctrl+C, or its console's close event:
+
+```bash
+windows-kill -SIGINT 4320                                 # Ctrl+C
+windows-kill -SIGTERM --wait=10000 --force-after=5000 4320  # close event, then end it if it's still running
+```
 
 ### Why not script taskkill
 
@@ -45,6 +54,12 @@ So a test runner or supervisor that calls it ends up interrupting itself, or its
 On Windows, `os.kill(pid, signal.CTRL_C_EVENT)` and `os.kill(pid, signal.CTRL_BREAK_EVENT)` call GenerateConsoleCtrlEvent, so they have the same catches: the PID is passed on as a process group, which Windows doesn't honor for Ctrl+C: the call reports success, and Ctrl+C either hits everything on your console, your own Python included, or doesn't reach the group at all. When the event can't be sent (say, from a Python without a console), some Python versions go on to TerminateProcess, so the target is ended instead of running its handler. Any other signal value, `signal.SIGTERM` included, calls TerminateProcess with that value as the exit code.
 
 `windows_kill.kill(pid, "SIGINT")` sends a real Ctrl+C to that process alone, and on Linux and macOS it's just `os.kill`.
+
+### send_signal(CTRL_C_EVENT) can kill the parent too
+
+`subprocess.Popen.send_signal(signal.CTRL_C_EVENT)` calls `os.kill(proc.pid, signal.CTRL_C_EVENT)`, with the catches above: if the child shares your console, Ctrl+C reaches every process on it, so your own Python gets `KeyboardInterrupt` too, and ends if nothing catches it. Starting the child with `CREATE_NEW_PROCESS_GROUP` keeps your Python out of it, but Windows turns Ctrl+C off in a new group, so the child doesn't get it either; only `CTRL_BREAK_EVENT` reaches it there. `send_signal(signal.SIGTERM)` is `terminate()`, which calls TerminateProcess.
+
+`windows_kill.kill(proc, "SIGINT")` takes the `Popen` and sends Ctrl+C to that child alone, whatever console it's on, and your Python doesn't get it, so the child needs no new process group. One started with `CREATE_NEW_PROCESS_GROUP` still ignores Ctrl+C, from windows-kill too ([Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing)): send it `"SIGBREAK"`, or pass `break_if_ctrl_c_ignored=True`.
 
 ## Node.js process.kill
 

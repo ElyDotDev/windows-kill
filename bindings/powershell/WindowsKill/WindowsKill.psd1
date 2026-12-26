@@ -15,7 +15,7 @@
     PrivateData          = @{
         PSData = @{
             Prerelease   = 'beta22'
-            Tags         = @('Windows', 'signal', 'Ctrl-C', 'CtrlC', 'Ctrl-Break', 'SIGINT', 'SIGTERM', 'kill', 'process', 'graceful-shutdown', 'GenerateConsoleCtrlEvent', 'PSEdition_Desktop', 'PSEdition_Core')
+            Tags         = @('Windows', 'signal', 'Ctrl-C', 'CtrlC', 'Ctrl-Break', 'SIGINT', 'SIGTERM', 'kill', 'process', 'process-tree', 'taskkill', 'terminate', 'graceful', 'graceful-shutdown', 'GenerateConsoleCtrlEvent', 'PSEdition_Desktop', 'PSEdition_Core')
             LicenseUri   = 'https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE'
             ProjectUri   = 'https://github.com/ElyDotDev/windows-kill'
             ReleaseNotes = 'https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md'

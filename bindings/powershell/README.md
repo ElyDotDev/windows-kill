@@ -7,6 +7,8 @@
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#how-it-works)
 [![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE)
 
+## Send Ctrl+C to another process from PowerShell
+
 `Stop-Process` ends a process on the spot: no chance to save, flush or clean up. `Send-ProcessSignal` asks it to stop the way Ctrl+C in its window would, and only that process gets it, not the rest of its console.
 
 ```powershell

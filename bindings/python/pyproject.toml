@@ -13,7 +13,8 @@ requires-python = ">=3.10"
 authors = [{ name = "Alireza (Ely) Dabirinejad (ElyDotDev)" }]
 keywords = [
     "kill", "signal", "sigint", "sigbreak", "ctrl-c", "ctrl-break", "windows", "process", "process-tree",
-    "graceful-shutdown", "GenerateConsoleCtrlEvent",
+    "graceful-shutdown", "GenerateConsoleCtrlEvent", "sigterm", "taskkill", "terminate", "stop", "subprocess",
+    "graceful",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
