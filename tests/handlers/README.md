@@ -4,7 +4,7 @@ How real programs react to each signal, and whether the recipes in [docs/recipes
 
 - **The probes** are one small program per runtime. Each writes what ran (a handler, a `finally`, an exit hook) to the file that `PROBE_LOG` names, and ends by itself after 15 seconds.
 - **`run.ps1`** starts each probe in a console of its own, with Ctrl+C turned back on first, and sends it `SIGINT`, `SIGBREAK`, `SIGCLOSE`, `SIGTERM`, `SIGSHUTDOWN` and `SIGCLOSE` with `--close-ends-process`. It records what the probe logged, how it ended, the Windows build and each runtime's version. For the probes it only records; a recipe passes or fails.
-- **The recipes** are taken from docs/recipes.md itself: the `windows-kill` lines and the JavaScript blocks run as they are written there (`recipe.mjs`). The Python steps of the MCP recipe are in `mcp.py`.
+- **The recipes** are taken from docs/recipes.md itself: the `windows-kill` lines and the JavaScript blocks run as they are written there (`recipe.mjs`). The Python steps of the MCP recipe are in `mcp.py`. `session.mjs` keeps a PowerShell or Python session on a pipe, as an agent does, and sends the session recipe's line to it.
 
 It signals only processes that it started itself, by the PID that Windows gave it for them. Each runs in a job object, which ends it and everything it started when its case is over, or when the script ends, however that happens.
 
@@ -32,6 +32,8 @@ Test-only, and in no package:
 
 Windows PowerShell 5.1, WinForms and WPF come with Windows. Go and Rust programs need no runtime.
 
+Some cases run only where what they need is there, and are left out elsewhere, on the VM too: the venv launcher needs a venv in `<runtimes>\venv`, made by a full Python (`python -m venv`; the embeddable one can't), and the PyInstaller one-file program needs `probe-onefile.exe` next to `run.ps1` (`pyinstaller --onefile -n probe-onefile probe.py`, on Windows).
+
 ## What it doesn't cover
 
 - An elevated server that refuses the signal: the run has no elevated process.
@@ -39,3 +41,4 @@ Windows PowerShell 5.1, WinForms and WPF come with Windows. Go and Rust programs
 - PowerShell in a pseudoconsole that the test makes itself. `wk_launch_test` sends to a test program in one.
 - The last step of the MCP recipe (`SIGKILL`, after a Ctrl+C that couldn't be sent).
 - `uvx`: only `npx` and `npm run` start servers here.
+- A shell session in a pseudoconsole: `session.mjs` talks to its shell through pipes.
