@@ -37,6 +37,7 @@ __all__ = [
     "WindowsKillError",
     "WindowsKillErrorCode",
     "WindowsSignal",
+    "exists",
     "kill",
     "kill_async",
     "kill_tree",
@@ -247,15 +248,17 @@ def _rebuild_error(
 
 _IS_WINDOWS = sys.platform == "win32"
 
+# The library's numbers (WK_SIG*).
 _SIGNAL_NUMBERS: dict[str, int] = {
-    "SIGBREAK": 1,
+    "SIGBREAK": 21,
     "SIGINT": 2,
-    "SIGCLOSE": 3,
-    "SIGSHUTDOWN": 6,
+    "SIGCLOSE": 0x101,
+    "SIGSHUTDOWN": 0x102,
     "SIGKILL": 9,
     "SIGTERM": 15,
 }
-# Node's numbers for these on Windows; Python's signal module uses the same for SIGINT, SIGBREAK, SIGTERM.
+# The numbers a caller may pass: the library's, which are Node's on Windows and, for SIGINT, SIGBREAK and SIGTERM,
+# Python's signal module's. SIGCLOSE and SIGSHUTDOWN have none.
 _NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "SIGBREAK"}
 # signal.CTRL_C_EVENT and CTRL_BREAK_EVENT, as os.kill takes them on Windows.
 _CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT": "SIGBREAK"}
@@ -1030,6 +1033,23 @@ def kill(
         tree=False,
     )
     return _finish(_interruptible(lambda cancel: _send(target, request, cancel), request.wait_ms >= 0), reject)
+
+
+def exists(target: KillTarget) -> bool:
+    """Whether the process exists, as POSIX kill(pid, 0) tells; nothing is sent. kill(target, 0) as a bool:
+    True also for a process this account may not open (another user's, or an elevated one). Raises a
+    WindowsKillError for a PID Windows never gives out (either of its two low bits set) or an open that failed
+    otherwise. The answer can be out of date at once: the process may exit. Off Windows, os.kill(pid, 0).
+    Added in 4.0.0b22.
+
+    Not os.kill(pid, 0) on Windows: signal.CTRL_C_EVENT is 0 there, so that sends Ctrl+C to every process on
+    the caller's console. Here 0 is the check, and signal.CTRL_C_EVENT passed as the enum member is SIGINT."""
+    result = kill(target, 0, reject=False)
+    if result.status in ("ok", "permission"):
+        return True
+    if result.status == "no-such-process":
+        return False
+    raise _error_for(result) or _error("ERR_WINDOWS_KILL_SYSTEM", "kill: no answer", result.pid, result)
 
 
 def _check_tree(target: object, request: _Request) -> KillTreeResult | int:

@@ -16,10 +16,15 @@ Moniker: windows-kill
 Tags:
 - ctrl-break
 - ctrl-c
+- graceful
 - kill
 - process
+- process-tree
 - sigint
 - signal
+- sigterm
+- taskkill
+- terminate
 ReleaseNotesUrl: https://github.com/ElyDotDev/windows-kill/releases/tag/v@VERSION@
 Documentations:
 - DocumentLabel: README

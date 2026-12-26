@@ -62,6 +62,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `kill(target, signal="SIGTERM", *, wait=None, force_after=None, reject=True, allow_console_wide=False, close_ends_process=None, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False, ctrl_c_exit_code=False)` | `KillResult` |
 | `kill_tree(target, signal="SIGTERM", *, descendants_only=False, wait=None, force_after=None, reject=True, methods=None, trace=False, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False, ctrl_c_exit_code=False, end_batch_prompt=False)` | `KillTreeResult` |
 | `stop_service(name, *, wait=None, force_after=None, reject=True, ctrl_c_exit_code=False, trace=False)` | Stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name (as `sc query` shows). `wait` waits for it to stop; `force_after` ends its process if it hasn't by then (only a service with a process of its own; refused, with nothing sent, for a shared `svchost` process, a driver, or a service already starting or stopping). Returns a `StopServiceResult` (`ok`, `service`, `pid`, `method`, `status`, `win32_error`, `exited`, `forced`). `method` is `"service"` once the stop was asked for, also when the call then failed, and `None` if nothing was asked; it is only for results, and the `methods` option refuses it (added in 4.0.0b22). A service that doesn't answer the stop holds the call up: Windows gives it 30 seconds, on some machines minutes, and a cancel doesn't shorten that. The stop then counts as asked for, and `wait` and `force_after` start. `force_after` then ends the process only if the service reports that it is stopping: one that hangs without reporting that is left running, and the result has `forced` and `exited` false, with `win32_error` 1053 (since 4.0.0b22). Usually needs administrator rights. Windows only; added in 4.0.0b15. |
+| `exists(target)` | `bool`: whether the process exists, as POSIX `kill(pid, 0)` tells; nothing is sent. `kill(target, 0)` as a bool: `True` also for a process this account can't open. Raises `EINVAL` for a PID Windows never gives out. Not `os.kill(pid, 0)`: on Windows `signal.CTRL_C_EVENT` is 0, so that sends Ctrl+C to every process on your console. Off Windows, `os.kill(pid, 0)`. Added in 4.0.0b22. |
 | `kill_async(...)`, `kill_tree_async(...)`, `stop_service_async(...)` | The same, awaitable (`stop_service_async` added in 4.0.0b22). |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
 
@@ -81,7 +82,7 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `"SIGKILL"` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
 | `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX; nothing is sent. On Windows the library checks (`wk_process_exists`): a process this account can't open is `permission`. |
 
-A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are Node's and POSIX's, not Windows' own signal numbers. Off Windows, every signal `os.kill` accepts.
+A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are those of Windows' C runtime and Python's `signal` module (21 is `signal.SIGBREAK`), and of POSIX; see [Signal numbers](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/signals.md#signal-numbers). Only Windows' Ctrl event values differ: pass `signal.CTRL_C_EVENT` itself, not its number, since a raw `0` is the existence check here, where `os.kill(pid, 0)` on Windows sends Ctrl+C. Off Windows, every signal `os.kill` accepts.
 
 > A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those, or pass `break_if_ctrl_c_ignored=True` to have it sent in that case.
 
@@ -187,6 +188,7 @@ windows-kill -SIGINT --tree --wait=5000 4320
 windows-kill -SIGINT --force-after=5000 4320   # end it if it's still running 5 s later
 windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
 windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
+windows-kill -s int 4320            # names in any case, with or without SIG, and after -s
 ```
 
 `windows-kill -h` lists every option. A character of a service's name that the output's encoding doesn't have is printed as `?`; `--json` has it as a `\u` escape.

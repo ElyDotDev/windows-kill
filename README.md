@@ -50,19 +50,19 @@ Wondering how it differs from `taskkill`, `os.kill`, `process.kill` or `tree-kil
 Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
 ## Using the command line
-It works like POSIX `kill`: a signal and a PID. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, and so on.
+It works like POSIX `kill`: a signal and a PID. Signal names go in any case, with or without `SIG`, and after `-s`. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, and so on.
 
 ```bash
-windows-kill -SIGINT 4320       # Ctrl+C          (or -2)
-windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -1)
+windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
+windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -21)
 windows-kill -SIGCLOSE 4320     # console close
-windows-kill -SIGSHUTDOWN 4320  # shutdown event (or -6)
+windows-kill -SIGSHUTDOWN 4320  # shutdown event
 windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill --explain -SIGINT 4320   # what would that do, and why? nothing is sent
-windows-kill -l                 # list the signals
+windows-kill -l                 # list the signals and their numbers (see docs/signals.md)
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
@@ -112,13 +112,16 @@ windows-kill -SIGINT --descendants-only 4320
 windows-kill --allow-terminate -SIGKILL --tree 4320     # end the whole tree
 ```
 
-You get one line per process. A process that got a reused PID is never mistaken for a child. A `cmd.exe` with child processes is skipped for Ctrl+C and Ctrl+Break. That's meant for one running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers), but an interactive `cmd.exe` with a child is skipped too, and isn't forced either. Given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled, nor ended by `--force-after`. When a process itself is ended by force (`-SIGKILL`, `--force-after`), the processes it started meanwhile are ended too, and get their own lines. But a `cmd.exe` asks "Terminate batch job (Y/N)?" all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python, Node.js and most programs without a handler do). With `--end-batch-prompt`, windows-kill watches a skipped `cmd.exe` (within `--wait`, or for 5 seconds without it), and ends one left at that question, with the same exit code. It's off by default: an interactive `cmd.exe` with a program running in it looks the same, and would be closed instead of going back to its prompt. A batch file whose `cmd.exe` has no console input (stdin from NUL or an empty pipe) doesn't ask at all, and carries on; with `--end-batch-prompt` it can be ended before the built-in commands it has left. With `--descendants-only`, the target itself is left out: a `cmd.exe` there that ran an ended one asks too, and is left asking.
+You get one line per process. A process that got a reused PID is never mistaken for a child. When a process itself is ended by force (`-SIGKILL`, `--force-after`), the processes it started meanwhile are ended too, and get their own lines.
+
+#### Terminate batch job (Y/N)?
+`cmd.exe` asks this when a batch file it runs (`npm.cmd` included) gets Ctrl+C, and waits for an answer. A `cmd.exe` with child processes is skipped for Ctrl+C and Ctrl+Break. That's meant for one running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers), but an interactive `cmd.exe` with a child is skipped too, and isn't forced either. Given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled, nor ended by `--force-after`. But a `cmd.exe` asks "Terminate batch job (Y/N)?" all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python, Node.js and most programs without a handler do). With `--end-batch-prompt`, windows-kill watches a skipped `cmd.exe` (within `--wait`, or for 5 seconds without it), and ends one left at that question, with the same exit code. It's off by default: an interactive `cmd.exe` with a program running in it looks the same, and would be closed instead of going back to its prompt. A batch file whose `cmd.exe` has no console input (stdin from NUL or an empty pipe) doesn't ask at all, and carries on; with `--end-batch-prompt` it can be ended before the built-in commands it has left. With `--descendants-only`, the target itself is left out: a `cmd.exe` there that ran an ended one asks too, and is left asking.
 
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program may refuse that, say), `--allow-console-wide` lets windows-kill try to send it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell then get it too. If Windows refuses that as well, the result is `permission`. windows-kill itself is never on that console.
 
 ### Which signal to send
-Each language runtime turns these events into its own signals, and acts on them differently: [Which handler each signal reaches](docs/signals.md) has a table for Python, .NET, Go, Java, PowerShell, Node.js and Rust. [Recipes](docs/recipes.md) covers common jobs: stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, an MCP server, testing a shutdown handler in CI, and a JVM thread dump.
+Each language runtime turns these events into its own signals, and acts on them differently: [Which handler each signal reaches](docs/signals.md) has a table for Python, .NET, Go, Java, PowerShell, Node.js and Rust. [Recipes](docs/recipes.md) covers common jobs: stopping a PowerShell script so its `finally` runs, a recording without losing the file, a server so it saves, a desktop app, a whole `npm run` tree, an MCP server, testing a shutdown handler in CI, and a JVM thread dump. Writing the program being stopped? [Make your program stop cleanly on Windows](docs/stoppable-programs.md) says which handler to add in C, C++, .NET, Go, Java, Node.js, Python, Rust and PowerShell.
 
 ## How it works
 For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread inside the target at Windows' own Ctrl handler, so the program reacts exactly as it would to the real key press, and nothing else on its console notices. A 64-bit windows-kill reaches 32-bit programs through a small helper, `wk-helper-x86.exe`. This needs permission to create a thread in the target, so a program running as administrator can't be reached this way from one that isn't. From an elevated prompt, `windows-kill.exe` turns on the debug privilege, so it also reaches other accounts' processes and services'; there, [a mistyped PID can hit a system process](docs/security.md#what-it-doesnt-promise). The library never changes its caller's rights.
