@@ -179,6 +179,8 @@ Never found: this process, the processes that started it, PID 0 and PID 4. If on
 `find` returns a `MatchedProcess` for each, held open: while it is, its PID can't go to another process, so `kill`, `kill_tree` and `explain` given it reach the process that was found. `close()` it, or use it in a `with` block, when done; its `pid` is `None` from then on. No match is `[]`.
 
 ```python
+import windows_kill
+
 with windows_kill.find(port=3000)[0] as server:
     windows_kill.kill(server, "SIGINT", wait=5)
 
