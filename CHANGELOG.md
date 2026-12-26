@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Documentation
+- The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
