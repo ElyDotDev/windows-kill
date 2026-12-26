@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.jna.Memory;
 import com.sun.jna.Native;
 import com.sun.jna.ptr.PointerByReference;
 import java.io.BufferedReader;
@@ -330,6 +331,107 @@ class ProcessKillerTest {
     private static KillStatus failure(CompletableFuture<?> future) {
         ExecutionException e = assertThrows(ExecutionException.class, future::get);
         return ((WindowsKillException) e.getCause()).status();
+    }
+
+    /**
+     * setTrace's function gets each line, through the callback the library calls, and an exception from it goes no
+     * further. A stand-in for the library, which loads only on Windows, records what setTrace gives it.
+     */
+    @Test
+    void setTraceGivesEachLineToTheFunctionAndDropsAnException() throws Exception {
+        java.lang.reflect.Field lib = WkNative.class.getDeclaredField("lib");
+        lib.setAccessible(true);
+        Object loaded = lib.get(null);
+        List<Object> given = new ArrayList<>();
+        lib.set(
+                null,
+                java.lang.reflect.Proxy.newProxyInstance(
+                        WkNative.Wk.class.getClassLoader(),
+                        new Class<?>[] {WkNative.Wk.class},
+                        (proxy, method, args) -> {
+                            given.add(args[0]);
+                            return null;
+                        }));
+        try {
+            Memory text = new Memory(64);
+            text.setString(0, "[windows-kill] method=helper-attach attempt=2", "UTF-8");
+            WkNative.TraceEvent line = new WkNative.TraceEvent();
+            line.structSize = line.size();
+            line.pid = 4120;
+            line.signal = Signal.INT.value;
+            line.method = Method.HELPER.bit;
+            line.outcome = 2;
+            line.win32Error = 5;
+            line.notes = WkNative.NOTE_OTHERS_MAY_HAVE_RECEIVED;
+            line.text = text;
+            line.write();
+            List<TraceEvent> got = new ArrayList<>();
+            ProcessKiller.setTrace(got::add);
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            line.signal = 0;
+            line.method = Method.SERVICE.bit;
+            line.outcome = 3;
+            line.write();
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            ProcessKiller.setTrace(x -> {
+                throw new IllegalStateException("dropped");
+            });
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            ProcessKiller.setTrace(null);
+            ProcessKiller.ON_TRACE.invoke(line.getPointer(), null);
+            assertEquals(Arrays.asList(ProcessKiller.ON_TRACE, ProcessKiller.ON_TRACE, null), given);
+            assertEquals(2, got.size());
+            TraceEvent e = got.get(0);
+            assertEquals(4120, e.pid());
+            assertEquals(Signal.INT, e.signal());
+            assertEquals(Method.HELPER, e.method());
+            assertEquals(TraceOutcome.FAILED, e.outcome());
+            assertEquals(5, e.win32Error());
+            assertTrue(e.othersMayHaveReceived());
+            assertFalse(e.processNotEnded());
+            assertEquals("[windows-kill] method=helper-attach attempt=2", e.text());
+            assertNull(got.get(1).signal());
+            assertEquals(Method.SERVICE, got.get(1).method());
+            assertEquals(TraceOutcome.REQUESTED, got.get(1).outcome());
+        } finally {
+            lib.set(null, loaded);
+        }
+    }
+
+    /** With setTrace's function, the trace's lines reach it on the thread that sends, before the call returns. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void theTraceGoesToSetTracesFunctionOnTheSendingThread() throws Exception {
+        long pid = startTarget();
+        List<TraceEvent> lines = new ArrayList<>(); // no lock: the function runs on this thread
+        List<Thread> threads = new ArrayList<>();
+        ProcessKiller.setTrace(e -> {
+            if (e.pid() == pid) {
+                lines.add(e);
+                threads.add(Thread.currentThread());
+            }
+        });
+        KillResult o;
+        try {
+            o = ProcessKiller.kill(
+                    pid, Signal.INT, KillOptions.defaults().trace().waitFor(Duration.ofSeconds(10)));
+        } finally {
+            ProcessKiller.setTrace(null);
+        }
+        assertEquals(Boolean.TRUE, o.exited(), o.toString());
+        List<TraceEvent> delivered = new ArrayList<>();
+        for (TraceEvent e : lines) {
+            if (e.outcome() == TraceOutcome.DELIVERED) {
+                delivered.add(e);
+            }
+        }
+        assertEquals(1, delivered.size(), lines.toString());
+        assertEquals(o.method(), delivered.get(0).method());
+        assertEquals(Signal.INT, delivered.get(0).signal());
+        assertTrue(delivered.get(0).text().startsWith("[windows-kill] method="), lines.toString());
+        for (Thread t : threads) {
+            assertEquals(Thread.currentThread(), t);
+        }
     }
 
     @Test

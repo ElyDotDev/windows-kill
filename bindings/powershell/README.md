@@ -37,7 +37,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | `-CtrlCExitCode` | `SIGKILL` and `-ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `-CloseEndsProcess` | With `SIGCLOSE`, seconds to wait for its close handler to return, then end the process if it's still running, as a real console close does (Windows gives it 5). Not for trees. Before 4.0.0-beta.20, a switch that always waited 5 seconds. |
 | `-Method` | Delivery methods to allow: `kernel32`, `helper`, `window`, `terminate`, one or more. The default is right for nearly everyone. Where security software blocks the usual method, `-Method helper` sends Ctrl+C and Ctrl+Break without it. Added in 4.0.0-beta.22. |
-| `-Trace` | Shows each delivery attempt: on the information stream (`6>` redirects it), or in the error's message when the command fails. Added in 4.0.0-beta.22. |
+| `-Trace` | Shows each delivery attempt: on the information stream (`6>` redirects it), or in the error's message when the command fails. Each line is a record of its own, tagged `WindowsKill.Trace`: `-InformationVariable lines` collects them, and `$lines.MessageData` has the text. The lines come once the command line has ended, as its output does. Added in 4.0.0-beta.22. |
 
 It supports `-WhatIf` and `-Confirm`.
 

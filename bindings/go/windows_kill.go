@@ -14,8 +14,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
@@ -110,7 +112,7 @@ type Options struct {
 	// Methods are the delivery methods to try, in the library's order; nil for the default.
 	Methods []Method
 
-	// Trace writes each delivery attempt to stderr.
+	// Trace writes each delivery attempt to stderr, or gives it to the function set with SetTrace.
 	Trace bool
 
 	// DescendantsOnly (trees only): signal the descendants, not the process itself. With none, the tree
@@ -315,7 +317,90 @@ type Explanation struct {
 	Terminate MethodCheck
 }
 
+// TraceOutcome is what a traced attempt came to.
+type TraceOutcome int32
+
+const (
+	// TraceDelivered: the signal was sent, or this attempt ended the process.
+	TraceDelivered TraceOutcome = 0
+	// TraceNotAttempted: the method doesn't apply here, or lacks what it needs; nothing was sent.
+	TraceNotAttempted TraceOutcome = 1
+	// TraceFailed: it was tried and failed: nothing was sent, or it didn't end the process.
+	TraceFailed TraceOutcome = 2
+	// TraceRequested: asked for, but the target may still refuse (as KillResult.Requested).
+	TraceRequested TraceOutcome = 3
+	// TraceUnknown: a helper's outcome is unknown: the signal may have been sent.
+	TraceUnknown TraceOutcome = 4
+)
+
+// TraceEvent is one line of the debug trace (Options.Trace), as the function set with SetTrace gets it: an attempt
+// with one method, a forced end, a cmd.exe ended at its question, or a service stop. The C header's wk_trace_event
+// says what each field holds for each. Added in 4.0.0-beta.22.
+type TraceEvent struct {
+	// PID is the process this attempt was for: in a tree, that entry's; for a service, its process, or 0 if it has
+	// none.
+	PID uint32
+	// Signal is what this attempt was to send; 0 for a service stop, which sends none.
+	Signal Signal
+	// Method: MethodTerminate for a forced end, MethodService for a service stop.
+	Method  Method
+	Outcome TraceOutcome
+	// Win32Error is the attempt's own Windows error, 0 if none is known.
+	Win32Error uint32
+	// OthersMayHaveReceived and ProcessNotEnded are as in KillResult, for this attempt alone.
+	OthersMayHaveReceived bool
+	ProcessNotEnded       bool
+	// Text is the line stderr would get, without its end. For people to read: its words can change in any release.
+	Text string
+}
+
+// traceFn is the function set with SetTrace, or nil.
+var traceFn atomic.Pointer[func(TraceEvent)]
+
+// deliver gives a line of the library's to the function set with SetTrace. No panic leaves it: its caller is the
+// library, in the middle of a send.
+func deliver(e *traceEvent) {
+	fn := traceFn.Load()
+	if fn == nil {
+		return // taken away since this line began
+	}
+	defer func() { _ = recover() }() // dropped, as SetTrace says
+	(*fn)(TraceEvent{
+		PID:                   e.pid,
+		Signal:                Signal(e.signal),
+		Method:                Method(e.method),
+		Outcome:               TraceOutcome(e.outcome),
+		Win32Error:            e.win32Error,
+		OthersMayHaveReceived: e.notes&noteOthersMayHave != 0,
+		ProcessNotEnded:       e.notes&noteProcessNotEnded != 0,
+		Text:                  goString(e.text),
+	})
+}
+
+// goString copies a C string.
+func goString(p *byte) string {
+	if p == nil {
+		return ""
+	}
+	n := 0
+	for *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
+		n++
+	}
+	return string(unsafe.Slice(p, n))
+}
+
 // The C API's structs (include/windows_kill.h).
+
+type traceEvent struct {
+	structSize uint32
+	pid        uint32
+	signal     int32
+	method     uint32
+	outcome    int32
+	win32Error uint32
+	notes      uint32
+	text       *byte
+}
 
 type options struct {
 	structSize uint32
