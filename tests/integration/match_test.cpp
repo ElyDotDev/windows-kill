@@ -265,11 +265,16 @@ void test_searches(const std::wstring& tag) {
 
 /* Git Bash's bash.exe, or "" without it. */
 std::wstring git_bash() {
-    wchar_t folder[MAX_PATH];
-    const DWORD length = GetEnvironmentVariableW(L"ProgramFiles", folder, MAX_PATH);
-    const std::wstring bash =
-        length > 0 && length < MAX_PATH ? std::wstring(folder) + L"\\Git\\usr\\bin\\bash.exe" : L"";
-    return !bash.empty() && GetFileAttributesW(bash.c_str()) != INVALID_FILE_ATTRIBUTES ? bash : L"";
+    /* ProgramW6432 first: a 32-bit test's ProgramFiles is Program Files (x86). */
+    for (const wchar_t* variable : {L"ProgramW6432", L"ProgramFiles"}) {
+        wchar_t folder[MAX_PATH];
+        const DWORD length = GetEnvironmentVariableW(variable, folder, MAX_PATH);
+        const std::wstring bash = std::wstring(folder, length < MAX_PATH ? length : 0) + L"\\Git\\usr\\bin\\bash.exe";
+        if (length > 0 && length < MAX_PATH && GetFileAttributesW(bash.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return bash;
+        }
+    }
+    return L"";
 }
 
 std::wstring forward(std::wstring path) {
