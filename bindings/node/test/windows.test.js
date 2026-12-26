@@ -79,6 +79,38 @@ test('SIGINT reaches the target once', options, async (t) => {
   assert.deepEqual(logged(log), [`${pid} SIGINT`]);
 });
 
+test('setTrace gets the trace on this thread, before the call returns or its promise settles', options, async (t) => {
+  t.after(() => {
+    wk.setTrace(null);
+  });
+  /** @type {import('windows-kill').TraceEvent[]} */
+  const lines = [];
+  wk.setTrace((e) => {
+    lines.push(e);
+    wk.exists(e.pid); // it runs after the native call, so it may call windows-kill
+    throw new Error('dropped'); // and the next line still comes
+  });
+  const delivered = () => lines.filter((e) => e.outcome === 'delivered');
+  for (const blocking of [true, false]) {
+    lines.length = 0;
+    const { child, pid } = await startChild(t);
+    const result = blocking
+      ? wk.killSync(pid, 'SIGINT', { trace: true })
+      : await wk.kill(pid, 'SIGINT', { trace: true, wait: 15000 });
+    assert.equal(delivered().length, 1, JSON.stringify(lines));
+    assert.equal(delivered()[0].pid, pid);
+    assert.equal(delivered()[0].method, result.method);
+    assert.equal(delivered()[0].signal, 'SIGINT');
+    assert.match(delivered()[0].text, /^\[windows-kill\] method=/);
+    await exited(child);
+  }
+  lines.length = 0;
+  const { child, pid } = await startChild(t);
+  wk.killSync(pid, 'SIGINT'); // not traced
+  assert.deepEqual(lines, []);
+  await exited(child);
+});
+
 test("SIGBREAK, by Node's signal number, blocking", options, async (t) => {
   const { child, pid, log } = await startChild(t, 'SIGBREAK');
   const result = wk.killSync(pid, 21, { wait: 15000 });

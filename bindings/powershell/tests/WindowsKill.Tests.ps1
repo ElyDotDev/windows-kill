@@ -150,7 +150,7 @@ Describe 'Send-ProcessSignal' {
         # Stand-ins for the CLI: each writes a trace line to stderr. One succeeds, the other fails.
         $line = '>&2 echo [windows-kill] method=stub'
         $sent = Join-Path $TestDrive 'wk-trace-stub.cmd'
-        Set-Content $sent -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', $line, 'echo {"ok":true,"pid":4,"ctrl_c_ignored":false}'
+        Set-Content $sent -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', $line, '>&2 echo [windows-kill] method=stub2', 'echo {"ok":true,"pid":4,"ctrl_c_ignored":false}'
         $failed = Join-Path $TestDrive 'wk-failing-stub.cmd'
         Set-Content $failed -Encoding Ascii -Value '@echo off', $line, 'exit /b 6'
         InModuleScope WindowsKill -Parameters @{ sent = $sent; failed = $failed } {
@@ -163,10 +163,12 @@ Describe 'Send-ProcessSignal' {
                 $shown | Should -BeNullOrEmpty
                 (Send-ProcessSignal 4 SIGINT -Method Helper, kernel32 -ForceAfter 0 -Trace -InformationVariable shown 6>$null).Ok | Should -BeTrue
                 Get-Content $argsFile | Should -Match '--method=helper,kernel32 --trace --force-after=0 4'
-                "$shown" | Should -Be '[windows-kill] method=stub'
+                # A record for each line, tagged.
+                $shown.MessageData | Should -Be '[windows-kill] method=stub', '[windows-kill] method=stub2'
+                $shown | ForEach-Object { $_.Tags | Should -Contain 'WindowsKill.Trace' }
                 (Send-ServiceStop x -ForceAfter 0 -Trace -InformationVariable shown 6>$null).Ok | Should -BeTrue
                 Get-Content $argsFile | Should -Match '--trace --force-after=0 "--service=x"'
-                "$shown" | Should -Be '[windows-kill] method=stub'
+                $shown.MessageData | Should -Be '[windows-kill] method=stub', '[windows-kill] method=stub2'
 
                 $script:Exe = $failed
                 { Send-ProcessSignal 4 SIGINT -Trace -ErrorAction Stop } | Should -Throw '*method=stub*'

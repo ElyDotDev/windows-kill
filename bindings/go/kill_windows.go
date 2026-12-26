@@ -271,6 +271,10 @@ var (
 	procVersionString  *syscall.Proc
 	procStatusString   *syscall.Proc
 	procReasonString   *syscall.Proc
+	procSetTrace       *syscall.Proc
+
+	traceMu       sync.Mutex
+	traceCallback uintptr // onTrace for the library, made once: Go never frees a callback
 )
 
 func load() error {
@@ -342,6 +346,7 @@ func open(path string) error {
 		"wk_version_string":   &procVersionString,
 		"wk_status_string":    &procStatusString,
 		"wk_reason_string":    &procReasonString,
+		"wk_set_trace":        &procSetTrace,
 	}
 	for name, proc := range procs {
 		if *proc, err = dll.FindProc(name); err != nil {
@@ -418,15 +423,41 @@ func unpack() (string, error) {
 }
 
 func cString(p uintptr) string {
-	ptr := *(*unsafe.Pointer)(unsafe.Pointer(&p)) // a C string the library owns, never freed
-	if ptr == nil {
-		return ""
+	return goString(*(**byte)(unsafe.Pointer(&p))) // a C string the library owns, never freed
+}
+
+// SetTrace gives the debug trace's lines (Options.Trace) to fn instead of stderr, for a program that has no stderr to
+// look at, such as a GUI program or a service; nil goes back to stderr. There is one for the whole process: it
+// replaces the one before. The error is the library's, when it can't be loaded. Added in 4.0.0-beta.22.
+//
+// fn runs during the call that sends, on its goroutine (the library calls back on the thread that goroutine is
+// making the call from), and on several at once when several goroutines send. A panic in it is recovered and
+// dropped: that line is lost, and the send goes on. It must not call this package (a traced send in it would call it
+// again), and should return quickly: the send waits for it, so the next process of a tree gets its signal later. A
+// send already running may still call the one before for a moment after SetTrace returns.
+func SetTrace(fn func(TraceEvent)) error {
+	if err := load(); err != nil {
+		return err
 	}
-	n := 0
-	for *(*byte)(unsafe.Add(ptr, n)) != 0 {
-		n++
+	traceMu.Lock() // both together, or two calls at once could leave them apart
+	defer traceMu.Unlock()
+	if fn == nil {
+		traceFn.Store(nil)
+		procSetTrace.Call(0, 0)
+		return nil
 	}
-	return string(unsafe.Slice((*byte)(ptr), n))
+	if traceCallback == 0 {
+		traceCallback = syscall.NewCallbackCDecl(onTrace)
+	}
+	traceFn.Store(&fn)
+	procSetTrace.Call(traceCallback, 0)
+	return nil
+}
+
+// onTrace is what the library calls: wk_trace_fn, __cdecl.
+func onTrace(event, _ uintptr) uintptr {
+	deliver(*(**traceEvent)(unsafe.Pointer(&event)))
+	return 0
 }
 
 func statusText(s Status) string {

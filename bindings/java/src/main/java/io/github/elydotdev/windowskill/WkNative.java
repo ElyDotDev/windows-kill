@@ -1,5 +1,6 @@
 package io.github.elydotdev.windowskill;
 
+import com.sun.jna.Callback;
 import com.sun.jna.Library;
 import com.sun.jna.Memory;
 import com.sun.jna.Native;
@@ -92,6 +93,32 @@ final class WkNative {
         String wk_status_string(int status);
 
         String wk_reason_string(int reason);
+
+        void wk_set_trace(TraceFn fn, Pointer context);
+    }
+
+    /** wk_trace_fn: __cdecl, as Library's functions are. */
+    public interface TraceFn extends Callback {
+        void invoke(Pointer event, Pointer context);
+    }
+
+    @Structure.FieldOrder({"structSize", "pid", "signal", "method", "outcome", "win32Error", "notes", "text"})
+    public static final class TraceEvent extends Structure {
+        public int structSize;
+        public int pid;
+        public int signal;
+        public int method;
+        public int outcome;
+        public int win32Error;
+        public int notes;
+        public Pointer text;
+
+        public TraceEvent() {}
+
+        public TraceEvent(Pointer p) {
+            super(p);
+            read();
+        }
     }
 
     @Structure.FieldOrder({"structSize", "methods", "flags", "closeEndMs"})
