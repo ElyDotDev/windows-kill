@@ -1,6 +1,8 @@
 """The windows-kill command: `python -m windows_kill`, and the `windows-kill` script pip installs. Windows only.
 
-The same arguments, messages and exit codes as windows-kill.exe, through this package's kill and kill_tree.
+The same arguments, exit codes and --json output as windows-kill.exe, through this package's kill and kill_tree. The
+messages follow the exe's, but some errors are worded differently. Unlike the exe, it doesn't turn on the debug
+privilege.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from ._api import (
     _describe,
     _finish_tree,
     _prepare,
+    _send,
     _tree,
     kill,
     kill_tree,
@@ -58,6 +61,15 @@ _EXIT_CODES = {
     "not-attached": 5,
     "method-unavailable": 6,
     "system": 7,
+}
+# The library's wk_status_string, which the exe prints, for the statuses of a send that failed.
+_STATUS_TEXT = {
+    "invalid-argument": "invalid argument",
+    "no-such-process": "no such process",
+    "permission": "permission denied",
+    "not-attached": "target is not attached to a console",
+    "method-unavailable": "no delivery method succeeded",
+    "system": "system error",
 }
 _USAGE = 1
 _STILL_RUNNING = 8
@@ -216,6 +228,18 @@ def _report(result: KillResult) -> None:
                 "once (0xC000013A), without asking it to save. -SIGTERM asks it to close.",
                 file=sys.stderr,
             )
+    elif result.status == "no-such-process":
+        print("Error: Pid doesn't exist.", file=sys.stderr)
+    elif result.status == "permission":
+        print("Not enough permission to send the signal.", file=sys.stderr)
+    elif result.status == "not-attached":
+        print("Error: the target process isn't attached to a console this tool can reach.", file=sys.stderr)
+    elif result.reason == "others-on-console":
+        print(
+            "Error: the target can't be signaled alone, and other processes share its console. --allow-console-wide "
+            "signals all of them (try --trace).",
+            file=sys.stderr,
+        )
     elif result.reason == "flag-required" and result.signal == "SIGKILL":
         print("Error: -SIGKILL needs --allow-terminate.", file=sys.stderr)
     elif result.reason == "flag-required" and result.signal == "SIGTERM":
@@ -229,6 +253,8 @@ def _report(result: KillResult) -> None:
             " message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).",
             file=sys.stderr,
         )
+    elif result.status != "method-unavailable" and result.pid != 0:  # pid 0: a tree's entry for no process
+        print(f"Error: {_STATUS_TEXT[result.status]} (win32 error {result.win32_error})", file=sys.stderr)
     else:
         print(f"Error: {_describe(result)}.", file=sys.stderr)
 
@@ -252,31 +278,6 @@ def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -
         print(f"Process {result.pid} is still running after {wait_ms} ms.")
 
 
-def _not_allowed(pid: int, methods: object) -> KillResult:
-    """-SIGKILL without --allow-terminate: refused, as the exe's library refuses it.
-
-    With a --method list that lacks terminate, the flag alone wouldn't help.
-    """
-    helps = methods is None or (isinstance(methods, list) and "terminate" in methods)
-    return KillResult(
-        ok=False,
-        requested=False,
-        pid=pid,
-        signal="SIGKILL",
-        method=None,
-        status="method-unavailable",
-        reason="flag-required" if helps else "not-supported",
-        win32_error=0,
-        others_may_have_received=False,
-        process_not_ended=False,
-        ctrl_c_ignored=False,
-        sent_break=False,
-        gui_program=False,
-        exited=None,
-        forced=False,
-    )
-
-
 def _run_exists(pid: int, as_json: bool) -> int:
     """-0: whether the process exists; nothing is sent."""
     result = dataclasses.replace(kill(pid, 0, reject=False), signal="0", method=None)
@@ -297,11 +298,22 @@ def _run_one(
     pid: int, sig: str, wait_ms: int | None, force_after_ms: int | None, options: dict[str, object], as_json: bool
 ) -> int:
     allowed = options.pop("allow_terminate")
+    wait = None if wait_ms is None else wait_ms / 1000
     if sig == "SIGKILL" and not allowed:
-        found = kill(pid, 0, reject=False)  # as the executable: a missing process is reported first
-        result = _not_allowed(pid, options.get("methods")) if found.ok else dataclasses.replace(found, signal=sig)
+        # As the executable: sent without the terminate flag that naming SIGKILL sets in kill, so the library
+        # refuses it, with --method and --trace as given.
+        request = _prepare(
+            pid,
+            sig,
+            wait=wait,
+            tree=False,
+            methods=options.pop("methods", None),
+            trace=options.pop("trace", False),
+            **options,  # type: ignore[arg-type,unused-ignore]
+        )
+        request.flags &= ~_FLAG_ALLOW_TERMINATE
+        result = _send(pid, request)
     else:
-        wait = None if wait_ms is None else wait_ms / 1000
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]
     code = _EXIT_CODES[result.status]
     if _not_ended(result) or (wait_ms is not None and result.ok and result.exited is False):
@@ -312,6 +324,8 @@ def _run_one(
     _report(result)
     if wait_ms is not None and result.ok and not _not_ended(result):
         _report_wait(result, wait_ms, force_after_ms)
+    elif wait_ms is not None and not result.ok:
+        print(f"--wait not applied: the signal was not sent (status {_STATUS_TEXT[result.status]}).", file=sys.stderr)
     return code
 
 

@@ -99,6 +99,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Python package
 - `stop_service_async` is `stop_service`, awaitable, as `kill_async` is `kill`.
+- The `windows-kill` command prints `--wait not applied: the signal was not sent (status …)` when a send with `--wait` or `--force-after` fails, and the exe's lines for a missing process (`Error: Pid doesn't exist.`), a refusal, a target without a console it can reach, others on its console, and a system error. `-SIGKILL` without `--allow-terminate` goes to the library as the exe's does, so `--method` and `--trace` apply; they were ignored. Its README no longer promises the exe's exact messages, and says that it doesn't turn on the debug privilege.
 - **Breaking:** `wait` with signal `0` raises `ValueError` on every platform, as it did on Windows. On Linux and macOS it waited for the process to exit; to do that, poll `kill(pid, 0)`.
 - The `windows-kill` command exits with 8 for a process that is still running only when `--wait` or `--force-after` asked for a wait, as `windows-kill.exe` does. With `--end-batch-prompt` and no wait, it could exit with 8 for a `cmd.exe` that it had just ended.
 - **Breaking:** the fields of `KillResult`, `KillTreeEntry`, `KillTreeResult` and `StopServiceResult` go by name only, to create one or in a `match` pattern, so that a later 4.x can add fields anywhere. Reading them is unchanged.
