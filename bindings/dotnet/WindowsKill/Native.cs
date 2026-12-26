@@ -172,9 +172,13 @@ internal static partial class Native
         public IntPtr Text;
     }
 
+    /// <summary>wk_trace_fn.</summary>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate void TraceFn(IntPtr traceEvent, IntPtr context);
+
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static unsafe partial void wk_set_trace(delegate* unmanaged[Cdecl]<TraceEvent*, IntPtr, void> fn, IntPtr context);
+    internal static partial void wk_set_trace(IntPtr fn, IntPtr context);
 
     internal static string Text(IntPtr s) => Marshal.PtrToStringAnsi(s) ?? "";
 }

@@ -741,36 +741,39 @@ public static class ProcessKiller
     /// should return quickly: the send waits for it, so the next process of a tree gets its signal later. A send
     /// already running may still call the one before for a moment after this returns.</para></summary>
     /// <exception cref="InvalidOperationException">windows_kill.dll is another version than the package.</exception>
-    public static unsafe void SetTrace(Action<TraceEvent>? callback)
+    public static void SetTrace(Action<TraceEvent>? callback)
     {
         ThrowIfVersionProblem();
         lock (TraceLock) // both together, or two calls at once could leave them apart
         {
             _trace = callback;
-            Native.wk_set_trace(callback != null ? &OnTrace : null, IntPtr.Zero);
+            Native.wk_set_trace(callback != null ? OnTracePointer : IntPtr.Zero, IntPtr.Zero);
         }
     }
 
-    // What the library calls, on the thread that sends. No exception may leave it: the library is in the middle of a
-    // send, and the runtime would end the process.
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
-    private static unsafe void OnTrace(Native.TraceEvent* e, IntPtr context)
+    // What the library calls, kept for good: a send already under way may still call it after SetTrace(null).
+    private static readonly Native.TraceFn OnTraceDelegate = OnTrace;
+    private static readonly IntPtr OnTracePointer = Marshal.GetFunctionPointerForDelegate(OnTraceDelegate);
+
+    // On the thread that sends. No exception may leave it: the library is in the middle of a send.
+    private static void OnTrace(IntPtr traceEvent, IntPtr context)
     {
         var callback = _trace;
         if (callback == null)
             return; // taken away since this line began
         try
         {
+            var e = Marshal.PtrToStructure<Native.TraceEvent>(traceEvent);
             callback(new TraceEvent
             {
-                ProcessId = (int)e->Pid,
-                Signal = e->Signal == 0 ? null : (Signal)e->Signal,
-                Method = (Methods)e->Method,
-                Outcome = (TraceOutcome)e->Outcome,
-                Win32Error = (int)e->Win32Error,
-                OthersMayHaveReceived = (e->Notes & Native.NoteOthersMayHaveReceived) != 0,
-                ProcessNotEnded = (e->Notes & Native.NoteProcessNotEnded) != 0,
-                Text = Marshal.PtrToStringUTF8(e->Text) ?? "",
+                ProcessId = (int)e.Pid,
+                Signal = e.Signal == 0 ? null : (Signal)e.Signal,
+                Method = (Methods)e.Method,
+                Outcome = (TraceOutcome)e.Outcome,
+                Win32Error = (int)e.Win32Error,
+                OthersMayHaveReceived = (e.Notes & Native.NoteOthersMayHaveReceived) != 0,
+                ProcessNotEnded = (e.Notes & Native.NoteProcessNotEnded) != 0,
+                Text = Marshal.PtrToStringUTF8(e.Text) ?? "",
             });
         }
         catch (Exception)
