@@ -275,7 +275,16 @@ void test_open_matching_finds() {
         CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == a.dwProcessId);
         m = wk_match{};
         m.command_line = token.c_str();
-        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == b.dwProcessId);
+        const wk_status by_text = match_pids(m, pids);
+        CHECK(by_text == WK_OK && pids.size() == 1 && pids[0] == b.dwProcessId);
+        if (by_text != WK_OK || pids.size() != 1) {
+            std::printf("command line search: status %d, %u found (the copy is %lu):", static_cast<int>(by_text),
+                        static_cast<unsigned>(pids.size()), b.dwProcessId);
+            for (const std::uint32_t pid : pids) {
+                std::printf(" %u", pid);
+            }
+            std::printf("\n");
+        }
         m.name = name.c_str();
         m.path = first.c_str(); /* every field must match: the token is the other copy's */
         CHECK(match_pids(m, pids) == WK_OK && pids.empty());

@@ -496,7 +496,12 @@ bool process_command_line(void* process, std::wstring& out) {
         if (status >= 0) {
             UnicodeString text{};
             std::memcpy(&text, buffer.data(), sizeof(text));
-            out.assign(text.buffer, text.length / sizeof(wchar_t)); /* it points into `buffer` */
+            const auto at = reinterpret_cast<std::uintptr_t>(text.buffer);
+            const auto start = reinterpret_cast<std::uintptr_t>(buffer.data());
+            if (at < start + sizeof(text) || at + text.length > start + buffer.size()) {
+                return false; /* it should point into `buffer`, after the UNICODE_STRING */
+            }
+            out.assign(text.buffer, text.length / sizeof(wchar_t));
             return true;
         }
         if (needed <= buffer.size()) {
