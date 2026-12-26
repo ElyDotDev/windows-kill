@@ -500,7 +500,7 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk-cli wk_ctrl_child wk_end_failed_helper)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
         wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
-        # The target of tests/sync_experiment.ps1: run by hand on a VM and by one CI step, not by CTest.
+        # The target of tests/sync_experiment.ps1, which is run by hand (CONTRIBUTING.md), not by CTest or CI.
         wk_test_program(wk_sync_target SOURCES tests/integration/sync_target.cpp)
         wk_test_program(wk_explain_test LIBRARY SOURCES tests/integration/explain_test.cpp
                         DEPENDS wk-cli wk_ctrl_child wk_gui_child)

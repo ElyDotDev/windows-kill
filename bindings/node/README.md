@@ -111,6 +111,8 @@ Off Windows, every signal `process.kill` accepts.
 
 > **Ctrl+C that does nothing?** A process started in a new process group without a console of its own ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. The result's `ctrlCIgnored` is then true (when it can be read). Send `SIGBREAK` to those, or pass `breakIfCtrlCIgnored: true` to have it sent in that case.
 
+> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `forceAfter` and `killTree` send it nothing and report `permission` (`EPERM`); in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md#what-you-can-expect).
+
 ### Options
 
 | Option | Type | |
