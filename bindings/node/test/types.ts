@@ -2,6 +2,7 @@
 // meet an error, so a type that grows too loose fails here as surely as one that grows too strict.
 import { spawn } from 'node:child_process';
 import {
+  exists,
   kill,
   killSync,
   killTree,
@@ -69,6 +70,8 @@ async function accepted(): Promise<void> {
     use(listed, none);
   }
   await killTree(1234, 'SIGINT', { allowConsoleWide: false, closeEndsProcess: false });
+  const alive: boolean = windowsKill.exists(1234) && exists({ pid: 1234 });
+  use(alive);
   const stopped = windowsKill.stopServiceSync('Spooler', { reject: false });
   if (stopped.ok) {
     const asked: 'ok' | 'requested' = stopped.status;

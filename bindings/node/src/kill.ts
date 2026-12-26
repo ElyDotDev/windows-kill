@@ -1143,6 +1143,23 @@ export function killSync(target: KillTarget, signal: KillSignal = 'SIGTERM', opt
 }
 
 /**
+ * Whether the process exists, as POSIX kill(pid, 0) tells; nothing is sent. killSync(target, 0) as a boolean: true
+ * also for a process this account may not open (another user's, or an elevated one). Throws a WindowsKillError for a
+ * PID Windows never gives out (either of its two low bits set) or an open that failed otherwise. The answer can be out
+ * of date at once: the process may exit. Off Windows, process.kill(pid, 0). Added in 4.0.0-beta.22.
+ */
+export function exists(target: KillTarget): boolean {
+  const result = sendBlocking(target, 0, undefined);
+  if (result.status === 'ok' || result.status === 'permission') {
+    return true;
+  }
+  if (result.status === 'no-such-process') {
+    return false;
+  }
+  throw errorFor(result) ?? new WindowsKillError('ERR_WINDOWS_KILL_SYSTEM', 'kill: no answer', result.pid, result);
+}
+
+/**
  * Before a tree is looked for: the library's signal number to go on, or the result when nothing can be
  * sent. Off Windows it throws ENOTSUP for a signal that trees take, reject or not: there is no tree to report on.
  */

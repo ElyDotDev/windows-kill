@@ -50,10 +50,10 @@ Wondering how it differs from `taskkill`, `os.kill`, `process.kill` or `tree-kil
 Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
 ## Using the command line
-It works like POSIX `kill`: a signal and a PID. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, and so on.
+It works like POSIX `kill`: a signal and a PID. Signal names go in any case, with or without `SIG`, and after `-s`. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, and so on.
 
 ```bash
-windows-kill -SIGINT 4320       # Ctrl+C          (or -2)
+windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
 windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -21)
 windows-kill -SIGCLOSE 4320     # console close
 windows-kill -SIGSHUTDOWN 4320  # shutdown event

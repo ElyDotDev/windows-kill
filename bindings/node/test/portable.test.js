@@ -1,7 +1,8 @@
 // Runs on every platform: the package's shape, argument checks, and off Windows the process.kill path.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +16,7 @@ const pkg = /** @type {{ version: string }} */ (
 );
 
 test('exports', () => {
-  for (const name of ['kill', 'killSync', 'killTree', 'killTreeSync', 'stopService', 'stopServiceSync']) {
+  for (const name of ['exists', 'kill', 'killSync', 'killTree', 'killTreeSync', 'stopService', 'stopServiceSync']) {
     assert.equal(typeof wk[name], 'function', name);
   }
   assert.equal(typeof wk.WindowsKillError, 'function');
@@ -26,6 +27,7 @@ test('exports', () => {
 test('require() loads the same module', () => {
   const required = /** @type {typeof wk} */ (createRequire(import.meta.url)('windows-kill'));
   assert.equal(required.kill, wk.kill);
+  assert.equal(required.exists, wk.exists);
   assert.equal(required.version, pkg.version);
 });
 
@@ -548,6 +550,18 @@ test('on Windows, the addon is not asked for an exited ChildProcess', () => {
     [all('invalid-argument'), all('invalid-argument'), all('no-such-process'), all('no-such-process')],
     stderr,
   );
+});
+
+test('exists is signal 0 as a boolean', async () => {
+  assert.equal(wk.exists(process.pid), true); // this process: nothing is sent, so the test goes on
+  assert.equal(wk.exists(noSuchPid), false);
+  const ended = spawn(process.execPath, ['-e', '']);
+  await once(ended, 'exit');
+  assert.equal(wk.exists(ended), false); // an exited ChildProcess: its PID may be another process's now
+  assert.throws(() => wk.exists(0), { code: 'ERR_OUT_OF_RANGE' });
+  if (isWindows) {
+    assert.throws(() => wk.exists(noSuchPid + 1), { code: 'EINVAL' }); // a PID Windows never gives out
+  }
 });
 
 test('killTree refuses signal 0, and names the signal it does not take', async () => {

@@ -26,25 +26,28 @@ from ._api import (
 from ._native import NativeLoadError
 from ._version import LIBRARY_VERSION
 
-_SIGNALS = {
-    "-0": "0",
-    "-SIGBREAK": "SIGBREAK",
-    "-21": "SIGBREAK",
-    "-SIGINT": "SIGINT",
-    "-2": "SIGINT",
-    "-SIGCLOSE": "SIGCLOSE",
-    "-SIGSHUTDOWN": "SIGSHUTDOWN",
-    "-SIGTERM": "SIGTERM",
-    "-15": "SIGTERM",
-    "-SIGKILL": "SIGKILL",
-    "-9": "SIGKILL",
-}
+# What follows the dash of -SIGNAL, or the argument of -s: a number as written (2, not 02), or a name, which
+# _signal_for takes in any case, with or without SIG, as POSIX kill does.
+_NUMBERS = {"0": "0", "21": "SIGBREAK", "2": "SIGINT", "15": "SIGTERM", "9": "SIGKILL"}
+_NAMES = ("SIGBREAK", "SIGINT", "SIGCLOSE", "SIGSHUTDOWN", "SIGTERM", "SIGKILL")
 # Numbers that name another signal elsewhere (and were ours before 4.0.0-beta.22): refused, with what to use.
 _OLD_NUMBERS = {
-    "-1": "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21",
-    "-3": "SIGQUIT on Linux and macOS; the nearest here is Ctrl+Break, -SIGBREAK. The console close event is -SIGCLOSE",
-    "-6": "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN",
+    "1": "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21",
+    "3": "SIGQUIT on Linux and macOS; the nearest here is Ctrl+Break, -SIGBREAK. The console close event is -SIGCLOSE",
+    "6": "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN",
 }
+
+
+def _signal_for(text: str) -> str | None:
+    if text in _NUMBERS:
+        return _NUMBERS[text]
+    if not text.isascii():  # str.upper() turns some other letters into ASCII ones (U+017F into "S")
+        return None
+    upper = text.upper()
+    name = upper[3:] if upper.startswith("SIG") else upper
+    return f"SIG{name}" if name and f"SIG{name}" in _NAMES else None
+
+
 _METHODS = ("helper", "kernel32", "window", "terminate")
 _EXIT_CODES = {
     "ok": 0,
@@ -81,6 +84,8 @@ Options:
   -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)
   -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it
                      exists but this account can't open it. Only --json goes with it
+  -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,
+                     or -s 0. Names go in any case, with or without SIG: -INT, -int
   --method=LIST      methods to try: helper, kernel32, window, terminate.
                      The list is used as given; --allow-* adds a method only without it
   --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows
@@ -481,7 +486,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     tree = children = as_json = False
     service: str | None = None
     options: dict[str, object] = {"allow_terminate": False}
-    for arg in args:
+    rest = iter(args)
+    for arg in rest:
         if arg == "-h":
             print(_version())
             print(_HELP)
@@ -543,13 +549,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif arg.startswith("--"):  # every signal name has one dash
             return _usage(f"Unknown option {arg}. A value goes after =, as in --wait=5000.")
         elif arg.startswith("-"):
-            if arg in _OLD_NUMBERS:
-                return _usage(f"Signal type {arg} not supported: {arg} is {_OLD_NUMBERS[arg]}.")
-            if arg not in _SIGNALS:
-                return _usage(f"Signal type {arg} not supported.")
+            # -s NAME as POSIX kill takes it: a name, or 0. -s never means anything else.
+            after_s = arg == "-s"
+            text = next(rest, None) if after_s else arg[1:]
+            if text is None:
+                return _usage("-s needs a signal name, as in -s INT.")
+            shown = f"-s {text}" if after_s else arg
+            found = _signal_for(text)
+            if text in _OLD_NUMBERS:
+                number = text if after_s else arg
+                return _usage(f"Signal type {shown} not supported: {number} is {_OLD_NUMBERS[text]}.")
+            if found is not None and after_s and found != "0" and text in _NUMBERS:
+                return _usage(
+                    f"Signal type {shown} not supported: -s takes a name, as POSIX kill does (-s {found[3:]}), "
+                    f"or 0. A number goes alone: {'-' + text}."
+                )
+            if found is None:
+                return _usage(f"Signal type {shown} not supported.")
             if sig is not None:
                 return _usage("Only one signal type can be given.")
-            sig = _SIGNALS[arg]
+            sig = found
         elif pid_text is not None:
             return _usage("Only one pid can be given.")
         else:

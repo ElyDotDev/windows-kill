@@ -9,6 +9,7 @@
  *   -SIGSHUTDOWN       shutdown event (CTRL_SHUTDOWN_EVENT), to the target only
  *   -SIGTERM | -15     graceful close: WM_CLOSE to the app's windows, or a close event to a console app
  *   -SIGKILL | -9      forced kill: TerminateProcess (needs --allow-terminate)
+ *   -s NAME            the signal by name (-s INT, -s SIGINT, -s 0); names in any case, with or without SIG
  *   -l                 list signals (alone)
  *   -h                 help, with the version
  *   --version          print the version
@@ -133,18 +134,38 @@ constexpr OldNumber kOldNumbers[] = {
     {"-6", "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN"},
 };
 
+/* ASCII only, so no locale can change what a signal name matches. */
+bool same_ignoring_case(const char* a, const char* b) {
+    const auto upper = [](char c) {
+        return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+    };
+    for (; *a != '\0' && upper(*a) == upper(*b); ++a, ++b) {
+    }
+    return upper(*a) == upper(*b);
+}
+
+/*
+ * The signal `text` names: what follows the dash of -SIGNAL, or the argument of -s. A number as written (2, not 02),
+ * or a name in any case, with or without SIG, as POSIX kill takes it: INT, int, SIGINT, sigint.
+ */
 const SignalName* find_signal(const char* text) {
+    const char* name =
+        (text[0] == 'S' || text[0] == 's') && (text[1] == 'I' || text[1] == 'i') && (text[2] == 'G' || text[2] == 'g')
+            ? text + 3
+            : text;
     for (const SignalName& s : kSignals) {
-        if (std::strcmp(text, s.long_name) == 0 || (s.short_name != nullptr && std::strcmp(text, s.short_name) == 0)) {
+        if ((s.short_name != nullptr && std::strcmp(text, s.short_name + 1) == 0) ||
+            (s.long_name[1] == 'S' && *name != '\0' && same_ignoring_case(name, s.long_name + 4))) {
             return &s;
         }
     }
     return nullptr;
 }
 
+/* `text` as find_signal takes it. */
 const char* old_number_hint(const char* text) {
     for (const OldNumber& o : kOldNumbers) {
-        if (std::strcmp(text, o.arg) == 0) {
+        if (std::strcmp(text, o.arg + 1) == 0) {
             return o.hint;
         }
     }
@@ -240,6 +261,8 @@ void print_help() {
                 "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
                 "  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it\n"
                 "                     exists but this account can't open it. Only --json goes with it\n"
+                "  -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,\n"
+                "                     or -s 0. Names go in any case, with or without SIG: -INT, -int\n"
                 "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
                 "                     The list is used as given; --allow-* adds a method only without it\n"
                 "  --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows\n"
@@ -1100,14 +1123,30 @@ int run(int argc, char* argv[]) {
             return kUsage;
         }
         if (arg[0] == '-') {
-            const SignalName* found = find_signal(arg);
-            const char* hint = found == nullptr ? old_number_hint(arg) : nullptr;
+            /* -s NAME as POSIX kill takes it: a name, or 0. -s never means anything else. */
+            const bool after_s = std::strcmp(arg, "-s") == 0;
+            if (after_s && ++i == argc) {
+                std::fprintf(stderr, "-s needs a signal name, as in -s INT. Use -h for help.\n");
+                return kUsage;
+            }
+            const char* text = after_s ? argv[i] : arg + 1;
+            const std::string shown = after_s ? std::string("-s ") + text : std::string(arg);
+            const SignalName* found = find_signal(text);
+            const char* hint = found == nullptr ? old_number_hint(text) : nullptr;
             if (hint != nullptr) {
-                std::fprintf(stderr, "Signal type %s not supported: %s is %s. Use -h for help.\n", arg, arg, hint);
+                std::fprintf(stderr, "Signal type %s not supported: %s is %s. Use -h for help.\n", shown.c_str(),
+                             after_s ? text : arg, hint);
+                return kUsage;
+            }
+            if (found != nullptr && after_s && found->sig != 0 && text[0] >= '0' && text[0] <= '9') {
+                std::fprintf(stderr,
+                             "Signal type %s not supported: -s takes a name, as POSIX kill does (-s %s), or 0. "
+                             "A number goes alone: %s. Use -h for help.\n",
+                             shown.c_str(), found->long_name + 4, found->short_name);
                 return kUsage;
             }
             if (found == nullptr) {
-                std::fprintf(stderr, "Signal type %s not supported. Use -h for help.\n", arg);
+                std::fprintf(stderr, "Signal type %s not supported. Use -h for help.\n", shown.c_str());
                 return kUsage;
             }
             if (signal != nullptr) {

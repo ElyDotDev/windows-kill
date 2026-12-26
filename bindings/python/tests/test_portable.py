@@ -315,6 +315,20 @@ def test_cancelling_the_task_ends_the_wait(pids: list[int]) -> None:
     assert process.poll() is None, "still running (a killed, unreaped child would still answer signal 0)"
 
 
+def test_exists_is_signal_0_as_a_bool() -> None:
+    assert wk.exists(os.getpid()) is True  # this process: nothing is sent, so this test goes on
+    assert wk.exists(NO_SUCH_PID) is False
+    ended = subprocess.Popen([sys.executable, "-c", "pass"])
+    ended.wait()
+    assert wk.exists(ended) is False  # an exited Popen: its PID may be another process's now
+    with pytest.raises(ValueError, match="positive integer"):
+        wk.exists(0)
+    if IS_WINDOWS:
+        with pytest.raises(wk.WindowsKillError) as caught:
+            wk.exists(NO_SUCH_PID + 1)  # a PID Windows never gives out
+        assert caught.value.code == "EINVAL"
+
+
 def run_command(*args: str) -> tuple[int, str, str]:
     done = subprocess.run([sys.executable, "-m", "windows_kill", *args], capture_output=True, text=True, check=False)
     return done.returncode, done.stdout, done.stderr
@@ -1147,6 +1161,67 @@ def test_the_command_takes_the_numbers_that_mean_the_same_elsewhere(
     assert "\t(21) (SIGBREAK) :" in listed
     assert "\t(SIGCLOSE) :" in listed
     assert "\t(SIGSHUTDOWN) :" in listed
+
+
+def test_the_command_takes_names_in_any_case_and_after_s(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent: list[object] = []
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        sent.append(sig)
+        return a_result()
+
+    monkeypatch.setattr(cli, "kill", stand_in)
+
+    def exists_stand_in(pid: int, as_json: bool) -> int:
+        sent.append("0")
+        return 0
+
+    monkeypatch.setattr(cli, "_run_exists", exists_stand_in)
+    for args, name in (
+        (["-int"], "SIGINT"),
+        (["-Int"], "SIGINT"),
+        (["-INT"], "SIGINT"),
+        (["-sigint"], "SIGINT"),
+        (["-SiGbReAk"], "SIGBREAK"),
+        (["-term"], "SIGTERM"),
+        (["-close"], "SIGCLOSE"),
+        (["-SigShutdown"], "SIGSHUTDOWN"),
+        (["-Kill", "--allow-terminate"], "SIGKILL"),
+        (["-s", "INT"], "SIGINT"),
+        (["-s", "sigint"], "SIGINT"),
+        (["-s", "Break"], "SIGBREAK"),
+        (["-s", "SIGCLOSE"], "SIGCLOSE"),
+        (["-s", "0"], "0"),
+    ):
+        assert main([*args, "4"]) == 0, args
+        assert sent[-1] == name, args
+    count = len(sent)
+    capsys.readouterr()
+    for args, message in (
+        (
+            ["-s", "21"],
+            "Signal type -s 21 not supported: -s takes a name, as POSIX kill does (-s BREAK), or 0. "
+            "A number goes alone: -21.",
+        ),
+        (["-s", "2"], "(-s INT), or 0. A number goes alone: -2."),
+        (["-s"], "-s needs a signal name, as in -s INT."),
+        (["-s", "FOO"], "Signal type -s FOO not supported."),
+        (["-s", "1"], "Signal type -s 1 not supported: 1 is SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK"),
+        (["-s", "3"], "Signal type -s 3 not supported: 3 is SIGQUIT on Linux and macOS"),
+        (["-s", "6"], "Signal type -s 6 not supported: 6 is SIGABRT on Linux and macOS"),
+        (["-s", "INT", "-TERM"], "Only one signal type can be given."),
+        (["-SIG"], "Signal type -SIG not supported."),
+        (["-SIGSIGINT"], "Signal type -SIGSIGINT not supported."),
+        (["-S", "INT"], "Signal type -S not supported."),
+        (["-HUP"], "Signal type -HUP not supported."),
+        (["-\u017fIGINT"], "not supported."),  # U+017F: its upper() is "S"; the C command line takes ASCII only
+        (["-02"], "Signal type -02 not supported."),
+    ):
+        assert main([*args, "4"] if args != ["-s"] else args) == 1, args
+        assert message in capsys.readouterr().err, args
+    assert len(sent) == count
 
 
 @pytest.mark.parametrize(
