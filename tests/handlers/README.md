@@ -4,6 +4,7 @@ How real programs react to each signal, and whether the recipes in [docs/recipes
 
 - **The probes** are one small program per runtime. Each writes what ran (a handler, a `finally`, an exit hook) to the file that `PROBE_LOG` names, and ends by itself after 15 seconds.
 - **`run.ps1`** starts each probe in a console of its own, with Ctrl+C turned back on first, and sends it `SIGINT`, `SIGBREAK`, `SIGCLOSE`, `SIGTERM`, `SIGSHUTDOWN` and `SIGCLOSE` with `--close-ends-process`. It records what the probe logged, how it ended, the Windows build and each runtime's version. For the probes it only records; a recipe passes or fails.
+- **The "sender" cases** start a console program and a window in the desktop session, as the others, and send them signals from that session and from session 0: over SSH, from a scheduled task as SYSTEM (where services run), and from one as the user that runs whether the user is logged on or not. `run-vm.sh` starts `relay.ps1` in those three places; it runs windows-kill for `run.ps1` and sends only to a process in another user session. Without `run-vm.sh`, these cases end with "no answer from relay".
 - **The recipes** are taken from docs/recipes.md itself: the `windows-kill` lines and the JavaScript blocks run as they are written there (`recipe.mjs`). The Python steps of the MCP recipe are in `mcp.py`. `session.mjs` keeps a PowerShell or Python session on a pipe, as an agent does, and sends the session recipe's line to it.
 
 It signals only processes that it started itself, by the PID that Windows gave it for them. Each runs in a job object, which ends it and everything it started when its case is over, or when the script ends, however that happens.
@@ -45,4 +46,5 @@ Some cases run only where what they need is there, and are left out elsewhere, o
 - The last step of the MCP recipe (`SIGKILL`, after a Ctrl+C that couldn't be sent).
 - `uvx`: only `npx` and `npm run` start servers here.
 - A shell session in a pseudoconsole: `session.mjs` talks to its shell through pipes.
+- A real service: the task as SYSTEM runs in the same session, with the same rights. And a target in session 0, signaled from the desktop.
 - Unless it runs elevated: a service's children (the case installs a service of its own), and a scheduled task that logs on by itself (S4U; the task then runs in the user's session instead). PostgreSQL, in turn, refuses to run elevated.
