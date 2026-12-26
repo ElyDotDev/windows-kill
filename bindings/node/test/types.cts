@@ -17,12 +17,13 @@ function accepted(): void {
   const isError = (error: unknown): error is wk.WindowsKillError => error instanceof wk.WindowsKillError;
   const version: string = wk.version;
   const alive: boolean = wk.exists(1234);
+  const explained: wk.KillExplanation = wk.explain(1234, 'SIGINT');
   // oxlint-disable-next-line typescript/no-deprecated -- the 0.3 interface
   const legacyKill: (pid: number, signal?: string | number) => boolean = wk({ replaceNodeKill: false, warmUp: true });
   // @ts-expect-error not a 0.3 option
   // oxlint-disable-next-line typescript/no-deprecated -- the 0.3 interface
   wk({ replace: true });
-  use(result, options, tree, code, isError, version, alive, legacyKill);
+  use(result, options, tree, code, isError, version, alive, explained, legacyKill);
 }
 
 export = accepted;

@@ -519,6 +519,68 @@ class ProcessKillerTest {
         assertTrue(e.getMessage().startsWith("windows-kill: "), e.getMessage());
     }
 
+    /** wk_explanation is the header's 4.0 layout, and a successful explanation maps as the library filled it. */
+    @Test
+    void anExplanationIsTheLibrarys() {
+        WkNative.Explanation e = new WkNative.Explanation();
+        assertEquals(88, e.size()); // WK_EXPLANATION_SIZE_4_0
+        e.status = WkNative.STATUS_REQUESTED;
+        e.method = Method.KERNEL32.bit;
+        e.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK | WkNative.NOTE_GUI_PROGRAM;
+        e.machine = 0x8664;
+        e.subsystem = 3;
+        e.ignoresCtrlC = 1;
+        e.kernel32.check = 2;
+        e.helper.check = 3;
+        e.helper.reason = 4;
+        e.window.check = 3;
+        e.window.win32Error = 5;
+        KillExplanation x = ProcessKiller.explained(e, 1236);
+        assertNull(x.error());
+        KillResult r = x.result();
+        assertEquals(1236, r.pid());
+        assertEquals(Method.KERNEL32, r.method());
+        assertTrue(r.requested() && r.ctrlCIgnored() && r.sentBreak() && r.guiProgram());
+        assertNull(r.exited());
+        assertEquals(0x8664, x.machine());
+        assertEquals(3, x.subsystem());
+        assertEquals(Boolean.TRUE, x.ignoresCtrlC());
+        assertNull(x.othersOnConsole());
+        assertEquals(KillCheck.UNSURE, x.kernel32().check());
+        assertEquals(KillCheck.REFUSED, x.helper().check());
+        assertEquals(KillReason.SHARED_CONSOLE, x.helper().reason());
+        assertEquals(5, x.window().win32Error());
+        assertEquals(KillCheck.NOT_TRIED, x.terminate().check());
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void explainSaysWhatASendWouldDoAndSendsNothing() throws Exception {
+        long pid = startTarget();
+        KillExplanation e = ProcessKiller.explain(pid, Signal.INT);
+        assertNull(e.error(), e.toString());
+        assertEquals(pid, e.result().pid());
+        assertEquals(Method.KERNEL32, e.result().method());
+        // Unsure through a helper: a 64-bit ping from a 32-bit JVM.
+        assertTrue(
+                EnumSet.of(KillCheck.PASSED, KillCheck.UNSURE)
+                        .contains(e.kernel32().check()),
+                e.toString());
+        assertEquals(KillCheck.NOT_TRIED, e.terminate().check());
+        assertEquals(3, e.subsystem());
+        assertNull(e.othersOnConsole());
+        assertTrue(e.machine() != 0);
+        KillExplanation killing = ProcessKiller.explain(pid, Signal.KILL);
+        assertEquals(Method.TERMINATE, killing.result().method());
+        assertEquals(KillCheck.PASSED, killing.terminate().check());
+        KillExplanation gone = ProcessKiller.explain(0x7FFFFFF0L, Signal.INT);
+        assertEquals(KillStatus.NO_SUCH_PROCESS, gone.error().status());
+        assertEquals(KillCheck.NOT_TRIED, gone.kernel32().check());
+        assertThrows(IllegalArgumentException.class, () -> ProcessKiller.explain(0, Signal.INT));
+        Thread.sleep(500);
+        assertTrue(target.isAlive(), "nothing was sent");
+    }
+
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void existsTellsWhetherAProcessExists() throws IOException {

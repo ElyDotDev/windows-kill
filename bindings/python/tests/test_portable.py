@@ -145,10 +145,87 @@ def test_results_are_frozen() -> None:
 
 def test_result_fields_go_by_name_only() -> None:
     results = [value for value in vars(wk).values() if dataclasses.is_dataclass(value)]
-    assert len(results) == 4
+    assert len(results) == 6
     for result in results:  # a later version can then add a field anywhere
         assert all(field.kw_only for field in dataclasses.fields(result)), result
         assert vars(result)["__match_args__"] == (), result
+
+
+def test_explain_checks_its_arguments_and_is_windows_only() -> None:
+    with pytest.raises(ValueError, match="signal 0"):
+        wk.explain(NO_SUCH_PID, 0)
+    with pytest.raises(TypeError):
+        wk.explain("123", "SIGINT")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="methods"):
+        wk.explain(NO_SUCH_PID, "SIGINT", methods=[])
+    with pytest.raises(ValueError, match="SIGCLOSE only"):
+        wk.explain(NO_SUCH_PID, "SIGINT", close_ends_process=True)
+    with pytest.raises(TypeError):
+        wk.explain(NO_SUCH_PID, "SIGINT", wait=1)  # type: ignore[call-arg]
+    if not IS_WINDOWS:
+        with pytest.raises(wk.WindowsKillError) as raised:
+            wk.explain(NO_SUCH_PID, "SIGINT")
+        assert raised.value.code == "ENOTSUP"
+
+
+def test_an_explanation_is_what_the_library_filled_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    size = re.search(r"#define WK_EXPLANATION_SIZE_4_0 (\d+)u", header)
+    assert size is not None
+    assert ctypes.sizeof(_native.Explanation) == int(size.group(1))
+    raw = _native.Explanation(
+        status=7, method=0x02, notes=0x04 | 0x08 | 0x10, machine=0x8664, subsystem=3, ignores_ctrl_c=1
+    )
+    raw.others_on_console = -1
+    raw.kernel32.check = 2
+    raw.helper.check, raw.helper.reason = 3, 4
+    raw.window.check, raw.window.win32_error = 3, 5
+    calls: list[tuple[int, ...]] = []
+
+    def stand_in(*args: int) -> _native.Explanation:
+        calls.append(args)
+        return raw
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "explain", stand_in)
+    e = wk.explain(4, "SIGINT", break_if_ctrl_c_ignored=True)
+    assert calls == [(4, 2, _api._METHOD_DEFAULT, _api._FLAG_BREAK_IF_CTRL_C_IGNORED, 0)]
+    assert e == wk.KillExplanation(
+        ok=True,
+        requested=True,
+        pid=4,
+        signal="SIGINT",
+        method="kernel32",
+        status="requested",
+        reason=None,
+        win32_error=0,
+        ctrl_c_ignored=True,
+        sent_break=True,
+        gui_program=True,
+        machine=0x8664,
+        subsystem=3,
+        ignores_ctrl_c=True,
+        others_on_console=None,
+        kernel32=wk.KillMethodCheck(check="unsure", reason=None, win32_error=0),
+        helper=wk.KillMethodCheck(check="refused", reason="shared-console", win32_error=0),
+        window=wk.KillMethodCheck(check="refused", reason=None, win32_error=5),
+        terminate=wk.KillMethodCheck(check="not-tried", reason=None, win32_error=0),
+    )
+    # SIGKILL is the opt-in to terminate, as in kill(); SIGCLOSE takes close_ends_process.
+    wk.explain(4, "SIGKILL", methods=["terminate"])
+    wk.explain(4, "SIGCLOSE", close_ends_process=2)
+    assert calls[1:] == [(4, 9, 0x20, _api._FLAG_ALLOW_TERMINATE, 0), (4, 0x101, _api._METHOD_DEFAULT, 0, 2000)]
+    # What the package answers itself, as kill() does: nothing asked of the library.
+    calls.clear()
+    assert wk.explain(4, "SIGHUP").status == "invalid-argument"
+    exited = wk.explain(types.SimpleNamespace(pid=4, returncode=0), "SIGINT")
+    assert (exited.status, exited.method, exited.ignores_ctrl_c, exited.kernel32.check) == (
+        "no-such-process",
+        None,
+        None,
+        "not-tried",
+    )
+    assert calls == []
 
 
 @pytest.mark.skipif(IS_WINDOWS, reason="off Windows only")
@@ -681,6 +758,144 @@ def test_a_process_that_exits_after_its_forced_end_failed_is_a_success(
     assert warned == ""
 
 
+def an_explanation(**changes: Any) -> wk.KillExplanation:
+    """The README's example: a 64-bit console program that ignores Ctrl+C."""
+    check = wk.KillMethodCheck(check="not-tried", reason=None, win32_error=0)
+    base = wk.KillExplanation(
+        ok=True,
+        requested=False,
+        pid=4320,
+        signal="SIGINT",
+        method="kernel32",
+        status="ok",
+        reason=None,
+        win32_error=0,
+        ctrl_c_ignored=True,
+        sent_break=False,
+        gui_program=False,
+        machine=0x8664,
+        subsystem=3,
+        ignores_ctrl_c=True,
+        others_on_console=None,
+        kernel32=dataclasses.replace(check, check="passed"),
+        helper=dataclasses.replace(check, check="unsure"),
+        window=dataclasses.replace(check, check="refused", reason="not-supported"),
+        terminate=check,
+    )
+    return dataclasses.replace(base, **changes)
+
+
+def test_the_command_explains_a_send(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    requests: list[Any] = []
+    answer = {"value": an_explanation()}
+
+    def stand_in(target: object, request: Any) -> wk.KillExplanation:
+        requests.append(request)
+        return answer["value"]
+
+    monkeypatch.setattr(cli, "_explain", stand_in)
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    assert main(["--explain", "-SIGINT", "4320"]) == 0
+    readme = (_REPO / "README.md").read_text(encoding="utf-8")
+    example = readme[readme.index("> windows-kill --explain -SIGINT 4320\n") :]
+    assert capsys.readouterr().out == example[example.index("\n") + 1 : example.index("```")]
+    assert (requests[-1].wk_signal, requests[-1].methods, requests[-1].flags) == (2, _api._METHOD_DEFAULT, 0)
+
+    assert main(["--explain", "--json", "-SIGINT", "4320"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "sent": False,
+        "pid": 4320,
+        "signal": "SIGINT",
+        "would_send": "SIGINT",
+        "status": "ok",
+        "method": "kernel32",
+        "reason": None,
+        "win32_error": 0,
+        "machine": "x64",
+        "program": "console",
+        "ctrl_c_ignored": True,
+        "others_on_console": "not-checked",
+        "methods": {
+            "kernel32": {"check": "passed", "reason": None, "win32_error": 0},
+            "helper": {"check": "unsure", "reason": None, "win32_error": 0},
+            "window": {"check": "refused", "reason": "not-supported", "win32_error": 0},
+            "terminate": {"check": "not-tried", "reason": None, "win32_error": 0},
+        },
+    }
+
+    # The Ctrl+Break fallback, a GUI program, and a method that would fail with a Windows error.
+    answer["value"] = an_explanation(
+        sent_break=True, gui_program=True, subsystem=2, machine=0x14C, method="helper", kernel32=answer["value"].window
+    )
+    answer["value"] = dataclasses.replace(
+        answer["value"], window=wk.KillMethodCheck(check="refused", reason=None, win32_error=5)
+    )
+    assert main(["--explain", "--break-if-ctrl-c-ignored", "-SIGINT", "4320"]) == 0
+    assert requests[-1].flags == _api._FLAG_BREAK_IF_CTRL_C_IGNORED
+    assert capsys.readouterr().out == (
+        "PID 4320: 32-bit GUI program. It ignores Ctrl+C.\n"
+        "Would try to send SIGBREAK with: helper. Not SIGINT, which it ignores (--break-if-ctrl-c-ignored). Unless "
+        "this GUI program set up a Ctrl handler of its own, Windows would end it at once, without asking it to save: "
+        "-SIGTERM asks it to close.\n"
+        "  kernel32   would not send (not-supported)\n"
+        "  helper     would be tried first; only the attempt tells whether it works\n"
+        "  window     would fail (win32 error 5)\n"
+        "  terminate  not enabled\n"
+        "Others on its console: not checked.\n"
+        "Nothing was sent.\n"
+    )
+
+    # SIGKILL: the terminate flag is --allow-terminate's, as in the executable, and a hint for what's missing.
+    gone = wk.KillMethodCheck(check="not-tried", reason=None, win32_error=0)
+    answer["value"] = an_explanation(
+        ok=False,
+        status="method-unavailable",
+        reason="flag-required",
+        method=None,
+        machine=0,
+        subsystem=0,
+        ignores_ctrl_c=None,
+        kernel32=gone,
+        helper=gone,
+        window=gone,
+    )
+    assert main(["--explain", "-SIGKILL", "4320"]) == 6
+    assert requests[-1].flags == 0
+    assert capsys.readouterr().out == "Would fail: -SIGKILL needs --allow-terminate.\nNothing was sent.\n"
+    assert main(["--explain", "--allow-terminate", "-SIGKILL", "4320"]) == 6
+    assert requests[-1].flags == _api._FLAG_ALLOW_TERMINATE
+    capsys.readouterr()
+
+    # Otherwise the library's words for the status and reason.
+    monkeypatch.setattr(_native, "status_text", {2: "no such process", 5: "no delivery method succeeded"}.get)
+    monkeypatch.setattr(_native, "reason_text", {1: "signal or target not supported by any enabled method"}.get)
+    answer["value"] = dataclasses.replace(answer["value"], status="no-such-process", reason=None)
+    assert main(["--explain", "--close-ends-process=7", "-SIGCLOSE", "4320"]) == 3
+    assert requests[-1].close_end_ms == 7
+    assert capsys.readouterr().out == "Would fail: no such process.\nNothing was sent.\n"
+    answer["value"] = dataclasses.replace(
+        answer["value"], status="method-unavailable", reason="not-supported", win32_error=87
+    )
+    assert main(["--explain", "-SIGTERM", "4320"]) == 6
+    assert capsys.readouterr().out == (
+        "Would fail: no delivery method succeeded: signal or target not supported by any enabled method "
+        "(win32 error 87).\nNothing was sent.\n"
+    )
+    answer["value"] = an_explanation(status="requested", requested=True, ctrl_c_ignored=False, ignores_ctrl_c=False)
+    assert main(["--explain", "--close-ends-process", "-SIGCLOSE", "4320"]) == 0
+    assert capsys.readouterr().out.splitlines()[:2] == [
+        "PID 4320: 64-bit console program. It doesn't ignore Ctrl+C.",
+        "Would send SIGCLOSE with: kernel32. The app may still refuse. Then its process would be ended, once its "
+        "handler returns or after 5000 ms.",
+    ]
+
+    for args in (["--wait=5"], ["--force-after=5"], ["--tree"], ["--descendants-only"], ["--trace"], ["-0"]):
+        assert main(["--explain", *args, "4320"] if args == ["-0"] else ["--explain", *args, "-SIGINT", "4320"]) == 1
+        assert "--explain is about one send" in capsys.readouterr().err
+    assert main(["--explain", "--service=Spooler"]) == 1
+    assert "--explain is about one send" in capsys.readouterr().err
+
+
 def test_sigkill_without_allow_terminate_is_left_to_the_library_to_refuse(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1120,7 +1335,6 @@ def test_the_command_lines_print_the_same_help() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
     start = source.index("void print_help() {")
     text = _c_text(source, start, source.index("\n}\n", start))
-    text = re.sub(r"  --explain .*?(?=  --trace )", "", text, flags=re.DOTALL)  # not in this package yet
     assert text == cli._HELP + "\n"
 
 
@@ -1139,7 +1353,6 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
         text = _c_text(call.group(1), 0, len(call.group(1)))
         if text.endswith(" Use -h for help.\n") and "UTF-16" not in text:  # UTF-16: Windows arguments only
             in_c.add(placeholder.sub("{}", text.removesuffix(" Use -h for help.\n")))
-    in_c = {text for text in in_c if not text.startswith("--explain ")}  # not in this package yet
     tree = ast.parse(pathlib.Path(cli.__file__).read_text(encoding="utf-8"))
     in_python = set()
     for node in ast.walk(tree):
