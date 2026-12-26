@@ -120,7 +120,8 @@ enum {
     WK_ERR_CANCELLED = 9,
     /*
      * wk_open_matching: a process that matches is the caller itself, one of its ancestors, or PID 0 or 4; nothing is
-     * returned (added in 4.0.0-beta.22).
+     * returned. Not for a search with command_line set, which skips the caller and its ancestors (added in
+     * 4.0.0-beta.22).
      */
     WK_ERR_PROTECTED_MATCH = 10,
     /*
@@ -748,6 +749,9 @@ typedef struct wk_match {
  * Never returned: the calling process, its ancestors (its parent, that one's parent, and so on), PID 0 and PID 4
  * (System; Windows' own web server, http.sys, listens on its ports as PID 4). If one of them matches, the call returns
  * WK_ERR_PROTECTED_MATCH and nothing at all, so a search for node.exe from a program that runs in Node.js ends nothing.
+ * A search with command_line set skips the calling process and its ancestors instead (not returned, not counted, no
+ * WK_ERR_PROTECTED_MATCH): the text searched for is in the caller's own command line, and often in a parent's too
+ * (bash -c "...", cmd /c ..., powershell -Command ...). PID 0 and 4 can't match it: their command lines can't be read.
  * The same with WK_ERR_ANCESTORS_UNKNOWN when the ancestors can't be told (see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS),
  * whether or not anything matches. The processes on the caller's console are not counted as ancestors: a process the
  * caller's shell started in the background is a usual target.

@@ -7,7 +7,8 @@
  *      can still match is opened and held.
  *   3. Through each handle, its full path and command line are read, and the TCP table again: what is checked is the
  *      process held, not an earlier one that had its PID.
- *   4. If a match is this process, an ancestor, PID 0 or 4, nothing is returned (WK_ERR_PROTECTED_MATCH).
+ *   4. If a match is this process, an ancestor, PID 0 or 4, nothing is returned (WK_ERR_PROTECTED_MATCH). A search by
+ *      command line skips this process and its ancestors instead: the search text is in their command lines.
  *
  * The walk in 1 ends early under Git Bash, MSYS2 and Cygwin, which start a program through a process that exits soon
  * after: see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS in windows_kill.h.
@@ -267,6 +268,9 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
     /* Only the name and the port can be checked without a handle: the rest can't for PID 0 and 4, which have none. */
     const bool checked_unopened = !c.name.empty() || c.port != 0;
     const bool needs_handle = !c.path.empty() || !c.directory.empty() || !c.command_line.empty();
+    /* windows-kill's own command line holds the text, and so does a parent's (bash -c, cmd /c): skipped, not refused.
+     */
+    const bool skip_ancestors = !c.command_line.empty();
     bool protected_match = false;
     std::vector<UniqueHandle> held;
     for (const Listed& entry : list) {
@@ -276,6 +280,9 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
         }
         if (entry.pid == 0 || entry.pid == 4) {
             protected_match = protected_match || !needs_handle;
+            continue;
+        }
+        if (skip_ancestors && contains_pid(ancestry.pids, entry.pid)) {
             continue;
         }
         /* PROCESS_TERMINATE too where it is given, for wk_send_wait_handle's force_after_ms and SIGKILL. */

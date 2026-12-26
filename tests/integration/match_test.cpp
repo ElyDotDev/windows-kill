@@ -127,7 +127,8 @@ bool start_target(const std::wstring& exe, const std::wstring& extra, Target& t,
 }
 
 /* Runs the CLI with `args`, `in` as its stdin; its output in `out`. Returns its exit code (-1 on a timeout). */
-long run_cli(const std::wstring& args, std::string& out, const std::string& in = "") {
+/* windows-kill with `args`, its output in `out`; with `through_cmd`, run by cmd /c, whose command line has them too. */
+long run_cli(const std::wstring& args, std::string& out, const std::string& in = "", bool through_cmd = false) {
     static int n = 0;
     const std::wstring out_path = g_dir + L"\\out" + std::to_wstring(n) + L".txt";
     const std::wstring in_path = g_dir + L"\\in" + std::to_wstring(n++) + L".txt";
@@ -139,7 +140,14 @@ long run_cli(const std::wstring& args, std::string& out, const std::string& in =
     input = CreateFileW(in_path.c_str(), GENERIC_READ, FILE_SHARE_READ, &inherit, OPEN_EXISTING, 0, nullptr);
     const HANDLE output =
         CreateFileW(out_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, 0, nullptr);
+    std::wstring program = g_cli;
     std::wstring command = L"\"" + g_cli + L"\" " + args;
+    if (through_cmd) {
+        wchar_t system[MAX_PATH];
+        const UINT length = GetSystemDirectoryW(system, MAX_PATH);
+        program = std::wstring(system, length < MAX_PATH ? length : 0) + L"\\cmd.exe";
+        command = L"\"" + program + L"\" /d /c \"" + command + L"\"";
+    }
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -147,7 +155,7 @@ long run_cli(const std::wstring& args, std::string& out, const std::string& in =
     startup.hStdOutput = output;
     startup.hStdError = output;
     PROCESS_INFORMATION info{};
-    const BOOL started = CreateProcessW(g_cli.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+    const BOOL started = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
                                         nullptr, nullptr, &startup, &info);
     CloseHandle(input);
     CloseHandle(output);
@@ -239,6 +247,18 @@ void test_searches(const std::wstring& tag) {
     CHECK(start_target(beside, token, g));
     CHECK(run_cli(kKill + L"--command-line=" + token + L" --name=wk-other.exe", out) == 3);
     CHECK(run_cli(kKill + L"--command-line=" + token + L" --name=" + name, out) == 0 && ended(g));
+
+    /* --command-line alone: the text is in windows-kill's own command line, and in that of cmd /c, which runs it. Both
+       are skipped, so the target is the one match: no refusal, and --all isn't needed. */
+    Target alone;
+    const std::wstring alone_token = token + L"-alone";
+    CHECK(start_target(beside, alone_token, alone));
+    CHECK(run_cli(kKill + L"--command-line=" + alone_token, out) == 0 && ended(alone));
+    Target by_cmd;
+    const std::wstring cmd_token = token + L"-cmd";
+    CHECK(start_target(beside, cmd_token, by_cmd));
+    CHECK(run_cli(kKill + L"--command-line=" + cmd_token + L" --json", out, "", true) == 0 &&
+          has(out, "\"matches\":[" + std::to_string(by_cmd.pid) + "]") && ended(by_cmd));
 
     /* --port: the process that listens on it. */
     Target h;

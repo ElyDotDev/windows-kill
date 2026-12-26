@@ -30,7 +30,8 @@
  *   --port=PORT        instead of a PID: the process that listens on this TCP port
  *   --path=PATH        instead of a PID: the processes whose program is at this full path
  *   --directory=DIR    instead of a PID: the processes whose program is in this folder, at any depth
- *   --command-line=TEXT  instead of a PID: the processes whose command line contains TEXT
+ *   --command-line=TEXT  instead of a PID: the processes whose command line contains TEXT (never windows-kill or
+ *                        a program that started it, which are skipped)
  *   --all              signal every process a search finds (several are refused without it)
  *   --allow-unknown-ancestors  search even when who started windows-kill can't be told (Git Bash)
  *   -                  in place of the PID: PIDs from stdin, separated by spaces or new lines
@@ -347,7 +348,9 @@ void print_help() {
                 "                     Together, a process must match each of these. Several matches\n"
                 "                     are refused (exit 9) unless --all is given. Never windows-kill\n"
                 "                     itself, a program that started it, or PID 0 or 4: if one of\n"
-                "                     them matches, nothing is sent (exit 9)\n"
+                "                     them matches, nothing is sent (exit 9). --command-line skips\n"
+                "                     windows-kill and the programs that started it instead: TEXT is\n"
+                "                     in their command lines\n"
                 "  --all              signal every process that matches\n"
                 "  --allow-unknown-ancestors  search even when who started windows-kill can't be\n"
                 "                     told: under Git Bash, MSYS2 or Cygwin, the program that started\n"
