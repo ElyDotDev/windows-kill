@@ -18,15 +18,18 @@ namespace wk::core {
  * process it aliases.
  */
 constexpr bool valid_pid(std::uint32_t pid) {
-    return pid != 0 && (pid & 3u) == 0;
+    return pid != 0 && pid != 4 && (pid & 3u) == 0; /* 0: no process; 4: System, which a send can only fail or harm */
 }
+
+std::uint32_t target_pid(void* process); /* process_util.hpp: GetProcessId, 0 off Windows or for no process */
 
 /*
  * A process handle to look at: not NULL, and not INVALID_HANDLE_VALUE (-1), what a failed call may have returned. That
  * is also what GetCurrentProcess() returns, so a handle that was never opened would mean the calling process.
  */
 inline bool valid_handle(const void* process) {
-    return process != nullptr && reinterpret_cast<std::intptr_t>(process) != -1;
+    return process != nullptr && reinterpret_cast<std::intptr_t>(process) != -1 &&
+           target_pid(const_cast<void*>(process)) != 4; /* System, refused as its PID is */
 }
 
 /* Larger structs are refused: no real caller's struct comes near it, and it bounds the scan below. */

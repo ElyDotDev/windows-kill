@@ -91,6 +91,7 @@ option(WK_WERROR "Treat compiler warnings as errors" OFF)
 set(WK_CORE_SOURCES
     src/core/api.cpp
     src/core/descendants.cpp
+    src/core/matching.cpp
     src/core/dispatch.cpp
     src/core/process_util.cpp
     src/core/helper_attach.cpp
@@ -324,6 +325,7 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_method_trailing_comma 1 ARGS --method=helper, -SIGINT 1236 EXPECT "Unknown method in --method=helper,")
     wk_cli_test(cli_zero_pid 1 ARGS -SIGINT 0 EXPECT "Invalid pid: 0")
     wk_cli_test(cli_unaligned_pid 1 ARGS -SIGINT 1233 EXPECT "Invalid pid: 1233 \\(a Windows process ID never has its two low bits set\\)")
+    wk_cli_test(cli_system_pid 1 ARGS -SIGINT 004 EXPECT "Invalid pid: 004 \\(the System process, which can't be signaled; http.sys")
     # -l: the numbers that mean the same signal elsewhere; SIGCLOSE and SIGSHUTDOWN, which have none, by name only.
     wk_cli_test(cli_list_numbers 0 ARGS -l EXPECT "\\(21\\) \\(SIGBREAK\\)" "\\(15\\) \\(SIGTERM\\)" "[^ ]\\(SIGCLOSE\\) :" "[^ ]\\(SIGSHUTDOWN\\) :")
     wk_cli_test(cli_signal_21 1 ARGS -21 EXPECT "Not enough argument")
@@ -416,6 +418,32 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_exists_with_tree 1 ARGS -0 --tree 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_exists_with_method 1 ARGS -0 --method=helper 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_wait_ten_digits 1 ARGS -SIGINT 1236 --wait=0000000001 EXPECT "Invalid --wait=0000000001")
+    # Searches (--name, --port, --path, --directory, --command-line) and PIDs from stdin (-): the usage errors.
+    wk_cli_test(cli_search_with_pid 1 ARGS -SIGINT --name=wk-x.exe 1236 EXPECT "A search \\(--name, --port, --path, --directory, --command-line\\) takes the place of the pid")
+    wk_cli_test(cli_search_with_stdin 1 ARGS -SIGINT --port=80 - EXPECT "takes the place of the pid")
+    wk_cli_test(cli_stdin_and_pid 1 ARGS -SIGINT - 1236 EXPECT "Only one pid can be given")
+    wk_cli_test(cli_pid_and_stdin 1 ARGS -SIGINT 1236 - EXPECT "Only one pid can be given")
+    wk_cli_test(cli_search_without_signal 1 ARGS --name=wk-x.exe EXPECT "Not enough argument")
+    wk_cli_test(cli_all_without_search 1 ARGS -SIGINT --all 1236 EXPECT "--all is for a search")
+    wk_cli_test(cli_allow_unknown_alone 1 ARGS -SIGINT --allow-unknown-ancestors 1236 EXPECT "--allow-unknown-ancestors is for a search or pids from stdin")
+    wk_cli_test(cli_port_too_large 1 ARGS -SIGINT --port=65536 EXPECT "Invalid --port=65536 \\(use 1 to 65535\\)")
+    wk_cli_test(cli_port_zero 1 ARGS -SIGINT --port=0 EXPECT "Invalid --port=0")
+    wk_cli_test(cli_name_empty 1 ARGS -SIGINT --name= EXPECT "--name= needs a value")
+    wk_cli_test(cli_directory_empty 1 ARGS -SIGINT --directory= EXPECT "--directory= needs a value")
+    wk_cli_test(cli_explain_with_search 1 ARGS --explain -SIGINT --name=wk-x.exe EXPECT "--explain explains one send to one pid")
+    wk_cli_test(cli_explain_with_stdin 1 ARGS --explain -SIGINT - EXPECT "--explain explains one send to one pid")
+    wk_cli_test(cli_service_with_search 1 ARGS --service=wk-x --name=wk-x.exe EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_exists_search_tree 1 ARGS -0 --name=wk-x.exe --tree EXPECT "-0 only checks that the process exists")
+    if(WIN32)
+        # A name no process has: exit 3. --allow-unknown-ancestors, as ctest may run under Git Bash or MSYS2.
+        wk_cli_test(cli_search_none 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
+        wk_cli_test(cli_search_none_json 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe --json
+                    EXPECT "\"list_status\":\"no-such-process\",\"signal\":\"SIGINT\",\"unopened\":0,\"matches\":\\[\\],\"results\":\\[\\],\"ok\":false")
+        # windows-kill itself is never a match: -0 sends nothing, and the search is refused (exit 9).
+        wk_cli_test(cli_search_self 9 ARGS -0 --allow-unknown-ancestors --path=$<TARGET_FILE:wk-cli> EXPECT "windows-kill itself, a program that started it")
+    else()
+        wk_cli_test(cli_search_off_windows 1 ARGS -SIGINT --name=wk-x.exe EXPECT "supported on Windows only")
+    endif()
 
     if(WIN32)
         # A PID no process has (the largest one with its low bits clear): reported, and --wait isn't applied.
@@ -508,6 +536,8 @@ if(WK_BUILD_TESTS)
         wk_test_program(wk_send_wait_test LIBRARY SOURCES tests/integration/send_wait_test.cpp
                         DEPENDS wk_gui_child wk_tree_node)
         wk_test_program(wk_cli_tree_test LIBRARY SOURCES tests/integration/cli_tree_test.cpp DEPENDS wk-cli wk_tree_node)
+        wk_test_program(wk_match_test SOURCES tests/integration/match_test.cpp DEPENDS wk-cli)
+        target_link_libraries(wk_match_test PRIVATE ws2_32) # a target that listens on a TCP port
         wk_test_program(wk_test_service SOURCES tests/integration/test_service.cpp)
         wk_test_program(wk_service_test LIBRARY SOURCES tests/integration/service_test.cpp DEPENDS wk_test_service wk-cli)
 
@@ -539,6 +569,8 @@ if(WK_BUILD_TESTS)
         add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
         add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
+        # Searches and PIDs from stdin, on copies of the test program; Git Bash's ancestor walk where Git is installed.
+        add_test(NAME match COMMAND wk_match_test ${WK_CLI} ${WK_TEST_SCRATCH})
         # Services that don't answer their stop: 6 minutes on GitHub's runners, 1.5 with Windows' own limit. So once,
         # in the 64-bit build, and it skips itself on a pull request: a push, the scheduled runs and one by hand run it.
         if(CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -559,12 +591,12 @@ if(WK_BUILD_TESTS)
             set_tests_properties(git_bash_tree PROPERTIES RUN_SERIAL TRUE TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS integration)
         endif()
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service match
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service match
                              PROPERTIES LABELS integration)
     endif()
 endif()

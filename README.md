@@ -52,7 +52,7 @@ An AI coding agent that stops processes on Windows can load the Agent Skill in [
 Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
 ## Using the command line
-It works like POSIX `kill`: a signal and a PID. Signal names go in any case, with or without `SIG`, and after `-s`. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, and so on.
+It works like POSIX `kill`: a signal and a PID. Signal names go in any case, with or without `SIG`, and after `-s`. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, 9 refused for safety (see [By name, port or folder](#by-name-port-or-folder)), and so on.
 
 ```bash
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
@@ -63,6 +63,8 @@ windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 
 windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
+windows-kill -SIGINT --port=3000              # the process that listens on TCP port 3000
+windows-kill -SIGINT --name=myserver.exe      # by program name (several are refused without --all)
 windows-kill --explain -SIGINT 4320   # what would that do, and why? nothing is sent
 windows-kill -l                 # list the signals and their numbers (see docs/signals.md)
 windows-kill --version
@@ -119,6 +121,25 @@ You get one line per process. A process that got a reused PID is never mistaken 
 #### Terminate batch job (Y/N)?
 `cmd.exe` asks this when a batch file it runs (`npm.cmd` included) gets Ctrl+C, and waits for an answer. A `cmd.exe` with child processes is skipped for Ctrl+C and Ctrl+Break. That's meant for one running a batch file (including the `npm.cmd`, `yarn.cmd` and `npx.cmd` wrappers), but an interactive `cmd.exe` with a child is skipped too, and isn't forced either. Given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait forever for an answer. Left alone, it carries on when its children exit: a batch file that ends there ends, and one with more lines runs them. Anything those lines start wasn't in the tree when it was signaled, so it isn't signaled, nor ended by `--force-after`. But a `cmd.exe` asks "Terminate batch job (Y/N)?" all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python, Node.js and most programs without a handler do). With `--end-batch-prompt`, windows-kill watches a skipped `cmd.exe` (within `--wait`, or for 5 seconds without it), and ends one left at that question, with the same exit code. It's off by default: an interactive `cmd.exe` with a program running in it looks the same, and would be closed instead of going back to its prompt. A batch file whose `cmd.exe` has no console input (stdin from NUL or an empty pipe) doesn't ask at all, and carries on; with `--end-batch-prompt` it can be ended before the built-in commands it has left. With `--descendants-only`, the target itself is left out: a `cmd.exe` there that ran an ended one asks too, and is left asking.
 
+### By name, port or folder
+Instead of a PID, a search: `--name=node.exe` (the program's file name, case ignored, no wildcards), `--port=3000` (the process that listens on that TCP port, IPv4 or IPv6; not the clients connected to it), `--path=C:\App\app.exe` (one exact program), `--directory=C:\App` (every program in that folder or below it, but not in `C:\App2`) and `--command-line=server.js` (text its command line contains, case ignored). Given together, a process must match all of them. `-` in place of the PID reads PIDs from stdin, separated by spaces or new lines. Each works with every signal, `--tree`, `--wait`, `--force-after` and `-0`, which lists what a search finds and sends nothing.
+
+```bash
+windows-kill -SIGINT --port=3000 --wait=5000
+windows-kill -SIGTERM --directory=C:\MyApp --all   # every program of an app, before an update
+windows-kill -0 --name=node.exe --all --json      # which node.exe are running? nothing is sent
+some-command | windows-kill -SIGINT -
+```
+
+Safety rules, so a search can't end the wrong thing:
+
+- **Several matches are refused** (exit 9, with their PIDs) unless `--all` is given. PIDs from stdin are taken as they are.
+- **Never windows-kill itself, a program that started it (its parent, that one's parent, and so on), or PID 0 or 4.** If one of them matches, nothing is sent to anyone (exit 9). An AI agent that runs in Node.js and calls `windows-kill --name=node.exe` doesn't end itself. Windows' own web server, `http.sys`, listens as PID 4 (System). This goes for PIDs from stdin too, but not for a PID given on the command line: you chose that one. Only 0 and 4 are refused there, as everywhere.
+- **Under Git Bash, MSYS2 or Cygwin, who started windows-kill can't always be told.** They start a program through a process that exits a moment later, so the walk up from windows-kill stops early, and a program above the shell (that agent's `node.exe`, say) would look like any other. When the walk ends at a parent that has exited and the last program it found is an MSYS2 or Cygwin one, the search is refused (exit 9) unless you add `--allow-unknown-ancestors`. Running `npm run` scripts from Git Bash does this: npm's wrapper there is a `#!/usr/bin/env bash` script.
+- **The process is held first, then checked again**, so a PID reused in between is never signaled. A match it can't open (an elevated one, say) is named, and the exit code is 4.
+
+With `--json`, a search prints one object: `list_status` (`ok`, `no-such-process`, `several-matches`, `protected-match`, `ancestors-unknown`), `matches` (the PIDs), `unopened`, `results` (one entry per process, as for one PID, or as for `--tree`) and `ok`. The processes on windows-kill's own console aren't counted as programs that started it: one your shell started in the background is a usual target. What a search sees of Git Bash's own programs: their name and path, and their command line with its arguments (Git for Windows and MSYS2 put them there; plain Cygwin doesn't, so there only the name and path match). In C it is `wk_open_matching`, in C++ `wk::open_matching`; the language packages get it in a later release.
+
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program may refuse that, say), `--allow-console-wide` lets windows-kill try to send it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell then get it too. If Windows refuses that as well, the result is `permission`. windows-kill itself is never on that console.
 
@@ -153,6 +174,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_explain` tells what `wk_send` would do with the same arguments, method by method, without sending anything.
 - `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
+- `wk_open_matching` finds processes by name, path, folder, command line text or listening TCP port, as held handles, and never returns the caller or its ancestors (see [By name, port or folder](#by-name-port-or-folder)).
 - `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.
 - `wk_set_trace` gives the debug trace (`WK_FLAG_DEBUG_TRACE`, a line per attempt) to a function of yours instead of stderr, for a GUI program or a service. Its comment in the header says what that function may not do, and how long to keep what it uses. In C++ it is `wk::set_trace`; each language package has its own (`set_trace`, `setTrace` or `SetTrace`), and PowerShell's `-Trace` puts each line on the information stream.
 - `wk_version_string()` returns the version, such as `4.0.0-beta.22`.

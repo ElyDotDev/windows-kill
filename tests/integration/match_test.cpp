@@ -1,0 +1,381 @@
+/*
+ * The command line's searches (--name, --port, --path, --directory, --command-line, --all) and PIDs from stdin (-), on
+ * processes this test starts: copies of itself with names of their own, which only sleep, or listen on a TCP port. They
+ * are ended with -SIGKILL --allow-terminate, so no console is involved. Windows only.
+ *
+ * Then, where Git Bash is installed, the hole in the "never an ancestor" rule that it opens: a copy of this test (the
+ * "agent", as an AI agent's node.exe would be) runs a Git Bash script, which runs windows-kill -0 --name=<the agent's
+ * name>, which sends nothing:
+ *   - started by bash directly: every parent is alive, so the agent is a known ancestor: refused, protected-match;
+ *   - started through `env bash -c`, as npm's `#!/usr/bin/env bash` wrapper is: the MSYS2 bash's Windows parent has
+ *     exited, so the agent can't be told from any process: refused, ancestors-unknown, unless the walk still reached
+ *     the agent (then protected-match), which says the hole didn't open;
+ *   - the same with --allow-unknown-ancestors: the search finds the agent itself, which shows the hole.
+ * And what a search finds of an MSYS2 program: Git Bash's sleep.exe by its name, its folder and its command line.
+ *
+ * Usage: wk_match_test.exe <windows-kill.exe> <scratch dir>
+ *        wk_match_test.exe --child <ready file> [listen]   (a target: writes "<pid> <port>", sleeps 60 s)
+ *        wk_match_test.exe --agent <bash.exe> <script> <arguments...>   (runs bash, returns its exit code)
+ */
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "test_support.hpp"
+
+using namespace wk_test;
+
+namespace {
+
+std::wstring g_cli;
+std::wstring g_dir;
+std::wstring g_self;
+Job* g_job = nullptr;
+
+int child_main(const wchar_t* ready, bool listen_tcp) {
+    unsigned port = 0;
+    SOCKET s = INVALID_SOCKET;
+    if (listen_tcp) {
+        WSADATA data{};
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int size = sizeof(address);
+        s = WSAStartup(MAKEWORD(2, 2), &data) == 0 ? socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) : INVALID_SOCKET;
+        if (s == INVALID_SOCKET || bind(s, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+            listen(s, 1) != 0 || getsockname(s, reinterpret_cast<sockaddr*>(&address), &size) != 0) {
+            return 2;
+        }
+        port = ntohs(address.sin_port);
+    }
+    char text[64];
+    const int length = std::snprintf(text, sizeof(text), "%lu %u", GetCurrentProcessId(), port);
+    const HANDLE file = CreateFileW(ready, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    WriteFile(file, text, static_cast<DWORD>(length), &written, nullptr);
+    CloseHandle(file);
+    Sleep(60000);
+    return 3;
+}
+
+int agent_main(int argc, wchar_t* argv[]) {
+    std::wstring command = L"\"" + std::wstring(argv[2]) + L"\"";
+    for (int i = 3; i < argc; ++i) {
+        command += L" \"" + std::wstring(argv[i]) + L"\"";
+    }
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info{};
+    if (!CreateProcessW(argv[2], command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info)) {
+        return 120;
+    }
+    WaitForSingleObject(info.hProcess, 60000);
+    DWORD code = 121;
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return static_cast<int>(code);
+}
+
+std::string read_text(const std::wstring& path) {
+    std::string text;
+    const HANDLE file =
+        CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return text;
+    }
+    char buffer[4096];
+    DWORD got = 0;
+    while (ReadFile(file, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+        text.append(buffer, got);
+    }
+    CloseHandle(file);
+    return text;
+}
+
+/* A target: a copy of this test at `exe`, in the job. `pid` and `port` from its ready file. */
+struct Target {
+    Child child;
+    DWORD pid = 0;
+    unsigned port = 0;
+};
+
+bool start_target(const std::wstring& exe, const std::wstring& extra, Target& t, bool listen_tcp = false) {
+    static int n = 0;
+    const std::wstring ready = g_dir + L"\\ready" + std::to_wstring(n++) + L".txt";
+    if (!g_job->start(exe, L"--child \"" + ready + L"\"" + (listen_tcp ? L" listen" : L"") + L" " + extra, 0,
+                      t.child)) {
+        std::fprintf(stderr, "could not start %ls\n", exe.c_str());
+        return false;
+    }
+    for (int i = 0; i < 300; ++i) {
+        const std::string text = read_text(ready);
+        if (!text.empty()) {
+            t.pid = std::strtoul(text.c_str(), nullptr, 10);
+            t.port = static_cast<unsigned>(std::strtoul(text.c_str() + text.find(' ') + 1, nullptr, 10));
+            return t.pid == t.child.info.dwProcessId;
+        }
+        Sleep(50);
+    }
+    return false;
+}
+
+/* Runs the CLI with `args`, `in` as its stdin; its output in `out`. Returns its exit code (-1 on a timeout). */
+long run_cli(const std::wstring& args, std::string& out, const std::string& in = "") {
+    static int n = 0;
+    const std::wstring out_path = g_dir + L"\\out" + std::to_wstring(n) + L".txt";
+    const std::wstring in_path = g_dir + L"\\in" + std::to_wstring(n++) + L".txt";
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    HANDLE input = CreateFileW(in_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    WriteFile(input, in.data(), static_cast<DWORD>(in.size()), &written, nullptr);
+    CloseHandle(input);
+    input = CreateFileW(in_path.c_str(), GENERIC_READ, FILE_SHARE_READ, &inherit, OPEN_EXISTING, 0, nullptr);
+    const HANDLE output =
+        CreateFileW(out_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, 0, nullptr);
+    std::wstring command = L"\"" + g_cli + L"\" " + args;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = input;
+    startup.hStdOutput = output;
+    startup.hStdError = output;
+    PROCESS_INFORMATION info{};
+    const BOOL started = CreateProcessW(g_cli.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                                        nullptr, nullptr, &startup, &info);
+    CloseHandle(input);
+    CloseHandle(output);
+    if (!started) {
+        return -2;
+    }
+    DWORD code = 0;
+    const bool exited = WaitForSingleObject(info.hProcess, 30000) == WAIT_OBJECT_0;
+    if (!exited) {
+        TerminateProcess(info.hProcess, 1);
+    }
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    out = read_text(out_path);
+    std::printf("windows-kill %ls -> %ld\n%s\n", args.c_str(), exited ? static_cast<long>(code) : -1L, out.c_str());
+    return exited ? static_cast<long>(code) : -1;
+}
+
+bool has(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+bool ended(Target& t) {
+    return WaitForSingleObject(t.child.info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0;
+}
+
+bool running(Target& t) {
+    return WaitForSingleObject(t.child.info.hProcess, 0) == WAIT_TIMEOUT;
+}
+
+std::wstring copy_of_self(const std::wstring& folder, const std::wstring& name) {
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const std::wstring path = folder + L"\\" + name;
+    return CopyFileW(g_self.c_str(), path.c_str(), FALSE) ? path : std::wstring();
+}
+
+std::wstring quoted(const std::wstring& text) {
+    return L"\"" + text + L"\"";
+}
+
+const std::wstring kKill = L"-SIGKILL --allow-terminate ";
+
+void test_searches(const std::wstring& tag) {
+    const std::wstring name = L"wkm" + tag + L".exe";
+    const std::wstring top = copy_of_self(g_dir + L"\\app", name);
+    const std::wstring below = copy_of_self(g_dir + L"\\app\\bin", name);
+    const std::wstring beside = copy_of_self(g_dir + L"\\app2", name); /* C:\App2 next to C:\App */
+    CHECK(!top.empty() && !below.empty() && !beside.empty());
+    std::string out;
+
+    /* No match: exit 3; a search and a PID together: a usage error. */
+    CHECK(run_cli(kKill + L"--name=wk-none-" + tag + L".exe", out) == 3 && has(out, "no process matches"));
+    CHECK(run_cli(kKill + L"--name=wk-none-" + tag + L".exe --json", out) == 3 &&
+          has(out, "\"list_status\":\"no-such-process\"") && has(out, "\"ok\":false"));
+
+    /* --name: one process, ended. */
+    Target a;
+    CHECK(start_target(top, L"", a));
+    CHECK(run_cli(kKill + L"--name=" + name, out) == 0 && has(out, "Signal sent successfully"));
+    CHECK(ended(a));
+
+    /* Two: refused without --all, with their PIDs; with --all, both, in one JSON object. */
+    Target b;
+    Target c;
+    CHECK(start_target(top, L"", b) && start_target(below, L"", c));
+    CHECK(run_cli(kKill + L"--name=" + name, out) == 9 && has(out, "2 processes match") &&
+          has(out, std::to_string(b.pid)) && has(out, std::to_string(c.pid)));
+    CHECK(run_cli(kKill + L"--name=" + name + L" --json", out) == 9 &&
+          has(out, "\"list_status\":\"several-matches\"") && has(out, "\"ok\":false"));
+    CHECK(running(b) && running(c));
+    CHECK(run_cli(kKill + L"--name=" + name + L" --all --json", out) == 0 && has(out, "\"list_status\":\"ok\"") &&
+          has(out, "\"results\":[{") && has(out, "\"ok\":true}"));
+    CHECK(ended(b) && ended(c));
+
+    /* --path: that file only; --directory: at any depth below, never the folder whose name only begins the same. */
+    Target d;
+    Target e;
+    Target f;
+    CHECK(start_target(top, L"", d) && start_target(below, L"", e) && start_target(beside, L"", f));
+    CHECK(run_cli(kKill + L"--tree --path=" + quoted(below), out) == 0 && ended(e)); /* as --tree with a PID */
+    CHECK(running(d) && running(f));
+    CHECK(run_cli(kKill + L"--directory=" + quoted(g_dir + L"\\app"), out) == 0 && ended(d));
+    CHECK(running(f));
+
+    /* --command-line, with --name: every option must match. */
+    Target g;
+    const std::wstring token = L"wk-token-" + tag;
+    CHECK(start_target(beside, token, g));
+    CHECK(run_cli(kKill + L"--command-line=" + token + L" --name=wk-other.exe", out) == 3);
+    CHECK(run_cli(kKill + L"--command-line=" + token + L" --name=" + name, out) == 0 && ended(g));
+
+    /* --port: the process that listens on it. */
+    Target h;
+    CHECK(start_target(beside, L"", h, true) && h.port != 0);
+    CHECK(run_cli(kKill + L"--wait=5000 --port=" + std::to_wstring(h.port), out) == 0 && ended(h));
+
+    /* -0 with a search sends nothing, and says which processes are there. */
+    CHECK(running(f));
+    CHECK(run_cli(L"-0 --name=" + name + L" --json", out) == 0 && has(out, "\"matches\":[" + std::to_string(f.pid)));
+    CHECK(running(f));
+
+    /* -: PIDs from stdin, several taken. */
+    Target i;
+    CHECK(start_target(beside, L"", i));
+    CHECK(run_cli(kKill + L"-", out, std::to_string(f.pid) + "\r\n " + std::to_string(i.pid) + "\n") == 0);
+    CHECK(ended(f) && ended(i));
+    CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
+    CHECK(run_cli(kKill + L"-", out, " \n") == 1 && has(out, "No pid on stdin"));
+    CHECK(run_cli(L"-0 -", out, "2147483632\n") == 3); /* no such process: its exit code; -0 sends nothing */
+    /* This test started windows-kill: a PID on stdin that is its ancestor is refused. -0, so that nothing would be sent
+       even if it weren't. */
+    CHECK(run_cli(L"-0 -", out, std::to_string(GetCurrentProcessId()) + "\n") == 9 &&
+          has(out, "windows-kill itself, a program that started it"));
+}
+
+/* Git Bash's bash.exe, or "" without it. */
+std::wstring git_bash() {
+    /* ProgramW6432 first: a 32-bit test's ProgramFiles is Program Files (x86). */
+    for (const wchar_t* variable : {L"ProgramW6432", L"ProgramFiles"}) {
+        wchar_t folder[MAX_PATH];
+        const DWORD length = GetEnvironmentVariableW(variable, folder, MAX_PATH);
+        const std::wstring bash = std::wstring(folder, length < MAX_PATH ? length : 0) + L"\\Git\\usr\\bin\\bash.exe";
+        if (length > 0 && length < MAX_PATH && GetFileAttributesW(bash.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return bash;
+        }
+    }
+    return L"";
+}
+
+std::wstring forward(std::wstring path) {
+    for (wchar_t& ch : path) {
+        ch = ch == L'\\' ? L'/' : ch;
+    }
+    return path;
+}
+
+void test_git_bash(const std::wstring& tag) {
+    const std::wstring bash = git_bash();
+    if (bash.empty()) {
+        std::printf("Git Bash ... skipped: not installed\n");
+        return;
+    }
+    const std::wstring name = L"wkagent" + tag + L".exe";
+    const std::wstring agent = copy_of_self(g_dir + L"\\agent", name);
+    const std::wstring out = forward(g_dir + L"\\bash");
+    /* Git's own tools first: CI's MinGW job runs from an MSYS2 shell, whose PATH has MSYS2's. */
+    const char* script =
+        "PATH=\"/usr/bin:$PATH\"\n"
+        "cli=\"$1\"; name=\"$2\"; out=\"$3\"\n"
+        "n=\"1$RANDOM$RANDOM\"; sleep \"$n\" & echo \"$n $!\" > \"$out.sleep\"\n"
+        "\"$cli\" -0 --name=\"$name\" --json > \"$out.direct\" 2>&1; echo \" exit=$?\" >> \"$out.direct\"\n"
+        "env bash -c 'sleep 2; \"$1\" -0 --name=\"$2\" --json; echo \" exit=$?\"' sh \"$cli\" \"$name\" > "
+        "\"$out.env\" 2>&1\n"
+        "env bash -c 'sleep 2; \"$1\" -0 --name=\"$2\" --allow-unknown-ancestors --json; echo \" exit=$?\"' sh "
+        "\"$cli\" \"$name\" > \"$out.allowed\" 2>&1\n";
+    const std::wstring script_path = g_dir + L"\\match.sh";
+    const HANDLE file = CreateFileW(script_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD written = 0;
+    WriteFile(file, script, static_cast<DWORD>(std::strlen(script)), &written, nullptr);
+    CloseHandle(file);
+
+    Child run;
+    CHECK(!agent.empty() && g_job->start(agent,
+                                         L"--agent " + quoted(bash) + L" " + quoted(forward(script_path)) + L" " +
+                                             quoted(forward(g_cli)) + L" " + quoted(name) + L" " + quoted(out),
+                                         0, run));
+    const long code = run.started ? wait_for_exit(run, 60000) : -1;
+    CHECK(code == 0);
+    const std::string agent_pid = std::to_string(run.info.dwProcessId);
+    const std::string direct = read_text(g_dir + L"\\bash.direct");
+    const std::string via_env = read_text(g_dir + L"\\bash.env");
+    const std::string allowed = read_text(g_dir + L"\\bash.allowed");
+    std::printf("agent %s\nbash, then windows-kill:\n%s\nenv bash -c, then windows-kill:\n%s\n"
+                "the same with --allow-unknown-ancestors:\n%s\n",
+                agent_pid.c_str(), direct.c_str(), via_env.c_str(), allowed.c_str());
+    CHECK(has(direct, "\"list_status\":\"protected-match\"") && has(direct, "exit=9"));
+    const bool hole = has(via_env, "\"list_status\":\"ancestors-unknown\"");
+    CHECK((hole || has(via_env, "\"list_status\":\"protected-match\"")) && has(via_env, "exit=9"));
+    if (hole) {
+        /* Without the refusal, the search would have found the agent itself. */
+        CHECK(has(allowed, "\"matches\":[" + agent_pid + "]") && has(allowed, "exit=0"));
+    } else {
+        CHECK(has(allowed, "\"list_status\":\"protected-match\"") && has(allowed, "exit=9"));
+    }
+    std::printf("Git Bash: the walk up %s at bash's exited parent\n", hole ? "ended (hole reproduced)" : "did not end");
+
+    /* An MSYS2 program by its name, folder and command line (Git for Windows puts the arguments in it). */
+    const std::string sleep = read_text(g_dir + L"\\bash.sleep");
+    const std::string seconds = sleep.substr(0, sleep.find(' '));
+    const std::wstring wide(seconds.begin(), seconds.end());
+    const std::wstring usr_bin = bash.substr(0, bash.find_last_of(L'\\'));
+    std::string text;
+    CHECK(!seconds.empty() &&
+          run_cli(L"-0 --name=sleep.exe --directory=" + quoted(usr_bin) + L" --command-line=" + wide + L" --json",
+                  text) == 0 &&
+          has(text, "\"matches\":[") && !has(text, "\"matches\":[]"));
+    CHECK(run_cli(kKill + L"--name=sleep.exe --command-line=" + wide, text) == 0);
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc >= 3 && std::wcscmp(argv[1], L"--child") == 0) {
+        return child_main(argv[2], argc >= 4 && std::wcscmp(argv[3], L"listen") == 0);
+    }
+    if (argc >= 3 && std::wcscmp(argv[1], L"--agent") == 0) {
+        return agent_main(argc, argv);
+    }
+    if (argc < 3) {
+        std::fprintf(stderr, "usage: wk_match_test.exe <windows-kill.exe> <scratch dir>\n");
+        return 2;
+    }
+    g_cli = argv[1];
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    g_self = self;
+    const std::wstring tag = std::to_wstring(GetCurrentProcessId()) + L"x" + std::to_wstring(GetTickCount64() % 100000);
+    g_dir = std::wstring(argv[2]) + L"\\match-" + tag;
+    CreateDirectoryW(g_dir.c_str(), nullptr);
+    Job job; /* every target ends with it, whatever happens */
+    g_job = &job;
+    test_searches(tag);
+    test_git_bash(tag);
+    if (failures != 0) {
+        std::fprintf(stderr, "%d check(s) failed\n", failures);
+        return 1;
+    }
+    std::printf("all match checks passed\n");
+    return 0;
+}

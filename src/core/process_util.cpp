@@ -1,5 +1,7 @@
 #include "process_util.hpp"
 
+#include <cstring>
+
 #include "../common/helper_codes.hpp"
 #include "../common/function_cast.hpp"
 #include "../common/unique_handle.hpp"
@@ -475,6 +477,42 @@ std::uint32_t parent_pid(void* process) {
     return static_cast<std::uint32_t>(info.parent_pid);
 }
 
+bool process_command_line(void* process, std::wstring& out) {
+    constexpr int kProcessCommandLineInformation = 60; /* a UNICODE_STRING and its text; Windows 8.1 and later */
+    struct UnicodeString {
+        USHORT length; /* in bytes */
+        USHORT maximum_length;
+        PWSTR buffer;
+    };
+    const NtQueryInformationProcessFn query = query_process_fn();
+    if (query == nullptr) {
+        return false;
+    }
+    std::vector<unsigned char> buffer(sizeof(UnicodeString) + 1024);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        ULONG needed = 0;
+        const LONG status = query(static_cast<HANDLE>(process), kProcessCommandLineInformation, buffer.data(),
+                                  static_cast<ULONG>(buffer.size()), &needed);
+        if (status >= 0) {
+            UnicodeString text{};
+            std::memcpy(&text, buffer.data(), sizeof(text));
+            const auto at = reinterpret_cast<std::uintptr_t>(text.buffer);
+            const auto start = reinterpret_cast<std::uintptr_t>(buffer.data());
+            if (at < start + sizeof(text) || at + text.length > start + buffer.size()) {
+                return false; /* it should point into `buffer`, after the UNICODE_STRING */
+            }
+            out.assign(text.buffer, text.length / sizeof(wchar_t));
+            return true;
+        }
+        /* A UNICODE_STRING holds at most 65535 bytes: anything more (seen from 32-bit callers) isn't a real size. */
+        if (needed <= buffer.size() || needed > sizeof(UnicodeString) + 65536u) {
+            return false; /* not a size the next try could fix */
+        }
+        buffer.resize(needed);
+    }
+    return false;
+}
+
 std::uint32_t target_pid(void* process) {
     return GetProcessId(static_cast<HANDLE>(process));
 }
@@ -811,6 +849,9 @@ bool target_exited(void*) {
 }
 std::uint32_t parent_pid(void*) {
     return 0;
+}
+bool process_command_line(void*, std::wstring&) {
+    return false;
 }
 std::uint32_t target_pid(void*) {
     return 0;

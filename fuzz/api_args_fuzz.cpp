@@ -133,7 +133,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                                              WK_SIGSHUTDOWN, WK_SIGKILL, WK_SIGTERM};
     const wk_signal sig =
         in.ConsumeBool() ? static_cast<wk_signal>(in.ConsumeIntegral<std::int32_t>()) : in.PickValueInArray(kSignals);
-    const bool pid_ok = pid != 0 && pid % 4 == 0;
+    const bool pid_ok = pid != 0 && pid != 4 && pid % 4 == 0; /* 4: System, refused as 0 is */
     bool sig_ok = false;
     for (const wk_signal s : kSignals) {
         sig_ok = sig_ok || s == sig;
