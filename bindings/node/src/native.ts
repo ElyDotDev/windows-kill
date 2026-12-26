@@ -71,6 +71,13 @@ export interface NativeExplanation {
   terminate: NativeCheck;
 }
 
+/** wk_open_matching's outcome: each process held by `held`, which closeMatched (or the GC) closes. */
+export interface NativeMatches {
+  status: number;
+  unopened: number;
+  processes: { pid: number; held: object }[];
+}
+
 export interface Native {
   send(
     pid: number,
@@ -144,6 +151,16 @@ export interface Native {
   exists(pid: number): NativeOutcome;
   /** wk_explain: what a send would do. Nothing is sent. */
   explain(pid: number, signal: number, methods: number, flags: number, closeEndMs: number): NativeExplanation;
+  /** wk_open_matching: the texts null for "any". */
+  find(
+    name: string | null,
+    path: string | null,
+    directory: string | null,
+    commandLine: string | null,
+    port: number,
+    flags: number,
+  ): NativeMatches;
+  closeMatched(held: object): void;
   version(): string;
   /** The command line (addon/cli.cpp) with these arguments, after the program's name; returns its exit code. */
   cli(args: string[]): number;

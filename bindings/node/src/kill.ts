@@ -75,10 +75,24 @@ export type KillStatus =
   | 'permission'
   | 'not-attached'
   | 'method-unavailable'
-  | 'system';
+  | 'system'
+  /** A search that was refused (see find; added in 4.0.0-beta.23). */
+  | 'protected-match'
+  | 'ancestors-unknown';
 
-/** Of listing a process and its descendants: 'ok' (found; KillTreeResult.ok is the outcome), or why nothing was sent. */
-export type KillTreeListStatus = 'ok' | 'no-such-process' | 'permission' | 'invalid-argument' | 'system';
+/**
+ * Of listing a process and its descendants, or of killMatching's search: 'ok' (found; KillTreeResult.ok is the
+ * outcome), or why nothing was sent.
+ */
+export type KillTreeListStatus =
+  | 'ok'
+  | 'no-such-process'
+  | 'permission'
+  | 'invalid-argument'
+  | 'system'
+  | 'protected-match'
+  | 'ancestors-unknown'
+  | 'several-matches';
 
 export type KillReason =
   | 'not-supported'
@@ -334,9 +348,12 @@ export type WindowsKillErrorCode =
   | 'ENOTSUP' // not on this platform (killTree off Windows, ...)
   | 'ERR_WINDOWS_KILL_NOT_ATTACHED' // the target has no console this can reach
   | 'ERR_WINDOWS_KILL_NO_METHOD' // no delivery method could send it; see error.reason
-  | 'ERR_WINDOWS_KILL_SYSTEM'; // an unexpected Windows error; see error.win32Error
+  | 'ERR_WINDOWS_KILL_SYSTEM' // an unexpected Windows error; see error.win32Error
+  | 'ERR_WINDOWS_KILL_PROTECTED_MATCH' // a search matched this process, one that started it, or PID 0 or 4
+  | 'ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN' // a search can't tell who started this process (Git Bash)
+  | 'ERR_WINDOWS_KILL_SEVERAL_MATCHES'; // killMatching found several processes without match.all
 
-const errorCodes: Readonly<Record<KillStatus, WindowsKillErrorCode | undefined>> = {
+const errorCodes: Readonly<Record<KillStatus | 'several-matches', WindowsKillErrorCode | undefined>> = {
   ok: undefined,
   requested: undefined,
   'invalid-argument': 'EINVAL',
@@ -345,6 +362,9 @@ const errorCodes: Readonly<Record<KillStatus, WindowsKillErrorCode | undefined>>
   'not-attached': 'ERR_WINDOWS_KILL_NOT_ATTACHED',
   'method-unavailable': 'ERR_WINDOWS_KILL_NO_METHOD',
   system: 'ERR_WINDOWS_KILL_SYSTEM',
+  'protected-match': 'ERR_WINDOWS_KILL_PROTECTED_MATCH',
+  'ancestors-unknown': 'ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN',
+  'several-matches': 'ERR_WINDOWS_KILL_SEVERAL_MATCHES',
 };
 
 /**
@@ -442,7 +462,10 @@ const statusNames: readonly KillStatus[] = [
   'method-unavailable',
   'system',
   'requested',
-  'system' /* 8, buffer too small: only wk_open_descendants returns it, which the addon doesn't call */,
+  'system' /* 8, buffer too small: the addon retries it */,
+  'system' /* 9, cancelled: the cancelSignal rejects instead */,
+  'protected-match',
+  'ancestors-unknown',
 ];
 const reasonNames: readonly (KillReason | null)[] = [
   null,
@@ -725,6 +748,8 @@ function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
     case 'no-such-process':
     case 'permission':
     case 'invalid-argument':
+    case 'protected-match':
+    case 'ancestors-unknown':
       return status;
     default:
       return 'system';
@@ -1497,6 +1522,245 @@ export function killTreeSync(
     ),
   );
   return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
+}
+
+// ---- Searches ------------------------------------------------------------------------------------
+
+/**
+ * What find and killMatching look for: processes by what they run or do instead of by PID. Every field given must
+ * match, and at least one must be given. Case is ignored, with no wildcards. Never found: this process, the processes
+ * that started it, PID 0 and PID 4. Added in 4.0.0-beta.23.
+ */
+export interface ProcessMatch {
+  /** The program's file name, exactly: 'node.exe'. */
+  name?: string | undefined;
+  /** The program's full path, exactly. */
+  path?: string | undefined;
+  /** A folder the program is in, at any depth: C:\App finds C:\App\bin\b.exe, not C:\App2\c.exe. */
+  directory?: string | undefined;
+  /** Text the command line contains. This process and the ones that started it are skipped, not refused. */
+  commandLine?: string | undefined;
+  /** Listens on this TCP port (1 to 65535), IPv4 or IPv6; clients connected to it don't count. */
+  port?: number | undefined;
+  /** killMatching signals every process that matches; without it, several are refused, as the command line's --all. */
+  all?: boolean | undefined;
+  /** Search even when who started this process can't be told (Git Bash; see 'ancestors-unknown'). */
+  allowUnknownAncestors?: boolean | undefined;
+}
+
+/**
+ * A process find found, held open: while it is, its PID can't go to another process, so kill, killTree and explain
+ * given it reach the process that was found. close() it when done; pid is undefined from then on. Added in
+ * 4.0.0-beta.23.
+ */
+export class MatchedProcess {
+  readonly #pid: number;
+  #held: object | undefined;
+
+  /** @internal The package creates these. */
+  constructor(pid: number, held: object) {
+    this.#pid = pid;
+    this.#held = held;
+  }
+
+  get pid(): number | undefined {
+    return this.#held === undefined ? undefined : this.#pid;
+  }
+
+  close(): void {
+    const held = this.#held;
+    this.#held = undefined;
+    if (held !== undefined) {
+      loadNative().closeMatched(held);
+    }
+  }
+}
+
+function searchText(match: ProcessMatch, key: 'name' | 'path' | 'directory' | 'commandLine'): string | null {
+  const value = match[key];
+  if (value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string' || value.includes('\0')) {
+    throw argError('ERR_INVALID_ARG_TYPE', `The match.${key} option must be a string with no NUL`);
+  }
+  return value;
+}
+
+interface Search {
+  listed: KillTreeListStatus;
+  found: MatchedProcess[];
+  unopened: number;
+}
+
+function search(match: ProcessMatch): Search {
+  if (typeof match !== 'object' || (match as unknown) === null) {
+    throw argError('ERR_INVALID_ARG_TYPE', 'The match must be an object');
+  }
+  const port = match.port ?? 0;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw argError('ERR_OUT_OF_RANGE', `The match.port option must be an integer from 1 to 65535. Received ${port}`);
+  }
+  for (const key of ['all', 'allowUnknownAncestors'] as const) {
+    if (match[key] !== undefined && typeof match[key] !== 'boolean') {
+      throw argError('ERR_INVALID_ARG_TYPE', `The match.${key} option must be a boolean`);
+    }
+  }
+  const texts = (['name', 'path', 'directory', 'commandLine'] as const).map((key) => searchText(match, key));
+  if (!isWindows) {
+    throw notOnThisPlatform('find is supported on Windows only', 0);
+  }
+  const r = loadNative().find(
+    texts[0] ?? null,
+    texts[1] ?? null,
+    texts[2] ?? null,
+    texts[3] ?? null,
+    port,
+    match.allowUnknownAncestors === true ? 1 : 0,
+  );
+  return {
+    listed: treeStatus(statusNames[r.status]),
+    found: r.processes.map((p) => new MatchedProcess(p.pid, p.held)),
+    unopened: r.unopened,
+  };
+}
+
+function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matches = 0): WindowsKillError {
+  const texts: Partial<Record<KillTreeListStatus, string>> = {
+    'protected-match': 'a process that matches is this process, one that started it, or PID 0 or 4',
+    'ancestors-unknown':
+      "can't tell who started this process (an MSYS2 or Cygwin program above it has a parent that has exited), " +
+      'so a match could be one of them; allowUnknownAncestors searches all the same',
+    'invalid-argument': 'give at least one of name, path, directory, commandLine and port, none of them empty',
+    'no-such-process': 'no process matches',
+    permission: `${result?.unopened ?? 0} matching process(es) can't be opened by this process`,
+    'several-matches': `${matches} processes match; match.all signals all of them`,
+  };
+  const code = (listed === 'ok' ? undefined : errorCodes[listed]) ?? 'ERR_WINDOWS_KILL_SYSTEM';
+  const text = texts[listed] ?? "can't look for the processes";
+  return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, undefined, result);
+}
+
+/**
+ * The processes that match, held (see MatchedProcess). No match is []. Throws a WindowsKillError with
+ * ERR_WINDOWS_KILL_PROTECTED_MATCH when this process, one that started it, or PID 0 or 4 matches (a search by
+ * commandLine skips them instead), and ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
+ * (Git Bash), unless allowUnknownAncestors. Processes this account can't open are left out. Windows only: throws
+ * ENOTSUP elsewhere. Added in 4.0.0-beta.23.
+ */
+export function find(match: ProcessMatch): MatchedProcess[] {
+  const { listed, found } = search(match);
+  if (listed !== 'ok') {
+    throw searchError(listed);
+  }
+  return found;
+}
+
+/** The search's KillTreeResult, before any send: listStatus says whether to go on. */
+function matchingStart(match: ProcessMatch, signal: KillSignal): Search & { result: KillTreeResult } {
+  const s = search(match);
+  if (s.listed === 'ok' && s.found.length === 0) {
+    s.listed = s.unopened !== 0 ? 'permission' : 'no-such-process';
+  } else if (s.listed === 'ok' && s.found.length > 1 && match.all !== true) {
+    s.listed = 'several-matches';
+  }
+  const result = {
+    ok: false,
+    listStatus: s.listed,
+    pid: 0,
+    signal,
+    unopened: s.unopened,
+    processes: [],
+  } as KillTreeResult;
+  return { ...s, result };
+}
+
+function matchingEnd(
+  name: string,
+  start: Search & { result: KillTreeResult },
+  results: KillResult[],
+  reject: boolean,
+): KillTreeResult {
+  const processes = results.map((r): KillTreeEntry => ({ ...r, skipped: false }));
+  const ok =
+    start.listed === 'ok' &&
+    start.unopened === 0 &&
+    processes.every((p) => (p.ok || p.status === 'no-such-process') && p.exited !== false);
+  const result = { ...start.result, ok, processes } as KillTreeResult;
+  logTree(name, result);
+  if (!reject || ok) {
+    return result;
+  }
+  if (start.listed !== 'ok') {
+    throw searchError(start.listed, result, start.found.length);
+  }
+  return throwMatching(result);
+}
+
+function throwMatching(result: KillTreeResult): never {
+  const failed = result.processes.find((p) => !p.ok && p.status !== 'no-such-process');
+  if (failed !== undefined) {
+    const code = errorCodes[failed.status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
+    throw new WindowsKillError(code, `kill ${code}: ${describe(failed)}`, failed.pid, result);
+  }
+  if (result.unopened !== 0) {
+    throw new WindowsKillError(
+      'EPERM',
+      `kill EPERM: ${result.unopened} matching process(es) can't be opened by this process and were not signaled`,
+      undefined,
+      result,
+    );
+  }
+  throw new WindowsKillError(
+    'ETIMEDOUT',
+    'kill ETIMEDOUT: matching processes are still running after the wait',
+    undefined,
+    result,
+  );
+}
+
+/**
+ * Sends a signal to the processes find finds, each as kill() does, through the hold find keeps. Several matches are
+ * refused unless match.all, as the command line's --all: listStatus 'several-matches', nothing sent. No match is
+ * 'no-such-process' ('permission' if some couldn't be opened). Rejects with a WindowsKillError, with the
+ * KillTreeResult as `result`, when nothing was sent or a process wasn't signaled; with options.reject false it
+ * resolves the KillTreeResult either way. pid is 0. Windows only. Added in 4.0.0-beta.23.
+ */
+export async function killMatching(
+  match: ProcessMatch,
+  signal: KillSignal = 'SIGTERM',
+  options?: KillOptions,
+): Promise<KillTreeResult> {
+  const reject = rejects(options);
+  const start = matchingStart(match, signal);
+  const results: KillResult[] = [];
+  try {
+    for (const p of start.listed === 'ok' ? start.found : []) {
+      results.push(await kill(p, signal, { ...options, reject: false }));
+    }
+  } finally {
+    for (const p of start.found) p.close();
+  }
+  return matchingEnd('killMatching', start, results, reject);
+}
+
+/** killMatching(), blocking. */
+export function killMatchingSync(
+  match: ProcessMatch,
+  signal: KillSignal = 'SIGTERM',
+  options?: KillSyncOptions,
+): KillTreeResult {
+  const reject = rejects(options);
+  const start = matchingStart(match, signal);
+  const results: KillResult[] = [];
+  try {
+    for (const p of start.listed === 'ok' ? start.found : []) {
+      results.push(killSync(p, signal, { ...options, reject: false }));
+    }
+  } finally {
+    for (const p of start.found) p.close();
+  }
+  return matchingEnd('killMatchingSync', start, results, reject);
 }
 
 // ---- Windows services ----------------------------------------------------------------------------

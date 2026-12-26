@@ -58,8 +58,14 @@ async function accepted(): Promise<void> {
     use(delivered, noReason);
   } else {
     const why:
-      'no-such-process' | 'permission' | 'invalid-argument' | 'not-attached' | 'method-unavailable' | 'system' =
-      r.status;
+      | 'no-such-process'
+      | 'permission'
+      | 'invalid-argument'
+      | 'not-attached'
+      | 'method-unavailable'
+      | 'system'
+      | 'protected-match'
+      | 'ancestors-unknown' = r.status;
     const requested: false = r.requested;
     use(why, requested);
   }
@@ -122,6 +128,9 @@ async function accepted(): Promise<void> {
         case 'ERR_WINDOWS_KILL_NOT_ATTACHED':
         case 'ERR_WINDOWS_KILL_NO_METHOD':
         case 'ERR_WINDOWS_KILL_SYSTEM':
+        case 'ERR_WINDOWS_KILL_PROTECTED_MATCH':
+        case 'ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN':
+        case 'ERR_WINDOWS_KILL_SEVERAL_MATCHES':
           break;
         default: {
           const never: never = code; // every code handled

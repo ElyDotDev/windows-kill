@@ -89,6 +89,8 @@ npm exec -- windows-kill@next -SIGINT 1234
 | `exists(target)` | `boolean`: whether the process exists, as POSIX `kill(pid, 0)` tells; nothing is sent. `killSync(target, 0)` as a boolean: `true` also for a process this account can't open. Throws `EINVAL` for a PID Windows never gives out. Off Windows, `process.kill(pid, 0)`. Added in 4.0.0-beta.22. |
 | `explain(target, signal = 'SIGTERM', options?)` | `KillExplanation`: what `killSync` with the same signal and options would do, and why; nothing is sent, no helper started and no process ended. `status`, `method` (the one that would go first), `reason`, `win32Error`, `ok`, `requested`, `ctrlCIgnored`, `sentBreak` and `guiProgram` as the send would give them; `machine` and `subsystem` (`IMAGE_FILE_MACHINE_*` and `IMAGE_SUBSYSTEM_*` numbers, 0 if unknown), `ignoresCtrlC` and `othersOnConsole` (`null`: unknown, or not checked); and `kernel32`, `helper`, `window`, `terminate`, each a `KillMethodCheck` with `check` (`'not-tried'`, `'passed'`, `'unsure'`, `'refused'`), `reason` and `win32Error`. A send that would fail is the answer, not an error: it throws only for wrong arguments, `wait` or `forceAfter`, and signal 0 (use `exists`). `ok` means only that nothing seen would stop it: `'unsure'` marks a method only the attempt can tell about. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. Windows only: throws `ENOTSUP` elsewhere. The library's `wk_explain`; added in 4.0.0-beta.22. |
 | `setTrace(callback)` | Gives the lines of the trace (the `trace` option) to `callback` instead of stderr, for a program with no stderr to look at, such as a GUI program or a service; `null` goes back to stderr. Each is a `TraceEvent` with `pid`, `signal` (`null` for a service stop), `method` (`'service'` for a service stop), `outcome` (`'delivered'`, `'not-attempted'`, `'failed'`, `'requested'`, `'unknown'`), `win32Error`, `othersMayHaveReceived`, `processNotEnded` and `text`, the line stderr would get. It runs on your JavaScript thread, never on the library's: the native call keeps a traced call's lines, and they reach `callback` in their order right after it, before a Sync function returns or the promise settles. So it may call windows-kill, and it sees a long `wait`'s lines only once the wait is over. An exception from it is dropped, and the rest of the lines still come. One for each thread: a Worker sets its own. Windows only: elsewhere nothing is traced. The library's `wk_set_trace`; added in 4.0.0-beta.22. |
+| `find(match)` | `MatchedProcess[]`: the processes that match, held open. See [Searches](#searches). Windows only; added in 4.0.0-beta.23. |
+| `killMatching(match, signal = 'SIGTERM', options?)`, `killMatchingSync(...)` | `Promise<KillTreeResult>`, `KillTreeResult`: `kill` with `options` to each process `find` finds; several are refused unless `match.all`. See [Searches](#searches). Windows only; added in 4.0.0-beta.23. |
 | `version` | The package's version, the same as the library's. |
 
 `target` is a PID or anything with a `pid`, such as a `ChildProcess`. A `ChildProcess` that has exited is never signaled, since Windows may already have given its PID to another process: `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then. A signal that isn't supported is `EINVAL` all the same: wrong arguments come first (since 4.0.0-beta.22).
@@ -169,6 +171,9 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 | `ENOTSUP` | Not possible on this platform. |
 | `ERR_WINDOWS_KILL_NOT_ATTACHED` | No console it can reach. |
 | `ERR_WINDOWS_KILL_NO_METHOD` | No method could deliver it; see `error.reason`. |
+| `ERR_WINDOWS_KILL_PROTECTED_MATCH` | A search matched this process, one that started it, or PID 0 or 4; nothing was found or sent (added in 4.0.0-beta.23). |
+| `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` | A search can't tell who started this process (Git Bash); nothing was found or sent (added in 4.0.0-beta.23). |
+| `ERR_WINDOWS_KILL_SEVERAL_MATCHES` | `killMatching` found several processes without `match.all`; nothing was sent (added in 4.0.0-beta.23). |
 | `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
 `ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`), `reject: false` or not.
@@ -198,9 +203,30 @@ It resolves `{ ok, listStatus, pid, signal, unopened, processes }`:
 
 It rejects with a `WindowsKillError`, with this object as `error.result`, when a process couldn't be signaled, one couldn't be opened (`EPERM`), one was still running after `wait` (`ETIMEDOUT`), or the process wasn't found (`ESRCH`). With `reject: false` it resolves the object instead.
 
+### Searches
+
+`find` and `killMatching` pick processes by what they run or do instead of by PID. The `match` object takes `name`, the program's file name (`'node.exe'`); `path`, its full path; `directory`, a folder it is in at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`); `commandLine`, text its command line contains; `port`, a TCP port it listens on (not clients connected to it). A process must match each one given. Case is ignored, and there are no wildcards. The library's `wk_open_matching`; the command line's `--name`, `--path`, `--directory`, `--command-line` and `--port`.
+
+Never found: this process, the processes that started it, PID 0 and PID 4. If one of them matches, the search throws `ERR_WINDOWS_KILL_PROTECTED_MATCH` and finds nothing, so a search for `node.exe` from a program that runs in Node.js ends nothing. A search by `commandLine` skips them instead: the text is in their command lines too. When who started this process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited), it throws `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` unless `allowUnknownAncestors: true`.
+
+`find` returns a `MatchedProcess` for each, held open: while it is, its PID can't go to another process, so `kill`, `killTree` and `explain` given it reach the process that was found. `close()` it when done; its `pid` is `undefined` from then on. No match is `[]`.
+
+```js
+import { find, kill, killMatching } from 'windows-kill';
+
+const [server] = find({ port: 3000 });
+if (server) {
+  await kill(server, 'SIGINT', { wait: 5000 });
+  server.close();
+}
+await killMatching({ commandLine: '--my-worker', all: true }, 'SIGINT', { wait: 5000 });
+```
+
+`killMatching` sends to each through that hold and closes it after. It resolves a `KillTreeResult` with `pid` 0 and one entry per process. Several matches are refused unless `match.all`, as the command line's `--all`: `listStatus` `'several-matches'`, nothing sent. No match is `'no-such-process'` (`'permission'` if some matched but couldn't be opened); a refused search is `'protected-match'` or `'ancestors-unknown'`. It rejects as `killTree` does, unless `reject: false`.
+
 ### TypeScript
 
-Types are included, named after the functions: `KillOptions` (`KillSyncOptions` for `killSync`, without `cancelSignal`), `KillResult` (`KillDelivered | KillNotDelivered`), `KillStatus`, `KillReason`, `KillSignal`, `KillMethod`, `KillTarget`, `WindowsKillErrorCode`, and for trees `KillTreeOptions`, `KillTreeSyncOptions`, `KillTreeResult`, `KillTreeListStatus` and `KillTreeEntry`.
+Types are included, named after the functions: `KillOptions` (`KillSyncOptions` for `killSync`, without `cancelSignal`), `KillResult` (`KillDelivered | KillNotDelivered`), `KillStatus`, `KillReason`, `KillSignal`, `KillMethod`, `KillTarget`, `WindowsKillErrorCode`, and for trees `KillTreeOptions`, `KillTreeSyncOptions`, `KillTreeResult`, `KillTreeListStatus` and `KillTreeEntry`. `ProcessMatch` and `MatchedProcess` are for the searches (added in 4.0.0-beta.23).
 
 ## Compatibility
 

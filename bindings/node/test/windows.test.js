@@ -808,3 +808,36 @@ test('stopService of a missing service', options, async () => {
     },
   );
 });
+
+test('find and killMatching reach only the processes started here', options, async (t) => {
+  // A token only these processes' command lines hold: a search never names a common program such as node.exe.
+  const token = `wk-match-${process.pid}-${Date.now()}`;
+  const children = [0, 1].map(() => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', token]));
+  t.after(() => {
+    for (const child of children) child.kill();
+  });
+  await Promise.all(children.map((child) => new Promise((resolve) => child.once('spawn', resolve))));
+  const ids = children.map((child) => child.pid).sort((a, b) => (a ?? 0) - (b ?? 0));
+  const found = wk.find({ commandLine: token });
+  assert.deepEqual(
+    found.map((p) => p.pid).sort((a, b) => (a ?? 0) - (b ?? 0)),
+    ids,
+  );
+  for (const p of found) p.close();
+  assert.equal(found[0]?.pid, undefined);
+
+  const refused = await rejection(wk.killMatching({ commandLine: token }, 'SIGKILL'));
+  assert.equal(refused.code, 'ERR_WINDOWS_KILL_SEVERAL_MATCHES');
+  assert.equal(/** @type {wk.KillTreeResult} */ (refused.result).listStatus, 'several-matches');
+  for (const id of ids) assert.ok(wk.exists(/** @type {number} */ (id)), 'nothing was sent');
+
+  const result = await wk.killMatching({ commandLine: token, all: true }, 'SIGKILL', { wait: 10000 });
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(
+    result.processes.map((p) => p.pid).sort((a, b) => a - b),
+    ids,
+  );
+  assert.deepEqual(wk.find({ commandLine: token }), []);
+  const none = wk.killMatchingSync({ commandLine: token }, 'SIGKILL', { reject: false });
+  assert.equal(none.listStatus, 'no-such-process');
+});
