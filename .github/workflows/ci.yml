@@ -307,6 +307,31 @@ jobs:
         run: |
           cmake -S . -B build-x86 -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686.cmake -DBUILD_SHARED_LIBS=ON -DWK_WERROR=ON
           cmake --build build-x86 --parallel
+      # TEMPORARY: the cross-built tree for the job below.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mingw-cross-x64
+          path: |
+            build-x64/*.exe
+            build-x64/*.dll
+
+  # TEMPORARY: cli_tree with the cross-built (Ubuntu MinGW-w64, msvcrt.dll) binaries, the toolchain the VM runs use.
+  mingw-cross-tree:
+    name: MinGW-w64 cross-build, cli_tree on Windows
+    needs: mingw
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mingw-cross-x64
+          path: bin
+      - name: cli_tree
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force scratch | Out-Null
+          & bin/wk_cli_tree_test.exe "$PWD/bin/windows-kill.exe" "$PWD/bin/wk_tree_node.exe" "$PWD/scratch"
+          exit $LASTEXITCODE
 
   # MinGW-w64 built and tested on Windows: every test, the integration tests included. 64-bit in
   # UCRT64, the environment MSYS2 recommends. 32-bit in MINGW32, which MSYS2 is phasing out with no
