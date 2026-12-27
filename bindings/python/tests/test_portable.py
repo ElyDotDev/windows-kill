@@ -1332,7 +1332,7 @@ def test_the_command_says_a_failed_service_stop_ended_its_process(
     monkeypatch.setattr(cli, "stop_service", lambda *_, **__: result)
     assert main(["--service=x", "--wait=200", "--force-after=100"]) == 7
     assert capsys.readouterr().err.splitlines() == [
-        "Error: could not stop service x: system (win32 error 8).",
+        "Error: could not stop service x: system error (win32 error 8).",
         "Service x had not stopped after 100 ms: its process was ended.",
     ]
 
