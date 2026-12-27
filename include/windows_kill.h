@@ -1023,7 +1023,7 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * isn't running (ERROR_SERVICE_NOT_ACTIVE); WK_ERR_PERMISSION without the right to stop it;
  * WK_ERR_METHOD_UNAVAILABLE for one that can't take a stop now (ERROR_DEPENDENT_SERVICES_RUNNING,
  * ERROR_INVALID_SERVICE_CONTROL, ERROR_SERVICE_CANNOT_ACCEPT_CTRL). A service already stopping is WK_REQUESTED.
- * Added in 4.0.0-beta.15.
+ * WK_ERR_SYSTEM off Windows. Added in 4.0.0-beta.15.
  */
 WK_API wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, const wk_wait_options* wait,
                                          wk_cancel* cancel, wk_process_result* result);

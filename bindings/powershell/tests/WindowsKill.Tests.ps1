@@ -146,6 +146,27 @@ Describe 'Send-ProcessSignal' {
         }
     }
 
+    It 'warns that a process ignores Ctrl+C only when the signal was sent' {
+        $json = '"pid":4,"signal":"SIGINT","method":"kernel32","reason":null,"win32_error":0,"others_may_have_received":false,' +
+        '"process_not_ended":false,"ctrl_c_ignored":true,"sent_break":false,"gui_program":false,"exited":null,"forced":false}'
+        $sent = Join-Path $TestDrive 'wk-sent.cmd'
+        Set-Content $sent -Encoding Ascii -Value '@echo off', ('echo {"ok":true,"requested":false,"status":"ok",' + $json)
+        $failed = Join-Path $TestDrive 'wk-failed.cmd'
+        Set-Content $failed -Encoding Ascii -Value '@echo off', ('echo {"ok":false,"requested":false,"status":"permission",' + $json), 'exit /b 4'
+        InModuleScope WindowsKill -Parameters @{ sent = $sent; failed = $failed } {
+            $saved = $script:Exe
+            try {
+                $script:Exe = $sent
+                Send-ProcessSignal 4 SIGINT 3>&1 | Out-String | Should -Match 'ignores Ctrl\+C'
+                $script:Exe = $failed
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -ErrorAction SilentlyContinue 3>&1 | Out-String |
+                    Should -Not -Match 'ignores Ctrl\+C'
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
     It 'passes -Method, -Trace and -ForceAfter 0, and shows the trace' {
         # Stand-ins for the CLI: each writes a trace line to stderr. One succeeds, the other fails.
         $line = '>&2 echo [windows-kill] method=stub'
