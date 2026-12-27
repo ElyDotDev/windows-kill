@@ -17,6 +17,7 @@
  *   wk::match m;                                              // by what it runs: name, path, port...
  *   m.name = L"node.exe";
  *   for (void* h : wk::open_matching(m)) { wk::try_send_handle(h, wk::signal::sigint); }
+ *   wk::send_matching(m, wk::signal::sigint, {}, {10000});    // the same, and wait for them; m.all for several
  *
  *   wk::explanation e = wk::explain(pid, wk::signal::sigint);   // what a send would do; sends nothing
  *
@@ -78,6 +79,7 @@ enum class status : int {
     cancelled = WK_ERR_CANCELLED,
     protected_match = WK_ERR_PROTECTED_MATCH,
     ancestors_unknown = WK_ERR_ANCESTORS_UNKNOWN,
+    several_matches = WK_ERR_SEVERAL_MATCHES,
 };
 
 enum class reason : int {
@@ -392,7 +394,7 @@ private:
 };
 
 /* What send_tree or send_tree_handle did: one entry per process, deepest first, then the root, then children a forced
- * end found later. */
+ * end found later. send_matching: one entry per match. */
 struct tree_result {
     std::vector<process_result> entries;
     std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled, not ended */
@@ -804,30 +806,56 @@ struct match {
     std::wstring directory;               /* a folder it is in, at any depth */
     std::wstring command_line;            /* text its command line contains, case ignored */
     std::uint32_t port = 0;               /* a TCP port it listens on */
+    bool all = false;                     /* WK_MATCH_ALL: every match; without it, several are several_matches */
     bool allow_unknown_ancestors = false; /* WK_MATCH_ALLOW_UNKNOWN_ANCESTORS */
 };
 
-/*
- * The processes that match, as held handles; none is an empty list. Never this process or its ancestors: if one of them
- * matches, it throws wk::error with status::protected_match, and with status::ancestors_unknown when they can't be told
- * (Git Bash). Throws wk::error for the other errors too.
- */
-[[nodiscard]] inline matches open_matching(const match& m) {
+namespace detail {
+
+/* `m` as the C struct, which points into m's strings: keep m alive while it is used. */
+inline wk_match to_c(const match& m) noexcept {
     const auto text = [](const std::wstring& value) {
         return value.empty() ? nullptr : value.c_str();
     };
     wk_match c{};
     c.struct_size = sizeof(c);
-    c.flags = m.allow_unknown_ancestors ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u;
+    c.flags = (m.all ? WK_MATCH_ALL : 0u) | (m.allow_unknown_ancestors ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u);
     c.port = m.port;
     c.name = text(m.name);
     c.path = text(m.path);
     c.directory = text(m.directory);
     c.command_line = text(m.command_line);
+    return c;
+}
+
+} // namespace detail
+
+/*
+ * The processes that match, as held handles; none is an empty list. Never this process or its ancestors: if one of them
+ * matches, it throws wk::error with status::protected_match, and with status::ancestors_unknown when they can't be told
+ * (Git Bash). More than one without m.all throws status::several_matches (since 4.0.0-beta.23). Throws wk::error for
+ * the other errors too.
+ */
+[[nodiscard]] inline matches open_matching(const match& m) {
+    const wk_match c = detail::to_c(m);
     return detail::open_descendants(
         [&c](void** handles, std::uint32_t capacity, std::uint32_t* count, std::uint32_t* unopened) {
             return wk_open_matching(&c, handles, capacity, count, unopened);
         });
+}
+
+/*
+ * The processes that match, each sent `sig` (wk_send_matching): one entry per match, in the order found, and unopened
+ * the matches this process can't open. Throws wk::error when nothing was sent: no match (no_such_process, or permission
+ * if only unopened ones), several without m.all (several_matches), and open_matching's errors. Each process's own
+ * outcome is in its entry, so check them. Added in 4.0.0-beta.23.
+ */
+inline tree_result send_matching(const match& m, signal sig, const options& opts = {}, const wait_options& wait = {},
+                                 const cancel* cancel_by = nullptr) {
+    const wk_match c = detail::to_c(m);
+    return detail::tree_send(sig, opts, wait, cancel_by, [&c](auto... rest) {
+        return wk_send_matching(&c, rest...);
+    });
 }
 
 struct version_info {

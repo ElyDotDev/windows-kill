@@ -1,7 +1,8 @@
 /*
  * wk_send_wait, wk_send_tree, their _handle forms and wk_cancel: a send, then the wait for the process to
  * exit, an optional forced end, and cancelling the wait from another thread. Built on the public API.
- * wk_stop_service: a service's SCM stop, with the same wait and force.
+ * wk_stop_service: a service's SCM stop, with the same wait and force. wk_send_matching: a search's matches, each sent
+ * the signal, forced and waited for as a tree's processes are.
  */
 #include "windows_kill.h"
 
@@ -16,6 +17,7 @@
 #include "abi.hpp"
 #include "descendants.hpp"
 #include "dispatch.hpp"
+#include "matching.hpp"
 #include "process_util.hpp"
 #include "strategies.hpp"
 
@@ -638,6 +640,88 @@ wk_status send_tree_to(void* process, std::uint32_t pid, wk_signal sig, const wk
     return send_tree(root.get(), sig, opts, flags, wait, cancel, entries, stride, t);
 }
 
+/*
+ * wk_send_matching's work, its arguments checked: the search, then each match sent the signal, forced and waited for
+ * as the processes of a tree are (see send_tree), through the handles the search holds.
+ */
+wk_status send_matching(const wk_match& match, wk_signal sig, const wk_options* opts, std::uint32_t flags,
+                        const Wait& wait, wk_cancel* cancel, unsigned char*& entries, std::uint32_t stride,
+                        wk_tree_result& t) {
+    std::vector<wk::common::UniqueHandle> found;
+    const wk_status listed = wk::core::find_matching(match, found, t.unopened);
+    if (listed != WK_OK && listed != WK_ERR_SEVERAL_MATCHES) {
+        return t.status = listed;
+    }
+    if (found.empty()) {
+        return t.status = t.unopened != 0 ? WK_ERR_PERMISSION : WK_ERR_NO_SUCH_PROCESS;
+    }
+    const std::size_t n = found.size();
+    /* The caller's array, allocated before anything is sent; handed over only at the end. */
+    std::unique_ptr<unsigned char, decltype(&std::free)> array(static_cast<unsigned char*>(std::calloc(n, stride)),
+                                                               &std::free);
+    if (!array) {
+        t.win32_error = ERROR_NOT_ENOUGH_MEMORY;
+        return t.status = WK_ERR_SYSTEM;
+    }
+    std::vector<wk_process_result> results(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        results[i] = with_status(listed, GetProcessId(found[i].get())); /* several: the PIDs, nothing sent */
+    }
+    if (listed == WK_OK) {
+        if (is_set(cancel)) { /* once, not per process, as for a tree */
+            return t.status = WK_ERR_CANCELLED;
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            wk_result sent{};
+            wk_send_handle(found[i].get(), sig, opts, &sent);
+            results[i] = from_send(sent, results[i].pid);
+        }
+        if (wait.wait_ms != WK_NO_WAIT) {
+            /* As send_tree's two passes: every force by the one force deadline, then every wait by the one deadline. */
+            const ULONGLONG started = GetTickCount64();
+            ULONGLONG deadline = started + wait.wait_ms;
+            bool cancelled = false;
+            if (wait.force_ms != WK_NO_FORCE) {
+                bool forced = false;
+                for (std::size_t i = 0; i < n && !cancelled; ++i) {
+                    if (!wk_succeeded(results[i].status)) {
+                        continue;
+                    }
+                    const Waited first = wait_for(found[i].get(), cancel, left_until(started + wait.force_ms));
+                    cancelled = first == Waited::Cancelled;
+                    if (first == Waited::Timeout) {
+                        results[i].forced = wk_succeeded(force(found[i].get(), flags, cancel).status) ? 1 : 0;
+                        forced = forced || results[i].forced != 0;
+                    }
+                }
+                if (forced) { /* one grace for all of them, from when the last one was forced */
+                    const ULONGLONG grace = GetTickCount64() + kForceGraceMs;
+                    deadline = deadline > grace ? deadline : grace;
+                }
+            }
+            for (std::size_t i = 0; i < n && !cancelled; ++i) {
+                if (wk_succeeded(results[i].status)) {
+                    const Waited w = wait_for(found[i].get(), cancel, left_until(deadline));
+                    results[i].exited = w == Waited::Exited ? 1 : 0;
+                    cancelled = w == Waited::Cancelled;
+                }
+            }
+            /* A cancel ends the wait, not the answer: the ones it didn't reach say whether they have exited. */
+            for (std::size_t i = 0; i < n; ++i) {
+                if (wk_succeeded(results[i].status) && results[i].exited < 0) {
+                    results[i].exited = WaitForSingleObject(found[i].get(), 0) == WAIT_OBJECT_0 ? 1 : 0;
+                }
+            }
+        }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        copy_out(results[i], array.get() + i * stride, stride, WK_PROCESS_RESULT_SIZE_4_0);
+    }
+    t.count = static_cast<std::uint32_t>(n);
+    entries = array.release();
+    return t.status = listed;
+}
+
 #endif
 
 /* wk_send_tree_handle, or, with no handle, wk_send_tree. */
@@ -1074,6 +1158,47 @@ wk_status WK_CALL wk_send_tree_handle(void* process, wk_signal sig, const wk_opt
 
 void WK_CALL wk_free_results(wk_process_result* entries) {
     std::free(entries);
+}
+
+wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const wk_options* opts,
+                                   const wk_wait_options* wait, wk_cancel* cancel, wk_process_result** entries,
+                                   wk_tree_result* result) {
+    if (entries != nullptr) {
+        *entries = nullptr;
+    }
+    if (result == nullptr || !size_ok(result->struct_size, WK_TREE_RESULT_SIZE_4_0)) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    const std::uint32_t asked = result->struct_size;
+    const std::uint32_t stride = result->entry_size == 0 ? WK_PROCESS_RESULT_SIZE_4_0 : result->entry_size;
+    wk_tree_result t{};
+    try {
+        Wait w;
+        std::uint32_t flags = 0;
+        wk_match m{};
+        if (entries == nullptr || !wk::core::valid_match(match, m) || !wk::core::valid_signal(sig) ||
+            !resolve_wait(wait, sig, w) || w.tree_flags != 0 || !check_options(opts, sig, false, flags) ||
+            !size_ok(stride, WK_PROCESS_RESULT_SIZE_4_0) || stride > wk::core::kMaxStructSize) {
+            t.status = WK_ERR_INVALID_ARGUMENT;
+        } else if (is_set(cancel)) {
+            t.status = WK_ERR_CANCELLED;
+        } else {
+#if defined(_WIN32)
+            unsigned char* array = nullptr;
+            send_matching(m, sig, opts, flags, w, cancel, array, stride, t);
+            *entries = reinterpret_cast<wk_process_result*>(array);
+#else
+            t.status = WK_ERR_SYSTEM; /* no processes to look through off Windows */
+#endif
+        }
+    } catch (...) { /* std::bad_alloc: every handle the search opened was closed */
+        t = wk_tree_result{};
+        t.status = WK_ERR_SYSTEM;
+        t.win32_error = 8;
+    }
+    t.entry_size = stride;
+    copy_out(t, result, asked, WK_TREE_RESULT_SIZE_4_0);
+    return t.status;
 }
 
 } // extern "C"

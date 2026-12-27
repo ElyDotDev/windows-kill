@@ -10,7 +10,8 @@
     "6": "system",
     "7": "requested",
     "10": "protected-match",
-    "11": "ancestors-unknown"
+    "11": "ancestors-unknown",
+    "12": "several-matches"
   },
   "reasons": {
     "1": "not-supported",

@@ -128,7 +128,12 @@ enum {
      * wk_open_matching: who started the caller can't be told (see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS), so a match could
      * be one of its ancestors; nothing is returned (added in 4.0.0-beta.22).
      */
-    WK_ERR_ANCESTORS_UNKNOWN = 11
+    WK_ERR_ANCESTORS_UNKNOWN = 11,
+    /*
+     * wk_open_matching and wk_send_matching: more than one process matches and WK_MATCH_ALL isn't set; nothing is
+     * returned or sent (added in 4.0.0-beta.23).
+     */
+    WK_ERR_SEVERAL_MATCHES = 12
 };
 
 /*
@@ -717,6 +722,12 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * exited is no sign by itself: explorer.exe usually has one.
  */
 #define WK_MATCH_ALLOW_UNKNOWN_ANCESTORS 0x00000001u
+/*
+ * wk_match.flags: WK_MATCH_ALL takes every process that matches. Without it, more than one is WK_ERR_SEVERAL_MATCHES,
+ * the command line's rule without --all: a search meant for one process (a port, a program's path) that finds several
+ * shouldn't signal them all. Added in 4.0.0-beta.23; before, wk_open_matching always returned every match.
+ */
+#define WK_MATCH_ALL 0x00000002u
 
 /* sizeof(wk_match) in 4.0, the layout struct_size 0 asks for: its pointers make it 28 bytes in a 32-bit program and 48
    in a 64-bit one. */
@@ -771,10 +782,11 @@ typedef struct wk_match {
  *
  * `count`, `capacity` and BUFFER_TOO_SMALL work as for wk_open_descendants: `count` (required) gets the number found;
  * with `capacity` 0 only that (`handles` may be NULL); if they don't fit, WK_ERR_BUFFER_TOO_SMALL with `count` set to
- * the number needed and nothing left open. No match is WK_OK with `count` 0. `unopened`, if not NULL, gets the number
- * of processes that this process can't open (an elevated one, say, or one that refuses SYNCHRONIZE) and that match
- * `name` and `port`, the fields that can be checked without opening them; it is 0 for a search with neither. The other
- * outputs are 0 after an error.
+ * the number needed and nothing left open. No match is WK_OK with `count` 0. More than one without WK_MATCH_ALL is
+ * WK_ERR_SEVERAL_MATCHES, with `count` and `unopened` set as for WK_OK and nothing left open (since 4.0.0-beta.23).
+ * `unopened`, if not NULL, gets the number of processes that this process can't open (an elevated one, say, or one that
+ * refuses SYNCHRONIZE) and that match `name` and `port`, the fields that can be checked without opening them; it is 0
+ * for a search with neither. The other outputs are 0 after an error.
  *
  * WK_ERR_INVALID_ARGUMENT for a NULL `match`, no field set, a port above 65535, or the struct_size and flags rules
  * above; WK_ERR_SYSTEM if the process list or the TCP table can't be read (iphlpapi.dll is loaded from System32 at the
@@ -984,8 +996,37 @@ WK_API wk_status WK_CALL wk_send_tree_handle(void* process, wk_signal sig, const
                                              const wk_wait_options* wait, wk_cancel* cancel,
                                              wk_process_result** entries, wk_tree_result* result);
 
-/* Frees an array wk_send_tree or wk_send_tree_handle returned. NULL is ignored. */
+/* Frees an array wk_send_tree, wk_send_tree_handle or wk_send_matching returned. NULL is ignored. */
 WK_API void WK_CALL wk_free_results(wk_process_result* entries);
+
+/*
+ * The processes wk_open_matching finds for `match`, each sent `sig` as wk_send_wait_handle sends it, through the handle
+ * the search holds: what the command line does for a search. Added in 4.0.0-beta.23.
+ *
+ * The search's rules are wk_open_matching's: never the caller, its ancestors, PID 0 or 4 (WK_ERR_PROTECTED_MATCH),
+ * WK_ERR_ANCESTORS_UNKNOWN, and more than one match without WK_MATCH_ALL is WK_ERR_SEVERAL_MATCHES. Then every match
+ * is sent the signal first, in the search's order, and with a wait, as for a tree: every one still running at
+ * force_after_ms is ended (one deadline for all, counted from the last send), then all are waited for by the one
+ * overall deadline, so one slow process can't hold up the others. wait->tree_flags must be 0; opts as for wk_send.
+ *
+ * Results, as for wk_send_tree: *entries gets an array of result->count results, entry_size bytes apart, one per match
+ * in the search's order (NULL when there are none; free it with wk_free_results), and result->unopened the search's
+ * `unopened`. result->status, which the call returns, is the search's:
+ *   - WK_OK: each was sent the signal, with its own status, method, exited and forced in its entry. A match that has
+ *     exited by its turn is WK_ERR_NO_SUCH_PROCESS there.
+ *   - WK_ERR_SEVERAL_MATCHES: nothing sent, but the entries are there, so the caller can say which processes match:
+ *     each with its pid, status WK_ERR_SEVERAL_MATCHES, method_used 0 and exited -1.
+ *   - WK_ERR_NO_SUCH_PROCESS when nothing matches, or WK_ERR_PERMISSION if none matched that could be opened but
+ *     `unopened` isn't 0: no entries, nothing sent.
+ *   - WK_ERR_PROTECTED_MATCH, WK_ERR_ANCESTORS_UNKNOWN, WK_ERR_INVALID_ARGUMENT (wk_open_matching's and wk_send_wait's
+ *     argument rules), WK_ERR_CANCELLED (the cancel was set before the first send), WK_ERR_SYSTEM (the search failed,
+ *     the array couldn't be allocated, or off Windows): no entries, nothing sent.
+ * The array is allocated before anything is sent. A cancel set once the sends have begun doesn't stop them: every match
+ * gets the signal, and the cancel ends the wait (as wk_send_tree). entries and result are required.
+ */
+WK_API wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const wk_options* opts,
+                                          const wk_wait_options* wait, wk_cancel* cancel, wk_process_result** entries,
+                                          wk_tree_result* result);
 
 /*
  * Stops a Windows service through the Service Control Manager, as `sc stop` does: SERVICE_CONTROL_STOP to the
