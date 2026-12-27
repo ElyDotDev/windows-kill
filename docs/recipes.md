@@ -35,6 +35,14 @@ windows-kill -SIGINT --wait=30000 <pid>
 
 Programs such as ffmpeg treat Ctrl+C as "stop, and finish the file": they write the index or trailer that makes the file playable, then exit. A program that started ffmpeg itself, with a pipe to its stdin, can write `q` to it instead: ffmpeg [reads keys from that pipe](https://github.com/FFmpeg/FFmpeg/blob/n9.0.2/fftools/ffmpeg.c#L286) and [stops on `q`](https://github.com/FFmpeg/FFmpeg/blob/n9.0.2/fftools/ffmpeg.c#L833), unless stdin is one of its inputs or it was started with `-nostdin`. Killing them instead (`taskkill /F`, `Process.Kill`) leaves a file that may not play. Give the program time with `--wait`, as finishing a large file can take a while, and check how your program behaves on Ctrl+C before relying on it. If it was started in a new process group without a console of its own, it ignores Ctrl+C; see [Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing).
 
+## Stop `scrcpy` so its recording is finished
+
+```sh
+windows-kill -SIGINT --wait=30000 <pid>
+```
+
+[scrcpy](https://github.com/Genymobile/scrcpy) records an Android device's screen with `--record`, and finishes the file (an MP4's index, which it writes last) when it stops by itself. On Windows it takes Ctrl+C and Ctrl+Break [as a request to quit](https://github.com/Genymobile/scrcpy/blob/v5.2/app/src/events.c#L79-L95), which is how [its documentation](https://github.com/Genymobile/scrcpy/blob/v5.2/doc/recording.md) stops a recording with no window: "interrupt recording with Ctrl+C". windows-kill sends it that, with or without a window, and without the keyboard. Ended by force (`taskkill /F`, `Process.Kill`), it leaves an MP4 that doesn't play. Don't send `SIGCLOSE`: scrcpy's handler leaves the console close event to Windows, which ends it at once. Send Ctrl+Break instead of Ctrl+C if scrcpy was started in a new process group, where Ctrl+C is ignored.
+
 ## Stop a server so it saves
 
 ```sh
