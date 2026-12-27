@@ -251,6 +251,9 @@ Describe 'Send-ProcessSignal' {
                 $result.Method | Should -Be 'service'
                 $result.Exited | Should -BeTrue
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2000 --force-after=1000 "--service=My Svc"'
+                # Rounded up after rounding to 6 places, as the other packages: 2.007 * 1000 is 2007.0000000000002.
+                Send-ServiceStop 'My Svc' -Wait 2.007 -ForceAfter 0.0011 | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2007 --force-after=2 "--service=My Svc"'
                 { Send-ServiceStop 'a"b' } | Should -Throw
                 { Send-ServiceStop "a`0b" } | Should -Throw
             } finally {
@@ -274,6 +277,21 @@ Describe 'Send-ProcessSignal' {
         Test-Process 1233 -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         $err[0].CategoryInfo.Category | Should -Be 'InvalidArgument'
         @($p.Id, 0x7FFFFFF0) | Test-Process | Should -Be @($true, $false)
+    }
+
+    It 'rounds seconds up to milliseconds as the other packages do' {
+        InModuleScope WindowsKill {
+            (2.007, 0.001, 1.5, 0.0001, 0, 4.0000001) | ForEach-Object { ConvertTo-Millisecond $_ } | Should -Be @(2007, 1, 1500, 1, 0, 4001)
+        }
+    }
+
+    It 'gives an error the Win32 error of the result, and a text for each exit code' {
+        InModuleScope WindowsKill {
+            $result = [pscustomobject]@{ Win32Error = 5 }
+            (New-WindowsKillError 'process 8' 4 $result '').Exception.NativeErrorCode | Should -Be 5
+            (New-WindowsKillError 'process 8' 7 $null '').Exception.NativeErrorCode | Should -Be 0
+            (New-WindowsKillError 'process 8' 9 $null '').Exception.Message | Should -BeLike '*refused for safety*'
+        }
     }
 
     It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {

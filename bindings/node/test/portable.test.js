@@ -456,6 +456,33 @@ test('off Windows: a target with once() that is no ChildProcess is polled', { sk
   assert.deepEqual(sent, ['SIGTERM', 'SIGTERM', 'SIGKILL']);
 });
 
+// A ChildProcess is forced through its own kill(), which sends nothing once it has exited (its PID may be reused).
+test('off Windows: forceAfter ends a ChildProcess through its kill()', { skip: isWindows }, async (t) => {
+  /** @type {unknown[]} */
+  const sent = [];
+  t.mock.method(process, 'kill', (/** @type {number} */ _pid, /** @type {unknown} */ signal) => {
+    sent.push(signal);
+    return true;
+  });
+  /** @type {unknown[]} */
+  const killed = [];
+  const target = {
+    pid: noSuchPid,
+    exitCode: null,
+    signalCode: null,
+    once: () => target,
+    off: () => target,
+    kill: (/** @type {unknown} */ signal) => {
+      killed.push(signal);
+      return false; // exited and reaped meanwhile: nothing sent
+    },
+  };
+  const result = await wk.kill(target, 'SIGTERM', { forceAfter: 20, wait: 20, reject: false });
+  assert.deepEqual([result.forced, result.exited], [false, false]);
+  assert.deepEqual(sent, ['SIGTERM']);
+  assert.deepEqual(killed, ['SIGKILL']);
+});
+
 test('off Windows: process.kill', { skip: isWindows }, async (t) => {
   const dir = scratch();
   const log = join(dir, 'log.txt');
@@ -703,7 +730,7 @@ test("the package's bits for the Ctrl+C note and the end-session flag are the he
 });
 
 test('stopService checks its arguments first', async () => {
-  assert.throws(() => wk.stopServiceSync(''), { code: 'ERR_INVALID_ARG_TYPE' });
+  assert.throws(() => wk.stopServiceSync(''), { code: 'ERR_INVALID_ARG_VALUE' });
   assert.throws(() => wk.stopServiceSync('wk-no-such-service-here\0other'), { code: 'ERR_INVALID_ARG_VALUE' });
   assert.throws(() => wk.stopServiceSync('wk-no-such-service-here', { wait: 1, forceAfter: 2 }), {
     code: 'ERR_INVALID_ARG_VALUE',

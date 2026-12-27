@@ -823,20 +823,6 @@ function viaProcessKill(request: Request): KillResult {
   }
 }
 
-const reasonText: Readonly<Record<KillReason, string>> = {
-  'not-supported': 'no enabled method handles this signal or target',
-  'flag-required': "the library's opt-in flag for this method is not set",
-  'helper-missing': "a helper executable is missing next to the addon, or can't start",
-  'shared-console': "this process shares the target's console",
-  'no-window': 'the target has no window to close',
-  'helper-mismatch': 'a helper next to the addon is from another version',
-  'others-on-console':
-    "the target can't be signaled alone, and other processes share its console " +
-    '(allowConsoleWide signals all of them)',
-  'routine-mismatch': 'the Ctrl handler routine is at another address in the target',
-  'other-session': "the target runs in another session, whose windows can't be reached from this one",
-};
-
 function describe(result: KillResult): string {
   if (result.pid === 0) {
     return `can't look for children started later, so some may still be running (win32 error ${result.win32Error})`;
@@ -858,7 +844,7 @@ function describe(result: KillResult): string {
     case 'method-unavailable':
       return (
         `no delivery method succeeded for process ${result.pid}: ` +
-        (result.reason === null ? 'unknown reason' : reasonText[result.reason])
+        (result.reason === null ? 'unknown reason' : loadNative().reasonString(reasonNames.indexOf(result.reason)))
       );
     default:
       return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
@@ -1061,8 +1047,14 @@ async function finishOffWindows(target: KillTarget, request: Request, result: Ki
       return;
     }
     try {
-      process.kill(request.pid, 'SIGKILL');
-      result.forced = true;
+      // A ChildProcess's own kill() sends nothing once it has exited, when its PID may be another process's.
+      const child = target as Partial<ChildProcess>;
+      if (typeof child === 'object' && typeof child.kill === 'function' && 'exitCode' in child) {
+        result.forced = child.kill('SIGKILL');
+      } else {
+        process.kill(request.pid, 'SIGKILL');
+        result.forced = true;
+      }
     } catch {
       /* exited meanwhile, or not allowed: the wait below tells */
     }
@@ -1851,8 +1843,11 @@ interface ServiceRequest {
 }
 
 function prepareService(name: unknown, rawOptions: unknown, sync: boolean): ServiceRequest {
-  if (typeof name !== 'string' || name === '') {
+  if (typeof name !== 'string') {
     throw argError('ERR_INVALID_ARG_TYPE', 'The "name" argument must be a non-empty string');
+  }
+  if (name === '') {
+    throw argError('ERR_INVALID_ARG_VALUE', 'The "name" argument must be a non-empty string');
   }
   if (name.includes('\0')) {
     throw argError('ERR_INVALID_ARG_VALUE', 'The "name" argument must not contain NUL'); // C would read only up to it

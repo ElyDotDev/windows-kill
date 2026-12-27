@@ -881,6 +881,20 @@ napi_value js_version(napi_env env, napi_callback_info) {
     return v;
 }
 
+/* wk_reason_string: the library's words for a reason, as windows-kill.exe prints them. */
+napi_value js_reason_string(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    uint32_t reason = 0;
+    if (argc != 1 || !get_uint32(env, argv[0], &reason)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native reasonString");
+    }
+    napi_value v;
+    WK_NAPI(napi_create_string_utf8(env, wk_reason_string(static_cast<wk_reason>(reason)), NAPI_AUTO_LENGTH, &v));
+    return v;
+}
+
 /* enableTrace(): the library's trace to on_trace from now on, for the whole process (every Worker shares the library).
    Without a collecting call, a line still goes to stderr, so it is never taken back. */
 napi_value js_enable_trace(napi_env, napi_callback_info) {
@@ -955,6 +969,7 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
         {"sendMatching", nullptr, js_send_matching, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"closeMatched", nullptr, js_close_matched, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"reasonString", nullptr, js_reason_string, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"cli", nullptr, js_cli, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
     };
     if (napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) != napi_ok) {
