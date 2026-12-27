@@ -163,6 +163,12 @@ function Get-FirstLine([string]$file, [string[]]$arguments) {
     } catch { "not found ($file)" }
 }
 
+# Whether a server listens on the port, without connecting: a connection to a closed port takes Windows 2 seconds, which
+# a ready check would take from the other cases.
+function Test-Listening([int]$port) {
+    [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $port
+}
+
 # Whether a video plays: ffmpeg reads all of it without an error.
 function Test-Video([string]$file) {
     $ErrorActionPreference = 'Continue' # its errors go to stderr
@@ -392,7 +398,12 @@ $pgInit = {
     $ErrorActionPreference = 'Continue' # its progress goes to stderr
     & "$pgsql\initdb.exe" -D "$log.pg" -U postgres -A trust --no-sync 2>&1 | Out-File "$log.initdb"
 }
-$pgUp = { param($case) & "$pgsql\pg_isready.exe" -q -h 127.0.0.1 -p "33$($case.n)"; $LASTEXITCODE -eq 0 }
+$pgUp = {
+    param($case)
+    if (-not (Test-Listening "33$($case.n)")) { return $false }
+    & "$pgsql\pg_isready.exe" -q -h 127.0.0.1 -p "33$($case.n)"
+    $LASTEXITCODE -eq 0
+}
 function Get-PgNextStart([string]$log) {
     $ErrorActionPreference = 'Continue'
     $state = "$(& "$pgsql\pg_controldata.exe" -D "$log.pg" | Select-String 'cluster state')"
@@ -416,6 +427,7 @@ $llamaServer = "`"$llama\llama-server.exe`" -m `"$llama\stories15M-q4_0.gguf`" -
 $cacheFolder = { param($log) New-Item -ItemType Directory "$log.cache" | Out-Null }
 $answered = {
     param($case)
+    if (-not (Test-Listening "32$($case.n)")) { return $false }
     $prompt = 'Once upon a time there was a little cat who lived in a big house with a garden full of flowers, and'
     $body = @{ prompt = $prompt; n_predict = 8 } | ConvertTo-Json
     try {
@@ -524,14 +536,11 @@ if (wkMain) setTimeout(() => wkWrite(process.env.PROBE_LOG + '.ready', ''), 1000
 '@ @{ "// ... finish and save the worker's work ..." = 'await globalThis.save();' }
 Add-Recipe 'Node.js worker threads' "`"$node`" recipe-worker.mjs" (Get-RecipeCommand $heading) '^stop; saved$'
 
-function Start-Case([hashtable]$case, [int]$number) {
-    $case.log = Join-Path $logs ('{0:D3}.txt' -f $number)
+function Start-Case([hashtable]$case) {
     $env:PROBE_LOG = $case.log
     $env:PROBE_CWD = $case.childFolder
     if (-not $case.limit) { $case.limit = 30 }
     $case.state = 'starting'
-    $case.n = '{0:D3}' -f $number
-    if ($case.before) { & $case.before $case.log }
     $case.since = [Diagnostics.Stopwatch]::StartNew()
     $console = if ($case.console) { $case.console } else { 0x10 }
     $output = if ($case.output) { "$($case.log).stderr" } else { '' }
@@ -664,6 +673,14 @@ $terminal = 'not seen'
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $adbServer = $emulator = $null
 try {
+    # Each case's number and log, and what must be there before it starts (PostgreSQL's data folder, say), all made
+    # first: some take seconds, which the loop below would spend away from the cases running.
+    for ($i = 0; $i -lt $selected.Count; $i++) {
+        $case = $selected[$i]
+        $case.n = '{0:D3}' -f ($i + 1)
+        $case.log = Join-Path $logs "$($case.n).txt"
+        if ($case.before) { & $case.before $case.log }
+    }
     # The Android emulator for the scrcpy cases, started once: it takes minutes to boot. In job objects, as the cases'
     # targets are, with the adb server that scrcpy uses, started first so that no adb starts one outside a job.
     if (@($selected | Where-Object { $_.name -like 'recipe: scrcpy*' }).Count) {
@@ -695,7 +712,7 @@ try {
         if ($case) {
             $running += $case # before it starts: the cleanup below sees it
             $next++
-            Start-Case $case $next
+            Start-Case $case
             # Only looked at: with a visible window, a new console may open in Windows Terminal.
             if (Get-Process WindowsTerminal -ErrorAction SilentlyContinue) { $terminal = 'seen' }
         }
