@@ -187,7 +187,7 @@ with windows_kill.find(port=3000)[0] as server:
 windows_kill.kill_matching("SIGINT", command_line="--my-worker", all=True, wait=5)
 ```
 
-`kill_matching` sends to each through that hold and closes it after. It returns a `KillTreeResult` with `pid` 0 and one entry per process. Several matches are refused unless `all=True`, as the command line's `--all`: `list_status` `"several-matches"`, nothing sent. No match is `"no-such-process"` (`"permission"` if some matched but couldn't be opened); a refused search is `"protected-match"` or `"ancestors-unknown"`. It raises as `kill_tree` does, unless `reject=False`.
+`kill_matching` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, with one deadline for `wait` and `force_after` for them all. It returns a `KillTreeResult` with `pid` 0 and one entry per process. Several matches are refused unless `all=True`, as the command line's `--all`: `list_status` `"several-matches"`, nothing sent, and an entry per match (status `"several-matches"`) says which. No match is `"no-such-process"` (`"permission"` if some matched but couldn't be opened); a refused search is `"protected-match"` or `"ancestors-unknown"`. It raises as `kill_tree` does, unless `reject=False`.
 
 ### Logging
 

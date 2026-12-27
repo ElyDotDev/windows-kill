@@ -215,6 +215,17 @@ class _Library:
             ctypes.POINTER(u32),
         ]
         self.open_matching.restype = i32
+        self.send_matching = dll.wk_send_matching
+        self.send_matching.argtypes = [
+            ctypes.POINTER(_Match),
+            i32,
+            ctypes.POINTER(_Options),
+            ctypes.POINTER(_WaitOptions),
+            handle,
+            ctypes.POINTER(ctypes.POINTER(_ProcessResult)),
+            ctypes.POINTER(_TreeResult),
+        ]
+        self.send_matching.restype = i32
         self.close_handles = dll.wk_close_handles
         self.close_handles.argtypes = [ctypes.POINTER(handle), u32]
         self.close_handles.restype = None
@@ -449,7 +460,21 @@ def tree(
 
 
 _MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x1
+_MATCH_ALL = 0x2
 _BUFFER_TOO_SMALL = 8
+
+
+def _match(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    port: int,
+    all_matches: bool,
+    allow_unknown_ancestors: bool,
+) -> _Match:
+    flags = (_MATCH_ALL if all_matches else 0) | (_MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0)
+    return _Match(ctypes.sizeof(_Match), flags, port, name, path, directory, command_line)
 
 
 def open_matching(
@@ -460,10 +485,10 @@ def open_matching(
     port: int,
     allow_unknown_ancestors: bool,
 ) -> tuple[int, list[tuple[int, int]], int]:
-    """wk_open_matching: (status, [(pid, handle)], unopened). The handles are held; close_handle each."""
+    """wk_open_matching with WK_MATCH_ALL: (status, [(pid, handle)], unopened). The handles are held; close_handle
+    each."""
     lib = library()
-    flags = _MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0
-    match = _Match(ctypes.sizeof(_Match), flags, port, name, path, directory, command_line)
+    match = _match(name, path, directory, command_line, port, True, allow_unknown_ancestors)
     count, unopened = ctypes.c_uint32(), ctypes.c_uint32()
     capacity = 16
     for attempt in range(5):
@@ -479,6 +504,49 @@ def open_matching(
     get_pid = ctypes.WinDLL("kernel32").GetProcessId
     get_pid.argtypes, get_pid.restype = [ctypes.c_void_p], ctypes.c_uint32
     return status, [(get_pid(h), h) for h in handles[: count.value] if h], unopened.value
+
+
+def send_matching(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    port: int,
+    all_matches: bool,
+    allow_unknown_ancestors: bool,
+    sig: int,
+    methods: int,
+    flags: int,
+    close_end_ms: int,
+    wait_ms: int,
+    force_after_ms: int = -1,
+    cancel: Cancel | None = None,
+) -> TreeOutcome:
+    """wk_send_matching: the matches, each sent the signal through the handle the search holds. The entries come
+    with WK_ERR_SEVERAL_MATCHES too: they say which processes match."""
+    lib = library()
+    match = _match(name, path, directory, command_line, port, all_matches, allow_unknown_ancestors)
+    opts = _options(methods, flags, close_end_ms)
+    wait = _wait_options(wait_ms, force_after_ms)
+    native = cancel.native if cancel is not None else None
+    entries = ctypes.POINTER(_ProcessResult)()
+    result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
+    try:  # the call inside: an interrupt as it returns must not leak the array it filled in
+        lib.send_matching(
+            ctypes.byref(match),
+            sig,
+            ctypes.byref(opts),
+            ctypes.byref(wait),
+            native,
+            ctypes.byref(entries),
+            ctypes.byref(result),
+        )
+        out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
+        if entries:
+            out.entries = [_outcome(entries[i]) for i in range(result.count)]
+    finally:
+        lib.free_results(entries)
+    return out
 
 
 def close_handle(handle: int) -> None:

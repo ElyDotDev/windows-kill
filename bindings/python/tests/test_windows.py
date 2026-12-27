@@ -521,6 +521,7 @@ def test_find_and_kill_matching_reach_only_the_processes_started_here(pids: list
     assert refused.value.code == "ERR_WINDOWS_KILL_SEVERAL_MATCHES"
     assert isinstance(refused.value.result, wk.KillTreeResult)
     assert refused.value.result.list_status == "several-matches"
+    assert sorted(p.pid for p in refused.value.result.processes) == sorted(pids)  # which match, nothing sent
     assert all(is_running(pid) for pid in pids)  # nothing was sent
     result = wk.kill_matching("SIGKILL", command_line=token, all=True, wait=10)
     assert result.ok
