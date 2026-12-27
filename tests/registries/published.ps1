@@ -108,11 +108,15 @@ $downloads = @(
     @('gh', 0, 'https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_windows_amd64.zip',
         'fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7')
 )
-# A folder with ok.txt is complete, from an earlier run: kept.
+# A folder is kept from an earlier run only if its ok.txt names exactly what is pinned here: a pin changed, it is
+# downloaded again.
+function Test-Ready([string]$Folder, [string]$Stamp) {
+    [string](Get-Content "$Folder\ok.txt" -ErrorAction SilentlyContinue) -eq $Stamp
+}
 foreach ($download in $downloads) {
     $folder, $strip, $url, $hash = $download
     $to = Join-Path $runtimes $folder
-    if (Test-Path "$to\ok.txt") { continue }
+    if (Test-Ready $to "$url $hash") { continue }
     if (Test-Path $to) { Remove-Item -Recurse -Force $to }
     New-Item -ItemType Directory $to | Out-Null
     "download $url"
@@ -125,19 +129,19 @@ foreach ($download in $downloads) {
         Invoke-Native "tar $url" { tar.exe -xf $file -C $to --strip-components $strip }
         Remove-Item $file
     }
-    Set-Content "$to\ok.txt" $url
+    Set-Content "$to\ok.txt" "$url $hash"
 }
 
 $env:PATH = (@("$runtimes\node", "$runtimes\python\tools", "$runtimes\dotnet",
-        "$runtimes\go\bin", "$runtimes\java\bin", "$runtimes\maven\bin", "$runtimes\pwsh", "$runtimes\cargo\bin",
+        "$runtimes\go\bin", "$runtimes\java\bin", "$runtimes\maven\bin", "$runtimes\pwsh", "$runtimes\rust\cargo\bin",
         "$runtimes\mingw\bin", "$runtimes\gh\bin") -join ';') + ";$env:PATH"
 $env:DOTNET_ROOT = "$runtimes\dotnet"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 $env:NUGET_PACKAGES = "$work\nuget-packages" # the nupkg as downloaded, for the provenance check
 $env:JAVA_HOME = "$runtimes\java"
-$env:CARGO_HOME = "$runtimes\cargo"
-$env:RUSTUP_HOME = "$runtimes\rustup"
+$env:CARGO_HOME = "$runtimes\rust\cargo"
+$env:RUSTUP_HOME = "$runtimes\rust\rustup"
 $env:GOPATH = "$work\gopath"
 $env:GOTOOLCHAIN = 'local'
 $env:GOFLAGS = '-modcacherw' # so the next run can delete it
@@ -149,13 +153,16 @@ $env:npm_config_audit = 'false'
 $env:POWERSHELL_TELEMETRY_OPTOUT = '1'
 $env:POWERSHELL_UPDATECHECK = 'Off'
 
-if (-not (Test-Path "$runtimes\cargo\ok.txt")) {
+# The toolchain, and the rustup-init that installed it (its URL and hash).
+$rust = "1.101.0 x86_64-pc-windows-gnu $(Get-Content "$runtimes\rustup\ok.txt")"
+if (-not (Test-Ready "$runtimes\rust" $rust)) {
+    if (Test-Path "$runtimes\rust") { Remove-Item -Recurse -Force "$runtimes\rust" }
     'rustup: Rust 1.101.0, x86_64-pc-windows-gnu'
     Invoke-Native 'rustup-init' {
         & "$runtimes\rustup\rustup-init.exe" -y -q --no-modify-path --profile minimal --default-toolchain 1.101.0 `
             --default-host x86_64-pc-windows-gnu
     }
-    Set-Content "$runtimes\cargo\ok.txt" 'rustup-init finished'
+    Set-Content "$runtimes\rust\ok.txt" $rust
 }
 
 # The target: a console program with a Ctrl+C handler.
@@ -229,7 +236,7 @@ Test-Package 'npm' {
     $next = (npm view windows-kill@next version | Out-String).Trim()
     if ($next -ne $Version) { throw "npm's next tag is $next, not $Version" }
     Invoke-Native 'npm init' { npm init -y *> $null }
-    Invoke-Native 'npm install' { npm install windows-kill@next }
+    Invoke-Native 'npm install' { npm install "windows-kill@$Version" } # what next was checked to be
     Set-Content sender.mjs "import { kill } from 'windows-kill';`nconsole.log(await kill(Number(process.argv[2]), 'SIGINT'));"
     Test-Signal 'npm' { param($id) node sender.mjs $id }
 }
