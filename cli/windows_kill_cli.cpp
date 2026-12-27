@@ -47,7 +47,7 @@
  * --tree: 0 only if all got the signal, otherwise the first failure's code. With --tree or
  * --descendants-only: 0 only if every process got the signal (one that exited meanwhile counts), otherwise the
  * first failure's code; --descendants-only with no child processes is 3. With --explain: the code of a send that is
- * known to fail (3, 4 or 6; whether the target has a console, 5, can't be told without a send), otherwise 0.
+ * known to fail (3, 4, 6 or 7; whether the target has a console, 5, can't be told without a send), otherwise 0.
  *
  * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
  * is also the library's native helper: run with --wk-helper first, it is wk-helper-*.exe instead of
@@ -291,7 +291,8 @@ void print_help() {
                 "                     app, its close event (to the target only). The app may refuse\n"
                 "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
                 "  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it\n"
-                "                     exists but this account can't open it. Only --json goes with it\n"
+                "                     exists but this account can't open it, 7 if opening it failed\n"
+                "                     otherwise. Only --json goes with it\n"
                 "  -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,\n"
                 "                     or -s 0. Names go in any case, with or without SIG: -INT, -int\n"
                 "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
@@ -361,9 +362,9 @@ void print_help() {
                 "  --explain          say what the send would do and why, and send nothing: is the\n"
                 "                     process there, does it ignore Ctrl+C, which methods would be\n"
                 "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
-                "                     code it would fail with. No promise: the process can change.\n"
-                "                     Not with --wait, --force-after, --tree, --descendants-only,\n"
-                "                     --service, --trace or -0\n"
+                "                     code it would fail with (3, 4, 6 or 7). No promise: the process\n"
+                "                     can change. Not with --wait, --force-after, --tree,\n"
+                "                     --descendants-only, --end-batch-prompt, --service, --trace or -0\n"
                 "  --trace            print each delivery attempt to stderr\n"
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
                 "                     code is the same\n"

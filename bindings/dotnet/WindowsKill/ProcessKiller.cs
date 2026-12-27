@@ -65,12 +65,12 @@ public enum KillStatus
     NotAttached = 4,
     /// <summary>Every enabled method failed before delivering; <see cref="WindowsKillException.Reason"/> says why.</summary>
     MethodUnavailable = 5,
-    /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>). The signal may have been
-    /// sent: see <see cref="WindowsKillException"/>.</summary>
+    /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>), or a status this version
+    /// doesn't know. The signal may have been sent: see <see cref="WindowsKillException"/>.</summary>
     System = 6,
 }
 
-/// <summary>Why no method could deliver the signal.</summary>
+/// <summary>Why no method could deliver the signal. One this version doesn't know keeps the library's number.</summary>
 public enum KillReason
 {
     /// <summary>No reason given.</summary>
@@ -321,7 +321,7 @@ public sealed class WindowsKillException : Exception
     internal WindowsKillException(KillStatus status, int processId, KillReason reason, int win32Error, KillResult? result = null)
         : base(Describe(status, processId, reason, win32Error))
     {
-        Status = status;
+        Status = status is > 0 and < KillStatus.System ? status : KillStatus.System; // new statuses are only errors
         ProcessId = processId;
         Reason = reason;
         Win32Error = win32Error;

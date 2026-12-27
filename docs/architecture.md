@@ -1,6 +1,11 @@
 # Architecture
 
-windows-kill is one C library with a C API ([include/windows_kill.h](../include/windows_kill.h)). The command line and the seven language packages are thin layers over it: the rules for what to send and how live in the library, so every package behaves the same.
+windows-kill is one C library with a C API ([include/windows_kill.h](../include/windows_kill.h)). The command line and the seven language packages are thin layers over it: the rules for what to send and how live in the library, so every package has the same statuses, reasons, defaults and limits. How a failure reaches you follows each language's way of doing it, and each package's README says which:
+
+| | Python, npm | Command line, PowerShell | Rust, Go, Java | .NET |
+| --- | --- | --- | --- | --- |
+| Still running after the wait | An error (`ETIMEDOUT`), unless `reject` is off | An error: exit code 8 | A result with `exited` false | A result with `Exited` false |
+| A tree with a process that wasn't signaled | An error, unless `reject` is off | An error: that process's exit code | A result, with that entry's error | `KillTreeException` |
 
 ## The pieces
 
