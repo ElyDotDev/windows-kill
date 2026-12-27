@@ -55,6 +55,12 @@ func TestOptionsReachTheLibraryAsItsStructs(t *testing.T) {
 	if o, _, ok := (&Options{CloseEndsProcess: 0}).raw(SigInt); !ok || o.closeEndMs != 0 {
 		t.Fatalf("a zero CloseEndsProcess is not set: %d, %v", o.closeEndMs, ok)
 	}
+	if _, w, ok := (&Options{Wait: Immediately, ForceAfter: Immediately}).raw(SigInt); !ok || w.waitMs != 0 || w.forceAfterMs != 0 {
+		t.Fatalf("Immediately is 0 ms: %+v %v", w, ok)
+	}
+	if _, w, ok := (&Options{Wait: time.Second}).raw(SigInt); !ok || w.forceAfterMs != noWait {
+		t.Fatalf("a zero ForceAfter is not set: %+v %v", w, ok)
+	}
 	for _, bad := range []Options{{Wait: -time.Second}, {ForceAfter: 50 * 24 * time.Hour}, {CloseEndsProcess: 61 * time.Minute}} {
 		if _, _, ok := bad.raw(SigInt); ok {
 			t.Errorf("%+v was accepted", bad)
@@ -86,6 +92,14 @@ func TestAnExplanationIsTheLibrarys(t *testing.T) {
 	if !errors.As(err, &wrong) || wrong.Status != MethodUnavailable || wrong.Reason != ReasonFlagRequired || wrong.PID != 1236 ||
 		out.CtrlCKnown || out.Terminate.Check != CheckRefused || out.Result != (KillResult{}) {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestAnUnknownStatusIsSystem(t *testing.T) {
+	for raw, want := range map[int32]Status{1: InvalidArgument, 6: System, 7: System, 8: System, -1: System} {
+		if got := status(raw); got != want {
+			t.Errorf("status(%d) = %d; want %d", raw, got, want)
+		}
 	}
 }
 

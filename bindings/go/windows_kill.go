@@ -63,12 +63,17 @@ const (
 	MethodService Method = 0x40
 )
 
+// Immediately is a Wait or ForceAfter of 0, which a zero field can't say, since zero there means not set. Other
+// negative times are an *Error with InvalidArgument. Added in 4.0.0-beta.23.
+const Immediately time.Duration = -1
+
 // Options says how to send, and what to do after. A nil *Options sends with the default methods and
 // doesn't wait.
 type Options struct {
 	// Wait is how long to wait for the process to exit; KillResult.Exited tells whether it did. Waits are on a
 	// handle held from before the signal, so a process given the same PID meanwhile is never mistaken for it.
-	// Zero means not set: no wait, unless ForceAfter is set.
+	// Zero means not set: no wait, unless ForceAfter is set. Immediately waits 0: it only checks whether the process
+	// has exited.
 	Wait time.Duration
 
 	// ForceAfter: if the process is still running this long after the signal, try to end it
@@ -77,7 +82,7 @@ type Options struct {
 	// exited. Only once
 	// the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end
 	// of the last send attempt; a skipped cmd.exe is never forced. Not with SigKill. Zero means not set: never
-	// forced.
+	// forced. Immediately forces right after the signal.
 	ForceAfter time.Duration
 
 	// AllowConsoleWide: when the target can only be reached through its console, signal every process on
@@ -172,10 +177,18 @@ const (
 	Permission        Status = 3
 	NotAttached       Status = 4 // the target has no console the console methods can reach
 	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
-	System            Status = 6 // an unexpected Windows error (Error.Win32Error); the signal may have been sent (see Error)
+	System            Status = 6 // an unexpected Windows error (Error.Win32Error), or a status this version doesn't know; the signal may have been sent (see Error)
 )
 
-// Reason is why no method could deliver the signal.
+// status is s as a Status: one this version doesn't know is System, since new statuses are only errors.
+func status(s int32) Status {
+	if s < int32(InvalidArgument) || s > int32(System) {
+		return System
+	}
+	return Status(s)
+}
+
+// Reason is why no method could deliver the signal. One this version doesn't know keeps the library's number.
 type Reason int32
 
 const (
@@ -527,6 +540,17 @@ func ms(d time.Duration, limit uint32) (uint32, bool) {
 	return uint32(v), true
 }
 
+// waitMs is a Wait or ForceAfter in milliseconds: zero is not set, Immediately is 0.
+func waitMs(d time.Duration) (uint32, bool) {
+	switch d {
+	case 0:
+		return noWait, true
+	case Immediately:
+		return 0, true
+	}
+	return ms(d, maxWait)
+}
+
 func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	if o == nil {
 		o = &Options{}
@@ -559,17 +583,17 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	if sig == SigKill {
 		opts.flags |= flagAllowTerminate // naming SigKill is the opt-in the flag stands for
 	}
-	wait := &waitOptions{structSize: 16, waitMs: noWait, forceAfterMs: noWait}
+	wait := &waitOptions{structSize: 16}
 	ok := true
 	if o.CloseEndsProcess != 0 {
 		opts.closeEndMs, ok = ms(o.CloseEndsProcess, closeEndMsMax)
 		opts.closeEndMs = max(opts.closeEndMs, 1)
 	}
-	if ok && o.Wait != 0 {
-		wait.waitMs, ok = ms(o.Wait, maxWait)
+	if ok {
+		wait.waitMs, ok = waitMs(o.Wait)
 	}
-	if ok && o.ForceAfter != 0 {
-		wait.forceAfterMs, ok = ms(o.ForceAfter, maxWait)
+	if ok {
+		wait.forceAfterMs, ok = waitMs(o.ForceAfter)
 	}
 	if o.DescendantsOnly {
 		wait.treeFlags |= treeDescendantsOnly
@@ -595,7 +619,7 @@ func (r *processResult) result() (KillResult, error) {
 		GUIProgram:            r.notes&noteGUIProgram != 0,
 	}
 	if r.status != statusOK && r.status != statusRequested {
-		return KillResult{}, &Error{Status: Status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error, Result: out}
+		return KillResult{}, &Error{Status: status(r.status), PID: r.pid, Reason: Reason(r.reason), Win32Error: r.win32Error, Result: out}
 	}
 	return out, nil
 }

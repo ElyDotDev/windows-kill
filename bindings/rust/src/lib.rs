@@ -390,10 +390,11 @@ pub enum ErrorKind {
     Permission,
     /// The target has no console the console methods can reach.
     NotAttached,
-    /// Every enabled method failed before delivering; [`Error::reason`] says why.
+    /// Every enabled method failed before delivering; [`Error::reason`] says why. Off Windows, [`kill`] and [`exists`]
+    /// fail so, with [`Reason::NotSupported`].
     MethodUnavailable,
-    /// An unexpected Windows error ([`Error::win32_error`]), or not on Windows. The signal may have been sent: see
-    /// [`Error`].
+    /// An unexpected Windows error ([`Error::win32_error`]), or a status this version doesn't know. Off Windows,
+    /// [`kill_tree`] and [`stop_service`] fail so. The signal may have been sent: see [`Error`].
     System,
     /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
     Cancelled,
