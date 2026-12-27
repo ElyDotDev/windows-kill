@@ -161,6 +161,41 @@ export interface Native {
     flags: number,
   ): NativeMatches;
   closeMatched(held: object): void;
+  /** wk_send_matching: the texts null for "any"; matchFlags WK_MATCH_*. */
+  sendMatching(
+    name: string | null,
+    path: string | null,
+    directory: string | null,
+    commandLine: string | null,
+    port: number,
+    matchFlags: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    closeEndMs: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: false,
+    cancelled?: undefined,
+    collect?: boolean,
+  ): NativeTree;
+  sendMatching(
+    name: string | null,
+    path: string | null,
+    directory: string | null,
+    commandLine: string | null,
+    port: number,
+    matchFlags: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    closeEndMs: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: true,
+    cancelled: boolean,
+    collect?: boolean,
+  ): Cancelable<NativeTree>;
   version(): string;
   /** The command line (addon/cli.cpp) with these arguments, after the program's name; returns its exit code. */
   cli(args: string[]): number;

@@ -65,7 +65,8 @@ async function accepted(): Promise<void> {
       | 'method-unavailable'
       | 'system'
       | 'protected-match'
-      | 'ancestors-unknown' = r.status;
+      | 'ancestors-unknown'
+      | 'several-matches' = r.status;
     const requested: false = r.requested;
     use(why, requested);
   }

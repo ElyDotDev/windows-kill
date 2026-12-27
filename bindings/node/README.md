@@ -223,7 +223,7 @@ if (server) {
 await killMatching({ commandLine: '--my-worker', all: true }, 'SIGINT', { wait: 5000 });
 ```
 
-`killMatching` sends to each through that hold and closes it after. It resolves a `KillTreeResult` with `pid` 0 and one entry per process. Several matches are refused unless `match.all`, as the command line's `--all`: `listStatus` `'several-matches'`, nothing sent. No match is `'no-such-process'` (`'permission'` if some matched but couldn't be opened); a refused search is `'protected-match'` or `'ancestors-unknown'`. It rejects as `killTree` does, unless `reject: false`.
+`killMatching` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, with one deadline for `wait` and `forceAfter` for them all. It resolves a `KillTreeResult` with `pid` 0 and one entry per process. Several matches are refused unless `match.all`, as the command line's `--all`: `listStatus` `'several-matches'`, nothing sent, and an entry per match (status `'several-matches'`) says which. No match is `'no-such-process'` (`'permission'` if some matched but couldn't be opened); a refused search is `'protected-match'` or `'ancestors-unknown'`. It rejects as `killTree` does, unless `reject: false`.
 
 ### TypeScript
 

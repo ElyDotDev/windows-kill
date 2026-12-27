@@ -828,7 +828,13 @@ test('find and killMatching reach only the processes started here', options, asy
 
   const refused = await rejection(wk.killMatching({ commandLine: token }, 'SIGKILL'));
   assert.equal(refused.code, 'ERR_WINDOWS_KILL_SEVERAL_MATCHES');
-  assert.equal(/** @type {wk.KillTreeResult} */ (refused.result).listStatus, 'several-matches');
+  const several = /** @type {wk.KillTreeResult} */ (refused.result);
+  assert.equal(several.listStatus, 'several-matches');
+  assert.deepEqual(
+    several.processes.map((p) => p.pid).sort((a, b) => a - b),
+    ids,
+    'the entries say which match',
+  );
   for (const id of ids) assert.ok(wk.exists(/** @type {number} */ (id)), 'nothing was sent');
 
   const result = await wk.killMatching({ commandLine: token, all: true }, 'SIGKILL', { wait: 10000 });
