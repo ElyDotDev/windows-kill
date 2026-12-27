@@ -6,11 +6,24 @@ Still a beta: details may change before 4.0.0.
 
 ### Command line
 - A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
+- `--service` with `--force-after`, when the service took the stop but its process could not be ended: "Service NAME had not stopped after N ms, and its process could not be ended (win32 error E)." It said "did not answer the stop", which was wrong when the service had answered, and didn't say the error at all when it had. Python's `windows-kill` command says the same.
+- `-` (PIDs from stdin) reads a PID of at most 10 digits at a time and takes at most 65536 PIDs, instead of reading all of stdin into memory first. A search text that isn't UTF-8 names its option (`Invalid text in --name (not UTF-8).`) instead of printing the text back.
 - `-SIGTERM` to a window in another session fails with the new reason `other-session` (see Library), and the error says what works instead: running windows-kill in that session, `-SIGKILL --allow-terminate`, or a console signal for a console program. It suggested `--allow-thread-quit`, which doesn't reach it either. `--json` has `"reason":"other-session"`; the exit code is 6, as before. Python's `windows-kill` command says the same.
 - Command line and Python's `windows-kill` command: a `--service` stop that failed after `--force-after` ended the service's process says so, in a line after the error: "Service NAME had not stopped after MS ms: its process was ended." Before, only the error was printed. Exit codes and `--json` are unchanged.
 - `-h` says that `--json`'s `signal` is the signal asked for: `SIGINT`, with `"sent_break":true`, when `--break-if-ctrl-c-ignored` sent Ctrl+Break, while the text says `type: SIGBREAK`.
 
+### npm package
+- `forceAfter` off Windows ends a `ChildProcess` with its own `kill()`, which sends nothing once it has exited. It sent `SIGKILL` to the PID, which by then could be another process's.
+- `stopService('')` throws `ERR_INVALID_ARG_VALUE`, as other wrong values do. It was `ERR_INVALID_ARG_TYPE`.
+- The `windows-kill` command run several times in one Node.js process (as the package's command does) can no longer lose the line end after a `--json` result, if a run of a search or of `-` failed partway.
+- A `method-unavailable` error's message gives the reason in the library's words (`wk_reason_string`), as the command line and the other packages do.
+
+### Python package
+- The `windows-kill` command says a failed service stop's status in the library's words, as windows-kill.exe does: "permission denied", not "permission". Its other status texts, and the reason in a `method-unavailable` error's message, now come from the library (`wk_status_string`, `wk_reason_string`) instead of a copy.
+
 ### PowerShell module
+- Seconds become milliseconds as in the other packages: rounded to 6 places, then up. `-Wait 2.007` was 2008 ms; it is 2007.
+- An error's exception (`Win32Exception`) has the result's Windows error as its `NativeErrorCode`, and 0 when there is none. It had whatever Windows error the thread had last. Exit code 9 has its text: "refused for safety".
 - `-Id` takes any PID from 1 to 4294967295 in `Send-ProcessSignal`, `Test-Process` and `Get-ProcessSignalExplanation`, as the library and the other packages do. It refused those above 2147483647.
 
 ### Command line and packages
@@ -27,6 +40,8 @@ Still a beta: details may change before 4.0.0.
 
 ### Library
 - `WK_SIGKILL` (and every package's and the command line's forced end) to a process that is exiting already, and that refuses `SYNCHRONIZE`, now waits up to 1000 ms for it as for any other, and reports `WK_ERR_NO_SUCH_PROCESS` once it has exited. Without `SYNCHRONIZE` that wait failed at once, and the answer was `WK_ERR_PERMISSION`. The library now asks every 10 ms whether it has exited, by its exit code; one that exits with code 259 still reads as running.
+- `wk_stop_service` with `force_after_ms`: when the service took the stop but its process could not be ended (access denied, say), `win32_error` was 0, so nothing said why. It is now the forced end's error, as it already was for a service that didn't answer the stop. A process that exits by itself just as the force comes is given the same extra second to be seen as stopped.
+- The helper refuses a sixth argument for anything but kernel32's close-and-end, and a target PID of 4 or one that 4 doesn't divide. The library never sends them; this is for a helper run by hand.
 - New reason `WK_REASON_OTHER_SESSION` (9): `WK_SIGTERM` found no window, and the target runs in another session than the caller (`ProcessIdToSessionId`), such as a program on the user's desktop signaled from a service, SSH or a scheduled task in session 0. Windows shows a program only its own session's windows, so none can be closed from there. It was `WK_REASON_NO_WINDOW`, which it still is when either session can't be read. It is the answer with `WK_FLAG_ALLOW_THREAD_QUIT` too, which before posted WM_QUIT across the sessions, and `wk_explain` foretells it in both cases (with that flag it answered requested, unsure). Added to the C++ wrapper (`wk::reason::other_session`) and every package: `"other-session"` (npm, Python, the command line's `--json`, so PowerShell), `Reason::OtherSession` (Rust), `KillReason.OtherSession` (.NET), `KillReason.OTHER_SESSION` (Java), `ReasonOtherSession` (Go). Code that checks for `no-window` to spot a window it couldn't close should check for both.
 
 ### Documentation

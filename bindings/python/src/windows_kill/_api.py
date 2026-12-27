@@ -701,20 +701,6 @@ def _via_os_kill(request: _Request, pidfd: int | None = None) -> KillResult:
     return _plain_result(request, "ok", "os.kill")
 
 
-_REASON_TEXT: dict[KillReason, str] = {
-    "not-supported": "no enabled method handles this signal or target",
-    "flag-required": "the library's opt-in flag for this method is not set",
-    "helper-missing": "a helper executable is missing next to the library, or can't start",
-    "shared-console": "this process shares the target's console",
-    "no-window": "the target has no window to close",
-    "helper-mismatch": "a helper next to the library is from another version",
-    "others-on-console": "the target can't be signaled alone, and other processes share its console "
-    "(allow_console_wide signals all of them)",
-    "routine-mismatch": "the Ctrl handler routine is at another address in the target",
-    "other-session": "the target runs in another session, whose windows can't be reached from this one",
-}
-
-
 def _not_windows_signal(sig: str | int) -> bool:
     return _IS_WINDOWS and isinstance(sig, str) and sig not in _SIGNAL_NUMBERS
 
@@ -738,7 +724,7 @@ def _describe(result: KillResult) -> str:
     if result.status == "not-attached":
         return f"process {result.pid} has no console this can reach"
     if result.status == "method-unavailable":
-        why = "unknown reason" if result.reason is None else _REASON_TEXT[result.reason]
+        why = "unknown reason" if result.reason is None else _native.reason_text(_REASON_NAMES.index(result.reason))
         return f"no delivery method succeeded for process {result.pid}: {why}"
     return f"process {result.pid}: {result.status} (win32 error {result.win32_error})"
 

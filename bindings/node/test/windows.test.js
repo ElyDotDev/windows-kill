@@ -142,6 +142,7 @@ test('the helper method refuses a process on this console', options, async (t) =
   assert.ok(error instanceof wk.WindowsKillError);
   assert.equal(error.code, 'ERR_WINDOWS_KILL_NO_METHOD');
   assert.equal(error.reason, 'shared-console');
+  assert.match(error.message, /: the caller shares the target's console$/); // the library's wk_reason_string
   assert.deepEqual(logged(log), []);
 });
 
