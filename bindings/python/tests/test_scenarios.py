@@ -38,7 +38,7 @@ def start(mode: str) -> int:
 def test_scenario(s: dict[str, Any]) -> None:
     pid = start(s["target"])
     if s["call"] == "exists":
-        assert wk.kill(pid, 0, reject=False).ok == s["exists"]
+        assert wk.exists(pid) == s["exists"]
         return
     options: dict[str, Any] = {"reject": False}
     if "wait_ms" in s:

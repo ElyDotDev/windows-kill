@@ -1316,6 +1316,27 @@ def test_the_command_tells_of_a_service_stop_without_an_answer(
     assert all(text in line for text, line in zip(said, lines, strict=False))
 
 
+def test_the_command_says_a_failed_service_stop_ended_its_process(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = wk.StopServiceResult(
+        ok=False,
+        service="x",
+        pid=4,
+        method="service",
+        status="system",
+        win32_error=8,
+        exited=None,
+        forced=True,
+    )
+    monkeypatch.setattr(cli, "stop_service", lambda *_, **__: result)
+    assert main(["--service=x", "--wait=200", "--force-after=100"]) == 7
+    assert capsys.readouterr().err.splitlines() == [
+        "Error: could not stop service x: system (win32 error 8).",
+        "Service x had not stopped after 100 ms: its process was ended.",
+    ]
+
+
 def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--service=x", "-SIGINT"]) == 1
     assert main(["--service=x", "--tree"]) == 1

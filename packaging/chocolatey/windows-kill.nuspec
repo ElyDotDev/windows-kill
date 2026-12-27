@@ -19,7 +19,7 @@
     <summary>Send signals to Windows processes by PID, like POSIX kill.</summary>
     <description><![CDATA[Send signals to Windows processes by PID, like POSIX `kill`.
 
-Ctrl+C (`-SIGINT`) and Ctrl+Break (`-SIGBREAK`) go to the target process only, so its handlers run and nothing else on its console is touched. windows-kill never signals itself or its caller.
+Ctrl+C (`-SIGINT`) and Ctrl+Break (`-SIGBREAK`) go to the target process only, so its handlers run and nothing else on its console is touched. A search (`--name`, `--port` and the like) or `-` never picks windows-kill itself or the processes that started it; a PID you give is signaled as given.
 
 ## Signals
 
