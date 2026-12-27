@@ -235,7 +235,7 @@ public sealed class ProcessKillerTests : IDisposable
     public void AnUnknownStatusIsSystem()
     {
         object r = Activator.CreateInstance(typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+ProcessResult", throwOnError: true)!)!;
-        r.GetType().GetField("Status")!.SetValue(r, 10);
+        r.GetType().GetField("Status")!.SetValue(r, 99);
         r.GetType().GetField("Reason")!.SetValue(r, 20);
         var map = typeof(ProcessKiller).GetMethod("Result", BindingFlags.NonPublic | BindingFlags.Static)!;
         var thrown = Assert.Throws<TargetInvocationException>(() => map.Invoke(null, new[] { r }));

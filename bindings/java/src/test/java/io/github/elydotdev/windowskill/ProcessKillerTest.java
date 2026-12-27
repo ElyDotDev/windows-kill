@@ -229,13 +229,13 @@ class ProcessKillerTest {
 
     @Test
     void anUnknownStatusIsSystem() {
-        assertEquals(KillStatus.SYSTEM, KillStatus.of(10)); // one a later library could add
+        assertEquals(KillStatus.SYSTEM, KillStatus.of(99)); // one a later library could add
     }
 
     @Test
     @EnabledOnOs(OS.WINDOWS) // the message comes from the library
     void anExceptionKeepsTheNumberOfAnUnknownReason() {
-        WindowsKillException e = new WindowsKillException(10, 1236, 20, 0, null);
+        WindowsKillException e = new WindowsKillException(99, 1236, 20, 0, null);
         assertEquals(KillStatus.SYSTEM, e.status());
         assertEquals(KillReason.NONE, e.reason());
         assertEquals(20, e.reasonCode());
