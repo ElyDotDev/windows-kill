@@ -102,7 +102,22 @@ Describe 'Send-ProcessSignal' {
     }
 
     It 'refuses an ID below 1 before running the command line' {
-        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal 0 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentTransformationError,Send-ProcessSignal'
+    }
+
+    It 'takes any 32-bit unsigned ID, in every cmdlet that takes -Id' {
+        foreach ($name in 'Send-ProcessSignal', 'Test-Process', 'Get-ProcessSignalExplanation') {
+            $id = (Get-Command $name).Parameters['Id']
+            $id.ParameterType | Should -Be ([uint32[]])
+            $range = $id.Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] }
+            $range.MinRange | Should -Be 1
+            $range.MaxRange | Should -Be ([uint32]::MaxValue)
+            { & $name 0 } | Should -Throw -ErrorId "ParameterArgumentValidationError,$name"
+        }
+        # No process has an ID this high: the command line says so (before 4.0.0-beta.23, refused above [int]::MaxValue).
+        Test-Process 4294967292 | Should -BeFalse
+        { Send-ProcessSignal 4294967292 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
     }
 
     It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode and -CloseEndsProcess to the command line' {

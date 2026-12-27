@@ -367,7 +367,8 @@ void print_help() {
                 "                     --descendants-only, --end-batch-prompt, --service, --trace or -0\n"
                 "  --trace            print each delivery attempt to stderr\n"
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
-                "                     code is the same\n"
+                "                     code is the same. \"signal\" is the one asked for: SIGINT, with\n"
+                "                     \"sent_break\": true, when Ctrl+Break went instead\n"
                 "A process started in a new process group without a console of its own (and\n"
                 "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
                 "nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process.\n");
@@ -793,6 +794,19 @@ int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
     return exit_for(e.status);
 }
 
+/*
+ * A stop that failed. Its process may have been ended at --force-after before the wait for the stop failed. Outside
+ * Windows only the text test calls it.
+ */
+[[maybe_unused]] void print_service_error(const std::string& shown, const wk_process_result& r, long force_after_ms) {
+    std::fprintf(stderr, "Error: could not stop service %s: %s (win32 error %lu).\n", shown.c_str(),
+                 wk_status_string(r.status), static_cast<unsigned long>(r.win32_error));
+    if (r.forced != 0) {
+        std::fprintf(stderr, "Service %s had not stopped after %ld ms: its process was ended.\n", shown.c_str(),
+                     force_after_ms);
+    }
+}
+
 #if defined(_WIN32)
 /*
  * Turns on the debug privilege (SeDebugPrivilege) for this process, if its user has it (administrators, elevated):
@@ -893,8 +907,7 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         return code;
     }
     if (!wk_succeeded(r.status)) {
-        std::fprintf(stderr, "Error: could not stop service %s: %s (win32 error %lu).\n", shown.c_str(),
-                     wk_status_string(r.status), static_cast<unsigned long>(r.win32_error));
+        print_service_error(shown, r, force_after_ms);
         return code;
     }
     std::printf("Stop requested. service: %s | pid: %lu\n", shown.c_str(), static_cast<unsigned long>(r.pid));
