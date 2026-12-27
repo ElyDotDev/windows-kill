@@ -151,9 +151,9 @@ constexpr ULONG kInet6 = 23; /* AF_INET6 */
 GetExtendedTcpTableFn tcp_table_fn() {
     static const GetExtendedTcpTableFn fn = [] {
         /* From System32 only, never the program's folder or the current one. Kept loaded, as the function is. */
-        const HMODULE module = LoadLibraryExW(L"iphlpapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return module != nullptr
-                   ? wk::common::function_cast<GetExtendedTcpTableFn>(GetProcAddress(module, "GetExtendedTcpTable"))
+        const HMODULE iphlpapi = LoadLibraryExW(L"iphlpapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return iphlpapi != nullptr
+                   ? wk::common::function_cast<GetExtendedTcpTableFn>(GetProcAddress(iphlpapi, "GetExtendedTcpTable"))
                    : nullptr;
     }();
     return fn;
