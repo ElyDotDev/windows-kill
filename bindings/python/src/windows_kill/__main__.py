@@ -218,6 +218,13 @@ def _hint(reason: KillReason | None, sig: str | int) -> str | None:
             "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
             "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE)."
         )
+    if reason == "other-session":
+        return (
+            "the target runs in another session, and a window in another session can't be reached from this one "
+            "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. "
+            "From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or "
+            "-SIGCLOSE."
+        )
     return None
 
 

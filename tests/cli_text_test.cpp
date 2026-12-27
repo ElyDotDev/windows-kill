@@ -1,6 +1,7 @@
 /*
  * The command line's text for results that no test can bring about: a tree entry with PID 0 (a forced end that
- * couldn't look for later children), and, with the argument "service", a service stop whose wait failed after its
+ * couldn't look for later children), SIGTERM's failure for a window in another session (WK_REASON_OTHER_SESSION, which
+ * needs a second Windows session), and, with the argument "service", a service stop whose wait failed after its
  * process was ended at --force-after. CTest compares the output.
  */
 #define main wk_cli_main
@@ -20,5 +21,9 @@ int main(int argc, char** /*argv*/) {
         return 0;
     }
     print_result(entry, WK_SIGKILL, entry.pid);
+    wk_process_result other{};
+    other.status = WK_ERR_METHOD_UNAVAILABLE;
+    other.reason = WK_REASON_OTHER_SESSION;
+    print_result(other, WK_SIGTERM, 1236);
     return 0;
 }
