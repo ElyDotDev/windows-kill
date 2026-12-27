@@ -40,7 +40,7 @@ for (const s of scenarios) {
   test(`scenario ${s.name}`, { skip, timeout: 120000 }, async () => {
     const pid = start(s.target);
     if (s.call === 'exists') {
-      assert.equal(wk.killSync(pid, 0, { reject: false }).ok, s.exists);
+      assert.equal(wk.exists(pid), s.exists);
       return;
     }
     /** @type {import('windows-kill').KillTreeOptions} */
