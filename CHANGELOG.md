@@ -12,11 +12,15 @@ Still a beta: details may change before 4.0.0.
 ### PowerShell module
 - `-Id` takes any PID from 1 to 4294967295 in `Send-ProcessSignal`, `Test-Process` and `Get-ProcessSignalExplanation`, as the library and the other packages do. It refused those above 2147483647.
 
+### Library
+- `WK_SIGKILL` (and every package's and the command line's forced end) to a process that is exiting already, and that refuses `SYNCHRONIZE`, now waits up to 1000 ms for it as for any other, and reports `WK_ERR_NO_SUCH_PROCESS` once it has exited. Without `SYNCHRONIZE` that wait failed at once, and the answer was `WK_ERR_PERMISSION`. The library now asks every 10 ms whether it has exited, by its exit code; one that exits with code 259 still reads as running.
+
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
 - Python's `windows-kill` command no longer claims all of `windows-kill.exe`'s arguments: it has no searches (`--name`, `--port` and the like) or `-` yet, and refuses them.
 - The one-hour limit on `--wait` and `--force-after` of the command line, Python's `windows-kill` command and PowerShell's `-Wait` and `-ForceAfter` is written next to the library's (`WK_MAX_WAIT`, about 49 days), which the other packages share. .NET's README says that its PIDs are `int`, as `Process.Id` is.
 - Brought up to date: the roadmap (trace and explain shipped in every package in 4.0.0-beta.22), the comparison with killport and the migration guide (the command line finds processes by port and name, and reads PIDs from stdin), the architecture notes, the Go README's options (`EndBatchPrompt`), and the package descriptions for winget, Scoop, Conan, vcpkg and MSYS2 (the shutdown event) and Chocolatey (only a search or `-` refuses windows-kill itself and its caller; a PID given is signaled as given).
+- docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
 
 ## 4.0.0-beta.22
 
