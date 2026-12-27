@@ -31,6 +31,9 @@ Still a beta: details may change before 4.0.0.
 - Brought up to date: the roadmap (trace and explain shipped in every package in 4.0.0-beta.22), the comparison with killport and the migration guide (the command line finds processes by port and name, and reads PIDs from stdin), the architecture notes, the Go README's options (`EndBatchPrompt`), and the package descriptions for winget, Scoop, Conan, vcpkg and MSYS2 (the shutdown event) and Chocolatey (only a search or `-` refuses windows-kill itself and its caller; a PID given is signaled as given).
 - docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
 
+### Contributing
+- `tests/handlers`: `install-runtimes.ps1` puts the Visual C++ runtime (Visual Studio's own package of its redistributable files, hash-checked) next to `llama-server` and PostgreSQL, which didn't start on a VM without it. `run.ps1` starts one case per round, so that a slow start can't use up the time of the cases already running, and the scrcpy cases one after another, with scrcpy's output in the case's `.stderr` file. The Electron probe's 15 seconds count from when it's ready.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.

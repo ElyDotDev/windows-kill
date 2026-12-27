@@ -20,6 +20,7 @@ $atOnce = 12
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -50,6 +51,7 @@ public sealed class Target : IDisposable {
     [DllImport("kernel32.dll")] static extern int WaitForSingleObject(IntPtr handle, int ms);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetHandleInformation(IntPtr handle, int mask, int flags);
 
     IntPtr job, process;
     public int Id { get; private set; }
@@ -59,10 +61,14 @@ public sealed class Target : IDisposable {
 
     static void Check(bool ok) { if (!ok) throw new Win32Exception(); }
 
+    public Target(string command, string folder, int console) : this(command, folder, console, null) { }
+
     // console: CREATE_NEW_CONSOLE (0x10), CREATE_NO_WINDOW (0x8000000), DETACHED_PROCESS (0x8), with any other flag.
-    public Target(string command, string folder, int console) {
+    // output: a file that its stdout and stderr go to, appended, instead of its console; null or "" for none.
+    public Target(string command, string folder, int console, string output) {
         job = CreateJobObjectW(IntPtr.Zero, null);
         Check(job != IntPtr.Zero);
+        FileStream file = null;
         try {
             var limits = new byte[144]; // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 64-bit
             BitConverter.GetBytes(0x2000).CopyTo(limits, 16); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -71,9 +77,17 @@ public sealed class Target : IDisposable {
             startup.Size = Marshal.SizeOf(startup);
             startup.Flags = 1; // STARTF_USESHOWWINDOW
             startup.Show = 4; // SW_SHOWNOACTIVATE
+            if (!string.IsNullOrEmpty(output)) {
+                file = new FileStream(output, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                var handle = file.SafeFileHandle.DangerousGetHandle();
+                Check(SetHandleInformation(handle, 1, 1)); // HANDLE_FLAG_INHERIT
+                startup.Flags |= 0x100; // STARTF_USESTDHANDLES, with no stdin
+                startup.Out = startup.Err = handle;
+            }
             Info info;
-            // CREATE_SUSPENDED: it runs once it's in the job.
-            Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, console | 4,
+            // CREATE_SUSPENDED: it runs once it's in the job. shortcut: with an output file it also inherits whatever
+            // else this process has made inheritable; use PROC_THREAD_ATTRIBUTE_HANDLE_LIST if that ever matters.
+            Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, file != null, console | 4,
                 IntPtr.Zero, folder, ref startup, out info));
             process = info.Process;
             Id = info.Id;
@@ -89,6 +103,8 @@ public sealed class Target : IDisposable {
         } catch {
             Dispose();
             throw;
+        } finally {
+            if (file != null) file.Dispose(); // the target has its own handle
         }
     }
 
@@ -175,6 +191,8 @@ the sending itself). Optional:
   ready    seconds to wait instead of for the .ready file, or a script block, given the case, that returns $true
            once the target is ready
   before   a script block, given the case's log path, run before the target starts
+  output   the target's stdout and stderr go to <log>.stderr instead of its console
+  apart    it starts only once every other case with apart is ready (or over)
   console  the target's console flags for CreateProcess: 0x10 (a console of its own) by default
   childFolder  where recipe.mjs starts its child
   via      which relay.ps1 sends the signal, from another session: ssh, system or user
@@ -429,12 +447,14 @@ if (Test-Path $scrcpy) {
         $case.since.Elapsed.TotalSeconds -ge 5 -and (Test-Path "$($case.log).mp4") -and (Get-Item "$($case.log).mp4").Length -gt 0
     }
     $finished = { param($log, $target) (Test-Video "$log.mp4") -and $target.ExitCode -eq 0 }
-    Add-Recipe 'scrcpy' $record $send '^$' @{ ready = $recording; check = $finished }
-    Add-Recipe 'scrcpy, Ctrl+Break' $record $send.Replace('-SIGINT', '-SIGBREAK') '^$' @{ ready = $recording; check = $finished }
+    # One starts once the one before it records: they share one emulator, and scrcpy's start on it (the server that it
+    # copies to the device, the tunnel) is not made for several at once. Its output is the only trace of a failed start.
+    $scrcpyCase = @{ ready = $recording; output = $true; apart = $true }
+    Add-Recipe 'scrcpy' $record $send '^$' ($scrcpyCase + @{ check = $finished })
+    Add-Recipe 'scrcpy, Ctrl+Break' $record $send.Replace('-SIGINT', '-SIGBREAK') '^$' ($scrcpyCase + @{ check = $finished })
     # --tree: with it, the adb that scrcpy started, which could outlive it here by more than the 3 s a case allows.
-    Add-Recipe 'scrcpy, ended by force instead' $record '-SIGKILL --allow-terminate --tree --wait=5000' '^$' @{
-        ready = $recording; check = { param($log) -not (Test-Video "$log.mp4") }
-    }
+    Add-Recipe 'scrcpy, ended by force instead' $record '-SIGKILL --allow-terminate --tree --wait=5000' '^$' (
+        $scrcpyCase + @{ check = { param($log) -not (Test-Video "$log.mp4") } })
 }
 
 $send = Get-RecipeCommand 'Restart a kiosk'
@@ -514,7 +534,9 @@ function Start-Case([hashtable]$case, [int]$number) {
     if ($case.before) { & $case.before $case.log }
     $case.since = [Diagnostics.Stopwatch]::StartNew()
     $console = if ($case.console) { $case.console } else { 0x10 }
-    $case.target = New-Object Target $case.start.Replace('<LOG>', $case.log).Replace('<N>', $case.n), $here, $console
+    $output = if ($case.output) { "$($case.log).stderr" } else { '' }
+    $case.target = New-Object Target $case.start.Replace('<LOG>', $case.log).Replace('<N>', $case.n), $here, $console,
+    $output
 }
 
 function Send-Signal([hashtable]$case) {
@@ -602,7 +624,8 @@ function Get-Result([hashtable]$case) {
     # What a server that never answered wrote to stderr is the only trace of why.
     $stderr = "$($case.log).stderr"
     if (-not $ok -and (Test-Path $stderr)) {
-        $line += " | stderr: $(([IO.File]::ReadAllText($stderr)).Trim() -replace '\s+', ' ')"
+        # Get-Content: the target, or what it started, may still hold the file open for writing.
+        $line += " | stderr: $("$(Get-Content -Raw $stderr)".Trim() -replace '\s+', ' ')"
     }
     "$(if ($ok) { 'PASS' } else { 'FAIL' }) $line"
 }
@@ -661,8 +684,13 @@ try {
         $out.Insert($out.Count - 1, "Android emulator: $state (logs\emulator.txt)")
     }
     while ($next -lt $selected.Count -or $running.Count -gt 0) {
-        while ($next -lt $selected.Count -and $running.Count -lt $atOnce) {
-            $case = $selected[$next]
+        # One start a round: on a cold VM a start can take seconds, and twelve in a row once took longer than the first
+        # ones' targets wait, ready, before ending by themselves.
+        $case = if ($next -lt $selected.Count -and $running.Count -lt $atOnce) { $selected[$next] }
+        if ($case -and $case.apart -and @($running | Where-Object { $_.apart -and $_.state -eq 'starting' }).Count) {
+            $case = $null
+        }
+        if ($case) {
             $running += $case # before it starts: the cleanup below sees it
             $next++
             Start-Case $case $next
