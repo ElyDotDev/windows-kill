@@ -93,7 +93,7 @@ var sent = ProcessKiller.KillMatching(new ProcessMatch { Port = 3000 }, Signal.I
 Console.WriteLine(sent.Ok);
 ```
 
-`ProcessKiller.KillMatching(match, signal, options)` sends to each through that handle and returns a `KillTreeResult` with one entry per process; a process that wasn't signaled throws `KillTreeException`, as for a tree. Several matches throw `WindowsKillException` with `KillStatus.SeveralMatches`, with nothing sent, unless `All = true`, as the command line's `--all`. No match is `KillStatus.NoSuchProcess`, or `KillStatus.Permission` if some matched but couldn't be opened.
+`ProcessKiller.KillMatching(match, signal, options)` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, with one deadline for a wait and a force for them all. It returns a `KillTreeResult` with one entry per process; a process that wasn't signaled throws `KillTreeException`, as for a tree. Several matches throw `WindowsKillException` with `KillStatus.SeveralMatches`, with nothing sent, unless `All = true`, as the command line's `--all`. No match is `KillStatus.NoSuchProcess`, or `KillStatus.Permission` if some matched but couldn't be opened.
 
 ## The files
 

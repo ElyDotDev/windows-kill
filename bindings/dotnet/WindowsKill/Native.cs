@@ -39,6 +39,7 @@ internal static partial class Native
     internal const int StatusBufferTooSmall = 8;
     internal const int StatusCancelled = 9;
     internal const uint MatchAllowUnknownAncestors = 0x01;
+    internal const uint MatchAll = 0x02;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Match
@@ -51,6 +52,11 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int wk_open_matching(ref Match match, [Out] IntPtr[] handles, uint capacity, out uint count,
         out uint unopened);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_send_matching(ref Match match, int sig, ref Options opts, ref WaitOptions wait,
+        IntPtr cancel, out IntPtr entries, ref TreeResult result);
 
     [LibraryImport("kernel32")]
     internal static partial uint GetProcessId(SafeProcessHandle process);

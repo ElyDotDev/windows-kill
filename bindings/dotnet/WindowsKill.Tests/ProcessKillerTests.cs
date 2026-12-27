@@ -116,7 +116,7 @@ public sealed class ProcessKillerTests : IDisposable
             Assert.Equal(entry.Value.GetString(), Kebab(((KillStatus)value).ToString()));
             errors++;
         }
-        Assert.Equal(Enum.GetValues<KillStatus>().Length - 1, errors); // and SeveralMatches, the package's own
+        Assert.Equal(Enum.GetValues<KillStatus>().Length, errors);
         int reasons = 0;
         foreach (var entry in json.RootElement.GetProperty("reasons").EnumerateObject())
         {
