@@ -206,11 +206,11 @@ struct Listed {
 };
 
 bool list_with_names(std::vector<Listed>& out) {
-    UniqueHandle snapshot{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)};
-    if (snapshot.get() == INVALID_HANDLE_VALUE) {
-        (void)snapshot.release(); /* not a handle to close */
+    const HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (raw == INVALID_HANDLE_VALUE) { /* not nullptr, which UniqueHandle takes for empty */
         return false;
     }
+    const UniqueHandle snapshot{raw};
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
     if (!Process32FirstW(snapshot.get(), &entry)) {
