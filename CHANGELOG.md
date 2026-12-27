@@ -10,6 +10,9 @@ Still a beta: details may change before 4.0.0.
 ### Library
 - `WK_SIGKILL` (and every package's and the command line's forced end) to a process that is exiting already, and that refuses `SYNCHRONIZE`, now waits up to 1000 ms for it as for any other, and reports `WK_ERR_NO_SUCH_PROCESS` once it has exited. Without `SYNCHRONIZE` that wait failed at once, and the answer was `WK_ERR_PERMISSION`. The library now asks every 10 ms whether it has exited, by its exit code; one that exits with code 259 still reads as running.
 
+### Documentation
+- The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
