@@ -14,7 +14,13 @@ $script:Exe = Join-Path $PSScriptRoot "bin\$arch\windows-kill.exe"
 $script:ExitMessages = @{
     1 = 'usage error'; 2 = 'invalid argument'; 3 = 'no such process'; 4 = 'permission denied'
     5 = 'not attached to a console'; 6 = 'no method could send the signal'; 7 = 'system error'
-    8 = 'the process is still running after the wait'
+    8 = 'the process is still running after the wait'; 9 = 'refused for safety'
+}
+
+# Seconds as the command line's milliseconds, rounded up, as the other packages do: rounded to 6 places first, so
+# 2.007 (2006.9999... after the multiplication) is 2007, not 2008.
+function ConvertTo-Millisecond([double]$seconds) {
+    [long][math]::Ceiling([math]::Round($seconds * 1000, 6))
 }
 
 function ConvertTo-PascalCase([string]$name) {
@@ -77,8 +83,10 @@ function New-WindowsKillError([string]$what, [int]$code, $result, [string]$stder
         { $_ -in 1, 2 } { 'InvalidArgument' } 3 { 'ObjectNotFound' } 4 { 'PermissionDenied' }
         8 { 'OperationTimeout' } default { 'NotSpecified' }
     }
+    # The Win32 error given, never 0 by default: Win32Exception(string) would take this thread's last error.
+    $win32 = if ($result -and $result.PSObject.Properties['Win32Error']) { [int]$result.Win32Error } else { 0 }
     [System.Management.Automation.ErrorRecord]::new(
-        [System.ComponentModel.Win32Exception]::new("windows-kill: ${what}: $message"),
+        [System.ComponentModel.Win32Exception]::new($win32, "windows-kill: ${what}: $message"),
         "WindowsKill.Exit$code", [System.Management.Automation.ErrorCategory]::$category, $result)
 }
 
@@ -213,10 +221,10 @@ function Send-ProcessSignal {
             $action += ', and end a cmd.exe left at "Terminate batch job (Y/N)?"'
         }
         # Whole milliseconds, a positive time never 0, as the other packages round.
-        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
-        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$(ConvertTo-Millisecond $Wait)") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$(ConvertTo-Millisecond $ForceAfter)") }
         if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
-            $options.Add("--close-ends-process=$([math]::Ceiling($CloseEndsProcess * 1000))")
+            $options.Add("--close-ends-process=$(ConvertTo-Millisecond $CloseEndsProcess)")
         }
     }
     process {
@@ -288,8 +296,8 @@ function Send-ServiceStop {
         $options.Add('--json')
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         if ($Trace) { $options.Add('--trace') }
-        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
-        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$(ConvertTo-Millisecond $Wait)") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$(ConvertTo-Millisecond $ForceAfter)") }
     }
     process {
         foreach ($service in $Name) {
@@ -411,7 +419,7 @@ function Get-ProcessSignalExplanation {
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         if ($Method) { $options.Add("--method=$(($Method -join ',').ToLowerInvariant())") }
         if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
-            $options.Add("--close-ends-process=$([math]::Ceiling($CloseEndsProcess * 1000))")
+            $options.Add("--close-ends-process=$(ConvertTo-Millisecond $CloseEndsProcess)")
         }
     }
     process {

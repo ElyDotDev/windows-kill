@@ -16,7 +16,8 @@ int wk_node_cli(int argc, wchar_t* argv[]) noexcept {
     int code = kSystem;
     try {
         const std::lock_guard<std::mutex> lock(one_at_a_time);
-        g_json = false; /* the command line's one setting kept between calls */
+        g_json = false; /* the command line's settings kept between calls; run_many's exception path skips its reset */
+        g_json_end = "\n";
         /* Node.js has made an argument that isn't valid UTF-16 U+FFFD (process.argv), so wmain's own check can't see
            it. Refused, as windows-kill.exe refuses the argument it stands for; a real U+FFFD is refused too. */
         int bad = 0;
