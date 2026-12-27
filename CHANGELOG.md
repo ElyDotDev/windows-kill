@@ -6,16 +6,17 @@ Still a beta: details may change before 4.0.0.
 
 ### Command line
 - A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
-- `-SIGTERM` to a window in another session (sent from SSH, a service or a scheduled task in session 0) fails with `no-window`, as before, but the error now says that the target runs in another session, whose windows can't be reached from this one, and what works instead: running windows-kill in that session, `-SIGKILL --allow-terminate`, or a console signal for a console program. It suggested `--allow-thread-quit`, which doesn't reach it either. Python's `windows-kill` command says the same. `--json`, the exit code and the library are unchanged.
+- `-SIGTERM` to a window in another session fails with the new reason `other-session` (see Library), and the error says what works instead: running windows-kill in that session, `-SIGKILL --allow-terminate`, or a console signal for a console program. It suggested `--allow-thread-quit`, which doesn't reach it either. `--json` has `"reason":"other-session"`; the exit code is 6, as before. Python's `windows-kill` command says the same.
 
-### Docs
-- [Signal from SSH, a service, a scheduled task or another session](docs/recipes.md#signal-from-ssh-a-service-a-scheduled-task-or-another-session): what reaches a program in another session, as tried on Windows 11 from SSH and from a task as SYSTEM.
+### Library and packages
+- New reason `WK_REASON_OTHER_SESSION` (9): `WK_SIGTERM` found no window, and the target runs in another session than the caller (`ProcessIdToSessionId`), such as a program on the user's desktop signaled from a service, SSH or a scheduled task in session 0. Windows shows a program only its own session's windows, so none can be closed from there. It was `WK_REASON_NO_WINDOW`, which it still is when either session can't be read. `wk_explain` foretells it too. Added to the C++ wrapper (`wk::reason::other_session`) and every package: `"other-session"` (npm, Python, the command line's `--json`, so PowerShell), `Reason::OtherSession` (Rust), `KillReason.OtherSession` (.NET), `KillReason.OTHER_SESSION` (Java), `ReasonOtherSession` (Go). Code that checks for `no-window` to spot a window it couldn't close should check for both.
 
 ### Tests
 - `tests/handlers/run-vm.sh` creates its relay tasks through `relay-task.ps1`, which registers the one as the user with an S4U logon through Task Scheduler's PowerShell module instead of `schtasks /NP`, waits until the relay has started, and otherwise prints why (the task's last result). For every task it starts, a failure now shows the command's output.
 
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+- [Signal from SSH, a service, a scheduled task or another session](docs/recipes.md#signal-from-ssh-a-service-a-scheduled-task-or-another-session): what reaches a program in another session, as tried on Windows 11 from SSH and from a task as SYSTEM, and [Programs in another session](docs/signals.md#programs-in-another-session).
 
 ## 4.0.0-beta.22
 

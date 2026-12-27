@@ -91,6 +91,10 @@ public enum KillReason
     OthersOnConsole = 7,
     /// <summary>The Ctrl handler routine is not at the same address in the target.</summary>
     RoutineMismatch = 8,
+    /// <summary><see cref="Signal.Term"/> found no window, and the target runs in another session (sent from a
+    /// service, SSH or a scheduled task in session 0), whose windows can't be reached from this one. Added in
+    /// 4.0.0-beta.23; before, <see cref="NoWindow"/>.</summary>
+    OtherSession = 9,
 }
 
 /// <summary>How to send, and what to do after. The defaults send with the default methods and don't wait.</summary>

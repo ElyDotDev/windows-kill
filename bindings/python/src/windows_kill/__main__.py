@@ -7,11 +7,9 @@ privilege.
 
 from __future__ import annotations
 
-import ctypes
 import dataclasses
 import io
 import json
-import os
 import sys
 from collections.abc import Sequence
 
@@ -200,22 +198,7 @@ def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
     return json.dumps(data, separators=(",", ":"))
 
 
-def _other_session(pid: int) -> int | None:
-    """The target's session when it isn't this process's, whose windows can't be reached from here."""
-    if sys.platform != "win32":
-        return None
-    kernel32 = ctypes.WinDLL("kernel32")
-    mine, theirs = ctypes.c_ulong(), ctypes.c_ulong()
-    if (
-        kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(mine))
-        and kernel32.ProcessIdToSessionId(pid, ctypes.byref(theirs))
-        and mine.value != theirs.value
-    ):
-        return theirs.value
-    return None
-
-
-def _hint(reason: KillReason | None, sig: str | int, pid: int) -> str | None:
+def _hint(reason: KillReason | None, sig: str | int) -> str | None:
     """What the option that would help says, for the failures that have one."""
     if reason == "others-on-console":
         return (
@@ -226,17 +209,17 @@ def _hint(reason: KillReason | None, sig: str | int, pid: int) -> str | None:
         return "-SIGKILL needs --allow-terminate."
     if reason == "flag-required" and sig == "SIGTERM":
         return "the app has no visible window. --allow-end-session asks it to close the way an installer does."
-    if reason == "no-window" and sig == "SIGTERM" and (session := _other_session(pid)) is not None:
-        return (
-            f"the target runs in session {session}, and a window in another session can't be reached from this one "
-            f"(nor can --allow-thread-quit reach it). Run windows-kill in session {session} to close it with "
-            "-SIGTERM. From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK "
-            "or -SIGCLOSE."
-        )
     if reason == "no-window" and sig == "SIGTERM":
         return (
             "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
             "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE)."
+        )
+    if reason == "other-session":
+        return (
+            "the target runs in another session, and a window in another session can't be reached from this one "
+            "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. "
+            "From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or "
+            "-SIGCLOSE."
         )
     return None
 
@@ -290,7 +273,7 @@ def _report(result: KillResult) -> None:
         print("Not enough permission to send the signal.", file=sys.stderr)
     elif result.status == "not-attached":
         print("Error: the target process isn't attached to a console this tool can reach.", file=sys.stderr)
-    elif (hint := _hint(result.reason, result.signal, result.pid)) is not None:
+    elif (hint := _hint(result.reason, result.signal)) is not None:
         print(f"Error: {hint}", file=sys.stderr)
     elif result.status != "method-unavailable" and result.pid != 0:  # pid 0: a tree's entry for no process
         print(f"Error: {_STATUS_TEXT[result.status]} (win32 error {result.win32_error})", file=sys.stderr)
@@ -343,10 +326,10 @@ _MACHINES = {
 _PROGRAMS = {2: "gui", 3: "console"}
 
 
-def _would(e: KillExplanation, pid: int, sig: str, unsure: bool, close_end_ms: int) -> str:
+def _would(e: KillExplanation, sig: str, unsure: bool, close_end_ms: int) -> str:
     """The line on the send as a whole. `unsure`: only the attempt tells whether the first method works."""
     if not e.ok:
-        hint = _hint(e.reason, sig, pid)
+        hint = _hint(e.reason, sig)
         if hint is not None:
             return f"Would fail: {hint}"
         line = f"Would fail: {_native.status_text(_STATUS_NAMES.index(e.status))}"
@@ -411,7 +394,7 @@ def _run_explain(pid: int, sig: str, options: dict[str, object], as_json: bool) 
         )
         print(f"PID {pid}: {machine[1] + ' ' if machine else ''}{program}. {ctrl_c}")
     unsure = e.method is not None and checks[e.method].check == "unsure"
-    print(_would(e, pid, would, unsure, request.close_end_ms))
+    print(_would(e, would, unsure, request.close_end_ms))
     if opened:
         first = True
         for name, c in checks.items():
