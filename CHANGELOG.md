@@ -16,8 +16,12 @@ Still a beta: details may change before 4.0.0.
 - Docs: npm's command refuses an argument with U+FFFD, which `windows-kill.exe` takes; `math.inf` (Python) and `Infinity` (npm) are the longest wait, about 49 days, not an unlimited one; the architecture page says which failures are errors and which are results in each package; `docs/signals.md` names PowerShell's `Test-Process`, C++'s `wk::process_exists`, Rust's `Signal::Close` and Java's `Signal.CLOSE`.
 - Tests: the Python and npm commands run the shared scenarios and are checked against `windows-kill.exe`'s exit codes, and Python's `-l` list and copyright line against the command line's source.
 
+### Library
+- `WK_SIGKILL` (and every package's and the command line's forced end) to a process that is exiting already, and that refuses `SYNCHRONIZE`, now waits up to 1000 ms for it as for any other, and reports `WK_ERR_NO_SUCH_PROCESS` once it has exited. Without `SYNCHRONIZE` that wait failed at once, and the answer was `WK_ERR_PERMISSION`. The library now asks every 10 ms whether it has exited, by its exit code; one that exits with code 259 still reads as running.
+
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+- docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
 
 ## 4.0.0-beta.22
 
