@@ -321,8 +321,9 @@ public class Sender {
 
 Test-Package 'PowerShell Gallery' {
     # PowerShell 7's PSResourceGet: Windows PowerShell 5.1's PowerShellGet 1.0 installs no prerelease.
+    # From PSGallery alone: PSResourceGet 1.3 also asks the Microsoft Artifact Registry, whose Not Found would stop it.
     Invoke-Native 'Install-PSResource' {
-        pwsh -NoProfile -Command "Install-PSResource WindowsKill -Version '$gallery' -Prerelease -TrustRepository -Scope CurrentUser -Reinstall -ErrorAction Stop"
+        pwsh -NoProfile -Command "Install-PSResource WindowsKill -Repository PSGallery -Version '$gallery' -Prerelease -TrustRepository -Scope CurrentUser -Reinstall -ErrorAction Stop"
     }
     Test-Signal 'PowerShell Gallery' {
         param($id)
