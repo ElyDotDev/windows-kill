@@ -198,7 +198,7 @@ the sending itself). Optional:
            once the target is ready
   before   a script block, given the case's log path, run before the target starts
   output   the target's stdout and stderr go to <log>.stderr instead of its console
-  apart    it starts only once every other case with apart is ready (or over)
+  apart    it starts only once no other case with apart runs, and, if it's a script block, once that returns $true
   console  the target's console flags for CreateProcess: 0x10 (a console of its own) by default
   childFolder  where recipe.mjs starts its child
   via      which relay.ps1 sends the signal, from another session: ssh, system or user
@@ -459,9 +459,14 @@ if (Test-Path $scrcpy) {
         $case.since.Elapsed.TotalSeconds -ge 5 -and (Test-Path "$($case.log).mp4") -and (Get-Item "$($case.log).mp4").Length -gt 0
     }
     $finished = { param($log, $target) (Test-Video "$log.mp4") -and $target.ExitCode -eq 0 }
-    # One starts once the one before it records: they share one emulator, and scrcpy's start on it (the server that it
-    # copies to the device, the tunnel) is not made for several at once. Its output is the only trace of a failed start.
-    $scrcpyCase = @{ ready = $recording; output = $true; apart = $true }
+    # One at a time, and only once the last one's server on the device has exited: a scrcpy that starts while another
+    # records, or right after one stopped, fails ("Aborted", then "Server connection failed"). [y]: so that pgrep doesn't
+    # find the shell that runs it. Its output is the only trace of a failed start.
+    # Only a PID holds it back: an adb that fails lets the case start, and fail where it shows.
+    $serverGone = {
+        (Get-FirstLine $adb '-s', 'emulator-5554', 'shell', 'pgrep', '-f', "'com.genymobile.scrcp[y]'") -notmatch '^\d+$'
+    }
+    $scrcpyCase = @{ ready = $recording; output = $true; apart = $serverGone }
     Add-Recipe 'scrcpy' $record $send '^$' ($scrcpyCase + @{ check = $finished })
     Add-Recipe 'scrcpy, Ctrl+Break' $record $send.Replace('-SIGINT', '-SIGBREAK') '^$' ($scrcpyCase + @{ check = $finished })
     # --tree: with it, the adb that scrcpy started, which could outlive it here by more than the 3 s a case allows.
@@ -706,7 +711,8 @@ try {
         # One start a round: on a cold VM a start can take seconds, and twelve in a row once took longer than the first
         # ones' targets wait, ready, before ending by themselves.
         $case = if ($next -lt $selected.Count -and $running.Count -lt $atOnce) { $selected[$next] }
-        if ($case -and $case.apart -and @($running | Where-Object { $_.apart -and $_.state -eq 'starting' }).Count) {
+        if ($case.apart -and (@($running | Where-Object { $_.apart }).Count -or
+                ($case.apart -is [scriptblock] -and -not (& $case.apart)))) {
             $case = $null
         }
         if ($case) {
