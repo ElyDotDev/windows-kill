@@ -128,7 +128,7 @@ println!("all got it: {}", done.ok());
 # Ok::<(), windows_kill::Error>(())
 ```
 
-`kill_matching` sends to each through that handle, as `kill_handle` does, and returns a `KillTreeResult` with one entry per process. Several matches are `ErrorKind::SeveralMatches`, with nothing sent, unless `.all(true)`, as the command line's `--all`. No match is `ErrorKind::NoSuchProcess`, or `ErrorKind::Permission` if some matched but couldn't be opened.
+`kill_matching` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, as `kill_handle` does, with one deadline for a wait and a force for them all. It returns a `KillTreeResult` with one entry per process. Several matches are `ErrorKind::SeveralMatches`, with nothing sent, unless `.all(true)`, as the command line's `--all`. No match is `ErrorKind::NoSuchProcess`, or `ErrorKind::Permission` if some matched but couldn't be opened.
 
 ## The helper programs
 

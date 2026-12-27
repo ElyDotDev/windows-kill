@@ -409,9 +409,6 @@ pub enum ErrorKind {
     SeveralMatches,
 }
 
-/// Not a status of the library's: [`ErrorKind::SeveralMatches`].
-const SEVERAL_MATCHES: sys::wk_status = -1;
-
 /// Why no method could deliver the signal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -481,7 +478,7 @@ impl Error {
             sys::WK_ERR_CANCELLED => ErrorKind::Cancelled,
             sys::WK_ERR_PROTECTED_MATCH => ErrorKind::ProtectedMatch,
             sys::WK_ERR_ANCESTORS_UNKNOWN => ErrorKind::AncestorsUnknown,
-            SEVERAL_MATCHES => ErrorKind::SeveralMatches,
+            sys::WK_ERR_SEVERAL_MATCHES => ErrorKind::SeveralMatches,
             _ => ErrorKind::System,
         };
         let reason = Reason::from_raw(reason);
@@ -505,12 +502,6 @@ fn text(s: *const std::os::raw::c_char) -> String {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.status == SEVERAL_MATCHES {
-            return write!(
-                f,
-                "windows-kill: several processes match; nothing was sent (Match::all signals all of them)"
-            );
-        }
         write!(
             f,
             "windows-kill: {}",
@@ -860,6 +851,15 @@ fn kill_tree_root(process: *mut c_void, pid: u32, signal: Signal, options: &Opti
             sys::wk_send_tree_handle(process, sig, &opts, &wait, cancel, &mut entries, &mut t)
         }
     };
+    tree_result(entries, &t, pid)
+}
+
+/// The library's array and result as a [`KillTreeResult`]; the array is freed. `pid` is the one an [`Error`] names.
+fn tree_result(
+    entries: *mut sys::wk_process_result,
+    t: &sys::wk_tree_result,
+    pid: u32,
+) -> Result<KillTreeResult, Error> {
     let list: Vec<sys::wk_process_result> = if entries.is_null() {
         Vec::new()
     } else {
@@ -992,39 +992,42 @@ extern "system" {
     fn GetProcessId(process: *mut c_void) -> u32;
 }
 
-/// The processes that match `m`, held (see [`Found`]). No match is `Ok` with none. `Err` with
-/// [`ErrorKind::ProtectedMatch`] or [`ErrorKind::AncestorsUnknown`] when the library refuses the search, with nothing
-/// found; [`ErrorKind::InvalidArgument`] for a `Match` with nothing set or an empty text. Added in 4.0.0-beta.23.
+/// `m` as the library's struct, which points into `wide`'s strings: keep `wide` while it is used. `all`: WK_MATCH_ALL.
+#[cfg(windows)]
+fn raw_match(m: &Match, all: bool, wide: &mut [Option<Vec<u16>>; 4]) -> Result<sys::wk_match, Error> {
+    for (to, from) in wide.iter_mut().zip([&m.name, &m.path, &m.directory, &m.command_line]) {
+        *to = match from {
+            None => None,
+            Some(s) if s.contains('\0') => return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // C would stop there
+            Some(s) => Some(s.encode_utf16().chain(std::iter::once(0)).collect()),
+        };
+    }
+    let ptr_of = |w: &Option<Vec<u16>>| w.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+    Ok(sys::wk_match {
+        struct_size: std::mem::size_of::<sys::wk_match>() as u32,
+        flags: if all { sys::WK_MATCH_ALL } else { 0 }
+            | if m.allow_unknown_ancestors {
+                sys::WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+            } else {
+                0
+            },
+        port: u32::from(m.port),
+        name: ptr_of(&wide[0]),
+        path: ptr_of(&wide[1]),
+        directory: ptr_of(&wide[2]),
+        command_line: ptr_of(&wide[3]),
+    })
+}
+
+/// The processes that match `m`, held (see [`Found`]): every one, whatever [`Match::all`] says. No match is `Ok` with
+/// none. `Err` with [`ErrorKind::ProtectedMatch`] or [`ErrorKind::AncestorsUnknown`] when the library refuses the
+/// search, with nothing found; [`ErrorKind::InvalidArgument`] for a `Match` with nothing set or an empty text. Added in
+/// 4.0.0-beta.23.
 #[cfg(windows)]
 pub fn find(m: &Match) -> Result<Matches, Error> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
-    let wide = |s: &Option<String>| -> Result<Option<Vec<u16>>, Error> {
-        match s {
-            None => Ok(None),
-            Some(s) if s.contains('\0') => Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // C would stop there
-            Some(s) => Ok(Some(s.encode_utf16().chain(std::iter::once(0)).collect())),
-        }
-    };
-    let ptr_of = |w: &Option<Vec<u16>>| w.as_ref().map_or(ptr::null(), |w| w.as_ptr());
-    let (name, path, directory, command_line) = (
-        wide(&m.name)?,
-        wide(&m.path)?,
-        wide(&m.directory)?,
-        wide(&m.command_line)?,
-    );
-    let raw = sys::wk_match {
-        struct_size: std::mem::size_of::<sys::wk_match>() as u32,
-        flags: if m.allow_unknown_ancestors {
-            sys::WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
-        } else {
-            0
-        },
-        port: u32::from(m.port),
-        name: ptr_of(&name),
-        path: ptr_of(&path),
-        directory: ptr_of(&directory),
-        command_line: ptr_of(&command_line),
-    };
+    let mut wide = Default::default();
+    let raw = raw_match(m, true, &mut wide)?;
     let (mut handles, mut count, mut unopened) = (vec![ptr::null_mut(); 16], 0u32, 0u32);
     let mut status;
     for attempt in 0.. {
@@ -1055,35 +1058,35 @@ pub fn find(m: &Match) -> Result<Matches, Error> {
     Ok(Matches { processes, unopened })
 }
 
-/// Sends `signal` to the processes that match `m`, each through the handle [`find`] holds, as [`kill_handle`] does:
-/// one entry each in the result. Several matches are refused unless [`Match::all`] is set
-/// ([`ErrorKind::SeveralMatches`], nothing sent), as the command line's `--all`. No match is
-/// [`ErrorKind::NoSuchProcess`], or [`ErrorKind::Permission`] if some matched but couldn't be opened. Added in
-/// 4.0.0-beta.23.
+/// Sends `signal` to the processes that match `m`, each through the handle the search holds, as [`kill_handle`] does
+/// (the library's `wk_send_matching`; a wait and a force have one deadline for them all): one entry each in the result.
+/// Several matches are refused unless [`Match::all`] is set ([`ErrorKind::SeveralMatches`], nothing sent), as the
+/// command line's `--all`. No match is [`ErrorKind::NoSuchProcess`], or [`ErrorKind::Permission`] if some matched but
+/// couldn't be opened. Added in 4.0.0-beta.23.
 #[cfg(windows)]
 pub fn kill_matching(m: &Match, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
-    use std::os::windows::io::AsHandle;
-    let found = find(m)?;
-    match found.processes.len() {
-        0 if found.unopened != 0 => return Err(Error::new(sys::WK_ERR_PERMISSION, 0, 0, 0)),
-        0 => return Err(Error::new(sys::WK_ERR_NO_SUCH_PROCESS, 0, 0, 0)),
-        1 => {}
-        _ if !m.all => return Err(Error::new(SEVERAL_MATCHES, 0, 0, 0)),
-        _ => {}
-    }
-    let processes = found
-        .processes
-        .iter()
-        .map(|p| KillTreeEntry {
-            pid: p.pid,
-            skipped: false,
-            result: kill_handle(p.handle.as_handle(), signal, options).map_err(|e| Error { pid: p.pid, ..e }),
-        })
-        .collect();
-    Ok(KillTreeResult {
-        processes,
-        unopened: found.unopened,
-    })
+    let mut wide = Default::default();
+    let raw = raw_match(m, m.all, &mut wide)?;
+    let (opts, wait) = options.raw(signal)?;
+    ensure_helpers();
+    let mut entries: *mut sys::wk_process_result = ptr::null_mut();
+    let mut t = sys::wk_tree_result {
+        struct_size: std::mem::size_of::<sys::wk_tree_result>() as u32,
+        entry_size: std::mem::size_of::<sys::wk_process_result>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        sys::wk_send_matching(
+            &raw,
+            signal.raw(),
+            &opts,
+            &wait,
+            options.raw_cancel(),
+            &mut entries,
+            &mut t,
+        )
+    };
+    tree_result(entries, &t, 0)
 }
 
 /// The library's version, as written in its header: "4.0.0-beta.23".
@@ -1442,7 +1445,7 @@ mod tests {
             out
         };
         let statuses = pairs("statuses");
-        assert_eq!(statuses.len(), 10);
+        assert_eq!(statuses.len(), 11);
         for (raw, name) in statuses
             .into_iter()
             .filter(|(raw, _)| (1..=6).contains(raw) || *raw >= 10)
