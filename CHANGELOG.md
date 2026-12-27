@@ -56,6 +56,9 @@ Still a beta: details may change before 4.0.0.
 ### Tests
 - `tests/isolation/container.ps1` signals a probe in a process-isolated Docker container from the host, by its PID, and from inside the container, with the same probe on the host as the control; `run-vm.sh <vm> container` runs it elevated on a test VM. `run-vm.sh` no longer stops waiting for the results as soon as it starts: its wait loop ended while `results.txt` didn't exist yet.
 
+### Contributing
+- `tests/registries/run-vm.sh` installs a published version from npm, PyPI, crates.io, NuGet, the Go module proxy, Maven Central and the PowerShell Gallery on a clean test VM, sends a real Ctrl+C with each package to a console program it starts, not elevated, in the desktop session, and checks that its handler ran. It also checks the release's build provenance offline on the files the registries served (the npm tarball, the wheel, the nupkg), the x64 zip and `SHA256SUMS.txt`.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
