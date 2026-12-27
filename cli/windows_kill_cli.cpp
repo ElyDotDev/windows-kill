@@ -73,6 +73,7 @@
 #include <new>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
@@ -254,9 +255,9 @@ bool parse_methods(const char* list, uint32_t& mask) {
 
 /* Which text field of a search `arg` sets: 0 --name=, 1 --path=, 2 --directory=, 3 --command-line=; -1 for none. */
 int search_option(const char* arg) {
-    static const char* const kOptions[] = {"--name=", "--path=", "--directory=", "--command-line="};
+    static constexpr std::string_view kOptions[] = {"--name=", "--path=", "--directory=", "--command-line="};
     for (std::size_t i = 0; i < std::size(kOptions); ++i) {
-        if (std::strncmp(arg, kOptions[i], std::strlen(kOptions[i])) == 0) {
+        if (std::string_view(arg).starts_with(kOptions[i])) {
             return static_cast<int>(i);
         }
     }
@@ -610,7 +611,8 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
 /* -0: whether the process exists (wk_process_exists); nothing is sent. Returns the exit code. */
 int run_exists(uint32_t pid) {
     wk_result r{};
-    wk_process_exists(pid, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_process_exists(pid, &r));
     wk_process_result p{};
     p.status = r.status;
     p.win32_error = r.win32_error;
@@ -745,7 +747,8 @@ void print_would(const wk_explanation& e, wk_signal sig, bool unsure, uint32_t c
 /* --explain: what the send would do (wk_explain); nothing is sent. Returns the exit code. */
 int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
     wk_explanation e{};
-    wk_explain(pid, asked, &opts, &e);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_explain(pid, asked, &opts, &e));
     const wk_signal sig = (e.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : asked;
     const NamedCheck checks[] = {
         {"kernel32", e.kernel32}, {"helper", e.helper}, {"window", e.window}, {"terminate", e.terminate}};
@@ -1051,10 +1054,11 @@ int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opt
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
                                force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
     wk_process_result result{};
+    /* Its status is in the result as well, which is read below. */
     if (process != nullptr) {
-        wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result);
+        static_cast<void>(wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result));
     } else {
-        wk_send_wait(pid, sig, &opts, &wait, nullptr, &result);
+        static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
     }
     if (!g_json) {
         print_result(result, sig, static_cast<unsigned long>(pid));
@@ -1472,9 +1476,12 @@ int run(int argc, char* argv[]) {
         if (arg[0] == '-') {
             /* -s NAME as POSIX kill takes it: a name, or 0. -s never means anything else. */
             const bool after_s = std::strcmp(arg, "-s") == 0;
-            if (after_s && ++i == argc) {
-                std::fprintf(stderr, "-s needs a signal name, as in -s INT. Use -h for help.\n");
-                return kUsage;
+            if (after_s) {
+                ++i;
+                if (i == argc) {
+                    std::fprintf(stderr, "-s needs a signal name, as in -s INT. Use -h for help.\n");
+                    return kUsage;
+                }
             }
             const char* text = after_s ? argv[i] : arg + 1;
             const std::string shown = after_s ? std::string("-s ") + text : std::string(arg);
@@ -1579,7 +1586,8 @@ int run(int argc, char* argv[]) {
     unsigned long long parsed = 0; /* the PID; 0 for a search or PIDs from stdin */
     if (!many) {
         /* Digits only, as in the Python CLI: strtoull would also take spaces and a sign, and wrap a large negative. */
-        const bool digits = pid_text[0] != '\0' && std::strspn(pid_text, "0123456789") == std::strlen(pid_text);
+        const std::string_view pid_view(pid_text);
+        const bool digits = !pid_view.empty() && pid_view.find_first_not_of("0123456789") == std::string_view::npos;
         char* end = nullptr;
         errno = 0;
         parsed = digits ? std::strtoull(pid_text, &end, 10) : 0;

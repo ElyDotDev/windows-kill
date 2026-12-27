@@ -30,6 +30,24 @@ Outcome check(const Request& request, wk::common::UniqueHandle& process) {
     return process ? Outcome{Attempt::Delivered, 0} : Outcome{Attempt::Failed, error};
 }
 
+/*
+ * True if `process`, the call's handle, exits within `ms`. A target that refused SYNCHRONIZE leaves a handle that can't
+ * be waited on: then target_exited asks every few milliseconds.
+ */
+bool exits_within(void* process, DWORD ms) {
+    const DWORD waited = WaitForSingleObject(static_cast<HANDLE>(process), ms);
+    if (waited != WAIT_FAILED) {
+        return waited == WAIT_OBJECT_0;
+    }
+    constexpr DWORD kPollMs = 10;
+    for (const ULONGLONG end = GetTickCount64() + ms; !target_exited(process); Sleep(kPollMs)) {
+        if (GetTickCount64() >= end) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 Outcome terminate_check(const Request& request) {
@@ -52,7 +70,7 @@ Outcome terminate(const Request& request) {
         if (refused == ERROR_ACCESS_DENIED && request.process != nullptr) {
             if (request.exiting != nullptr) {
                 *request.exiting = true;
-            } else if (WaitForSingleObject(static_cast<HANDLE>(request.process), kExitingWaitMs) == WAIT_OBJECT_0) {
+            } else if (exits_within(request.process, kExitingWaitMs)) {
                 return {Attempt::Failed, 0};
             }
         }

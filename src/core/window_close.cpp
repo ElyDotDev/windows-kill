@@ -312,7 +312,7 @@ Outcome thread_quit(const Request& request) {
  * On a new thread: SendMessageTimeoutW ignores its timeout for a window whose thread shares the sender's
  * input queue (AttachThreadInput, or a cross-process parent window), and a new thread shares no one's.
  */
-Outcome end_session(const Request& request, HiddenScan& scan) {
+Outcome end_session(const Request& request, HiddenScan scan) {
     /* The deadline starts now: a worker that starts late (the loader lock, say) sends no query after it. */
     const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     std::shared_ptr<EndSessionJob> job;
@@ -494,7 +494,7 @@ Outcome window_close(const Request& request) {
         case Ask::CloseEvent:
             return close_event(request, kernel32_lookup);
         case Ask::EndSession:
-            return end_session(request, hidden);
+            return end_session(request, std::move(hidden));
         case Ask::ThreadQuit:
             break;
     }

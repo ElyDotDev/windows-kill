@@ -877,9 +877,9 @@ public static class ProcessKiller
     }
 
     // Zero would mean "don't end it" to the library, which the caller says by leaving the option out.
-    private static uint CloseEndMs(TimeSpan t) => t == TimeSpan.Zero
-        ? throw new ArgumentOutOfRangeException(nameof(KillOptions.CloseEndsProcess), t, $"must be above 0, up to {Native.CloseEndMsMax} ms")
-        : Ms(t, Native.CloseEndMsMax, nameof(KillOptions.CloseEndsProcess));
+    private static uint CloseEndMs(TimeSpan t, string name) => t == TimeSpan.Zero
+        ? throw new ArgumentOutOfRangeException(name, t, $"must be above 0, up to {Native.CloseEndMsMax} ms")
+        : Ms(t, Native.CloseEndMsMax, name);
 
     private static (Native.Options, Native.WaitOptions) Raw(Signal signal, KillOptions? o)
     {
@@ -894,7 +894,7 @@ public static class ProcessKiller
                     (o.BreakIfCtrlCIgnored ? Native.FlagBreakIfCtrlCIgnored : 0) |
                     (o.CtrlCExitCode ? Native.FlagCtrlCExitCode : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in
-            CloseEndMs = o.CloseEndsProcess is { } c ? CloseEndMs(c) : 0,
+            CloseEndMs = o.CloseEndsProcess is { } c ? CloseEndMs(c, nameof(KillOptions.CloseEndsProcess)) : 0,
         };
         var wait = new Native.WaitOptions
         {
