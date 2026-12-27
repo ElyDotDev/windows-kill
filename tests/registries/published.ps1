@@ -5,8 +5,9 @@ downloaded files offline. Run by run-vm.sh over SSH, in Windows PowerShell 5.1:
 
   powershell -NoProfile -ExecutionPolicy Bypass -File published.ps1 [-Version 4.0.0-beta.22]
 
-Run elevated (an administrator over SSH), it runs itself again as a scheduled task of the same user, not elevated
-(S4U, "Limited"), and prints that run's output: the packages are tested as an ordinary user runs them. Everything goes
+Run elevated (an administrator over SSH), it runs itself again as a scheduled task of the same user in that user's
+desktop session, not elevated ("Limited"), and prints that run's output: the packages are tested as a user runs them
+from the desktop. The user must be logged on there. A task that logs on by itself (S4U) would run elevated. Everything goes
 into the folder this script is in (C:\wk\packages on the VM).
 
 The registries: npm (the next tag, which must be -Version), PyPI, crates.io, NuGet, the Go module proxy, Maven
@@ -44,7 +45,7 @@ if ($elevated) {
     Remove-Item $log -ErrorAction SilentlyContinue
     $command = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Version $Version -Inner > `"$log`" 2>&1"
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/c $command"
-    $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType S4U -RunLevel Limited
+    $principal = New-ScheduledTaskPrincipal -UserId $me.Name -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 3)
     Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings -Force | Out-Null
     $code = 1

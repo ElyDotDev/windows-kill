@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Installs a published windows-kill from each registry on one test VM and sends a real Ctrl+C with each package
 # (published.ps1, which says what it downloads and checks). Needs the maintainer's yes before each run, and a VM
-# restored to a clean checkpoint, with internet access.
+# restored to a clean checkpoint, with internet access and the user logged on to its desktop.
 #
 # Usage: WK_KEY='<Windows path of the VM key>' tests/registries/run-vm.sh <vm name> [version, default 4.0.0-beta.22]
 #
 # As scripts/run-vm-tests.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
 # scp.exe are, and one VM run goes on at a time. On the VM it uses C:\wk\packages (the runtimes stay there for the next
-# run) and the scheduled task wk_packages, ended and deleted however this script ends. No desktop logon is needed.
+# run) and the scheduled task wk_packages (in the desktop session, not elevated), ended and deleted however this
+# script ends.
 # The output also goes to out/packages-results.txt. Exits with published.ps1's exit code: 0 only if all passed.
 set -euo pipefail
 name="${1:?usage: run-vm.sh <vm name> [version]}"
@@ -24,6 +25,7 @@ target="$(awk -v name="$name" '$1 == name { print $2 }' "$hosts" | tr -d '\r')"
 on_vm() { "$ssh_dir/ssh.exe" -n -i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 "$target" "$@" | tr -d '\r'; }
 exec 9> "$git_dir/vm-tests.lock"
 flock -n 9 || { echo "another VM run is going on; waiting for it to end"; flock 9; }
+on_vm "query user ${target%@*} 2>nul | findstr /i /r \"Active Disc\" >nul" || { echo "$name: not reached, or ${target%@*} is not logged on"; exit 1; }
 on_vm 'if not exist C:\wk\packages mkdir C:\wk\packages' || { echo "$name: not reached"; exit 1; }
 # From inside the folder: scp.exe takes no WSL path.
 (cd "$repo/tests/registries" && "$ssh_dir/scp.exe" -q -i "$key" -o BatchMode=yes published.ps1 "$target:C:/wk/packages/")

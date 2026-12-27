@@ -15,7 +15,7 @@ Still a beta: details may change before 4.0.0.
 - docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
 
 ### Contributing
-- `tests/registries/run-vm.sh` installs a published version from npm, PyPI, crates.io, NuGet, the Go module proxy, Maven Central and the PowerShell Gallery on a clean test VM, sends a real Ctrl+C with each package to a console program it starts, not elevated, and checks that its handler ran. It also checks the release's build provenance offline on the files the registries served (the npm tarball, the wheel, the nupkg), the x64 zip and `SHA256SUMS.txt`.
+- `tests/registries/run-vm.sh` installs a published version from npm, PyPI, crates.io, NuGet, the Go module proxy, Maven Central and the PowerShell Gallery on a clean test VM, sends a real Ctrl+C with each package to a console program it starts, not elevated, in the desktop session, and checks that its handler ran. It also checks the release's build provenance offline on the files the registries served (the npm tarball, the wheel, the nupkg), the x64 zip and `SHA256SUMS.txt`.
 
 ## 4.0.0-beta.22
 
