@@ -528,7 +528,7 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk-cli wk_ctrl_child wk_end_failed_helper)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
         wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
-        # The target of tests/sync_experiment.ps1, which is run by hand (CONTRIBUTING.md), not by CTest or CI.
+        # The target of tests/sync_experiment.ps1, which is run by hand (CONTRIBUTING.md), and of one send_wait case.
         wk_test_program(wk_sync_target SOURCES tests/integration/sync_target.cpp)
         wk_test_program(wk_explain_test LIBRARY SOURCES tests/integration/explain_test.cpp
                         DEPENDS wk-cli wk_ctrl_child wk_gui_child)
@@ -536,7 +536,7 @@ if(WK_BUILD_TESTS)
         wk_test_program(wk_stress_test LIBRARY SOURCES tests/integration/stress_test.cpp DEPENDS wk_ctrl_child)
         target_link_libraries(wk_stress_test PRIVATE psapi)
         wk_test_program(wk_send_wait_test LIBRARY SOURCES tests/integration/send_wait_test.cpp
-                        DEPENDS wk_gui_child wk_tree_node)
+                        DEPENDS wk_gui_child wk_tree_node wk_sync_target)
         wk_test_program(wk_cli_tree_test LIBRARY SOURCES tests/integration/cli_tree_test.cpp DEPENDS wk-cli wk_tree_node)
         wk_test_program(wk_match_test SOURCES tests/integration/match_test.cpp DEPENDS wk-cli)
         target_link_libraries(wk_match_test PRIVATE ws2_32) # a target that listens on a TCP port
@@ -568,7 +568,8 @@ if(WK_BUILD_TESTS)
         endif()
         add_test(NAME cli_tree COMMAND wk_cli_tree_test ${WK_CLI} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH} ${WK_TREE_NODE_X86_ARG})
         add_test(NAME stress COMMAND wk_stress_test ${WK_CHILD} ${WK_TEST_SCRATCH})
-        add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH})
+        add_test(NAME send_wait COMMAND wk_send_wait_test ${WK_GUI_CHILD} $<TARGET_FILE:wk_tree_node> ${WK_TEST_SCRATCH}
+                 $<TARGET_FILE:wk_sync_target>)
         add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
         # Searches and PIDs from stdin, on copies of the test program; Git Bash's ancestor walk where Git is installed.

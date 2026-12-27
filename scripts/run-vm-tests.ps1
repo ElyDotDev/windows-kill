@@ -163,7 +163,7 @@ $treeArgs = @((Join-Path $Dir "windows-kill.exe"), (Join-Path $Dir "wk_tree_node
 if (Test-Path (Join-Path $Dir "wk_tree_node_x86.exe")) { $treeArgs += (Join-Path $Dir "wk_tree_node_x86.exe") }
 Invoke-Test "cli_tree" "wk_cli_tree_test.exe" $treeArgs $null 0 ([Math]::Max($TimeoutSec, 600))
 Invoke-Test "stress" "wk_stress_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), $scratch) $null
-Invoke-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch) $null
+Invoke-Test "send_wait" "wk_send_wait_test.exe" @((Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "wk_tree_node.exe"), $scratch, (Join-Path $Dir "wk_sync_target.exe")) $null
 Invoke-Test "explain" "wk_explain_test.exe" @((Join-Path $Dir "wk_ctrl_child.exe"), (Join-Path $Dir "wk_gui_child.exe"), (Join-Path $Dir "windows-kill.exe"), $scratch) $null
 
 $total = $counts.PASS + $counts.FAIL + $counts.TIMEOUT
