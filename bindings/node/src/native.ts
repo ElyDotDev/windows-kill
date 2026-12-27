@@ -145,6 +145,8 @@ export interface Native {
   /** wk_explain: what a send would do. Nothing is sent. */
   explain(pid: number, signal: number, methods: number, flags: number, closeEndMs: number): NativeExplanation;
   version(): string;
+  /** wk_reason_string: the library's words for a wk_reason. */
+  reasonString(reason: number): string;
   /** The command line (addon/cli.cpp) with these arguments, after the program's name; returns its exit code. */
   cli(args: string[]): number;
 }

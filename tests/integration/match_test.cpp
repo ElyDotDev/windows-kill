@@ -277,6 +277,15 @@ void test_searches(const std::wstring& tag) {
     CHECK(ended(f) && ended(i));
     CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
     CHECK(run_cli(kKill + L"-", out, " \n") == 1 && has(out, "No pid on stdin"));
+    /* -0 throughout: nothing is sent even if a limit failed. A word of 11 digits or more is refused, however long; so
+       is a 65537th PID. */
+    CHECK(run_cli(L"-0 -", out, "00000000004\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
+    CHECK(run_cli(L"-0 -", out, std::string(1000000, '4') + "\n") == 1 && has(out, "Invalid pid on stdin"));
+    std::string many;
+    for (unsigned pid = 4; pid <= 4 * 65537; pid += 4) {
+        many += std::to_string(pid) + "\n";
+    }
+    CHECK(run_cli(L"-0 -", out, many) == 1 && has(out, "Too many pids on stdin: at most 65536"));
     CHECK(run_cli(L"-0 -", out, "2147483632\n") == 3); /* no such process: its exit code; -0 sends nothing */
     /* This test started windows-kill: a PID on stdin that is its ancestor is refused. -0, so that nothing would be sent
        even if it weren't. */
