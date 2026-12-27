@@ -35,6 +35,14 @@ windows-kill -SIGINT --wait=30000 <pid>
 
 Programs such as ffmpeg treat Ctrl+C as "stop, and finish the file": they write the index or trailer that makes the file playable, then exit. A program that started ffmpeg itself, with a pipe to its stdin, can write `q` to it instead: ffmpeg [reads keys from that pipe](https://github.com/FFmpeg/FFmpeg/blob/n9.0.2/fftools/ffmpeg.c#L286) and [stops on `q`](https://github.com/FFmpeg/FFmpeg/blob/n9.0.2/fftools/ffmpeg.c#L833), unless stdin is one of its inputs or it was started with `-nostdin`. Killing them instead (`taskkill /F`, `Process.Kill`) leaves a file that may not play. Give the program time with `--wait`, as finishing a large file can take a while, and check how your program behaves on Ctrl+C before relying on it. If it was started in a new process group without a console of its own, it ignores Ctrl+C; see [Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing).
 
+## Stop `scrcpy` so its recording is finished
+
+```sh
+windows-kill -SIGINT --wait=30000 <pid>
+```
+
+[scrcpy](https://github.com/Genymobile/scrcpy) records an Android device's screen with `--record`, and finishes the file (an MP4's index, which it writes last) when it stops by itself. On Windows it takes Ctrl+C and Ctrl+Break [as a request to quit](https://github.com/Genymobile/scrcpy/blob/v5.2/app/src/events.c#L79-L95), which is how [its documentation](https://github.com/Genymobile/scrcpy/blob/v5.2/doc/recording.md) stops a recording with no window: "interrupt recording with Ctrl+C". windows-kill sends it that, with or without a window, and without the keyboard. Ended by force (`taskkill /F`, `Process.Kill`), it leaves an MP4 that doesn't play. Don't send `SIGCLOSE`: scrcpy's handler leaves the console close event to Windows, which ends it at once. Send Ctrl+Break instead of Ctrl+C if scrcpy was started in a new process group, where Ctrl+C is ignored.
+
 ## Stop a server so it saves
 
 ```sh
@@ -223,6 +231,25 @@ windows-kill --service=MyService --wait=30000
 ```
 
 A service that starts worker programs may stop without telling them: they keep running, or are ended with it, with no cleanup. From an elevated prompt, send Ctrl+C to the service's children first, then stop the service. `--descendants-only` signals each process under the service's own one, not the service itself; its PID is in `sc queryex MyService`. The children run in session 0, with no desktop, and get Ctrl+C all the same. Tried with a service of the test's own, running as LocalSystem, that had started a Python program with a `SIGINT` handler: the handler ran, then the service stopped.
+
+## Signal from SSH, a service, a scheduled task or another session
+
+```sh
+windows-kill -SIGINT --wait=10000 <pid>                          # a console program
+windows-kill -SIGKILL --allow-terminate <pid>                    # a window in another session
+```
+
+An SSH session, a service and a scheduled task that runs whether the user is logged on or not all run in session 0, while the user's programs run in the user's own session. What reaches a program across that line:
+
+| Signal | A console program in another session | A window in another session |
+| --- | --- | --- |
+| `-SIGINT`, `-SIGBREAK`, `-SIGCLOSE` | delivered, its handler runs | not tried; a GUI program without a Ctrl handler of its own ends at once, with no cleanup, so don't |
+| `-SIGTERM` | delivered (the close event), its handler runs | fails: exit 6, reason `other-session` (`no-window` before 4.0.0-beta.23), also with `--allow-thread-quit` |
+| `-SIGKILL --allow-terminate` | not tried; it ends a process in any session | ends it |
+
+Ctrl+C, Ctrl+Break and the close event go through a thread windows-kill starts inside the target, which works from any session, given the rights to open the target. A window is another matter: a program sees only the windows of its own session, so `-SIGTERM` finds none to close, and `--allow-thread-quit` doesn't reach it either. Since 4.0.0-beta.23 the library reports this as its own reason, `other-session`, and the command line says what to do instead. To close such a window the way the user would, run windows-kill in that session, for example from a scheduled task that runs only when the user is logged on (`schtasks /Create ... /RU <user> /IT`), which starts in the user's desktop session. From session 0, the choice is `-SIGKILL --allow-terminate`, which ends the program without asking it to save.
+
+Tried on Windows 11 26H2, from SSH and from a scheduled task as SYSTEM, to a Node.js program and a WinForms program in the logged-on user's session. Not yet tried: a scheduled task as the user that runs whether the user is logged on or not.
 
 ## Let asyncio code clean up on Ctrl+C
 

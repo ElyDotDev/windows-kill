@@ -1,7 +1,7 @@
 {
   "name": "windows-kill",
   "version-semver": "@VERSION@",
-  "description": "Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process or process tree, wait for it to exit, and end it if it hasn't.",
+  "description": "Send Ctrl+C, Ctrl+Break, the console close or shutdown event, or a window close to a Windows process or process tree, wait for it to exit, and end it if it hasn't.",
   "homepage": "https://github.com/ElyDotDev/windows-kill",
   "license": "MIT",
   "supports": "windows & !uwp",

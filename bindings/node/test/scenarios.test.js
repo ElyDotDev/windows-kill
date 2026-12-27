@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import * as wk from 'windows-kill';
 import './helpers.js'; // names this process in coverage runs
@@ -40,7 +41,7 @@ for (const s of scenarios) {
   test(`scenario ${s.name}`, { skip, timeout: 120000 }, async () => {
     const pid = start(s.target);
     if (s.call === 'exists') {
-      assert.equal(wk.killSync(pid, 0, { reject: false }).ok, s.exists);
+      assert.equal(wk.exists(pid), s.exists);
       return;
     }
     /** @type {import('windows-kill').KillTreeOptions} */
@@ -75,5 +76,33 @@ for (const s of scenarios) {
     for (const [key, value] of Object.entries(actual)) {
       if (key in s) assert.equal(value, s[key], `${key}: ${JSON.stringify(r)}`);
     }
+  });
+}
+
+const cliJs = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+
+/**
+ * The scenario as the command's arguments, as tests/scenarios.ps1 writes them for windows-kill.exe.
+ * @param {Scenario} s
+ * @param {number} pid
+ */
+function cliArgs(s, pid) {
+  const args = ['--json', s.call === 'exists' ? '-0' : `-${s.signal}`];
+  if (s.signal === 'SIGKILL') args.push('--allow-terminate');
+  if (s.call === 'tree') args.push(s.descendants_only ? '--descendants-only' : '--tree');
+  if (s.wait_ms !== undefined) args.push(`--wait=${s.wait_ms}`);
+  if (s.force_after_ms !== undefined) args.push(`--force-after=${s.force_after_ms}`);
+  if (s.methods) args.push(`--method=${s.methods}`);
+  if (s.break_if_ctrl_c_ignored) args.push('--break-if-ctrl-c-ignored');
+  return [...args, String(pid)];
+}
+
+// The windows-kill command exits as windows-kill.exe does (cli_exit). It is the exe's own source, so this checks the
+// build, not the logic.
+for (const s of scenarios.filter((s) => 'cli_exit' in s)) {
+  test(`scenario ${s.name} through the command`, { skip, timeout: 120000 }, () => {
+    const args = cliArgs(s, start(s.target));
+    const run = spawnSync(process.execPath, [cliJs, ...args], { encoding: 'utf8', timeout: 60000 });
+    assert.equal(run.status, s.cli_exit, `${args.join(' ')}: ${run.stdout}${run.stderr}`);
   });
 }

@@ -230,6 +230,19 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.Equal(new KillResult { ProcessId = 8, Method = Methods.Helper, Forced = true, CtrlCIgnored = true }, e.Result);
     }
 
+    // A status this version doesn't know is System, as the header says to treat it; its reason keeps its number.
+    [Fact]
+    public void AnUnknownStatusIsSystem()
+    {
+        object r = Activator.CreateInstance(typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+ProcessResult", throwOnError: true)!)!;
+        r.GetType().GetField("Status")!.SetValue(r, 10);
+        r.GetType().GetField("Reason")!.SetValue(r, 20);
+        var map = typeof(ProcessKiller).GetMethod("Result", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var thrown = Assert.Throws<TargetInvocationException>(() => map.Invoke(null, new[] { r }));
+        var e = Assert.IsType<WindowsKillException>(thrown.InnerException);
+        Assert.Equal((KillStatus.System, (KillReason)20), (e.Status, e.Reason));
+    }
+
     // A service stop that failed names its method once the stop was asked for, and none before that.
     [Theory]
     [InlineData(0x40u, Methods.Service)]

@@ -99,6 +99,7 @@ KillReason = Literal[
     "helper-mismatch",
     "others-on-console",
     "routine-mismatch",
+    "other-session",
 ]
 
 TraceOutcome = Literal["delivered", "not-attempted", "failed", "requested", "unknown"]
@@ -416,6 +417,7 @@ _REASON_NAMES: tuple[KillReason | None, ...] = (
     "helper-mismatch",
     "others-on-console",
     "routine-mismatch",
+    "other-session",
 )
 _ERROR_CODES: dict[str, WindowsKillErrorCode | None] = {
     "ok": None,
@@ -732,6 +734,7 @@ _REASON_TEXT: dict[KillReason, str] = {
     "others-on-console": "the target can't be signaled alone, and other processes share its console "
     "(allow_console_wide signals all of them)",
     "routine-mismatch": "the Ctrl handler routine is at another address in the target",
+    "other-session": "the target runs in another session, whose windows can't be reached from this one",
 }
 
 

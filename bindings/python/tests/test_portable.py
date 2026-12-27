@@ -996,6 +996,21 @@ def test_the_command_reports_errors_as_the_exe_does(
     assert capsys.readouterr().err == ""  # the exe prints no text with --json either
 
 
+def test_a_window_in_another_session_is_named_as_such(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed = a_result(
+        ok=False, pid=1236, signal="SIGTERM", method=None, status="method-unavailable", reason="other-session"
+    )
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: failed)
+    assert main(["-SIGTERM", "1236"]) == 6
+    assert capsys.readouterr().err == (
+        "Error: the target runs in another session, and a window in another session can't be reached from this one "
+        "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. From "
+        "here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or -SIGCLOSE.\n"
+    )
+
+
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
     return wk.KillTreeResult(
         ok=list_status == "ok",
@@ -1316,6 +1331,27 @@ def test_the_command_tells_of_a_service_stop_without_an_answer(
     assert all(text in line for text, line in zip(said, lines, strict=False))
 
 
+def test_the_command_says_a_failed_service_stop_ended_its_process(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = wk.StopServiceResult(
+        ok=False,
+        service="x",
+        pid=4,
+        method="service",
+        status="system",
+        win32_error=8,
+        exited=None,
+        forced=True,
+    )
+    monkeypatch.setattr(cli, "stop_service", lambda *_, **__: result)
+    assert main(["--service=x", "--wait=200", "--force-after=100"]) == 7
+    assert capsys.readouterr().err.splitlines() == [
+        "Error: could not stop service x: system (win32 error 8).",
+        "Service x had not stopped after 100 ms: its process was ended.",
+    ]
+
+
 def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--service=x", "-SIGINT"]) == 1
     assert main(["--service=x", "--tree"]) == 1
@@ -1391,6 +1427,30 @@ def test_the_command_lines_print_the_same_help() -> None:
     assert text == cli._HELP + "\n"
 
 
+def test_the_command_lines_print_the_same_list_and_copyright() -> None:
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+    start = source.index("constexpr SignalName kSignals[] = {")
+    lines = ["Available signal types"]
+    for long_name, short_name, text in re.findall(
+        r'\{"-(\w+)", (?:"-(\w+)"|nullptr), \w+, "([^"]*)"\}', source[start : source.index("};", start)]
+    ):
+        lines.append(f"\t({short_name}) ({long_name}) : {text}" if short_name else f"\t({long_name}) : {text}")
+    assert "\n".join(lines) == cli._LIST
+    cmake = (_REPO / "CMakeLists.txt").read_text(encoding="utf-8")
+    copyright_line = re.search(r'set\(WK_COPYRIGHT "([^"]*)"\)', cmake)
+    assert copyright_line
+    assert (
+        cli._version().splitlines()[1]
+        == f"{copyright_line.group(1)}. MIT License: https://github.com/ElyDotDev/windows-kill"
+    )
+
+
+def test_the_command_refuses_an_argument_that_is_not_utf16(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["-SIGINT", "--service=A\ud800"]) == 1
+    assert capsys.readouterr().err == "Argument 2 is not valid UTF-16. Use -h for help.\n"
+    assert main(["-h", "--service=A\ufffd"]) == 0  # U+FFFD is valid UTF-16
+
+
 def test_the_command_prints_the_librarys_status_texts() -> None:
     source = (_REPO / "src" / "core" / "api.cpp").read_text(encoding="utf-8")
     for status, text in cli._STATUS_TEXT.items():
@@ -1404,7 +1464,7 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
     in_c = set()
     for call in re.finditer(r"fprintf\(stderr,((?:\s*\"(?:[^\"\\]|\\.)*\")+)", source):
         text = _c_text(call.group(1), 0, len(call.group(1)))
-        if text.endswith(" Use -h for help.\n") and "UTF-16" not in text:  # UTF-16: Windows arguments only
+        if text.endswith(" Use -h for help.\n"):
             in_c.add(placeholder.sub("{}", text.removesuffix(" Use -h for help.\n")))
     # The searches and -: in the package (find, kill_matching), not in its command yet.
     not_yet: tuple[str, ...] = ("A search ", "--all ", "--allow-unknown-ancestors ", "{} needs a value")
@@ -1620,7 +1680,7 @@ def test_the_command_prints_a_service_name_its_output_cannot_encode() -> None:
     assert run("--wait=1") == (
         8,
         "Stop requested. service: caf? | pid: 4\n",
-        "Service caf\\xe9 has not stopped after 1 ms.\n",
+        "Service caf? has not stopped after 1 ms.\n",  # "?" on stderr too, as windows-kill.exe prints it
     )
     exit_code, out, err = run("--json")
     assert (exit_code, json.loads(out)["service"], err) == (0, "caf\xe9", "")

@@ -61,7 +61,7 @@ func Exists(pid uint32) (bool, error) {
 	case NoSuchProcess:
 		return false, nil
 	}
-	return false, &Error{Status: Status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
+	return false, &Error{Status: status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
 }
 
 // Explain tells what Kill(ctx, pid, sig, opts) would do, and why; nothing is sent, no helper started and no process
@@ -204,7 +204,7 @@ func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signa
 		procFreeResults.Call(uintptr(unsafe.Pointer(entries)))
 	}
 	if t.status != statusOK {
-		return KillTreeResult{}, &Error{Status: Status(t.status), PID: pid, Win32Error: t.win32Error}
+		return KillTreeResult{}, &Error{Status: status(t.status), PID: pid, Win32Error: t.win32Error}
 	}
 	tree := KillTreeResult{Unopened: t.unopened}
 	for i := range list {
@@ -271,18 +271,18 @@ func Find(m *Match) (*Matches, error) {
 	}
 	handles := make([]syscall.Handle, 16)
 	var count, unopened uint32
-	var status uintptr
+	var rc uintptr
 	for attempt := 0; ; attempt++ {
-		status, _, _ = procOpenMatching.Call(uintptr(unsafe.Pointer(&raw)), uintptr(unsafe.Pointer(&handles[0])),
+		rc, _, _ = procOpenMatching.Call(uintptr(unsafe.Pointer(&raw)), uintptr(unsafe.Pointer(&handles[0])),
 			uintptr(len(handles)), uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&unopened)))
-		if int32(status) != statusBufferTooSmall || attempt == 4 {
+		if int32(rc) != statusBufferTooSmall || attempt == 4 {
 			break
 		}
 		handles = make([]syscall.Handle, count+16) // the list may grow meanwhile
 	}
 	runtime.KeepAlive(&raw)
-	if int32(status) != statusOK {
-		return nil, &Error{Status: Status(int32(status))}
+	if int32(rc) != statusOK {
+		return nil, &Error{Status: status(int32(rc))}
 	}
 	found := &Matches{Unopened: unopened}
 	for _, h := range handles[:count] {

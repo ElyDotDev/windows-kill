@@ -199,8 +199,8 @@ function Send-ProcessSignal {
     [OutputType('WindowsKill.KillResult', 'WindowsKill.KillTreeResult', 'WindowsKill.SearchResult')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'Id')]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id,
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id,
         # The search's texts go to the command line in quotes: none may hold one.
         [Parameter(ParameterSetName = 'Match')]
         [ValidatePattern('^[^"]+$')]
@@ -304,10 +304,11 @@ function Send-ProcessSignal {
                 $result = ConvertTo-Result $json $type
             }
             # Before the exit code: one that ignores Ctrl+C often outlasts -Wait, and the timeout alone wouldn't say why.
+            # Only where the signal was sent, as the command line warns: a failed send may set the note too.
             if ($result) {
                 $each = if ($result.PSObject.Properties['Results']) { @($result.Results) } else { @($result) }
                 $ignored = @($each | ForEach-Object { if ($_.PSObject.Properties['Processes']) { $_.Processes } else { $_ } } | Where-Object { $_.PSObject.Properties['CtrlCIgnored'] -and $_.CtrlCIgnored })
-                foreach ($r in $ignored | Where-Object { -not $_.SentBreak }) {
+                foreach ($r in $ignored | Where-Object { $_.Status -eq 'ok' -and -not $_.SentBreak }) {
                     Write-Warning "process $($r.Pid) ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. -Signal SIGBREAK or -BreakIfCtrlCIgnored reaches it."
                 }
             }
@@ -397,8 +398,8 @@ function Test-Process {
     [OutputType([bool])]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id
     )
     begin {
         if (-not (Test-Path -LiteralPath $script:Exe)) {
@@ -452,8 +453,8 @@ function Get-ProcessSignalExplanation {
     [OutputType('WindowsKill.KillExplanation')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id,
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id,
         [Parameter(Position = 1)]
         [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
         [string]$Signal = 'SIGTERM',

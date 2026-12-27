@@ -653,6 +653,11 @@ class ProcessKillerTest {
         assertEquals(KillReason.SHARED_CONSOLE, x.helper().reason());
         assertEquals(5, x.window().win32Error());
         assertEquals(KillCheck.NOT_TRIED, x.terminate().check());
+        e.terminate.check = 3;
+        e.terminate.reason = 20; // one this version doesn't know keeps its number
+        MethodCheck unknown = ProcessKiller.explained(e, 1236).terminate();
+        assertEquals(KillReason.NONE, unknown.reason());
+        assertEquals(20, unknown.reasonCode());
     }
 
     @Test

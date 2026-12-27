@@ -23,6 +23,9 @@
  * A GUI program with no window at all (a message loop only) gets, with WK_FLAG_ALLOW_THREAD_QUIT, WM_QUIT posted
  * to each of its threads, as NSSM does: a GetMessage loop returns and the program runs its own exit path.
  * Without the flag, or with no thread that has a message queue, it is WK_REASON_NO_WINDOW.
+ *
+ * EnumWindows sees only the caller's own desktop, so a GUI program in another session (sent from a service, SSH or a
+ * scheduled task in session 0) shows no window at all: that is WK_REASON_OTHER_SESSION.
  */
 #include "strategies.hpp"
 
@@ -256,6 +259,16 @@ DWORD WINAPI end_session_worker(LPVOID parameter) {
     FreeLibraryAndExitThread(library, 0); /* doesn't return into the library */
 }
 
+/* No window found for a GUI program: WK_REASON_OTHER_SESSION if it runs in another session than the caller, whose
+   windows can't be seen from here; WK_REASON_NO_WINDOW otherwise, or when either session can't be read. */
+Outcome no_window(const Request& request) {
+    DWORD mine = 0;
+    DWORD theirs = 0;
+    const bool other = ProcessIdToSessionId(GetCurrentProcessId(), &mine) != 0 &&
+                       ProcessIdToSessionId(request.pid, &theirs) != 0 && mine != theirs;
+    return {Attempt::NotAttempted, 0, other ? WK_REASON_OTHER_SESSION : WK_REASON_NO_WINDOW};
+}
+
 /* SIGTERM for a GUI program with no window: WM_QUIT to its threads (see the top of the file). */
 Outcome thread_quit(const Request& request) {
     const HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -291,7 +304,7 @@ Outcome thread_quit(const Request& request) {
     if (posted > 0) {
         return {Attempt::Requested, 0}; /* its loop may not be one that ends on WM_QUIT */
     }
-    return error != 0 ? Outcome{Attempt::Failed, error} : Outcome{Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+    return error != 0 ? Outcome{Attempt::Failed, error} : no_window(request);
 }
 
 /*
@@ -299,7 +312,7 @@ Outcome thread_quit(const Request& request) {
  * On a new thread: SendMessageTimeoutW ignores its timeout for a window whose thread shares the sender's
  * input queue (AttachThreadInput, or a cross-process parent window), and a new thread shares no one's.
  */
-Outcome end_session(const Request& request, HiddenScan& scan) {
+Outcome end_session(const Request& request, HiddenScan scan) {
     /* The deadline starts now: a worker that starts late (the loader lock, say) sends no query after it. */
     const ULONGLONG deadline = GetTickCount64() + kEndSessionAnswerMs;
     std::shared_ptr<EndSessionJob> job;
@@ -376,9 +389,7 @@ Outcome check_hidden(const Request& request, Ask& ask, HiddenScan& scan) {
     }
     if (scan.windows.empty()) {
         ask = Ask::ThreadQuit;
-        return (request.flags & WK_FLAG_ALLOW_THREAD_QUIT) != 0
-                   ? Outcome{Attempt::Requested, 0}
-                   : Outcome{Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
+        return (request.flags & WK_FLAG_ALLOW_THREAD_QUIT) != 0 ? Outcome{Attempt::Requested, 0} : no_window(request);
     }
     if (scan.visible) {
         /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
@@ -483,7 +494,7 @@ Outcome window_close(const Request& request) {
         case Ask::CloseEvent:
             return close_event(request, kernel32_lookup);
         case Ask::EndSession:
-            return end_session(request, hidden);
+            return end_session(request, std::move(hidden));
         case Ask::ThreadQuit:
             break;
     }
