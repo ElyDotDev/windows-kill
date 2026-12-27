@@ -16,6 +16,9 @@ Still a beta: details may change before 4.0.0.
 - Docs: npm's command refuses an argument with U+FFFD, which `windows-kill.exe` takes; `math.inf` (Python) and `Infinity` (npm) are the longest wait, about 49 days, not an unlimited one; the architecture page says which failures are errors and which are results in each package; `docs/signals.md` names PowerShell's `Test-Process`, C++'s `wk::process_exists`, Rust's `Signal::Close` and Java's `Signal.CLOSE`.
 - Tests: the Python and npm commands run the shared scenarios and are checked against `windows-kill.exe`'s exit codes, and Python's `-l` list and copyright line against the command line's source.
 
+### Documentation
+- The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.
