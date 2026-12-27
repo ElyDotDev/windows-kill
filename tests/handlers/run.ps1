@@ -124,12 +124,19 @@ $pgsql = "$Runtimes\pgsql\bin"
 $luanti = "$Runtimes\luanti\bin\luanti.exe"
 $llama = "$Runtimes\llama"
 $venv = "$Runtimes\venv\Scripts\python.exe" # made by hand from a full Python: the embeddable one has no venv
+$scrcpy = "$Runtimes\scrcpy\scrcpy.exe" # with the Android parts: install-runtimes.ps1 -AcceptAndroidSdkLicense
+$android = "$Runtimes\android"
+$adb = "$android\platform-tools\adb.exe"
+$emulatorExe = "$android\emulator\emulator.exe"
 $admin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
     'Administrators')
 $env:PATH = "$Runtimes\node;$env:PATH" # npm and npx, for this script and what it starts
 $env:POWERSHELL_TELEMETRY_OPTOUT = '1'
 $env:POWERSHELL_UPDATECHECK = 'Off'
 $env:LUANTI_GAME_PATH = Join-Path $here 'luanti' # its test game
+$env:ANDROID_SDK_ROOT = $android
+$env:ANDROID_AVD_HOME = "$android\avd"
+$env:ADB = $adb # for scrcpy: its own adb is another version, which would restart the server
 
 # A native program's first line of output, for the versions.
 function Get-FirstLine([string]$file, [string[]]$arguments) {
@@ -412,6 +419,24 @@ Add-Recipe 'llama-server, ended by force instead' $llamaServer '-SIGKILL --allow
     before = $cacheFolder; ready = $answered; check = { param($log) -not (& $cached $log) }
 }
 
+# scrcpy records the Android emulator, which is started once for these cases, below. Only where install-runtimes.ps1
+# put it. Recording for 5 seconds, its file begun, before the send.
+if (Test-Path $scrcpy) {
+    $send = Get-RecipeCommand 'Stop `scrcpy`'
+    $record = "`"$scrcpy`" --serial=emulator-5554 --no-window --no-audio --record=`"<LOG>.mp4`""
+    $recording = {
+        param($case)
+        $case.since.Elapsed.TotalSeconds -ge 5 -and (Test-Path "$($case.log).mp4") -and (Get-Item "$($case.log).mp4").Length -gt 0
+    }
+    $finished = { param($log, $target) (Test-Video "$log.mp4") -and $target.ExitCode -eq 0 }
+    Add-Recipe 'scrcpy' $record $send '^$' @{ ready = $recording; check = $finished }
+    Add-Recipe 'scrcpy, Ctrl+Break' $record $send.Replace('-SIGINT', '-SIGBREAK') '^$' @{ ready = $recording; check = $finished }
+    # --tree: with it, the adb that scrcpy started, which could outlive it here by more than the 3 s a case allows.
+    Add-Recipe 'scrcpy, ended by force instead' $record '-SIGKILL --allow-terminate --tree --wait=5000' '^$' @{
+        ready = $recording; check = { param($log) -not (Test-Video "$log.mp4") }
+    }
+}
+
 $send = Get-RecipeCommand 'Restart a kiosk'
 Add-Recipe 'kiosk, WinForms' "`"$here\probe-windows.exe`" forms" $send '^FormClosing TaskManagerClosing$'
 Add-Recipe 'kiosk, window that refuses is ended' "`"$electron`" probe.cjs refuse" $send '^window close$'
@@ -603,6 +628,7 @@ $out.Add("PostgreSQL: $(Get-FirstLine "$pgsql\postgres.exe" '--version')")
 $out.Add("Luanti: $((Get-Item $luanti -ErrorAction SilentlyContinue).VersionInfo.ProductVersion)")
 $out.Add("llama.cpp: $(& { $ErrorActionPreference = 'Continue'; "$(& "$llama\llama-server.exe" --version 2>&1 | Select-String '^version')" })")
 $out.Add("Python venv: $(if (Test-Path $venv) { Get-FirstLine $venv '--version' } else { 'none' })")
+$out.Add("Android: $(if (Test-Path $scrcpy) { "$(Get-FirstLine $scrcpy '--version'); $(Get-FirstLine $emulatorExe '-version')" } else { 'none' })")
 $out.Add((Get-Content (Join-Path $here 'versions.txt'))) # what build.sh built with
 $out.Add('')
 
@@ -613,7 +639,27 @@ $running = @()
 $next = 0
 $terminal = 'not seen'
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$adbServer = $emulator = $null
 try {
+    # The Android emulator for the scrcpy cases, started once: it takes minutes to boot. In job objects, as the cases'
+    # targets are, with the adb server that scrcpy uses, started first so that no adb starts one outside a job.
+    if (@($selected | Where-Object { $_.name -like 'recipe: scrcpy*' }).Count) {
+        $adbServer = New-Object Target "`"$adb`" start-server", $here, 0x8000000
+        while (-not $adbServer.Exited) { Start-Sleep -Milliseconds 200 }
+        $emulator = New-Object Target ("cmd.exe /d /s /c `"`"$emulatorExe`" -avd wk -port 5554 -no-window -no-audio " +
+            "-no-snapshot -no-boot-anim -gpu swiftshader_indirect > `"$logs\emulator.txt`" 2>&1`""), $here, 0x8000000
+        # adb wait-for-device, then boot complete, with a limit: 5 minutes, as relay.ps1 waits 10 for all.
+        $boot = [Diagnostics.Stopwatch]::StartNew()
+        $booted = $false
+        # Running: the emulator's launcher may hand over to its qemu and exit.
+        while (-not $booted -and $emulator.Running -gt 0 -and $boot.Elapsed.TotalSeconds -lt 300) {
+            Start-Sleep 2
+            $booted = (Get-FirstLine $adb '-s', 'emulator-5554', 'shell', 'getprop', 'sys.boot_completed') -eq '1'
+        }
+        $state = if ($booted) { 'booted in {0:N0} s' -f $boot.Elapsed.TotalSeconds } elseif ($emulator.Running -eq 0) { 'exited' }
+        else { 'not booted after 300 s' }
+        $out.Insert($out.Count - 1, "Android emulator: $state (logs\emulator.txt)")
+    }
     while ($next -lt $selected.Count -or $running.Count -gt 0) {
         while ($next -lt $selected.Count -and $running.Count -lt $atOnce) {
             $case = $selected[$next]
@@ -634,6 +680,14 @@ try {
     }
 } finally {
     foreach ($case in $running) { if ($case.target) { $case.target.Dispose() } }
+    # The emulator is asked to exit, and gets 30 s; ending its job ends what is left, and the adb server.
+    if ($emulator) {
+        Get-FirstLine $adb '-s', 'emulator-5554', 'emu', 'kill' | Out-Null
+        $end = [Diagnostics.Stopwatch]::StartNew()
+        while ($emulator.Running -gt 0 -and $end.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
+        $emulator.Dispose()
+    }
+    if ($adbServer) { $adbServer.Dispose() }
     $out.Insert($out.Count - 1, "Windows Terminal: $terminal")
     $out.Insert($out.Count - 1, "run.ps1: session $((Get-Process -Id $PID).SessionId)")
     foreach ($relay in @(Get-ChildItem (Join-Path $here 'relay') -Filter *.txt -ErrorAction SilentlyContinue)) {

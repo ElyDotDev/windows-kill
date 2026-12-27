@@ -151,9 +151,9 @@ constexpr ULONG kInet6 = 23; /* AF_INET6 */
 GetExtendedTcpTableFn tcp_table_fn() {
     static const GetExtendedTcpTableFn fn = [] {
         /* From System32 only, never the program's folder or the current one. Kept loaded, as the function is. */
-        const HMODULE module = LoadLibraryExW(L"iphlpapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return module != nullptr
-                   ? wk::common::function_cast<GetExtendedTcpTableFn>(GetProcAddress(module, "GetExtendedTcpTable"))
+        const HMODULE iphlpapi = LoadLibraryExW(L"iphlpapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return iphlpapi != nullptr
+                   ? wk::common::function_cast<GetExtendedTcpTableFn>(GetProcAddress(iphlpapi, "GetExtendedTcpTable"))
                    : nullptr;
     }();
     return fn;
@@ -206,11 +206,11 @@ struct Listed {
 };
 
 bool list_with_names(std::vector<Listed>& out) {
-    UniqueHandle snapshot{CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)};
-    if (snapshot.get() == INVALID_HANDLE_VALUE) {
-        (void)snapshot.release(); /* not a handle to close */
+    const HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (raw == INVALID_HANDLE_VALUE) { /* not nullptr, which UniqueHandle takes for empty */
         return false;
     }
+    const UniqueHandle snapshot{raw};
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
     if (!Process32FirstW(snapshot.get(), &entry)) {

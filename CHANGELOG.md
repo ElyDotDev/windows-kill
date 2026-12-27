@@ -4,10 +4,6 @@
 
 Still a beta: details may change before 4.0.0.
 
-### Library
-- `wk_stop_service` with `force_after_ms`: when the service took the stop but its process could not be ended (access denied, say), `win32_error` was 0, so nothing said why. It is now the forced end's error, as it already was for a service that didn't answer the stop. A process that exits by itself just as the force comes is given the same extra second to be seen as stopped.
-- The helper refuses a sixth argument for anything but kernel32's close-and-end, and a target PID of 4 or one that 4 doesn't divide. The library never sends them; this is for a helper run by hand.
-
 ### Command line
 - A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
 - `--service` with `--force-after`, when the service took the stop but its process could not be ended: "Service NAME had not stopped after N ms, and its process could not be ended (win32 error E)." It said "did not answer the stop", which was wrong when the service had answered, and didn't say the error at all when it had. Python's `windows-kill` command says the same.
@@ -26,8 +22,14 @@ Still a beta: details may change before 4.0.0.
 - Seconds become milliseconds as in the other packages: rounded to 6 places, then up. `-Wait 2.007` was 2008 ms; it is 2007.
 - An error's exception (`Win32Exception`) has the result's Windows error as its `NativeErrorCode`, and 0 when there is none. It had whatever Windows error the thread had last. Exit code 9 has its text: "refused for safety".
 
+### Library
+- `WK_SIGKILL` (and every package's and the command line's forced end) to a process that is exiting already, and that refuses `SYNCHRONIZE`, now waits up to 1000 ms for it as for any other, and reports `WK_ERR_NO_SUCH_PROCESS` once it has exited. Without `SYNCHRONIZE` that wait failed at once, and the answer was `WK_ERR_PERMISSION`. The library now asks every 10 ms whether it has exited, by its exit code; one that exits with code 259 still reads as running.
+- `wk_stop_service` with `force_after_ms`: when the service took the stop but its process could not be ended (access denied, say), `win32_error` was 0, so nothing said why. It is now the forced end's error, as it already was for a service that didn't answer the stop. A process that exits by itself just as the force comes is given the same extra second to be seen as stopped.
+- The helper refuses a sixth argument for anything but kernel32's close-and-end, and a target PID of 4 or one that 4 doesn't divide. The library never sends them; this is for a helper run by hand.
+
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+- docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
 
 ## 4.0.0-beta.22
 
