@@ -429,6 +429,9 @@ typedef struct wk_result {
  * the whole call, so its PID can't be reused by another process meanwhile. If the target can't be opened at all (not
  * even PROCESS_QUERY_LIMITED_INFORMATION), nothing is sent: WK_ERR_PERMISSION, or WK_ERR_SYSTEM, with the open's error
  * in win32_error. A PID reused before the call starts can't be detected; wk_send_handle avoids that.
+ * The handle asks for PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, or the first alone if the process refuses the
+ * second; whether it has exited is then read from its exit code. wk_send_wait with a wait or force_after_ms,
+ * wk_send_tree and wk_stop_service's force_after_ms have no such fallback.
  */
 WK_API wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, wk_result* result);
 
@@ -661,7 +664,7 @@ WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
  * the call returns WK_ERR_BUFFER_TOO_SMALL with `count` set to the number needed and nothing left open;
  * ask again with a larger array (the tree may have grown meanwhile). `unopened`, if not NULL, is set to
  * the number of descendants found but not openable by this process (an elevated one, say); their own
- * children aren't looked for.
+ * children aren't looked for. That includes a process that grants query access but refuses SYNCHRONIZE.
  *
  * A process counts as a child only if its parent PID matches and it started after its parent, and
  * only if a second look, taken once it is held, still shows that parent: a PID reused by an unrelated
@@ -759,8 +762,9 @@ typedef struct wk_match {
  * `count`, `capacity` and BUFFER_TOO_SMALL work as for wk_open_descendants: `count` (required) gets the number found;
  * with `capacity` 0 only that (`handles` may be NULL); if they don't fit, WK_ERR_BUFFER_TOO_SMALL with `count` set to
  * the number needed and nothing left open. No match is WK_OK with `count` 0. `unopened`, if not NULL, gets the number
- * of processes that this process can't open (an elevated one, say) and that match `name` and `port`, the fields that
- * can be checked without opening them; it is 0 for a search with neither. The other outputs are 0 after an error.
+ * of processes that this process can't open (an elevated one, say, or one that refuses SYNCHRONIZE) and that match
+ * `name` and `port`, the fields that can be checked without opening them; it is 0 for a search with neither. The other
+ * outputs are 0 after an error.
  *
  * WK_ERR_INVALID_ARGUMENT for a NULL `match`, no field set, a port above 65535, or the struct_size and flags rules
  * above; WK_ERR_SYSTEM if the process list or the TCP table can't be read (iphlpapi.dll is loaded from System32 at the
@@ -858,6 +862,10 @@ typedef struct wk_process_result {
  * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force, and refuses
  * the handles wk_send_handle refuses. Off Windows,
  * as wk_send, and nothing is waited for.
+ * With a wait or force_after_ms, the process is opened with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE (and
+ * PROCESS_TERMINATE to force, or without it if that is refused): a process that refuses SYNCHRONIZE gets nothing, with
+ * WK_ERR_PERMISSION and win32_error 5, where wk_send would send. A caller with SeDebugPrivilege turned on opens any
+ * process; the library never turns it on.
  */
 WK_API wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
                                       wk_cancel* cancel, wk_process_result* result);
@@ -890,6 +898,9 @@ typedef struct wk_tree_result {
  * WK_SIGINT and WK_SIGBREAK, a cmd.exe with children is skipped. With a wait, first every process still
  * running at force_after_ms is ended (one deadline for all, counted from the last send; skipped ones never),
  * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
+ * The process and each descendant are opened with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, with or without
+ * a wait. A root that refuses SYNCHRONIZE: WK_ERR_PERMISSION (win32_error 5), nothing sent to any process. A
+ * descendant that refuses it counts in unopened: it isn't signaled, and its own children aren't looked for.
  *
  * The descendants are listed once, before the first send: one started after that isn't signaled. A forced end looks
  * again, since 4.0.0-beta.22: after WK_SIGKILL, or once force_after_ms has ended a process, the call waits for them
@@ -982,7 +993,9 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * WK_ERR_NO_SUCH_PROCESS, also with nothing sent. tree_flags must be 0. cancel ends the wait. If the service's status
  * can't be read during the wait (the service deleted, say), the wait ends there with WK_ERR_SYSTEM, though the stop
  * was asked for: exited -1, win32_error says why, and nothing is forced from then on (forced is 1 if its process was
- * ended before that read failed).
+ * ended before that read failed). The handle for force_after_ms has PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE
+ * (and PROCESS_TERMINATE, or the force fails): a process that refuses SYNCHRONIZE is WK_ERR_PERMISSION (win32_error
+ * 5), and the stop isn't asked for.
  *
  * A service that doesn't answer: Windows gives its control handler 30 seconds to return, or what the machine's
  * ServicesPipeTimeout setting says, and the call can't return before. Seen on Windows Server 2022 and 2025: it takes
