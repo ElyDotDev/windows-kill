@@ -1,8 +1,9 @@
 """The windows-kill command: `python -m windows_kill`, and the `windows-kill` script pip installs. Windows only.
 
-The same arguments, exit codes and --json output as windows-kill.exe, through this package's kill and kill_tree. The
-messages follow the exe's, but some errors are worded differently. Unlike the exe, it doesn't turn on the debug
-privilege.
+The arguments of windows-kill.exe for a PID or a service, with its exit codes and --json output, through this package's
+kill, kill_tree and stop_service. Not yet the searches (--name, --port, --path, --directory, --command-line, --all,
+--allow-unknown-ancestors) or - (PIDs from stdin): it refuses those. The messages follow the exe's, but some errors are
+worded differently. Unlike the exe, it doesn't turn on the debug privilege.
 """
 
 from __future__ import annotations
@@ -149,7 +150,8 @@ Options:
                      --descendants-only, --end-batch-prompt, --service, --trace or -0
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
-                     code is the same
+                     code is the same. "signal" is the one asked for: SIGINT, with
+                     "sent_break": true, when Ctrl+Break went instead
 A process started in a new process group without a console of its own (and
 anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
 nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process."""
@@ -582,6 +584,8 @@ def _run_service(
             f"Error: could not stop service {name}: {_status_text(r.status)} (win32 error {r.win32_error}).",
             file=sys.stderr,
         )
+        if r.forced:  # ended at force_after, then the wait for the stop failed
+            print(f"Service {name} had not stopped after {force_after_ms} ms: its process was ended.", file=sys.stderr)
         return code
     print(f"Stop requested. service: {name} | pid: {r.pid}")
     if r.win32_error:  # asked, but with no answer (see wk_stop_service), or the forced end failed

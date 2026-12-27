@@ -72,6 +72,7 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 | `Methods` | Delivery methods to allow: `MethodKernel32`, `MethodHelper`, `MethodWindow`, `MethodTerminate`. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr, or give it to the function set with `SetTrace`. |
 | `DescendantsOnly` | Trees: signal only what's under the process; with nothing under it, `NoSuchProcess`. |
+| `EndBatchPrompt` | Trees, for `SigInt` and `SigBreak`: a skipped `cmd.exe` asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C, and waits. `true` ends it then (watched for within the wait, or for 5 s without one; reported as forced). Not for an interactive `cmd.exe`, which it would close. Added in 4.0.0-beta.14. |
 
 ### Trees
 

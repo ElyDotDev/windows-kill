@@ -171,8 +171,8 @@ function Send-ProcessSignal {
     [OutputType('WindowsKill.KillResult', 'WindowsKill.KillTreeResult')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id,
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id,
         [Parameter(Position = 1)]
         [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
         [string]$Signal = 'SIGTERM',
@@ -332,8 +332,8 @@ function Test-Process {
     [OutputType([bool])]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id
     )
     begin {
         if (-not (Test-Path -LiteralPath $script:Exe)) {
@@ -387,8 +387,8 @@ function Get-ProcessSignalExplanation {
     [OutputType('WindowsKill.KillExplanation')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id,
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id,
         [Parameter(Position = 1)]
         [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
         [string]$Signal = 'SIGTERM',

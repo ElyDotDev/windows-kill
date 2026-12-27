@@ -8,6 +8,8 @@ Still a beta: details may change before 4.0.0.
 - A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
 - `--service` with `--force-after`, when the service took the stop but its process could not be ended: "Service NAME had not stopped after N ms, and its process could not be ended (win32 error E)." It said "did not answer the stop", which was wrong when the service had answered, and didn't say the error at all when it had. Python's `windows-kill` command says the same.
 - `-` (PIDs from stdin) reads a PID of at most 10 digits at a time and takes at most 65536 PIDs, instead of reading all of stdin into memory first. A search text that isn't UTF-8 names its option (`Invalid text in --name (not UTF-8).`) instead of printing the text back.
+- Command line and Python's `windows-kill` command: a `--service` stop that failed after `--force-after` ended the service's process says so, in a line after the error: "Service NAME had not stopped after MS ms: its process was ended." Before, only the error was printed. Exit codes and `--json` are unchanged.
+- `-h` says that `--json`'s `signal` is the signal asked for: `SIGINT`, with `"sent_break":true`, when `--break-if-ctrl-c-ignored` sent Ctrl+Break, while the text says `type: SIGBREAK`.
 
 ### npm package
 - `forceAfter` off Windows ends a `ChildProcess` with its own `kill()`, which sends nothing once it has exited. It sent `SIGKILL` to the PID, which by then could be another process's.
@@ -21,6 +23,7 @@ Still a beta: details may change before 4.0.0.
 ### PowerShell module
 - Seconds become milliseconds as in the other packages: rounded to 6 places, then up. `-Wait 2.007` was 2008 ms; it is 2007.
 - An error's exception (`Win32Exception`) has the result's Windows error as its `NativeErrorCode`, and 0 when there is none. It had whatever Windows error the thread had last. Exit code 9 has its text: "refused for safety".
+- `-Id` takes any PID from 1 to 4294967295 in `Send-ProcessSignal`, `Test-Process` and `Get-ProcessSignalExplanation`, as the library and the other packages do. It refused those above 2147483647.
 
 ### Command line and packages
 - Go's `Options` can ask for a wait or a force of 0, as the command line's `--wait=0` and `--force-after=0` and the other packages can: `Wait: windowskill.Immediately` only checks whether the process has exited, and `ForceAfter: windowskill.Immediately` ends it right after the signal. A zero `Wait` or `ForceAfter` is still not set; other negative times are still `InvalidArgument`.
@@ -38,6 +41,9 @@ Still a beta: details may change before 4.0.0.
 
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+- Python's `windows-kill` command no longer claims all of `windows-kill.exe`'s arguments: it has no searches (`--name`, `--port` and the like) or `-` yet, and refuses them.
+- The one-hour limit on `--wait` and `--force-after` of the command line, Python's `windows-kill` command and PowerShell's `-Wait` and `-ForceAfter` is written next to the library's (`WK_MAX_WAIT`, about 49 days), which the other packages share. .NET's README says that its PIDs are `int`, as `Process.Id` is.
+- Brought up to date: the roadmap (trace and explain shipped in every package in 4.0.0-beta.22), the comparison with killport and the migration guide (the command line finds processes by port and name, and reads PIDs from stdin), the architecture notes, the Go README's options (`EndBatchPrompt`), and the package descriptions for winget, Scoop, Conan, vcpkg and MSYS2 (the shutdown event) and Chocolatey (only a search or `-` refuses windows-kill itself and its caller; a PID given is signaled as given).
 - docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
 
 ## 4.0.0-beta.22

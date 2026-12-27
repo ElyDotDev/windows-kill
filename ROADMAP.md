@@ -8,9 +8,7 @@ The first stable release of the rewrite: the C library, the command line, and th
 
 Also planned for 4.0.0, but not certain, as some designs aren't settled yet. Each new feature is opt-in.
 
-- A tracing callback, in place of today's trace to stderr: in the C library (`wk_set_trace`) and the C++ wrapper since 4.0.0-beta.22, still planned in the packages.
-- A dry run that reports what would be sent and why (the console, the process group, Ctrl+C ignored, the architecture, the method), sending nothing: in the C library (`wk_explain`) and the command line (`--explain`) since 4.0.0-beta.22, still planned in the packages.
-- Choosing targets by port or name, or reading PIDs from stdin.
+- Choosing targets by name, port, path, folder or command line in the packages: in the C library (`wk_open_matching`) and the command line (with `-` for PIDs from stdin) since 4.0.0-beta.22.
 - More recipes: kiosk and SCADA restarts, task runners that wait for their tree, services' child processes.
 
 ## After 4.0.0
