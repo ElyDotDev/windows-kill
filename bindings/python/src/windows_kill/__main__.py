@@ -147,7 +147,8 @@ Options:
                      tried. Exit 0 if nothing seen would stop the send, or else the
                      code it would fail with (3, 4, 6 or 7). No promise: the process
                      can change. Not with --wait, --force-after, --tree,
-                     --descendants-only, --end-batch-prompt, --service, --trace or -0
+                     --descendants-only, --end-batch-prompt, --service, --trace, -0,
+                     a search or -
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same. "signal" is the one asked for: SIGINT, with

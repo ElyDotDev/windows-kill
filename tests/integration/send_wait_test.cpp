@@ -1528,11 +1528,11 @@ void test_late_locked_child() {
 
 /*
  * SIGKILL by PID to an exiting process that refuses SYNCHRONIZE: the call's handle can't be waited on, so the call asks
- * every few ms whether it has exited, for the whole 1000 ms (before, it gave up at once). Held at its exit, with exit
- * code 259 (STILL_ACTIVE), it reads as running throughout, so the refusal stands. After test_late_locked_child, which
- * gives up this process's debug privilege: with it, the call's open would get SYNCHRONIZE.
+ * every few ms whether it has exited, by its exit code, for up to 1000 ms (before, it gave up at once). The target is
+ * held at its exit with `exit_code` while wk_send runs. After test_late_locked_child, which gives up this process's
+ * debug privilege: with it, the call's open would get SYNCHRONIZE. False if the target couldn't be started.
  */
-void test_kill_an_exiting_process_without_synchronize() {
+bool kill_exiting_without_synchronize(UINT exit_code, wk_result& r, ULONGLONG& took) {
     const std::wstring log = g_dir + L"\\swn.log";
     DeleteFileW(log.c_str());
     const Job job;
@@ -1556,7 +1556,7 @@ void test_kill_an_exiting_process_without_synchronize() {
         std::fprintf(stderr, "could not start the target that refuses SYNCHRONIZE\n");
         ++failures;
         release(target);
-        return;
+        return false;
     }
     const DWORD pid = target.info.dwProcessId;
     const HANDLE sync = OpenProcess(SYNCHRONIZE, FALSE, pid);
@@ -1566,8 +1566,6 @@ void test_kill_an_exiting_process_without_synchronize() {
     }
     const HANDLE exiting = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     CHECK(exiting != nullptr);
-    wk_result r{};
-    ULONGLONG took = 0;
     {
         const ExitHolder holder(
             pid,
@@ -1577,7 +1575,7 @@ void test_kill_an_exiting_process_without_synchronize() {
             [exiting] {
                 SetEvent(exiting);
             });
-        CHECK(TerminateProcess(target.info.hProcess, STILL_ACTIVE));
+        CHECK(TerminateProcess(target.info.hProcess, exit_code));
         CHECK(WaitForSingleObject(exiting, kExitTimeoutMs) == WAIT_OBJECT_0);
         const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
         const ULONGLONG began = GetTickCount64();
@@ -1586,10 +1584,33 @@ void test_kill_an_exiting_process_without_synchronize() {
     }
     CloseHandle(exiting);
     release(target);
+    return true;
+}
+
+/* Exit code 259 (STILL_ACTIVE) reads as running throughout, so the refusal stands after the whole second. */
+void test_kill_an_exiting_process_without_synchronize() {
+    wk_result r{};
+    ULONGLONG took = 0;
+    if (!kill_exiting_without_synchronize(STILL_ACTIVE, r, took)) {
+        return;
+    }
     std::printf("kill an exiting process without SYNCHRONIZE: status=%d win32=%u took=%llu ms\n", r.status,
                 r.win32_error, took);
     CHECK(r.status == WK_ERR_PERMISSION && r.win32_error == static_cast<uint32_t>(ERROR_ACCESS_DENIED));
     CHECK(took >= 900); /* asked for the whole second; the clock ticks in ~16 ms steps */
+}
+
+/* Any other exit code shows at the first look: the process is gone, well before the second is up. */
+void test_kill_an_exiting_process_without_synchronize_other_code() {
+    wk_result r{};
+    ULONGLONG took = 0;
+    if (!kill_exiting_without_synchronize(7, r, took)) {
+        return;
+    }
+    std::printf("kill an exiting process without SYNCHRONIZE, exit code 7: status=%d win32=%u took=%llu ms\n", r.status,
+                r.win32_error, took);
+    CHECK(r.status == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(took < 500);
 }
 
 int wmain(int argc, wchar_t* argv[]) {
@@ -1640,6 +1661,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_shutdown();
     test_late_locked_child();
     test_kill_an_exiting_process_without_synchronize();
+    test_kill_an_exiting_process_without_synchronize_other_code();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
