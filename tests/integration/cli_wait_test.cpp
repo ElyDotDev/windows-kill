@@ -137,14 +137,18 @@ int wmain(int argc, wchar_t* argv[]) {
         }
     }
 
-    /* 2. Normal child: it closes on WM_CLOSE, and --wait reports exited (exit 0). */
+    /* 2. Normal child: it closes on WM_CLOSE, and --wait reports exited (exit 0), with no "may still refuse". */
     {
         Child child;
         DWORD pid = 0;
         const std::wstring marker = dir + L"\\wait-close-marker.txt";
         if (start_gui(gui_exe, marker, dir + L"\\wait-close-ready.txt", false, child, pid)) {
-            const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=5000");
+            std::string text;
+            const long cli_code = run_cli_output(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=5000",
+                                                 dir + L"\\wait-close.txt", text);
             CHECK(cli_code == 0);
+            CHECK(text.find("Signal sent successfully. type: SIGTERM") != std::string::npos);
+            CHECK(text.find("may still refuse") == std::string::npos);
             CHECK(WaitForSingleObject(child.info.hProcess, 1000) == WAIT_OBJECT_0);
             CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
             std::printf("normal child: cli exit=%ld\n", cli_code);

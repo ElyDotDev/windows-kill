@@ -227,6 +227,20 @@ class ProcessKillerTest {
         assertEquals(6, KillStatus.values().length);
     }
 
+    @Test
+    void anUnknownStatusIsSystem() {
+        assertEquals(KillStatus.SYSTEM, KillStatus.of(10)); // one a later library could add
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS) // the message comes from the library
+    void anExceptionKeepsTheNumberOfAnUnknownReason() {
+        WindowsKillException e = new WindowsKillException(10, 1236, 20, 0, null);
+        assertEquals(KillStatus.SYSTEM, e.status());
+        assertEquals(KillReason.NONE, e.reason());
+        assertEquals(20, e.reasonCode());
+    }
+
     private static int headerValue(String header, String name) {
         Matcher m = Pattern.compile("#define " + name + " 0x([0-9A-Fa-f]+)u").matcher(header);
         assertTrue(m.find(), name);
