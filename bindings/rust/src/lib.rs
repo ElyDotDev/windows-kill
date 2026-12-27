@@ -415,6 +415,10 @@ pub enum Reason {
     /// Other processes share the target's console ([`Options::allow_console_wide`] would signal them all).
     OthersOnConsole,
     RoutineMismatch,
+    /// [`Signal::Term`] found no window, and the target runs in another session (sent from a service, SSH or a
+    /// scheduled task in session 0), whose windows can't be reached from this one. Added in 4.0.0-beta.23; before,
+    /// [`Reason::NoWindow`].
+    OtherSession,
     Other(i32),
 }
 
@@ -430,6 +434,7 @@ impl Reason {
             6 => Some(Reason::HelperMismatch),
             7 => Some(Reason::OthersOnConsole),
             8 => Some(Reason::RoutineMismatch),
+            9 => Some(Reason::OtherSession),
             other => Some(Reason::Other(other)),
         }
     }
@@ -503,6 +508,7 @@ impl fmt::Display for Error {
                 Reason::HelperMismatch => 6,
                 Reason::OthersOnConsole => 7,
                 Reason::RoutineMismatch => 8,
+                Reason::OtherSession => 9,
                 Reason::Other(n) => n,
             };
             write!(f, ": {}", text(unsafe { sys::wk_reason_string(raw) }))?;
@@ -1701,6 +1707,7 @@ mod tests {
             (6, Reason::HelperMismatch),
             (7, Reason::OthersOnConsole),
             (8, Reason::RoutineMismatch),
+            (9, Reason::OtherSession),
             (99, Reason::Other(99)),
         ];
         for (raw, reason) in reasons {

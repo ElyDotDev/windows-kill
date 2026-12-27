@@ -74,6 +74,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
@@ -466,6 +467,12 @@ const char* failure_hint(wk_reason reason, wk_signal sig) {
         return "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
                "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).";
     }
+    if (reason == WK_REASON_OTHER_SESSION) {
+        return "the target runs in another session, and a window in another session can't be reached from this one "
+               "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. "
+               "From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or "
+               "-SIGCLOSE.";
+    }
     return nullptr;
 }
 
@@ -548,9 +555,9 @@ const char* status_key(int32_t status) {
 }
 
 const char* reason_key(int32_t reason) {
-    static const char* const kKeys[] = {nullptr,           "not-supported",     "flag-required",
-                                        "helper-missing",  "shared-console",    "no-window",
-                                        "helper-mismatch", "others-on-console", "routine-mismatch"};
+    static const char* const kKeys[] = {
+        nullptr,     "not-supported",   "flag-required",     "helper-missing",   "shared-console",
+        "no-window", "helper-mismatch", "others-on-console", "routine-mismatch", "other-session"};
     return reason > 0 && reason < static_cast<int32_t>(std::size(kKeys)) ? kKeys[reason] : nullptr;
 }
 
@@ -911,14 +918,19 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         return code;
     }
     std::printf("Stop requested. service: %s | pid: %lu\n", shown.c_str(), static_cast<unsigned long>(r.pid));
-    if (r.win32_error != 0) { /* asked, but with no answer: see wk_stop_service */
-        const bool tried = r.win32_error != ERROR_SERVICE_REQUEST_TIMEOUT && r.win32_error != ERROR_BROKEN_PIPE;
+    /* Asked, but with no answer (see wk_stop_service), or the forced end at force_after failed. */
+    const bool tried = r.win32_error != ERROR_SERVICE_REQUEST_TIMEOUT && r.win32_error != ERROR_BROKEN_PIPE;
+    if (r.win32_error != 0 && tried) {
+        std::fprintf(stderr,
+                     "Service %s had not stopped after %ld ms, and its process could not be ended (win32 error "
+                     "%lu).\n",
+                     shown.c_str(), force_after_ms, static_cast<unsigned long>(r.win32_error));
+    } else if (r.win32_error != 0) {
         std::fprintf(stderr, "Service %s %s (win32 error %lu).\n", shown.c_str(),
-                     tried ? "did not answer the stop, and its process could not be ended"
-                     : r.win32_error == ERROR_BROKEN_PIPE ? "ended its process while it handled the stop"
-                                                          : "did not answer the stop in time",
+                     r.win32_error == ERROR_BROKEN_PIPE ? "ended its process while it handled the stop"
+                                                        : "did not answer the stop in time",
                      static_cast<unsigned long>(r.win32_error));
-        if (!tried && force_after_ms >= 0 && r.forced == 0 && r.exited == 0) {
+        if (force_after_ms >= 0 && r.forced == 0 && r.exited == 0) {
             std::fprintf(stderr,
                          "Nothing was ended: the service does not report that it is stopping in that process.\n");
         }
@@ -1155,29 +1167,36 @@ int refuse(wk_status status, wk_signal sig) {
 
 /* The PIDs on stdin, separated by white space; false, with a message, for anything else or none. */
 bool read_stdin_pids(std::vector<uint32_t>& out) {
-    std::string text;
-    for (int c = std::getchar(); c != EOF; c = std::getchar()) {
-        text.push_back(static_cast<char>(c));
-    }
-    std::size_t at = 0;
-    for (;;) {
-        at = text.find_first_not_of(" \t\r\n", at);
-        if (at == std::string::npos) {
+    constexpr std::size_t kMaxStdinPids = 65536; /* far more processes than Windows runs at once */
+    std::unordered_set<uint32_t> seen;
+    std::string word;
+    for (int c = std::getchar();; c = std::getchar()) {
+        if (c != EOF && c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            if (word.size() <= 10) { /* a longer one is refused below, and not kept: stdin has no size limit */
+                word.push_back(static_cast<char>(c));
+            }
+            continue;
+        }
+        if (!word.empty()) {
+            const bool digits = word.size() <= 10 && std::strspn(word.c_str(), "0123456789") == word.size();
+            const unsigned long long value = digits ? std::strtoull(word.c_str(), nullptr, 10) : 0;
+            word.clear();
+            if (value == 0 || value > 0xFFFFFFFFull || (value & 3u) != 0) {
+                // Not echoed: stdin can hold terminal escapes.
+                std::fprintf(stderr, "Invalid pid on stdin: each must be a number above 0 that 4 divides. Use -h for "
+                                     "help.\n");
+                return false;
+            }
+            if (seen.insert(static_cast<uint32_t>(value)).second) {
+                if (out.size() == kMaxStdinPids) {
+                    std::fprintf(stderr, "Too many pids on stdin: at most %zu. Use -h for help.\n", kMaxStdinPids);
+                    return false;
+                }
+                out.push_back(static_cast<uint32_t>(value));
+            }
+        }
+        if (c == EOF) {
             break;
-        }
-        const std::size_t end = (std::min)(text.find_first_of(" \t\r\n", at), text.size());
-        const std::string word = text.substr(at, end - at);
-        at = end;
-        const bool digits = word.size() <= 10 && std::strspn(word.c_str(), "0123456789") == word.size();
-        const unsigned long long value = digits ? std::strtoull(word.c_str(), nullptr, 10) : 0;
-        if (value == 0 || value > 0xFFFFFFFFull || (value & 3u) != 0) {
-            // Not echoed: stdin can hold terminal escapes.
-            std::fprintf(stderr, "Invalid pid on stdin: each must be a number above 0 that 4 divides. Use -h for "
-                                 "help.\n");
-            return false;
-        }
-        if (std::find(out.begin(), out.end(), static_cast<uint32_t>(value)) == out.end()) {
-            out.push_back(static_cast<uint32_t>(value));
         }
     }
     if (out.empty()) {
@@ -1677,11 +1696,12 @@ int run(int argc, char* argv[]) {
 #if defined(_WIN32)
         Search wanted;
         std::wstring* const fields[] = {&wanted.name, &wanted.path, &wanted.directory, &wanted.command_line};
+        const char* const options[] = {"--name", "--path", "--directory", "--command-line"};
         for (std::size_t i = 0; i < std::size(fields); ++i) {
             if (search_text[i] != nullptr) {
                 *fields[i] = wide_argument(search_text[i]);
-                if (fields[i]->empty()) { /* never dropped: the search would find more */
-                    std::fprintf(stderr, "Invalid text in %s\n", search_text[i]);
+                if (fields[i]->empty()) { /* never dropped: the search would find more. Not echoed, as for stdin */
+                    std::fprintf(stderr, "Invalid text in %s (not UTF-8). Use -h for help.\n", options[i]);
                     return kUsage;
                 }
             }

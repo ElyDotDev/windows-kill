@@ -5,7 +5,8 @@
  *     WK_ERR_NO_SUCH_PROCESS (ERROR_SERVICE_NOT_ACTIVE).
  *   - a wait cancelled once the service has stopped, before the library's next poll sees it: exited 1; cancelled
  *     while the service is still stopping: exited 0, and nothing forced.
- *   - one that never stops: force_after ends its process, and the SCM then reports it stopped.
+ *   - one that never stops: force_after ends its process, and the SCM then reports it stopped. One whose process
+ *     refuses PROCESS_TERMINATE: the stop is WK_REQUESTED, not forced, with the force's error in win32_error.
  *   - one whose process ends while it handles the stop: WK_REQUESTED with ERROR_BROKEN_PIPE, and exited 1. If it was
  *     started again by the time of the force, that ends nothing, and the result and the trace say so: not while the
  *     service runs, nor while it stops in its new process.
@@ -505,6 +506,23 @@ int wmain(int argc, wchar_t* argv[]) {
         ++failures;
     }
     uninstall(manager, hangs);
+
+    /* The stop is taken, but the force fails: its error is in win32_error (before beta.23: 0). Without
+       SeDebugPrivilege, which would open the process whatever its DACL says. */
+    set_debug_privilege(0);
+    const std::wstring guarded = L"wk-test-guarded-" + tag;
+    if (install(manager, guarded, exe + L" guarded")) {
+        const wk_wait_options wait{sizeof(wk_wait_options), 2000, 1000, 0};
+        const wk_status status = wk_stop_service(guarded.c_str(), nullptr, &wait, nullptr, &r);
+        std::printf("force a service whose process refuses it: status=%d win32_error=%u forced=%u exited=%d\n", status,
+                    r.win32_error, r.forced, r.exited);
+        CHECK(status == WK_REQUESTED && r.win32_error == ERROR_ACCESS_DENIED && r.forced == 0 && r.exited == 0);
+        const wk_wait_options rest{sizeof(wk_wait_options), 15000, WK_NO_FORCE, 0}; /* it stops 5 s after the stop */
+        CHECK(wk_stop_service(guarded.c_str(), nullptr, &rest, nullptr, &r) == WK_REQUESTED && r.exited == 1);
+    } else {
+        ++failures;
+    }
+    uninstall(manager, guarded);
 
     for (const DWORD again : {SERVICE_STOPPED, SERVICE_RUNNING, SERVICE_STOP_PENDING}) {
         test_dies(manager, L"wk-test-dies-" + std::to_wstring(again) + L"-" + tag, exe, again);

@@ -1,4 +1,4 @@
-// Loaded by mxc.ps1 and admin-protection.ps1 (Add-Type, Windows PowerShell's C# 5). Before a send to a PID that came
+// Loaded by mxc.ps1, admin-protection.ps1 and container.ps1 (Add-Type, Windows PowerShell's C# 5). Before a send to a PID that came
 // from a file or from another process, the drivers check here that it is this run's probe: its image is the probe's
 // file and it started after the run began. The handle stays open from the check through the send, so the PID can't
 // go to another process meanwhile. Query-limited access is enough, so the check also works where windows-kill is
@@ -31,6 +31,8 @@ public static class OwnProbe {
     static bool SamePath(string a, string b) {
         if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) { return false; }
         try {
+            // A bare file name (container.ps1): the image path of a process in a container is the container's.
+            if (Path.GetFileName(b) == b) { return string.Equals(Path.GetFileName(a), b, StringComparison.OrdinalIgnoreCase); }
             return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
         } catch (ArgumentException) { // a path Windows wouldn't give: not the probe's
             return false;

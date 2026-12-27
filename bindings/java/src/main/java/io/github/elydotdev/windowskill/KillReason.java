@@ -22,7 +22,13 @@ public enum KillReason {
     /** Other processes share the target's console ({@link KillOptions#allowConsoleWide()}). */
     OTHERS_ON_CONSOLE,
     /** The Ctrl handler routine is not at the same address in the target. */
-    ROUTINE_MISMATCH;
+    ROUTINE_MISMATCH,
+    /**
+     * {@link Signal#TERM} found no window, and the target runs in another session (sent from a service, SSH or a
+     * scheduled task in session 0), whose windows can't be reached from this one. Added in 4.0.0-beta.23; before,
+     * {@link #NO_WINDOW}.
+     */
+    OTHER_SESSION;
 
     static KillReason of(int reason) {
         return reason > 0 && reason < values().length ? values()[reason] : NONE;
