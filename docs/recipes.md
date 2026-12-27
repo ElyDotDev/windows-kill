@@ -347,7 +347,7 @@ lifecycle:
       command: ["powershell", "-NoProfile", "-Command", "C:\\wk\\windows-kill.exe -SIGINT --tree --wait=20000 (Get-Content C:\\app\\pid.txt)"]
 ```
 
-The app gets Ctrl+C first, then PowerShell, which stops the script. Keep `--wait` under the pod's `terminationGracePeriodSeconds` (30 seconds by default), which counts the hook's time too. With Docker alone, run the same command with `docker exec` before `docker stop`, but don't wait for `docker exec` without a limit: it didn't return once the container had exited.
+The app gets Ctrl+C first, then PowerShell, which stops the script. Keep `--wait` under the pod's `terminationGracePeriodSeconds` (30 seconds by default), which counts the hook's time too. With Docker alone, run the same command with `docker exec` before `docker stop`, but don't wait for `docker exec` without a limit: it didn't return once the container had exited. Run it inside the container: windows-kill on the host can't send Ctrl+C to a process in a process-isolated container, even by its host PID (see [Which handler each signal reaches](signals.md)).
 
 This was tried with Docker 29.7 on GitHub's Windows Server 2022 runner, a `servercore:ltsc2022` image and `docker exec` in place of Kubernetes: the Node.js app's `SIGINT` listener ran and saved, and the container exited with 0. With `docker stop` alone, the app was ended within a second, with exit code 0xC000013A and no cleanup. Kubernetes itself wasn't tried.
 

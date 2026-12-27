@@ -13,6 +13,10 @@ Still a beta: details may change before 4.0.0.
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
 - docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
+- docs/signals.md says what a target in a process-isolated Windows container gets from windows-kill on the host: `routine-mismatch` from the kernel32 method and the close and shutdown events, `permission` from the helper, so Ctrl+C and Ctrl+Break don't reach it, and nothing crashes; a forced end works. Run windows-kill inside the container instead.
+
+### Tests
+- `tests/isolation/container.ps1` signals a probe in a process-isolated Docker container from the host, by its PID, and from inside the container, with the same probe on the host as the control; `run-vm.sh <vm> container` runs it elevated on a test VM. `run-vm.sh` no longer stops waiting for the results as soon as it starts: its wait loop ended while `results.txt` didn't exist yet.
 
 ## 4.0.0-beta.22
 
