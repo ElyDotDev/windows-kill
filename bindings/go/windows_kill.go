@@ -201,6 +201,7 @@ const (
 	ReasonHelperMismatch  Reason = 6
 	ReasonOthersOnConsole Reason = 7 // other processes share the target's console (see AllowConsoleWide)
 	ReasonRoutineMismatch Reason = 8
+	ReasonOtherSession    Reason = 9 // SigTerm found no window, and the target is in another session (added in 4.0.0-beta.23)
 )
 
 // Error is a signal that wasn't sent, or a tree that couldn't be listed. With Status System the signal may have

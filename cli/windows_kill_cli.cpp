@@ -466,6 +466,12 @@ const char* failure_hint(wk_reason reason, wk_signal sig) {
         return "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
                "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).";
     }
+    if (reason == WK_REASON_OTHER_SESSION) {
+        return "the target runs in another session, and a window in another session can't be reached from this one "
+               "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. "
+               "From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or "
+               "-SIGCLOSE.";
+    }
     return nullptr;
 }
 
@@ -548,9 +554,9 @@ const char* status_key(int32_t status) {
 }
 
 const char* reason_key(int32_t reason) {
-    static const char* const kKeys[] = {nullptr,           "not-supported",     "flag-required",
-                                        "helper-missing",  "shared-console",    "no-window",
-                                        "helper-mismatch", "others-on-console", "routine-mismatch"};
+    static const char* const kKeys[] = {
+        nullptr,     "not-supported",   "flag-required",     "helper-missing",   "shared-console",
+        "no-window", "helper-mismatch", "others-on-console", "routine-mismatch", "other-session"};
     return reason > 0 && reason < static_cast<int32_t>(std::size(kKeys)) ? kKeys[reason] : nullptr;
 }
 
