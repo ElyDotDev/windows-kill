@@ -51,6 +51,7 @@ static_assert(static_cast<int>(wk::status::requested) == WK_REQUESTED);
 static_assert(static_cast<int>(wk::status::buffer_too_small) == WK_ERR_BUFFER_TOO_SMALL);
 static_assert(static_cast<int>(wk::status::cancelled) == WK_ERR_CANCELLED);
 static_assert(static_cast<int>(wk::reason::helper_mismatch) == WK_REASON_HELPER_MISMATCH);
+static_assert(static_cast<int>(wk::reason::other_session) == WK_REASON_OTHER_SESSION);
 static_assert(static_cast<std::uint32_t>(wk::method::defaults) == WK_METHOD_DEFAULT);
 static_assert(static_cast<std::uint32_t>(wk::method::helper_attach | wk::method::terminate) ==
               (WK_METHOD_HELPER_ATTACH | WK_METHOD_TERMINATE));
@@ -190,6 +191,13 @@ void test_error_message() {
     CHECK(std::strstr(e.what(), "win32 error 5") != nullptr);
     CHECK(e.win32_error() == 5);
     CHECK(e.reason() == wk::reason::flag_required);
+
+    r.status = wk::status::method_unavailable;
+    r.reason = wk::reason::other_session;
+    r.win32_error = 0;
+    const wk::error other(r);
+    CHECK(std::strstr(other.what(), "another session") != nullptr);
+    CHECK(other.reason() == wk::reason::other_session);
 }
 
 } // namespace
