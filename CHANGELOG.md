@@ -4,8 +4,27 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `wk_stop_service` with `force_after_ms`: when the service took the stop but its process could not be ended (access denied, say), `win32_error` was 0, so nothing said why. It is now the forced end's error, as it already was for a service that didn't answer the stop. A process that exits by itself just as the force comes is given the same extra second to be seen as stopped.
+- The helper refuses a sixth argument for anything but kernel32's close-and-end, and a target PID of 4 or one that 4 doesn't divide. The library never sends them; this is for a helper run by hand.
+
 ### Command line
 - A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
+- `--service` with `--force-after`, when the service took the stop but its process could not be ended: "Service NAME had not stopped after N ms, and its process could not be ended (win32 error E)." It said "did not answer the stop", which was wrong when the service had answered, and didn't say the error at all when it had. Python's `windows-kill` command says the same.
+- `-` (PIDs from stdin) reads a PID of at most 10 digits at a time and takes at most 65536 PIDs, instead of reading all of stdin into memory first. A search text that isn't UTF-8 names its option (`Invalid text in --name (not UTF-8).`) instead of printing the text back.
+
+### npm package
+- `forceAfter` off Windows ends a `ChildProcess` with its own `kill()`, which sends nothing once it has exited. It sent `SIGKILL` to the PID, which by then could be another process's.
+- `stopService('')` throws `ERR_INVALID_ARG_VALUE`, as other wrong values do. It was `ERR_INVALID_ARG_TYPE`.
+- The `windows-kill` command run several times in one Node.js process (as the package's command does) can no longer lose the line end after a `--json` result, if a run of a search or of `-` failed partway.
+- A `method-unavailable` error's message gives the reason in the library's words (`wk_reason_string`), as the command line and the other packages do.
+
+### Python package
+- The `windows-kill` command says a failed service stop's status in the library's words, as windows-kill.exe does: "permission denied", not "permission". Its other status texts, and the reason in a `method-unavailable` error's message, now come from the library (`wk_status_string`, `wk_reason_string`) instead of a copy.
+
+### PowerShell module
+- Seconds become milliseconds as in the other packages: rounded to 6 places, then up. `-Wait 2.007` was 2008 ms; it is 2007.
+- An error's exception (`Win32Exception`) has the result's Windows error as its `NativeErrorCode`, and 0 when there is none. It had whatever Windows error the thread had last. Exit code 9 has its text: "refused for safety".
 
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.

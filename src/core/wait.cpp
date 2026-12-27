@@ -1004,9 +1004,9 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         if (now == SERVICE_STOP_PENDING && now_pid == pid) {
             const wk_result ended = force(process.get(), flags, cancel);
             r.forced = wk_succeeded(ended.status) ? 1 : 0;
-            gone = error != 0 && ended.status == WK_ERR_NO_SUCH_PROCESS;
-            if (error != 0 && ended.win32_error != 0) {
-                r.win32_error = ended.win32_error; /* not `error`: that says it wasn't tried */
+            gone = ended.status == WK_ERR_NO_SUCH_PROCESS;
+            if (ended.win32_error != 0) {
+                r.win32_error = ended.win32_error; /* the force's error, not the stop's (which says it wasn't tried) */
             }
         } else if (now != 0 && now != SERVICE_STOPPED && (flags & WK_FLAG_DEBUG_TRACE) != 0) {
             wk::core::trace(

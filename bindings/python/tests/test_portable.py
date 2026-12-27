@@ -990,7 +990,7 @@ def test_the_command_reports_errors_as_the_exe_does(
     assert main(["-SIGINT", "1236"]) == cli._EXIT_CODES[failed.status]
     assert capsys.readouterr().err == err
     assert main(["-SIGINT", "--wait=100", "1236"]) == cli._EXIT_CODES[failed.status]
-    status = cli._STATUS_TEXT[failed.status]
+    status = _native.status_text(_api._STATUS_NAMES.index(failed.status))
     assert capsys.readouterr().err == f"{err}--wait not applied: the signal was not sent (status {status}).\n"
     assert main(["-SIGINT", "--wait=100", "--json", "1236"]) == cli._EXIT_CODES[failed.status]
     assert capsys.readouterr().err == ""  # the exe prints no text with --json either
@@ -1287,7 +1287,7 @@ def test_cancelling_a_service_stop_ends_its_wait(monkeypatch: pytest.MonkeyPatch
         (1053, False, False, 8, ["did not answer the stop in time (win32 error 1053)", "Nothing was ended"]),
         (1053, True, True, 0, ["did not answer the stop in time (win32 error 1053)"]),
         (109, False, True, 0, ["ended its process while it handled the stop (win32 error 109)"]),
-        (5, False, False, 8, ["did not answer the stop, and its process could not be ended (win32 error 5)"]),
+        (5, False, False, 8, ["had not stopped after 10 ms, and its process could not be ended (win32 error 5)"]),
     ],
 )
 def test_the_command_tells_of_a_service_stop_without_an_answer(
@@ -1389,13 +1389,6 @@ def test_the_command_lines_print_the_same_help() -> None:
     assert text == cli._HELP + "\n"
 
 
-def test_the_command_prints_the_librarys_status_texts() -> None:
-    source = (_REPO / "src" / "core" / "api.cpp").read_text(encoding="utf-8")
-    for status, text in cli._STATUS_TEXT.items():
-        constant = "WK_ERR_" + status.upper().replace("-", "_")
-        assert f'case {constant}:\n            return "{text}";' in source, status
-
-
 def test_the_command_lines_report_the_same_usage_errors() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
     placeholder = re.compile(r"%l?l?[sdu]")
@@ -1407,6 +1400,7 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
     # The searches and -: not in this package yet.
     not_yet: tuple[str, ...] = ("A search ", "--all ", "--allow-unknown-ancestors ", "{} needs a value")
     not_yet += ("Invalid pid on stdin", "No pid on stdin", "Invalid {} (use 1 to 65535)", "--explain explains")
+    not_yet += ("Too many pids on stdin", "Invalid text in ")
     in_c = {text for text in in_c if not text.startswith(not_yet)}
     tree = ast.parse(pathlib.Path(cli.__file__).read_text(encoding="utf-8"))
     in_python = set()
@@ -1553,9 +1547,15 @@ def test_the_command_takes_names_in_any_case_and_after_s(
             [],
             4,
             "",
-            "permission (win32 error 5)",
+            "permission denied (win32 error 5)",
         ),
-        ({"ok": False, "status": "system", "win32_error": 1072}, ["--wait=100"], 7, "", "system (win32 error 1072)"),
+        (
+            {"ok": False, "status": "system", "win32_error": 1072},
+            ["--wait=100"],
+            7,
+            "",
+            "system error (win32 error 1072)",
+        ),
     ],
 )
 def test_the_command_reports_a_service(

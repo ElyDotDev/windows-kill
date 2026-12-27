@@ -68,15 +68,6 @@ _EXIT_CODES = {
     "method-unavailable": 6,
     "system": 7,
 }
-# The library's wk_status_string, which the exe prints, for the statuses of a send that failed.
-_STATUS_TEXT = {
-    "invalid-argument": "invalid argument",
-    "no-such-process": "no such process",
-    "permission": "permission denied",
-    "not-attached": "target is not attached to a console",
-    "method-unavailable": "no delivery method succeeded",
-    "system": "system error",
-}
 _USAGE = 1
 _STILL_RUNNING = 8
 _MAX_WAIT_MS = 3_600_000
@@ -269,9 +260,14 @@ def _report(result: KillResult) -> None:
     elif (hint := _hint(result.reason, result.signal)) is not None:
         print(f"Error: {hint}", file=sys.stderr)
     elif result.status != "method-unavailable" and result.pid != 0:  # pid 0: a tree's entry for no process
-        print(f"Error: {_STATUS_TEXT[result.status]} (win32 error {result.win32_error})", file=sys.stderr)
+        print(f"Error: {_status_text(result.status)} (win32 error {result.win32_error})", file=sys.stderr)
     else:
         print(f"Error: {_describe(result)}.", file=sys.stderr)
+
+
+def _status_text(status: str) -> str:
+    """The library's wk_status_string, as the exe prints it."""
+    return _native.status_text(_STATUS_NAMES.index(status))
 
 
 def _late(result: KillResult) -> bool:
@@ -438,7 +434,7 @@ def _run_one(
     if wait_ms is not None and result.ok and not _not_ended(result):
         _report_wait(result, wait_ms, force_after_ms)
     elif wait_ms is not None and not result.ok:
-        print(f"--wait not applied: the signal was not sent (status {_STATUS_TEXT[result.status]}).", file=sys.stderr)
+        print(f"--wait not applied: the signal was not sent (status {_status_text(result.status)}).", file=sys.stderr)
     return code
 
 
@@ -569,14 +565,14 @@ def _run_service(
         return code
     if not r.ok:
         print(
-            f"Error: could not stop service {name}: {r.status.replace('-', ' ')} (win32 error {r.win32_error}).",
+            f"Error: could not stop service {name}: {_status_text(r.status)} (win32 error {r.win32_error}).",
             file=sys.stderr,
         )
         return code
     print(f"Stop requested. service: {name} | pid: {r.pid}")
-    if r.win32_error:  # asked, but with no answer: see wk_stop_service
+    if r.win32_error:  # asked, but with no answer (see wk_stop_service), or the forced end failed
         what = {1053: "did not answer the stop in time", 109: "ended its process while it handled the stop"}.get(
-            r.win32_error, "did not answer the stop, and its process could not be ended"
+            r.win32_error, f"had not stopped after {force_after_ms} ms, and its process could not be ended"
         )
         print(f"Service {name} {what} (win32 error {r.win32_error}).", file=sys.stderr)
         if r.win32_error in (1053, 109) and force_after_ms is not None and not r.forced and r.exited is False:
