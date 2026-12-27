@@ -95,7 +95,7 @@ tree, err := windowskill.KillMatching(ctx, m, windowskill.SigInt, &windowskill.O
 fmt.Println(tree.OK(), err)
 ```
 
-`KillMatching(ctx, match, sig, opts)` sends to each through that handle, as `KillHandle` does, and returns a `KillTreeResult` with one entry per process. Several matches are an `*Error` with `SeveralMatches`, with nothing sent, unless `All`, as the command line's `--all`. No match is `NoSuchProcess`, or `Permission` if some matched but couldn't be opened.
+`KillMatching(ctx, match, sig, opts)` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, as `KillHandle` does, with one deadline for a wait and a force for them all. It returns a `KillTreeResult` with one entry per process. Several matches are an `*Error` with `SeveralMatches`, with nothing sent, unless `All`, as the command line's `--all`. No match is `NoSuchProcess`, or `Permission` if some matched but couldn't be opened.
 
 ## Where the DLL comes from
 

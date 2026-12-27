@@ -198,6 +198,11 @@ func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signa
 	if err != nil {
 		return KillTreeResult{}, err
 	}
+	return treeFrom(entries, t, pid)
+}
+
+// treeFrom is the library's array (freed here) and result as a KillTreeResult, or an *Error naming pid.
+func treeFrom(entries *processResult, t *treeResult, pid uint32) (KillTreeResult, error) {
 	var list []processResult
 	if entries != nil {
 		list = append(list, unsafe.Slice(entries, t.count)...)
@@ -242,19 +247,17 @@ type match struct {
 
 var procGetProcessID = syscall.NewLazyDLL("kernel32.dll").NewProc("GetProcessId")
 
-// Find returns the processes that match m, held (see MatchedProcess). No match is no error, and no processes. The
-// error is an *Error with ProtectedMatch or AncestorsUnknown when the library refuses the search, with nothing found;
-// InvalidArgument for a Match with nothing set or a text with a NUL in it. Added in 4.0.0-beta.23.
-func Find(m *Match) (*Matches, error) {
+// rawMatch is m as the library's struct, which points into strings it allocates; all is WK_MATCH_ALL.
+func rawMatch(m *Match, all bool) (*match, error) {
 	if m == nil {
 		return nil, &Error{Status: InvalidArgument}
 	}
-	if err := load(); err != nil {
-		return nil, err
+	raw := &match{structSize: uint32(unsafe.Sizeof(match{})), port: uint32(m.Port)}
+	if all {
+		raw.flags |= 2 // WK_MATCH_ALL
 	}
-	raw := match{structSize: uint32(unsafe.Sizeof(match{})), port: uint32(m.Port)}
 	if m.AllowUnknownAncestors {
-		raw.flags = 1 // WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+		raw.flags |= 1 // WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
 	}
 	for _, f := range []struct {
 		text string
@@ -269,18 +272,33 @@ func Find(m *Match) (*Matches, error) {
 		}
 		*f.to = p
 	}
+	return raw, nil
+}
+
+// Find returns the processes that match m, held (see MatchedProcess): every one, whatever Match.All says. No match is
+// no error, and no processes. The error is an *Error with ProtectedMatch or AncestorsUnknown when the library refuses
+// the search, with nothing found; InvalidArgument for a Match with nothing set or a text with a NUL in it. Added in
+// 4.0.0-beta.23.
+func Find(m *Match) (*Matches, error) {
+	raw, err := rawMatch(m, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := load(); err != nil {
+		return nil, err
+	}
 	handles := make([]syscall.Handle, 16)
 	var count, unopened uint32
 	var rc uintptr
 	for attempt := 0; ; attempt++ {
-		rc, _, _ = procOpenMatching.Call(uintptr(unsafe.Pointer(&raw)), uintptr(unsafe.Pointer(&handles[0])),
+		rc, _, _ = procOpenMatching.Call(uintptr(unsafe.Pointer(raw)), uintptr(unsafe.Pointer(&handles[0])),
 			uintptr(len(handles)), uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&unopened)))
 		if int32(rc) != statusBufferTooSmall || attempt == 4 {
 			break
 		}
 		handles = make([]syscall.Handle, count+16) // the list may grow meanwhile
 	}
-	runtime.KeepAlive(&raw)
+	runtime.KeepAlive(raw)
 	if int32(rc) != statusOK {
 		return nil, &Error{Status: status(int32(rc))}
 	}
@@ -292,34 +310,35 @@ func Find(m *Match) (*Matches, error) {
 	return found, nil
 }
 
-// KillMatching sends sig to the processes that match m, each through the handle Find holds, as KillHandle does: one
-// entry each in the result. The error is an *Error, with nothing sent, for several matches without Match.All
-// (SeveralMatches, as the command line's --all), for no match (NoSuchProcess, or Permission if some matched but
-// couldn't be opened), and as Find's. Each process's own result is in KillTreeResult.Processes. Added in
-// 4.0.0-beta.23.
+// KillMatching sends sig to the processes that match m, each through the handle the search holds, as KillHandle does
+// (the library's wk_send_matching; a wait and a force have one deadline for them all): one entry each in the result.
+// The error is an *Error, with nothing sent, for several matches without Match.All (SeveralMatches, as the command
+// line's --all), for no match (NoSuchProcess, or Permission if some matched but couldn't be opened), and as Find's.
+// Each process's own result is in KillTreeResult.Processes. Added in 4.0.0-beta.23.
 func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (KillTreeResult, error) {
-	if _, _, ok := opts.raw(sig); !ok {
+	o, w, ok := opts.raw(sig)
+	if !ok {
 		return KillTreeResult{}, &Error{Status: InvalidArgument}
 	}
-	found, err := Find(m)
+	raw, err := rawMatch(m, m != nil && m.All)
 	if err != nil {
 		return KillTreeResult{}, err
 	}
-	defer found.Close()
-	switch {
-	case len(found.Processes) == 0 && found.Unopened != 0:
-		return KillTreeResult{}, &Error{Status: Permission}
-	case len(found.Processes) == 0:
-		return KillTreeResult{}, &Error{Status: NoSuchProcess}
-	case len(found.Processes) > 1 && !m.All:
-		return KillTreeResult{}, &Error{Status: SeveralMatches}
+	if err := load(); err != nil {
+		return KillTreeResult{}, err
 	}
-	tree := KillTreeResult{Unopened: found.Unopened}
-	for _, p := range found.Processes {
-		r, err := KillHandle(ctx, p.Handle, sig, opts)
-		tree.Processes = append(tree.Processes, KillTreeEntry{PID: p.PID, Result: r, Err: err})
+	var entries *processResult
+	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
+	err = withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendMatching.Call(uintptr(unsafe.Pointer(raw)), uintptr(sig), uintptr(unsafe.Pointer(o)),
+			uintptr(unsafe.Pointer(w)), cancel, uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
+		return status
+	})
+	runtime.KeepAlive(raw)
+	if err != nil {
+		return KillTreeResult{}, err
 	}
-	return tree, nil
+	return treeFrom(entries, t, 0)
 }
 
 // LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.23".
@@ -373,6 +392,7 @@ var (
 	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
 	procOpenMatching   *syscall.Proc
+	procSendMatching   *syscall.Proc
 	procProcessExists  *syscall.Proc
 	procExplain        *syscall.Proc
 	procCancelCreate   *syscall.Proc
@@ -449,6 +469,7 @@ func open(path string) error {
 		"wk_stop_service":     &procStopService,
 		"wk_free_results":     &procFreeResults,
 		"wk_open_matching":    &procOpenMatching,
+		"wk_send_matching":    &procSendMatching,
 		"wk_process_exists":   &procProcessExists,
 		"wk_explain":          &procExplain,
 		"wk_cancel_create":    &procCancelCreate,

@@ -184,9 +184,9 @@ const (
 	// AncestorsUnknown: a search can't tell who started this process (Git Bash), so a match could be one of them;
 	// nothing was found or sent (see Match.AllowUnknownAncestors). Added in 4.0.0-beta.23.
 	AncestorsUnknown Status = 11
-	// SeveralMatches: KillMatching found several processes and Match.All isn't set; nothing was sent. Not a status of
-	// the library's. Added in 4.0.0-beta.23.
-	SeveralMatches Status = -1
+	// SeveralMatches: KillMatching found several processes and Match.All isn't set; nothing was sent. Added in
+	// 4.0.0-beta.23.
+	SeveralMatches Status = 12
 )
 
 // Match is what Find and KillMatching look for: processes by what they run or do instead of by PID. Every field that
@@ -211,7 +211,7 @@ type Match struct {
 func status(s int32) Status {
 	switch Status(s) {
 	case InvalidArgument, NoSuchProcess, Permission, NotAttached, MethodUnavailable, System, ProtectedMatch,
-		AncestorsUnknown:
+		AncestorsUnknown, SeveralMatches:
 		return Status(s)
 	}
 	return System
@@ -252,9 +252,6 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	if e.Status == SeveralMatches {
-		return "windows-kill: several processes match; nothing was sent (Match.All signals all of them)"
-	}
 	s := "windows-kill: " + statusText(e.Status)
 	if e.PID != 0 {
 		s += fmt.Sprintf(" (pid %d)", e.PID)
