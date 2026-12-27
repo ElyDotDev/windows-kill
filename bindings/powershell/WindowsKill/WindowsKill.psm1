@@ -14,8 +14,7 @@ $script:Exe = Join-Path $PSScriptRoot "bin\$arch\windows-kill.exe"
 $script:ExitMessages = @{
     1 = 'usage error'; 2 = 'invalid argument'; 3 = 'no such process'; 4 = 'permission denied'
     5 = 'not attached to a console'; 6 = 'no method could send the signal'; 7 = 'system error'
-    8 = 'the process is still running after the wait'
-    9 = 'refused, nothing sent'
+    8 = 'the process is still running after the wait'; 9 = 'refused for safety'
 }
 
 # Seconds as the command line's milliseconds, rounded up, as the other packages do: rounded to 6 places first, so

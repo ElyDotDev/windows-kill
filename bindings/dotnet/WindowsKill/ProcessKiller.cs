@@ -335,7 +335,7 @@ public sealed class WindowsKillException : Exception
     internal WindowsKillException(KillStatus status, int processId, KillReason reason, int win32Error, KillResult? result = null)
         : base(Describe(status, processId, reason, win32Error))
     {
-        Status = status is > 0 and < KillStatus.System ? status : KillStatus.System; // new statuses are only errors
+        Status = status > 0 && Enum.IsDefined(status) ? status : KillStatus.System; // statuses newer than this version are System
         ProcessId = processId;
         Reason = reason;
         Win32Error = win32Error;
