@@ -90,6 +90,7 @@ enum class reason : int {
     helper_mismatch = WK_REASON_HELPER_MISMATCH,
     others_on_console = WK_REASON_OTHERS_ON_CONSOLE,
     routine_mismatch = WK_REASON_ROUTINE_MISMATCH,
+    other_session = WK_REASON_OTHER_SESSION,
 };
 
 /* Delivery methods, combinable with |. See windows_kill.h for what each one does. */

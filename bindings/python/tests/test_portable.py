@@ -996,6 +996,31 @@ def test_the_command_reports_errors_as_the_exe_does(
     assert capsys.readouterr().err == ""  # the exe prints no text with --json either
 
 
+def test_a_window_in_another_session_is_named_as_such(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed = a_result(
+        ok=False, pid=1236, signal="SIGTERM", method=None, status="method-unavailable", reason="other-session"
+    )
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: failed)
+    assert main(["-SIGTERM", "1236"]) == 6
+    assert capsys.readouterr().err == (
+        "Error: the target runs in another session, and a window in another session can't be reached from this one "
+        "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. From "
+        "here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or -SIGCLOSE.\n"
+    )
+
+
+def test_a_method_unavailable_error_gives_the_librarys_reason() -> None:
+    failed = a_result(ok=False, signal="SIGTERM", method=None, status="method-unavailable", reason="other-session")
+    error = _api._error_for(failed)
+    assert error is not None
+    assert str(error).endswith(
+        "no delivery method succeeded for process 4: the target runs in another session, whose windows can't be "
+        "reached from this one"
+    )
+
+
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
     return wk.KillTreeResult(
         ok=list_status == "ok",

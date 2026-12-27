@@ -88,7 +88,8 @@ export type KillReason =
   | 'no-window'
   | 'helper-mismatch'
   | 'others-on-console'
-  | 'routine-mismatch';
+  | 'routine-mismatch'
+  | 'other-session';
 
 export interface KillOptions {
   /**
@@ -454,6 +455,7 @@ const reasonNames: readonly (KillReason | null)[] = [
   'helper-mismatch',
   'others-on-console',
   'routine-mismatch',
+  'other-session',
 ];
 
 /**

@@ -84,6 +84,7 @@ KillReason = Literal[
     "helper-mismatch",
     "others-on-console",
     "routine-mismatch",
+    "other-session",
 ]
 
 TraceOutcome = Literal["delivered", "not-attempted", "failed", "requested", "unknown"]
@@ -395,6 +396,7 @@ _REASON_NAMES: tuple[KillReason | None, ...] = (
     "helper-mismatch",
     "others-on-console",
     "routine-mismatch",
+    "other-session",
 )
 _ERROR_CODES: dict[KillStatus, WindowsKillErrorCode | None] = {
     "ok": None,
