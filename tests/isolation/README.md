@@ -13,6 +13,8 @@ The drivers signal only processes that they started: never one found by name, th
 
 ## mxc
 
+The driver runs `C:\wk\mxc\x64\wxc-exec.exe`: the release's `mxc-release-binaries.zip` expanded into `C:\wk\mxc`. `-Mxc` names another. mxc sends diagnostic data to Microsoft that can't be turned off (its README, Telemetry).
+
 How mxc runs a command, from its source and docs (v1.3.0, December 2026):
 
 - The Windows backend, `processcontainer`, starts the command with `CreateProcessW` and a process security environment (`PROC_THREAD_ATTRIBUTE_SECURITY_ENVIRONMENT`, from `processmodel.dll`): an AppContainer process, with no fallback to a plain AppContainer ([schema](https://github.com/microsoft/mxc/blob/main/docs/schema.md#containment-backends), [`secenv.rs`](https://github.com/microsoft/mxc/blob/main/src/mxc-sdk/src/backends/process_container/common/secenv.rs)).
