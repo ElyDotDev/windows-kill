@@ -223,8 +223,8 @@ class ProcessKillerTest {
                 checked++;
             }
         }
-        assertEquals(KillReason.values().length - 1 + 10, checked); // every reason but NONE, and the 10 statuses
-        assertEquals(9, KillStatus.values().length); // and SEVERAL_MATCHES, the package's own
+        assertEquals(KillReason.values().length - 1 + 11, checked); // every reason but NONE, and the 11 statuses
+        assertEquals(9, KillStatus.values().length); // the statuses but ok and requested
     }
 
     private static int headerValue(String header, String name) {

@@ -33,6 +33,7 @@ final class WkNative {
     static final int STATUS_REQUESTED = 7;
     static final int STATUS_BUFFER_TOO_SMALL = 8;
     static final int MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x01;
+    static final int MATCH_ALL = 0x02;
     static final int METHOD_DEFAULT = 0x80000000;
     static final int FLAG_DEBUG_TRACE = 0x01;
     static final int FLAG_ALLOW_TERMINATE = 0x08;
@@ -65,6 +66,15 @@ final class WkNative {
                 Match match, Pointer[] handles, int capacity, IntByReference count, IntByReference unopened);
 
         void wk_close_handles(Pointer[] handles, int count);
+
+        int wk_send_matching(
+                Match match,
+                int sig,
+                Options opts,
+                WaitOptions wait,
+                Pointer cancel,
+                PointerByReference entries,
+                TreeResult result);
 
         int wk_send_tree(
                 int pid,

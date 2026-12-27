@@ -29,12 +29,9 @@ public enum KillStatus {
     ANCESTORS_UNKNOWN,
     /**
      * {@link ProcessKiller#killMatching} found several processes and {@link ProcessMatch#all} isn't set; nothing was
-     * sent. Not a status of the library's. Added in 4.0.0-beta.23.
+     * sent. Added in 4.0.0-beta.23.
      */
     SEVERAL_MATCHES;
-
-    /** {@link #SEVERAL_MATCHES}'s number, which no library status has. */
-    static final int SEVERAL_MATCHES_VALUE = -1;
 
     static KillStatus of(int status) {
         switch (status) {
@@ -52,7 +49,7 @@ public enum KillStatus {
                 return PROTECTED_MATCH;
             case 11:
                 return ANCESTORS_UNKNOWN;
-            case SEVERAL_MATCHES_VALUE:
+            case 12:
                 return SEVERAL_MATCHES;
             default:
                 return SYSTEM; // new statuses are only errors

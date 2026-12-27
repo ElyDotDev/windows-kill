@@ -258,40 +258,23 @@ public final class ProcessKiller {
     }
 
     /**
-     * Sends {@code signal} to the processes that match {@code match}, each through the handle {@link #find} holds, as
-     * {@link #kill(MatchedProcess, Signal, KillOptions)} does: one entry each in the result, as for a tree. Added in
-     * 4.0.0-beta.23.
+     * Sends {@code signal} to the processes that match {@code match}, each through the handle the search holds, as
+     * {@link #kill(MatchedProcess, Signal, KillOptions)} does (the library's wk_send_matching; a wait and a force have
+     * one deadline for them all): one entry each in the result, as for a tree. Added in 4.0.0-beta.23.
      *
      * @throws WindowsKillException nothing was sent: several matches without {@link ProcessMatch#all} ({@code
      *     SEVERAL_MATCHES}, as the command line's --all); no match ({@code NO_SUCH_PROCESS}, or {@code PERMISSION} if
      *     some matched but couldn't be opened); or the search was refused, as for {@link #find}
      */
     public static KillTreeResult killMatching(ProcessMatch match, Signal signal, KillOptions options) {
-        options.raw(signal); // wrong options first, before the search
-        Found found = search(match);
-        try {
-            int count = found.processes.size();
-            if (count == 0) {
-                int status = found.unopened != 0 ? 3 : 2; // PERMISSION, NO_SUCH_PROCESS
-                throw new WindowsKillException(status, 0, 0, 0, null);
-            }
-            if (count > 1 && !match.all) {
-                throw new WindowsKillException(KillStatus.SEVERAL_MATCHES_VALUE, 0, 0, 0, null);
-            }
-            List<KillTreeEntry> processes = new ArrayList<>();
-            for (MatchedProcess p : found.processes) {
-                try {
-                    processes.add(new KillTreeEntry(p.pid(), false, kill(p, signal, options), null));
-                } catch (WindowsKillException e) {
-                    processes.add(new KillTreeEntry(p.pid(), false, null, e));
-                }
-            }
-            return new KillTreeResult(processes, found.unopened);
-        } finally {
-            for (MatchedProcess p : found.processes) {
-                p.close();
-            }
-        }
+        WkNative.Options o = options.raw(signal); // wrong options first, before the search
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.Match m = rawMatch(match, match != null && match.all);
+        WkNative.Wk lib = WkNative.lib();
+        WkNative.TreeResult t = new WkNative.TreeResult();
+        PointerByReference entries = new PointerByReference();
+        lib.wk_send_matching(m, signal.value, o, w, null, entries, t);
+        return treeFrom(lib, entries, t, 0);
     }
 
     /** {@link #killMatching(ProcessMatch, Signal, KillOptions)} with the default options: no wait. */
@@ -304,18 +287,25 @@ public final class ProcessKiller {
         int unopened;
     }
 
-    private static Found search(ProcessMatch match) {
+    /** {@code match} as the library's struct; {@code all}: WK_MATCH_ALL. */
+    private static WkNative.Match rawMatch(ProcessMatch match, boolean all) {
         if (match == null) {
             throw new NullPointerException("match");
         }
-        WkNative.Wk lib = WkNative.lib();
         WkNative.Match m = new WkNative.Match();
-        m.flags = match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0;
+        m.flags = (all ? WkNative.MATCH_ALL : 0)
+                | (match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0);
         m.port = match.port;
         m.name = match.name == null ? null : new WString(match.name);
         m.path = match.path == null ? null : new WString(match.path);
         m.directory = match.directory == null ? null : new WString(match.directory);
         m.commandLine = match.commandLine == null ? null : new WString(match.commandLine);
+        return m;
+    }
+
+    private static Found search(ProcessMatch match) {
+        WkNative.Match m = rawMatch(match, true);
+        WkNative.Wk lib = WkNative.lib();
         Pointer[] handles = new Pointer[16];
         IntByReference count = new IntByReference();
         IntByReference unopened = new IntByReference();
@@ -499,6 +489,11 @@ public final class ProcessKiller {
         } else {
             lib.wk_send_tree_handle(process, sig, o, w, cancel, entries, t);
         }
+        return treeFrom(lib, entries, t, id);
+    }
+
+    /** The library's array (freed here) and result as a KillTreeResult; {@code id} is the PID an exception names. */
+    private static KillTreeResult treeFrom(WkNative.Wk lib, PointerByReference entries, WkNative.TreeResult t, int id) {
         List<WkNative.ProcessResult> list = new ArrayList<>();
         Pointer array = entries.getValue();
         if (array != null) {
