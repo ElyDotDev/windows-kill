@@ -102,7 +102,22 @@ Describe 'Send-ProcessSignal' {
     }
 
     It 'refuses an ID below 1 before running the command line' {
-        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal 0 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentTransformationError,Send-ProcessSignal'
+    }
+
+    It 'takes any 32-bit unsigned ID, in every cmdlet that takes -Id' {
+        foreach ($name in 'Send-ProcessSignal', 'Test-Process', 'Get-ProcessSignalExplanation') {
+            $id = (Get-Command $name).Parameters['Id']
+            $id.ParameterType | Should -Be ([uint32[]])
+            $range = $id.Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] }
+            $range.MinRange | Should -Be 1
+            $range.MaxRange | Should -Be ([uint32]::MaxValue)
+            { & $name 0 } | Should -Throw -ErrorId "ParameterArgumentValidationError,$name"
+        }
+        # No process has an ID this high: the command line says so (before 4.0.0-beta.23, refused above [int]::MaxValue).
+        Test-Process 4294967292 | Should -BeFalse
+        { Send-ProcessSignal 4294967292 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
     }
 
     It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode and -CloseEndsProcess to the command line' {
@@ -140,6 +155,27 @@ Describe 'Send-ProcessSignal' {
                 Remove-Item (Join-Path (Split-Path $stub) 'args.txt')
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -WhatIf | Out-Null
                 Join-Path (Split-Path $stub) 'args.txt' | Should -Not -Exist
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'warns that a process ignores Ctrl+C only when the signal was sent' {
+        $json = '"pid":4,"signal":"SIGINT","method":"kernel32","reason":null,"win32_error":0,"others_may_have_received":false,' +
+        '"process_not_ended":false,"ctrl_c_ignored":true,"sent_break":false,"gui_program":false,"exited":null,"forced":false}'
+        $sent = Join-Path $TestDrive 'wk-sent.cmd'
+        Set-Content $sent -Encoding Ascii -Value '@echo off', ('echo {"ok":true,"requested":false,"status":"ok",' + $json)
+        $failed = Join-Path $TestDrive 'wk-failed.cmd'
+        Set-Content $failed -Encoding Ascii -Value '@echo off', ('echo {"ok":false,"requested":false,"status":"permission",' + $json), 'exit /b 4'
+        InModuleScope WindowsKill -Parameters @{ sent = $sent; failed = $failed } {
+            $saved = $script:Exe
+            try {
+                $script:Exe = $sent
+                Send-ProcessSignal 4 SIGINT 3>&1 | Out-String | Should -Match 'ignores Ctrl\+C'
+                $script:Exe = $failed
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -ErrorAction SilentlyContinue 3>&1 | Out-String |
+                    Should -Not -Match 'ignores Ctrl\+C'
             } finally {
                 $script:Exe = $saved
             }

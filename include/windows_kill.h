@@ -204,7 +204,9 @@ static inline int wk_succeeded(wk_status status) {
  *                             console window is never closed, since that would signal every process
  *                             on the console. A GUI program without a visible window is not reached
  *                             (WK_REASON_NO_WINDOW) unless WK_FLAG_ALLOW_END_SESSION (hidden windows) or
- *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies. The console close event starts a
+ *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies; one in another session
+ *                             than the caller's, whose windows aren't visible from here, is
+ *                             WK_REASON_OTHER_SESSION. The console close event starts a
  *                             thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too
  *                             (it is by default); without it, a console program gets WK_REASON_NO_WINDOW. When the
  *                             close event is sent, method_used is WK_METHOD_WINDOW_CLOSE, as for WM_CLOSE.
@@ -351,7 +353,15 @@ enum {
     WK_REASON_NO_WINDOW = 5,         /* the target has no top-level window to close */
     WK_REASON_HELPER_MISMATCH = 6,   /* a helper next to the library is from another version */
     WK_REASON_OTHERS_ON_CONSOLE = 7, /* other processes share the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE) */
-    WK_REASON_ROUTINE_MISMATCH = 8   /* the Ctrl handler routine is not at the same address in the target */
+    WK_REASON_ROUTINE_MISMATCH = 8,  /* the Ctrl handler routine is not at the same address in the target */
+    /*
+     * WK_SIGTERM found no window to ask, and the target runs in another session (ProcessIdToSessionId) than the
+     * caller, whose windows can't be seen or reached from the caller's (a service, SSH or a scheduled task in
+     * session 0, and a program on the user's desktop). WK_REASON_NO_WINDOW when either session can't be read.
+     * Running in the target's session reaches it; from here, WK_SIGKILL ends it, and a console program takes the
+     * console signals. Added in 4.0.0-beta.23; before, WK_REASON_NO_WINDOW.
+     */
+    WK_REASON_OTHER_SESSION = 9
 };
 
 /*
@@ -1023,7 +1033,7 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * isn't running (ERROR_SERVICE_NOT_ACTIVE); WK_ERR_PERMISSION without the right to stop it;
  * WK_ERR_METHOD_UNAVAILABLE for one that can't take a stop now (ERROR_DEPENDENT_SERVICES_RUNNING,
  * ERROR_INVALID_SERVICE_CONTROL, ERROR_SERVICE_CANNOT_ACCEPT_CTRL). A service already stopping is WK_REQUESTED.
- * Added in 4.0.0-beta.15.
+ * WK_ERR_SYSTEM off Windows. Added in 4.0.0-beta.15.
  */
 WK_API wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, const wk_wait_options* wait,
                                          wk_cancel* cancel, wk_process_result* result);
