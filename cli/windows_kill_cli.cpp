@@ -605,7 +605,8 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
 /* -0: whether the process exists (wk_process_exists); nothing is sent. Returns the exit code. */
 int run_exists(uint32_t pid) {
     wk_result r{};
-    wk_process_exists(pid, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_process_exists(pid, &r));
     wk_process_result p{};
     p.status = r.status;
     p.win32_error = r.win32_error;
@@ -740,7 +741,8 @@ void print_would(const wk_explanation& e, wk_signal sig, bool unsure, uint32_t c
 /* --explain: what the send would do (wk_explain); nothing is sent. Returns the exit code. */
 int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
     wk_explanation e{};
-    wk_explain(pid, asked, &opts, &e);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_explain(pid, asked, &opts, &e));
     const wk_signal sig = (e.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : asked;
     const NamedCheck checks[] = {
         {"kernel32", e.kernel32}, {"helper", e.helper}, {"window", e.window}, {"terminate", e.terminate}};
@@ -1046,10 +1048,11 @@ int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opt
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
                                force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
     wk_process_result result{};
+    /* Its status is in the result as well, which is read below. */
     if (process != nullptr) {
-        wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result);
+        static_cast<void>(wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result));
     } else {
-        wk_send_wait(pid, sig, &opts, &wait, nullptr, &result);
+        static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
     }
     if (!g_json) {
         print_result(result, sig, static_cast<unsigned long>(pid));
