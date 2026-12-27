@@ -25,7 +25,8 @@
  * Without the flag, or with no thread that has a message queue, it is WK_REASON_NO_WINDOW.
  *
  * EnumWindows sees only the caller's own desktop, so a GUI program in another session (sent from a service, SSH or a
- * scheduled task in session 0) shows no window at all: that is WK_REASON_OTHER_SESSION.
+ * scheduled task in session 0) shows no window at all: that is WK_REASON_OTHER_SESSION, also with
+ * WK_FLAG_ALLOW_THREAD_QUIT.
  */
 #include "strategies.hpp"
 
@@ -389,7 +390,11 @@ Outcome check_hidden(const Request& request, Ask& ask, HiddenScan& scan) {
     }
     if (scan.windows.empty()) {
         ask = Ask::ThreadQuit;
-        return (request.flags & WK_FLAG_ALLOW_THREAD_QUIT) != 0 ? Outcome{Attempt::Requested, 0} : no_window(request);
+        /* Another session's windows are out of sight, not missing: WM_QUIT doesn't reach that program either. */
+        const Outcome none = no_window(request);
+        return none.reason != WK_REASON_OTHER_SESSION && (request.flags & WK_FLAG_ALLOW_THREAD_QUIT) != 0
+                   ? Outcome{Attempt::Requested, 0}
+                   : none;
     }
     if (scan.visible) {
         /* Nothing to ask (a background program), or a visible window WM_CLOSE doesn't take (an owned dialog):
