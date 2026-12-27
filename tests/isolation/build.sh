@@ -20,5 +20,5 @@ cxx=(x86_64-w64-mingw32-g++ -std=c++20 -O2 -Wall -Wextra -Werror -municode -stat
 # The window case's target: the integration tests' own GUI child.
 "${cxx[@]}" -mwindows -o "$to/bin/wk_gui_child.exe" "$repo/tests/integration/gui_child.cpp"
 cp "$bins"/powershell-bins/x64/*.exe "$to/bin/"
-cp "$here/mxc.ps1" "$here/admin-protection.ps1" "$here/OwnProbe.cs" "$to/"
+cp "$here/mxc.ps1" "$here/admin-protection.ps1" "$here/container.ps1" "$here/OwnProbe.cs" "$to/"
 echo "ready in $to"
