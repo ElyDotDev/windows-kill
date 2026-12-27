@@ -73,6 +73,7 @@
 #include <new>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
@@ -254,9 +255,9 @@ bool parse_methods(const char* list, uint32_t& mask) {
 
 /* Which text field of a search `arg` sets: 0 --name=, 1 --path=, 2 --directory=, 3 --command-line=; -1 for none. */
 int search_option(const char* arg) {
-    static const char* const kOptions[] = {"--name=", "--path=", "--directory=", "--command-line="};
+    static constexpr std::string_view kOptions[] = {"--name=", "--path=", "--directory=", "--command-line="};
     for (std::size_t i = 0; i < std::size(kOptions); ++i) {
-        if (std::strncmp(arg, kOptions[i], std::strlen(kOptions[i])) == 0) {
+        if (std::string_view(arg).starts_with(kOptions[i])) {
             return static_cast<int>(i);
         }
     }
@@ -1466,9 +1467,12 @@ int run(int argc, char* argv[]) {
         if (arg[0] == '-') {
             /* -s NAME as POSIX kill takes it: a name, or 0. -s never means anything else. */
             const bool after_s = std::strcmp(arg, "-s") == 0;
-            if (after_s && ++i == argc) {
-                std::fprintf(stderr, "-s needs a signal name, as in -s INT. Use -h for help.\n");
-                return kUsage;
+            if (after_s) {
+                ++i;
+                if (i == argc) {
+                    std::fprintf(stderr, "-s needs a signal name, as in -s INT. Use -h for help.\n");
+                    return kUsage;
+                }
             }
             const char* text = after_s ? argv[i] : arg + 1;
             const std::string shown = after_s ? std::string("-s ") + text : std::string(arg);
@@ -1573,7 +1577,8 @@ int run(int argc, char* argv[]) {
     unsigned long long parsed = 0; /* the PID; 0 for a search or PIDs from stdin */
     if (!many) {
         /* Digits only, as in the Python CLI: strtoull would also take spaces and a sign, and wrap a large negative. */
-        const bool digits = pid_text[0] != '\0' && std::strspn(pid_text, "0123456789") == std::strlen(pid_text);
+        const std::string_view pid_view(pid_text);
+        const bool digits = !pid_view.empty() && pid_view.find_first_not_of("0123456789") == std::string_view::npos;
         char* end = nullptr;
         errno = 0;
         parsed = digits ? std::strtoull(pid_text, &end, 10) : 0;

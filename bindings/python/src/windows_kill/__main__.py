@@ -19,6 +19,7 @@ from ._api import (
     _REASON_NAMES,
     _STATUS_NAMES,
     KillExplanation,
+    KillMethodCheck,
     KillReason,
     KillResult,
     KillTreeResult,
@@ -377,7 +378,20 @@ def _run_explain(pid: int, sig: str, options: dict[str, object], as_json: bool) 
             "methods": {name: dataclasses.asdict(c) for name, c in checks.items()},
         }
         print(json.dumps(data, separators=(",", ":")))
-        return code
+    else:
+        _print_explain(pid, e, would, checks, machine, request.close_end_ms)
+    return code
+
+
+def _print_explain(
+    pid: int,
+    e: KillExplanation,
+    would: str,
+    checks: dict[str, KillMethodCheck],
+    machine: tuple[str, str] | None,
+    close_end_ms: int,
+) -> None:
+    """--explain's text output."""
     # All not tried, and nothing known of it: it doesn't exist, or can't be opened.
     opened = any(c.check != "not-tried" for c in checks.values()) or e.machine != 0 or e.subsystem != 0
     if opened:
@@ -387,7 +401,7 @@ def _run_explain(pid: int, sig: str, options: dict[str, object], as_json: bool) 
         )
         print(f"PID {pid}: {machine[1] + ' ' if machine else ''}{program}. {ctrl_c}")
     unsure = e.method is not None and checks[e.method].check == "unsure"
-    print(_would(e, would, unsure, request.close_end_ms))
+    print(_would(e, would, unsure, close_end_ms))
     if opened:
         first = True
         for name, c in checks.items():
@@ -404,7 +418,6 @@ def _run_explain(pid: int, sig: str, options: dict[str, object], as_json: bool) 
                 print(f"  {name:<10} not enabled")
         print("Others on its console: not checked.")
     print("Nothing was sent.")
-    return code
 
 
 def _run_one(
