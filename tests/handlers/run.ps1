@@ -668,7 +668,9 @@ try {
     # targets are, with the adb server that scrcpy uses, started first so that no adb starts one outside a job.
     if (@($selected | Where-Object { $_.name -like 'recipe: scrcpy*' }).Count) {
         $adbServer = New-Object Target "`"$adb`" start-server", $here, 0x8000000
-        while (-not $adbServer.Exited) { Start-Sleep -Milliseconds 200 }
+        # It exits once the server runs; up to a minute, then the boot wait below tells whether the emulator came up.
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $adbServer.Exited -and $wait.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 200 }
         $emulator = New-Object Target ("cmd.exe /d /s /c `"`"$emulatorExe`" -avd wk -port 5554 -no-window -no-audio " +
             "-no-snapshot -no-boot-anim -gpu swiftshader_indirect > `"$logs\emulator.txt`" 2>&1`""), $here, 0x8000000
         # adb wait-for-device, then boot complete, with a limit: 5 minutes, as relay.ps1 waits 10 for all.

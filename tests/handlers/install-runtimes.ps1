@@ -109,10 +109,12 @@ if ($LASTEXITCODE -ne 0) { throw "npm failed ($LASTEXITCODE)" }
 if ($AcceptAndroidSdkLicense) {
     # The AVD, as avdmanager writes one; run.ps1 points ANDROID_SDK_ROOT and ANDROID_AVD_HOME here.
     'AVD wk'
-    $avd = "$To\android\avd"
-    New-Item -ItemType Directory "$avd\wk.avd" | Out-Null
-    Set-Content "$avd\wk.ini" "avd.ini.encoding=UTF-8`r`npath=$avd\wk.avd`r`ntarget=android-30"
-    Set-Content "$avd\wk.avd\config.ini" @'
+    # UTF-8 without a BOM, as they say: Windows PowerShell's Set-Content writes ANSI, or with -Encoding UTF8 a BOM.
+    # .NET's own UTF-8 is without one, and .NET needs a full path.
+    New-Item -ItemType Directory "$To\android\avd\wk.avd" | Out-Null
+    $avd = Convert-Path "$To\android\avd"
+    [IO.File]::WriteAllText("$avd\wk.ini", "avd.ini.encoding=UTF-8`r`npath=$avd\wk.avd`r`ntarget=android-30`r`n")
+    [IO.File]::WriteAllText("$avd\wk.avd\config.ini", @'
 avd.ini.encoding=UTF-8
 AvdId=wk
 avd.ini.displayname=wk
@@ -132,7 +134,8 @@ hw.audioInput=no
 hw.audioOutput=no
 PlayStore.enabled=no
 image.sysdir.1=system-images\android-30\default\x86_64\
-'@
+
+'@)
 }
 Set-Content "$To\ready.txt" 'install-runtimes.ps1 finished'
 "done: $To"
