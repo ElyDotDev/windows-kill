@@ -5,7 +5,8 @@ What windows-kill can signal when the target runs inside an agent sandbox, or el
 - **`probe.cpp`** (`wk_isolation_probe.exe`) is the target: a console program that uses kernel32 alone, so it also starts where Win32k is off. It writes `ready <pid>` to its log once its handler is in place. On a console event it logs `event <n>` and exits with 100 + n: 100 Ctrl+C, 101 Ctrl+Break, 102 close, 106 shutdown. It ends by itself with 3 after a set time. With `inside`, it starts a copy of itself, runs windows-kill on that child, and logs both outcomes.
 - **`mxc.ps1`**: a target inside a [microsoft/mxc](https://github.com/microsoft/mxc) process container, signaled from outside it and from inside it. Each outside case also runs with no container, as the control.
 - **`admin-protection.ps1`**: Administrator protection, in three directions: from a caller that isn't elevated to an elevated target, from an elevated caller to one that isn't, and between two elevated processes.
-- **`build.sh <artifacts>`** builds the targets with MinGW and puts them, the drivers and the `windows-kill.exe` of a CI run (`powershell-bins`) into `out/isolation`. **`run-vm.sh <vm> mxc|admin-protection`** runs one driver on a VM, as `tests/handlers/run-vm.sh` does, in the user's desktop session, not elevated, and prints `results.txt`. It exits with 0 only if every case ran as predicted.
+- **`blocked-helper.ps1`**: a helper that a policy keeps from starting, reported as `helper-missing` with Windows' error; **`blocked-policy.ps1`** adds and removes those policies, elevated. See [Blocked helper](#blocked-helper).
+- **`build.sh <artifacts>`** builds the targets with MinGW and puts them, the drivers and the `windows-kill.exe` of a CI run (`powershell-bins`) into `out/isolation`. **`run-vm.sh <vm> mxc|admin-protection|blocked-helper`** runs one driver on a VM, as `tests/handlers/run-vm.sh` does, in the user's desktop session, not elevated, and prints `results.txt`. It exits with 0 only if every case ran as predicted.
 
 Each result line is: the case, windows-kill's exit code and JSON status, how the target ended, the prediction, and `as predicted` or `DIFFERS`.
 
@@ -51,3 +52,25 @@ The driver starts without elevation, asks for elevation once for its elevated pa
 | C: elevated → elevated | delivered |
 
 Not covered: a library caller that doesn't turn on the debug privilege. B may then be refused under Administrator protection (another account), where classic UAC allows it (the same account). The same driver on a VM with classic UAC is the control: A and C as above, B delivered.
+
+## Blocked helper
+
+`helper_attach` (an integration test) already covers a helper that can't start because its folder is missing (3) or the file is damaged (193). These cases need a policy on the machine, so they run by hand on a test VM, from a checkpoint to go back to. Each case has its own folder in `C:\wk\blocked` with `windows-kill.exe` and its helpers, and only that folder's `wk-helper-x86.exe` is blocked. The driver runs `windows-kill --json --method=helper -SIGINT` on an x86 probe it started (`wk_isolation_probe_x86.exe`), not elevated: the x64 `windows-kill.exe` is its own native helper, so for an x86 target it starts `wk-helper-x86.exe`.
+
+| Case | How the helper is blocked | Predicted |
+| --- | --- | --- |
+| `none` | not: the control | exit 0, `ok`; the probe gets Ctrl+C |
+| `deny` | the driver adds an ACE that denies Everyone execute (`icacls <helper> /deny *S-1-1-0:(X)`), and takes it away after | exit 6, `method-unavailable`, `helper-missing`, `win32_error` 5; the probe keeps running |
+| `applocker` | local AppLocker Exe rules: allow `*`, deny the helper's path, for Everyone; then `AppIDSvc` started | the same, with 1260 |
+| `srp` | Software Restriction Policies: unrestricted by default, a Disallowed path rule for the helper, for administrators too | the same, with 1260 |
+| `wdac` | an App Control for Business base policy: Windows' `AllowAll.xml` example with a FilePath deny rule for the helper, UMCI enforced, script enforcement off, deployed with `CiTool --update-policy` (Windows 11 22H2 or later, no restart) | the same, with 4551 |
+
+AppLocker rules turn SRP off, so `srp` runs instead of `applocker`, not with it: `WK_BLOCKED_POLICIES=srp run-vm.sh <vm> blocked-helper`. The default is `applocker wdac`. AppLocker needs an Enterprise or Education edition. `run-vm.sh` applies them over SSH (elevated) before the driver and removes them however it ends; by hand, elevated, in `C:\wk\blocked`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 apply applocker wdac   # or: apply srp
+powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 status
+powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 remove
+```
+
+`apply` refuses a machine with local AppLocker rules or SRP already set up, and a WDAC policy of its own already there. `remove` needs no state: it finds what `apply` added by its name, `windows-kill blocked-helper test`. It sets the local AppLocker policy back to empty (and leaves `AppIDSvc` running, with nothing to enforce), deletes the SRP keys (`HKLM\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers`), and removes the WDAC policy with `CiTool --remove-policy <its id>`. Each policy covers only that one file. Going back to the checkpoint undoes all of it too.
