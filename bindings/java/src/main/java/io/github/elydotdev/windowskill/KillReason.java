@@ -2,7 +2,10 @@ package io.github.elydotdev.windowskill;
 
 /** Why no method could deliver the signal. */
 public enum KillReason {
-    /** No reason given, or one this version doesn't know. */
+    /**
+     * No reason given, or one this version doesn't know: {@link WindowsKillException#reasonCode()} and {@link
+     * MethodCheck#reasonCode()} keep its number.
+     */
     NONE,
     /** The signal or target isn't handled by any enabled method. */
     NOT_SUPPORTED,

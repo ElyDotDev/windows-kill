@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 import windows_kill as wk
+from windows_kill.__main__ import main
 
 ARCH = {"win-amd64": "x64", "win32": "x86", "win-arm64": "arm64"}.get(sysconfig.get_platform(), "x64")
 TARGETS = os.environ.get("WK_SCENARIO_TARGETS")
@@ -68,3 +69,30 @@ def test_scenario(s: dict[str, Any]) -> None:
     for key, value in actual.items():
         if key in s:
             assert value == s[key], f"{key}: {r}"
+
+
+def cli_args(s: dict[str, Any], pid: int) -> list[str]:
+    """The scenario as the command's arguments, as tests/scenarios.ps1 writes them for windows-kill.exe."""
+    args = ["--json", "-0" if s["call"] == "exists" else f"-{s['signal']}"]
+    if s.get("signal") == "SIGKILL":
+        args.append("--allow-terminate")
+    if s["call"] == "tree":
+        args.append("--descendants-only" if s.get("descendants_only") else "--tree")
+    if "wait_ms" in s:
+        args.append(f"--wait={s['wait_ms']}")
+    if "force_after_ms" in s:
+        args.append(f"--force-after={s['force_after_ms']}")
+    if "methods" in s:
+        args.append(f"--method={s['methods']}")
+    if s.get("break_if_ctrl_c_ignored"):
+        args.append("--break-if-ctrl-c-ignored")
+    return [*args, str(pid)]
+
+
+@pytest.mark.parametrize("s", SCENARIOS, ids=[s["name"] for s in SCENARIOS])
+def test_scenario_command(s: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+    """The windows-kill command exits as windows-kill.exe does (cli_exit): its exit codes are its own code's."""
+    if "cli_exit" not in s:
+        pytest.skip("no cli_exit")
+    args = cli_args(s, start(s["target"]))
+    assert main(args) == s["cli_exit"], f"{args}: {capsys.readouterr()}"

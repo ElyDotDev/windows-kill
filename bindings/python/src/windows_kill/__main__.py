@@ -102,7 +102,8 @@ Options:
                      app, its close event (to the target only). The app may refuse
   -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)
   -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it
-                     exists but this account can't open it. Only --json goes with it
+                     exists but this account can't open it, 7 if opening it failed
+                     otherwise. Only --json goes with it
   -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,
                      or -s 0. Names go in any case, with or without SIG: -INT, -int
   --method=LIST      methods to try: helper, kernel32, window, terminate.
@@ -152,9 +153,9 @@ Options:
   --explain          say what the send would do and why, and send nothing: is the
                      process there, does it ignore Ctrl+C, which methods would be
                      tried. Exit 0 if nothing seen would stop the send, or else the
-                     code it would fail with. No promise: the process can change.
-                     Not with --wait, --force-after, --tree, --descendants-only,
-                     --service, --trace or -0
+                     code it would fail with (3, 4, 6 or 7). No promise: the process
+                     can change. Not with --wait, --force-after, --tree,
+                     --descendants-only, --end-batch-prompt, --service, --trace or -0
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same
@@ -611,11 +612,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sys.platform != "win32":  # kill() works here; the command's options and output are Windows'
         print("windows-kill: this command works on Windows only. Here, use kill.", file=sys.stderr)
         return 1
-    # A service name the output's encoding lacks shows as "?", not as a traceback after the stop was asked for.
-    # stderr can't fail so: Python always escapes there. stdout is None under pythonw.
-    if isinstance(sys.stdout, io.TextIOWrapper) and not sys.stdout.closed:
-        sys.stdout.reconfigure(errors="replace")
+    # A service name the output's encoding lacks shows as "?", as windows-kill.exe prints it, not as a traceback after
+    # the stop was asked for (stdout), or as \u0100 (stderr, which Python escapes). Both are None under pythonw.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and not stream.closed:
+            stream.reconfigure(errors="replace")
     args = sys.argv[1:] if argv is None else list(argv)
+    for i, arg in enumerate(args, 1):
+        try:
+            arg.encode("utf-16-le")
+        except UnicodeEncodeError:  # a lone surrogate: as U+FFFD it could name another service
+            return _usage(f"Argument {i} is not valid UTF-16.")
     if not args:
         return _usage("Not enough argument.")
     sig: str | None = None
