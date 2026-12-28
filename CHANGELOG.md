@@ -66,6 +66,10 @@ Still a beta: details may change before 4.0.0.
 ### Tests
 - `tests/isolation/container.ps1` signals a probe in a process-isolated Docker container from the host, by its PID, and from inside the container, with the same probe on the host as the control; `run-vm.sh <vm> container` runs it elevated on a test VM. `run-vm.sh` no longer stops waiting for the results as soon as it starts: its wait loop ended while `results.txt` didn't exist yet.
 
+### Contributing
+- `tests/registries/run-vm.sh` installs a published version from npm, PyPI, crates.io, NuGet, the Go module proxy, Maven Central and the PowerShell Gallery on a clean test VM, sends a real Ctrl+C with each package to a console program it starts, not elevated, in the desktop session, and checks that its handler ran. It also checks the release's build provenance offline on the files the registries served (the npm tarball, the wheel, the nupkg), the x64 zip and `SHA256SUMS.txt`.
+- `tests/handlers`: `install-runtimes.ps1` puts the Visual C++ runtime (Visual Studio's own package of its redistributable files, hash-checked) next to `llama-server` and PostgreSQL, which didn't start on a VM without it. `run.ps1` no longer holds the running cases up for seconds (a probe ready for 15 seconds could miss its signal): it starts one case per round, makes PostgreSQL's data folders before any case starts, and checks that a server's port listens before it connects. It starts the scrcpy cases one at a time, with scrcpy's output in the case's `.stderr` file. The Electron probe's 15 seconds count from when it's ready.
+
 ## 4.0.0-beta.22
 
 Still a beta: details may change before 4.0.0.

@@ -31,6 +31,7 @@ Test-only, and in no package:
 | PostgreSQL, binaries | 18.4 | get.enterprisedb.com |
 | Luanti, with the test game in `luanti/` | 5.18.1 | github.com/luanti-org |
 | llama.cpp, CPU build, and the model `stories15M-q4_0.gguf` | b13714 | github.com/ggml-org, huggingface.co/ggml-org |
+| Visual C++ runtime, copied next to llama.cpp and PostgreSQL | 14.53 | download.visualstudio.microsoft.com (Visual Studio's package of its redistributable files) |
 | Android emulator, platform-tools (adb), system image `android-30;default;x86_64` (Android 11, no Google APIs or Play) | 37.3.10, 37.0.3, r11 | dl.google.com (Google's SDK repository) |
 | scrcpy | 5.2 | github.com/Genymobile |
 | `@modelcontextprotocol/server-everything` | 2.5.0 (`mcp/package-lock.json`) | npm |
@@ -46,7 +47,7 @@ The Android emulator, the system image and adb come under the [Android Software 
 
 The emulator runs inside the VM, so the VM needs nested virtualization and, inside it, the Windows Hypervisor Platform. On the host, elevated, with the VM off: `Set-VMProcessor -VMName <vm> -ExposeVirtualizationExtensions $true` (add `-ComputerName localhost` where the Hyper-V cmdlets need it). In the VM, elevated: `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform`, then a restart. `<runtimes>\android\emulator\emulator.exe -accel-check` then says whether it can use WHPX.
 
-`run.ps1` starts the emulator once, without a window or audio, before the cases, and waits up to 5 minutes for it to boot; `results.txt` says how long it took, and `logs\emulator.txt` has its output. Each case starts `scrcpy --no-window --record` on it, signals scrcpy after 5 seconds of recording, and checks with ffmpeg that the MP4 plays, and that scrcpy exited with 0. One case ends scrcpy by force instead, and checks that its MP4 doesn't play. At the end, `adb emu kill` asks the emulator to exit, and its job object ends what is left of it and the adb server. adb and the emulator keep their keys and settings in `%USERPROFILE%\.android`.
+`run.ps1` starts the emulator once, without a window or audio, before the cases, and waits up to 5 minutes for it to boot; `results.txt` says how long it took, and `logs\emulator.txt` has its output. Each case starts `scrcpy --no-window --record` on it, once the case before it is over, signals scrcpy after 5 seconds of recording, and checks with ffmpeg that the MP4 plays, and that scrcpy exited with 0. One case ends scrcpy by force instead, and checks that its MP4 doesn't play. scrcpy's output goes to `logs\<case>.txt.stderr`, and into `results.txt` when its case fails. At the end, `adb emu kill` asks the emulator to exit, and its job object ends what is left of it and the adb server. adb and the emulator keep their keys and settings in `%USERPROFILE%\.android`.
 
 ## What it doesn't cover
 
