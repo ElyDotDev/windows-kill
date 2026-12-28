@@ -5,8 +5,11 @@
 Still a beta: details may change before 4.0.0.
 
 ### Library
-- `wk_send_matching` (C++: `wk::send_matching`) sends a signal to the processes a search finds, each through the handle the search holds, as `wk_send_wait_handle` does, with one deadline for the wait and for `force_after_ms` for them all, as a tree has. Its results are a tree's: one entry per match. The command line's search uses the rule (`WK_MATCH_ALL` for `--all`) but still sends to each match in turn; the packages' `kill_matching` is this call.
+- `wk_send_matching` (C++: `wk::send_matching`) sends a signal to the processes a search finds, each through the handle the search holds, as `wk_send_wait_handle` does, with one deadline for the wait and for `force_after_ms` for them all, as a tree has. Its results are a tree's: one entry per match. The packages' `kill_matching` and the command line's search are this call (see Command line).
 - Breaking: more than one match is the new status `WK_ERR_SEVERAL_MATCHES` (12) unless the new flag `WK_MATCH_ALL` is set, in `wk_open_matching` too (`count` says how many, and nothing is returned); with `wk_send_matching` nothing is sent, but each match has an entry, so the caller can say which. It was the command line's own rule (`--all`, exit code 9, both unchanged). Before 4.0.0-beta.24, `wk_open_matching` returned every match.
+
+### Command line
+- A search (`--name`, `--port`, `--path`, `--directory`, `--command-line`) with a signal is sent through `wk_send_matching`: every match gets the signal first, then one wait for them all, with one `--force-after` deadline. `--all --wait=10000` with three matches takes about 10 s, not up to 30 s. Several matches without `--all` are named from that one search, instead of a second one that could find others. The output and exit codes are the same, but with `--trace`, the lines of every send now come before the first result, as with `--tree`. `-0`, `--tree`, `--descendants-only` and PIDs from stdin (`-`) still go to each process in turn.
 
 ### All the language packages: processes by name, port or folder
 - The library's search (`wk_open_matching`), by program name, full path, folder, command line text or listening TCP port. Each package returns the matches as processes it holds open, so a PID can't be reused before the send: Python `find` and `kill_matching`, Rust `find` and `kill_matching` with `Match`, .NET `Find` and `KillMatching` with `ProcessMatch`, Go `Find` and `KillMatching` with `Match`, Java `find` and `killMatching` with `ProcessMatch`, npm `find`, `killMatching` and `killMatchingSync`. .NET and Java can also `Kill` or `KillTree` one matched process.
@@ -18,6 +21,9 @@ Still a beta: details may change before 4.0.0.
 
 ### Release
 - Every published package now has build provenance, checked with `gh attestation verify <file> --repo ElyDotDev/windows-kill`: the PowerShell module (`windows-kill-powershell-<version>.nupkg`, also a release file and in `SHA256SUMS.txt`, uploaded to the PowerShell Gallery as is), the crate, the Maven Central jars and POM, and the Go module's zip and `.ziphash`, as well as the zips, npm package, wheels and NuGet package as before. [docs/security.md](docs/security.md#checking-a-download) says which file to check for each.
+
+### Tests
+- `tests/isolation/blocked-helper.ps1` checks that a helper a policy keeps from starting is `helper-missing` with Windows' error: 5 for an ACE that denies execute, 1260 for an AppLocker rule, 4551 for an App Control for Business (WDAC) policy. `run-vm.sh <vm> blocked-helper` applies and removes the policies with `blocked-policy.ps1`. It ran on Windows 11 26H2, with every case as predicted.
 
 ### Documentation
 - The packages' registry pages link to their release's tag, not `develop`, and npm's 0.3 deprecation warnings link to its upgrade table. README lists every exit code of the command line, says what stays stable in 4.x (exit codes, options, `--json` keys), and that a search has no list of system processes; ROADMAP rules out suspend and resume, and says how a later 4.x may raise a package's minimum runtime; the Java README says Ctrl+Break makes a JVM print a thread dump; `docs/comparison.md` covers PsKill; SECURITY.md lists the official packages and how to verify a release file.

@@ -2,7 +2,10 @@
 # Copies out/isolation (build.sh) to one test VM, runs one driver in the desktop session of the VM's user, not
 # elevated (container: elevated, for Docker's pipe), and prints its results. Needs the maintainer's yes before each run, and the VM prepared as README.md says.
 #
-# Usage: WK_KEY='<Windows path of the VM key>' tests/isolation/run-vm.sh <vm name> mxc|admin-protection|container
+# Usage: WK_KEY='<Windows path of the VM key>' tests/isolation/run-vm.sh <vm name> mxc|admin-protection|container|blocked-helper
+#
+# blocked-helper uses C:\wk\blocked, and first applies the policies in WK_BLOCKED_POLICIES (default: applocker wdac)
+# with blocked-policy.ps1, over SSH, elevated; it removes them however this script ends.
 #
 # As tests/handlers/run-vm.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
 # scp.exe are, and one VM run goes on at a time. On the VM it uses C:\wk\isolation (container: C:\wk\container),
@@ -10,13 +13,15 @@
 # script ends. The folder stays, with results.txt and logs\.
 # Exits 0 only if every case ran as predicted and the task was deleted.
 set -euo pipefail
-name="${1:?usage: run-vm.sh <vm name> mxc|admin-protection|container}"
-driver="${2:?usage: run-vm.sh <vm name> mxc|admin-protection|container}"
+name="${1:?usage: run-vm.sh <vm name> mxc|admin-protection|container|blocked-helper}"
+driver="${2:?usage: run-vm.sh <vm name> mxc|admin-protection|container|blocked-helper}"
 case "$driver" in
     mxc | admin-protection) dir=isolation level="" ;;
     container) dir=container level="/RL HIGHEST" ;;
+    blocked-helper) dir=blocked level="" ;;
     *) echo "no driver $driver"; exit 2 ;;
 esac
+policy="powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\blocked\\blocked-policy.ps1"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 key="${WK_KEY:?set WK_KEY to the Windows path of the VM key}"
 ssh_dir="${WK_SSH_DIR:-/mnt/c/Windows/System32/OpenSSH}"
@@ -41,6 +46,10 @@ on_vm "schtasks /End /TN wk_$dir >nul 2>&1 && ping -n 4 127.0.0.1 >nul & (if exi
 clean_up() {
     local code=$?
     trap '' INT TERM HUP
+    if [[ "$driver" == blocked-helper ]] && ! on_vm "$policy remove"; then
+        echo "$name: the policies could not all be removed: check the VM ($policy status)" >&2
+        [[ "$code" -ne 0 ]] || code=1
+    fi
     on_vm "schtasks /End /TN wk_$dir >nul 2>&1 & schtasks /Delete /TN wk_$dir /F >nul" || {
         echo "$name: the task wk_$dir could not be deleted; it may still run: check the VM" >&2
         [[ "$code" -ne 0 ]] || code=1
@@ -51,6 +60,7 @@ trap clean_up EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+[[ "$driver" != blocked-helper ]] || on_vm "$policy apply ${WK_BLOCKED_POLICIES:-applocker wdac}"
 # /RL HIGHEST for container only: the other drivers run without elevation. 00:00 has passed, so the task never starts by itself.
 on_vm "schtasks /Create /TN wk_$dir /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\$dir\\$driver.ps1\" /SC ONCE /ST 00:00 /RU $user $level /IT /F >nul && schtasks /Run /TN wk_$dir >nul"
 # Up to 15 minutes: admin-protection waits for someone to allow its elevation. Select-String on a missing file would
