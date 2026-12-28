@@ -16,6 +16,9 @@ Still a beta: details may change before 4.0.0.
 ### PowerShell module
 - `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
 
+### Release
+- Every published package now has build provenance, checked with `gh attestation verify <file> --repo ElyDotDev/windows-kill`: the PowerShell module (`windows-kill-powershell-<version>.nupkg`, also a release file and in `SHA256SUMS.txt`, uploaded to the PowerShell Gallery as is), the crate, the Maven Central jars and POM, and the Go module's zip and `.ziphash`, as well as the zips, npm package, wheels and NuGet package as before. [docs/security.md](docs/security.md#checking-a-download) says which file to check for each.
+
 ### Documentation
 - The packages' registry pages link to their release's tag, not `develop`, and npm's 0.3 deprecation warnings link to its upgrade table. README lists every exit code of the command line, says what stays stable in 4.x (exit codes, options, `--json` keys), and that a search has no list of system processes; ROADMAP rules out suspend and resume, and says how a later 4.x may raise a package's minimum runtime; the Java README says Ctrl+Break makes a JVM print a thread dump; `docs/comparison.md` covers PsKill; SECURITY.md lists the official packages and how to verify a release file.
 

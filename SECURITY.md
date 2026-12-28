@@ -17,7 +17,7 @@ Include what is affected (the library, `windows-kill.exe`, the helpers, or a pac
 - PowerShell Gallery: `WindowsKill`
 - Go: `github.com/ElyDotDev/windows-kill/bindings/go/v4`
 
-A package under another name that bundles windows-kill isn't published by this project. To check that a file was built by this repository's release workflow, run `gh attestation verify <file> --repo ElyDotDev/windows-kill`. It covers the release zips, the npm package (`.tgz`), the Python wheels, the NuGet package (`.nupkg`) and `SHA256SUMS.txt`. npm and PyPI also show their own attestations for each version.
+A package under another name that bundles windows-kill isn't published by this project. To check that a file was built by this repository's release workflow, run `gh attestation verify <file> --repo ElyDotDev/windows-kill`. Since 4.0.0-beta.24 it covers every package; before, only the release's files. [Checking a download](docs/security.md#checking-a-download) says which file to check for each package, and where to get it. npm and PyPI also show their own attestations for each version.
 
 ## Supported versions
 
