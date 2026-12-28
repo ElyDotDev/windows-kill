@@ -22,7 +22,7 @@
     "child-process",
     "graceful"
   ],
-  "homepage": "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/node#readme",
+  "homepage": "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.24/bindings/node#readme",
   "bugs": {
     "url": "https://github.com/ElyDotDev/windows-kill/issues"
   },
