@@ -759,7 +759,7 @@ test('the package names every status and reason as tests/vectors/result-names.js
     Object.fromEntries(Object.keys(vectors.statuses).map((v) => [v, statuses[Number(v)]])),
     vectors.statuses,
   );
-  assert.equal(statuses.length, Object.keys(vectors.statuses).length + 1); // and 8, buffer too small, as 'system'
+  assert.equal(statuses.length, Object.keys(vectors.statuses).length + 2); // and 8 and 9, as 'system'
   assert.deepEqual(
     Object.fromEntries(Object.keys(vectors.reasons).map((v) => [v, reasons[Number(v)]])),
     vectors.reasons,

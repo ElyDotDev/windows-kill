@@ -35,6 +35,11 @@ func killTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Optio
 	return KillTreeResult{}, errNotWindows
 }
 
+// KillMatching sends sig to the processes that match m; off Windows it returns an error.
+func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (KillTreeResult, error) {
+	return KillTreeResult{}, errNotWindows
+}
+
 // StopService stops a Windows service; off Windows it returns an error.
 func StopService(ctx context.Context, name string, opts *Options) (KillResult, error) {
 	return KillResult{}, errNotWindows

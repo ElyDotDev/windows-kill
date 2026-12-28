@@ -101,7 +101,7 @@ func TestAnUnknownStatusIsSystem(t *testing.T) {
 			t.Errorf("status(%d) = %d; want %d", raw, got, want)
 		}
 	}
-	unknown := processResult{pid: 1236, status: 10, exited: -1} // one a later library could add
+	unknown := processResult{pid: 1236, status: 99, exited: -1} // one a later library could add
 	_, err := unknown.result()
 	var e *Error
 	if !errors.As(err, &e) || e.Status != System || e.PID != 1236 {
