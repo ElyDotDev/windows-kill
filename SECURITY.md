@@ -6,6 +6,19 @@ Please report security problems privately, not in a public issue: use **Report a
 
 Include what is affected (the library, `windows-kill.exe`, the helpers, or a package: npm, Python, .NET, Java, Go, Rust or PowerShell, and the version), how to reproduce it, and what an attacker could do with it. A fix is released as soon as it is ready, and the advisory credits you unless you'd rather it didn't.
 
+## Official channels
+
+- GitHub: the [releases page](https://github.com/ElyDotDev/windows-kill/releases)
+- npm: `windows-kill`
+- PyPI: `windows-kill`
+- crates.io: `windows-kill`
+- NuGet: `WindowsKill`
+- Maven Central: `io.github.elydotdev:windows-kill`
+- PowerShell Gallery: `WindowsKill`
+- Go: `github.com/ElyDotDev/windows-kill/bindings/go/v4`
+
+A package under another name that bundles windows-kill isn't published by this project. To check that a file was built by this repository's release workflow, run `gh attestation verify <file> --repo ElyDotDev/windows-kill`. It covers the release zips, the npm package (`.tgz`), the Python wheels, the NuGet package (`.nupkg`) and `SHA256SUMS.txt`. npm and PyPI also show their own attestations for each version.
+
 ## Supported versions
 
 | Version | Supported |

@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Documentation
+- The packages' registry pages link to their release's tag, not `develop`, and npm's 0.3 deprecation warnings link to its upgrade table. README lists every exit code of the command line, says what stays stable in 4.x (exit codes, options, `--json` keys), and that a search has no list of system processes; ROADMAP rules out suspend and resume, and says how a later 4.x may raise a package's minimum runtime; the Java README says Ctrl+Break makes a JVM print a thread dump; `docs/comparison.md` covers PsKill; SECURITY.md lists the official packages and how to verify a release file.
+
 ## 4.0.0-beta.23
 
 Still a beta: details may change before 4.0.0.
