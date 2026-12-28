@@ -4,7 +4,7 @@ an AppContainer process that Windows starts through PSEC), sent from outside the
 case outside it runs on the host too, with no container, as the control. Windows only, in a logged-on user's desktop
 session. See README.md in this folder.
 
-  powershell -ExecutionPolicy Bypass -File mxc.ps1 [-Mxc C:\mxc\x64\wxc-exec.exe] [-Only <regex on the case names>]
+  powershell -ExecutionPolicy Bypass -File mxc.ps1 [-Mxc C:\wk\mxc\x64\wxc-exec.exe] [-Only <regex on the case names>]
 
 It signals only processes that it started: a probe it starts itself, or the probe that wxc-exec starts for it, by the
 PID that probe writes to its own log, and only once Windows confirms that wxc-exec is that process's parent. Inside
@@ -12,7 +12,7 @@ the container, the probe signals only the child it started. Each case then ends 
 wxc-exec, whose job object ends whatever still runs in the container. Writes results.txt here, and each case's files
 in logs\.
 #>
-param([string]$Mxc = 'C:\mxc\x64\wxc-exec.exe', [string]$Only = '.')
+param([string]$Mxc = 'C:\wk\mxc\x64\wxc-exec.exe', [string]$Only = '.')
 
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
