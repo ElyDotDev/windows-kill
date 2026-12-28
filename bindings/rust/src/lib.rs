@@ -1089,7 +1089,7 @@ pub fn kill_matching(m: &Match, signal: Signal, options: &Options) -> Result<Kil
     tree_result(entries, &t, 0)
 }
 
-/// The library's version, as written in its header: "4.0.0-beta.23".
+/// The library's version, as written in its header: "4.0.0-beta.24".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
 }

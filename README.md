@@ -39,7 +39,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
 
-4.0.0 is in beta (4.0.0-beta.23), so details may still change before the final release.
+4.0.0 is in beta (4.0.0-beta.24), so details may still change before the final release.
 
 **Why the releases go from beta.8 to beta.20:** we had said that releases from beta.9 on would be code-signed. Signing isn't ready yet, so we didn't publish beta.9 to beta.19. Beta.20 includes everything in them, and it isn't signed either; see the [code signing policy](#code-signing-policy).
 
@@ -177,7 +177,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_open_matching` finds processes by name, path, folder, command line text or listening TCP port, as held handles, and never returns the caller or its ancestors (see [By name, port or folder](#by-name-port-or-folder)); more than one is refused unless `WK_MATCH_ALL` is set. `wk_send_matching` sends a signal to each, with a wait and a force by one deadline for all.
 - `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.
 - `wk_set_trace` gives the debug trace (`WK_FLAG_DEBUG_TRACE`, a line per attempt) to a function of yours instead of stderr, for a GUI program or a service. Its comment in the header says what that function may not do, and how long to keep what it uses. In C++ it is `wk::set_trace`; each language package has its own (`set_trace`, `setTrace` or `SetTrace`), and PowerShell's `-Trace` puts each line on the information stream.
-- `wk_version_string()` returns the version, such as `4.0.0-beta.23`.
+- `wk_version_string()` returns the version, such as `4.0.0-beta.24`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
 
