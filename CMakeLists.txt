@@ -269,7 +269,10 @@ if(WK_BUILD_TESTS)
     target_compile_definitions(wk_cli_text_test PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
     add_test(NAME cli_text_not_looked COMMAND wk_cli_text_test)
     set_tests_properties(cli_text_not_looked PROPERTIES PASS_REGULAR_EXPRESSION
-        "^Error: can't look for children started later, so some may still be running \\(win32 error 8\\)\\.[\r\n]+$")
+        "^Error: can't look for children started later, so some may still be running \\(win32 error 8\\)\\.[\r\n]+Error: the target runs in another session, and a window in another session can't be reached from this one \\(nor can --allow-thread-quit reach it\\)\\. Run windows-kill in that session to close it with -SIGTERM\\. From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or -SIGCLOSE\\.[\r\n]+$")
+    add_test(NAME cli_text_service_forced COMMAND wk_cli_text_test service)
+    set_tests_properties(cli_text_service_forced PROPERTIES PASS_REGULAR_EXPRESSION
+        "^Error: could not stop service x: system error \\(win32 error 8\\)\\.[\r\n]+Service x had not stopped after 100 ms: its process was ended\\.[\r\n]+$")
 
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)

@@ -99,7 +99,7 @@ bool resolve_options(const wk_options* opts, wk_signal sig, std::uint32_t& metho
  * rank and a string. Update it when adding a reason, and tests/vectors/result-names.json, which every
  * package's tests check their names against.
  */
-constexpr wk_reason kLastReason = WK_REASON_ROUTINE_MISMATCH;
+constexpr wk_reason kLastReason = WK_REASON_OTHER_SESSION;
 
 /*
  * How specific a reason is: higher wins when several methods report one, so the most specific

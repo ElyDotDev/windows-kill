@@ -65,12 +65,12 @@ public enum KillStatus
     NotAttached = 4,
     /// <summary>Every enabled method failed before delivering; <see cref="WindowsKillException.Reason"/> says why.</summary>
     MethodUnavailable = 5,
-    /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>). The signal may have been
-    /// sent: see <see cref="WindowsKillException"/>.</summary>
+    /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>), or a status this version
+    /// doesn't know. The signal may have been sent: see <see cref="WindowsKillException"/>.</summary>
     System = 6,
 }
 
-/// <summary>Why no method could deliver the signal.</summary>
+/// <summary>Why no method could deliver the signal. One this version doesn't know keeps the library's number.</summary>
 public enum KillReason
 {
     /// <summary>No reason given.</summary>
@@ -91,6 +91,10 @@ public enum KillReason
     OthersOnConsole = 7,
     /// <summary>The Ctrl handler routine is not at the same address in the target.</summary>
     RoutineMismatch = 8,
+    /// <summary><see cref="Signal.Term"/> found no window, and the target runs in another session (sent from a
+    /// service, SSH or a scheduled task in session 0), whose windows can't be reached from this one. Added in
+    /// 4.0.0-beta.23; before, <see cref="NoWindow"/>.</summary>
+    OtherSession = 9,
 }
 
 /// <summary>How to send, and what to do after. The defaults send with the default methods and don't wait.</summary>
@@ -321,7 +325,7 @@ public sealed class WindowsKillException : Exception
     internal WindowsKillException(KillStatus status, int processId, KillReason reason, int win32Error, KillResult? result = null)
         : base(Describe(status, processId, reason, win32Error))
     {
-        Status = status;
+        Status = status is > 0 and < KillStatus.System ? status : KillStatus.System; // new statuses are only errors
         ProcessId = processId;
         Reason = reason;
         Win32Error = win32Error;
@@ -429,7 +433,7 @@ public sealed record KillTreeResult
 [SupportedOSPlatform("windows")]
 public static class ProcessKiller
 {
-    /// <summary>The library's version, as written in its header: "4.0.0-beta.23".</summary>
+    /// <summary>The library's version, as written in its header: "4.0.0-beta.24".</summary>
     public static string LibraryVersion => Native.Text(Native.wk_version_string());
 
     // Checked before the first send: another version's DLL would misread the structs.

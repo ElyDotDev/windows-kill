@@ -1,6 +1,6 @@
 {
     "version": "@VERSION@",
-    "description": "Send signals to Windows processes by PID, like POSIX kill (Ctrl+C, Ctrl+Break, close, terminate).",
+    "description": "Send signals to Windows processes by PID, like POSIX kill (Ctrl+C, Ctrl+Break, close, shutdown, terminate).",
     "homepage": "https://github.com/ElyDotDev/windows-kill",
     "license": "MIT",
     "notes": "Ctrl+C and Ctrl+Break go to the target process only. Run 'windows-kill -h' for the options.",

@@ -22,5 +22,5 @@ i686-w64-mingw32-g++ "${cxx[@]:1}" -o "$to/bin/wk_isolation_probe_x86.exe" "$her
 # The window case's target: the integration tests' own GUI child.
 "${cxx[@]}" -mwindows -o "$to/bin/wk_gui_child.exe" "$repo/tests/integration/gui_child.cpp"
 cp "$bins"/powershell-bins/x64/*.exe "$to/bin/"
-cp "$here"/{mxc,admin-protection,blocked-helper,blocked-policy}.ps1 "$here/OwnProbe.cs" "$to/"
+cp "$here"/{mxc,admin-protection,container,blocked-helper,blocked-policy}.ps1 "$here/OwnProbe.cs" "$to/"
 echo "ready in $to"
