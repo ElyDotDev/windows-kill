@@ -37,6 +37,13 @@ if (-not $vsYear) { throw "Visual Studio version $vsMajor is not known to this s
 $generator = "Visual Studio $vsMajor $vsYear"
 $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 if (-not (Test-Path $cmake)) { $cmake = 'cmake' }
+# dumpbin for the import check below: this machine's own, else the x64 one (emulated on ARM64).
+$native = @{ AMD64 = 'x64'; ARM64 = 'arm64'; x86 = 'x86' }[$env:PROCESSOR_ARCHITECTURE]
+$dumpbin = foreach ($hostDir in @("Host$native\$native", 'Hostx64\x64')) {
+    & $vswhere -latest -products * -find "VC\Tools\MSVC\**\bin\$hostDir\dumpbin.exe"
+}
+$dumpbin = @($dumpbin | Where-Object { $_ })[0]
+if (-not $dumpbin) { throw 'No dumpbin.exe found in Visual Studio (vswhere).' }
 
 $platform = @{ x86 = 'Win32'; x64 = 'x64'; arm64 = 'ARM64' }
 $ok = $true
@@ -54,5 +61,13 @@ foreach ($a in @('x86', 'x64', 'arm64') | Where-Object { $Arch -contains $_ }) {
     & $cmake --build $dir --config Release --parallel *>> $log
     if ($LASTEXITCODE -ne 0) { "build failed for $a" | Tee-Object -FilePath $log -Append; $ok = $false; continue }
     "built $a" | Tee-Object -FilePath $log -Append
+    # A shipped binary that imports user32.dll can't start where Win32k is off (scripts/check.sh checks MinGW's too).
+    foreach ($exe in @(Get-ChildItem (Join-Path $dir 'Release') -File | Where-Object { $_.Name -in 'windows_kill.dll', 'windows-kill.exe' -or $_.Name -like 'wk-helper-*.exe' })) {
+        $imports = & $dumpbin /nologo /imports $exe.FullName
+        if ($LASTEXITCODE -ne 0) { "dumpbin failed on $($exe.Name)" | Tee-Object -FilePath $log -Append; $ok = $false; continue }
+        $dlls = @($imports | Where-Object { $_ -match '^    \S+\.dll$' } | ForEach-Object { $_.Trim() })
+        "imports $a\$($exe.Name): $($dlls -join ' ')" | Tee-Object -FilePath $log -Append
+        if ($dlls -contains 'user32.dll') { "$a\$($exe.Name) imports user32.dll" | Tee-Object -FilePath $log -Append; $ok = $false }
+    }
 }
 if ($ok) { 'BUILD DONE' | Tee-Object -FilePath $log -Append } else { 'BUILD FAILED' | Tee-Object -FilePath $log -Append; exit 1 }
