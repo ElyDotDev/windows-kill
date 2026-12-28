@@ -583,7 +583,8 @@ function Step-Case([hashtable]$case) {
         elseif ($case.ready -is [scriptblock]) { $ready = & $case.ready $case }
         elseif ($case.ready) { $ready = $seconds -ge $case.ready }
         else { $ready = Test-Path "$($case.log).ready" }
-        if ($ready -and -not $gone) {
+        # Without a send (its target does the sending), it may be over already: no failure to start.
+        if ($ready -and (-not $gone -or -not $case.send)) {
             $case.state = 'ready'
             $case.since.Restart()
         } elseif ($gone -or $seconds -gt 60) {
