@@ -123,6 +123,14 @@ struct TreeRequest {
     bool collect = false; /* the trace's lines into the outcome */
 };
 
+/* wk_send_matching's: the search's texts (empty and not set: NULL, "any"), port and WK_MATCH_* flags. */
+struct MatchingRequest : TreeRequest {
+    std::wstring texts[4]; /* name, path, directory, command line */
+    bool set[4] = {};
+    uint32_t port = 0;
+    uint32_t match_flags = 0;
+};
+
 struct ServiceRequest {
     uint32_t pid = 0; /* run_safely's: the service's process isn't known before */
     std::wstring name;
@@ -203,6 +211,32 @@ TreeOutcome run_tree(const TreeRequest& request) {
     if (tree.status == WK_OK && entries != nullptr) {
         out.count = tree.count;
     }
+    return out;
+}
+
+/* wk_send_matching: the search, then each match sent the signal through the handle it holds; the entries come with
+   WK_ERR_SEVERAL_MATCHES too, to say which processes match. */
+TreeOutcome run_matching(const MatchingRequest& request) {
+    const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, 0);
+    wk_match m{};
+    m.struct_size = sizeof(wk_match);
+    m.flags = request.match_flags;
+    m.port = request.port;
+    const wchar_t** fields[4] = {&m.name, &m.path, &m.directory, &m.command_line};
+    for (int i = 0; i < 4; ++i) {
+        *fields[i] = request.set[i] ? request.texts[i].c_str() : nullptr;
+    }
+    TreeOutcome out;
+    wk_process_result* entries = nullptr;
+    wk_tree_result tree{};
+    tree.entry_size = sizeof(wk_process_result); /* the array is indexed */
+    wk_send_matching(&m, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr, &entries,
+                     &tree);
+    out.entries.reset(entries);
+    out.status = tree.status;
+    out.win32_error = tree.win32_error;
+    out.unopened = tree.unopened;
+    out.count = entries != nullptr ? tree.count : 0;
     return out;
 }
 
@@ -682,6 +716,165 @@ napi_value js_tree(napi_env env, napi_callback_info info) {
     return tree_to_js(env, run_safely(run_tree, request));
 }
 
+/* A search's text: an empty `out` for null, so the field is NULL ("any"); false for anything but null or a string. */
+bool get_optional_text(napi_env env, napi_value value, std::wstring* out, bool* set) {
+    napi_valuetype type = napi_undefined;
+    size_t length = 0;
+    *set = false;
+    if (napi_typeof(env, value, &type) != napi_ok) {
+        return false;
+    }
+    if (type == napi_null) {
+        return true;
+    }
+    if (type != napi_string || napi_get_value_string_utf16(env, value, nullptr, 0, &length) != napi_ok) {
+        return false;
+    }
+    out->resize(length + 1);
+    *set = true;
+    return napi_get_value_string_utf16(env, value, reinterpret_cast<char16_t*>(out->data()), length + 1, &length) ==
+           napi_ok;
+}
+
+/* A handle wk_open_matching opened, held by a JavaScript object: closeMatched closes it, or the GC does. */
+struct Held {
+    HANDLE process;
+};
+
+void finalize_held(napi_env, void* data, void*) {
+    auto* held = static_cast<Held*>(data);
+    if (held->process != nullptr) {
+        CloseHandle(held->process);
+    }
+    delete held;
+}
+
+/* wk_open_matching(name, path, directory, commandLine, port, flags): { status, unopened, processes: [{ pid, held }] }.
+ */
+napi_value js_find(napi_env env, napi_callback_info info) {
+    size_t argc = 6;
+    napi_value argv[6];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    std::wstring texts[4];
+    bool set[4] = {};
+    wk_match m{};
+    m.struct_size = sizeof(wk_match);
+    try {
+        bool ok = argc == 6 && get_uint32(env, argv[4], &m.port) && get_uint32(env, argv[5], &m.flags);
+        for (int i = 0; ok && i < 4; ++i) {
+            ok = get_optional_text(env, argv[i], &texts[i], &set[i]);
+        }
+        if (!ok) {
+            return throw_type_error(env, "windows-kill: bad arguments to the native find");
+        }
+        const wchar_t** fields[4] = {&m.name, &m.path, &m.directory, &m.command_line};
+        for (int i = 0; i < 4; ++i) {
+            *fields[i] = set[i] ? texts[i].c_str() : nullptr;
+        }
+        std::vector<void*> handles(16);
+        uint32_t count = 0;
+        uint32_t unopened = 0;
+        wk_status status = WK_OK;
+        for (int attempt = 0;; ++attempt) {
+            status = wk_open_matching(&m, handles.data(), static_cast<uint32_t>(handles.size()), &count, &unopened);
+            if (status != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
+                break;
+            }
+            handles.assign(static_cast<size_t>(count) + 16, nullptr); /* the list may grow meanwhile */
+        }
+        if (status != WK_OK) {
+            count = 0;
+        }
+        napi_value object;
+        napi_value list;
+        WK_NAPI(napi_create_object(env, &object));
+        WK_NAPI(napi_create_array_with_length(env, count, &list));
+        bool built = set_number(env, object, "status", status) && set_number(env, object, "unopened", unopened);
+        for (uint32_t i = 0; i < count; ++i) {
+            auto* held = new Held{static_cast<HANDLE>(handles[i])};
+            napi_value external;
+            napi_value process;
+            if (napi_create_external(env, held, finalize_held, nullptr, &external) != napi_ok) {
+                finalize_held(env, held, nullptr);
+                built = false;
+            }
+            built = built && napi_create_object(env, &process) == napi_ok &&
+                    set_number(env, process, "pid", GetProcessId(held->process)) &&
+                    napi_set_named_property(env, process, "held", external) == napi_ok &&
+                    napi_set_element(env, list, i, process) == napi_ok;
+            for (uint32_t j = i + 1; !built && j < count; ++j) {
+                CloseHandle(static_cast<HANDLE>(handles[j])); /* not handed out: nothing else closes them */
+            }
+            if (!built) {
+                return nullptr;
+            }
+        }
+        WK_NAPI(napi_set_named_property(env, object, "processes", list));
+        return built ? object : nullptr;
+    } catch (const std::bad_alloc&) {
+        napi_throw_error(env, nullptr, "windows-kill: out of memory");
+        return nullptr;
+    }
+}
+
+/*
+ * wk_send_matching(name, path, directory, commandLine, port, matchFlags, sig, methods, flags, closeEndMs, waitMs,
+ * forceAfterMs, async, cancelled?, collect?): as tree's outcome, or with async a promise of it.
+ */
+napi_value js_send_matching(napi_env env, napi_callback_info info) {
+    size_t argc = 15;
+    napi_value argv[15]; /* filled with undefined past argc */
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    MatchingRequest request;
+    uint32_t sig = 0;
+    bool async = false;
+    bool cancelled = false;
+    request.opts.struct_size = sizeof(wk_options);
+    try {
+        bool ok = argc >= 13 && get_uint32(env, argv[4], &request.port) &&
+                  get_uint32(env, argv[5], &request.match_flags) && get_uint32(env, argv[6], &sig) &&
+                  get_uint32(env, argv[7], &request.opts.methods) && get_uint32(env, argv[8], &request.opts.flags) &&
+                  get_uint32(env, argv[9], &request.opts.close_end_ms) && get_wait(env, argv[10], &request.wait_ms) &&
+                  get_wait(env, argv[11], &request.force_after_ms) && get_bool(env, argv[12], &async) &&
+                  (!async || get_bool(env, argv[13], &cancelled)) && get_optional_bool(env, argv[14], &request.collect);
+        for (int i = 0; ok && i < 4; ++i) {
+            ok = get_optional_text(env, argv[i], &request.texts[i], &request.set[i]);
+        }
+        if (!ok) {
+            return throw_type_error(env, "windows-kill: bad arguments to the native sendMatching");
+        }
+    } catch (const std::bad_alloc&) {
+        napi_throw_error(env, nullptr, "windows-kill: out of memory");
+        return nullptr;
+    }
+    request.sig = static_cast<wk_signal>(sig);
+    if (async) {
+        if (!make_cancel(env, request, cancelled)) {
+            return nullptr;
+        }
+        return start_job<MatchingRequest, TreeOutcome, run_matching, tree_to_js>(env, request,
+                                                                                 "windows-kill:sendMatching");
+    }
+    return tree_to_js(env, run_safely(run_matching, request));
+}
+
+/* Closes the handle of a { held } from find; again does nothing. */
+napi_value js_close_matched(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    void* data = nullptr;
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    if (argc != 1 || napi_get_value_external(env, argv[0], &data) != napi_ok) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native closeMatched");
+    }
+    auto* held = static_cast<Held*>(data);
+    if (held->process != nullptr) {
+        CloseHandle(held->process);
+        held->process = nullptr;
+    }
+    return nullptr;
+}
+
 napi_value js_version(napi_env env, napi_callback_info) {
     napi_value v;
     WK_NAPI(napi_create_string_utf8(env, wk_version_string(), NAPI_AUTO_LENGTH, &v));
@@ -772,6 +965,9 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
         {"exists", nullptr, js_exists, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"explain", nullptr, js_explain, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"enableTrace", nullptr, js_enable_trace, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"find", nullptr, js_find, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"sendMatching", nullptr, js_send_matching, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"closeMatched", nullptr, js_close_matched, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"version", nullptr, js_version, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"reasonString", nullptr, js_reason_string, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"cli", nullptr, js_cli, nullptr, nullptr, nullptr, napi_enumerable, nullptr},

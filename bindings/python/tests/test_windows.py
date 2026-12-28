@@ -19,6 +19,7 @@ from helpers import (
     IS_WINDOWS,
     NO_SUCH_PID,
     PYTHON,
+    STAYS,
     cleanup,
     logged,
     scratch,
@@ -502,3 +503,29 @@ def test_stop_service_of_a_missing_service() -> None:
     assert result.status == "no-such-process"
     assert result.method is None, "nothing was asked"
     assert result.win32_error == 1060
+
+
+def test_find_and_kill_matching_reach_only_the_processes_started_here(pids: list[int]) -> None:
+    # A token only these processes' command lines hold: a search never names a common program.
+    token = f"wk-match-{os.getpid()}-{time.monotonic_ns()}"
+    for _ in range(2):
+        process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+        pids.append(process.pid)
+    found = wk.find(command_line=token)
+    assert sorted(p.pid or 0 for p in found) == sorted(pids)
+    for p in found:
+        p.close()
+        assert p.pid is None
+    with pytest.raises(wk.WindowsKillError) as refused:
+        wk.kill_matching("SIGKILL", command_line=token)
+    assert refused.value.code == "ERR_WINDOWS_KILL_SEVERAL_MATCHES"
+    assert isinstance(refused.value.result, wk.KillTreeResult)
+    assert refused.value.result.list_status == "several-matches"
+    assert sorted(p.pid for p in refused.value.result.processes) == sorted(pids)  # which match, nothing sent
+    assert all(is_running(pid) for pid in pids)  # nothing was sent
+    result = wk.kill_matching("SIGKILL", command_line=token, all=True, wait=10)
+    assert result.ok
+    assert sorted(e.pid for e in result.processes) == sorted(pids)
+    assert wk.find(command_line=token) == []
+    with pytest.raises(ProcessLookupError):
+        wk.kill_matching("SIGKILL", command_line=token)

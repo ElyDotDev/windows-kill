@@ -16,7 +16,11 @@ pub const WK_ERR_NOT_ATTACHED: wk_status = 4;
 pub const WK_ERR_METHOD_UNAVAILABLE: wk_status = 5;
 pub const WK_ERR_SYSTEM: wk_status = 6;
 pub const WK_REQUESTED: wk_status = 7;
+pub const WK_ERR_BUFFER_TOO_SMALL: wk_status = 8;
 pub const WK_ERR_CANCELLED: wk_status = 9;
+pub const WK_ERR_PROTECTED_MATCH: wk_status = 10;
+pub const WK_ERR_ANCESTORS_UNKNOWN: wk_status = 11;
+pub const WK_ERR_SEVERAL_MATCHES: wk_status = 12;
 
 pub const WK_SIGBREAK: wk_signal = 21;
 pub const WK_SIGINT: wk_signal = 2;
@@ -52,6 +56,19 @@ pub const WK_MAX_WAIT: u32 = 0xFFFF_FFFE;
 pub const WK_TREE_DESCENDANTS_ONLY: u32 = 0x01;
 pub const WK_TREE_END_BATCH_PROMPT: u32 = 0x02;
 pub const WK_CLOSE_END_MS_MAX: u32 = 3_600_000;
+pub const WK_MATCH_ALLOW_UNKNOWN_ANCESTORS: u32 = 0x01;
+pub const WK_MATCH_ALL: u32 = 0x02;
+
+#[repr(C)]
+pub struct wk_match {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub port: u32,
+    pub name: *const u16,
+    pub path: *const u16,
+    pub directory: *const u16,
+    pub command_line: *const u16,
+}
 
 #[repr(C)]
 pub struct wk_options {
@@ -211,6 +228,22 @@ extern "C" {
     pub fn wk_process_exists(pid: u32, result: *mut wk_result) -> wk_status;
     pub fn wk_explain(pid: u32, sig: wk_signal, opts: *const wk_options, explanation: *mut wk_explanation)
         -> wk_status;
+    pub fn wk_open_matching(
+        m: *const wk_match,
+        handles: *mut *mut c_void,
+        capacity: u32,
+        count: *mut u32,
+        unopened: *mut u32,
+    ) -> wk_status;
+    pub fn wk_send_matching(
+        m: *const wk_match,
+        sig: wk_signal,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        cancel: *mut wk_cancel,
+        entries: *mut *mut wk_process_result,
+        result: *mut wk_tree_result,
+    ) -> wk_status;
     pub fn wk_free_results(entries: *mut wk_process_result);
     pub fn wk_cancel_create() -> *mut wk_cancel;
     pub fn wk_cancel_set(cancel: *mut wk_cancel);

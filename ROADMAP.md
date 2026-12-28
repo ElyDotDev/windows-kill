@@ -8,7 +8,6 @@ The first stable release of the rewrite: the C library, the command line, and th
 
 Also planned for 4.0.0, but not certain, as some designs aren't settled yet. Each new feature is opt-in.
 
-- Choosing targets by name, port, path, folder or command line in the packages: in the C library (`wk_open_matching`) and the command line (with `-` for PIDs from stdin) since 4.0.0-beta.22.
 - More recipes: kiosk and SCADA restarts, task runners that wait for their tree, services' child processes.
 
 ## After 4.0.0

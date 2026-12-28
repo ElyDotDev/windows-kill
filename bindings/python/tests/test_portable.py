@@ -1389,8 +1389,11 @@ def _kebab(c_name: str) -> str:
 
 def test_the_vectors_are_the_headers_values() -> None:
     header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
-    block = header[header.index("WK_OK = 0") : header.index("WK_ERR_BUFFER_TOO_SMALL")]
+    start = header.index("WK_OK = 0")
+    block = header[start : header.index("};", start)]
     statuses = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_(?:ERR_)?([A-Z_]+) = (\d+)", block)}
+    for left_out in (8, 9):  # buffer too small and cancelled: see the vectors' comment
+        del statuses[left_out]
     reasons = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_REASON_([A-Z_]+) = (\d+)", header)}
     assert _vectors() == {"statuses": statuses, "reasons": {v: n for v, n in reasons.items() if v != 0}}
 
@@ -1398,7 +1401,7 @@ def test_the_vectors_are_the_headers_values() -> None:
 def test_the_package_names_every_status_and_reason_as_the_vectors_do() -> None:
     vectors = _vectors()
     assert {v: _api._STATUS_NAMES[v] for v in vectors["statuses"]} == vectors["statuses"]
-    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 1  # and 8, buffer too small, as "system"
+    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 2  # and 8 and 9, as "system"
     assert {v: _api._REASON_NAMES[v] for v in vectors["reasons"]} == vectors["reasons"]
     assert len(_api._REASON_NAMES) == len(vectors["reasons"]) + 1  # and 0, none
 
@@ -1412,9 +1415,8 @@ def test_the_command_line_json_names_are_the_vectors() -> None:
         return re.findall(r'"([a-z-]+)"', body[: body.index("};")])
 
     vectors = _vectors()
-    assert keys("status_key")[: len(vectors["statuses"])] == [
-        vectors["statuses"][v] for v in sorted(vectors["statuses"])
-    ]
+    in_c = keys("status_key")
+    assert {v: in_c[v] for v in vectors["statuses"]} == vectors["statuses"]
     assert keys("reason_key") == [vectors["reasons"][v] for v in sorted(vectors["reasons"])]
 
 
@@ -1430,7 +1432,7 @@ def test_the_command_lines_print_the_same_help() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
     start = source.index("void print_help() {")
     text = _c_text(source, start, source.index("\n}\n", start))
-    # The searches and -: not in this package yet.
+    # The searches and -: in the package (find, kill_matching), not in its command yet.
     text = re.sub(r"  --name=NAME .*?(?=  --explain )", "", text, flags=re.DOTALL)
     assert text == cli._HELP + "\n"
 
@@ -1467,7 +1469,7 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
         text = _c_text(call.group(1), 0, len(call.group(1)))
         if text.endswith(" Use -h for help.\n"):
             in_c.add(placeholder.sub("{}", text.removesuffix(" Use -h for help.\n")))
-    # The searches and -: not in this package yet.
+    # The searches and -: in the package (find, kill_matching), not in its command yet.
     not_yet: tuple[str, ...] = ("A search ", "--all ", "--allow-unknown-ancestors ", "{} needs a value")
     not_yet += ("Invalid pid on stdin", "No pid on stdin", "Invalid {} (use 1 to 65535)", "--explain explains")
     not_yet += ("Too many pids on stdin", "Invalid text in ")

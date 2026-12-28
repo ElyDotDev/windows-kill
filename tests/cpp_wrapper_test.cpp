@@ -258,7 +258,21 @@ void test_open_matching_errors() {
         std::fprintf(stderr, "open_matching: %s\n", e.what());
     }
     CHECK(empty);
+    threw = false;
+    try {
+        (void)wk::send_matching(m, wk::signal::sigint); /* no match: nothing sent */
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::no_such_process;
+    }
+    CHECK(threw);
 #endif
+    threw = false;
+    try {
+        (void)wk::send_matching(wk::match{}, wk::signal::sigint);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
 }
 
 /* A cancel that can't be made throws with wk_cancel_create's error. */

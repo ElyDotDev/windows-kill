@@ -366,6 +366,39 @@ Describe 'Send-ProcessSignal' {
         }
     }
 
+    It 'searches by -CommandLine, refuses several matches without -All, and signals them with it' {
+        # A token only these processes' command lines hold: a search never names a common program.
+        $token = "wk-match-$PID-$([guid]::NewGuid().ToString('N'))"
+        $targets = 1..2 | ForEach-Object {
+            $info = [System.Diagnostics.ProcessStartInfo]::new('cmd', "/d /c ping -n 30 127.0.0.1 >nul & rem $token")
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $p = [System.Diagnostics.Process]::Start($info)
+            $script:started.Add($p)
+            $p
+        }
+        $ids = @($targets.Id | Sort-Object)
+        $err = $null
+        Send-ProcessSignal -CommandLine $token -Signal SIGKILL -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].FullyQualifiedErrorId | Should -BeLike 'WindowsKill.Exit9*'
+        $err[0].TargetObject.ListStatus | Should -Be 'several-matches'
+        @($err[0].TargetObject.Matches | Sort-Object) | Should -Be $ids
+        $targets | ForEach-Object { $_.HasExited | Should -BeFalse } # nothing was sent
+        # -Tree: each cmd.exe and its ping, through the handles the search holds.
+        $result = Send-ProcessSignal -CommandLine $token -All -Tree -Signal SIGKILL -Wait 10
+        $result.Ok | Should -BeTrue
+        @($result.Matches | Sort-Object) | Should -Be $ids
+        $result.Results | ForEach-Object { $_.Ok | Should -BeTrue }
+        $targets | ForEach-Object { $_.WaitForExit(5000) | Should -BeTrue }
+        Send-ProcessSignal -CommandLine $token -Signal SIGKILL -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
+    It 'refuses a search with no text or port, and a quote in a text' {
+        { Send-ProcessSignal -All -Signal SIGINT } | Should -Throw '*at least one of*'
+        { Send-ProcessSignal -Name 'a"b' -Signal SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+    }
+
     It 'does nothing with -WhatIf' {
         $target = Start-Target
         Send-ProcessSignal $target.Id SIGKILL -WhatIf | Should -BeNullOrEmpty
