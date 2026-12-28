@@ -60,7 +60,8 @@ namespace {
  * method calls it, and only for WK_SIGTERM. Loaded once, from System32 only, and kept loaded.
  */
 struct User32 {
-    DWORD error = 0; /* why it couldn't be loaded; 0 once every function below is there */
+    bool loaded = false; /* every function below is there */
+    DWORD error = 0;     /* when not loaded: why */
     decltype(&::EnumWindows) enum_windows = nullptr;
     decltype(&::GetWindowThreadProcessId) get_window_thread_process_id = nullptr;
     decltype(&::IsWindowVisible) is_window_visible = nullptr;
@@ -87,23 +88,26 @@ INIT_ONCE g_user32_once = INIT_ONCE_STATIC_INIT; /* at the first WK_SIGTERM, nev
 BOOL CALLBACK load_user32(PINIT_ONCE /*once*/, PVOID /*parameter*/, PVOID* /*context*/) {
     User32& u = g_user32;
     const HMODULE module = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    const bool all = module != nullptr && find(module, "EnumWindows", u.enum_windows) &&
-                     find(module, "GetWindowThreadProcessId", u.get_window_thread_process_id) &&
-                     find(module, "IsWindowVisible", u.is_window_visible) && find(module, "GetWindow", u.get_window) &&
-                     find(module, "GetClassNameW", u.get_class_name) && find(module, "PostMessageW", u.post_message) &&
-                     find(module, "SendMessageTimeoutW", u.send_message_timeout) &&
-                     find(module, "SendNotifyMessageW", u.send_notify_message) &&
-                     find(module, "PostThreadMessageW", u.post_thread_message) &&
-                     find(module, "GetThreadDesktop", u.get_thread_desktop) &&
-                     find(module, "SetThreadDesktop", u.set_thread_desktop) &&
-                     find(module, "PeekMessageW", u.peek_message) &&
-                     find(module, "MsgWaitForMultipleObjects", u.msg_wait_for_multiple_objects);
-    if (!all) {
+    if (module == nullptr) {
         u.error = GetLastError();
-        if (u.error == 0) {
-            u.error = ERROR_DLL_INIT_FAILED;
-        }
+        return TRUE;
     }
+    u.error = ERROR_PROC_NOT_FOUND; /* read only if one is missing */
+    bool all = true;                /* & and not &&: no branch for each, which would never be taken */
+    all &= find(module, "EnumWindows", u.enum_windows);
+    all &= find(module, "GetWindowThreadProcessId", u.get_window_thread_process_id);
+    all &= find(module, "IsWindowVisible", u.is_window_visible);
+    all &= find(module, "GetWindow", u.get_window);
+    all &= find(module, "GetClassNameW", u.get_class_name);
+    all &= find(module, "PostMessageW", u.post_message);
+    all &= find(module, "SendMessageTimeoutW", u.send_message_timeout);
+    all &= find(module, "SendNotifyMessageW", u.send_notify_message);
+    all &= find(module, "PostThreadMessageW", u.post_thread_message);
+    all &= find(module, "GetThreadDesktop", u.get_thread_desktop);
+    all &= find(module, "SetThreadDesktop", u.set_thread_desktop);
+    all &= find(module, "PeekMessageW", u.peek_message);
+    all &= find(module, "MsgWaitForMultipleObjects", u.msg_wait_for_multiple_objects);
+    u.loaded = all;
     return TRUE;
 }
 
@@ -483,9 +487,9 @@ Outcome check(const Request& request, Ask& ask, HiddenScan& hidden) {
         return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
     }
     /* Without user32 (Win32k turned off here) no window shows: a console program still gets its close event. */
-    const DWORD no_user32 = user32().error;
+    const bool windows = user32().loaded;
     Scan scan{request.pid, 0, 0, 0};
-    if (no_user32 == 0) {
+    if (windows) {
         user32().enum_windows(count_close, reinterpret_cast<LPARAM>(&scan));
     }
     if (scan.owned != 0) {
@@ -506,8 +510,8 @@ Outcome check(const Request& request, Ask& ask, HiddenScan& hidden) {
     }
     if (!console) {
         /* A GUI program's windows, and WM_QUIT to its threads, are out of reach of a process without Win32k. */
-        return no_user32 != 0 ? Outcome{Attempt::NotAttempted, no_user32, WK_REASON_NO_WINDOW}
-                              : check_hidden(request, ask, hidden);
+        return windows ? check_hidden(request, ask, hidden)
+                       : Outcome{Attempt::NotAttempted, user32().error, WK_REASON_NO_WINDOW};
     }
     if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
