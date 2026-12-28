@@ -20,8 +20,8 @@ ROOT = os.path.join("..", "..")
 class WindowsKillConan(ConanFile):
     name = "windows-kill"
     description = (
-        "Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process or process "
-        "tree, wait for it to exit, and end it if it hasn't."
+        "Send Ctrl+C, Ctrl+Break, the console close or shutdown event, or a window close to a Windows "
+        "process or process tree, wait for it to exit, and end it if it hasn't."
     )
     license = "MIT"
     url = "https://github.com/ElyDotDev/windows-kill"

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -43,6 +44,34 @@ public sealed class ProcessKillerTests : IDisposable
     private Process Ping() => StartPing("ping", "-n 30 127.0.0.1");
 
     private Process CmdWithPing() => StartPing("cmd", "/d /c ping -n 30 127.0.0.1");
+
+    // Searches look only for a token these processes' command lines hold, never for a common program.
+    [Fact]
+    public void FindAndKillMatchingReachOnlyTheProcessesStartedHere()
+    {
+        var token = $"wk-match-{Environment.ProcessId}-{Guid.NewGuid():N}";
+        var started = new[] { Start("cmd", $"/d /c ping -n 30 127.0.0.1 >nul & rem {token}"), Start("cmd", $"/d /c ping -n 30 127.0.0.1 >nul & rem {token}") };
+        var ids = new[] { started[0].Id, started[1].Id };
+        Array.Sort(ids);
+        var match = new ProcessMatch { CommandLine = token };
+        using (var found = ProcessKiller.Find(match))
+        {
+            var foundIds = found.Processes.Select(p => p.ProcessId).Order().ToArray();
+            Assert.Equal(ids, foundIds);
+        }
+
+        var refused = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        Assert.Equal(KillStatus.SeveralMatches, refused.Status);
+        Assert.All(ids, id => Assert.True(ProcessKiller.Exists(id))); // nothing was sent
+
+        var killed = ProcessKiller.KillMatching(match with { All = true }, Signal.Kill, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        Assert.True(killed.Ok);
+        Assert.Equal(ids, killed.Processes.Select(p => p.ProcessId).Order().ToArray());
+        using (var none = ProcessKiller.Find(match))
+            Assert.Empty(none.Processes);
+        var missing = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        Assert.Equal(KillStatus.NoSuchProcess, missing.Status);
+    }
 
     // What a failed test left running, and what that started.
     public void Dispose()
@@ -199,6 +228,19 @@ public sealed class ProcessKillerTests : IDisposable
         var e = Assert.IsType<WindowsKillException>(thrown.InnerException);
         Assert.Equal((KillStatus.System, 8, 1460), (e.Status, e.ProcessId, e.Win32Error));
         Assert.Equal(new KillResult { ProcessId = 8, Method = Methods.Helper, Forced = true, CtrlCIgnored = true }, e.Result);
+    }
+
+    // A status this version doesn't know is System, as the header says to treat it; its reason keeps its number.
+    [Fact]
+    public void AnUnknownStatusIsSystem()
+    {
+        object r = Activator.CreateInstance(typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+ProcessResult", throwOnError: true)!)!;
+        r.GetType().GetField("Status")!.SetValue(r, 99);
+        r.GetType().GetField("Reason")!.SetValue(r, 20);
+        var map = typeof(ProcessKiller).GetMethod("Result", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var thrown = Assert.Throws<TargetInvocationException>(() => map.Invoke(null, new[] { r }));
+        var e = Assert.IsType<WindowsKillException>(thrown.InnerException);
+        Assert.Equal((KillStatus.System, (KillReason)20), (e.Status, e.Reason));
     }
 
     // A service stop that failed names its method once the stop was asked for, and none before that.

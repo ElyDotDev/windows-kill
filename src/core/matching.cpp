@@ -321,6 +321,35 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
 
 wk_status open_matching(const wk_match& match, void** handles, std::uint32_t capacity, std::uint32_t* count,
                         std::uint32_t* unopened) {
+    std::vector<UniqueHandle> found;
+    std::uint32_t not_opened = 0;
+    const wk_status status = wk::core::find_matching(match, found, not_opened);
+    if (status != WK_OK && status != WK_ERR_SEVERAL_MATCHES) {
+        return status;
+    }
+    if (unopened != nullptr) {
+        *unopened = not_opened;
+    }
+    *count = static_cast<std::uint32_t>(found.size());
+    if (status != WK_OK || capacity == 0) {
+        return status; /* only the count was asked for, or several without WK_MATCH_ALL: nothing handed out */
+    }
+    if (found.size() > capacity) {
+        return WK_ERR_BUFFER_TOO_SMALL; /* `count` says how many are needed; nothing is handed out */
+    }
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        handles[i] = found[i].release(); /* the caller's now */
+    }
+    return WK_OK;
+}
+
+#endif
+
+} // namespace
+
+#if defined(_WIN32)
+
+wk_status wk::core::find_matching(const wk_match& match, std::vector<UniqueHandle>& found, std::uint32_t& unopened) {
     Criteria c;
     c.flags = match.flags;
     c.port = match.port;
@@ -337,33 +366,15 @@ wk_status open_matching(const wk_match& match, void** handles, std::uint32_t cap
     if (!c.directory.empty() && c.directory.back() != L'\\') {
         c.directory += L'\\'; /* so that C:\App2 isn't taken for C:\App */
     }
-    std::vector<UniqueHandle> found;
-    std::uint32_t not_opened = 0;
-    const wk_status status = find_matches(c, found, not_opened);
+    unopened = 0;
+    const wk_status status = find_matches(c, found, unopened);
     if (status != WK_OK) {
+        found.clear();
+        unopened = 0;
         return status;
     }
-    if (unopened != nullptr) {
-        *unopened = not_opened;
-    }
-    *count = static_cast<std::uint32_t>(found.size());
-    if (capacity == 0) {
-        return WK_OK; /* only the count was asked for */
-    }
-    if (found.size() > capacity) {
-        return WK_ERR_BUFFER_TOO_SMALL; /* `count` says how many are needed; nothing is handed out */
-    }
-    for (std::size_t i = 0; i < found.size(); ++i) {
-        handles[i] = found[i].release(); /* the caller's now */
-    }
-    return WK_OK;
+    return found.size() > 1 && (c.flags & WK_MATCH_ALL) == 0 ? WK_ERR_SEVERAL_MATCHES : WK_OK;
 }
-
-#endif
-
-} // namespace
-
-#if defined(_WIN32)
 
 void wk::core::read_ancestry(Ancestry& out) {
     out.pids.assign(1, GetCurrentProcessId());
@@ -424,6 +435,26 @@ wk_status wk::core::check_not_protected(const std::vector<std::uint32_t>& pids, 
     return WK_OK;
 }
 
+bool wk::core::valid_match(const wk_match* match, wk_match& out) {
+    if (match == nullptr) {
+        return false;
+    }
+    const std::uint32_t size = match->struct_size == 0 ? WK_MATCH_SIZE_4_0 : match->struct_size;
+    if (size < WK_MATCH_SIZE_4_0 || !wk::core::whole_fields(size) ||
+        !wk::core::tail_is_zero(match, size, sizeof(wk_match))) {
+        return false;
+    }
+    out = wk_match{};
+    std::memcpy(&out, match, size < sizeof(wk_match) ? size : sizeof(wk_match));
+    const auto empty = [](const wchar_t* text) {
+        return text != nullptr && *text == L'\0';
+    };
+    const bool none = out.port == 0 && out.name == nullptr && out.path == nullptr && out.directory == nullptr &&
+                      out.command_line == nullptr;
+    return (out.flags & ~(WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL)) == 0 && out.port <= 65535 && !none &&
+           !empty(out.name) && !empty(out.path) && !empty(out.directory) && !empty(out.command_line);
+}
+
 extern "C" {
 
 wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32_t capacity, uint32_t* count,
@@ -434,29 +465,14 @@ wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32
     if (unopened != nullptr) {
         *unopened = 0;
     }
-    if (match == nullptr || count == nullptr || (capacity != 0 && handles == nullptr)) {
-        return WK_ERR_INVALID_ARGUMENT;
-    }
-    const std::uint32_t size = match->struct_size == 0 ? WK_MATCH_SIZE_4_0 : match->struct_size;
-    if (size < WK_MATCH_SIZE_4_0 || !wk::core::whole_fields(size) ||
-        !wk::core::tail_is_zero(match, size, sizeof(wk_match))) {
-        return WK_ERR_INVALID_ARGUMENT;
-    }
     wk_match m{};
-    std::memcpy(&m, match, size < sizeof(wk_match) ? size : sizeof(wk_match));
-    const auto empty = [](const wchar_t* text) {
-        return text != nullptr && *text == L'\0';
-    };
-    const bool none =
-        m.port == 0 && m.name == nullptr && m.path == nullptr && m.directory == nullptr && m.command_line == nullptr;
-    if ((m.flags & ~WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) != 0 || m.port > 65535 || none || empty(m.name) ||
-        empty(m.path) || empty(m.directory) || empty(m.command_line)) {
+    if (count == nullptr || (capacity != 0 && handles == nullptr) || !wk::core::valid_match(match, m)) {
         return WK_ERR_INVALID_ARGUMENT;
     }
 #if defined(_WIN32)
     try {
         const wk_status status = open_matching(m, handles, capacity, count, unopened);
-        if (status != WK_OK && status != WK_ERR_BUFFER_TOO_SMALL) {
+        if (status != WK_OK && status != WK_ERR_BUFFER_TOO_SMALL && status != WK_ERR_SEVERAL_MATCHES) {
             *count = 0;
         }
         return status;

@@ -166,6 +166,8 @@ int reason_rank(wk_reason reason) {
             return 4;
         case WK_REASON_NO_WINDOW:
             return 3;
+        case WK_REASON_OTHER_SESSION:
+            return 3;
         case WK_REASON_NOT_SUPPORTED:
             return 1;
         default:

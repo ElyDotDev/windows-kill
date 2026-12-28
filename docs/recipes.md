@@ -232,6 +232,25 @@ windows-kill --service=MyService --wait=30000
 
 A service that starts worker programs may stop without telling them: they keep running, or are ended with it, with no cleanup. From an elevated prompt, send Ctrl+C to the service's children first, then stop the service. `--descendants-only` signals each process under the service's own one, not the service itself; its PID is in `sc queryex MyService`. The children run in session 0, with no desktop, and get Ctrl+C all the same. Tried with a service of the test's own, running as LocalSystem, that had started a Python program with a `SIGINT` handler: the handler ran, then the service stopped.
 
+## Signal from SSH, a service, a scheduled task or another session
+
+```sh
+windows-kill -SIGINT --wait=10000 <pid>                          # a console program
+windows-kill -SIGKILL --allow-terminate <pid>                    # a window in another session
+```
+
+An SSH session, a service and a scheduled task that runs whether the user is logged on or not all run in session 0, while the user's programs run in the user's own session. What reaches a program across that line:
+
+| Signal | A console program in another session | A window in another session |
+| --- | --- | --- |
+| `-SIGINT`, `-SIGBREAK`, `-SIGCLOSE` | delivered, its handler runs | not tried; a GUI program without a Ctrl handler of its own ends at once, with no cleanup, so don't |
+| `-SIGTERM` | delivered (the close event), its handler runs | fails: exit 6, reason `other-session` (`no-window` before 4.0.0-beta.23), also with `--allow-thread-quit` |
+| `-SIGKILL --allow-terminate` | not tried; it ends a process in any session | ends it |
+
+Ctrl+C, Ctrl+Break and the close event go through a thread windows-kill starts inside the target, which works from any session, given the rights to open the target. A window is another matter: a program sees only the windows of its own session, so `-SIGTERM` finds none to close, and `--allow-thread-quit` doesn't reach it either. Since 4.0.0-beta.23 the library reports this as its own reason, `other-session`, and the command line says what to do instead. To close such a window the way the user would, run windows-kill in that session, for example from a scheduled task that runs only when the user is logged on (`schtasks /Create ... /RU <user> /IT`), which starts in the user's desktop session. From session 0, the choice is `-SIGKILL --allow-terminate`, which ends the program without asking it to save.
+
+Tried on Windows 11 26H2, from SSH and from a scheduled task as SYSTEM, to a Node.js program and a WinForms program in the logged-on user's session. Not yet tried: a scheduled task as the user that runs whether the user is logged on or not.
+
 ## Let asyncio code clean up on Ctrl+C
 
 ```python
@@ -347,7 +366,7 @@ lifecycle:
       command: ["powershell", "-NoProfile", "-Command", "C:\\wk\\windows-kill.exe -SIGINT --tree --wait=20000 (Get-Content C:\\app\\pid.txt)"]
 ```
 
-The app gets Ctrl+C first, then PowerShell, which stops the script. Keep `--wait` under the pod's `terminationGracePeriodSeconds` (30 seconds by default), which counts the hook's time too. With Docker alone, run the same command with `docker exec` before `docker stop`, but don't wait for `docker exec` without a limit: it didn't return once the container had exited.
+The app gets Ctrl+C first, then PowerShell, which stops the script. Keep `--wait` under the pod's `terminationGracePeriodSeconds` (30 seconds by default), which counts the hook's time too. With Docker alone, run the same command with `docker exec` before `docker stop`, but don't wait for `docker exec` without a limit: it didn't return once the container had exited. Run it inside the container: windows-kill on the host couldn't send Ctrl+C to a process in a process-isolated container in our test, even by its host PID (see [Which handler each signal reaches](signals.md)).
 
 This was tried with Docker 29.7 on GitHub's Windows Server 2022 runner, a `servercore:ltsc2022` image and `docker exec` in place of Kubernetes: the Node.js app's `SIGINT` listener ran and saved, and the container exited with 0. With `docker stop` alone, the app was ended within a second, with exit code 0xC000013A and no cleanup. Kubernetes itself wasn't tried.
 

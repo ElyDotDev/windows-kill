@@ -1,6 +1,11 @@
 # Architecture
 
-windows-kill is one C library with a C API ([include/windows_kill.h](../include/windows_kill.h)). The command line and the seven language packages are thin layers over it: the rules for what to send and how live in the library, so every package behaves the same.
+windows-kill is one C library with a C API ([include/windows_kill.h](../include/windows_kill.h)). The command line and the seven language packages are thin layers over it: the rules for what to send and how live in the library, so every package has the same statuses, reasons, defaults and limits. How a failure reaches you follows each language's way of doing it, and each package's README says which:
+
+| | Python, npm | Command line, PowerShell | Rust, Go, Java | .NET |
+| --- | --- | --- | --- | --- |
+| Still running after the wait | An error (`ETIMEDOUT`), unless `reject` is off | An error: exit code 8 | A result with `exited` false | A result with `Exited` false |
+| A tree with a process that wasn't signaled | An error, unless `reject` is off | An error: that process's exit code | A result, with that entry's error | `KillTreeException` |
 
 ## The pieces
 
@@ -42,7 +47,7 @@ A process started after the listing isn't signaled. A forced end (`SIGKILL`, `fo
 
 ## Searches
 
-`wk_open_matching` (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `src/core/matching.cpp`) first walks up from the calling process to its ancestors, each parent PID read through a handle, and kept only if that parent started before its child. Then it takes a snapshot with each process's file name, reads the TCP listeners (`GetExtendedTcpTable`, from `iphlpapi.dll` loaded out of System32 at the first search by port), opens each process that can still match, and only then checks it: its path and command line read through the handle, the listeners read again. A PID reused between the snapshot and the open is so never returned. If a match is the caller, an ancestor, PID 0 or 4, the call returns nothing at all (`WK_ERR_PROTECTED_MATCH`): the command line and the packages then send nothing to anyone. A search by command line skips the caller and its ancestors instead: the text is in the caller's own command line, and often in a parent shell's.
+`wk_open_matching` (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `src/core/matching.cpp`) first walks up from the calling process to its ancestors, each parent PID read through a handle, and kept only if that parent started before its child. Then it takes a snapshot with each process's file name, reads the TCP listeners (`GetExtendedTcpTable`, from `iphlpapi.dll` loaded out of System32 at the first search by port), opens each process that can still match, and only then checks it: its path and command line read through the handle, the listeners read again. A PID reused between the snapshot and the open is so never returned. If a match is the caller, an ancestor, PID 0 or 4, the call returns nothing at all (`WK_ERR_PROTECTED_MATCH`): the command line then sends nothing to anyone. More than one match without `WK_MATCH_ALL` (`--all`) is `WK_ERR_SEVERAL_MATCHES`, also nothing. `wk_send_matching` (`src/core/wait.cpp`) runs the same search and sends to each match through its handle, forcing and waiting by one deadline as a tree does; the packages' `kill_matching` is that call. A search by command line skips the caller and its ancestors instead: the text is in the caller's own command line, and often in a parent shell's.
 
 The walk can't see past a parent that has exited. Git Bash, MSYS2 and Cygwin start a program through a process that exits a moment later (an `exec` from one MSYS2 program to another), so a program above the shell isn't known as an ancestor. When the walk ends at an exited parent and the last process found has `msys-2.0.dll` or `cygwin1.dll` next to it, the search is refused (`WK_ERR_ANCESTORS_UNKNOWN`) unless the caller sets `WK_MATCH_ALLOW_UNKNOWN_ANCESTORS`. The processes on the caller's console are not counted as ancestors: a shell's background job shares it, and is a usual target. `tests/integration/match_test.cpp` checks this under Git Bash.
 
@@ -53,6 +58,6 @@ A helper is started with no window and no inherited handles; its command line ca
 ## Tests
 
 - `tests/unit_tests.cpp`, `tests/integration/`: the library and the CLI against real processes (CTest); the CLI's cases are `wk_cli_test` lines in `CMakeLists.txt`.
-- `tests/vectors/`: shared data every package's tests read: `result-names.json`, and `scenarios.json`, the same 15 sends run through the CLI and each package on every architecture (the PowerShell module, which runs the CLI, on x64 and ARM64, and without the send that chooses its method).
+- `tests/vectors/`: shared data every package's tests read: `result-names.json`, and `scenarios.json`, the same 15 sends run through the CLI and each package on every architecture (the PowerShell module, which runs the CLI, on x64 and ARM64).
 - Each package's own tests, under `bindings/*/test*`.
 - Fuzzing (`fuzz/`): the command-line parser, the C API's argument and struct-size rules, and the helper folder; mutation testing weekly, and the VM runner (`scripts/run-vm-tests.sh`) on Windows 10 and Server 2016 to 2025.

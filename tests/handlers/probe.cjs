@@ -4,7 +4,14 @@ const fs = require('node:fs');
 
 const mode = process.argv.at(-1);
 const log = (text) => fs.appendFileSync(process.env.PROBE_LOG, text + '\n');
-const ready = () => fs.writeFileSync(process.env.PROBE_LOG + '.ready', '');
+// The 15 s count from here, not from the start: Electron can take most of them to start while other probes start too.
+const ready = () => {
+  fs.writeFileSync(process.env.PROBE_LOG + '.ready', '');
+  setTimeout(() => {
+    log('slept to the end');
+    process.exit(3);
+  }, 15000);
+};
 
 process.on('exit', () => log('exit event'));
 if (mode === 'handlers') {
@@ -15,11 +22,6 @@ if (mode === 'handlers') {
     });
   }
 }
-setTimeout(() => {
-  log('slept to the end');
-  process.exit(3);
-}, 15000);
-
 if (process.versions.electron) {
   const { app, BrowserWindow } = require('electron');
   // A profile of its own: several probes run at once.
