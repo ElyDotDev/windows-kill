@@ -6,14 +6,14 @@ session, not elevated. See README.md in this folder.
 
   powershell -ExecutionPolicy Bypass -File blocked-helper.ps1 [-Only <regex on the case names>]
 
-Each case has a folder here with windows-kill.exe and its helpers, and runs `windows-kill --method=helper -SIGINT`
-on an x86 probe it started. windows-kill.exe (x64) is its own native helper, so for an x86 target it starts
-wk-helper-x86.exe: only the case's own copy of that file is blocked.
+Each case has a folder here with windows-kill.exe and its helpers, and runs `windows-kill --method=kernel32 -SIGINT`
+on an x86 probe it started. The x64 windows-kill.exe is its own native helper, and --method=helper uses it; the one
+separate file it starts is wk-helper-x86.exe, for the kernel32 method on an x86 target. Only the case's own copy of
+that file is blocked.
 
   none       no policy, the control: the helper runs, the probe gets Ctrl+C
   deny       an ACE that denies Everyone execute, which this driver adds and takes away: 5 (access denied)
   applocker  an AppLocker rule, from blocked-policy.ps1: 1260 (blocked by policy)
-  srp        a Software Restriction Policies rule, from blocked-policy.ps1: 1260
   wdac       an App Control for Business (WDAC) policy, from blocked-policy.ps1: 4551
 
 A case whose policy blocked-policy.ps1 didn't apply (applied.txt) is skipped. It signals only the probes it started,
@@ -37,7 +37,8 @@ function Out-Result([string]$line) { Add-Content -Path $results -Value $line; $l
 # The probe's PID from its log ("ready <pid>"), or 0 if it doesn't come within 20 s.
 function Wait-Ready([string]$file, $starter) {
     for ($i = 0; $i -lt 200 -and -not $starter.HasExited; $i++) {
-        $found = Select-String -Path $file -Pattern '^ready (\d+)$' -ErrorAction SilentlyContinue | Select-Object -First 1
+        # Test-Path first: Select-String on a missing file throws under Stop, whatever -ErrorAction says.
+        $found = if (Test-Path $file) { Select-String -Path $file -Pattern '^ready (\d+)$' | Select-Object -First 1 }
         if ($found) { return [int]$found.Matches[0].Groups[1].Value }
         Start-Sleep -Milliseconds 100
     }
@@ -45,7 +46,7 @@ function Wait-Ready([string]$file, $starter) {
 }
 
 # name, expected win32_error (0: the control, delivered).
-$cases = [ordered]@{ none = 0; deny = 5; applocker = 1260; srp = 1260; wdac = 4551 }
+$cases = [ordered]@{ none = 0; deny = 5; applocker = 1260; wdac = 4551 }
 
 $build = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $admin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
@@ -83,7 +84,7 @@ foreach ($name in $cases.Keys) {
         $id = Wait-Ready $log $target
         if ($id -ne $target.Id) { throw "the probe didn't get ready (PID $id, started $($target.Id))" }
         $ErrorActionPreference = 'Continue' # windows-kill's stderr, if any, isn't an error here
-        $json = & (Join-Path $folder 'windows-kill.exe') --json --method=helper -SIGINT $id 2>$null
+        $json = & (Join-Path $folder 'windows-kill.exe') --json --method=kernel32 -SIGINT $id 2>$null
         $code = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
         Set-Content -Path "$log.wk" -Value $json

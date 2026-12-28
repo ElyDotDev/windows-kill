@@ -17,7 +17,7 @@ mkdir -p "$to/bin"
 
 cxx=(x86_64-w64-mingw32-g++ -std=c++20 -O2 -Wall -Wextra -Werror -municode -static -DUNICODE -D_UNICODE)
 "${cxx[@]}" -o "$to/bin/wk_isolation_probe.exe" "$here/probe.cpp"
-# blocked-helper's target: an x86 one makes the x64 windows-kill.exe start wk-helper-x86.exe.
+# blocked-helper's target: an x86 one makes the x64 windows-kill.exe's kernel32 method start wk-helper-x86.exe.
 i686-w64-mingw32-g++ "${cxx[@]:1}" -o "$to/bin/wk_isolation_probe_x86.exe" "$here/probe.cpp"
 # The window case's target: the integration tests' own GUI child.
 "${cxx[@]}" -mwindows -o "$to/bin/wk_gui_child.exe" "$repo/tests/integration/gui_child.cpp"

@@ -16,6 +16,9 @@ Still a beta: details may change before 4.0.0.
 ### PowerShell module
 - `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
 
+### Tests
+- `tests/isolation/blocked-helper.ps1` checks that a helper a policy keeps from starting is `helper-missing` with Windows' error: 5 for an ACE that denies execute, 1260 for an AppLocker rule, 4551 for an App Control for Business (WDAC) policy. `run-vm.sh <vm> blocked-helper` applies and removes the policies with `blocked-policy.ps1`. It ran on Windows 11 26H2, with every case as predicted.
+
 ## 4.0.0-beta.23
 
 Still a beta: details may change before 4.0.0.

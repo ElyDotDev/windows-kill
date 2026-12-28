@@ -1,6 +1,6 @@
 # Targets behind a security boundary
 
-What windows-kill can signal when the target runs inside an agent sandbox, in a Windows container, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. **The mxc and Administrator protection drivers haven't run yet:** their predictions below come from the documentation and the source cited, and nothing in the docs changes until a run confirms them. The container driver has run (below).
+What windows-kill can signal when the target runs inside an agent sandbox, in a Windows container, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. **The mxc and Administrator protection drivers haven't run yet:** their predictions below come from the documentation and the source cited, and nothing in the docs changes until a run confirms them. The container and blocked-helper drivers have run (below).
 
 - **`probe.cpp`** (`wk_isolation_probe.exe`) is the target: a console program that uses kernel32 alone, so it also starts where Win32k is off. It writes `ready <pid>` to its log once its handler is in place. On a console event it logs `event <n>` and exits with 100 + n: 100 Ctrl+C, 101 Ctrl+Break, 102 close, 106 shutdown. It ends by itself with 3 after a set time. With `inside`, it starts a copy of itself, runs windows-kill on that child, and logs both outcomes.
 - **`mxc.ps1`**: a target inside a [microsoft/mxc](https://github.com/microsoft/mxc) process container, signaled from outside it and from inside it. Each outside case also runs with no container, as the control.
@@ -76,22 +76,23 @@ In the probe, as the host saw it, `ntdll.dll` was at the host's address and `ker
 
 ## Blocked helper
 
-`helper_attach` (an integration test) already covers a helper that can't start because its folder is missing (3) or the file is damaged (193). These cases need a policy on the machine, so they run by hand on a test VM, from a checkpoint to go back to. Each case has its own folder in `C:\wk\blocked` with `windows-kill.exe` and its helpers, and only that folder's `wk-helper-x86.exe` is blocked. The driver runs `windows-kill --json --method=helper -SIGINT` on an x86 probe it started (`wk_isolation_probe_x86.exe`), not elevated: the x64 `windows-kill.exe` is its own native helper, so for an x86 target it starts `wk-helper-x86.exe`.
+`helper_attach` (an integration test) already covers a helper that can't start because its folder is missing (3) or the file is damaged (193). These cases need a policy on the machine, so they run by hand on a test VM, from a checkpoint to go back to. Each case has its own folder in `C:\wk\blocked` with `windows-kill.exe` and its helpers, and only that folder's `wk-helper-x86.exe` is blocked. The driver runs `windows-kill --json --method=kernel32 -SIGINT` on an x86 probe it started (`wk_isolation_probe_x86.exe`), not elevated. The x64 `windows-kill.exe` is its own native helper (`--method=helper` uses it), so the one separate file it starts is `wk-helper-x86.exe`, which the kernel32 method needs for an x86 target.
 
 | Case | How the helper is blocked | Predicted |
 | --- | --- | --- |
 | `none` | not: the control | exit 0, `ok`; the probe gets Ctrl+C |
 | `deny` | the driver adds an ACE that denies Everyone execute (`icacls <helper> /deny *S-1-1-0:(X)`), and takes it away after | exit 6, `method-unavailable`, `helper-missing`, `win32_error` 5; the probe keeps running |
 | `applocker` | local AppLocker Exe rules: allow `*`, deny the helper's path, for Everyone; then `AppIDSvc` started | the same, with 1260 |
-| `srp` | Software Restriction Policies: unrestricted by default, a Disallowed path rule for the helper, for administrators too | the same, with 1260 |
 | `wdac` | an App Control for Business base policy: Windows' `AllowAll.xml` example with a FilePath deny rule for the helper, UMCI enforced, script enforcement off, deployed with `CiTool --update-policy` (Windows 11 22H2 or later, no restart) | the same, with 4551 |
 
-AppLocker rules turn SRP off, so `srp` runs instead of `applocker`, not with it: `WK_BLOCKED_POLICIES=srp run-vm.sh <vm> blocked-helper`. The default is `applocker wdac`. AppLocker needs an Enterprise or Education edition. `run-vm.sh` applies them over SSH (elevated) before the driver and removes them however it ends; by hand, elevated, in `C:\wk\blocked`:
+Software Restriction Policies would also give 1260, but they are left out: a stock Windows already has their `Safer\CodeIdentifiers` key, and AppLocker rules turn them off. `WK_BLOCKED_POLICIES` picks the policies, `applocker wdac` by default. AppLocker needs an Enterprise or Education edition. `run-vm.sh` applies them over SSH (elevated) before the driver and removes them however it ends; by hand, elevated, in `C:\wk\blocked`:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 apply applocker wdac   # or: apply srp
+powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 apply applocker wdac
 powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 status
 powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 remove
 ```
 
-`apply` refuses a machine with local AppLocker rules or SRP already set up, and a WDAC policy of its own already there. `remove` needs no state: it finds what `apply` added by its name, `windows-kill blocked-helper test`. It sets the local AppLocker policy back to empty (and leaves `AppIDSvc` running, with nothing to enforce), deletes the SRP keys (`HKLM\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers`), and removes the WDAC policy with `CiTool --remove-policy <its id>`. Each policy covers only that one file. Going back to the checkpoint undoes all of it too.
+`apply` refuses a machine with local AppLocker rules already, and a WDAC policy of its own already there. `remove` needs no state: it finds what `apply` added by its name, `windows-kill blocked-helper test`. It sets the local AppLocker policy back to empty (and leaves `AppIDSvc` running, with nothing to enforce) and removes the WDAC policy with `CiTool --remove-policy <its id>`. Each policy covers only that one file. Going back to the checkpoint undoes all of it too.
+
+Ran on wk-win11 (Windows 11 Enterprise Evaluation 26H2, 26300.10253) on 2026-12-28, with a build of 4.0.0-beta.24: all four cases as predicted. `remove` took both policies off without a restart, and the blocked files started again.
