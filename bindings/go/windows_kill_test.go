@@ -284,20 +284,43 @@ func TestKillTreeProcessRefusesNil(t *testing.T) {
 	}
 }
 
-// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+// The copy of the library's rule for a helper folder, against tests/vectors/helper-dirs.json, which the library is
+// checked against too (by the Rust crate's tests).
 func TestOnlyAnAbsoluteFolderIsUnpackedTo(t *testing.T) {
-	good := []string{`C:\helpers`, `c:/helpers`, `\\server\share`, `//server/share/helpers/`, `\\.a\share`,
-		`C:\` + strings.Repeat("a", 32763)}
-	for _, path := range good {
-		if !isAbsoluteFolder(path) {
-			t.Errorf("refused: %.40s", path)
+	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "vectors", "helper-dirs.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the vectors are in the repository, not in the downloaded module")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Accepted, Refused []string
+		Lengths           []struct {
+			Fill     string
+			Count    int
+			Accepted bool
 		}
 	}
-	bad := []string{"", `C:`, `1:\helpers`, `relative\helpers`, `\no-drive`, `\\server`, `\\server\`, `\\\share`,
-		`\\?\C:\helpers`, `//?/C:/helpers`, `\\.\C:\helpers`, `\\?\UNC\server\share`, `C:\` + strings.Repeat("a", 32767)}
-	for _, path := range bad {
-		if isAbsoluteFolder(path) {
-			t.Errorf("accepted: %.40s", path)
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]bool{}
+	for _, path := range vectors.Accepted {
+		cases[path] = true
+	}
+	for _, path := range vectors.Refused {
+		cases[path] = false
+	}
+	for _, l := range vectors.Lengths {
+		cases[`C:\`+strings.Repeat(l.Fill, l.Count)] = l.Accepted
+	}
+	if len(cases) < 30 {
+		t.Fatalf("%d cases", len(cases))
+	}
+	for path, want := range cases {
+		if isAbsoluteFolder(path) != want {
+			t.Errorf("%.40q: want %v", path, want)
 		}
 	}
 }

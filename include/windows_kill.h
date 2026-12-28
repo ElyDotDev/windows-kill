@@ -582,6 +582,16 @@ WK_API const char* WK_CALL wk_version_string(void);
 WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
 
 /*
+ * The rule wk_set_helper_dir applies to `directory`, on its own: WK_OK for an absolute path (C:\... or
+ * \\server\share..., with \ or /) under 32767 characters, otherwise WK_ERR_INVALID_ARGUMENT: a relative path, a
+ * \\?\ or \\.\ device path, NULL and "" (which wk_set_helper_dir takes as "the library's own folder"). Only the text is
+ * checked: nothing is opened, and nothing changes. For a binding that unpacks the helpers to a folder of its own and
+ * must refuse one the library wouldn't use. Works off Windows too, where a character is a wchar_t. Added in
+ * 4.0.0-beta.24.
+ */
+WK_API wk_status WK_CALL wk_check_helper_dir(const wchar_t* directory);
+
+/*
  * How long a send waits for a helper executable: from starting it until it answers with its exit code, which comes
  * once it has sent the event or given up. A helper that hasn't answered by then is ended, and the send returns
  * WK_ERR_SYSTEM with win32_error ERROR_TIMEOUT (1460); no other method runs, as the event may have gone out. With
@@ -808,6 +818,19 @@ typedef struct wk_match {
  */
 WK_API wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32_t capacity, uint32_t* count,
                                           uint32_t* unopened);
+
+/*
+ * wk_open_matching's refusals for PIDs found some other way: read from stdin, a file or a user, as the command line's
+ * `-` reads them. Added in 4.0.0-beta.24. WK_ERR_PROTECTED_MATCH if one of the `count` PIDs in `pids` is the calling
+ * process, one of its ancestors, 0 or 4; WK_ERR_ANCESTORS_UNKNOWN, before that, when the ancestors can't be told and
+ * `flags` lacks WK_MATCH_ALLOW_UNKNOWN_ANCESTORS (see that flag); otherwise WK_OK, also for `count` 0. Nothing is
+ * opened or sent. An ancestor started before the caller and still runs, so its PID can't name another process while
+ * the caller runs; the other PIDs are only as good as when they were found (send through a held handle where you can).
+ *
+ * WK_ERR_INVALID_ARGUMENT for a NULL `pids` with `count` above 0, or a `flags` bit other than
+ * WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; WK_ERR_SYSTEM if memory runs out, and off Windows.
+ */
+WK_API wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, uint32_t flags);
 
 /*
  * Send, then wait: the "Ctrl+C, wait for it to exit, end it if it hasn't" every caller writes, done once

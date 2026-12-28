@@ -45,11 +45,11 @@ struct Criteria {
     std::wstring command_line;
 };
 
+#if defined(_WIN32)
+
 bool contains_pid(const std::vector<std::uint32_t>& pids, std::uint32_t pid) {
     return std::find(pids.begin(), pids.end(), pid) != pids.end();
 }
-
-#if defined(_WIN32)
 
 using wk::common::UniqueHandle;
 
@@ -421,20 +421,6 @@ void wk::core::read_ancestry(Ancestry& out) {
 
 #endif
 
-wk_status wk::core::check_not_protected(const std::vector<std::uint32_t>& pids, std::uint32_t flags) {
-    Ancestry ancestry;
-    read_ancestry(ancestry);
-    if (ancestry.unknown && (flags & WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == 0) {
-        return WK_ERR_ANCESTORS_UNKNOWN;
-    }
-    for (const std::uint32_t pid : pids) {
-        if (pid == 0 || pid == 4 || contains_pid(ancestry.pids, pid)) {
-            return WK_ERR_PROTECTED_MATCH;
-        }
-    }
-    return WK_OK;
-}
-
 bool wk::core::valid_match(const wk_match* match, wk_match& out) {
     if (match == nullptr) {
         return false;
@@ -485,6 +471,32 @@ wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32
     }
 #else
     return WK_ERR_SYSTEM; /* no processes to look through off Windows */
+#endif
+}
+
+wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, uint32_t flags) {
+    if ((count != 0 && pids == nullptr) || (flags & ~WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) != 0) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+#if defined(_WIN32)
+    try {
+        /* No handle needed: an ancestor started before this process and still runs, so its PID names no other. */
+        wk::core::Ancestry ancestry;
+        wk::core::read_ancestry(ancestry);
+        if (ancestry.unknown && (flags & WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == 0) {
+            return WK_ERR_ANCESTORS_UNKNOWN;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (pids[i] == 0 || pids[i] == 4 || contains_pid(ancestry.pids, pids[i])) {
+                return WK_ERR_PROTECTED_MATCH;
+            }
+        }
+        return WK_OK;
+    } catch (...) {
+        return WK_ERR_SYSTEM; /* out of memory */
+    }
+#else
+    return WK_ERR_SYSTEM; /* no ancestors to look up off Windows */
 #endif
 }
 

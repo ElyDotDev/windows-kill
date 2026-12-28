@@ -243,10 +243,14 @@ void test_open_matching_finds() {
     wk::core::read_ancestry(ancestry);
     CHECK(!ancestry.pids.empty() && ancestry.pids[0] == GetCurrentProcessId());
     CHECK(ancestry.pids.size() >= 2); /* ctest, or the shell, is still running */
-    CHECK(wk::core::check_not_protected({GetCurrentProcessId()}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) ==
-          WK_ERR_PROTECTED_MATCH);
-    CHECK(wk::core::check_not_protected({4}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
-    CHECK(wk::core::check_not_protected({kNoSuchPid}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+    const std::uint32_t self_pid = GetCurrentProcessId();
+    const std::uint32_t parent_pid = ancestry.pids.size() >= 2 ? ancestry.pids[1] : self_pid;
+    const std::uint32_t others[] = {kNoSuchPid, 4};
+    CHECK(wk_check_not_protected(&self_pid, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(&parent_pid, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(others, 2, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH); /* 4, last */
+    CHECK(wk_check_not_protected(others, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+    CHECK(wk_check_not_protected(nullptr, 0, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
 
     wchar_t self[MAX_PATH];
     CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
@@ -1279,6 +1283,22 @@ void test_helper_directory_path() {
     CHECK(is_helper_directory_path(L"\\\\.a\\share")); /* a server whose name starts with a dot */
     CHECK(!is_helper_directory_path(std::wstring(32767, L'a').insert(0, L"C:\\")));
     CHECK(is_helper_directory_path(std::wstring(32763, L'a').insert(0, L"C:\\")));
+    /* The export: the same rule, with NULL and "" refused (wk_set_helper_dir takes them as "its own folder"). */
+    CHECK(wk_check_helper_dir(L"C:\\helpers") == WK_OK);
+    CHECK(wk_check_helper_dir(L"\\\\?\\C:\\helpers") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_helper_dir(L"") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_helper_dir(nullptr) == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* wk_check_not_protected's argument rules, on every platform; off Windows it has no ancestors to look up. */
+void test_check_not_protected_arguments() {
+    const std::uint32_t pid = kNoSuchPid;
+    CHECK(wk_check_not_protected(nullptr, 1, 0) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&pid, 1, WK_MATCH_ALL) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&pid, 1, 0x80000000u) == WK_ERR_INVALID_ARGUMENT);
+#if !defined(_WIN32)
+    CHECK(wk_check_not_protected(&pid, 1, 0) == WK_ERR_SYSTEM);
+#endif
 }
 
 /* wk_send_wait and wk_send_tree refuse bad wait options before anything is sent. */
@@ -2309,6 +2329,7 @@ int main(int argc, char** argv) {
     test_set_helper_dir();
     test_set_helper_timeout();
     test_helper_directory_path();
+    test_check_not_protected_arguments();
     test_wait_arguments();
     test_cancelled_before_the_call();
     test_cancelled_once_open();

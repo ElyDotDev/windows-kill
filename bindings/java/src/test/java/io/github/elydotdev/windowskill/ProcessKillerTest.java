@@ -862,42 +862,38 @@ class ProcessKillerTest {
         assertFalse(target.waitFor(8, TimeUnit.SECONDS), "forced after the cancel");
     }
 
-    /** The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp). */
+    /**
+     * The copy of the library's rule for a helper folder, against tests/vectors/helper-dirs.json, which the library is
+     * checked against too (by the Rust crate's tests). One string per line, with \\ the only escape.
+     */
     @Test
-    void onlyAnAbsoluteFolderIsUnpackedTo() {
-        for (String path : new String[] {
-            "C:\\helpers",
-            "c:/helpers",
-            "\\\\server\\share",
-            "//server/share/helpers/",
-            "\\\\.a\\share",
-            longPath(32763)
-        }) {
-            assertTrue(WkNative.isAbsoluteFolder(path), path);
+    void onlyAnAbsoluteFolderIsUnpackedTo() throws IOException {
+        String json = new String(
+                Files.readAllBytes(Paths.get("../../tests/vectors/helper-dirs.json")), StandardCharsets.UTF_8);
+        int checked = 0;
+        for (String part : new String[] {"accepted", "refused"}) {
+            int start = json.indexOf("\"" + part + "\": [");
+            assertTrue(start >= 0, part);
+            Matcher m =
+                    Pattern.compile("(?m)^\\s*\"(.*)\",?$").matcher(json.substring(start, json.indexOf(']', start)));
+            while (m.find()) {
+                String path = m.group(1).replace("\\\\", "\\");
+                assertEquals(part.equals("accepted"), WkNative.isAbsoluteFolder(path), part + ": " + path);
+                checked++;
+            }
         }
-        for (String path : new String[] {
-            "",
-            "C:",
-            "1:\\helpers",
-            "relative\\helpers",
-            "\\no-drive",
-            "\\\\server",
-            "\\\\server\\",
-            "\\\\\\share",
-            "\\\\?\\C:\\helpers",
-            "//?/C:/helpers",
-            "\\\\.\\C:\\helpers",
-            "\\\\?\\UNC\\server\\share",
-            longPath(32767)
-        }) {
-            assertFalse(WkNative.isAbsoluteFolder(path), path);
+        Matcher m = Pattern.compile("\\{\"fill\": \"(.+?)\", \"count\": (\\d+), \"accepted\": (true|false)\\}")
+                .matcher(json);
+        while (m.find()) {
+            String fill = m.group(1);
+            StringBuilder path = new StringBuilder("C:\\");
+            for (int i = Integer.parseInt(m.group(2)); i > 0; i--) {
+                path.append(fill);
+            }
+            assertEquals(Boolean.parseBoolean(m.group(3)), WkNative.isAbsoluteFolder(path.toString()), m.group());
+            checked++;
         }
-    }
-
-    private static String longPath(int length) {
-        char[] name = new char[length];
-        java.util.Arrays.fill(name, 'a');
-        return "C:\\" + new String(name);
+        assertTrue(checked >= 30, checked + " cases");
     }
 
     /** An elevated token, one with uiAccess, and one with a flag that can't be read (null). */
