@@ -110,10 +110,11 @@ if(BUILD_SHARED_LIBS)
 endif()
 add_library(windows_kill $<TARGET_OBJECTS:wk_core>)
 add_library(windows_kill::windows_kill ALIAS windows_kill)
-# The system libraries the core calls: user32 (window close, WM_QUIT), advapi32 (services, tokens). Named, not left to
-# the toolchain's defaults; a static library passes them on to whatever links it.
+# The system library the core calls: advapi32 (services, tokens). Named, not left to the toolchain's defaults; a static
+# library passes it on to whatever links it. user32 is not linked: window_close.cpp loads it at runtime, so a process with
+# Win32k turned off can start.
 if(WIN32)
-    set(WK_CORE_SYSTEM_LIBS user32 advapi32)
+    set(WK_CORE_SYSTEM_LIBS advapi32)
     target_link_libraries(windows_kill PRIVATE ${WK_CORE_SYSTEM_LIBS})
 endif()
 
@@ -533,6 +534,9 @@ if(WK_BUILD_TESTS)
                         DEPENDS wk_ctrl_child wk_sibling_host)
         wk_test_program(wk_cli_single_test SOURCES tests/integration/cli_single_test.cpp
                         DEPENDS wk-cli wk_ctrl_child wk_end_failed_helper)
+        # windows-kill.exe started with Win32k turned off, as in an mxc sandbox: it can't load user32.
+        wk_test_program(wk_win32k_off_test DEFINES _WIN32_WINNT=0x0A00 SOURCES tests/integration/win32k_off_test.cpp
+                        DEPENDS wk-cli wk_ctrl_child wk_gui_child)
         wk_test_program(wk_tree_node SOURCES tests/integration/tree_node.cpp)
         wk_test_program(wk_scenario_target SOURCES tests/integration/scenario_target.cpp)
         # The target of tests/sync_experiment.ps1, which is run by hand (CONTRIBUTING.md), and of one send_wait case.
@@ -569,6 +573,7 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_break_none COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} none)
         add_test(NAME cli_break_refused COMMAND wk_cli_break_test ${WK_HOST} ${WK_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH} refused)
         add_test(NAME cli_single COMMAND wk_cli_single_test ${WK_CLI} ${WK_CHILD} ${WK_TEST_SCRATCH})
+        add_test(NAME win32k_off COMMAND wk_win32k_off_test ${WK_CLI} ${WK_CHILD} ${WK_GUI_CHILD} ${WK_TEST_SCRATCH})
         set(WK_TREE_NODE_X86_ARG "")
         if(WK_TEST_TREE_NODE_X86 AND WK_HELPER_X86 AND WK_HELPER_NAME STREQUAL "wk-helper-x64")
             set(WK_TREE_NODE_X86_ARG "${WK_TEST_TREE_NODE_X86}")
@@ -601,12 +606,12 @@ if(WK_BUILD_TESTS)
             set_tests_properties(git_bash_tree PROPERTIES RUN_SERIAL TRUE TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS integration)
         endif()
         set_tests_properties(helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service match
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service match win32k_off
                              PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
         # Label the tests that start real console and GUI processes, so CI can run them apart from
         # the rest (ctest -L integration / -LE integration).
         set_tests_properties(ctrl_routine_probe helper_attach launch_styles gui_refusal cli_wait sibling
-                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service match
+                             sibling_break_all sibling_break_group cli_break_group cli_break_none cli_break_refused cli_single cli_tree stress send_wait explain service match win32k_off
                              PROPERTIES LABELS integration)
     endif()
 endif()
@@ -703,7 +708,7 @@ endif()
 
 foreach(t wk-cli wk-helper wk_unit_tests wk_cli_text_test wk_cpp_wrapper_test wk_ctrl_child wk_helper_attach_test wk_launch_test wk_gui_child wk_gui_test wk_sibling_host wk_sibling_test wk_sibling_break_test wk_cli_wait_test wk_cli_break_test wk_ctrl_routine_probe wk_cli_single_test wk_tree_node wk_cli_tree_test
         wk_handle_caller wk_stuck_helper wk_old_helper wk_end_failed_helper wk_stress_test wk_send_wait_test wk_test_service wk_service_test
-        wk_scenario_target wk_sync_target wk_explain_test)
+        wk_scenario_target wk_sync_target wk_explain_test wk_win32k_off_test)
     if(TARGET ${t})
         wk_apply_warnings(${t})
     endif()
