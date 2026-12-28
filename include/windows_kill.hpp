@@ -90,6 +90,7 @@ enum class reason : int {
     helper_mismatch = WK_REASON_HELPER_MISMATCH,
     others_on_console = WK_REASON_OTHERS_ON_CONSOLE,
     routine_mismatch = WK_REASON_ROUTINE_MISMATCH,
+    other_session = WK_REASON_OTHER_SESSION,
 };
 
 /* Delivery methods, combinable with |. See windows_kill.h for what each one does. */
@@ -841,7 +842,7 @@ inline version_info version() noexcept {
     return version_info{(v >> 16) & 0xFFu, (v >> 8) & 0xFFu, v & 0xFFu};
 }
 
-/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.22"). */
+/* The loaded library's full version as text, pre-release label included ("4.0.0-beta.23"). */
 inline const char* version_string() noexcept {
     return wk_version_string();
 }

@@ -337,6 +337,13 @@ void test_helper_protocol() {
     CHECK(run_native_helper(L"") == wk::common::kHelperProtocolMismatch);
     /* The right version gets past the check: bad arguments after it are the usage error, marked. */
     CHECK(run_native_helper(current + L" console 0 0 " + self) == wk::common::helper_error_code(87));
+    /* PID 4, or one 4 doesn't divide; a sixth argument for anything but kernel32's close-and-end. */
+    CHECK(run_native_helper(current + L" console 4 0 " + self) == wk::common::helper_error_code(87));
+    CHECK(run_native_helper(current + L" console 5 0 " + self) == wk::common::helper_error_code(87));
+    CHECK(run_native_helper(current + L" console " + self + L" 0 " + self + L" 5000") ==
+          wk::common::helper_error_code(87));
+    CHECK(run_native_helper(current + L" kernel32 " + self + L" 0 " + self + L" 5000") ==
+          wk::common::helper_error_code(87));
 }
 
 /*

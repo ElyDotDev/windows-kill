@@ -54,11 +54,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.22" makes this 4.0.0-beta.22; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.23" makes this 4.0.0-beta.23; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.22"
+#define WK_VERSION_PRERELEASE "beta.23"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -204,7 +204,9 @@ static inline int wk_succeeded(wk_status status) {
  *                             console window is never closed, since that would signal every process
  *                             on the console. A GUI program without a visible window is not reached
  *                             (WK_REASON_NO_WINDOW) unless WK_FLAG_ALLOW_END_SESSION (hidden windows) or
- *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies. The console close event starts a
+ *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies; one in another session
+ *                             than the caller's, whose windows aren't visible from here, is
+ *                             WK_REASON_OTHER_SESSION. The console close event starts a
  *                             thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too
  *                             (it is by default); without it, a console program gets WK_REASON_NO_WINDOW. When the
  *                             close event is sent, method_used is WK_METHOD_WINDOW_CLOSE, as for WM_CLOSE.
@@ -351,7 +353,15 @@ enum {
     WK_REASON_NO_WINDOW = 5,         /* the target has no top-level window to close */
     WK_REASON_HELPER_MISMATCH = 6,   /* a helper next to the library is from another version */
     WK_REASON_OTHERS_ON_CONSOLE = 7, /* other processes share the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE) */
-    WK_REASON_ROUTINE_MISMATCH = 8   /* the Ctrl handler routine is not at the same address in the target */
+    WK_REASON_ROUTINE_MISMATCH = 8,  /* the Ctrl handler routine is not at the same address in the target */
+    /*
+     * WK_SIGTERM found no window to ask, and the target runs in another session (ProcessIdToSessionId) than the
+     * caller, whose windows can't be seen or reached from the caller's (a service, SSH or a scheduled task in
+     * session 0, and a program on the user's desktop). WK_REASON_NO_WINDOW when either session can't be read.
+     * Running in the target's session reaches it; from here, WK_SIGKILL ends it, and a console program takes the
+     * console signals. Added in 4.0.0-beta.23; before, WK_REASON_NO_WINDOW.
+     */
+    WK_REASON_OTHER_SESSION = 9
 };
 
 /*
@@ -429,6 +439,9 @@ typedef struct wk_result {
  * the whole call, so its PID can't be reused by another process meanwhile. If the target can't be opened at all (not
  * even PROCESS_QUERY_LIMITED_INFORMATION), nothing is sent: WK_ERR_PERMISSION, or WK_ERR_SYSTEM, with the open's error
  * in win32_error. A PID reused before the call starts can't be detected; wk_send_handle avoids that.
+ * The handle asks for PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, or the first alone if the process refuses the
+ * second; whether it has exited is then read from its exit code. wk_send_wait with a wait or force_after_ms,
+ * wk_send_tree and wk_stop_service's force_after_ms have no such fallback.
  */
 WK_API wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, wk_result* result);
 
@@ -544,7 +557,7 @@ WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.22", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.23", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */
@@ -661,7 +674,7 @@ WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
  * the call returns WK_ERR_BUFFER_TOO_SMALL with `count` set to the number needed and nothing left open;
  * ask again with a larger array (the tree may have grown meanwhile). `unopened`, if not NULL, is set to
  * the number of descendants found but not openable by this process (an elevated one, say); their own
- * children aren't looked for.
+ * children aren't looked for. That includes a process that grants query access but refuses SYNCHRONIZE.
  *
  * A process counts as a child only if its parent PID matches and it started after its parent, and
  * only if a second look, taken once it is held, still shows that parent: a PID reused by an unrelated
@@ -759,8 +772,9 @@ typedef struct wk_match {
  * `count`, `capacity` and BUFFER_TOO_SMALL work as for wk_open_descendants: `count` (required) gets the number found;
  * with `capacity` 0 only that (`handles` may be NULL); if they don't fit, WK_ERR_BUFFER_TOO_SMALL with `count` set to
  * the number needed and nothing left open. No match is WK_OK with `count` 0. `unopened`, if not NULL, gets the number
- * of processes that this process can't open (an elevated one, say) and that match `name` and `port`, the fields that
- * can be checked without opening them; it is 0 for a search with neither. The other outputs are 0 after an error.
+ * of processes that this process can't open (an elevated one, say, or one that refuses SYNCHRONIZE) and that match
+ * `name` and `port`, the fields that can be checked without opening them; it is 0 for a search with neither. The other
+ * outputs are 0 after an error.
  *
  * WK_ERR_INVALID_ARGUMENT for a NULL `match`, no field set, a port above 65535, or the struct_size and flags rules
  * above; WK_ERR_SYSTEM if the process list or the TCP table can't be read (iphlpapi.dll is loaded from System32 at the
@@ -858,6 +872,10 @@ typedef struct wk_process_result {
  * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force, and refuses
  * the handles wk_send_handle refuses. Off Windows,
  * as wk_send, and nothing is waited for.
+ * With a wait or force_after_ms, the process is opened with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE (and
+ * PROCESS_TERMINATE to force, or without it if that is refused): a process that refuses SYNCHRONIZE gets nothing, with
+ * WK_ERR_PERMISSION and win32_error 5, where wk_send would send. A caller with SeDebugPrivilege turned on opens any
+ * process; the library never turns it on.
  */
 WK_API wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
                                       wk_cancel* cancel, wk_process_result* result);
@@ -890,6 +908,9 @@ typedef struct wk_tree_result {
  * WK_SIGINT and WK_SIGBREAK, a cmd.exe with children is skipped. With a wait, first every process still
  * running at force_after_ms is ended (one deadline for all, counted from the last send; skipped ones never),
  * then all are waited for by the one overall deadline, so one slow process can't hold up the others.
+ * The process and each descendant are opened with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, with or without
+ * a wait. A root that refuses SYNCHRONIZE: WK_ERR_PERMISSION (win32_error 5), nothing sent to any process. A
+ * descendant that refuses it counts in unopened: it isn't signaled, and its own children aren't looked for.
  *
  * The descendants are listed once, before the first send: one started after that isn't signaled. A forced end looks
  * again, since 4.0.0-beta.22: after WK_SIGKILL, or once force_after_ms has ended a process, the call waits for them
@@ -982,7 +1003,9 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * WK_ERR_NO_SUCH_PROCESS, also with nothing sent. tree_flags must be 0. cancel ends the wait. If the service's status
  * can't be read during the wait (the service deleted, say), the wait ends there with WK_ERR_SYSTEM, though the stop
  * was asked for: exited -1, win32_error says why, and nothing is forced from then on (forced is 1 if its process was
- * ended before that read failed).
+ * ended before that read failed). The handle for force_after_ms has PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE
+ * (and PROCESS_TERMINATE, or the force fails): a process that refuses SYNCHRONIZE is WK_ERR_PERMISSION (win32_error
+ * 5), and the stop isn't asked for.
  *
  * A service that doesn't answer: Windows gives its control handler 30 seconds to return, or what the machine's
  * ServicesPipeTimeout setting says, and the call can't return before. Seen on Windows Server 2022 and 2025: it takes
@@ -1010,7 +1033,7 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * isn't running (ERROR_SERVICE_NOT_ACTIVE); WK_ERR_PERMISSION without the right to stop it;
  * WK_ERR_METHOD_UNAVAILABLE for one that can't take a stop now (ERROR_DEPENDENT_SERVICES_RUNNING,
  * ERROR_INVALID_SERVICE_CONTROL, ERROR_SERVICE_CANNOT_ACCEPT_CTRL). A service already stopping is WK_REQUESTED.
- * Added in 4.0.0-beta.15.
+ * WK_ERR_SYSTEM off Windows. Added in 4.0.0-beta.15.
  */
 WK_API wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, const wk_wait_options* wait,
                                          wk_cancel* cancel, wk_process_result* result);

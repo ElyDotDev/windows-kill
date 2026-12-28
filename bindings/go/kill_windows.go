@@ -61,7 +61,7 @@ func Exists(pid uint32) (bool, error) {
 	case NoSuchProcess:
 		return false, nil
 	}
-	return false, &Error{Status: Status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
+	return false, &Error{Status: status(r.status), PID: pid, Reason: Reason(r.reason), Win32Error: r.win32Error}
 }
 
 // Explain tells what Kill(ctx, pid, sig, opts) would do, and why; nothing is sent, no helper started and no process
@@ -204,7 +204,7 @@ func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signa
 		procFreeResults.Call(uintptr(unsafe.Pointer(entries)))
 	}
 	if t.status != statusOK {
-		return KillTreeResult{}, &Error{Status: Status(t.status), PID: pid, Win32Error: t.win32Error}
+		return KillTreeResult{}, &Error{Status: status(t.status), PID: pid, Win32Error: t.win32Error}
 	}
 	tree := KillTreeResult{Unopened: t.unopened}
 	for i := range list {
@@ -213,7 +213,7 @@ func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signa
 	return tree, nil
 }
 
-// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.22".
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.23".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
 		return "", err

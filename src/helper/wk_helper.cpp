@@ -187,9 +187,15 @@ int helper_main(int argc, wchar_t* argv[]) {
     DWORD target_pid = 0;
     DWORD ctrl_event = 0;
     DWORD caller_pid = 0;
-    if (!parse_number(argv[2], 0xFFFFFFFFul, target_pid) || target_pid == 0 ||
-        !parse_number(argv[3], 0xFFFFul, ctrl_event) || !parse_number(argv[4], 0xFFFFFFFFul, caller_pid) ||
-        caller_pid == 0) {
+    /* The library never sends PID 0 or 4 (System), nor one that 4 doesn't divide, which Windows never gives. */
+    if (!parse_number(argv[2], 0xFFFFFFFFul, target_pid) || target_pid == 0 || target_pid == 4 ||
+        (target_pid & 3u) != 0 || !parse_number(argv[3], 0xFFFFul, ctrl_event) ||
+        !parse_number(argv[4], 0xFFFFFFFFul, caller_pid) || caller_pid == 0) {
+        return static_cast<int>(usage());
+    }
+    /* A sixth argument, the close_end time, goes with kernel32's close-and-end only. */
+    const bool close_and_end = std::wcscmp(mode, L"kernel32") == 0 && ctrl_event == wk::common::kHelperEventCloseAndEnd;
+    if ((argc == 6) != close_and_end) {
         return static_cast<int>(usage());
     }
 
@@ -210,7 +216,7 @@ int helper_main(int argc, wchar_t* argv[]) {
         }
         if (ctrl_event == wk::common::kHelperEventCloseAndEnd) {
             DWORD end_ms = 0;
-            if (argc != 6 || !parse_number(argv[5], WK_CLOSE_END_MS_MAX, end_ms) || end_ms == 0) {
+            if (!parse_number(argv[5], WK_CLOSE_END_MS_MAX, end_ms) || end_ms == 0) {
                 return static_cast<int>(usage());
             }
             return static_cast<int>(run_kernel32(target_pid, CTRL_CLOSE_EVENT, end_ms));

@@ -20,6 +20,7 @@ $atOnce = 12
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -50,6 +51,7 @@ public sealed class Target : IDisposable {
     [DllImport("kernel32.dll")] static extern int WaitForSingleObject(IntPtr handle, int ms);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetHandleInformation(IntPtr handle, int mask, int flags);
 
     IntPtr job, process;
     public int Id { get; private set; }
@@ -59,10 +61,14 @@ public sealed class Target : IDisposable {
 
     static void Check(bool ok) { if (!ok) throw new Win32Exception(); }
 
+    public Target(string command, string folder, int console) : this(command, folder, console, null) { }
+
     // console: CREATE_NEW_CONSOLE (0x10), CREATE_NO_WINDOW (0x8000000), DETACHED_PROCESS (0x8), with any other flag.
-    public Target(string command, string folder, int console) {
+    // output: a file that its stdout and stderr go to, appended, instead of its console; null or "" for none.
+    public Target(string command, string folder, int console, string output) {
         job = CreateJobObjectW(IntPtr.Zero, null);
         Check(job != IntPtr.Zero);
+        FileStream file = null;
         try {
             var limits = new byte[144]; // JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 64-bit
             BitConverter.GetBytes(0x2000).CopyTo(limits, 16); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -71,9 +77,17 @@ public sealed class Target : IDisposable {
             startup.Size = Marshal.SizeOf(startup);
             startup.Flags = 1; // STARTF_USESHOWWINDOW
             startup.Show = 4; // SW_SHOWNOACTIVATE
+            if (!string.IsNullOrEmpty(output)) {
+                file = new FileStream(output, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                var handle = file.SafeFileHandle.DangerousGetHandle();
+                Check(SetHandleInformation(handle, 1, 1)); // HANDLE_FLAG_INHERIT
+                startup.Flags |= 0x100; // STARTF_USESTDHANDLES, with no stdin
+                startup.Out = startup.Err = handle;
+            }
             Info info;
-            // CREATE_SUSPENDED: it runs once it's in the job.
-            Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, console | 4,
+            // CREATE_SUSPENDED: it runs once it's in the job. shortcut: with an output file it also inherits whatever
+            // else this process has made inheritable; use PROC_THREAD_ATTRIBUTE_HANDLE_LIST if that ever matters.
+            Check(CreateProcessW(null, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, file != null, console | 4,
                 IntPtr.Zero, folder, ref startup, out info));
             process = info.Process;
             Id = info.Id;
@@ -89,6 +103,8 @@ public sealed class Target : IDisposable {
         } catch {
             Dispose();
             throw;
+        } finally {
+            if (file != null) file.Dispose(); // the target has its own handle
         }
     }
 
@@ -124,12 +140,19 @@ $pgsql = "$Runtimes\pgsql\bin"
 $luanti = "$Runtimes\luanti\bin\luanti.exe"
 $llama = "$Runtimes\llama"
 $venv = "$Runtimes\venv\Scripts\python.exe" # made by hand from a full Python: the embeddable one has no venv
+$scrcpy = "$Runtimes\scrcpy\scrcpy.exe" # with the Android parts: install-runtimes.ps1 -AcceptAndroidSdkLicense
+$android = "$Runtimes\android"
+$adb = "$android\platform-tools\adb.exe"
+$emulatorExe = "$android\emulator\emulator.exe"
 $admin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
     'Administrators')
 $env:PATH = "$Runtimes\node;$env:PATH" # npm and npx, for this script and what it starts
 $env:POWERSHELL_TELEMETRY_OPTOUT = '1'
 $env:POWERSHELL_UPDATECHECK = 'Off'
 $env:LUANTI_GAME_PATH = Join-Path $here 'luanti' # its test game
+$env:ANDROID_SDK_ROOT = $android
+$env:ANDROID_AVD_HOME = "$android\avd"
+$env:ADB = $adb # for scrcpy: its own adb is another version, which would restart the server
 
 # A native program's first line of output, for the versions.
 function Get-FirstLine([string]$file, [string[]]$arguments) {
@@ -138,6 +161,12 @@ function Get-FirstLine([string]$file, [string[]]$arguments) {
         # As text: Windows PowerShell wraps a line from stderr in an error record.
         "$(& $file $arguments 2>&1 | Select-Object -First 1)".Trim()
     } catch { "not found ($file)" }
+}
+
+# Whether a server listens on the port, without connecting: a connection to a closed port takes Windows 2 seconds, which
+# a ready check would take from the other cases.
+function Test-Listening([int]$port) {
+    [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $port
 }
 
 # Whether a video plays: ffmpeg reads all of it without an error.
@@ -168,6 +197,8 @@ the sending itself). Optional:
   ready    seconds to wait instead of for the .ready file, or a script block, given the case, that returns $true
            once the target is ready
   before   a script block, given the case's log path, run before the target starts
+  output   the target's stdout and stderr go to <log>.stderr instead of its console
+  apart    it starts only once no other case with apart runs, and, if it's a script block, once that returns $true
   console  the target's console flags for CreateProcess: 0x10 (a console of its own) by default
   childFolder  where recipe.mjs starts its child
   via      which relay.ps1 sends the signal, from another session: ssh, system or user
@@ -367,7 +398,12 @@ $pgInit = {
     $ErrorActionPreference = 'Continue' # its progress goes to stderr
     & "$pgsql\initdb.exe" -D "$log.pg" -U postgres -A trust --no-sync 2>&1 | Out-File "$log.initdb"
 }
-$pgUp = { param($case) & "$pgsql\pg_isready.exe" -q -h 127.0.0.1 -p "33$($case.n)"; $LASTEXITCODE -eq 0 }
+$pgUp = {
+    param($case)
+    if (-not (Test-Listening "33$($case.n)")) { return $false }
+    & "$pgsql\pg_isready.exe" -q -h 127.0.0.1 -p "33$($case.n)"
+    $LASTEXITCODE -eq 0
+}
 function Get-PgNextStart([string]$log) {
     $ErrorActionPreference = 'Continue'
     $state = "$(& "$pgsql\pg_controldata.exe" -D "$log.pg" | Select-String 'cluster state')"
@@ -391,6 +427,7 @@ $llamaServer = "`"$llama\llama-server.exe`" -m `"$llama\stories15M-q4_0.gguf`" -
 $cacheFolder = { param($log) New-Item -ItemType Directory "$log.cache" | Out-Null }
 $answered = {
     param($case)
+    if (-not (Test-Listening "32$($case.n)")) { return $false }
     $prompt = 'Once upon a time there was a little cat who lived in a big house with a garden full of flowers, and'
     $body = @{ prompt = $prompt; n_predict = 8 } | ConvertTo-Json
     try {
@@ -410,6 +447,31 @@ Add-Recipe 'llama-server, new process group ignores Ctrl+C' $llamaServer '-SIGIN
 }
 Add-Recipe 'llama-server, ended by force instead' $llamaServer '-SIGKILL --allow-terminate --wait=5000' '^$' @{
     before = $cacheFolder; ready = $answered; check = { param($log) -not (& $cached $log) }
+}
+
+# scrcpy records the Android emulator, which is started once for these cases, below. Only where install-runtimes.ps1
+# put it. Recording for 5 seconds, its file begun, before the send.
+if (Test-Path $scrcpy) {
+    $send = Get-RecipeCommand 'Stop `scrcpy`'
+    $record = "`"$scrcpy`" --serial=emulator-5554 --no-window --no-audio --record=`"<LOG>.mp4`""
+    $recording = {
+        param($case)
+        $case.since.Elapsed.TotalSeconds -ge 5 -and (Test-Path "$($case.log).mp4") -and (Get-Item "$($case.log).mp4").Length -gt 0
+    }
+    $finished = { param($log, $target) (Test-Video "$log.mp4") -and $target.ExitCode -eq 0 }
+    # One at a time, and only once the last one's server on the device has exited: a scrcpy that starts while another
+    # records, or right after one stopped, fails ("Aborted", then "Server connection failed"). [y]: so that pgrep doesn't
+    # find the shell that runs it. Its output is the only trace of a failed start.
+    # Only a PID holds it back: an adb that fails lets the case start, and fail where it shows.
+    $serverGone = {
+        (Get-FirstLine $adb '-s', 'emulator-5554', 'shell', 'pgrep', '-f', "'com.genymobile.scrcp[y]'") -notmatch '^\d+$'
+    }
+    $scrcpyCase = @{ ready = $recording; output = $true; apart = $serverGone }
+    Add-Recipe 'scrcpy' $record $send '^$' ($scrcpyCase + @{ check = $finished })
+    Add-Recipe 'scrcpy, Ctrl+Break' $record $send.Replace('-SIGINT', '-SIGBREAK') '^$' ($scrcpyCase + @{ check = $finished })
+    # --tree: with it, the adb that scrcpy started, which could outlive it here by more than the 3 s a case allows.
+    Add-Recipe 'scrcpy, ended by force instead' $record '-SIGKILL --allow-terminate --tree --wait=5000' '^$' (
+        $scrcpyCase + @{ check = { param($log) -not (Test-Video "$log.mp4") } })
 }
 
 $send = Get-RecipeCommand 'Restart a kiosk'
@@ -479,17 +541,16 @@ if (wkMain) setTimeout(() => wkWrite(process.env.PROBE_LOG + '.ready', ''), 1000
 '@ @{ "// ... finish and save the worker's work ..." = 'await globalThis.save();' }
 Add-Recipe 'Node.js worker threads' "`"$node`" recipe-worker.mjs" (Get-RecipeCommand $heading) '^stop; saved$'
 
-function Start-Case([hashtable]$case, [int]$number) {
-    $case.log = Join-Path $logs ('{0:D3}.txt' -f $number)
+function Start-Case([hashtable]$case) {
     $env:PROBE_LOG = $case.log
     $env:PROBE_CWD = $case.childFolder
     if (-not $case.limit) { $case.limit = 30 }
     $case.state = 'starting'
-    $case.n = '{0:D3}' -f $number
-    if ($case.before) { & $case.before $case.log }
     $case.since = [Diagnostics.Stopwatch]::StartNew()
     $console = if ($case.console) { $case.console } else { 0x10 }
-    $case.target = New-Object Target $case.start.Replace('<LOG>', $case.log).Replace('<N>', $case.n), $here, $console
+    $output = if ($case.output) { "$($case.log).stderr" } else { '' }
+    $case.target = New-Object Target $case.start.Replace('<LOG>', $case.log).Replace('<N>', $case.n), $here, $console,
+    $output
 }
 
 function Send-Signal([hashtable]$case) {
@@ -522,7 +583,8 @@ function Step-Case([hashtable]$case) {
         elseif ($case.ready -is [scriptblock]) { $ready = & $case.ready $case }
         elseif ($case.ready) { $ready = $seconds -ge $case.ready }
         else { $ready = Test-Path "$($case.log).ready" }
-        if ($ready -and -not $gone) {
+        # Without a send (its target does the sending), it may be over already: no failure to start.
+        if ($ready -and (-not $gone -or -not $case.send)) {
             $case.state = 'ready'
             $case.since.Restart()
         } elseif ($gone -or $seconds -gt 60) {
@@ -577,7 +639,8 @@ function Get-Result([hashtable]$case) {
     # What a server that never answered wrote to stderr is the only trace of why.
     $stderr = "$($case.log).stderr"
     if (-not $ok -and (Test-Path $stderr)) {
-        $line += " | stderr: $(([IO.File]::ReadAllText($stderr)).Trim() -replace '\s+', ' ')"
+        # Get-Content: the target, or what it started, may still hold the file open for writing.
+        $line += " | stderr: $("$(Get-Content -Raw $stderr)".Trim() -replace '\s+', ' ')"
     }
     "$(if ($ok) { 'PASS' } else { 'FAIL' }) $line"
 }
@@ -603,6 +666,7 @@ $out.Add("PostgreSQL: $(Get-FirstLine "$pgsql\postgres.exe" '--version')")
 $out.Add("Luanti: $((Get-Item $luanti -ErrorAction SilentlyContinue).VersionInfo.ProductVersion)")
 $out.Add("llama.cpp: $(& { $ErrorActionPreference = 'Continue'; "$(& "$llama\llama-server.exe" --version 2>&1 | Select-String '^version')" })")
 $out.Add("Python venv: $(if (Test-Path $venv) { Get-FirstLine $venv '--version' } else { 'none' })")
+$out.Add("Android: $(if (Test-Path $scrcpy) { "$(Get-FirstLine $scrcpy '--version'); $(Get-FirstLine $emulatorExe '-version')" } else { 'none' })")
 $out.Add((Get-Content (Join-Path $here 'versions.txt'))) # what build.sh built with
 $out.Add('')
 
@@ -613,13 +677,49 @@ $running = @()
 $next = 0
 $terminal = 'not seen'
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$adbServer = $emulator = $null
 try {
+    # Each case's number and log, and what must be there before it starts (PostgreSQL's data folder, say), all made
+    # first: some take seconds, which the loop below would spend away from the cases running.
+    for ($i = 0; $i -lt $selected.Count; $i++) {
+        $case = $selected[$i]
+        $case.n = '{0:D3}' -f ($i + 1)
+        $case.log = Join-Path $logs "$($case.n).txt"
+        if ($case.before) { & $case.before $case.log }
+    }
+    # The Android emulator for the scrcpy cases, started once: it takes minutes to boot. In job objects, as the cases'
+    # targets are, with the adb server that scrcpy uses, started first so that no adb starts one outside a job.
+    if (@($selected | Where-Object { $_.name -like 'recipe: scrcpy*' }).Count) {
+        $adbServer = New-Object Target "`"$adb`" start-server", $here, 0x8000000
+        # It exits once the server runs; up to a minute, then the boot wait below tells whether the emulator came up.
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $adbServer.Exited -and $wait.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 200 }
+        $emulator = New-Object Target ("cmd.exe /d /s /c `"`"$emulatorExe`" -avd wk -port 5554 -no-window -no-audio " +
+            "-no-snapshot -no-boot-anim -gpu swiftshader_indirect > `"$logs\emulator.txt`" 2>&1`""), $here, 0x8000000
+        # adb wait-for-device, then boot complete, with a limit: 5 minutes, as relay.ps1 waits 10 for all.
+        $boot = [Diagnostics.Stopwatch]::StartNew()
+        $booted = $false
+        # Running: the emulator's launcher may hand over to its qemu and exit.
+        while (-not $booted -and $emulator.Running -gt 0 -and $boot.Elapsed.TotalSeconds -lt 300) {
+            Start-Sleep 2
+            $booted = (Get-FirstLine $adb '-s', 'emulator-5554', 'shell', 'getprop', 'sys.boot_completed') -eq '1'
+        }
+        $state = if ($booted) { 'booted in {0:N0} s' -f $boot.Elapsed.TotalSeconds } elseif ($emulator.Running -eq 0) { 'exited' }
+        else { 'not booted after 300 s' }
+        $out.Insert($out.Count - 1, "Android emulator: $state (logs\emulator.txt)")
+    }
     while ($next -lt $selected.Count -or $running.Count -gt 0) {
-        while ($next -lt $selected.Count -and $running.Count -lt $atOnce) {
-            $case = $selected[$next]
+        # One start a round: on a cold VM a start can take seconds, and twelve in a row once took longer than the first
+        # ones' targets wait, ready, before ending by themselves.
+        $case = if ($next -lt $selected.Count -and $running.Count -lt $atOnce) { $selected[$next] }
+        if ($case.apart -and (@($running | Where-Object { $_.apart }).Count -or
+                ($case.apart -is [scriptblock] -and -not (& $case.apart)))) {
+            $case = $null
+        }
+        if ($case) {
             $running += $case # before it starts: the cleanup below sees it
             $next++
-            Start-Case $case $next
+            Start-Case $case
             # Only looked at: with a visible window, a new console may open in Windows Terminal.
             if (Get-Process WindowsTerminal -ErrorAction SilentlyContinue) { $terminal = 'seen' }
         }
@@ -634,6 +734,14 @@ try {
     }
 } finally {
     foreach ($case in $running) { if ($case.target) { $case.target.Dispose() } }
+    # The emulator is asked to exit, and gets 30 s; ending its job ends what is left, and the adb server.
+    if ($emulator) {
+        Get-FirstLine $adb '-s', 'emulator-5554', 'emu', 'kill' | Out-Null
+        $end = [Diagnostics.Stopwatch]::StartNew()
+        while ($emulator.Running -gt 0 -and $end.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 200 }
+        $emulator.Dispose()
+    }
+    if ($adbServer) { $adbServer.Dispose() }
     $out.Insert($out.Count - 1, "Windows Terminal: $terminal")
     $out.Insert($out.Count - 1, "run.ps1: session $((Get-Process -Id $PID).SessionId)")
     foreach ($relay in @(Get-ChildItem (Join-Path $here 'relay') -Filter *.txt -ErrorAction SilentlyContinue)) {

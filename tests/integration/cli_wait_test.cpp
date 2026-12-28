@@ -16,7 +16,7 @@
  *   4. --wait=0 checks at once: a refusing child is still running (exit 8).
  *   5. --json: a normal child's result as one JSON object on stdout.
  *   6. --force-after: the refusing child is ended once the time is up (exit 0); with --ctrl-c-exit-code, by
- *      Ctrl+C's exit code.
+ *      Ctrl+C's exit code. The request didn't work, so its line still says the app may refuse.
  */
 #include <windows.h>
 
@@ -116,9 +116,13 @@ int wmain(int argc, wchar_t* argv[]) {
                         alive_after(child.info.hProcess, 0) ? "yes" : "no");
             /* 6. --force-after: still running after 500 ms, so it's ended, and the wait sees it exit. */
             const ULONGLONG began = GetTickCount64();
+            std::string force_text;
             const long force_code =
-                run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --force-after=500 --ctrl-c-exit-code");
+                run_cli_output(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --force-after=500 --ctrl-c-exit-code",
+                               dir + L"\\wait-force.txt", force_text);
             CHECK(force_code == 0);
+            CHECK(force_text.find("Signal sent successfully (the app may still refuse). type: SIGTERM") !=
+                  std::string::npos);
             CHECK(WaitForSingleObject(child.info.hProcess, 0) == WAIT_OBJECT_0);
             CHECK(GetTickCount64() - began < 4000);
             DWORD code = 0;
@@ -133,14 +137,18 @@ int wmain(int argc, wchar_t* argv[]) {
         }
     }
 
-    /* 2. Normal child: it closes on WM_CLOSE, and --wait reports exited (exit 0). */
+    /* 2. Normal child: it closes on WM_CLOSE, and --wait reports exited (exit 0), with no "may still refuse". */
     {
         Child child;
         DWORD pid = 0;
         const std::wstring marker = dir + L"\\wait-close-marker.txt";
         if (start_gui(gui_exe, marker, dir + L"\\wait-close-ready.txt", false, child, pid)) {
-            const long cli_code = run_cli(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=5000");
+            std::string text;
+            const long cli_code = run_cli_output(cli_exe, L"-SIGTERM " + std::to_wstring(pid) + L" --wait=5000",
+                                                 dir + L"\\wait-close.txt", text);
             CHECK(cli_code == 0);
+            CHECK(text.find("Signal sent successfully. type: SIGTERM") != std::string::npos);
+            CHECK(text.find("may still refuse") == std::string::npos);
             CHECK(WaitForSingleObject(child.info.hProcess, 1000) == WAIT_OBJECT_0);
             CHECK(GetFileAttributesW(marker.c_str()) != INVALID_FILE_ATTRIBUTES);
             std::printf("normal child: cli exit=%ld\n", cli_code);

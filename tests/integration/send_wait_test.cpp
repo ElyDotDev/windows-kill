@@ -27,6 +27,7 @@ namespace {
 
 std::wstring g_gui;
 std::wstring g_node;
+std::wstring g_sync; /* wk_sync_target.exe */
 std::wstring g_dir;
 
 bool start_gui(const std::wstring& name, bool refuse, Child& child, DWORD& pid) {
@@ -1525,14 +1526,103 @@ void test_late_locked_child() {
     release(root);
 }
 
+/*
+ * SIGKILL by PID to an exiting process that refuses SYNCHRONIZE: the call's handle can't be waited on, so the call asks
+ * every few ms whether it has exited, by its exit code, for up to 1000 ms (before, it gave up at once). The target is
+ * held at its exit with `exit_code` while wk_send runs. After test_late_locked_child, which gives up this process's
+ * debug privilege: with it, the call's open would get SYNCHRONIZE. False if the target couldn't be started.
+ */
+bool kill_exiting_without_synchronize(UINT exit_code, wk_result& r, ULONGLONG& took) {
+    const std::wstring log = g_dir + L"\\swn.log";
+    DeleteFileW(log.c_str());
+    const Job job;
+    Child target;
+    bool ready = false;
+    if (job.start(g_sync, L"nosync stay \"" + log + L"\"", CREATE_NEW_CONSOLE, target)) {
+        for (DWORD waited = 0; !ready && waited < kReadyTimeoutMs; waited += 50) {
+            Sleep(50);
+            const HANDLE file = CreateFileW(log.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                            OPEN_EXISTING, 0, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                char text[200] = {0};
+                DWORD read = 0;
+                ReadFile(file, text, sizeof(text) - 1, &read, nullptr);
+                CloseHandle(file);
+                ready = std::strstr(text, "check=ok") != nullptr;
+            }
+        }
+    }
+    if (!ready) {
+        std::fprintf(stderr, "could not start the target that refuses SYNCHRONIZE\n");
+        ++failures;
+        release(target);
+        return false;
+    }
+    const DWORD pid = target.info.dwProcessId;
+    const HANDLE sync = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    CHECK(sync == nullptr); /* the path under test needs a handle without it */
+    if (sync != nullptr) {
+        CloseHandle(sync);
+    }
+    const HANDLE exiting = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CHECK(exiting != nullptr);
+    {
+        const ExitHolder holder(
+            pid,
+            [] {
+                return false;
+            },
+            [exiting] {
+                SetEvent(exiting);
+            });
+        CHECK(TerminateProcess(target.info.hProcess, exit_code));
+        CHECK(WaitForSingleObject(exiting, kExitTimeoutMs) == WAIT_OBJECT_0);
+        const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+        const ULONGLONG began = GetTickCount64();
+        wk_send(pid, WK_SIGKILL, &opts, &r);
+        took = GetTickCount64() - began;
+    }
+    CloseHandle(exiting);
+    release(target);
+    return true;
+}
+
+/* Exit code 259 (STILL_ACTIVE) reads as running throughout, so the refusal stands after the whole second. */
+void test_kill_an_exiting_process_without_synchronize() {
+    wk_result r{};
+    ULONGLONG took = 0;
+    if (!kill_exiting_without_synchronize(STILL_ACTIVE, r, took)) {
+        return;
+    }
+    std::printf("kill an exiting process without SYNCHRONIZE: status=%d win32=%u took=%llu ms\n", r.status,
+                r.win32_error, took);
+    CHECK(r.status == WK_ERR_PERMISSION && r.win32_error == static_cast<uint32_t>(ERROR_ACCESS_DENIED));
+    CHECK(took >= 900); /* asked for the whole second; the clock ticks in ~16 ms steps */
+}
+
+/* Any other exit code shows at the first look: the process is gone, well before the second is up. */
+void test_kill_an_exiting_process_without_synchronize_other_code() {
+    wk_result r{};
+    ULONGLONG took = 0;
+    if (!kill_exiting_without_synchronize(7, r, took)) {
+        return;
+    }
+    std::printf("kill an exiting process without SYNCHRONIZE, exit code 7: status=%d win32=%u took=%llu ms\n", r.status,
+                r.win32_error, took);
+    CHECK(r.status == WK_ERR_NO_SUCH_PROCESS);
+    CHECK(took < 500);
+}
+
 int wmain(int argc, wchar_t* argv[]) {
-    if (argc != 4) {
-        std::fprintf(stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir>\n");
+    if (argc != 5) {
+        std::fprintf(
+            stderr, "usage: send_wait_test <wk_gui_child.exe> <wk_tree_node.exe> <scratch dir> <wk_sync_target.exe>\n");
         return 2;
     }
     g_gui = argv[1];
     g_node = argv[2];
     g_dir = argv[3];
+    g_sync = argv[4];
 
     test_exits();
     test_refuses_then_forced();
@@ -1570,6 +1660,8 @@ int wmain(int argc, wchar_t* argv[]) {
     test_held_pid_is_not_reused();
     test_shutdown();
     test_late_locked_child();
+    test_kill_an_exiting_process_without_synchronize();
+    test_kill_an_exiting_process_without_synchronize_other_code();
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
