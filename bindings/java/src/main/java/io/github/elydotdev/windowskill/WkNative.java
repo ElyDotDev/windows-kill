@@ -30,6 +30,7 @@ final class WkNative {
     private WkNative() {}
 
     static final int STATUS_OK = 0;
+    static final int FOR_SEND = 0; // wk_check_options' call, added in 4.0.0-beta.24
     static final int STATUS_REQUESTED = 7;
     static final int STATUS_BUFFER_TOO_SMALL = 8;
     static final int MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x01;
@@ -117,6 +118,9 @@ final class WkNative {
         void wk_set_trace(TraceFn fn, Pointer context);
 
         int wk_set_helper_timeout(int ms);
+
+        /** Added in 4.0.0-beta.24. {@code check} is a wk_option_check; only null is passed, for the status alone. */
+        int wk_check_options(int sig, Options opts, WaitOptions wait, int call, Pointer check);
     }
 
     /** wk_trace_fn: __cdecl, as Library's functions are. */

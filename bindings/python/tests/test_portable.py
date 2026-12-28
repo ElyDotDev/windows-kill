@@ -160,12 +160,16 @@ def test_explain_checks_its_arguments_and_is_windows_only() -> None:
         wk.explain(NO_SUCH_PID, "SIGINT", methods=[])
     with pytest.raises(ValueError, match="SIGCLOSE only"):
         wk.explain(NO_SUCH_PID, "SIGINT", close_ends_process=True)
-    with pytest.raises(TypeError):
-        wk.explain(NO_SUCH_PID, "SIGINT", wait=1)  # type: ignore[call-arg]
+    # Refused as kill() refuses them; a wait kill() takes is checked, then doesn't apply.
+    with pytest.raises(ValueError, match="force_after"):
+        wk.explain(NO_SUCH_PID, "SIGKILL", force_after=1)
+    with pytest.raises(ValueError, match="less than force_after"):
+        wk.explain(NO_SUCH_PID, "SIGINT", wait=1, force_after=2)
     if not IS_WINDOWS:
-        with pytest.raises(wk.WindowsKillError) as raised:
-            wk.explain(NO_SUCH_PID, "SIGINT")
-        assert raised.value.code == "ENOTSUP"
+        for options in ({}, {"wait": 2, "force_after": 1, "trace": True}):
+            with pytest.raises(wk.WindowsKillError) as raised:
+                wk.explain(NO_SUCH_PID, "SIGINT", **options)  # type: ignore[arg-type]
+            assert raised.value.code == "ENOTSUP"
 
 
 def test_set_trace_gives_each_line_to_the_callback_and_drops_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1789,3 +1793,34 @@ def test_kill_tree_names_the_signal_it_does_not_take() -> None:
     with pytest.raises(wk.WindowsKillError, match="signal SIGHUP is not supported") as caught:
         wk.kill_tree(NO_SUCH_PID if IS_WINDOWS else NO_SUCH_PID + 1, "SIGHUP")
     assert caught.value.code == "EINVAL"
+
+
+# ---- Option rules: tests/vectors/options.json, the library's wk_check_options ----
+
+_OPTION_CASES = json.loads((_REPO / "tests" / "vectors" / "options.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", _OPTION_CASES, ids=[case["name"] for case in _OPTION_CASES])
+def test_the_package_checks_its_options_as_the_library_does(case: dict[str, Any]) -> None:
+    # Python checks them itself, as it must off Windows, where kill() is os.kill and the library can't load.
+    if case["call"] == "send" and (case.get("descendants_only") or case.get("end_batch_prompt")):
+        pytest.skip("kill() has no tree parameters")
+    seconds = {key: None if case.get(key) is None else case[key] / 1000 for key in ("wait_ms", "force_after_ms")}
+    options: dict[str, Any] = {
+        "wait": seconds["wait_ms"],
+        "force_after": seconds["force_after_ms"],
+        "close_ends_process": case["close_end_ms"] / 1000 if "close_end_ms" in case else None,
+        "allow_console_wide": case.get("allow_console_wide", False),
+        "descendants_only": case.get("descendants_only", False),
+        "end_batch_prompt": case.get("end_batch_prompt", False),
+    }
+    if case["problem"] != "ok":
+        with pytest.raises(ValueError, match=r"force_after|close_ends_process|allow_console_wide"):
+            _api._prepare(
+                NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
+            )
+        return
+    request = _api._prepare(
+        NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
+    )
+    assert request.wait_ms == (-1 if case["wait"] is None else case["wait"])

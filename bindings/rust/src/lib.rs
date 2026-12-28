@@ -657,9 +657,10 @@ pub struct Explanation {
 }
 
 /// What [`kill`] would do with `signal` and `options`, and why; nothing is sent, no helper started and no process
-/// ended. The process is opened and read. A send that would fail is in [`Explanation::outcome`]. The wait,
-/// `force_after`, `trace` and `cancel` of `options` don't apply, as nothing is sent. Off Windows the outcome is
-/// [`ErrorKind::MethodUnavailable`] with [`Reason::NotSupported`]. Added in 4.0.0-beta.22.
+/// ended. The process is opened and read. A send that would fail is in [`Explanation::outcome`]. Options [`kill`] would
+/// refuse are refused here too ([`ErrorKind::InvalidArgument`]), the wait, `force_after` and tree options included
+/// (since 4.0.0-beta.24); otherwise the wait, `force_after`, `trace` and `cancel` don't apply, as nothing is sent. Off
+/// Windows the outcome is [`ErrorKind::MethodUnavailable`] with [`Reason::NotSupported`]. Added in 4.0.0-beta.22.
 pub fn explain(pid: u32, signal: Signal, options: &Options) -> Explanation {
     let mut e = sys::wk_explanation {
         struct_size: std::mem::size_of::<sys::wk_explanation>() as u32,
@@ -667,9 +668,11 @@ pub fn explain(pid: u32, signal: Signal, options: &Options) -> Explanation {
         others_on_console: -1,
         ..Default::default()
     };
-    let checked = options.raw(signal).and_then(|(opts, _)| {
-        if options.descendants_only || options.end_batch_prompt {
-            return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0));
+    // Refused as kill() would refuse them (the library's wk_check_options), wait and tree options included.
+    let checked = options.raw(signal).and_then(|(opts, wait)| {
+        let status = unsafe { sys::wk_check_options(signal.raw(), &opts, &wait, sys::WK_FOR_SEND, ptr::null_mut()) };
+        if status != sys::WK_OK {
+            return Err(Error::new(status, 0, 0, 0));
         }
         Ok(opts)
     });
@@ -1492,6 +1495,23 @@ mod tests {
         let too_long = Options::new().close_ends_process(Duration::from_secs(4000));
         let error = explain(1236, Signal::Close, &too_long).outcome.unwrap_err();
         assert_eq!((error.kind, error.pid), (ErrorKind::InvalidArgument, 1236));
+        // What kill() refuses, explain refuses (wk_check_options); a wait kill() takes is no error.
+        let refused = |signal, options: &Options| explain(1236, signal, options).outcome.unwrap_err().kind;
+        let second = Duration::from_secs(1);
+        assert_eq!(
+            refused(Signal::Kill, &Options::new().force_after(second)),
+            ErrorKind::InvalidArgument
+        );
+        let short_wait = Options::new().wait(second).force_after(second * 2);
+        assert_eq!(refused(Signal::Int, &short_wait), ErrorKind::InvalidArgument);
+        assert_eq!(
+            refused(Signal::Int, &Options::new().end_batch_prompt(true)),
+            ErrorKind::InvalidArgument
+        );
+        if cfg!(not(windows)) {
+            let waited = Options::new().wait(second * 2).force_after(second);
+            assert_eq!(refused(Signal::Int, &waited), ErrorKind::MethodUnavailable);
+        }
         if cfg!(not(windows)) {
             let e = explain(1236, Signal::Int, &Options::new());
             let error = e.outcome.unwrap_err();

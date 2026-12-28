@@ -281,8 +281,12 @@ export type KillTreeResult =
       unopened: number;
     });
 
-/** The options of explain: those of killSync that shape the send. */
-export type ExplainOptions = Omit<KillSyncOptions, 'wait' | 'forceAfter' | 'reject' | 'trace'>;
+/**
+ * The options of explain: killSync's. Each is checked as killSync checks it, so explain refuses what the send would
+ * refuse; wait, forceAfter, trace and reject then don't apply, as nothing is sent (they were refused or left out of the
+ * type before 4.0.0-beta.24).
+ */
+export type ExplainOptions = KillSyncOptions;
 
 /**
  * What explain says of one method: 'not-tried' (not enabled for this send, or the process couldn't be opened),
@@ -1385,10 +1389,8 @@ function nothingKnown(status: number): NativeExplanation {
  * process.kill(). The library's wk_explain (added in 4.0.0-beta.22).
  */
 export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: ExplainOptions): KillExplanation {
+  // Checked as kill() checks them, wait and forceAfter included, so explain refuses what the send would refuse.
   const request = prepare(target, signal, options, false, true);
-  if (request.waitMs >= 0) {
-    throw argError('ERR_INVALID_ARG_VALUE', 'explain is about the send: it takes no wait or forceAfter');
-  }
   if (request.signal === 0) {
     throw argError('ERR_INVALID_ARG_VALUE', 'explain does not take signal 0: exists() checks that a process exists');
   }

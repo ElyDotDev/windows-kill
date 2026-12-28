@@ -56,6 +56,7 @@ pub const WK_MAX_WAIT: u32 = 0xFFFF_FFFE;
 pub const WK_TREE_DESCENDANTS_ONLY: u32 = 0x01;
 pub const WK_TREE_END_BATCH_PROMPT: u32 = 0x02;
 pub const WK_CLOSE_END_MS_MAX: u32 = 3_600_000;
+pub const WK_FOR_SEND: u32 = 0; // wk_check_options' call, added in 4.0.0-beta.24
 pub const WK_MATCH_ALLOW_UNKNOWN_ANCESTORS: u32 = 0x01;
 pub const WK_MATCH_ALL: u32 = 0x02;
 
@@ -250,6 +251,14 @@ extern "C" {
     pub fn wk_cancel_free(cancel: *mut wk_cancel);
     pub fn wk_set_helper_dir(directory: *const u16) -> wk_status;
     pub fn wk_set_helper_timeout(ms: u32) -> wk_status;
+    // Added in 4.0.0-beta.24. `check` is a wk_option_check; only NULL is passed, for the status alone.
+    pub fn wk_check_options(
+        sig: wk_signal,
+        opts: *const wk_options,
+        wait: *const wk_wait_options,
+        call: u32,
+        check: *mut c_void,
+    ) -> wk_status;
     pub fn wk_set_trace(f: wk_trace_fn, context: *mut c_void);
     pub fn wk_version_string() -> *const c_char;
     pub fn wk_status_string(status: wk_status) -> *const c_char;

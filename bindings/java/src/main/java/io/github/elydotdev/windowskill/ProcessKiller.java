@@ -75,8 +75,9 @@ public final class ProcessKiller {
     /**
      * What {@link #kill(long, Signal, KillOptions)} would do with the same arguments, and why; nothing is sent, no helper
      * started and no process ended. The process is opened and read. A send that would fail is the answer ({@link
-     * KillExplanation#error()}), not an exception of this call. The wait, {@code forceAfter} and {@code trace} of {@code
-     * options} don't apply, as nothing is sent. Added in 4.0.0-beta.22.
+     * KillExplanation#error()}), not an exception of this call. Options kill would refuse are refused there too
+     * ({@code INVALID_ARGUMENT}), the wait, {@code forceAfter} and the tree options included (since 4.0.0-beta.24);
+     * otherwise those and {@code trace} don't apply, as nothing is sent. Added in 4.0.0-beta.22.
      *
      * @throws IllegalArgumentException {@code pid} is not a process ID (0, negative, or over 32 bits), a time is negative
      *     or too long, or {@code closeEndsProcess} is zero
@@ -85,8 +86,15 @@ public final class ProcessKiller {
     public static KillExplanation explain(long pid, Signal signal, KillOptions options) {
         int id = pid32(pid);
         WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
         WkNative.Explanation e = new WkNative.Explanation();
-        WkNative.lib().wk_explain(id, signal.value, o, e);
+        // Refused as kill would refuse them (the library's wk_check_options), the wait and tree options included.
+        int status = WkNative.lib().wk_check_options(signal.value, o, w, WkNative.FOR_SEND, null);
+        if (status == WkNative.STATUS_OK) {
+            WkNative.lib().wk_explain(id, signal.value, o, e);
+        } else {
+            e.status = status; // nothing looked at: the rest stays unknown
+        }
         return explained(e, id);
     }
 

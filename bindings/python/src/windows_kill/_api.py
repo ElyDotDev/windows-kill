@@ -1460,9 +1460,12 @@ def explain(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
     *,
+    wait: float | None = None,
+    force_after: float | None = None,
     allow_console_wide: bool = False,
     close_ends_process: float | bool | None = None,
     methods: Sequence[KillMethod] | None = None,
+    trace: bool = False,
     allow_end_session: bool = False,
     allow_thread_quit: bool = False,
     break_if_ctrl_c_ignored: bool = False,
@@ -1470,14 +1473,17 @@ def explain(
 ) -> KillExplanation:
     """What kill(target, signal, ...) would do with the same options, and why; nothing is sent, no helper started and
     no process ended. The process is opened and read. A send that would fail is the answer, not an error: this raises
-    only for wrong arguments (signal 0: use exists). Windows only: raises a WindowsKillError ENOTSUP elsewhere, where
-    kill() is os.kill. The library's wk_explain (added in 4.0.0b22)."""
+    only for wrong arguments (signal 0: use exists), the options kill() would refuse included. wait, force_after and
+    trace are checked as kill() checks them, then don't apply, as nothing is sent (added in 4.0.0b24). Windows only:
+    raises a WindowsKillError ENOTSUP elsewhere, where kill() is os.kill. The library's wk_explain (added in
+    4.0.0b22)."""
     request = _prepare(
         target,
         signal,
-        wait=None,
+        wait=wait,
+        force_after=force_after,
         methods=methods,
-        trace=False,
+        trace=trace,
         allow_end_session=allow_end_session,
         allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,

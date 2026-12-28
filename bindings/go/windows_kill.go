@@ -556,6 +556,7 @@ const (
 	treeDescendantsOnly  = 0x01
 	treeEndBatchPrompt   = 0x02
 	closeEndMsMax        = 3600000
+	forSend              = 0 // wk_check_options' call, added in 4.0.0-beta.24
 )
 
 // ms is d in whole milliseconds, rounded up as the other packages do, so a positive time is never 0.

@@ -908,6 +908,65 @@ WK_API wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_opti
 WK_API wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_options* opts,
                                              const wk_wait_options* wait, wk_cancel* cancel, wk_process_result* result);
 
+/* wk_check_options' `call`: the send the options are for. Added in 4.0.0-beta.24. */
+#define WK_FOR_SEND 0u /* wk_send, wk_send_wait, wk_send_matching, wk_explain, and their _handle forms */
+#define WK_FOR_TREE 1u /* wk_send_tree and wk_send_tree_handle */
+
+/*
+ * The rule wk_check_options found broken (wk_option_check.problem): a fixed-width integer; the WK_OPTION_* names are
+ * its values, which never change. A later version may add values, for new rules. Added in 4.0.0-beta.24.
+ */
+typedef uint32_t wk_option_problem;
+#define WK_OPTION_OK 0u
+#define WK_OPTION_SIGNAL 1u            /* not a wk_signal */
+#define WK_OPTION_CALL 2u              /* `call` is not WK_FOR_SEND or WK_FOR_TREE */
+#define WK_OPTION_STRUCT_SIZE 3u       /* a struct_size refused, or a field this library doesn't know is set */
+#define WK_OPTION_METHODS 4u           /* methods is 0 (WK_METHOD_NONE), or has a bit this library doesn't know */
+#define WK_OPTION_FLAGS 5u             /* a flag this library doesn't know */
+#define WK_OPTION_CLOSE_END_RANGE 6u   /* close_end_ms above WK_CLOSE_END_MS_MAX */
+#define WK_OPTION_CLOSE_END_SIGNAL 7u  /* close_end_ms with a signal other than WK_SIGCLOSE */
+#define WK_OPTION_TREE_FLAGS 8u        /* a tree_flags bit this library doesn't know */
+#define WK_OPTION_FORCE_WITH_KILL 9u   /* force_after_ms with WK_SIGKILL, which ends the process already */
+#define WK_OPTION_WAIT_BELOW_FORCE 10u /* wait_ms (not WK_NO_WAIT) less than force_after_ms */
+#define WK_OPTION_TREE_ONLY 11u        /* tree_flags for WK_FOR_SEND */
+#define WK_OPTION_NOT_FOR_TREE 12u     /* close_end_ms or WK_FLAG_ALLOW_CONSOLE_WIDE for WK_FOR_TREE */
+
+/* sizeof(wk_option_check) in 4.0, the layout struct_size 0 asks for. Added in 4.0.0-beta.24. */
+#define WK_OPTION_CHECK_SIZE_4_0 12u
+
+typedef struct wk_option_check {
+    /*
+     * In: sizeof(wk_option_check), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_OPTION_CHECK_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
+    wk_option_problem problem; /* WK_OPTION_OK, or the first rule found broken: the signal, opts, wait, then a tree's */
+    /*
+     * The wait the send would use: wait_ms as given, or with force_after_ms and WK_NO_WAIT, force_after_ms + 5000 (at
+     * most WK_MAX_WAIT). WK_NO_WAIT without a wait (and for a NULL `wait`). Set only when problem is WK_OPTION_OK.
+     */
+    uint32_t wait_ms;
+} wk_option_check;
+
+/*
+ * Checks a send's options as the send itself checks them, with the same code, and sends nothing: no process is opened,
+ * and it works off Windows too. Returns WK_OK, or WK_ERR_INVALID_ARGUMENT when the send would refuse them with nothing
+ * sent; `check` (may be NULL) then says which rule (problem) and, on WK_OK, the wait the send would use.
+ *
+ *   - opts and wait may be NULL, as in the sends. Give wait NULL for wk_send and wk_explain, which take none.
+ *   - The rules: close_end_ms only with WK_SIGCLOSE and at most WK_CLOSE_END_MS_MAX; no force_after_ms with WK_SIGKILL;
+ *     wait_ms not less than force_after_ms; tree_flags only for a tree; no close_end_ms or WK_FLAG_ALLOW_CONSOLE_WIDE
+ *     for a tree; and the struct_size, method and flag rules of each struct.
+ *   - The PID or handle, wk_send_matching's match, and the result structs are not checked here; nor are
+ *     wk_stop_service's own rules (no signal, methods or close_end_ms).
+ *
+ * For a package that takes a send's options for wk_explain too: wk_check_options with them first, wait included, so
+ * explain refuses what the send would refuse. A bad `check` struct_size (as for wk_result) is WK_ERR_INVALID_ARGUMENT
+ * with nothing written. Added in 4.0.0-beta.24.
+ */
+WK_API wk_status WK_CALL wk_check_options(wk_signal sig, const wk_options* opts, const wk_wait_options* wait,
+                                          uint32_t call, wk_option_check* check);
+
 typedef struct wk_tree_result {
     /*
      * In: sizeof(wk_tree_result), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of

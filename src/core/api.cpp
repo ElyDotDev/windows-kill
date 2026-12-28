@@ -96,11 +96,16 @@ bool wk::core::valid_signal(wk_signal sig) {
  */
 bool wk::core::resolve_options(const wk_options* opts, wk_signal sig, std::uint32_t& methods, std::uint32_t& flags,
                                std::uint32_t& close_end_ms) {
+    return options_problem(opts, sig, methods, flags, close_end_ms) == WK_OPTION_OK;
+}
+
+wk_option_problem wk::core::options_problem(const wk_options* opts, wk_signal sig, std::uint32_t& methods,
+                                            std::uint32_t& flags, std::uint32_t& close_end_ms) {
     close_end_ms = 0;
     if (opts == nullptr) {
         flags = 0;
         methods = wk::core::enabled_methods(WK_METHOD_DEFAULT, flags, sig);
-        return true;
+        return WK_OPTION_OK;
     }
     /*
      * Callers built against an older, smaller wk_options pass a smaller struct_size. Accept any size
@@ -108,21 +113,27 @@ bool wk::core::resolve_options(const wk_options* opts, wk_signal sig, std::uint3
      */
     if (opts->struct_size < kMinOptionsSize || !whole_fields(opts->struct_size) ||
         !wk::core::tail_is_zero(opts, opts->struct_size, sizeof(wk_options))) {
-        return false;
+        return WK_OPTION_STRUCT_SIZE;
+    }
+    /* An empty list is refused, not read as the default set: WK_METHOD_DEFAULT asks for that. */
+    if (opts->methods == WK_METHOD_NONE || (opts->methods & ~kKnownMethods) != 0) {
+        return WK_OPTION_METHODS;
+    }
+    if ((opts->flags & ~kKnownFlags) != 0) {
+        return WK_OPTION_FLAGS;
     }
     if (opts->struct_size >= offsetof(wk_options, close_end_ms) + sizeof(opts->close_end_ms)) {
-        if (opts->close_end_ms > WK_CLOSE_END_MS_MAX || (opts->close_end_ms != 0 && sig != WK_SIGCLOSE)) {
-            return false;
+        if (opts->close_end_ms > WK_CLOSE_END_MS_MAX) {
+            return WK_OPTION_CLOSE_END_RANGE;
+        }
+        if (opts->close_end_ms != 0 && sig != WK_SIGCLOSE) {
+            return WK_OPTION_CLOSE_END_SIGNAL;
         }
         close_end_ms = opts->close_end_ms;
     }
-    /* An empty list is refused, not read as the default set: WK_METHOD_DEFAULT asks for that. */
-    if (opts->methods == WK_METHOD_NONE || (opts->methods & ~kKnownMethods) != 0 || (opts->flags & ~kKnownFlags) != 0) {
-        return false;
-    }
     flags = opts->flags;
     methods = wk::core::enabled_methods(opts->methods, flags, sig);
-    return true;
+    return WK_OPTION_OK;
 }
 
 namespace {
