@@ -4,7 +4,7 @@ package io.github.elydotdev.windowskill;
  * What {@link ProcessKiller#find} and {@link ProcessKiller#killMatching} look for: processes by what they run or do
  * instead of by PID. Immutable: each method returns a changed copy. Every field that is set must match, and at least
  * one must be set. Case is ignored, with no wildcards. Never found: this process, the processes that started it, PID 0
- * and PID 4. Added in 4.0.0-beta.23.
+ * and PID 4. Added in 4.0.0-beta.24.
  *
  * <pre>{@code
  * ProcessMatch.create().name("node.exe").all(true)

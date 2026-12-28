@@ -224,7 +224,7 @@ public final class ProcessKiller {
 
     /**
      * The processes that match {@code match}, held (see {@link MatchedProcess}): close each when done. No match is an
-     * empty list. Processes this account can't open are left out. Added in 4.0.0-beta.23.
+     * empty list. Processes this account can't open are left out. Added in 4.0.0-beta.24.
      *
      * @throws WindowsKillException {@code PROTECTED_MATCH} or {@code ANCESTORS_UNKNOWN} when the search is refused,
      *     with nothing found; {@code INVALID_ARGUMENT} for nothing set, an empty text or a port above 65535
@@ -235,7 +235,7 @@ public final class ProcessKiller {
     }
 
     /**
-     * {@link #kill(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.23.
+     * {@link #kill(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
      *
      * @throws IllegalStateException {@code process} is closed
      */
@@ -249,7 +249,7 @@ public final class ProcessKiller {
     }
 
     /**
-     * {@link #killTree(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.23.
+     * {@link #killTree(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
      *
      * @throws IllegalStateException {@code process} is closed
      */
@@ -260,7 +260,7 @@ public final class ProcessKiller {
     /**
      * Sends {@code signal} to the processes that match {@code match}, each through the handle the search holds, as
      * {@link #kill(MatchedProcess, Signal, KillOptions)} does (the library's wk_send_matching; a wait and a force have
-     * one deadline for them all): one entry each in the result, as for a tree. Added in 4.0.0-beta.23.
+     * one deadline for them all): one entry each in the result, as for a tree. Added in 4.0.0-beta.24.
      *
      * @throws WindowsKillException nothing was sent: several matches without {@link ProcessMatch#all} ({@code
      *     SEVERAL_MATCHES}, as the command line's --all); no match ({@code NO_SUCH_PROCESS}, or {@code PERMISSION} if

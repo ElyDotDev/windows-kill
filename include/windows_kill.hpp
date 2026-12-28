@@ -833,7 +833,7 @@ inline wk_match to_c(const match& m) noexcept {
 /*
  * The processes that match, as held handles; none is an empty list. Never this process or its ancestors: if one of them
  * matches, it throws wk::error with status::protected_match, and with status::ancestors_unknown when they can't be told
- * (Git Bash). More than one without m.all throws status::several_matches (since 4.0.0-beta.23). Throws wk::error for
+ * (Git Bash). More than one without m.all throws status::several_matches (since 4.0.0-beta.24). Throws wk::error for
  * the other errors too.
  */
 [[nodiscard]] inline matches open_matching(const match& m) {
@@ -848,7 +848,7 @@ inline wk_match to_c(const match& m) noexcept {
  * The processes that match, each sent `sig` (wk_send_matching): one entry per match, in the order found, and unopened
  * the matches this process can't open. Throws wk::error when nothing was sent: no match (no_such_process, or permission
  * if only unopened ones), several without m.all (several_matches), and open_matching's errors. Each process's own
- * outcome is in its entry, so check them. Added in 4.0.0-beta.23.
+ * outcome is in its entry, so check them. Added in 4.0.0-beta.24.
  */
 inline tree_result send_matching(const match& m, signal sig, const options& opts = {}, const wait_options& wait = {},
                                  const cancel* cancel_by = nullptr) {

@@ -76,10 +76,10 @@ export type KillStatus =
   | 'not-attached'
   | 'method-unavailable'
   | 'system'
-  /** A search that was refused (see find; added in 4.0.0-beta.23). */
+  /** A search that was refused (see find; added in 4.0.0-beta.24). */
   | 'protected-match'
   | 'ancestors-unknown'
-  /** An entry of killMatching's when several match without match.all: nothing sent (added in 4.0.0-beta.23). */
+  /** An entry of killMatching's when several match without match.all: nothing sent (added in 4.0.0-beta.24). */
   | 'several-matches';
 
 /**
@@ -1528,7 +1528,7 @@ export function killTreeSync(
 /**
  * What find and killMatching look for: processes by what they run or do instead of by PID. Every field given must
  * match, and at least one must be given. Case is ignored, with no wildcards. Never found: this process, the processes
- * that started it, PID 0 and PID 4. Added in 4.0.0-beta.23.
+ * that started it, PID 0 and PID 4. Added in 4.0.0-beta.24.
  */
 export interface ProcessMatch {
   /** The program's file name, exactly: 'node.exe'. */
@@ -1550,7 +1550,7 @@ export interface ProcessMatch {
 /**
  * A process find found, held open: while it is, its PID can't go to another process, so kill, killTree and explain
  * given it reach the process that was found. close() it when done; pid is undefined from then on. Added in
- * 4.0.0-beta.23.
+ * 4.0.0-beta.24.
  */
 export class MatchedProcess {
   readonly #pid: number;
@@ -1650,7 +1650,7 @@ function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matche
  * ERR_WINDOWS_KILL_PROTECTED_MATCH when this process, one that started it, or PID 0 or 4 matches (a search by
  * commandLine skips them instead), and ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
  * (Git Bash), unless allowUnknownAncestors. Processes this account can't open are left out. Windows only: throws
- * ENOTSUP elsewhere. Added in 4.0.0-beta.23.
+ * ENOTSUP elsewhere. Added in 4.0.0-beta.24.
  */
 export function find(match: ProcessMatch): MatchedProcess[] {
   const { listed, found } = search(match);
@@ -1719,7 +1719,7 @@ function throwMatching(result: KillTreeResult): never {
  * as the command line's --all: listStatus 'several-matches', nothing sent, and an entry per match says which. No match
  * is 'no-such-process' ('permission' if some couldn't be opened). Rejects with a WindowsKillError, with the
  * KillTreeResult as `result`, when nothing was sent or a process wasn't signaled; with options.reject false it
- * resolves the KillTreeResult either way. pid is 0. Windows only. Added in 4.0.0-beta.23.
+ * resolves the KillTreeResult either way. pid is 0. Windows only. Added in 4.0.0-beta.24.
  */
 export async function killMatching(
   match: ProcessMatch,

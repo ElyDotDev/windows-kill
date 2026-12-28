@@ -70,13 +70,13 @@ public enum KillStatus
     /// doesn't know. The signal may have been sent: see <see cref="WindowsKillException"/>.</summary>
     System = 6,
     /// <summary>A search (<see cref="ProcessKiller.Find"/>) matched this process, one that started it, or PID 0 or 4;
-    /// nothing was found or sent. Added in 4.0.0-beta.23.</summary>
+    /// nothing was found or sent. Added in 4.0.0-beta.24.</summary>
     ProtectedMatch = 10,
     /// <summary>A search can't tell who started this process (Git Bash), so a match could be one of them; nothing was
-    /// found or sent (see <see cref="ProcessMatch.AllowUnknownAncestors"/>). Added in 4.0.0-beta.23.</summary>
+    /// found or sent (see <see cref="ProcessMatch.AllowUnknownAncestors"/>). Added in 4.0.0-beta.24.</summary>
     AncestorsUnknown = 11,
     /// <summary><see cref="ProcessKiller.KillMatching"/> found several processes and <see cref="ProcessMatch.All"/>
-    /// isn't set; nothing was sent. Added in 4.0.0-beta.23.</summary>
+    /// isn't set; nothing was sent. Added in 4.0.0-beta.24.</summary>
     SeveralMatches = 12,
 }
 
@@ -443,7 +443,7 @@ public sealed record KillTreeResult
 /// <summary>What <see cref="ProcessKiller.Find"/> and <see cref="ProcessKiller.KillMatching"/> look for: processes by
 /// what they run or do instead of by PID. Every property that is set must match, and at least one must be set. Case is
 /// ignored, with no wildcards. Never found: this process, the processes that started it, PID 0 and PID 4. Added in
-/// 4.0.0-beta.23.</summary>
+/// 4.0.0-beta.24.</summary>
 public sealed record ProcessMatch
 {
     /// <summary>The program's file name, exactly: "node.exe".</summary>
@@ -472,7 +472,7 @@ public sealed record ProcessMatch
 }
 
 /// <summary>A process <see cref="ProcessKiller.Find"/> found, held: while <see cref="Handle"/> is open, its PID can't
-/// go to another process. Dispose it when done. Added in 4.0.0-beta.23.</summary>
+/// go to another process. Dispose it when done. Added in 4.0.0-beta.24.</summary>
 public sealed class MatchedProcess : IDisposable
 {
     internal MatchedProcess(SafeProcessHandle handle)
@@ -493,7 +493,7 @@ public sealed class MatchedProcess : IDisposable
 }
 
 /// <summary>What <see cref="ProcessKiller.Find"/> found. Disposing it closes every handle. Added in
-/// 4.0.0-beta.23.</summary>
+/// 4.0.0-beta.24.</summary>
 public sealed class ProcessMatches : IDisposable
 {
     internal ProcessMatches(IReadOnlyList<MatchedProcess> processes, int unopened)
@@ -788,7 +788,7 @@ public static class ProcessKiller
     }
 
     /// <summary>The processes that match <paramref name="match"/>, held (see <see cref="MatchedProcess"/>). No match is an
-    /// empty list. Added in 4.0.0-beta.23.</summary>
+    /// empty list. Added in 4.0.0-beta.24.</summary>
     /// <exception cref="WindowsKillException"><see cref="KillStatus.ProtectedMatch"/> or
     /// <see cref="KillStatus.AncestorsUnknown"/> when the search is refused, with nothing found;
     /// <see cref="KillStatus.InvalidArgument"/> for nothing set, an empty text or a port above 65535.</exception>
@@ -838,7 +838,7 @@ public static class ProcessKiller
     }
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the handle
-    /// <see cref="Find"/> holds. Added in 4.0.0-beta.23.</summary>
+    /// <see cref="Find"/> holds. Added in 4.0.0-beta.24.</summary>
     public static KillResult Kill(MatchedProcess process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
@@ -847,7 +847,7 @@ public static class ProcessKiller
     }
 
     /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> through the handle
-    /// <see cref="Find"/> holds. Added in 4.0.0-beta.23.</summary>
+    /// <see cref="Find"/> holds. Added in 4.0.0-beta.24.</summary>
     public static KillTreeResult KillTree(MatchedProcess process, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
@@ -858,7 +858,7 @@ public static class ProcessKiller
     /// <summary>Sends <paramref name="signal"/> to the processes that match <paramref name="match"/>, each through the
     /// handle the search holds, as <see cref="Kill(MatchedProcess, Signal, KillOptions?, CancellationToken)"/> does (the
     /// library's wk_send_matching; a wait and a force have one deadline for them all); one entry each in the result.
-    /// Added in 4.0.0-beta.23.</summary>
+    /// Added in 4.0.0-beta.24.</summary>
     /// <exception cref="WindowsKillException">Nothing was sent: several matches without <see cref="ProcessMatch.All"/>
     /// (<see cref="KillStatus.SeveralMatches"/>, as the command line's --all); no match
     /// (<see cref="KillStatus.NoSuchProcess"/>, or <see cref="KillStatus.Permission"/> if some matched but couldn't be

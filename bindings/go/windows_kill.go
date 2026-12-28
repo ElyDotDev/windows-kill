@@ -179,19 +179,19 @@ const (
 	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
 	System            Status = 6 // an unexpected Windows error (Error.Win32Error), or a status this version doesn't know; the signal may have been sent (see Error)
 	// ProtectedMatch: a search (Find) matched this process, one that started it, or PID 0 or 4; nothing was found or
-	// sent. Added in 4.0.0-beta.23.
+	// sent. Added in 4.0.0-beta.24.
 	ProtectedMatch Status = 10
 	// AncestorsUnknown: a search can't tell who started this process (Git Bash), so a match could be one of them;
-	// nothing was found or sent (see Match.AllowUnknownAncestors). Added in 4.0.0-beta.23.
+	// nothing was found or sent (see Match.AllowUnknownAncestors). Added in 4.0.0-beta.24.
 	AncestorsUnknown Status = 11
 	// SeveralMatches: KillMatching found several processes and Match.All isn't set; nothing was sent. Added in
-	// 4.0.0-beta.23.
+	// 4.0.0-beta.24.
 	SeveralMatches Status = 12
 )
 
 // Match is what Find and KillMatching look for: processes by what they run or do instead of by PID. Every field that
 // is set (not empty, not 0) must match, and at least one must be set. Case is ignored, with no wildcards. Never found:
-// this process, the processes that started it, PID 0 and PID 4. Added in 4.0.0-beta.23.
+// this process, the processes that started it, PID 0 and PID 4. Added in 4.0.0-beta.24.
 type Match struct {
 	Name        string // the program's file name, exactly: "node.exe"
 	Path        string // the program's full path, exactly

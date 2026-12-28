@@ -399,13 +399,13 @@ pub enum ErrorKind {
     /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
     Cancelled,
     /// [`find`]: a process that matches is this process, one that started it, or PID 0 or 4; nothing was found or
-    /// sent. Added in 4.0.0-beta.23.
+    /// sent. Added in 4.0.0-beta.24.
     ProtectedMatch,
     /// [`find`]: who started this process can't be told (Git Bash), so a match could be one of them; nothing was found
-    /// or sent ([`Match::allow_unknown_ancestors`]). Added in 4.0.0-beta.23.
+    /// or sent ([`Match::allow_unknown_ancestors`]). Added in 4.0.0-beta.24.
     AncestorsUnknown,
     /// [`kill_matching`]: several processes match and [`Match::all`] isn't set; nothing was sent. Added in
-    /// 4.0.0-beta.23.
+    /// 4.0.0-beta.24.
     SeveralMatches,
 }
 
@@ -906,7 +906,7 @@ fn tree_result(
 /// What [`find`] and [`kill_matching`] look for: processes by what they run or do instead of by PID. Every field that is
 /// set must match, and at least one must be set. Names and paths are compared case ignored, with no wildcards. Never
 /// found: this process, the processes that started it, PID 0 and PID 4 (see [`ErrorKind::ProtectedMatch`]). Added in
-/// 4.0.0-beta.23.
+/// 4.0.0-beta.24.
 #[derive(Clone, Debug, Default)]
 pub struct Match {
     name: Option<String>,
@@ -1022,7 +1022,7 @@ fn raw_match(m: &Match, all: bool, wide: &mut [Option<Vec<u16>>; 4]) -> Result<s
 /// The processes that match `m`, held (see [`Found`]): every one, whatever [`Match::all`] says. No match is `Ok` with
 /// none. `Err` with [`ErrorKind::ProtectedMatch`] or [`ErrorKind::AncestorsUnknown`] when the library refuses the
 /// search, with nothing found; [`ErrorKind::InvalidArgument`] for a `Match` with nothing set or an empty text. Added in
-/// 4.0.0-beta.23.
+/// 4.0.0-beta.24.
 #[cfg(windows)]
 pub fn find(m: &Match) -> Result<Matches, Error> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -1062,7 +1062,7 @@ pub fn find(m: &Match) -> Result<Matches, Error> {
 /// (the library's `wk_send_matching`; a wait and a force have one deadline for them all): one entry each in the result.
 /// Several matches are refused unless [`Match::all`] is set ([`ErrorKind::SeveralMatches`], nothing sent), as the
 /// command line's `--all`. No match is [`ErrorKind::NoSuchProcess`], or [`ErrorKind::Permission`] if some matched but
-/// couldn't be opened. Added in 4.0.0-beta.23.
+/// couldn't be opened. Added in 4.0.0-beta.24.
 #[cfg(windows)]
 pub fn kill_matching(m: &Match, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
     let mut wide = Default::default();

@@ -115,7 +115,7 @@ function Send-ProcessSignal {
     node). The search parameters (-Name, -Port, -Path, -Directory, -CommandLine) go together: a process must match each
     one given. Case is ignored, with no wildcards. Never windows-kill itself, a program that started it, or PID 0 or 4:
     if one of them matches, nothing is sent (exit code 9; a search by -CommandLine skips them instead). The search
-    gives one result, with ListStatus, Matches (the PIDs) and Results (one per process). Added in 4.0.0-beta.23.
+    gives one result, with ListStatus, Matches (the PIDs) and Results (one per process). Added in 4.0.0-beta.24.
 
     .PARAMETER Port
     Instead of -Id: the process that listens on this TCP port (not clients connected to it).

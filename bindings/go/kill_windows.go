@@ -219,13 +219,13 @@ func treeFrom(entries *processResult, t *treeResult, pid uint32) (KillTreeResult
 }
 
 // MatchedProcess is a process Find found, held: while Handle is open, its PID can't go to another process. Pass Handle
-// to KillHandle or KillTreeHandle. Added in 4.0.0-beta.23.
+// to KillHandle or KillTreeHandle. Added in 4.0.0-beta.24.
 type MatchedProcess struct {
 	PID    uint32
 	Handle syscall.Handle
 }
 
-// Matches is what Find found. Close it when done. Added in 4.0.0-beta.23.
+// Matches is what Find found. Close it when done. Added in 4.0.0-beta.24.
 type Matches struct {
 	Processes []MatchedProcess
 	// Unopened is how many processes match by name or port but can't be opened by this process (an elevated one).
@@ -278,7 +278,7 @@ func rawMatch(m *Match, all bool) (*match, error) {
 // Find returns the processes that match m, held (see MatchedProcess): every one, whatever Match.All says. No match is
 // no error, and no processes. The error is an *Error with ProtectedMatch or AncestorsUnknown when the library refuses
 // the search, with nothing found; InvalidArgument for a Match with nothing set or a text with a NUL in it. Added in
-// 4.0.0-beta.23.
+// 4.0.0-beta.24.
 func Find(m *Match) (*Matches, error) {
 	raw, err := rawMatch(m, true)
 	if err != nil {
@@ -314,7 +314,7 @@ func Find(m *Match) (*Matches, error) {
 // (the library's wk_send_matching; a wait and a force have one deadline for them all): one entry each in the result.
 // The error is an *Error, with nothing sent, for several matches without Match.All (SeveralMatches, as the command
 // line's --all), for no match (NoSuchProcess, or Permission if some matched but couldn't be opened), and as Find's.
-// Each process's own result is in KillTreeResult.Processes. Added in 4.0.0-beta.23.
+// Each process's own result is in KillTreeResult.Processes. Added in 4.0.0-beta.24.
 func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (KillTreeResult, error) {
 	o, w, ok := opts.raw(sig)
 	if !ok {

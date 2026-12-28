@@ -4,6 +4,18 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `wk_send_matching` (C++: `wk::send_matching`) sends a signal to the processes a search finds, each through the handle the search holds, as `wk_send_wait_handle` does, with one deadline for the wait and for `force_after_ms` for them all, as a tree has. Its results are a tree's: one entry per match. The command line's search and the packages' `kill_matching` are this rule and call.
+- Breaking: more than one match is the new status `WK_ERR_SEVERAL_MATCHES` (12) unless the new flag `WK_MATCH_ALL` is set, in `wk_open_matching` too (`count` says how many, and nothing is returned); with `wk_send_matching` nothing is sent, but each match has an entry, so the caller can say which. It was the command line's own rule (`--all`, exit code 9, both unchanged). `wk_open_matching` without `WK_MATCH_ALL` returned every match in 4.0.0-beta.22.
+
+### All the language packages: processes by name, port or folder
+- The library's search (`wk_open_matching`), by program name, full path, folder, command line text or listening TCP port. Each package returns the matches as processes it holds open, so a PID can't be reused before the send: Python `find` and `kill_matching`, Rust `find` and `kill_matching` with `Match`, .NET `Find` and `KillMatching` with `ProcessMatch`, Go `Find` and `KillMatching` with `Match`, Java `find` and `killMatching` with `ProcessMatch`, npm `find`, `killMatching` and `killMatchingSync`. .NET and Java can also `Kill` or `KillTree` one matched process.
+- `kill_matching` and its kin are the library's `wk_send_matching`: several matches are refused unless "all" is set, as on the command line, with nothing sent, and the result's entries say which (status several-matches, 12: `SeveralMatches`, `SEVERAL_MATCHES`, `ERR_WINDOWS_KILL_SEVERAL_MATCHES`). `find` lists every match. Every package names the search's statuses: protected-match (10), ancestors-unknown (11) and several-matches (12), also in `tests/vectors/result-names.json`.
+- The search runs in the package, not in the npm or Python command: npm's command is the native one and has the options; Python's doesn't have them yet.
+
+### PowerShell module
+- `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
+
 ## 4.0.0-beta.23
 
 Still a beta: details may change before 4.0.0.
@@ -47,16 +59,6 @@ Still a beta: details may change before 4.0.0.
 - `wk_stop_service` with `force_after_ms`: when the service took the stop but its process could not be ended (access denied, say), `win32_error` was 0, so nothing said why. It is now the forced end's error, as it already was for a service that didn't answer the stop. A process that exits by itself just as the force comes is given the same extra second to be seen as stopped.
 - The helper refuses a sixth argument for anything but kernel32's close-and-end, and a target PID of 4 or one that 4 doesn't divide. The library never sends them; this is for a helper run by hand.
 - New reason `WK_REASON_OTHER_SESSION` (9): `WK_SIGTERM` found no window, and the target runs in another session than the caller (`ProcessIdToSessionId`), such as a program on the user's desktop signaled from a service, SSH or a scheduled task in session 0. Windows shows a program only its own session's windows, so none can be closed from there. It was `WK_REASON_NO_WINDOW`, which it still is when either session can't be read. It is the answer with `WK_FLAG_ALLOW_THREAD_QUIT` too, which before posted WM_QUIT across the sessions, and `wk_explain` foretells it in both cases (with that flag it answered requested, unsure). Added to the C++ wrapper (`wk::reason::other_session`) and every package: `"other-session"` (npm, Python, the command line's `--json`, so PowerShell), `Reason::OtherSession` (Rust), `KillReason.OtherSession` (.NET), `KillReason.OTHER_SESSION` (Java), `ReasonOtherSession` (Go). Code that checks for `no-window` to spot a window it couldn't close should check for both.
-- `wk_send_matching` (C++: `wk::send_matching`) sends a signal to the processes a search finds, each through the handle the search holds, as `wk_send_wait_handle` does, with one deadline for the wait and for `force_after_ms` for them all, as a tree has. Its results are a tree's: one entry per match. The command line's search and the packages' `kill_matching` are this rule and call.
-- Breaking: more than one match is the new status `WK_ERR_SEVERAL_MATCHES` (12) unless the new flag `WK_MATCH_ALL` is set, in `wk_open_matching` too (`count` says how many, and nothing is returned); with `wk_send_matching` nothing is sent, but each match has an entry, so the caller can say which. It was the command line's own rule (`--all`, exit code 9, both unchanged). `wk_open_matching` without `WK_MATCH_ALL` returned every match in 4.0.0-beta.22.
-
-### All the language packages: processes by name, port or folder
-- The library's search (`wk_open_matching`), by program name, full path, folder, command line text or listening TCP port. Each package returns the matches as processes it holds open, so a PID can't be reused before the send: Python `find` and `kill_matching`, Rust `find` and `kill_matching` with `Match`, .NET `Find` and `KillMatching` with `ProcessMatch`, Go `Find` and `KillMatching` with `Match`, Java `find` and `killMatching` with `ProcessMatch`, npm `find`, `killMatching` and `killMatchingSync`. .NET and Java can also `Kill` or `KillTree` one matched process.
-- `kill_matching` and its kin are the library's `wk_send_matching`: several matches are refused unless "all" is set, as on the command line, with nothing sent, and the result's entries say which (status several-matches, 12: `SeveralMatches`, `SEVERAL_MATCHES`, `ERR_WINDOWS_KILL_SEVERAL_MATCHES`). `find` lists every match. Every package names the search's statuses: protected-match (10), ancestors-unknown (11) and several-matches (12), also in `tests/vectors/result-names.json`.
-- The search runs in the package, not in the npm or Python command: npm's command is the native one and has the options; Python's doesn't have them yet.
-
-### PowerShell module
-- `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
 
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.

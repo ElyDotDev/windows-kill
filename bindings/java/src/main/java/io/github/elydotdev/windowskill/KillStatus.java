@@ -19,17 +19,17 @@ public enum KillStatus {
     SYSTEM,
     /**
      * A search ({@link ProcessKiller#find}) matched this process, one that started it, or PID 0 or 4; nothing was found
-     * or sent. Added in 4.0.0-beta.23.
+     * or sent. Added in 4.0.0-beta.24.
      */
     PROTECTED_MATCH,
     /**
      * A search can't tell who started this process (Git Bash), so a match could be one of them; nothing was found or
-     * sent (see {@link ProcessMatch#allowUnknownAncestors}). Added in 4.0.0-beta.23.
+     * sent (see {@link ProcessMatch#allowUnknownAncestors}). Added in 4.0.0-beta.24.
      */
     ANCESTORS_UNKNOWN,
     /**
      * {@link ProcessKiller#killMatching} found several processes and {@link ProcessMatch#all} isn't set; nothing was
-     * sent. Added in 4.0.0-beta.23.
+     * sent. Added in 4.0.0-beta.24.
      */
     SEVERAL_MATCHES;
 

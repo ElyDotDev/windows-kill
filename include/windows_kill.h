@@ -131,7 +131,7 @@ enum {
     WK_ERR_ANCESTORS_UNKNOWN = 11,
     /*
      * wk_open_matching and wk_send_matching: more than one process matches and WK_MATCH_ALL isn't set; nothing is
-     * returned or sent (added in 4.0.0-beta.23).
+     * returned or sent (added in 4.0.0-beta.24).
      */
     WK_ERR_SEVERAL_MATCHES = 12
 };
@@ -725,7 +725,7 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
 /*
  * wk_match.flags: WK_MATCH_ALL takes every process that matches. Without it, more than one is WK_ERR_SEVERAL_MATCHES,
  * the command line's rule without --all: a search meant for one process (a port, a program's path) that finds several
- * shouldn't signal them all. Added in 4.0.0-beta.23; before, wk_open_matching always returned every match.
+ * shouldn't signal them all. Added in 4.0.0-beta.24; before, wk_open_matching always returned every match.
  */
 #define WK_MATCH_ALL 0x00000002u
 
@@ -783,7 +783,7 @@ typedef struct wk_match {
  * `count`, `capacity` and BUFFER_TOO_SMALL work as for wk_open_descendants: `count` (required) gets the number found;
  * with `capacity` 0 only that (`handles` may be NULL); if they don't fit, WK_ERR_BUFFER_TOO_SMALL with `count` set to
  * the number needed and nothing left open. No match is WK_OK with `count` 0. More than one without WK_MATCH_ALL is
- * WK_ERR_SEVERAL_MATCHES, with `count` and `unopened` set as for WK_OK and nothing left open (since 4.0.0-beta.23).
+ * WK_ERR_SEVERAL_MATCHES, with `count` and `unopened` set as for WK_OK and nothing left open (since 4.0.0-beta.24).
  * `unopened`, if not NULL, gets the number of processes that this process can't open (an elevated one, say, or one that
  * refuses SYNCHRONIZE) and that match `name` and `port`, the fields that can be checked without opening them; it is 0
  * for a search with neither. The other outputs are 0 after an error.
@@ -1001,7 +1001,7 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
 
 /*
  * The processes wk_open_matching finds for `match`, each sent `sig` as wk_send_wait_handle sends it, through the handle
- * the search holds: what the command line does for a search. Added in 4.0.0-beta.23.
+ * the search holds: what the command line does for a search. Added in 4.0.0-beta.24.
  *
  * The search's rules are wk_open_matching's: never the caller, its ancestors, PID 0 or 4 (WK_ERR_PROTECTED_MATCH),
  * WK_ERR_ANCESTORS_UNKNOWN, and more than one match without WK_MATCH_ALL is WK_ERR_SEVERAL_MATCHES. Then every match
