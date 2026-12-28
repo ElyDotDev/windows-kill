@@ -1312,6 +1312,20 @@ export function setTrace(callback: ((event: TraceEvent) => void) | null): void {
   traceCallback = callback;
 }
 
+/**
+ * How long a send waits for a helper program to start and send the event, in milliseconds, instead of 10000: for a
+ * machine whose security software holds up new programs. null goes back to 10000; at most 3600000. A helper that takes
+ * longer is ended, and the send fails with code ERR_WINDOWS_KILL_SYSTEM (win32Error 1460); no other method is tried,
+ * as the signal may have gone out. One for the whole process, Workers included, for the sends that start after it
+ * returns. Windows only; elsewhere it only checks ms. The library's wk_set_helper_timeout (added in 4.0.0-beta.24).
+ */
+export function setHelperTimeout(ms: number | null): void {
+  const value = ms === null ? 0 : checkMs('helperTimeout', ms, 1, maxCloseEnd);
+  if (isWindows) {
+    loadNative().setHelperTimeout(value);
+  }
+}
+
 /** Whether a call with these flags collects its trace lines for setTrace's function. */
 function collects(flags: number): boolean {
   return (flags & flagTrace) !== 0 && traceCallback !== null;

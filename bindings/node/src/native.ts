@@ -147,6 +147,8 @@ export interface Native {
   ): Cancelable<NativeOutcome>;
   /** wk_set_trace, once for the process: a collecting call's lines come back in its result, the others' go to stderr. */
   enableTrace(): void;
+  /** wk_set_helper_timeout, for the whole process: its status. */
+  setHelperTimeout(ms: number): number;
   /** wk_process_exists: signal 0. Nothing is sent. */
   exists(pid: number): NativeOutcome;
   /** wk_explain: what a send would do. Nothing is sent. */

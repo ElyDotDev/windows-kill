@@ -449,6 +449,23 @@ class ProcessKillerTest {
     }
 
     @Test
+    void setHelperTimeoutRefusesZeroNegativeAndOverAnHour() {
+        for (Duration bad : new Duration[] {Duration.ZERO, Duration.ofMillis(-1), Duration.ofMillis(3_600_001)}) {
+            IllegalArgumentException e =
+                    assertThrows(IllegalArgumentException.class, () -> ProcessKiller.setHelperTimeout(bad));
+            assertTrue(e.getMessage().contains("helperTimeout"), e.getMessage());
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void setHelperTimeoutTakesUpToAnHourAndNullForTheDefault() {
+        ProcessKiller.setHelperTimeout(Duration.ofHours(1));
+        ProcessKiller.setHelperTimeout(Duration.ofNanos(1));
+        ProcessKiller.setHelperTimeout(null);
+    }
+
+    @Test
     void closeEndsProcessRefusesZeroAndRoundsUp() {
         KillOptions zero = KillOptions.defaults().closeEndsProcess(Duration.ZERO);
         IllegalArgumentException e =

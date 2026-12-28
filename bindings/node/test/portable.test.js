@@ -23,6 +23,7 @@ test('exports', () => {
     'killSync',
     'killTree',
     'killTreeSync',
+    'setHelperTimeout',
     'setTrace',
     'stopService',
     'stopServiceSync',
@@ -610,6 +611,21 @@ test('setTrace takes a function or null', () => {
     { code: 'ERR_INVALID_ARG_TYPE' },
   );
   wk.setTrace(null);
+});
+
+test('setHelperTimeout takes 1 to 3600000 ms, or null for the default', () => {
+  for (const bad of [0, -1, 1.5, 3600001, Infinity, '10']) {
+    assert.throws(
+      () => {
+        wk.setHelperTimeout(/** @type {number} */ (bad));
+      },
+      { code: 'ERR_OUT_OF_RANGE' },
+      String(bad),
+    );
+  }
+  wk.setHelperTimeout(3600000);
+  wk.setHelperTimeout(1);
+  wk.setHelperTimeout(null);
 });
 
 test('explain checks its arguments, and is for Windows only', () => {
