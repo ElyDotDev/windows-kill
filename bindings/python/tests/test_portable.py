@@ -990,10 +990,35 @@ def test_the_command_reports_errors_as_the_exe_does(
     assert main(["-SIGINT", "1236"]) == cli._EXIT_CODES[failed.status]
     assert capsys.readouterr().err == err
     assert main(["-SIGINT", "--wait=100", "1236"]) == cli._EXIT_CODES[failed.status]
-    status = cli._STATUS_TEXT[failed.status]
+    status = _native.status_text(_api._STATUS_NAMES.index(failed.status))
     assert capsys.readouterr().err == f"{err}--wait not applied: the signal was not sent (status {status}).\n"
     assert main(["-SIGINT", "--wait=100", "--json", "1236"]) == cli._EXIT_CODES[failed.status]
     assert capsys.readouterr().err == ""  # the exe prints no text with --json either
+
+
+def test_a_window_in_another_session_is_named_as_such(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed = a_result(
+        ok=False, pid=1236, signal="SIGTERM", method=None, status="method-unavailable", reason="other-session"
+    )
+    monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: failed)
+    assert main(["-SIGTERM", "1236"]) == 6
+    assert capsys.readouterr().err == (
+        "Error: the target runs in another session, and a window in another session can't be reached from this one "
+        "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. From "
+        "here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or -SIGCLOSE.\n"
+    )
+
+
+def test_a_method_unavailable_error_gives_the_librarys_reason() -> None:
+    failed = a_result(ok=False, signal="SIGTERM", method=None, status="method-unavailable", reason="other-session")
+    error = _api._error_for(failed)
+    assert error is not None
+    assert str(error).endswith(
+        "no delivery method succeeded for process 4: the target runs in another session, whose windows can't be "
+        "reached from this one"
+    )
 
 
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
@@ -1287,7 +1312,7 @@ def test_cancelling_a_service_stop_ends_its_wait(monkeypatch: pytest.MonkeyPatch
         (1053, False, False, 8, ["did not answer the stop in time (win32 error 1053)", "Nothing was ended"]),
         (1053, True, True, 0, ["did not answer the stop in time (win32 error 1053)"]),
         (109, False, True, 0, ["ended its process while it handled the stop (win32 error 109)"]),
-        (5, False, False, 8, ["did not answer the stop, and its process could not be ended (win32 error 5)"]),
+        (5, False, False, 8, ["had not stopped after 10 ms, and its process could not be ended (win32 error 5)"]),
     ],
 )
 def test_the_command_tells_of_a_service_stop_without_an_answer(
@@ -1314,6 +1339,27 @@ def test_the_command_tells_of_a_service_stop_without_an_answer(
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == len(said) + (not exited)  # the last one then: not stopped after the wait
     assert all(text in line for text, line in zip(said, lines, strict=False))
+
+
+def test_the_command_says_a_failed_service_stop_ended_its_process(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    result = wk.StopServiceResult(
+        ok=False,
+        service="x",
+        pid=4,
+        method="service",
+        status="system",
+        win32_error=8,
+        exited=None,
+        forced=True,
+    )
+    monkeypatch.setattr(cli, "stop_service", lambda *_, **__: result)
+    assert main(["--service=x", "--wait=200", "--force-after=100"]) == 7
+    assert capsys.readouterr().err.splitlines() == [
+        "Error: could not stop service x: system error (win32 error 8).",
+        "Service x had not stopped after 100 ms: its process was ended.",
+    ]
 
 
 def test_the_command_checks_service_arguments(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1343,8 +1389,11 @@ def _kebab(c_name: str) -> str:
 
 def test_the_vectors_are_the_headers_values() -> None:
     header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
-    block = header[header.index("WK_OK = 0") : header.index("WK_ERR_BUFFER_TOO_SMALL")]
+    start = header.index("WK_OK = 0")
+    block = header[start : header.index("};", start)]
     statuses = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_(?:ERR_)?([A-Z_]+) = (\d+)", block)}
+    for left_out in (8, 9):  # buffer too small and cancelled: see the vectors' comment
+        del statuses[left_out]
     reasons = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_REASON_([A-Z_]+) = (\d+)", header)}
     assert _vectors() == {"statuses": statuses, "reasons": {v: n for v, n in reasons.items() if v != 0}}
 
@@ -1352,7 +1401,7 @@ def test_the_vectors_are_the_headers_values() -> None:
 def test_the_package_names_every_status_and_reason_as_the_vectors_do() -> None:
     vectors = _vectors()
     assert {v: _api._STATUS_NAMES[v] for v in vectors["statuses"]} == vectors["statuses"]
-    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 1  # and 8, buffer too small, as "system"
+    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 2  # and 8 and 9, as "system"
     assert {v: _api._REASON_NAMES[v] for v in vectors["reasons"]} == vectors["reasons"]
     assert len(_api._REASON_NAMES) == len(vectors["reasons"]) + 1  # and 0, none
 
@@ -1366,9 +1415,8 @@ def test_the_command_line_json_names_are_the_vectors() -> None:
         return re.findall(r'"([a-z-]+)"', body[: body.index("};")])
 
     vectors = _vectors()
-    assert keys("status_key")[: len(vectors["statuses"])] == [
-        vectors["statuses"][v] for v in sorted(vectors["statuses"])
-    ]
+    in_c = keys("status_key")
+    assert {v: in_c[v] for v in vectors["statuses"]} == vectors["statuses"]
     assert keys("reason_key") == [vectors["reasons"][v] for v in sorted(vectors["reasons"])]
 
 
@@ -1384,16 +1432,33 @@ def test_the_command_lines_print_the_same_help() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
     start = source.index("void print_help() {")
     text = _c_text(source, start, source.index("\n}\n", start))
-    # The searches and -: not in this package yet.
+    # The searches and -: in the package (find, kill_matching), not in its command yet.
     text = re.sub(r"  --name=NAME .*?(?=  --explain )", "", text, flags=re.DOTALL)
     assert text == cli._HELP + "\n"
 
 
-def test_the_command_prints_the_librarys_status_texts() -> None:
-    source = (_REPO / "src" / "core" / "api.cpp").read_text(encoding="utf-8")
-    for status, text in cli._STATUS_TEXT.items():
-        constant = "WK_ERR_" + status.upper().replace("-", "_")
-        assert f'case {constant}:\n            return "{text}";' in source, status
+def test_the_command_lines_print_the_same_list_and_copyright() -> None:
+    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
+    start = source.index("constexpr SignalName kSignals[] = {")
+    lines = ["Available signal types"]
+    for long_name, short_name, text in re.findall(
+        r'\{"-(\w+)", (?:"-(\w+)"|nullptr), \w+, "([^"]*)"\}', source[start : source.index("};", start)]
+    ):
+        lines.append(f"\t({short_name}) ({long_name}) : {text}" if short_name else f"\t({long_name}) : {text}")
+    assert "\n".join(lines) == cli._LIST
+    cmake = (_REPO / "CMakeLists.txt").read_text(encoding="utf-8")
+    copyright_line = re.search(r'set\(WK_COPYRIGHT "([^"]*)"\)', cmake)
+    assert copyright_line
+    assert (
+        cli._version().splitlines()[1]
+        == f"{copyright_line.group(1)}. MIT License: https://github.com/ElyDotDev/windows-kill"
+    )
+
+
+def test_the_command_refuses_an_argument_that_is_not_utf16(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["-SIGINT", "--service=A\ud800"]) == 1
+    assert capsys.readouterr().err == "Argument 2 is not valid UTF-16. Use -h for help.\n"
+    assert main(["-h", "--service=A\ufffd"]) == 0  # U+FFFD is valid UTF-16
 
 
 def test_the_command_lines_report_the_same_usage_errors() -> None:
@@ -1402,11 +1467,12 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
     in_c = set()
     for call in re.finditer(r"fprintf\(stderr,((?:\s*\"(?:[^\"\\]|\\.)*\")+)", source):
         text = _c_text(call.group(1), 0, len(call.group(1)))
-        if text.endswith(" Use -h for help.\n") and "UTF-16" not in text:  # UTF-16: Windows arguments only
+        if text.endswith(" Use -h for help.\n"):
             in_c.add(placeholder.sub("{}", text.removesuffix(" Use -h for help.\n")))
-    # The searches and -: not in this package yet.
+    # The searches and -: in the package (find, kill_matching), not in its command yet.
     not_yet: tuple[str, ...] = ("A search ", "--all ", "--allow-unknown-ancestors ", "{} needs a value")
     not_yet += ("Invalid pid on stdin", "No pid on stdin", "Invalid {} (use 1 to 65535)", "--explain explains")
+    not_yet += ("Too many pids on stdin", "Invalid text in ")
     in_c = {text for text in in_c if not text.startswith(not_yet)}
     tree = ast.parse(pathlib.Path(cli.__file__).read_text(encoding="utf-8"))
     in_python = set()
@@ -1553,9 +1619,15 @@ def test_the_command_takes_names_in_any_case_and_after_s(
             [],
             4,
             "",
-            "permission (win32 error 5)",
+            "permission denied (win32 error 5)",
         ),
-        ({"ok": False, "status": "system", "win32_error": 1072}, ["--wait=100"], 7, "", "system (win32 error 1072)"),
+        (
+            {"ok": False, "status": "system", "win32_error": 1072},
+            ["--wait=100"],
+            7,
+            "",
+            "system error (win32 error 1072)",
+        ),
     ],
 )
 def test_the_command_reports_a_service(
@@ -1618,7 +1690,7 @@ def test_the_command_prints_a_service_name_its_output_cannot_encode() -> None:
     assert run("--wait=1") == (
         8,
         "Stop requested. service: caf? | pid: 4\n",
-        "Service caf\\xe9 has not stopped after 1 ms.\n",
+        "Service caf? has not stopped after 1 ms.\n",  # "?" on stderr too, as windows-kill.exe prints it
     )
     exit_code, out, err = run("--json")
     assert (exit_code, json.loads(out)["service"], err) == (0, "caf\xe9", "")

@@ -75,6 +75,7 @@ npm exec -- windows-kill@next -SIGINT 1234
 - In PowerShell, quote a list: `windows-kill '--method=helper,kernel32' -SIGINT 1234`. Without the quotes, npm's PowerShell wrapper passes `helper kernel32`, and the command refuses it.
 - The command has your Node.js's architecture, not the machine's. An x64 Node.js on ARM64 Windows has the limits in [Install](#install), and a 32-bit Node.js can't reach 64-bit programs as a 64-bit one can ([how it works](https://github.com/ElyDotDev/windows-kill#how-it-works)).
 - It turns on the debug privilege, as `windows-kill.exe` does (the package's functions don't). Don't run it from an elevated prompt: npm's folders, which it runs from, can be changed by any program of yours. For elevated use, run `windows-kill.exe` from the release zip or Chocolatey ([security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md)).
+- An argument with the character U+FFFD is refused (exit code 1), which `windows-kill.exe` takes: Node.js turns an argument that isn't valid UTF-16 into U+FFFD before the command sees it, so the two can't be told apart, and either could name another service.
 - On Linux and macOS it says `windows-kill: this command works on Windows only. Here, use kill.` and exits with 1.
 
 ## API
@@ -89,6 +90,8 @@ npm exec -- windows-kill@next -SIGINT 1234
 | `exists(target)` | `boolean`: whether the process exists, as POSIX `kill(pid, 0)` tells; nothing is sent. `killSync(target, 0)` as a boolean: `true` also for a process this account can't open. Throws `EINVAL` for a PID Windows never gives out. Off Windows, `process.kill(pid, 0)`. Added in 4.0.0-beta.22. |
 | `explain(target, signal = 'SIGTERM', options?)` | `KillExplanation`: what `killSync` with the same signal and options would do, and why; nothing is sent, no helper started and no process ended. `status`, `method` (the one that would go first), `reason`, `win32Error`, `ok`, `requested`, `ctrlCIgnored`, `sentBreak` and `guiProgram` as the send would give them; `machine` and `subsystem` (`IMAGE_FILE_MACHINE_*` and `IMAGE_SUBSYSTEM_*` numbers, 0 if unknown), `ignoresCtrlC` and `othersOnConsole` (`null`: unknown, or not checked); and `kernel32`, `helper`, `window`, `terminate`, each a `KillMethodCheck` with `check` (`'not-tried'`, `'passed'`, `'unsure'`, `'refused'`), `reason` and `win32Error`. A send that would fail is the answer, not an error: it throws only for wrong arguments, `wait` or `forceAfter`, and signal 0 (use `exists`). `ok` means only that nothing seen would stop it: `'unsure'` marks a method only the attempt can tell about. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. Windows only: throws `ENOTSUP` elsewhere. The library's `wk_explain`; added in 4.0.0-beta.22. |
 | `setTrace(callback)` | Gives the lines of the trace (the `trace` option) to `callback` instead of stderr, for a program with no stderr to look at, such as a GUI program or a service; `null` goes back to stderr. Each is a `TraceEvent` with `pid`, `signal` (`null` for a service stop), `method` (`'service'` for a service stop), `outcome` (`'delivered'`, `'not-attempted'`, `'failed'`, `'requested'`, `'unknown'`), `win32Error`, `othersMayHaveReceived`, `processNotEnded` and `text`, the line stderr would get. It runs on your JavaScript thread, never on the library's: the native call keeps a traced call's lines, and they reach `callback` in their order right after it, before a Sync function returns or the promise settles. So it may call windows-kill, and it sees a long `wait`'s lines only once the wait is over. An exception from it is dropped, and the rest of the lines still come. One for each thread: a Worker sets its own. Windows only: elsewhere nothing is traced. The library's `wk_set_trace`; added in 4.0.0-beta.22. |
+| `find(match)` | `MatchedProcess[]`: the processes that match, held open. See [Searches](#searches). Windows only; added in 4.0.0-beta.24. |
+| `killMatching(match, signal = 'SIGTERM', options?)`, `killMatchingSync(...)` | `Promise<KillTreeResult>`, `KillTreeResult`: `kill` with `options` to each process `find` finds; several are refused unless `match.all`. See [Searches](#searches). Windows only; added in 4.0.0-beta.24. |
 | `version` | The package's version, the same as the library's. |
 
 `target` is a PID or anything with a `pid`, such as a `ChildProcess`. A `ChildProcess` that has exited is never signaled, since Windows may already have given its PID to another process: `kill` rejects with `ESRCH` instead, as Node's own `child.kill()` does nothing then. A signal that isn't supported is `EINVAL` all the same: wrong arguments come first (since 4.0.0-beta.22).
@@ -117,13 +120,13 @@ Off Windows, every signal `process.kill` accepts.
 
 | Option | Type | |
 | --- | --- | --- |
-| `wait` | `number` (ms) | Wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; with `reject: false`, check `result.exited`. It keeps Node running until it ends (see `cancelSignal`). Not with signal `0`. |
-| `forceAfter` | `number` (ms) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more if it was ended, past `wait` if need be); `result.forced` tells. Only after the signal was delivered: if it wasn't (a program with no console to take Ctrl+C, say), the call fails as without `forceAfter`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. Implies `wait`, which then defaults to `forceAfter` + 5000 and can't be less than `forceAfter`. Trees: counted from the end of the last send attempt (one that times out in a helper delays it), each process the signal reached that is still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
+| `wait` | `number` (ms) | Wait for the process to exit. `kill` rejects with `ETIMEDOUT` if it is still running; with `reject: false`, check `result.exited`. `Infinity` is the longest wait, about 49 days. It keeps Node running until it ends (see `cancelSignal`). Not with signal `0`. |
+| `forceAfter` | `number` (ms) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more if it was ended, past `wait` if need be); `result.forced` tells. Only after the signal was delivered: if it wasn't (a program with no console to take Ctrl+C, say), the call fails as without `forceAfter`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. `Infinity` is the longest, about 49 days, as for `wait`. Implies `wait`, which then defaults to `forceAfter` + 5000 and can't be less than `forceAfter`. Trees: counted from the end of the last send attempt (one that times out in a helper delays it), each process the signal reached that is still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
 | `cancelSignal` | `AbortSignal` | Promise forms only. Aborting it rejects with an `AbortError` (`code` `'ABORT_ERR'`, the signal's reason as `cause`), even with `reject: false`. Aborted before the call, nothing is sent; during the wait, the signal was sent already, the wait ends at once, and nothing is forced after it. The error's `result` is what the call would have given with `reject: false`, and is read the same way (see the result tables below), or `undefined` if the abort kept it from sending (added in 4.0.0-beta.20). Wrong arguments give their own error, aborted or not. |
 | `reject` | `boolean` | `false`: resolve (or return) the result even when the signal wasn't sent, instead of rejecting (throwing); check `result.ok`. Invalid arguments still reject (throw). Default `true`. |
 | `allowConsoleWide` | `boolean` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees (`false` is accepted). |
 | `allowEndSession` | `boolean` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `'flag-required'`. |
-| `allowThreadQuit` | `boolean` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `'no-window'`. Added in 4.0.0-beta.15. |
+| `allowThreadQuit` | `boolean` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `'no-window'`; one in another session is refused with `'other-session'` with it too. Added in 4.0.0-beta.15. |
 | `breakIfCtrlCIgnored` | `boolean` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. |
 | `ctrlCExitCode` | `boolean` | `SIGKILL` and `forceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. Added in 4.0.0-beta.14. |
 | `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees (`false` is accepted). |
@@ -169,6 +172,9 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 | `ENOTSUP` | Not possible on this platform. |
 | `ERR_WINDOWS_KILL_NOT_ATTACHED` | No console it can reach. |
 | `ERR_WINDOWS_KILL_NO_METHOD` | No method could deliver it; see `error.reason`. |
+| `ERR_WINDOWS_KILL_PROTECTED_MATCH` | A search matched this process, one that started it, or PID 0 or 4; nothing was found or sent (added in 4.0.0-beta.24). |
+| `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` | A search can't tell who started this process (Git Bash); nothing was found or sent (added in 4.0.0-beta.24). |
+| `ERR_WINDOWS_KILL_SEVERAL_MATCHES` | `killMatching` found several processes without `match.all`; nothing was sent (added in 4.0.0-beta.24). |
 | `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
 `ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`), `reject: false` or not.
@@ -198,9 +204,30 @@ It resolves `{ ok, listStatus, pid, signal, unopened, processes }`:
 
 It rejects with a `WindowsKillError`, with this object as `error.result`, when a process couldn't be signaled, one couldn't be opened (`EPERM`), one was still running after `wait` (`ETIMEDOUT`), or the process wasn't found (`ESRCH`). With `reject: false` it resolves the object instead.
 
+### Searches
+
+`find` and `killMatching` pick processes by what they run or do instead of by PID. The `match` object takes `name`, the program's file name (`'node.exe'`); `path`, its full path; `directory`, a folder it is in at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`); `commandLine`, text its command line contains; `port`, a TCP port it listens on (not clients connected to it). A process must match each one given. Case is ignored, and there are no wildcards. The library's `wk_open_matching`; the command line's `--name`, `--path`, `--directory`, `--command-line` and `--port`.
+
+Never found: this process, the processes that started it, PID 0 and PID 4. If one of them matches, the search throws `ERR_WINDOWS_KILL_PROTECTED_MATCH` and finds nothing, so a search for `node.exe` from a program that runs in Node.js ends nothing. A search by `commandLine` skips them instead: the text is in their command lines too. When who started this process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited), it throws `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` unless `allowUnknownAncestors: true`.
+
+`find` returns a `MatchedProcess` for each, held open: while it is, its PID can't go to another process, so `kill`, `killTree` and `explain` given it reach the process that was found. `close()` it when done; its `pid` is `undefined` from then on. No match is `[]`.
+
+```js
+import { find, kill, killMatching } from 'windows-kill';
+
+const [server] = find({ port: 3000 });
+if (server) {
+  await kill(server, 'SIGINT', { wait: 5000 });
+  server.close();
+}
+await killMatching({ commandLine: '--my-worker', all: true }, 'SIGINT', { wait: 5000 });
+```
+
+`killMatching` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, with one deadline for `wait` and `forceAfter` for them all. It resolves a `KillTreeResult` with `pid` 0 and one entry per process. Several matches are refused unless `match.all`, as the command line's `--all`: `listStatus` `'several-matches'`, nothing sent, and an entry per match (status `'several-matches'`) says which. No match is `'no-such-process'` (`'permission'` if some matched but couldn't be opened); a refused search is `'protected-match'` or `'ancestors-unknown'`. It rejects as `killTree` does, unless `reject: false`.
+
 ### TypeScript
 
-Types are included, named after the functions: `KillOptions` (`KillSyncOptions` for `killSync`, without `cancelSignal`), `KillResult` (`KillDelivered | KillNotDelivered`), `KillStatus`, `KillReason`, `KillSignal`, `KillMethod`, `KillTarget`, `WindowsKillErrorCode`, and for trees `KillTreeOptions`, `KillTreeSyncOptions`, `KillTreeResult`, `KillTreeListStatus` and `KillTreeEntry`.
+Types are included, named after the functions: `KillOptions` (`KillSyncOptions` for `killSync`, without `cancelSignal`), `KillResult` (`KillDelivered | KillNotDelivered`), `KillStatus`, `KillReason`, `KillSignal`, `KillMethod`, `KillTarget`, `WindowsKillErrorCode`, and for trees `KillTreeOptions`, `KillTreeSyncOptions`, `KillTreeResult`, `KillTreeListStatus` and `KillTreeEntry`. `ProcessMatch` and `MatchedProcess` are for the searches (added in 4.0.0-beta.24).
 
 ## Compatibility
 

@@ -79,7 +79,7 @@ windows-kill -l
 windows-kill -h
 ```
 
-**`-1` is refused** (exit code 1): it is `SIGHUP` on Linux and macOS. Use `-SIGBREAK`, or `-21`, Ctrl+Break's number in Windows' C runtime, Node.js and Python. See [Signal numbers](signals.md#signal-numbers).
+**`-1` is refused** (exit code 1): it is `SIGHUP` on Linux and macOS. So are `-3` and `-6`, `SIGQUIT` and `SIGABRT` there. Use `-SIGBREAK`, or `-21`, Ctrl+Break's number in Windows' C runtime, Node.js and Python. See [Signal numbers](signals.md#signal-numbers).
 
 ### The text and the PID check
 
@@ -193,7 +193,7 @@ Compared with version 2.1.0 of the NuGet package `stop`. The windows-kill comman
 | `--kill`, not in 2.1.0 yet: ends what is left after the timeout | `--force-after=5000`, with `--tree` for the child processes. It ends only processes that got the signal, so not a skipped `cmd.exe` |
 | Ctrl+C reaches every process on the target's console, and is sent twice | Reaches the target only, once. For its children too, add `--tree` |
 | Chooses between Ctrl+C and closing the program's windows | You choose: `-SIGINT` is Ctrl+C, `-SIGTERM` closes the windows |
-| `Get-Process foo \| dnx stop` | One PID per run. The PowerShell module takes a pipe: `Get-Process foo \| Send-ProcessSignal -Signal SIGINT -Wait 10` |
+| `Get-Process foo \| dnx stop` | `windows-kill -SIGINT --name=foo.exe --all`, or PIDs on stdin with `-` (since 4.0.0-beta.22). The PowerShell module takes a pipe: `Get-Process foo \| Send-ProcessSignal -Signal SIGINT -Wait 10` |
 | Any failure: exit code -1 | [A code for each failure](#behavior-changes-to-check-first); 8 if it's still running |
 
 **Don't send `-SIGINT` to a windowed program out of habit.** If it has no Ctrl handler of its own, Windows ends it at once, and it can't save. Use `-SIGTERM`.

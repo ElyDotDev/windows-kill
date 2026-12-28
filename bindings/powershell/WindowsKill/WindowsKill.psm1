@@ -14,7 +14,13 @@ $script:Exe = Join-Path $PSScriptRoot "bin\$arch\windows-kill.exe"
 $script:ExitMessages = @{
     1 = 'usage error'; 2 = 'invalid argument'; 3 = 'no such process'; 4 = 'permission denied'
     5 = 'not attached to a console'; 6 = 'no method could send the signal'; 7 = 'system error'
-    8 = 'the process is still running after the wait'
+    8 = 'the process is still running after the wait'; 9 = 'refused for safety'
+}
+
+# Seconds as the command line's milliseconds, rounded up, as the other packages do: rounded to 6 places first, so
+# 2.007 (2006.9999... after the multiplication) is 2007, not 2008.
+function ConvertTo-Millisecond([double]$seconds) {
+    [long][math]::Ceiling([math]::Round($seconds * 1000, 6))
 }
 
 function ConvertTo-PascalCase([string]$name) {
@@ -27,6 +33,10 @@ function ConvertTo-Result($json, [string]$typeName) {
     foreach ($p in $json.PSObject.Properties) {
         $value = $p.Value
         if ($p.Name -eq 'processes') { $value = @($value | ForEach-Object { ConvertTo-Result $_ 'WindowsKill.KillResult' }) }
+        # A search's results: one per process, a tree's result with -Tree.
+        if ($p.Name -eq 'results') {
+            $value = @($value | ForEach-Object { ConvertTo-Result $_ $(if ($_.PSObject.Properties['processes']) { 'WindowsKill.KillTreeResult' } else { 'WindowsKill.KillResult' }) })
+        }
         if ($p.Name -eq 'methods') { $value = ConvertTo-Result $value 'WindowsKill.MethodChecks' }
         if ($typeName -eq 'WindowsKill.MethodChecks') { $value = ConvertTo-Result $value 'WindowsKill.MethodCheck' }
         $properties[(ConvertTo-PascalCase $p.Name)] = $value
@@ -71,14 +81,17 @@ function New-WindowsKillError([string]$what, [int]$code, $result, [string]$stder
     $message = if ($code -eq 3 -and $what -like 'service *') { 'no such service, or it is not running' } else { $script:ExitMessages[$code] }
     if (-not $message) { $message = "exit code $code" }
     if ($result -and $result.PSObject.Properties['Reason'] -and $result.Reason) { $message += " ($($result.Reason))" }
+    if ($result -and $result.PSObject.Properties['ListStatus'] -and $result.ListStatus -ne 'ok') { $message += " ($($result.ListStatus))" }
     $detail = $stderr.Trim()
     if ($detail) { $message += ": $detail" }
     $category = switch ($code) {
         { $_ -in 1, 2 } { 'InvalidArgument' } 3 { 'ObjectNotFound' } 4 { 'PermissionDenied' }
-        8 { 'OperationTimeout' } default { 'NotSpecified' }
+        8 { 'OperationTimeout' } 9 { 'InvalidOperation' } default { 'NotSpecified' }
     }
+    # The Win32 error given, never 0 by default: Win32Exception(string) would take this thread's last error.
+    $win32 = if ($result -and $result.PSObject.Properties['Win32Error']) { [int]$result.Win32Error } else { 0 }
     [System.Management.Automation.ErrorRecord]::new(
-        [System.ComponentModel.Win32Exception]::new("windows-kill: ${what}: $message"),
+        [System.ComponentModel.Win32Exception]::new($win32, "windows-kill: ${what}: $message"),
         "WindowsKill.Exit$code", [System.Management.Automation.ErrorCategory]::$category, $result)
 }
 
@@ -96,6 +109,33 @@ function Send-ProcessSignal {
 
     .PARAMETER Id
     The process ID. Process objects from Get-Process bind to it from the pipeline.
+
+    .PARAMETER Name
+    Instead of -Id: the processes whose program has this file name, with its extension (node.exe, not Get-Process's
+    node). The search parameters (-Name, -Port, -Path, -Directory, -CommandLine) go together: a process must match each
+    one given. Case is ignored, with no wildcards. Never windows-kill itself, a program that started it, or PID 0 or 4:
+    if one of them matches, nothing is sent (exit code 9; a search by -CommandLine skips them instead). The search
+    gives one result, with ListStatus, Matches (the PIDs) and Results (one per process). Added in 4.0.0-beta.24.
+
+    .PARAMETER Port
+    Instead of -Id: the process that listens on this TCP port (not clients connected to it).
+
+    .PARAMETER Path
+    Instead of -Id: the processes whose program is at this full path.
+
+    .PARAMETER Directory
+    Instead of -Id: the processes whose program is in this folder, at any depth (C:\App finds C:\App\bin\b.exe,
+    not C:\App2\c.exe).
+
+    .PARAMETER CommandLine
+    Instead of -Id: the processes whose command line contains this text.
+
+    .PARAMETER All
+    Signal every process a search finds. Without it, several matches are refused, and nothing is sent.
+
+    .PARAMETER AllowUnknownAncestors
+    Search even when who started windows-kill can't be told (under Git Bash, whose launcher may have exited).
+    Without it, such a search is refused, and nothing is sent.
 
     .PARAMETER Signal
     SIGINT (Ctrl+C), SIGBREAK (Ctrl+Break), SIGCLOSE (the console close event), SIGSHUTDOWN (the shutdown
@@ -158,13 +198,36 @@ function Send-ProcessSignal {
 
     .EXAMPLE
     Get-Process node | Send-ProcessSignal -Signal SIGINT -Tree -ForceAfter 5
+
+    .EXAMPLE
+    Send-ProcessSignal -Port 3000 -Signal SIGINT -Wait 10
     #>
-    [CmdletBinding(SupportsShouldProcess = $true)]
-    [OutputType('WindowsKill.KillResult', 'WindowsKill.KillTreeResult')]
+    [CmdletBinding(SupportsShouldProcess = $true, DefaultParameterSetName = 'Id')]
+    [OutputType('WindowsKill.KillResult', 'WindowsKill.KillTreeResult', 'WindowsKill.SearchResult')]
     param(
-        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id,
+        [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'Id')]
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id,
+        # The search's texts go to the command line in quotes: none may hold one.
+        [Parameter(ParameterSetName = 'Match')]
+        [ValidatePattern('^[^"]+$')]
+        [string]$Name,
+        [Parameter(ParameterSetName = 'Match')]
+        [ValidateRange(1, 65535)]
+        [int]$Port,
+        [Parameter(ParameterSetName = 'Match')]
+        [ValidatePattern('^[^"]+$')]
+        [string]$Path,
+        [Parameter(ParameterSetName = 'Match')]
+        [ValidatePattern('^[^"]+$')]
+        [string]$Directory,
+        [Parameter(ParameterSetName = 'Match')]
+        [ValidatePattern('^[^"]+$')]
+        [string]$CommandLine,
+        [Parameter(ParameterSetName = 'Match')]
+        [switch]$All,
+        [Parameter(ParameterSetName = 'Match')]
+        [switch]$AllowUnknownAncestors,
         [Parameter(Position = 1)]
         [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
         [string]$Signal = 'SIGTERM',
@@ -213,27 +276,46 @@ function Send-ProcessSignal {
             $action += ', and end a cmd.exe left at "Terminate batch job (Y/N)?"'
         }
         # Whole milliseconds, a positive time never 0, as the other packages round.
-        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
-        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$(ConvertTo-Millisecond $Wait)") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$(ConvertTo-Millisecond $ForceAfter)") }
         if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
-            $options.Add("--close-ends-process=$([math]::Ceiling($CloseEndsProcess * 1000))")
+            $options.Add("--close-ends-process=$(ConvertTo-Millisecond $CloseEndsProcess)")
         }
     }
     process {
-        foreach ($processId in $Id) {
-            if (-not $PSCmdlet.ShouldProcess("process $processId", $action)) { continue }
+        $targets = $Id
+        if ($PSCmdlet.ParameterSetName -eq 'Match') {
+            $search = [System.Collections.Generic.List[string]]::new()
+            foreach ($text in @{ name = $Name; path = $Path; directory = $Directory; 'command-line' = $CommandLine }.GetEnumerator()) {
+                # A quoted argument: backslashes before its closing quote doubled, so they stay backslashes.
+                if ($text.Value) { $search.Add("`"--$($text.Key)=$($text.Value -replace '(\\+)$', '$1$1')`"") }
+            }
+            if ($Port) { $search.Add("--port=$Port") }
+            if ($search.Count -eq 0) {
+                throw 'windows-kill: give -Id, or at least one of -Name, -Port, -Path, -Directory and -CommandLine.'
+            }
+            if ($All) { $search.Add('--all') }
+            if ($AllowUnknownAncestors) { $search.Add('--allow-unknown-ancestors') }
+            $targets = @($search -join ' ')
+        }
+        foreach ($processId in $targets) {
+            $what = if ($PSCmdlet.ParameterSetName -eq 'Match') { "processes matching $processId" } else { "process $processId" }
+            if (-not $PSCmdlet.ShouldProcess($what, $action)) { continue }
             $run = Invoke-WindowsKill ((@($options) + "$processId") -join ' ')
             $stdout = $run.Stdout
             $code = $run.Code
             $result = $null
             if ($stdout.Trim()) {
                 $json = $stdout | ConvertFrom-Json
-                $result = ConvertTo-Result $json $(if ($Tree -or $DescendantsOnly) { 'WindowsKill.KillTreeResult' } else { 'WindowsKill.KillResult' })
+                $type = if ($PSCmdlet.ParameterSetName -eq 'Match') { 'WindowsKill.SearchResult' } elseif ($Tree -or $DescendantsOnly) { 'WindowsKill.KillTreeResult' } else { 'WindowsKill.KillResult' }
+                $result = ConvertTo-Result $json $type
             }
             # Before the exit code: one that ignores Ctrl+C often outlasts -Wait, and the timeout alone wouldn't say why.
+            # Only where the signal was sent, as the command line warns: a failed send may set the note too.
             if ($result) {
-                $ignored = if ($result.PSObject.Properties['Processes']) { @($result.Processes | Where-Object CtrlCIgnored) } else { @($result | Where-Object CtrlCIgnored) }
-                foreach ($r in $ignored | Where-Object { -not $_.SentBreak }) {
+                $each = if ($result.PSObject.Properties['Results']) { @($result.Results) } else { @($result) }
+                $ignored = @($each | ForEach-Object { if ($_.PSObject.Properties['Processes']) { $_.Processes } else { $_ } } | Where-Object { $_.PSObject.Properties['CtrlCIgnored'] -and $_.CtrlCIgnored })
+                foreach ($r in $ignored | Where-Object { $_.Status -eq 'ok' -and -not $_.SentBreak }) {
                     Write-Warning "process $($r.Pid) ignores Ctrl+C (started in a new process group, or it turned Ctrl+C off), so nothing happens. -Signal SIGBREAK or -BreakIfCtrlCIgnored reaches it."
                 }
             }
@@ -242,7 +324,7 @@ function Send-ProcessSignal {
                 $result
                 continue
             }
-            $PSCmdlet.WriteError((New-WindowsKillError "process $processId" $code $result $run.Stderr))
+            $PSCmdlet.WriteError((New-WindowsKillError $what $code $result $run.Stderr))
         }
     }
 }
@@ -287,8 +369,8 @@ function Send-ServiceStop {
         $options.Add('--json')
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         if ($Trace) { $options.Add('--trace') }
-        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$([math]::Ceiling($Wait * 1000))") }
-        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$([math]::Ceiling($ForceAfter * 1000))") }
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$(ConvertTo-Millisecond $Wait)") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$(ConvertTo-Millisecond $ForceAfter)") }
     }
     process {
         foreach ($service in $Name) {
@@ -323,8 +405,8 @@ function Test-Process {
     [OutputType([bool])]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id
     )
     begin {
         if (-not (Test-Path -LiteralPath $script:Exe)) {
@@ -378,8 +460,8 @@ function Get-ProcessSignalExplanation {
     [OutputType('WindowsKill.KillExplanation')]
     param(
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true)]
-        [ValidateRange(1, [int]::MaxValue)]
-        [int[]]$Id,
+        [ValidateRange(1, [uint32]::MaxValue)]
+        [uint32[]]$Id,
         [Parameter(Position = 1)]
         [ValidateSet('SIGINT', 'SIGBREAK', 'SIGCLOSE', 'SIGSHUTDOWN', 'SIGTERM', 'SIGKILL')]
         [string]$Signal = 'SIGTERM',
@@ -410,7 +492,7 @@ function Get-ProcessSignalExplanation {
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         if ($Method) { $options.Add("--method=$(($Method -join ',').ToLowerInvariant())") }
         if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
-            $options.Add("--close-ends-process=$([math]::Ceiling($CloseEndsProcess * 1000))")
+            $options.Add("--close-ends-process=$(ConvertTo-Millisecond $CloseEndsProcess)")
         }
     }
     process {

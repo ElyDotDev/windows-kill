@@ -7,8 +7,8 @@
 # As scripts/run-vm-tests.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
 # scp.exe are, and one run goes on at a time. On the VM it uses C:\wk\handlers, emptied first, and the scheduled tasks
 # wk_handlers (run.ps1, in the desktop session), wk_handlers_system and wk_handlers_user (relay.ps1, in session 0, as
-# SYSTEM and as the user without a stored password), ended and deleted however this script ends. While run.ps1 runs,
-# this script's SSH session is a relay too. The folder stays, with results.txt and logs\.
+# SYSTEM and as the user without a stored password, made by relay-task.ps1), ended and deleted however this script
+# ends. While run.ps1 runs, this script's SSH session is a relay too. The folder stays, with results.txt and logs\.
 # Exits 0 only if every selected case finished, no recipe failed, and the tasks were deleted.
 set -euo pipefail
 name="${1:?usage: run-vm.sh <vm name> [regex]}"
@@ -57,15 +57,18 @@ trap clean_up EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-# 00:00 has passed, so no task starts by itself, even if the VM can't be reached to delete it. The relays first: run.ps1
-# hands them its "sender" cases.
+# Runs a command on the VM that creates and starts a task. If it fails: says so, with what the command printed.
+start_task() {
+    local out
+    out="$(on_vm "$2 2>&1")" || { printf '%s: the %s did not start:\n%s\n' "$name" "$1" "$out"; return 1; }
+}
+# The relays first: run.ps1 hands them its "sender" cases. One that can't start only leaves its cases without an answer.
+relay_task='powershell -NoProfile -ExecutionPolicy Bypass -File C:\wk\handlers\relay-task.ps1 -Name'
+start_task 'relay task as SYSTEM' "$relay_task system" || true
+start_task 'relay task as the user' "$relay_task user" || true
+# 00:00 has passed, so it doesn't start by itself, even if the VM can't be reached to delete it.
+start_task 'task wk_handlers' "schtasks /Create /TN wk_handlers /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\handlers\\run.ps1 -Only $only\" /SC ONCE /ST 00:00 /RU $user /IT /F 2>&1 && schtasks /Run /TN wk_handlers"
 relay='powershell -NoProfile -ExecutionPolicy Bypass -File C:\wk\handlers\relay.ps1 -Name'
-# One that can't start only leaves its cases without an answer.
-on_vm "schtasks /Create /TN wk_handlers_system /TR \"$relay system\" /SC ONCE /ST 00:00 /RU SYSTEM /F >nul && schtasks /Run /TN wk_handlers_system >nul" ||
-    echo "$name: the relay task as SYSTEM did not start"
-on_vm "schtasks /Create /TN wk_handlers_user /TR \"$relay user\" /SC ONCE /ST 00:00 /RU $user /NP /F >nul && schtasks /Run /TN wk_handlers_user >nul" ||
-    echo "$name: the relay task as the user did not start"
-on_vm "schtasks /Create /TN wk_handlers /TR \"powershell -NoProfile -ExecutionPolicy Bypass -File C:\\wk\\handlers\\run.ps1 -Only $only\" /SC ONCE /ST 00:00 /RU $user /IT /F >nul && schtasks /Run /TN wk_handlers >nul"
 # The SSH relay ends once results.txt is there, or after 10 minutes.
 on_vm "$relay ssh & powershell -NoProfile -Command \"Start-Sleep -Seconds 1; Get-Content C:\\wk\\handlers\\results.txt\"" |
     tee "$repo/out/handlers-results.txt"

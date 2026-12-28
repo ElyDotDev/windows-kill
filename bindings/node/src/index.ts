@@ -4,10 +4,14 @@ import type * as types from './kill.js';
 import {
   exists,
   explain,
+  find,
   kill,
+  killMatching,
+  killMatchingSync,
   killSync,
   killTree,
   killTreeSync,
+  MatchedProcess,
   setTrace,
   stopService,
   stopServiceSync,
@@ -27,10 +31,14 @@ interface WindowsKillModule {
   (options?: LegacyOptions): LegacyKill;
   exists: typeof exists;
   explain: typeof explain;
+  find: typeof find;
   kill: typeof kill;
+  killMatching: typeof killMatching;
+  killMatchingSync: typeof killMatchingSync;
   killSync: typeof killSync;
   killTree: typeof killTree;
   killTreeSync: typeof killTreeSync;
+  MatchedProcess: typeof MatchedProcess;
   setTrace: typeof setTrace;
   stopService: typeof stopService;
   stopServiceSync: typeof stopServiceSync;
@@ -41,10 +49,14 @@ interface WindowsKillModule {
 const cjs: WindowsKillModule = Object.assign(windowsKill, {
   exists,
   explain,
+  find,
   kill,
+  killMatching,
+  killMatchingSync,
   killSync,
   killTree,
   killTreeSync,
+  MatchedProcess,
   setTrace,
   stopService,
   stopServiceSync,
@@ -79,6 +91,8 @@ declare namespace cjs {
   export type TraceEvent = types.TraceEvent;
   export type TraceOutcome = types.TraceOutcome;
   export type WindowsKillError = types.WindowsKillError;
+  export type ProcessMatch = types.ProcessMatch;
+  export type MatchedProcess = types.MatchedProcess;
 }
 
 // require() returns 'module.exports' (Node 22.12+); 5.0.0 drops both, and require() gets the named exports.

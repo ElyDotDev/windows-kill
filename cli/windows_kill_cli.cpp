@@ -47,7 +47,7 @@
  * --tree: 0 only if all got the signal, otherwise the first failure's code. With --tree or
  * --descendants-only: 0 only if every process got the signal (one that exited meanwhile counts), otherwise the
  * first failure's code; --descendants-only with no child processes is 3. With --explain: the code of a send that is
- * known to fail (3, 4 or 6; whether the target has a console, 5, can't be told without a send), otherwise 0.
+ * known to fail (3, 4, 6 or 7; whether the target has a console, 5, can't be told without a send), otherwise 0.
  *
  * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
  * is also the library's native helper: run with --wk-helper first, it is wk-helper-*.exe instead of
@@ -74,6 +74,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
@@ -291,7 +292,8 @@ void print_help() {
                 "                     app, its close event (to the target only). The app may refuse\n"
                 "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
                 "  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it\n"
-                "                     exists but this account can't open it. Only --json goes with it\n"
+                "                     exists but this account can't open it, 7 if opening it failed\n"
+                "                     otherwise. Only --json goes with it\n"
                 "  -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,\n"
                 "                     or -s 0. Names go in any case, with or without SIG: -INT, -int\n"
                 "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
@@ -361,12 +363,14 @@ void print_help() {
                 "  --explain          say what the send would do and why, and send nothing: is the\n"
                 "                     process there, does it ignore Ctrl+C, which methods would be\n"
                 "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
-                "                     code it would fail with. No promise: the process can change.\n"
-                "                     Not with --wait, --force-after, --tree, --descendants-only,\n"
-                "                     --service, --trace or -0\n"
+                "                     code it would fail with (3, 4, 6 or 7). No promise: the process\n"
+                "                     can change. Not with --wait, --force-after, --tree,\n"
+                "                     --descendants-only, --end-batch-prompt, --service, --trace, -0,\n"
+                "                     a search or -\n"
                 "  --trace            print each delivery attempt to stderr\n"
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
-                "                     code is the same\n"
+                "                     code is the same. \"signal\" is the one asked for: SIGINT, with\n"
+                "                     \"sent_break\": true, when Ctrl+Break went instead\n"
                 "A process started in a new process group without a console of its own (and\n"
                 "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
                 "nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process.\n");
@@ -432,6 +436,7 @@ int exit_for(wk_status status) {
             return kSystem;
         case WK_ERR_PROTECTED_MATCH:
         case WK_ERR_ANCESTORS_UNKNOWN:
+        case WK_ERR_SEVERAL_MATCHES:
             return kRefused;
     }
     return kSystem;
@@ -463,6 +468,12 @@ const char* failure_hint(wk_reason reason, wk_signal sig) {
     if (reason == WK_REASON_NO_WINDOW && sig == WK_SIGTERM) {
         return "the target has no window that SIGTERM can close. If it has no top-level window at all and runs a "
                "message loop, --allow-thread-quit posts WM_QUIT to it (no help for a window that ignores WM_CLOSE).";
+    }
+    if (reason == WK_REASON_OTHER_SESSION) {
+        return "the target runs in another session, and a window in another session can't be reached from this one "
+               "(nor can --allow-thread-quit reach it). Run windows-kill in that session to close it with -SIGTERM. "
+               "From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or "
+               "-SIGCLOSE.";
     }
     return nullptr;
 }
@@ -539,16 +550,26 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
 
 /* --json names: the same as the npm and Python packages' results. */
 const char* status_key(int32_t status) {
-    static const char* const kKeys[] = {
-        "ok",     "invalid-argument", "no-such-process", "permission", "not-attached",    "method-unavailable",
-        "system", "requested",        "system",          "system",     "protected-match", "ancestors-unknown"};
+    static const char* const kKeys[] = {"ok",
+                                        "invalid-argument",
+                                        "no-such-process",
+                                        "permission",
+                                        "not-attached",
+                                        "method-unavailable",
+                                        "system",
+                                        "requested",
+                                        "system",
+                                        "system",
+                                        "protected-match",
+                                        "ancestors-unknown",
+                                        "several-matches"};
     return status >= 0 && status < static_cast<int32_t>(std::size(kKeys)) ? kKeys[status] : "system";
 }
 
 const char* reason_key(int32_t reason) {
-    static const char* const kKeys[] = {nullptr,           "not-supported",     "flag-required",
-                                        "helper-missing",  "shared-console",    "no-window",
-                                        "helper-mismatch", "others-on-console", "routine-mismatch"};
+    static const char* const kKeys[] = {
+        nullptr,     "not-supported",   "flag-required",     "helper-missing",   "shared-console",
+        "no-window", "helper-mismatch", "others-on-console", "routine-mismatch", "other-session"};
     return reason > 0 && reason < static_cast<int32_t>(std::size(kKeys)) ? kKeys[reason] : nullptr;
 }
 
@@ -792,6 +813,19 @@ int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
     return exit_for(e.status);
 }
 
+/*
+ * A stop that failed. Its process may have been ended at --force-after before the wait for the stop failed. Outside
+ * Windows only the text test calls it.
+ */
+[[maybe_unused]] void print_service_error(const std::string& shown, const wk_process_result& r, long force_after_ms) {
+    std::fprintf(stderr, "Error: could not stop service %s: %s (win32 error %lu).\n", shown.c_str(),
+                 wk_status_string(r.status), static_cast<unsigned long>(r.win32_error));
+    if (r.forced != 0) {
+        std::fprintf(stderr, "Service %s had not stopped after %ld ms: its process was ended.\n", shown.c_str(),
+                     force_after_ms);
+    }
+}
+
 #if defined(_WIN32)
 /*
  * Turns on the debug privilege (SeDebugPrivilege) for this process, if its user has it (administrators, elevated):
@@ -892,19 +926,23 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
         return code;
     }
     if (!wk_succeeded(r.status)) {
-        std::fprintf(stderr, "Error: could not stop service %s: %s (win32 error %lu).\n", shown.c_str(),
-                     wk_status_string(r.status), static_cast<unsigned long>(r.win32_error));
+        print_service_error(shown, r, force_after_ms);
         return code;
     }
     std::printf("Stop requested. service: %s | pid: %lu\n", shown.c_str(), static_cast<unsigned long>(r.pid));
-    if (r.win32_error != 0) { /* asked, but with no answer: see wk_stop_service */
-        const bool tried = r.win32_error != ERROR_SERVICE_REQUEST_TIMEOUT && r.win32_error != ERROR_BROKEN_PIPE;
+    /* Asked, but with no answer (see wk_stop_service), or the forced end at force_after failed. */
+    const bool tried = r.win32_error != ERROR_SERVICE_REQUEST_TIMEOUT && r.win32_error != ERROR_BROKEN_PIPE;
+    if (r.win32_error != 0 && tried) {
+        std::fprintf(stderr,
+                     "Service %s had not stopped after %ld ms, and its process could not be ended (win32 error "
+                     "%lu).\n",
+                     shown.c_str(), force_after_ms, static_cast<unsigned long>(r.win32_error));
+    } else if (r.win32_error != 0) {
         std::fprintf(stderr, "Service %s %s (win32 error %lu).\n", shown.c_str(),
-                     tried ? "did not answer the stop, and its process could not be ended"
-                     : r.win32_error == ERROR_BROKEN_PIPE ? "ended its process while it handled the stop"
-                                                          : "did not answer the stop in time",
+                     r.win32_error == ERROR_BROKEN_PIPE ? "ended its process while it handled the stop"
+                                                        : "did not answer the stop in time",
                      static_cast<unsigned long>(r.win32_error));
-        if (!tried && force_after_ms >= 0 && r.forced == 0 && r.exited == 0) {
+        if (force_after_ms >= 0 && r.forced == 0 && r.exited == 0) {
             std::fprintf(stderr,
                          "Nothing was ended: the service does not report that it is stopping in that process.\n");
         }
@@ -1041,19 +1079,15 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
 }
 #endif
 
-/* One send, and --wait: wk_send_wait, or wk_send_wait_handle for a process a search found. Returns the exit code. */
-int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opts, bool wait_requested,
-               unsigned long wait_ms, long force_after_ms) {
-    /* With --wait, the library holds the process from before the send and waits on that same handle. */
-    const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
-                               force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
-    wk_process_result result{};
-    /* Its status is in the result as well, which is read below. */
-    if (process != nullptr) {
-        static_cast<void>(wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result));
-    } else {
-        static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
-    }
+/* --wait and --force-after for the library: WK_NO_WAIT and WK_NO_FORCE when not given. */
+wk_wait_options wait_options(bool wait_requested, unsigned long wait_ms, long force_after_ms) {
+    return {sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
+            force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
+}
+
+/* One process's send and wait, printed as text or one JSON object. Returns the exit code. */
+int report_single(const wk_process_result& result, uint32_t pid, wk_signal sig, bool wait_requested,
+                  unsigned long wait_ms, long force_after_ms) {
     if (!g_json) {
         print_result(result, sig, static_cast<unsigned long>(pid));
     }
@@ -1069,6 +1103,8 @@ int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opt
             report_exit(result, wait_ms);
             code = result.exited == 1 ? kOk : kStillRunning;
 #else
+            static_cast<void>(wait_ms);
+            static_cast<void>(force_after_ms);
             std::fprintf(stderr, "--wait is supported on Windows only.\n");
             code = kUsage;
 #endif
@@ -1083,6 +1119,17 @@ int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opt
         std::printf("}%s", g_json_end);
     }
     return code;
+}
+
+/* One send to a PID, and --wait (wk_send_wait). Returns the exit code. */
+int run_single(uint32_t pid, wk_signal sig, const wk_options& opts, bool wait_requested, unsigned long wait_ms,
+               long force_after_ms) {
+    /* With --wait, the library holds the process from before the send and waits on that same handle. */
+    const wk_wait_options wait = wait_options(wait_requested, wait_ms, force_after_ms);
+    wk_process_result result{};
+    /* Its status is in the result as well, which is read by report_single. */
+    static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
+    return report_single(result, pid, sig, wait_requested, wait_ms, force_after_ms);
 }
 
 #if defined(_WIN32)
@@ -1141,29 +1188,36 @@ int refuse(wk_status status, wk_signal sig) {
 
 /* The PIDs on stdin, separated by white space; false, with a message, for anything else or none. */
 bool read_stdin_pids(std::vector<uint32_t>& out) {
-    std::string text;
-    for (int c = std::getchar(); c != EOF; c = std::getchar()) {
-        text.push_back(static_cast<char>(c));
-    }
-    std::size_t at = 0;
-    for (;;) {
-        at = text.find_first_not_of(" \t\r\n", at);
-        if (at == std::string::npos) {
+    constexpr std::size_t kMaxStdinPids = 65536; /* far more processes than Windows runs at once */
+    std::unordered_set<uint32_t> seen;
+    std::string word;
+    for (int c = std::getchar();; c = std::getchar()) {
+        if (c != EOF && c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            if (word.size() <= 10) { /* a longer one is refused below, and not kept: stdin has no size limit */
+                word.push_back(static_cast<char>(c));
+            }
+            continue;
+        }
+        if (!word.empty()) {
+            const bool digits = word.size() <= 10 && std::strspn(word.c_str(), "0123456789") == word.size();
+            const unsigned long long value = digits ? std::strtoull(word.c_str(), nullptr, 10) : 0;
+            word.clear();
+            if (value == 0 || value > 0xFFFFFFFFull || (value & 3u) != 0) {
+                // Not echoed: stdin can hold terminal escapes.
+                std::fprintf(stderr, "Invalid pid on stdin: each must be a number above 0 that 4 divides. Use -h for "
+                                     "help.\n");
+                return false;
+            }
+            if (seen.insert(static_cast<uint32_t>(value)).second) {
+                if (out.size() == kMaxStdinPids) {
+                    std::fprintf(stderr, "Too many pids on stdin: at most %zu. Use -h for help.\n", kMaxStdinPids);
+                    return false;
+                }
+                out.push_back(static_cast<uint32_t>(value));
+            }
+        }
+        if (c == EOF) {
             break;
-        }
-        const std::size_t end = (std::min)(text.find_first_of(" \t\r\n", at), text.size());
-        const std::string word = text.substr(at, end - at);
-        at = end;
-        const bool digits = word.size() <= 10 && std::strspn(word.c_str(), "0123456789") == word.size();
-        const unsigned long long value = digits ? std::strtoull(word.c_str(), nullptr, 10) : 0;
-        if (value == 0 || value > 0xFFFFFFFFull || (value & 3u) != 0) {
-            // Not echoed: stdin can hold terminal escapes.
-            std::fprintf(stderr, "Invalid pid on stdin: each must be a number above 0 that 4 divides. Use -h for "
-                                 "help.\n");
-            return false;
-        }
-        if (std::find(out.begin(), out.end(), static_cast<uint32_t>(value)) == out.end()) {
-            out.push_back(static_cast<uint32_t>(value));
         }
     }
     if (out.empty()) {
@@ -1174,8 +1228,8 @@ bool read_stdin_pids(std::vector<uint32_t>& out) {
 }
 
 /*
- * A search (wk_open_matching) or PIDs from stdin: the processes, then the signal to each, as to one PID, through the
- * handle the search holds. Returns the exit code: as --tree's, the first failure's, or 0.
+ * A search or PIDs from stdin: the processes, then the signal to each, as to one PID, through the handle the search
+ * holds. Returns the exit code: as --tree's, the first failure's, or 0.
  */
 int run_many(const Search* search, bool all, bool allow_unknown, const Sending& how) {
     const uint32_t match_flags = allow_unknown ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u;
@@ -1186,6 +1240,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         wk_close_handles(list->data(), static_cast<uint32_t>(list->size()));
     };
     const std::unique_ptr<std::vector<void*>, decltype(close_all)> closer(&handles, close_all);
+    std::unique_ptr<wk_process_result, decltype(&wk_free_results)> sent(nullptr, &wk_free_results);
     if (search == nullptr) {
         if (!read_stdin_pids(pids)) {
             return kUsage;
@@ -1194,35 +1249,78 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         if (checked != WK_OK) {
             return refuse(checked, how.sig);
         }
-        handles.assign(pids.size(), nullptr); /* sent by PID, as one given on the command line */
+        /* Sent by PID, as one given on the command line, each with its own wait: wk_send_matching takes a search. */
+        handles.assign(pids.size(), nullptr);
     } else {
         const auto text = [](const std::wstring& value) {
             return value.empty() ? nullptr : value.c_str();
         };
         wk_match m{};
         m.struct_size = sizeof(m);
-        m.flags = match_flags;
+        m.flags = match_flags | (all ? WK_MATCH_ALL : 0u); /* without it, the library refuses several */
         m.port = search->port;
         m.name = text(search->name);
         m.path = text(search->path);
         m.directory = text(search->directory);
         m.command_line = text(search->command_line);
-        uint32_t count = 0;
         wk_status status = WK_OK;
-        handles.assign(16, nullptr);
-        for (int attempt = 0;; ++attempt) {
-            status = wk_open_matching(&m, handles.data(), static_cast<uint32_t>(handles.size()), &count, &unopened);
-            if (status != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
-                break;
+        if (how.sig != 0 && !how.tree && !how.children) {
+            /* Every match is sent the signal first, then one wait (and --force-after) for all of them. */
+            const wk_wait_options wait = wait_options(how.wait_requested, how.wait_ms, how.force_after_ms);
+            wk_tree_result t{};
+            t.struct_size = sizeof(t);
+            t.entry_size = sizeof(wk_process_result);
+            wk_process_result* entries = nullptr;
+            status = wk_send_matching(&m, how.sig, &how.opts, &wait, nullptr, &entries, &t);
+            sent.reset(entries);
+            unopened = t.unopened;
+            for (uint32_t i = 0; i < t.count; ++i) {
+                pids.push_back(entries[i].pid); /* with several, the PIDs it refused: nothing was sent */
             }
-            handles.assign(static_cast<std::size_t>(count) + 16, nullptr);
+            if (t.count == 0 && (status == WK_ERR_NO_SUCH_PROCESS || status == WK_ERR_PERMISSION)) {
+                status = WK_OK; /* nothing matched, or nothing it could open: said below, as for wk_open_matching */
+            }
+        } else {
+            /* -0 and --tree or --descendants-only for each match, which wk_send_matching doesn't do: the handles. */
+            const auto open = [&]() {
+                uint32_t count = 0;
+                wk_status opened = WK_OK;
+                handles.assign(16, nullptr);
+                for (int attempt = 0;; ++attempt) {
+                    opened =
+                        wk_open_matching(&m, handles.data(), static_cast<uint32_t>(handles.size()), &count, &unopened);
+                    if (opened != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
+                        break;
+                    }
+                    handles.assign(static_cast<std::size_t>(count) + 16, nullptr);
+                }
+                handles.resize(opened == WK_OK ? count : 0); /* only empty slots go */
+                return opened;
+            };
+            status = open();
+            if (status == WK_ERR_SEVERAL_MATCHES) {
+                m.flags |= WK_MATCH_ALL; /* again, only to say which: nothing is sent to them */
+                static_cast<void>(open());
+            }
+            for (void* process : handles) {
+                pids.push_back(GetProcessId(static_cast<HANDLE>(process)));
+            }
         }
-        handles.resize(status == WK_OK ? count : 0); /* only empty slots go */
+        if (status == WK_ERR_SEVERAL_MATCHES) {
+            if (g_json) {
+                print_search_json("several-matches", how.sig, unopened, pids);
+                std::printf("],\"ok\":false}\n");
+            } else {
+                std::fprintf(stderr, "Error: %lu processes match:", static_cast<unsigned long>(pids.size()));
+                for (const uint32_t pid : pids) {
+                    std::fprintf(stderr, " %lu", static_cast<unsigned long>(pid));
+                }
+                std::fprintf(stderr, ". Nothing was sent: --all signals all of them.\n");
+            }
+            return kRefused;
+        }
         if (status != WK_OK) {
             return refuse(status, how.sig);
-        }
-        for (void* process : handles) {
-            pids.push_back(GetProcessId(static_cast<HANDLE>(process)));
         }
         if (pids.empty()) {
             const int code = unopened != 0 ? kPermission : kNoSuchProcess;
@@ -1236,19 +1334,6 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
                 std::fprintf(stderr, "Error: no process matches.\n");
             }
             return code;
-        }
-        if (pids.size() > 1 && !all) {
-            if (g_json) {
-                print_search_json("several-matches", how.sig, unopened, pids);
-                std::printf("],\"ok\":false}\n");
-            } else {
-                std::fprintf(stderr, "Error: %lu processes match:", static_cast<unsigned long>(pids.size()));
-                for (const uint32_t pid : pids) {
-                    std::fprintf(stderr, " %lu", static_cast<unsigned long>(pid));
-                }
-                std::fprintf(stderr, ". Nothing was sent: --all signals all of them.\n");
-            }
-            return kRefused;
         }
     }
 
@@ -1270,12 +1355,13 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         if (g_json && i != 0) {
             std::printf(",");
         }
-        const int one = how.sig == 0 ? run_exists(pids[i])
-                        : how.tree || how.children
-                            ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt,
-                                       how.wait_requested, how.wait_ms, how.force_after_ms)
-                            : run_single(pids[i], handles[i], how.sig, how.opts, how.wait_requested, how.wait_ms,
-                                         how.force_after_ms);
+        const int one =
+            sent ? report_single(sent.get()[i], pids[i], how.sig, how.wait_requested, how.wait_ms, how.force_after_ms)
+            : how.sig == 0 ? run_exists(pids[i])
+            : how.tree || how.children
+                ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt, how.wait_requested,
+                           how.wait_ms, how.force_after_ms)
+                : run_single(pids[i], how.sig, how.opts, how.wait_requested, how.wait_ms, how.force_after_ms);
         if (code == kOk && one != kOk) {
             code = one;
         }
@@ -1663,11 +1749,12 @@ int run(int argc, char* argv[]) {
 #if defined(_WIN32)
         Search wanted;
         std::wstring* const fields[] = {&wanted.name, &wanted.path, &wanted.directory, &wanted.command_line};
+        const char* const options[] = {"--name", "--path", "--directory", "--command-line"};
         for (std::size_t i = 0; i < std::size(fields); ++i) {
             if (search_text[i] != nullptr) {
                 *fields[i] = wide_argument(search_text[i]);
-                if (fields[i]->empty()) { /* never dropped: the search would find more */
-                    std::fprintf(stderr, "Invalid text in %s\n", search_text[i]);
+                if (fields[i]->empty()) { /* never dropped: the search would find more. Not echoed, as for stdin */
+                    std::fprintf(stderr, "Invalid text in %s (not UTF-8). Use -h for help.\n", options[i]);
                     return kUsage;
                 }
             }
@@ -1691,7 +1778,7 @@ int run(int argc, char* argv[]) {
         return kUsage;
 #endif
     }
-    return run_single(pid, nullptr, signal->sig, opts, wait_requested, wait_ms, force_after_ms);
+    return run_single(pid, signal->sig, opts, wait_requested, wait_ms, force_after_ms);
 }
 
 } // namespace

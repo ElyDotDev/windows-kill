@@ -3,6 +3,8 @@
  *   stops  on SERVICE_CONTROL_STOP, reports SERVICE_STOPPED and exits
  *   slow   as stops, but half a second after SERVICE_CONTROL_STOP: a wait for it is polling by then
  *   hangs  on SERVICE_CONTROL_STOP, reports SERVICE_STOP_PENDING and never stops (for force_after)
+ *   guarded  refuses PROCESS_TERMINATE to all (its process DACL), and stops 5 s after SERVICE_CONTROL_STOP: a force
+ *            at force_after fails
  *   refuses  runs, and accepts no stop
  *   dies   on SERVICE_CONTROL_STOP, its process ends in the handler
  *   blocks         its handler returns from SERVICE_CONTROL_STOP, and the service stops, only once the event
@@ -13,6 +15,8 @@
  */
 #include <windows.h>
 
+#include <sddl.h>
+
 #include <string>
 
 namespace {
@@ -21,6 +25,7 @@ SERVICE_STATUS_HANDLE g_status_handle = nullptr;
 HANDLE g_stop = nullptr;
 bool g_hangs = false;
 bool g_slow = false;
+bool g_guarded = false;
 bool g_blocks = false;
 bool g_dies = false;
 bool g_refuses = false;
@@ -72,8 +77,8 @@ void WINAPI service_main(DWORD, LPWSTR* argv) {
     }
     report(SERVICE_RUNNING);
     WaitForSingleObject(g_stop, INFINITE);
-    if (g_slow) {
-        Sleep(500);
+    if (g_slow || g_guarded) {
+        Sleep(g_guarded ? 5000 : 500);
     }
     report(SERVICE_STOPPED);
 }
@@ -92,12 +97,28 @@ void WINAPI companion_main(DWORD, LPWSTR* argv) {
     Sleep(INFINITE);
 }
 
+/* Denies PROCESS_TERMINATE to everyone, SYSTEM and Administrators too (without SeDebugPrivilege). */
+bool refuse_terminate() {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(D;;0x1;;;WD)(A;;0x1FFFFF;;;SY)(A;;0x1FFFFF;;;BA)",
+                                                              SDDL_REVISION_1, &sd, nullptr)) {
+        return false;
+    }
+    const bool set = SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, sd) != FALSE;
+    LocalFree(sd);
+    return set;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
     const std::wstring mode = argc >= 2 ? argv[1] : L"";
     g_hangs = mode == L"hangs";
     g_slow = mode == L"slow";
+    g_guarded = mode == L"guarded";
+    if (g_guarded && !refuse_terminate()) {
+        return 2;
+    }
     g_dies = mode == L"dies";
     g_refuses = mode == L"refuses";
     g_blocks = mode.starts_with(L"blocks");

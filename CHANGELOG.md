@@ -1,18 +1,92 @@
 # Changelog
 
+## 4.0.0-beta.24
+
+Still a beta: details may change before 4.0.0.
+
+### Library
+- `wk_send_matching` (C++: `wk::send_matching`) sends a signal to the processes a search finds, each through the handle the search holds, as `wk_send_wait_handle` does, with one deadline for the wait and for `force_after_ms` for them all, as a tree has. Its results are a tree's: one entry per match. The packages' `kill_matching` and the command line's search are this call (see Command line).
+- Breaking: more than one match is the new status `WK_ERR_SEVERAL_MATCHES` (12) unless the new flag `WK_MATCH_ALL` is set, in `wk_open_matching` too (`count` says how many, and nothing is returned); with `wk_send_matching` nothing is sent, but each match has an entry, so the caller can say which. It was the command line's own rule (`--all`, exit code 9, both unchanged). Before 4.0.0-beta.24, `wk_open_matching` returned every match.
+
+### Command line
+- A search (`--name`, `--port`, `--path`, `--directory`, `--command-line`) with a signal is sent through `wk_send_matching`: every match gets the signal first, then one wait for them all, with one `--force-after` deadline. `--all --wait=10000` with three matches takes about 10 s, not up to 30 s. Several matches without `--all` are named from that one search, instead of a second one that could find others. The output and exit codes are the same, but with `--trace`, the lines of every send now come before the first result, as with `--tree`. `-0`, `--tree`, `--descendants-only` and PIDs from stdin (`-`) still go to each process in turn.
+
+### All the language packages: processes by name, port or folder
+- The library's search (`wk_open_matching`), by program name, full path, folder, command line text or listening TCP port. Each package returns the matches as processes it holds open, so a PID can't be reused before the send: Python `find` and `kill_matching`, Rust `find` and `kill_matching` with `Match`, .NET `Find` and `KillMatching` with `ProcessMatch`, Go `Find` and `KillMatching` with `Match`, Java `find` and `killMatching` with `ProcessMatch`, npm `find`, `killMatching` and `killMatchingSync`. .NET and Java can also `Kill` or `KillTree` one matched process.
+- `kill_matching` and its kin are the library's `wk_send_matching`: several matches are refused unless "all" is set, as on the command line, with nothing sent, and the result's entries say which (status several-matches, 12: `SeveralMatches`, `SEVERAL_MATCHES`, `ERR_WINDOWS_KILL_SEVERAL_MATCHES`). `find` lists every match. Every package names the search's statuses: protected-match (10), ancestors-unknown (11) and several-matches (12), also in `tests/vectors/result-names.json`.
+- The search runs in the package, not in the npm or Python command: npm's command is the native one and has the options; Python's doesn't have them yet.
+
+### PowerShell module
+- `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
+
+### Tests
+- `tests/non-ascii`: a test VM pass on German Windows, as an account named `Jürgen`: Go, Rust and Java unpack their helpers to a `%LOCALAPPDATA%` with characters outside ASCII and outside the code page, Rust's `set_helper_dir` takes such a folder, the Python and npm packages and `windows-kill.exe` run from one, `--path=` and `--directory=` find a program there, and a non-ASCII service name is shown in the console's code page and escaped in `--json`. Run on wk-win11 (Windows 11, de-DE): all 15 cases passed.
+
+### Release
+- Every published package now has build provenance, checked with `gh attestation verify <file> --repo ElyDotDev/windows-kill`: the PowerShell module (`windows-kill-powershell-<version>.nupkg`, also a release file and in `SHA256SUMS.txt`, uploaded to the PowerShell Gallery as is), the crate, the Maven Central jars and POM, and the Go module's zip and `.ziphash`, as well as the zips, npm package, wheels and NuGet package as before. [docs/security.md](docs/security.md#checking-a-download) says which file to check for each.
+
+### Tests
+- `tests/isolation/blocked-helper.ps1` checks that a helper a policy keeps from starting is `helper-missing` with Windows' error: 5 for an ACE that denies execute, 1260 for an AppLocker rule, 4551 for an App Control for Business (WDAC) policy. `run-vm.sh <vm> blocked-helper` applies and removes the policies with `blocked-policy.ps1`. It ran on Windows 11 26H2, with every case as predicted.
+
 ## 4.0.0-beta.23
 
 Still a beta: details may change before 4.0.0.
 
 ### Command line
 - A `SIGTERM` that worked says "Signal sent successfully (the app may still refuse).", or "Signal sent successfully." when `--wait` saw the process exit on its own (not ended by `--force-after`). It said "Request sent (the app may still refuse).", so a script looking for "success" took it for a failure. Exit codes and `--json` are unchanged.
+- `--service` with `--force-after`, when the service took the stop but its process could not be ended: "Service NAME had not stopped after N ms, and its process could not be ended (win32 error E)." It said "did not answer the stop", which was wrong when the service had answered, and didn't say the error at all when it had. Python's `windows-kill` command says the same.
+- `-` (PIDs from stdin) reads a PID of at most 10 digits at a time and takes at most 65536 PIDs, instead of reading all of stdin into memory first. A search text that isn't UTF-8 names its option (`Invalid text in --name (not UTF-8).`) instead of printing the text back.
+- `-SIGTERM` to a window in another session fails with the new reason `other-session` (see Library), and the error says what works instead: running windows-kill in that session, `-SIGKILL --allow-terminate`, or a console signal for a console program. It suggested `--allow-thread-quit`, which doesn't reach it either. `--json` has `"reason":"other-session"`; the exit code is 6, as before. Python's `windows-kill` command says the same.
+- Command line and Python's `windows-kill` command: a `--service` stop that failed after `--force-after` ended the service's process says so, in a line after the error: "Service NAME had not stopped after MS ms: its process was ended." Before, only the error was printed. Exit codes and `--json` are unchanged.
+- `-h` says that `--json`'s `signal` is the signal asked for: `SIGINT`, with `"sent_break":true`, when `--break-if-ctrl-c-ignored` sent Ctrl+Break, while the text says `type: SIGBREAK`.
+
+### npm package
+- `forceAfter` off Windows ends a `ChildProcess` with its own `kill()`, which sends nothing once it has exited. It sent `SIGKILL` to the PID, which by then could be another process's.
+- `stopService('')` throws `ERR_INVALID_ARG_VALUE`, as other wrong values do. It was `ERR_INVALID_ARG_TYPE`.
+- The `windows-kill` command run several times in one Node.js process (as the package's command does) can no longer lose the line end after a `--json` result, if a run of a search or of `-` failed partway.
+- A `method-unavailable` error's message gives the reason in the library's words (`wk_reason_string`), as the command line and the other packages do.
+
+### Python package
+- The `windows-kill` command says a failed service stop's status in the library's words, as windows-kill.exe does: "permission denied", not "permission". Its other status texts, and the reason in a `method-unavailable` error's message, now come from the library (`wk_status_string`, `wk_reason_string`) instead of a copy.
+
+### PowerShell module
+- Seconds become milliseconds as in the other packages: rounded to 6 places, then up. `-Wait 2.007` was 2008 ms; it is 2007.
+- An error's exception (`Win32Exception`) has the result's Windows error as its `NativeErrorCode`, and 0 when there is none. It had whatever Windows error the thread had last. Exit code 9 has its text: "refused for safety".
+- `-Id` takes any PID from 1 to 4294967295 in `Send-ProcessSignal`, `Test-Process` and `Get-ProcessSignalExplanation`, as the library and the other packages do. It refused those above 2147483647.
+
+### Command line and packages
+- Go's `Options` can ask for a wait or a force of 0, as the command line's `--wait=0` and `--force-after=0` and the other packages can: `Wait: windowskill.Immediately` only checks whether the process has exited, and `ForceAfter: windowskill.Immediately` ends it right after the signal. A zero `Wait` or `ForceAfter` is still not set; other negative times are still `InvalidArgument`.
+- A status the package doesn't know (one a later library could add) is `System` in .NET (`KillStatus.System`) and Go, as in the other packages; it kept the library's number, which matched no constant. A reason Java doesn't know is still `KillReason.NONE`, and the new `reasonCode()` of `WindowsKillException` and `MethodCheck` keeps its number.
+- Python's `windows-kill` command refuses an argument that isn't valid UTF-16 (exit code 1, nothing done), as `windows-kill.exe` does. Its service lines on stderr print a character the output's encoding lacks as `?`, as on stdout and as `windows-kill.exe` does; they printed a `\u` escape.
+- PowerShell's `Send-ProcessSignal` warns that a process ignores Ctrl+C only when the signal was sent, as the command line does. A failed send (with `-BreakIfCtrlCIgnored` too) gave the error and a warning to add that switch.
+- The help and README give every exit code of `--explain` and `-0`: both exit 7 when the process can't be opened for a reason other than access. `--explain`'s help and the README say it doesn't go with `--end-batch-prompt`, a search or `-` either. Off Windows, `wk_stop_service` is `WK_ERR_SYSTEM`, as the header now says, and Rust's `ErrorKind` docs say which calls give which there.
+- Docs: npm's command refuses an argument with U+FFFD, which `windows-kill.exe` takes; `math.inf` (Python) and `Infinity` (npm) are the longest wait, about 49 days, not an unlimited one, and `force_after` and `forceAfter` take them too; the architecture page says which failures are errors and which are results in each package; `docs/signals.md` names PowerShell's `Test-Process`, C++'s `wk::process_exists`, Rust's `Signal::Close` and Java's `Signal.CLOSE`.
+- Tests: the Python and npm commands run the shared scenarios and are checked against `windows-kill.exe`'s exit codes, and Python's `-l` list and copyright line against the command line's source.
+
+### Tests
+- `tests/handlers/run-vm.sh` creates its relay tasks through `relay-task.ps1`, which registers the one as the user with an S4U logon through Task Scheduler's PowerShell module instead of `schtasks /NP`, waits until the relay has started, and otherwise prints why (the task's last result). For every task it starts, a failure now shows the command's output.
 
 ### Library
 - `WK_SIGKILL` (and every package's and the command line's forced end) to a process that is exiting already, and that refuses `SYNCHRONIZE`, now waits up to 1000 ms for it as for any other, and reports `WK_ERR_NO_SUCH_PROCESS` once it has exited. Without `SYNCHRONIZE` that wait failed at once, and the answer was `WK_ERR_PERMISSION`. The library now asks every 10 ms whether it has exited, by its exit code; one that exits with code 259 still reads as running.
+- `wk_stop_service` with `force_after_ms`: when the service took the stop but its process could not be ended (access denied, say), `win32_error` was 0, so nothing said why. It is now the forced end's error, as it already was for a service that didn't answer the stop. A process that exits by itself just as the force comes is given the same extra second to be seen as stopped.
+- The helper refuses a sixth argument for anything but kernel32's close-and-end, and a target PID of 4 or one that 4 doesn't divide. The library never sends them; this is for a helper run by hand.
+- New reason `WK_REASON_OTHER_SESSION` (9): `WK_SIGTERM` found no window, and the target runs in another session than the caller (`ProcessIdToSessionId`), such as a program on the user's desktop signaled from a service, SSH or a scheduled task in session 0. Windows shows a program only its own session's windows, so none can be closed from there. It was `WK_REASON_NO_WINDOW`, which it still is when either session can't be read. It is the answer with `WK_FLAG_ALLOW_THREAD_QUIT` too, which before posted WM_QUIT across the sessions, and `wk_explain` foretells it in both cases (with that flag it answered requested, unsure). Added to the C++ wrapper (`wk::reason::other_session`) and every package: `"other-session"` (npm, Python, the command line's `--json`, so PowerShell), `Reason::OtherSession` (Rust), `KillReason.OtherSession` (.NET), `KillReason.OTHER_SESSION` (Java), `ReasonOtherSession` (Go). Code that checks for `no-window` to spot a window it couldn't close should check for both.
 
 ### Documentation
 - The comments in `windows_kill.h` say which calls need `SYNCHRONIZE` on the process: `wk_send_wait` with a wait or `force_after_ms`, `wk_send_tree`, and `wk_stop_service` with `force_after_ms`. A process that refuses it gets nothing, with `WK_ERR_PERMISSION`; in a tree, such a descendant counts in `unopened`. `wk_send` and `wk_process_exists` work without it.
+- [Signal from SSH, a service, a scheduled task or another session](docs/recipes.md#signal-from-ssh-a-service-a-scheduled-task-or-another-session): what reaches a program in another session, as tried on Windows 11 from SSH and from a task as SYSTEM, and [Programs in another session](docs/signals.md#programs-in-another-session).
+- Python's `windows-kill` command no longer claims all of `windows-kill.exe`'s arguments: it has no searches (`--name`, `--port` and the like) or `-` yet, and refuses them.
+- The one-hour limit on `--wait` and `--force-after` of the command line, Python's `windows-kill` command and PowerShell's `-Wait` and `-ForceAfter` is written next to the library's (`WK_MAX_WAIT`, about 49 days), which the other packages share. .NET's README says that its PIDs are `int`, as `Process.Id` is.
+- Brought up to date: the roadmap (trace and explain shipped in every package in 4.0.0-beta.22), the comparison with killport and the migration guide (the command line finds processes by port and name, and reads PIDs from stdin), the architecture notes, the Go README's options (`EndBatchPrompt`), and the package descriptions for winget, Scoop, Conan, vcpkg and MSYS2 (the shutdown event) and Chocolatey (only a search or `-` refuses windows-kill itself and its caller; a PID given is signaled as given).
 - docs/recipes.md has a recipe for stopping `scrcpy` so its recording is finished. `tests/handlers` runs it against an Android emulator inside the test VM, which `install-runtimes.ps1` installs only with `-AcceptAndroidSdkLicense`, passed by the person who accepts the Android SDK License Agreement.
+- docs/signals.md says what a target in a process-isolated Windows container got from windows-kill on the host in a test on Windows Server 2025, with an image of another revision than the host's: `routine-mismatch` from the kernel32 method and the close and shutdown events, `permission` from the helper, so Ctrl+C and Ctrl+Break don't reach it, and nothing crashes; a forced end works. Run windows-kill inside the container instead.
+
+### Tests
+- `tests/isolation/container.ps1` signals a probe in a process-isolated Docker container from the host, by its PID, and from inside the container, with the same probe on the host as the control; `run-vm.sh <vm> container` runs it elevated on a test VM. `run-vm.sh` no longer stops waiting for the results as soon as it starts: its wait loop ended while `results.txt` didn't exist yet.
+
+### Contributing
+- `tests/registries/run-vm.sh` installs a published version from npm, PyPI, crates.io, NuGet, the Go module proxy, Maven Central and the PowerShell Gallery on a clean test VM, sends a real Ctrl+C with each package to a console program it starts, not elevated, in the desktop session, and checks that its handler ran. It also checks the release's build provenance offline on the files the registries served (the npm tarball, the wheel, the nupkg), the x64 zip and `SHA256SUMS.txt`.
+- `tests/handlers`: `install-runtimes.ps1` puts the Visual C++ runtime (Visual Studio's own package of its redistributable files, hash-checked) next to `llama-server` and PostgreSQL, which didn't start on a VM without it. `run.ps1` no longer holds the running cases up for seconds (a probe ready for 15 seconds could miss its signal): it starts one case per round, makes PostgreSQL's data folders before any case starts, and checks that a server's port listens before it connects. It starts the scrcpy cases one at a time, with scrcpy's output in the case's `.stderr` file. The Electron probe's 15 seconds count from when it's ready.
 
 ## 4.0.0-beta.22
 

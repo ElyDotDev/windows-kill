@@ -65,6 +65,8 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `exists(target)` | `bool`: whether the process exists, as POSIX `kill(pid, 0)` tells; nothing is sent. `kill(target, 0)` as a bool: `True` also for a process this account can't open. Raises `EINVAL` for a PID Windows never gives out. Not `os.kill(pid, 0)`: on Windows `signal.CTRL_C_EVENT` is 0, so that sends Ctrl+C to every process on your console. Off Windows, `os.kill(pid, 0)`. Added in 4.0.0b22. |
 | `explain(target, signal="SIGTERM", *, allow_console_wide=False, close_ends_process=None, methods=None, allow_end_session=False, allow_thread_quit=False, break_if_ctrl_c_ignored=False, ctrl_c_exit_code=False)` | `KillExplanation`: what `kill` with the same signal and options would do, and why; nothing is sent, no helper started and no process ended. `status`, `method` (the one that would go first), `reason`, `win32_error`, `ok`, `requested`, `ctrl_c_ignored`, `sent_break` and `gui_program` as the send would give them; `machine` and `subsystem` (`IMAGE_FILE_MACHINE_*` and `IMAGE_SUBSYSTEM_*` numbers, 0 if unknown), `ignores_ctrl_c` and `others_on_console` (`None`: unknown, or not checked); and `kernel32`, `helper`, `window`, `terminate`, each a `KillMethodCheck` with `check` (`"not-tried"`, `"passed"`, `"unsure"`, `"refused"`), `reason` and `win32_error`. A send that would fail is the answer, not an error: it raises only for wrong arguments and signal 0 (use `exists`). `ok` means only that nothing seen would stop it: `"unsure"` marks a method only the attempt can tell about. No promise: the process can change before a send, and some things show only from a real send (whether it has a console, and who else is on it, never shows here). The [command line's `--explain`](https://github.com/ElyDotDev/windows-kill#what-would-it-do) says more. Windows only: raises `ENOTSUP` elsewhere. The library's `wk_explain`; added in 4.0.0b22. |
 | `set_trace(callback)` | Gives the lines of the trace (`trace=True`) to `callback` instead of stderr, for a program with no stderr to look at, such as a GUI program or a service; `None` goes back to stderr. Each is a `TraceEvent` with `pid`, `signal` (`None` for a service stop), `method` (`"service"` for a service stop), `outcome` (`"delivered"`, `"not-attempted"`, `"failed"`, `"requested"`, `"unknown"`), `win32_error`, `others_may_have_received`, `process_not_ended` and `text`, the line stderr would get. One for the whole process. It runs on the thread that sends, before the call returns: yours, or for a call with a `wait` and the async forms, the package's thread for it; on several at once when several threads send. An exception from it is dropped, and the send goes on. It must not call windows-kill, and should return quickly. Off Windows nothing is traced, and it does nothing. The library's `wk_set_trace`; added in 4.0.0b22. |
+| `find(*, name=None, path=None, directory=None, command_line=None, port=None, allow_unknown_ancestors=False)` | `list[MatchedProcess]`: the processes that match every argument given (at least one), held open. See [Searches](#searches). Windows only; added in 4.0.0b24. |
+| `kill_matching(signal="SIGTERM", *, name=None, path=None, directory=None, command_line=None, port=None, all=False, allow_unknown_ancestors=False, reject=True, **options)` | `KillTreeResult`: `kill` with `options` to each process `find` finds; several are refused unless `all=True`. See [Searches](#searches). Windows only; added in 4.0.0b24. |
 | `kill_async(...)`, `kill_tree_async(...)`, `stop_service_async(...)` | The same, awaitable (`stop_service_async` added in 4.0.0b22). |
 | `__version__` | The package's version: the library's, in PEP 440's spelling. |
 
@@ -94,12 +96,12 @@ A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTR
 
 | Option | Type | |
 | --- | --- | --- |
-| `wait` | `float` (seconds) | Wait for the process to exit. `kill` raises `ETIMEDOUT` (a `TimeoutError`) if it is still running; with `reject=False`, check `result.exited`. `math.inf` waits without limit. Not with signal `0`. |
-| `force_after` | `float` (seconds) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more if it was ended, past `wait` if need be); `result.forced` tells. Only once the signal was delivered: if it wasn't, the call fails as without `force_after`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. Implies `wait`, which then defaults to `force_after` + 5 and can't be less than it. Trees: counted from the end of the last send attempt, each process the signal reached that is still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
+| `wait` | `float` (seconds) | Wait for the process to exit. `kill` raises `ETIMEDOUT` (a `TimeoutError`) if it is still running; with `reject=False`, check `result.exited`. `math.inf` is the longest wait, about 49 days. Not with signal `0`. |
+| `force_after` | `float` (seconds) | If the process is still running this long after the signal, send it `SIGKILL`, then wait for it to exit (at least 1 s more if it was ended, past `wait` if need be); `result.forced` tells. Only once the signal was delivered: if it wasn't, the call fails as without `force_after`, and nothing is forced. On Windows the `SIGKILL` goes through the handle held since before the signal, so never to another process given the PID. `math.inf` is the longest, about 49 days, as for `wait`. Implies `wait`, which then defaults to `force_after` + 5 and can't be less than it. Trees: counted from the end of the last send attempt, each process the signal reached that is still running then, except a skipped `cmd.exe`, which is never forced. Not with `SIGKILL` or `0`. |
 | `reject` | `bool` | `False`: return the result even when the signal wasn't sent, instead of raising; check `result.ok`. Invalid arguments still raise. Default `True`. |
 | `allow_console_wide` | `bool` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees. |
 | `allow_end_session` | `bool` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `"flag-required"`. |
-| `allow_thread_quit` | `bool` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `"no-window"`. Added in 4.0.0b15. |
+| `allow_thread_quit` | `bool` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `"no-window"`; one in another session is refused with `"other-session"` with it too. Added in 4.0.0b15. |
 | `break_if_ctrl_c_ignored` | `bool` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `"SIGCLOSE"` or `"SIGTERM"` to end it. |
 | `ctrl_c_exit_code` | `bool` | `SIGKILL` and `force_after` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. Added in 4.0.0b14. |
 | `close_ends_process` | `float \| bool` | `"SIGCLOSE"` only: seconds (`True`: 5) to wait for the close handler before ending the process. Not for trees. |
@@ -145,6 +147,9 @@ A signal that wasn't delivered raises a `WindowsKillError`, an `OSError` with `c
 | `"ERR_WINDOWS_KILL_NOT_ATTACHED"` | | No console it can reach. |
 | `"ERR_WINDOWS_KILL_NO_METHOD"` | | No method could deliver it; see `error.reason`. |
 | `"ERR_WINDOWS_KILL_SYSTEM"` | | A Windows call failed; see `error.win32_error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
+| `"ERR_WINDOWS_KILL_PROTECTED_MATCH"` | | A search matched this process, one that started it, or PID 0 or 4; nothing was found or sent (added in 4.0.0b24). |
+| `"ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN"` | | A search can't tell who started this process (Git Bash); nothing was found or sent (added in 4.0.0b24). |
+| `"ERR_WINDOWS_KILL_SEVERAL_MATCHES"` | | `kill_matching` found several processes without `all=True`; nothing was sent (added in 4.0.0b24). |
 
 So `except ProcessLookupError` and `except PermissionError` work as they do around `os.kill`. Invalid arguments raise `TypeError` or `ValueError`, `reject=False` or not.
 
@@ -164,6 +169,25 @@ It returns a `KillTreeResult` (`ok`, `list_status`, `pid`, `signal`, `unopened`,
 | `processes` | One `KillTreeEntry` (a `KillResult` plus `skipped`) per process, in the order sent. An entry with `pid` `0` is no process: a forced end couldn't look for children started later, so some may still be running. Its `status` is `"system"`, and `ok` is false (added in 4.0.0b22). |
 
 It raises a `WindowsKillError`, with this object as `error.result`, when a process couldn't be signaled, one couldn't be opened (`EPERM`), one was still running after `wait` (`ETIMEDOUT`), or the process wasn't found (`ESRCH`). With `reject=False` it returns the object instead.
+
+### Searches
+
+`find` and `kill_matching` pick processes by what they run or do instead of by PID: `name`, the program's file name (`"node.exe"`); `path`, its full path; `directory`, a folder it is in at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`); `command_line`, text its command line contains; `port`, a TCP port it listens on (not clients connected to it). A process must match each one given. Case is ignored, and there are no wildcards. The library's `wk_open_matching`; the command line's `--name`, `--path`, `--directory`, `--command-line` and `--port`.
+
+Never found: this process, the processes that started it, PID 0 and PID 4. If one of them matches, the search raises `ERR_WINDOWS_KILL_PROTECTED_MATCH` and finds nothing, so a search for `python.exe` from a Python program ends nothing. A search by `command_line` skips them instead: the text is in their command lines too. When who started this process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited), it raises `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` unless `allow_unknown_ancestors=True`.
+
+`find` returns a `MatchedProcess` for each, held open: while it is, its PID can't go to another process, so `kill`, `kill_tree` and `explain` given it reach the process that was found. `close()` it, or use it in a `with` block, when done; its `pid` is `None` from then on. No match is `[]`.
+
+```python
+import windows_kill
+
+with windows_kill.find(port=3000)[0] as server:
+    windows_kill.kill(server, "SIGINT", wait=5)
+
+windows_kill.kill_matching("SIGINT", command_line="--my-worker", all=True, wait=5)
+```
+
+`kill_matching` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, with one deadline for `wait` and `force_after` for them all. It returns a `KillTreeResult` with `pid` 0 and one entry per process. Several matches are refused unless `all=True`, as the command line's `--all`: `list_status` `"several-matches"`, nothing sent, and an entry per match (status `"several-matches"`) says which. No match is `"no-such-process"` (`"permission"` if some matched but couldn't be opened); a refused search is `"protected-match"` or `"ancestors-unknown"`. It raises as `kill_tree` does, unless `reject=False`.
 
 ### Logging
 
@@ -189,11 +213,11 @@ windows_kill.kill(pid, "SIGINT", trace=True)
 
 ### Types
 
-The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntry`, `TraceEvent`, the aliases `KillSignal` and `KillTarget`, and the `Literal` types `WindowsSignal`, `KillMethod`, `KillStatus`, `KillReason`, `KillTreeListStatus`, `TraceOutcome` and `WindowsKillErrorCode`.
+The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntry`, `MatchedProcess`, `TraceEvent`, the aliases `KillSignal` and `KillTarget`, and the `Literal` types `WindowsSignal`, `KillMethod`, `KillStatus`, `KillReason`, `KillTreeListStatus`, `TraceOutcome` and `WindowsKillErrorCode`.
 
 ## Command line
 
-On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the same arguments as the standalone `windows-kill.exe`, and gives the same exit codes and `--json` output. Its messages follow the exe's, but some errors are worded differently. `--wait` and `--force-after` take at most 3600000 ms (one hour), as in the exe. Unlike the exe, it doesn't turn on an elevated administrator's debug privilege (see [security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md)), so another account's process or a service's may refuse it where the exe gets through. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
+On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the standalone `windows-kill.exe`'s arguments for a PID or a service, and gives the same exit codes and `--json` output. It has no searches yet (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `--all`, `--allow-unknown-ancestors`) and doesn't read PIDs from stdin (`-`): it refuses those (use `find` and `kill_matching`, or the exe). Its messages follow the exe's, but some errors are worded differently. `--wait` and `--force-after` take at most 3600000 ms (one hour), as in the exe; `kill()` and the other functions take up to about 49 days, as the library does. Unlike the exe, it doesn't turn on an elevated administrator's debug privilege (see [security](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/security.md)), so another account's process or a service's may refuse it where the exe gets through. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
 
 ```sh
 windows-kill -SIGINT 4320

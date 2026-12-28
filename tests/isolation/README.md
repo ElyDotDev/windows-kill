@@ -1,11 +1,13 @@
 # Targets behind a security boundary
 
-What windows-kill can signal when the target runs inside an agent sandbox, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. **Nothing here has run yet.** The predictions below come from the documentation and the source cited; nothing in the docs changes until a run confirms them.
+What windows-kill can signal when the target runs inside an agent sandbox, in a Windows container, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. **The mxc and Administrator protection drivers haven't run yet:** their predictions below come from the documentation and the source cited, and nothing in the docs changes until a run confirms them. The container and blocked-helper drivers have run (below).
 
 - **`probe.cpp`** (`wk_isolation_probe.exe`) is the target: a console program that uses kernel32 alone, so it also starts where Win32k is off. It writes `ready <pid>` to its log once its handler is in place. On a console event it logs `event <n>` and exits with 100 + n: 100 Ctrl+C, 101 Ctrl+Break, 102 close, 106 shutdown. It ends by itself with 3 after a set time. With `inside`, it starts a copy of itself, runs windows-kill on that child, and logs both outcomes.
 - **`mxc.ps1`**: a target inside a [microsoft/mxc](https://github.com/microsoft/mxc) process container, signaled from outside it and from inside it. Each outside case also runs with no container, as the control.
+- **`container.ps1`**: a target in a process-isolated Docker container, signaled from the host by its PID and from inside the container, with the same target on the host as the control.
 - **`admin-protection.ps1`**: Administrator protection, in three directions: from a caller that isn't elevated to an elevated target, from an elevated caller to one that isn't, and between two elevated processes.
-- **`build.sh <artifacts>`** builds the targets with MinGW and puts them, the drivers and the `windows-kill.exe` of a CI run (`powershell-bins`) into `out/isolation`. **`run-vm.sh <vm> mxc|admin-protection`** runs one driver on a VM, as `tests/handlers/run-vm.sh` does, in the user's desktop session, not elevated, and prints `results.txt`. It exits with 0 only if every case ran as predicted.
+- **`blocked-helper.ps1`**: a helper that a policy keeps from starting, reported as `helper-missing` with Windows' error; **`blocked-policy.ps1`** adds and removes those policies, elevated. See [Blocked helper](#blocked-helper).
+- **`build.sh <artifacts>`** builds the targets with MinGW and puts them, the drivers and the `windows-kill.exe` of a CI run (`powershell-bins`) into `out/isolation`. **`run-vm.sh <vm> mxc|admin-protection|container|blocked-helper`** runs one driver on a VM, as `tests/handlers/run-vm.sh` does, in the user's desktop session, not elevated (`container` elevated, for Docker's pipe), and prints `results.txt`. It exits with 0 only if every case ran as predicted.
 
 Each result line is: the case, windows-kill's exit code and JSON status, how the target ended, the prediction, and `as predicted` or `DIFFERS`.
 
@@ -53,3 +55,46 @@ The driver starts without elevation, asks for elevation once for its elevated pa
 | C: elevated → elevated | delivered |
 
 Not covered: a library caller that doesn't turn on the debug privilege. B may then be refused under Administrator protection (another account), where classic UAC allows it (the same account). The same driver on a VM with classic UAC is the control: A and C as above, B delivered.
+
+## A process-isolated container
+
+`container.ps1` runs each probe with `docker run --isolation=process --user ContainerAdministrator` (ContainerUser can't write to the host's log folder), with `bin\` mounted read-only and `logs\` writable. A probe in the container writes its host PID: process-isolated containers share the host's PID space. Before a send, the PID must be one that `docker top` lists in that case's container, and `OwnProbe.cs` must match it by file name and start time; its full path is the container's (`C:\wk-bin\...`). Each case ends with `docker rm -f`.
+
+To prepare a VM (Windows Server only: Microsoft supports Windows containers in a VM with a Windows Server host), take a checkpoint, then, elevated: Microsoft's [`install-docker-ce.ps1`](https://github.com/microsoft/Windows-Containers/tree/Main/helpful_tools/Install-DockerCE) with `-NoRestart` (it installs the Containers feature), a restart, the same script again (it installs Docker CE as the `docker` service), and `docker pull` of a Nano Server image of the host's build (`-Image`, by default `nanoserver:ltsc2025`).
+
+Ran on 2026-12-27 on Windows Server 2025 Server Core (26100.33438, 1 GB of memory), Docker 29.9.3, `nanoserver:ltsc2025` (26100.34034), windows-kill 4.0.0-beta.23 x64, elevated. 24 of 24 cases as below:
+
+| Case | From the host, target on the host | From the host, target in the container | Both in the container |
+| --- | --- | --- | --- |
+| `-SIGINT` | `ctrl-c` | exit 4, `permission`; keeps running | `ctrl-c` |
+| `-SIGINT --method=kernel32`, `-SIGBREAK --method=kernel32` | `ctrl-c`, `ctrl-break` | exit 6, `routine-mismatch`; keeps running | |
+| `-SIGINT --method=helper`, `-SIGBREAK --method=helper` | `ctrl-c`, `ctrl-break` | exit 4, `permission` (Win32 error 5 on attach); keeps running | |
+| `-SIGBREAK` | | | `ctrl-break` |
+| `-SIGCLOSE`, `-SIGSHUTDOWN`, `-SIGTERM` | `close`, `shutdown`, `close` | exit 6, `routine-mismatch`; keeps running | `close` (`-SIGCLOSE`) |
+| `--explain -SIGINT --method=kernel32` | exit 0 | exit 6, `routine-mismatch` | |
+| `-SIGKILL --allow-terminate` | exit 1 | exit 1 | exit 1 |
+
+In the probe, as the host saw it, `ntdll.dll` was at the host's address and `kernelbase.dll` at another one, and `kernel32.dll` was Nano Server's `forwarders\KERNEL32.dll`. Not tried: a caller that isn't elevated, Hyper-V isolation, a Server Core image, an image of exactly the host's revision, and `docker run -t` (a pseudo console).
+
+## Blocked helper
+
+`helper_attach` (an integration test) already covers a helper that can't start because its folder is missing (3) or the file is damaged (193). These cases need a policy on the machine, so they run by hand on a test VM, from a checkpoint to go back to. Each case has its own folder in `C:\wk\blocked` with `windows-kill.exe` and its helpers, and only that folder's `wk-helper-x86.exe` is blocked. The driver runs `windows-kill --json --method=kernel32 -SIGINT` on an x86 probe it started (`wk_isolation_probe_x86.exe`), not elevated. The x64 `windows-kill.exe` is its own native helper (`--method=helper` uses it), so the one separate file it starts is `wk-helper-x86.exe`, which the kernel32 method needs for an x86 target.
+
+| Case | How the helper is blocked | Predicted |
+| --- | --- | --- |
+| `none` | not: the control | exit 0, `ok`; the probe gets Ctrl+C |
+| `deny` | the driver adds an ACE that denies Everyone execute (`icacls <helper> /deny *S-1-1-0:(X)`), and takes it away after | exit 6, `method-unavailable`, `helper-missing`, `win32_error` 5; the probe keeps running |
+| `applocker` | local AppLocker Exe rules: allow `*`, deny the helper's path, for Everyone; then `AppIDSvc` started | the same, with 1260 |
+| `wdac` | an App Control for Business base policy: Windows' `AllowAll.xml` example with a FilePath deny rule for the helper, UMCI enforced, script enforcement off, deployed with `CiTool --update-policy` (Windows 11 22H2 or later, no restart) | the same, with 4551 |
+
+Software Restriction Policies would also give 1260, but they are left out: a stock Windows already has their `Safer\CodeIdentifiers` key, and AppLocker rules turn them off. `WK_BLOCKED_POLICIES` picks the policies, `applocker wdac` by default. AppLocker needs an Enterprise or Education edition. `run-vm.sh` applies them over SSH (elevated) before the driver and removes them however it ends; by hand, elevated, in `C:\wk\blocked`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 apply applocker wdac
+powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 status
+powershell -ExecutionPolicy Bypass -File blocked-policy.ps1 remove
+```
+
+`apply` refuses a machine with local AppLocker rules already, and a WDAC policy of its own already there. `remove` needs no state: it finds what `apply` added by its name, `windows-kill blocked-helper test`. It sets the local AppLocker policy back to empty (and leaves `AppIDSvc` running, with nothing to enforce) and removes the WDAC policy with `CiTool --remove-policy <its id>`. Each policy covers only that one file. Going back to the checkpoint undoes all of it too.
+
+Ran on wk-win11 (Windows 11 Enterprise Evaluation 26H2, 26300.10253) on 2026-12-28, with a build of 4.0.0-beta.24: all four cases as predicted. `remove` took both policies off without a restart, and the blocked files started again.

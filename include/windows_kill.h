@@ -54,11 +54,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.23" makes this 4.0.0-beta.23; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.24" makes this 4.0.0-beta.24; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.23"
+#define WK_VERSION_PRERELEASE "beta.24"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -128,7 +128,12 @@ enum {
      * wk_open_matching: who started the caller can't be told (see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS), so a match could
      * be one of its ancestors; nothing is returned (added in 4.0.0-beta.22).
      */
-    WK_ERR_ANCESTORS_UNKNOWN = 11
+    WK_ERR_ANCESTORS_UNKNOWN = 11,
+    /*
+     * wk_open_matching and wk_send_matching: more than one process matches and WK_MATCH_ALL isn't set; nothing is
+     * returned or sent (added in 4.0.0-beta.24).
+     */
+    WK_ERR_SEVERAL_MATCHES = 12
 };
 
 /*
@@ -204,7 +209,9 @@ static inline int wk_succeeded(wk_status status) {
  *                             console window is never closed, since that would signal every process
  *                             on the console. A GUI program without a visible window is not reached
  *                             (WK_REASON_NO_WINDOW) unless WK_FLAG_ALLOW_END_SESSION (hidden windows) or
- *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies. The console close event starts a
+ *                             WK_FLAG_ALLOW_THREAD_QUIT (no window at all) applies; one in another session
+ *                             than the caller's, whose windows aren't visible from here, is
+ *                             WK_REASON_OTHER_SESSION. The console close event starts a
  *                             thread in the target, so it is sent only when WK_METHOD_KERNEL32_LOOKUP is enabled too
  *                             (it is by default); without it, a console program gets WK_REASON_NO_WINDOW. When the
  *                             close event is sent, method_used is WK_METHOD_WINDOW_CLOSE, as for WM_CLOSE.
@@ -351,7 +358,15 @@ enum {
     WK_REASON_NO_WINDOW = 5,         /* the target has no top-level window to close */
     WK_REASON_HELPER_MISMATCH = 6,   /* a helper next to the library is from another version */
     WK_REASON_OTHERS_ON_CONSOLE = 7, /* other processes share the target's console (WK_FLAG_ALLOW_CONSOLE_WIDE) */
-    WK_REASON_ROUTINE_MISMATCH = 8   /* the Ctrl handler routine is not at the same address in the target */
+    WK_REASON_ROUTINE_MISMATCH = 8,  /* the Ctrl handler routine is not at the same address in the target */
+    /*
+     * WK_SIGTERM found no window to ask, and the target runs in another session (ProcessIdToSessionId) than the
+     * caller, whose windows can't be seen or reached from the caller's (a service, SSH or a scheduled task in
+     * session 0, and a program on the user's desktop). WK_REASON_NO_WINDOW when either session can't be read.
+     * Running in the target's session reaches it; from here, WK_SIGKILL ends it, and a console program takes the
+     * console signals. Added in 4.0.0-beta.23; before, WK_REASON_NO_WINDOW.
+     */
+    WK_REASON_OTHER_SESSION = 9
 };
 
 /*
@@ -547,7 +562,7 @@ WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.23", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.24", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */
@@ -707,6 +722,12 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * exited is no sign by itself: explorer.exe usually has one.
  */
 #define WK_MATCH_ALLOW_UNKNOWN_ANCESTORS 0x00000001u
+/*
+ * wk_match.flags: WK_MATCH_ALL takes every process that matches. Without it, more than one is WK_ERR_SEVERAL_MATCHES,
+ * the command line's rule without --all: a search meant for one process (a port, a program's path) that finds several
+ * shouldn't signal them all. Added in 4.0.0-beta.24; before, wk_open_matching always returned every match.
+ */
+#define WK_MATCH_ALL 0x00000002u
 
 /* sizeof(wk_match) in 4.0, the layout struct_size 0 asks for: its pointers make it 28 bytes in a 32-bit program and 48
    in a 64-bit one. */
@@ -761,10 +782,11 @@ typedef struct wk_match {
  *
  * `count`, `capacity` and BUFFER_TOO_SMALL work as for wk_open_descendants: `count` (required) gets the number found;
  * with `capacity` 0 only that (`handles` may be NULL); if they don't fit, WK_ERR_BUFFER_TOO_SMALL with `count` set to
- * the number needed and nothing left open. No match is WK_OK with `count` 0. `unopened`, if not NULL, gets the number
- * of processes that this process can't open (an elevated one, say, or one that refuses SYNCHRONIZE) and that match
- * `name` and `port`, the fields that can be checked without opening them; it is 0 for a search with neither. The other
- * outputs are 0 after an error.
+ * the number needed and nothing left open. No match is WK_OK with `count` 0. More than one without WK_MATCH_ALL is
+ * WK_ERR_SEVERAL_MATCHES, with `count` and `unopened` set as for WK_OK and nothing left open (since 4.0.0-beta.24).
+ * `unopened`, if not NULL, gets the number of processes that this process can't open (an elevated one, say, or one that
+ * refuses SYNCHRONIZE) and that match `name` and `port`, the fields that can be checked without opening them; it is 0
+ * for a search with neither. The other outputs are 0 after an error.
  *
  * WK_ERR_INVALID_ARGUMENT for a NULL `match`, no field set, a port above 65535, or the struct_size and flags rules
  * above; WK_ERR_SYSTEM if the process list or the TCP table can't be read (iphlpapi.dll is loaded from System32 at the
@@ -974,8 +996,37 @@ WK_API wk_status WK_CALL wk_send_tree_handle(void* process, wk_signal sig, const
                                              const wk_wait_options* wait, wk_cancel* cancel,
                                              wk_process_result** entries, wk_tree_result* result);
 
-/* Frees an array wk_send_tree or wk_send_tree_handle returned. NULL is ignored. */
+/* Frees an array wk_send_tree, wk_send_tree_handle or wk_send_matching returned. NULL is ignored. */
 WK_API void WK_CALL wk_free_results(wk_process_result* entries);
+
+/*
+ * The processes wk_open_matching finds for `match`, each sent `sig` as wk_send_wait_handle sends it, through the handle
+ * the search holds: what the command line does for a search. Added in 4.0.0-beta.24.
+ *
+ * The search's rules are wk_open_matching's: never the caller, its ancestors, PID 0 or 4 (WK_ERR_PROTECTED_MATCH),
+ * WK_ERR_ANCESTORS_UNKNOWN, and more than one match without WK_MATCH_ALL is WK_ERR_SEVERAL_MATCHES. Then every match
+ * is sent the signal first, in the search's order, and with a wait, as for a tree: every one still running at
+ * force_after_ms is ended (one deadline for all, counted from the last send), then all are waited for by the one
+ * overall deadline, so one slow process can't hold up the others. wait->tree_flags must be 0; opts as for wk_send.
+ *
+ * Results, as for wk_send_tree: *entries gets an array of result->count results, entry_size bytes apart, one per match
+ * in the search's order (NULL when there are none; free it with wk_free_results), and result->unopened the search's
+ * `unopened`. result->status, which the call returns, is the search's:
+ *   - WK_OK: each was sent the signal, with its own status, method, exited and forced in its entry. A match that has
+ *     exited by its turn is WK_ERR_NO_SUCH_PROCESS there.
+ *   - WK_ERR_SEVERAL_MATCHES: nothing sent, but the entries are there, so the caller can say which processes match:
+ *     each with its pid, status WK_ERR_SEVERAL_MATCHES, method_used 0 and exited -1.
+ *   - WK_ERR_NO_SUCH_PROCESS when nothing matches, or WK_ERR_PERMISSION if none matched that could be opened but
+ *     `unopened` isn't 0: no entries, nothing sent.
+ *   - WK_ERR_PROTECTED_MATCH, WK_ERR_ANCESTORS_UNKNOWN, WK_ERR_INVALID_ARGUMENT (wk_open_matching's and wk_send_wait's
+ *     argument rules), WK_ERR_CANCELLED (the cancel was set before the first send), WK_ERR_SYSTEM (the search failed,
+ *     the array couldn't be allocated, or off Windows): no entries, nothing sent.
+ * The array is allocated before anything is sent. A cancel set once the sends have begun doesn't stop them: every match
+ * gets the signal, and the cancel ends the wait (as wk_send_tree). entries and result are required.
+ */
+WK_API wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const wk_options* opts,
+                                          const wk_wait_options* wait, wk_cancel* cancel, wk_process_result** entries,
+                                          wk_tree_result* result);
 
 /*
  * Stops a Windows service through the Service Control Manager, as `sc stop` does: SERVICE_CONTROL_STOP to the
@@ -1023,7 +1074,7 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * isn't running (ERROR_SERVICE_NOT_ACTIVE); WK_ERR_PERMISSION without the right to stop it;
  * WK_ERR_METHOD_UNAVAILABLE for one that can't take a stop now (ERROR_DEPENDENT_SERVICES_RUNNING,
  * ERROR_INVALID_SERVICE_CONTROL, ERROR_SERVICE_CANNOT_ACCEPT_CTRL). A service already stopping is WK_REQUESTED.
- * Added in 4.0.0-beta.15.
+ * WK_ERR_SYSTEM off Windows. Added in 4.0.0-beta.15.
  */
 WK_API wk_status WK_CALL wk_stop_service(const wchar_t* name, const wk_options* opts, const wk_wait_options* wait,
                                          wk_cancel* cancel, wk_process_result* result);
