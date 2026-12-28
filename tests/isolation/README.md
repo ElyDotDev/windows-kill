@@ -38,7 +38,7 @@ The prediction for a sender outside the container, as the same user, not elevate
 | shared console, `-SIGINT` | `ctrl-c` (kernel32 thread) |
 | shared console, `--method=helper` | refused, exit 6: `wxc-exec.exe` is on the console too |
 
-From inside the container (the probe signals its own child, both in the container): the same token on both sides, so the same outcomes, with the helper started inside it too. If the case with Win32k off fails and the one with it on works, `windows-kill.exe` can't start without Win32k (it loads user32).
+From inside the container (the probe signals its own child, both in the container): the same token on both sides, so the same outcomes, with the helper started inside it too. If the case with Win32k off fails and the one with it on works, `windows-kill.exe` can't start without Win32k: it imports user32 again, which `scripts/check.sh c` should have caught.
 
 Unknowns that would show as `DIFFERS`: whether a process security environment adds protection to the process object, whether a console host in the container lets a helper outside it attach, and whether `kernelbase.dll` loads at the same address in the container (`routine-mismatch` otherwise).
 
