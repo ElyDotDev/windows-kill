@@ -16,7 +16,7 @@
  *   stopService(name, flags, waitMs, forceAfterMs, async)
  *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
  *   enableTrace()   (wk_set_trace, once: each call's trace lines to the call itself, see on_trace)
- *   version() -> "4.0.0-beta.23"
+ *   version() -> "4.0.0-beta.24"
  *   cli(args) -> exit code   (the command line, cli.cpp: its output goes to this process's stdout and stderr)
  *
  * send, tree and stopService take one more argument, collect (default false): with WK_FLAG_DEBUG_TRACE and enableTrace,
