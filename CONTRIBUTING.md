@@ -68,6 +68,8 @@ Two experiments are run by hand, not by `ctest` or CI. They record what windows-
 
 The version lives in `include/windows_kill.h`; the npm and Python packages must carry the same one.
 
+The packages' metadata and READMEs link to the release's tag (`blob/v<version>/` and `tree/v<version>/`), since the registries show them for that version. The version bump changes those links too: `git grep -n 'windows-kill/\(blob\|tree\)/v' -- bindings/` lists them. The Chocolatey and winget templates use `v@VERSION@`, and the npm deprecation warnings take the version from `src/version.ts`.
+
 ## Working on the npm package
 It's in [bindings/node](bindings/node). The TypeScript and most tests work anywhere with Node.js 22.12 or newer; the addon needs Visual Studio on Windows.
 

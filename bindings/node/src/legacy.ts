@@ -9,6 +9,7 @@
 import { deprecate } from 'node:util';
 import { killSync, WindowsKillError } from './kill.js';
 import { loadNative } from './native.js';
+import { version } from './version.js';
 
 export interface LegacyOptions {
   /** Replace process.kill. Default true. */
@@ -85,7 +86,8 @@ export function createLegacy(host: LegacyHost): (options?: LegacyOptions) => Leg
   };
 }
 
-const removed = 'It will be removed in windows-kill 5.0.0.';
+const upgrade = `https://github.com/ElyDotDev/windows-kill/blob/v${version}/bindings/node/README.md#upgrading-from-03`;
+const removed = `It will be removed in windows-kill 5.0.0. How to upgrade: ${upgrade}`;
 const warnings: Readonly<Record<DeprecationCode, () => void>> = {
   WK_DEP0001: deprecate(
     () => undefined,

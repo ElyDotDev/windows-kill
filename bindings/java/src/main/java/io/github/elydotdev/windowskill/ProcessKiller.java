@@ -5,6 +5,7 @@ import com.sun.jna.Pointer;
 import com.sun.jna.WString;
 import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.ptr.PointerByReference;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -384,6 +385,29 @@ public final class ProcessKiller {
             trace = callback;
             lib.wk_set_trace(callback != null ? ON_TRACE : null, null);
         }
+    }
+
+    /**
+     * Sets how long a send waits for a helper program to start and send the event, instead of 10 seconds: for a machine
+     * whose security software holds up new programs. Null goes back to 10 seconds. A helper that takes longer is ended,
+     * and the send fails with {@link KillStatus#SYSTEM} (win32Error 1460); no other method is tried, as the signal may
+     * have gone out. There is one for the whole process (the whole JVM), for the sends that start after this returns.
+     * Added in 4.0.0-beta.24.
+     *
+     * @param timeout above 0, at most an hour; a positive time is rounded up to whole milliseconds
+     * @throws IllegalArgumentException zero, negative or over an hour; nothing changes then
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static void setHelperTimeout(Duration timeout) {
+        int ms = 0;
+        if (timeout != null) {
+            if (timeout.isZero()) {
+                throw new IllegalArgumentException(
+                        "windows-kill: helperTimeout must be above 0, up to " + WkNative.CLOSE_END_MS_MAX + " ms");
+            }
+            ms = (int) KillOptions.ms(timeout, WkNative.CLOSE_END_MS_MAX, "helperTimeout");
+        }
+        WkNative.lib().wk_set_helper_timeout(ms);
     }
 
     /** Written so the JIT can't drop a reference before this point (Java 8 has no Reference.reachabilityFence). */

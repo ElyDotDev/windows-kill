@@ -330,6 +330,16 @@ void test_wait_tree_service() {
     }
     CHECK(threw);
 
+    threw = false;
+    try {
+        wk::set_helper_timeout(WK_CLOSE_END_MS_MAX + 1);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+    wk::set_helper_timeout(WK_CLOSE_END_MS_MAX);
+    wk::set_helper_timeout(0); /* back to 10 s */
+
 #if defined(_WIN32)
     wk::set_helper_dir(nullptr); /* back to the library's folder */
     const wk::process_result missing = wk::try_stop_service(L"wk-no-such-service-for-the-wrapper-test");

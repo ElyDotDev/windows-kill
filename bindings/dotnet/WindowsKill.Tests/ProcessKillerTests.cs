@@ -209,6 +209,17 @@ public sealed class ProcessKillerTests : IDisposable
             Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(missing, signal, tick)).Status);
     }
 
+    // Zero, a negative time and over an hour are refused before the library is called; null is the default again.
+    [Fact]
+    public void SetHelperTimeoutTakesUpToAnHour()
+    {
+        foreach (var bad in new[] { TimeSpan.Zero, TimeSpan.FromMilliseconds(-1), TimeSpan.FromMilliseconds(3600001) })
+            Assert.Equal("timeout", Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.SetHelperTimeout(bad)).ParamName);
+        ProcessKiller.SetHelperTimeout(TimeSpan.FromHours(1));
+        ProcessKiller.SetHelperTimeout(TimeSpan.FromTicks(1));
+        ProcessKiller.SetHelperTimeout(null);
+    }
+
     // An error keeps what the library knows: a helper whose outcome is unknown, a service's process ended before the
     // read of its status failed.
     [Fact]

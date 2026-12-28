@@ -52,7 +52,22 @@ An AI coding agent that stops processes on Windows can load the Agent Skill in [
 Coming from 1.x? See [docs/migration-from-v1.md](docs/migration-from-v1.md) and the [changelog](CHANGELOG.md).
 
 ## Using the command line
-It works like POSIX `kill`: a signal and a PID. Signal names go in any case, with or without `SIG`, and after `-s`. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened: 0 sent, 3 no such process, 4 not allowed, 8 still running after `--wait`, 9 refused for safety (see [By name, port or folder](#by-name-port-or-folder)), and so on.
+It works like POSIX `kill`: a signal and a PID. Signal names go in any case, with or without `SIG`, and after `-s`. It tells you whether the signal got there, and `windows-kill -h` lists every option. The exit code says what happened:
+
+| Code | Meaning |
+|---|---|
+| 0 | Sent. |
+| 1 | Usage error. |
+| 2 | Invalid argument. |
+| 3 | No such process. A search that finds nothing is 3, and so is `--descendants-only` with no child processes. |
+| 4 | Permission denied. |
+| 5 | The target isn't attached to a console. |
+| 6 | No delivery method worked. |
+| 7 | System error. |
+| 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` couldn't end it. |
+| 9 | Refused for safety, nothing sent: a search found several processes without `--all`, or a process found or given is windows-kill itself, one that started it, or PID 0 or 4, or who started it can't be told (see [By name, port or folder](#by-name-port-or-folder)). |
+
+With several processes, as with `--tree`, `--descendants-only` or a search with `--all`, it's 0 only if every process got the signal (one that exited meanwhile counts), otherwise the first failure's code. With `--explain`, it's the code a send is known to fail with (3, 4, 6 or 7, never 5), otherwise 0.
 
 ```bash
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
@@ -70,6 +85,9 @@ windows-kill -l                 # list the signals and their numbers (see docs/s
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
+
+### Stability in 4.x
+Scripts can rely on the exit codes, the option names and the `--json` keys: they don't change within 4.x. This is the command line's side of the library's 4.x promise in [`include/windows_kill.h`](include/windows_kill.h). A later 4.x may add `--json` keys and new values (statuses, reasons), so ignore keys you don't know, and treat a value you don't know as an error. The text meant for people, the messages on stderr and `-h`, isn't part of it and may change: [don't match it](docs/migration-from-v1.md#the-text-and-the-pid-check).
 
 ### Ctrl+C that seems to do nothing
 Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead, or, since 4.0.0-beta.12, let windows-kill do it: `--break-if-ctrl-c-ignored` (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `break_if_ctrl_c_ignored` and the like) sends Ctrl+Break when the target ignores Ctrl+C, and `sent_break` says so. The command line's text then says `type: SIGBREAK`, while its `--json` keeps the signal asked for, `"signal":"SIGINT"`, with `"sent_break":true`. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. Since 4.0.0-beta.16, `gui_program` (and the like) tells you the target was a GUI program; `SIGTERM` asks it to close instead.
@@ -134,7 +152,7 @@ some-command | windows-kill -SIGINT -
 Safety rules, so a search can't end the wrong thing:
 
 - **Several matches are refused** (exit 9, with their PIDs) unless `--all` is given. PIDs from stdin are taken as they are.
-- **Never windows-kill itself, a program that started it (its parent, that one's parent, and so on), or PID 0 or 4.** If one of them matches, nothing is sent to anyone (exit 9). An AI agent that runs in Node.js and calls `windows-kill --name=node.exe` doesn't end itself. `--command-line` skips them instead of refusing: the text is in windows-kill's own command line, and often in the shell's that ran it (`bash -c "…"`, `cmd /c …`), so `--command-line=server.js` ends the server only. Windows' own web server, `http.sys`, listens as PID 4 (System). This goes for PIDs from stdin too, but not for a PID given on the command line: you chose that one. Only 0 and 4 are refused there, as everywhere.
+- **Never windows-kill itself, a program that started it (its parent, that one's parent, and so on), or PID 0 or 4.** If one of them matches, nothing is sent to anyone (exit 9). An AI agent that runs in Node.js and calls `windows-kill --name=node.exe` doesn't end itself. `--command-line` skips them instead of refusing: the text is in windows-kill's own command line, and often in the shell's that ran it (`bash -c "…"`, `cmd /c …`), so `--command-line=server.js` ends the server only. Windows' own web server, `http.sys`, listens as PID 4 (System). This goes for PIDs from stdin too, but not for a PID given on the command line: you chose that one. Only 0 and 4 are refused there, as everywhere. There's no list of system processes: from an elevated prompt, a search by name can reach one ([security](docs/security.md#what-you-can-expect)).
 - **Under Git Bash, MSYS2 or Cygwin, who started windows-kill can't always be told.** They start a program through a process that exits a moment later, so the walk up from windows-kill stops early, and a program above the shell (that agent's `node.exe`, say) would look like any other. When the walk ends at a parent that has exited and the last program it found is an MSYS2 or Cygwin one, the search is refused (exit 9) unless you add `--allow-unknown-ancestors`. Running `npm run` scripts from Git Bash does this: npm's wrapper there is a `#!/usr/bin/env bash` script.
 - **The process is held first, then checked again**, so a PID reused in between is never signaled. A match it can't open (an elevated one, say) is named, and the exit code is 4.
 
@@ -151,7 +169,7 @@ For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread insid
 
 When that isn't possible, a helper attaches to the target's console and presses Ctrl+C there. Windows sends that to everyone on the console, so it's only used when the target is alone there, or when you ask for it with `--allow-console-wide`. The thread can start only in a program of windows-kill's own architecture, or, from x64, in a 32-bit one. For any other mix (a 32-bit windows-kill and a 64-bit program, an ARM64 windows-kill and an x64 or 32-bit program, an x64 windows-kill and an ARM64 program), this is the only way: Ctrl+C and Ctrl+Break reach the program if it has a console; the close and shutdown events are not supported (`method-unavailable`), nor is `SIGTERM` to a console program with no window of its own (it gets the close event, which needs the thread); and windows-kill can't tell whether the program ignores Ctrl+C, so `--break-if-ctrl-c-ignored` has nothing to go on. A program without a console can't get Ctrl+C or Ctrl+Break at all (`not-attached`). `SIGTERM` to a program's own windows, and `SIGKILL`, work whatever the architectures. So use the windows-kill of the target's architecture; on ARM64, the x64 build reaches x64 and 32-bit programs.
 
-Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`.
+Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`. Such software may also hold up a helper while it scans it: a send waits up to 10 s for a helper to start and answer, then ends it and fails with a system error (exit 7, `win32_error` 1460) and tries no other method, as the signal may have gone out. `--helper-timeout=MS` (up to 3600000) waits longer; in C it is `wk_set_helper_timeout`, and each package has its own.
 
 `SIGTERM` closes the app's windows, and `SIGKILL` ends the process. [include/windows_kill.h](include/windows_kill.h) has every detail and limit. [Architecture](docs/architecture.md) walks through the pieces and a send step by step.
 
@@ -177,6 +195,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_open_matching` finds processes by name, path, folder, command line text or listening TCP port, as held handles, and never returns the caller or its ancestors (see [By name, port or folder](#by-name-port-or-folder)); more than one is refused unless `WK_MATCH_ALL` is set. `wk_send_matching` sends a signal to each, with a wait and a force by one deadline for all.
 - `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.
 - `wk_set_trace` gives the debug trace (`WK_FLAG_DEBUG_TRACE`, a line per attempt) to a function of yours instead of stderr, for a GUI program or a service. Its comment in the header says what that function may not do, and how long to keep what it uses. In C++ it is `wk::set_trace`; each language package has its own (`set_trace`, `setTrace` or `SetTrace`), and PowerShell's `-Trace` puts each line on the information stream.
+- `wk_set_helper_timeout` sets how long a send waits for a helper program, 10 s by default, for the whole process (`--helper-timeout=MS` on the command line). In C++ it is `wk::set_helper_timeout`; the packages have `set_helper_timeout` (Python, Rust), `setHelperTimeout` (npm, Java), `SetHelperTimeout` (Go, .NET) and `-HelperTimeout` (PowerShell).
 - `wk_version_string()` returns the version, such as `4.0.0-beta.24`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
@@ -208,6 +227,8 @@ cmake -S . -B out/mingw -G Ninja
 cmake --build out/mingw
 ```
 
+An x64 MinGW build has no `wk-helper-x86.exe`, so it can't reach 32-bit programs through the helper; build one with `cmake/mingw-w64-i686.cmake` and pass its path as `-DWK_HELPER_X86`.
+
 With Visual Studio, `powershell -ExecutionPolicy Bypass -File scripts\build-msvc.ps1` builds all three architectures, into `out\msvc`. Every build goes under `out/`, which git ignores. `-DBUILD_SHARED_LIBS=ON` gives you a DLL instead of a static library. The [contributing guide](CONTRIBUTING.md) has the other options and how to run the tests.
 
 ### Using the library from CMake
@@ -228,7 +249,7 @@ A vcpkg port and a Conan recipe are in [packaging](packaging/README.md) and test
 windows-kill stands on the shoulders of [SendSignal](https://web.archive.org/web/20190419221403/http://www.latenighthacking.com/projects/2003/sendSignal/) and its [enhanced version](https://github.com/walware/statet/tree/master/de.walware.statet.r.console.core/cppSendSignal).
 
 ## Code signing policy
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so releases are not signed yet.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Signing is being set up, so releases are not signed yet. Until then, Windows SmartScreen may warn about `windows-kill.exe` from a downloaded zip.
 
 Only binaries built from a tagged commit of this repository are signed, and every signing is approved by hand.
 

@@ -127,6 +127,12 @@ def test_sigkill_terminates(pids: list[int]) -> None:
     assert process.wait(15) == 0xC000013A
 
 
+def test_set_helper_timeout_reaches_the_library() -> None:
+    wk.set_helper_timeout(3600)
+    wk.set_helper_timeout(0.001)
+    wk.set_helper_timeout(None)  # back to 10 s for the other tests
+
+
 def test_the_trace_goes_to_set_traces_callback_on_the_sending_thread(pids: list[int]) -> None:
     process, started, _ = start_child()
     pids.extend(started)

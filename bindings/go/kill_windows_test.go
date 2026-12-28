@@ -99,6 +99,20 @@ func TestCtrlCAndTheWait(t *testing.T) {
 	}
 }
 
+func TestSetHelperTimeoutTakesUpToAnHour(t *testing.T) {
+	for _, bad := range []time.Duration{-time.Millisecond, time.Hour + time.Millisecond} {
+		var e *Error
+		if err := SetHelperTimeout(bad); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	for _, good := range []time.Duration{time.Hour, time.Nanosecond, 0} {
+		if err := SetHelperTimeout(good); err != nil {
+			t.Fatalf("%v: %v", good, err)
+		}
+	}
+}
+
 func TestTheTraceGoesToSetTracesFunctionDuringTheCall(t *testing.T) {
 	cmd := ping(t)
 	pid := uint32(cmd.Process.Pid)

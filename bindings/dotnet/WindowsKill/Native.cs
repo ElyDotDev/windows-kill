@@ -203,5 +203,9 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial void wk_set_trace(IntPtr fn, IntPtr context);
 
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_set_helper_timeout(uint ms);
+
     internal static string Text(IntPtr s) => Marshal.PtrToStringAnsi(s) ?? "";
 }

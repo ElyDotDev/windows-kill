@@ -249,6 +249,7 @@ extern "C" {
     pub fn wk_cancel_set(cancel: *mut wk_cancel);
     pub fn wk_cancel_free(cancel: *mut wk_cancel);
     pub fn wk_set_helper_dir(directory: *const u16) -> wk_status;
+    pub fn wk_set_helper_timeout(ms: u32) -> wk_status;
     pub fn wk_set_trace(f: wk_trace_fn, context: *mut c_void);
     pub fn wk_version_string() -> *const c_char;
     pub fn wk_status_string(status: wk_status) -> *const c_char;
