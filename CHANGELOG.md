@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Release
+- Every published package now has build provenance, checked with `gh attestation verify <file> --repo ElyDotDev/windows-kill`: the PowerShell module (`windows-kill-powershell-<version>.nupkg`, also a release file and in `SHA256SUMS.txt`, uploaded to the PowerShell Gallery as is), the crate, the Maven Central jars and POM, and the Go module's zip and `.ziphash`, as well as the zips, npm package, wheels and NuGet package as before. [docs/security.md](docs/security.md#checking-a-download) says which file to check for each.
+
 ## 4.0.0-beta.23
 
 Still a beta: details may change before 4.0.0.
