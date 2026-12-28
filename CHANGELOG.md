@@ -16,6 +16,9 @@ Still a beta: details may change before 4.0.0.
 ### PowerShell module
 - `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
 
+### Tests
+- `tests/non-ascii`: a test VM pass on German Windows, as an account named `Jürgen`: Go, Rust and Java unpack their helpers to a `%LOCALAPPDATA%` with characters outside ASCII and outside the code page, Rust's `set_helper_dir` takes such a folder, the Python and npm packages and `windows-kill.exe` run from one, `--path=` and `--directory=` find a program there, and a non-ASCII service name is shown in the console's code page and escaped in `--json`. Run on wk-win11 (Windows 11, de-DE): all 15 cases passed.
+
 ### Release
 - Every published package now has build provenance, checked with `gh attestation verify <file> --repo ElyDotDev/windows-kill`: the PowerShell module (`windows-kill-powershell-<version>.nupkg`, also a release file and in `SHA256SUMS.txt`, uploaded to the PowerShell Gallery as is), the crate, the Maven Central jars and POM, and the Go module's zip and `.ziphash`, as well as the zips, npm package, wheels and NuGet package as before. [docs/security.md](docs/security.md#checking-a-download) says which file to check for each.
 
