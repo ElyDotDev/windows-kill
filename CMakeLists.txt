@@ -545,7 +545,7 @@ if(WK_BUILD_TESTS)
         wk_test_program(wk_send_wait_test LIBRARY SOURCES tests/integration/send_wait_test.cpp
                         DEPENDS wk_gui_child wk_tree_node wk_sync_target)
         wk_test_program(wk_cli_tree_test LIBRARY SOURCES tests/integration/cli_tree_test.cpp DEPENDS wk-cli wk_tree_node)
-        wk_test_program(wk_match_test SOURCES tests/integration/match_test.cpp DEPENDS wk-cli)
+        wk_test_program(wk_match_test SOURCES tests/integration/match_test.cpp DEPENDS wk-cli wk_gui_child)
         target_link_libraries(wk_match_test PRIVATE ws2_32) # a target that listens on a TCP port
         wk_test_program(wk_test_service SOURCES tests/integration/test_service.cpp)
         wk_test_program(wk_service_test LIBRARY SOURCES tests/integration/service_test.cpp DEPENDS wk_test_service wk-cli)
@@ -580,7 +580,7 @@ if(WK_BUILD_TESTS)
         add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
         # Searches and PIDs from stdin, on copies of the test program; Git Bash's ancestor walk where Git is installed.
-        add_test(NAME match COMMAND wk_match_test ${WK_CLI} ${WK_TEST_SCRATCH})
+        add_test(NAME match COMMAND wk_match_test ${WK_CLI} ${WK_TEST_SCRATCH} ${WK_GUI_CHILD})
         # Services that don't answer their stop: 6 minutes on GitHub's runners, 1.5 with Windows' own limit. So once,
         # in the 64-bit build, and it skips itself on a pull request: a push, the scheduled runs and one by hand run it.
         if(CMAKE_SIZEOF_VOID_P EQUAL 8)

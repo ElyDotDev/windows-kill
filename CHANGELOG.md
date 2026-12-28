@@ -5,12 +5,12 @@
 Still a beta: details may change before 4.0.0.
 
 ### Library
-- `wk_send_matching` (C++: `wk::send_matching`) sends a signal to the processes a search finds, each through the handle the search holds, as `wk_send_wait_handle` does, with one deadline for the wait and for `force_after_ms` for them all, as a tree has. Its results are a tree's: one entry per match. The command line's search uses the rule (`WK_MATCH_ALL` for `--all`) but still sends to each match in turn; the packages' `kill_matching` is this call.
+- `wk_send_matching` (C++: `wk::send_matching`) sends a signal to the processes a search finds, each through the handle the search holds, as `wk_send_wait_handle` does, with one deadline for the wait and for `force_after_ms` for them all, as a tree has. Its results are a tree's: one entry per match. The packages' `kill_matching` and the command line's search are this call (see Command line).
 - Breaking: more than one match is the new status `WK_ERR_SEVERAL_MATCHES` (12) unless the new flag `WK_MATCH_ALL` is set, in `wk_open_matching` too (`count` says how many, and nothing is returned); with `wk_send_matching` nothing is sent, but each match has an entry, so the caller can say which. It was the command line's own rule (`--all`, exit code 9, both unchanged). Before 4.0.0-beta.24, `wk_open_matching` returned every match.
-
 - `wk_set_helper_timeout(ms)` (C++: `wk::set_helper_timeout`) sets how long a send waits for a helper program to start and send the event, for the whole process: 10 s stays the default, 0 goes back to it, and above one hour (`WK_CLOSE_END_MS_MAX`) is `WK_ERR_INVALID_ARGUMENT`. For machines whose security software holds up new programs. A helper that takes longer is still ended, with `WK_ERR_SYSTEM` and `ERROR_TIMEOUT`.
 
 ### Command line
+- A search (`--name`, `--port`, `--path`, `--directory`, `--command-line`) with a signal is sent through `wk_send_matching`: every match gets the signal first, then one wait for them all, with one `--force-after` deadline. `--all --wait=10000` with three matches takes about 10 s, not up to 30 s. Several matches without `--all` are named from that one search, instead of a second one that could find others. The output and exit codes are the same, but with `--trace`, the lines of every send now come before the first result, as with `--tree`. `-0`, `--tree`, `--descendants-only` and PIDs from stdin (`-`) still go to each process in turn.
 - `--helper-timeout=MS` (1 to 3600000) sets that wait instead of 10000 ms; Python's `windows-kill` command takes it too. Out of range, or with `-0` or `--service`, it is a usage error (exit 1).
 
 ### All the language packages: the helper timeout
@@ -24,8 +24,14 @@ Still a beta: details may change before 4.0.0.
 ### PowerShell module
 - `Send-ProcessSignal` takes `-Name`, `-Port`, `-Path`, `-Directory` or `-CommandLine` instead of `-Id`, with `-All` and `-AllowUnknownAncestors`, and returns a `WindowsKill.SearchResult` with one result per process. The command line's exit code 9 (refused, nothing sent) is an `InvalidOperation` error.
 
+### Tests
+- `tests/non-ascii`: a test VM pass on German Windows, as an account named `Jürgen`: Go, Rust and Java unpack their helpers to a `%LOCALAPPDATA%` with characters outside ASCII and outside the code page, Rust's `set_helper_dir` takes such a folder, the Python and npm packages and `windows-kill.exe` run from one, `--path=` and `--directory=` find a program there, and a non-ASCII service name is shown in the console's code page and escaped in `--json`. Run on wk-win11 (Windows 11, de-DE): all 15 cases passed.
+
 ### Release
 - Every published package now has build provenance, checked with `gh attestation verify <file> --repo ElyDotDev/windows-kill`: the PowerShell module (`windows-kill-powershell-<version>.nupkg`, also a release file and in `SHA256SUMS.txt`, uploaded to the PowerShell Gallery as is), the crate, the Maven Central jars and POM, and the Go module's zip and `.ziphash`, as well as the zips, npm package, wheels and NuGet package as before. [docs/security.md](docs/security.md#checking-a-download) says which file to check for each.
+
+### Tests
+- `tests/isolation/blocked-helper.ps1` checks that a helper a policy keeps from starting is `helper-missing` with Windows' error: 5 for an ACE that denies execute, 1260 for an AppLocker rule, 4551 for an App Control for Business (WDAC) policy. `run-vm.sh <vm> blocked-helper` applies and removes the policies with `blocked-policy.ps1`. It ran on Windows 11 26H2, with every case as predicted.
 
 ## 4.0.0-beta.23
 
