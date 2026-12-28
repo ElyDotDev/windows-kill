@@ -217,14 +217,28 @@ class ProcessKillerTest {
                 String name = m.group(2).toUpperCase(java.util.Locale.ROOT).replace('-', '_');
                 if (part.equals("reasons")) {
                     assertEquals(name, KillReason.of(value).name(), "reason " + value);
-                } else if (value >= 1 && value <= 6) { // ok and requested are no error
+                } else if (value != 0 && value != 7) { // ok and requested are no error
                     assertEquals(name, KillStatus.of(value).name(), "status " + value);
                 }
                 checked++;
             }
         }
-        assertEquals(KillReason.values().length - 1 + 8, checked); // every reason but NONE, and the 8 statuses
-        assertEquals(6, KillStatus.values().length);
+        assertEquals(KillReason.values().length - 1 + 11, checked); // every reason but NONE, and the 11 statuses
+        assertEquals(9, KillStatus.values().length); // the statuses but ok and requested
+    }
+
+    @Test
+    void anUnknownStatusIsSystem() {
+        assertEquals(KillStatus.SYSTEM, KillStatus.of(99)); // one a later library could add
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS) // the message comes from the library
+    void anExceptionKeepsTheNumberOfAnUnknownReason() {
+        WindowsKillException e = new WindowsKillException(99, 1236, 20, 0, null);
+        assertEquals(KillStatus.SYSTEM, e.status());
+        assertEquals(KillReason.NONE, e.reason());
+        assertEquals(20, e.reasonCode());
     }
 
     private static int headerValue(String header, String name) {
@@ -653,6 +667,11 @@ class ProcessKillerTest {
         assertEquals(KillReason.SHARED_CONSOLE, x.helper().reason());
         assertEquals(5, x.window().win32Error());
         assertEquals(KillCheck.NOT_TRIED, x.terminate().check());
+        e.terminate.check = 3;
+        e.terminate.reason = 20; // one this version doesn't know keeps its number
+        MethodCheck unknown = ProcessKiller.explained(e, 1236).terminate();
+        assertEquals(KillReason.NONE, unknown.reason());
+        assertEquals(20, unknown.reasonCode());
     }
 
     @Test
@@ -748,6 +767,64 @@ class ProcessKillerTest {
         assertEquals(ProcessKiller.pidOf(cmd), t.processes().get(1).pid());
         assertEquals(KillStatus.NO_SUCH_PROCESS, t.processes().get(1).error().status());
         assertTrue(t.ok(), t.toString());
+    }
+
+    /** Searches look only for a token these processes' command lines hold, never for a common program. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void findAndKillMatchingReachOnlyTheProcessesStartedHere() throws Exception {
+        String token = "wk-match-" + java.util.UUID.randomUUID();
+        List<Process> started = new ArrayList<>();
+        try {
+            for (int i = 0; i < 2; i++) {
+                started.add(new ProcessBuilder("cmd", "/d", "/c", "ping -n 30 127.0.0.1 >nul & rem " + token)
+                        .redirectErrorStream(true)
+                        .redirectOutput(new java.io.File("NUL"))
+                        .start());
+            }
+            List<Long> ids = new ArrayList<>();
+            for (Process p : started) {
+                ids.add(ProcessKiller.pidOf(p));
+            }
+            ids.sort(null);
+            ProcessMatch match = ProcessMatch.create().commandLine(token);
+            List<Long> found = new ArrayList<>();
+            for (MatchedProcess p : ProcessKiller.find(match)) {
+                found.add(p.pid());
+                p.close();
+            }
+            found.sort(null);
+            assertEquals(ids, found);
+
+            WindowsKillException refused =
+                    assertThrows(WindowsKillException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
+            assertEquals(KillStatus.SEVERAL_MATCHES, refused.status());
+            for (long id : ids) {
+                assertTrue(ProcessKiller.exists(id), "nothing was sent");
+            }
+
+            KillTreeResult t = ProcessKiller.killMatching(
+                    match.all(true), Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+            assertTrue(t.ok(), t.toString());
+            List<Long> signaled = new ArrayList<>();
+            for (KillTreeEntry e : t.processes()) {
+                signaled.add(e.pid());
+            }
+            signaled.sort(null);
+            assertEquals(ids, signaled);
+            assertTrue(ProcessKiller.find(match).isEmpty());
+            WindowsKillException none =
+                    assertThrows(WindowsKillException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
+            assertEquals(KillStatus.NO_SUCH_PROCESS, none.status());
+        } finally {
+            for (Process p : started) {
+                try {
+                    ProcessKiller.killTree(p, Signal.KILL); // and its ping
+                } catch (WindowsKillException e) {
+                    p.destroyForcibly(); // gone already
+                }
+            }
+        }
     }
 
     @Test

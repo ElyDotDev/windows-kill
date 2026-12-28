@@ -13,7 +13,7 @@
  *   - the same with --allow-unknown-ancestors: the search finds the agent itself, which shows the hole.
  * And what a search finds of an MSYS2 program: Git Bash's sleep.exe by its name, its folder and its command line.
  *
- * Usage: wk_match_test.exe <windows-kill.exe> <scratch dir>
+ * Usage: wk_match_test.exe <windows-kill.exe> <scratch dir> <wk_gui_child.exe>
  *        wk_match_test.exe --child <ready file> [listen]   (a target: writes "<pid> <port>", sleeps 60 s)
  *        wk_match_test.exe --agent <bash.exe> <script> <arguments...>   (runs bash, returns its exit code)
  */
@@ -187,10 +187,11 @@ bool running(Target& t) {
     return WaitForSingleObject(t.child.info.hProcess, 0) == WAIT_TIMEOUT;
 }
 
-std::wstring copy_of_self(const std::wstring& folder, const std::wstring& name) {
+/* A copy of `from` (this test, by default) named `name` in `folder`; "" if it couldn't be made. */
+std::wstring copy_of_self(const std::wstring& folder, const std::wstring& name, const std::wstring& from = g_self) {
     CreateDirectoryW(folder.c_str(), nullptr);
     const std::wstring path = folder + L"\\" + name;
-    return CopyFileW(g_self.c_str(), path.c_str(), FALSE) ? path : std::wstring();
+    return CopyFileW(from.c_str(), path.c_str(), FALSE) ? path : std::wstring();
 }
 
 std::wstring quoted(const std::wstring& text) {
@@ -277,11 +278,83 @@ void test_searches(const std::wstring& tag) {
     CHECK(ended(f) && ended(i));
     CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
     CHECK(run_cli(kKill + L"-", out, " \n") == 1 && has(out, "No pid on stdin"));
+    /* -0 throughout: nothing is sent even if a limit failed. A word of 11 digits or more is refused, however long; so
+       is a 65537th PID. */
+    CHECK(run_cli(L"-0 -", out, "00000000004\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
+    CHECK(run_cli(L"-0 -", out, std::string(1000000, '4') + "\n") == 1 && has(out, "Invalid pid on stdin"));
+    std::string many;
+    for (unsigned pid = 4; pid <= 4 * 65537; pid += 4) {
+        many += std::to_string(pid) + "\n";
+    }
+    CHECK(run_cli(L"-0 -", out, many) == 1 && has(out, "Too many pids on stdin: at most 65536"));
     CHECK(run_cli(L"-0 -", out, "2147483632\n") == 3); /* no such process: its exit code; -0 sends nothing */
     /* This test started windows-kill: a PID on stdin that is its ancestor is refused. -0, so that nothing would be sent
        even if it weren't. */
     CHECK(run_cli(L"-0 -", out, std::to_string(GetCurrentProcessId()) + "\n") == 9 &&
           has(out, "windows-kill itself, a program that started it"));
+}
+
+/*
+ * A search's sends are wk_send_matching's: every match is sent the signal first, then one wait for them all, so
+ * --all --wait with three matches takes about one wait, not three. The targets are copies of wk_gui_child that refuse
+ * WM_CLOSE: -SIGTERM is asked and they stay, so each wait runs to its end. Before, each match had its own wait in turn.
+ * Without --all, the PIDs the refusal names are those of that one search, with nothing sent to them.
+ */
+void test_one_wait(const std::wstring& tag, const std::wstring& gui_child) {
+    const std::wstring name = L"wkw" + tag + L".exe";
+    const std::wstring exe = copy_of_self(g_dir + L"\\slow", name, gui_child);
+    CHECK(!exe.empty());
+    constexpr int kCount = 3;
+    Child kids[kCount];
+    DWORD pids[kCount] = {};
+    std::wstring markers[kCount];
+    for (int i = 0; i < kCount; ++i) {
+        markers[i] = g_dir + L"\\slow\\marker" + std::to_wstring(i) + L".txt";
+        const std::wstring ready = g_dir + L"\\slow\\ready" + std::to_wstring(i) + L".txt";
+        CHECK(g_job->start(exe, quoted(markers[i]) + L" " + quoted(ready) + L" refuse", 0, kids[i]) &&
+              read_pid(ready, kReadyTimeoutMs, pids[i]));
+    }
+    const auto refused = [&](int i) { /* the child saw WM_CLOSE */
+                                      return GetFileAttributesW((markers[i] + L".refused").c_str()) !=
+                                             INVALID_FILE_ATTRIBUTES;
+    };
+    std::string out;
+
+    CHECK(run_cli(L"-SIGTERM --name=" + name + L" --json", out) == 9 &&
+          has(out, "\"list_status\":\"several-matches\"") && has(out, "\"results\":[],\"ok\":false}"));
+    CHECK(run_cli(L"-SIGTERM --name=" + name, out) == 9 && has(out, "Error: 3 processes match:"));
+    for (int i = 0; i < kCount; ++i) {
+        CHECK(has(out, " " + std::to_string(pids[i])) && !refused(i));
+    }
+    /* -0 sends nothing, so it keeps the command line's own search: the same refusal and PIDs. */
+    CHECK(run_cli(L"-0 --name=" + name, out) == 9 && has(out, "Error: 3 processes match:"));
+    for (int i = 0; i < kCount; ++i) {
+        CHECK(has(out, " " + std::to_string(pids[i])));
+    }
+
+    ULONGLONG began = GetTickCount64();
+    CHECK(run_cli(L"-SIGTERM --name=" + name + L" --all --wait=3000", out) == 8);
+    ULONGLONG took = GetTickCount64() - began;
+    std::printf("--all --wait=3000 with %d matches took %llu ms\n", kCount, took);
+    CHECK(took >= 2900 && took < 6000); /* one wait; one per match would be 9 s */
+    for (int i = 0; i < kCount; ++i) {
+        const std::string pid = std::to_string(pids[i]);
+        CHECK(has(out, "Signal sent successfully (the app may still refuse). type: SIGTERM | pid: " + pid + " |"));
+        CHECK(has(out, "Process " + pid + " is still running after 3000 ms."));
+        CHECK(refused(i) && WaitForSingleObject(kids[i].info.hProcess, 0) == WAIT_TIMEOUT);
+    }
+
+    /* --force-after: every one still running at the one deadline is ended. */
+    began = GetTickCount64();
+    CHECK(run_cli(L"-SIGTERM --name=" + name + L" --all --force-after=2000 --json", out) == 0 &&
+          has(out, "\"list_status\":\"ok\"") && has(out, "],\"ok\":true}"));
+    took = GetTickCount64() - began;
+    std::printf("--all --force-after=2000 with %d matches took %llu ms\n", kCount, took);
+    CHECK(took >= 1900 && took < 4000); /* one per match would be 6 s */
+    for (int i = 0; i < kCount; ++i) {
+        CHECK(has(out, "\"pid\":" + std::to_string(pids[i]) + ",\"signal\":\"SIGTERM\""));
+        CHECK(WaitForSingleObject(kids[i].info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0);
+    }
 }
 
 /* Git Bash's bash.exe, or "" without it. */
@@ -377,8 +450,8 @@ int wmain(int argc, wchar_t* argv[]) {
     if (argc >= 3 && std::wcscmp(argv[1], L"--agent") == 0) {
         return agent_main(argc, argv);
     }
-    if (argc < 3) {
-        std::fprintf(stderr, "usage: wk_match_test.exe <windows-kill.exe> <scratch dir>\n");
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: wk_match_test.exe <windows-kill.exe> <scratch dir> <wk_gui_child.exe>\n");
         return 2;
     }
     g_cli = argv[1];
@@ -391,6 +464,7 @@ int wmain(int argc, wchar_t* argv[]) {
     Job job; /* every target ends with it, whatever happens */
     g_job = &job;
     test_searches(tag);
+    test_one_wait(tag, argv[3]);
     test_git_bash(tag);
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

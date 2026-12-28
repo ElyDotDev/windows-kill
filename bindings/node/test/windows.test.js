@@ -142,6 +142,7 @@ test('the helper method refuses a process on this console', options, async (t) =
   assert.ok(error instanceof wk.WindowsKillError);
   assert.equal(error.code, 'ERR_WINDOWS_KILL_NO_METHOD');
   assert.equal(error.reason, 'shared-console');
+  assert.match(error.message, /: the caller shares the target's console$/); // the library's wk_reason_string
   assert.deepEqual(logged(log), []);
 });
 
@@ -807,4 +808,43 @@ test('stopService of a missing service', options, async () => {
       return true;
     },
   );
+});
+
+test('find and killMatching reach only the processes started here', options, async (t) => {
+  // A token only these processes' command lines hold: a search never names a common program such as node.exe.
+  const token = `wk-match-${process.pid}-${Date.now()}`;
+  const children = [0, 1].map(() => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', token]));
+  t.after(() => {
+    for (const child of children) child.kill();
+  });
+  await Promise.all(children.map((child) => new Promise((resolve) => child.once('spawn', resolve))));
+  const ids = children.map((child) => child.pid).sort((a, b) => (a ?? 0) - (b ?? 0));
+  const found = wk.find({ commandLine: token });
+  assert.deepEqual(
+    found.map((p) => p.pid).sort((a, b) => (a ?? 0) - (b ?? 0)),
+    ids,
+  );
+  for (const p of found) p.close();
+  assert.equal(found[0]?.pid, undefined);
+
+  const refused = await rejection(wk.killMatching({ commandLine: token }, 'SIGKILL'));
+  assert.equal(refused.code, 'ERR_WINDOWS_KILL_SEVERAL_MATCHES');
+  const several = /** @type {wk.KillTreeResult} */ (refused.result);
+  assert.equal(several.listStatus, 'several-matches');
+  assert.deepEqual(
+    several.processes.map((p) => p.pid).sort((a, b) => a - b),
+    ids,
+    'the entries say which match',
+  );
+  for (const id of ids) assert.ok(wk.exists(/** @type {number} */ (id)), 'nothing was sent');
+
+  const result = await wk.killMatching({ commandLine: token, all: true }, 'SIGKILL', { wait: 10000 });
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(
+    result.processes.map((p) => p.pid).sort((a, b) => a - b),
+    ids,
+  );
+  assert.deepEqual(wk.find({ commandLine: token }), []);
+  const none = wk.killMatchingSync({ commandLine: token }, 'SIGKILL', { reject: false });
+  assert.equal(none.listStatus, 'no-such-process');
 });

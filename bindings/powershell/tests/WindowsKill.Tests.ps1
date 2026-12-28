@@ -102,7 +102,22 @@ Describe 'Send-ProcessSignal' {
     }
 
     It 'refuses an ID below 1 before running the command line' {
-        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal 0 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
+        { Send-ProcessSignal -2 SIGINT } | Should -Throw -ErrorId 'ParameterArgumentTransformationError,Send-ProcessSignal'
+    }
+
+    It 'takes any 32-bit unsigned ID, in every cmdlet that takes -Id' {
+        foreach ($name in 'Send-ProcessSignal', 'Test-Process', 'Get-ProcessSignalExplanation') {
+            $id = (Get-Command $name).Parameters['Id']
+            $id.ParameterType | Should -Be ([uint32[]])
+            $range = $id.Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] }
+            $range.MinRange | Should -Be 1
+            $range.MaxRange | Should -Be ([uint32]::MaxValue)
+            { & $name 0 } | Should -Throw -ErrorId "ParameterArgumentValidationError,$name"
+        }
+        # No process has an ID this high: the command line says so (before 4.0.0-beta.23, refused above [int]::MaxValue).
+        Test-Process 4294967292 | Should -BeFalse
+        { Send-ProcessSignal 4294967292 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
     }
 
     It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode and -CloseEndsProcess to the command line' {
@@ -140,6 +155,27 @@ Describe 'Send-ProcessSignal' {
                 Remove-Item (Join-Path (Split-Path $stub) 'args.txt')
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -WhatIf | Out-Null
                 Join-Path (Split-Path $stub) 'args.txt' | Should -Not -Exist
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'warns that a process ignores Ctrl+C only when the signal was sent' {
+        $json = '"pid":4,"signal":"SIGINT","method":"kernel32","reason":null,"win32_error":0,"others_may_have_received":false,' +
+        '"process_not_ended":false,"ctrl_c_ignored":true,"sent_break":false,"gui_program":false,"exited":null,"forced":false}'
+        $sent = Join-Path $TestDrive 'wk-sent.cmd'
+        Set-Content $sent -Encoding Ascii -Value '@echo off', ('echo {"ok":true,"requested":false,"status":"ok",' + $json)
+        $failed = Join-Path $TestDrive 'wk-failed.cmd'
+        Set-Content $failed -Encoding Ascii -Value '@echo off', ('echo {"ok":false,"requested":false,"status":"permission",' + $json), 'exit /b 4'
+        InModuleScope WindowsKill -Parameters @{ sent = $sent; failed = $failed } {
+            $saved = $script:Exe
+            try {
+                $script:Exe = $sent
+                Send-ProcessSignal 4 SIGINT 3>&1 | Out-String | Should -Match 'ignores Ctrl\+C'
+                $script:Exe = $failed
+                Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -ErrorAction SilentlyContinue 3>&1 | Out-String |
+                    Should -Not -Match 'ignores Ctrl\+C'
             } finally {
                 $script:Exe = $saved
             }
@@ -215,6 +251,9 @@ Describe 'Send-ProcessSignal' {
                 $result.Method | Should -Be 'service'
                 $result.Exited | Should -BeTrue
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2000 --force-after=1000 "--service=My Svc"'
+                # Rounded up after rounding to 6 places, as the other packages: 2.007 * 1000 is 2007.0000000000002.
+                Send-ServiceStop 'My Svc' -Wait 2.007 -ForceAfter 0.0011 | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--wait=2007 --force-after=2 "--service=My Svc"'
                 { Send-ServiceStop 'a"b' } | Should -Throw
                 { Send-ServiceStop "a`0b" } | Should -Throw
             } finally {
@@ -238,6 +277,21 @@ Describe 'Send-ProcessSignal' {
         Test-Process 1233 -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         $err[0].CategoryInfo.Category | Should -Be 'InvalidArgument'
         @($p.Id, 0x7FFFFFF0) | Test-Process | Should -Be @($true, $false)
+    }
+
+    It 'rounds seconds up to milliseconds as the other packages do' {
+        InModuleScope WindowsKill {
+            (2.007, 0.001, 1.5, 0.0001, 0, 4.0000001) | ForEach-Object { ConvertTo-Millisecond $_ } | Should -Be @(2007, 1, 1500, 1, 0, 4001)
+        }
+    }
+
+    It 'gives an error the Win32 error of the result, and a text for each exit code' {
+        InModuleScope WindowsKill {
+            $result = [pscustomobject]@{ Win32Error = 5 }
+            (New-WindowsKillError 'process 8' 4 $result '').Exception.NativeErrorCode | Should -Be 5
+            (New-WindowsKillError 'process 8' 7 $null '').Exception.NativeErrorCode | Should -Be 0
+            (New-WindowsKillError 'process 8' 9 $null '').Exception.Message | Should -BeLike '*refused for safety*'
+        }
     }
 
     It 'turns the JSON ctrl_c_ignored into CtrlCIgnored' {
@@ -310,6 +364,39 @@ Describe 'Send-ProcessSignal' {
                 $script:Exe = $saved
             }
         }
+    }
+
+    It 'searches by -CommandLine, refuses several matches without -All, and signals them with it' {
+        # A token only these processes' command lines hold: a search never names a common program.
+        $token = "wk-match-$PID-$([guid]::NewGuid().ToString('N'))"
+        $targets = 1..2 | ForEach-Object {
+            $info = [System.Diagnostics.ProcessStartInfo]::new('cmd', "/d /c ping -n 30 127.0.0.1 >nul & rem $token")
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $p = [System.Diagnostics.Process]::Start($info)
+            $script:started.Add($p)
+            $p
+        }
+        $ids = @($targets.Id | Sort-Object)
+        $err = $null
+        Send-ProcessSignal -CommandLine $token -Signal SIGKILL -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].FullyQualifiedErrorId | Should -BeLike 'WindowsKill.Exit9*'
+        $err[0].TargetObject.ListStatus | Should -Be 'several-matches'
+        @($err[0].TargetObject.Matches | Sort-Object) | Should -Be $ids
+        $targets | ForEach-Object { $_.HasExited | Should -BeFalse } # nothing was sent
+        # -Tree: each cmd.exe and its ping, through the handles the search holds.
+        $result = Send-ProcessSignal -CommandLine $token -All -Tree -Signal SIGKILL -Wait 10
+        $result.Ok | Should -BeTrue
+        @($result.Matches | Sort-Object) | Should -Be $ids
+        $result.Results | ForEach-Object { $_.Ok | Should -BeTrue }
+        $targets | ForEach-Object { $_.WaitForExit(5000) | Should -BeTrue }
+        Send-ProcessSignal -CommandLine $token -Signal SIGKILL -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
+    It 'refuses a search with no text or port, and a quote in a text' {
+        { Send-ProcessSignal -All -Signal SIGINT } | Should -Throw '*at least one of*'
+        { Send-ProcessSignal -Name 'a"b' -Signal SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
     }
 
     It 'does nothing with -WhatIf' {

@@ -14,7 +14,7 @@ Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its o
 
 ```toml
 [dependencies]
-windows-kill = "4.0.0-beta.23"
+windows-kill = "4.0.0-beta.24"
 ```
 
 Building needs a C++20 compiler: Visual Studio 2022 or later (the one Rust already needs on Windows), or MinGW-w64 for the GNU targets.
@@ -103,7 +103,7 @@ let _ = windows_kill::kill(4320, windows_kill::Signal::Int, &windows_kill::Optio
 | `cancel(&c)` | `c.cancel()` from another thread ends the wait at once, and nothing is forced after it. Cancelled before the signal is sent, the call sends nothing: `ErrorKind::Cancelled`. |
 | `allow_console_wide(true)` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `allow_end_session(true)` | `Signal::Term` to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `Reason::FlagRequired`. |
-| `allow_thread_quit(true)` | `Signal::Term` to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `Reason::NoWindow`. Added in 4.0.0-beta.15. |
+| `allow_thread_quit(true)` | `Signal::Term` to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `Reason::NoWindow`; one in another session is refused with `Reason::OtherSession` with it too. Added in 4.0.0-beta.15. |
 | `break_if_ctrl_c_ignored(true)` | `Signal::Int` to a process that ignores Ctrl+C: send `Signal::Break` instead; `sent_break` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `Signal::Close` or `Signal::Term` to end it. |
 | `ctrl_c_exit_code(true)` | `Signal::Kill` and `force_after` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `close_ends_process(d)` | `Signal::Close` only: wait up to `d` for the close handler to return, then end the process if it's still running. A positive time under 1 ms is 1 ms. A zero time, another signal, or a tree is `ErrorKind::InvalidArgument`, and nothing is sent. |
@@ -114,6 +114,21 @@ let _ = windows_kill::kill(4320, windows_kill::Signal::Int, &windows_kill::Optio
 ### Trees
 
 `kill_tree` signals each process on its own, deepest first, through handles held from before the first send, so a process that got a reused PID is never mistaken for a child. A process started after the listing isn't signaled, but when its parent is ended by force (`Signal::Kill` or `force_after`), it is ended too (since 4.0.0-beta.22). It then comes after the given process in `processes`, with the method `Method::Terminate`. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped: given the signal, a batch file's `cmd.exe` would stop at "Terminate batch job (Y/N)?" and wait for an answer. Left alone, it carries on when its children exit. If a child of it ends by Ctrl+C, it asks all the same, and waits; `.end_batch_prompt(true)` ends it then (watched for within the wait, or for 5 s without one; reported as forced). It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt. `Err` means the tree couldn't be listed and nothing was sent; each process's own result is in `tree.processes`, and `tree.ok()` tells whether all of them got it (and, with a wait, exited). For a process you started, `kill_tree_child(&child, ...)` takes the `std::process::Child`: while it holds its handle (until it is dropped; a wait doesn't close it), its PID can't go to another process (added in 4.0.0-beta.16). That goes for a process that has exited too: the children it left running are signaled, and its own entry is `ErrorKind::NoSuchProcess`. `kill_tree_handle(handle, ...)` takes any process's `BorrowedHandle` (added in 4.0.0-beta.22). A handle to your own process is refused with `ErrorKind::InvalidArgument`, with nothing sent: for what your program started, use `kill_tree` with its PID and `descendants_only`. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin).
+
+### Searches
+
+`find(&Match::new().name("node.exe"))` picks processes by what they run or do instead of by PID: `.name()`, the program's file name; `.path()`, its full path; `.directory()`, a folder it is in at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`); `.command_line()`, text its command line contains; `.port()`, a TCP port it listens on (not clients connected to it). A process must match each one set. Case is ignored, and there are no wildcards. It returns `Matches`: `processes`, each a `Found` with its `pid` and an `OwnedHandle` held open, so its PID can't go to another process (pass `found.handle.as_handle()` to `kill_handle` or `kill_tree_handle`), and `unopened`, the ones that matched by name or port but couldn't be opened. Never found: your own process, the processes that started it, PID 0 and PID 4. If one of them matches, it is `ErrorKind::ProtectedMatch` and nothing is found; a search by command line skips them instead, since the text is in their command lines too. When who started your process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited) it is `ErrorKind::AncestorsUnknown`, unless `.allow_unknown_ancestors(true)`. Windows only; added in 4.0.0-beta.24.
+
+```rust,no_run
+use windows_kill::{kill_matching, Match, Options, Signal};
+
+// Ctrl+C to what listens on port 3000; several matches are refused without .all(true).
+let done = kill_matching(&Match::new().port(3000), Signal::Int, &Options::new())?;
+println!("all got it: {}", done.ok());
+# Ok::<(), windows_kill::Error>(())
+```
+
+`kill_matching` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, as `kill_handle` does, with one deadline for a wait and a force for them all. It returns a `KillTreeResult` with one entry per process. Several matches are `ErrorKind::SeveralMatches`, with nothing sent, unless `.all(true)`, as the command line's `--all`. No match is `ErrorKind::NoSuchProcess`, or `ErrorKind::Permission` if some matched but couldn't be opened.
 
 ## The helper programs
 

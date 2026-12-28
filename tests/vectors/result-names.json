@@ -8,7 +8,10 @@
     "4": "not-attached",
     "5": "method-unavailable",
     "6": "system",
-    "7": "requested"
+    "7": "requested",
+    "10": "protected-match",
+    "11": "ancestors-unknown",
+    "12": "several-matches"
   },
   "reasons": {
     "1": "not-supported",
@@ -18,6 +21,7 @@
     "5": "no-window",
     "6": "helper-mismatch",
     "7": "others-on-console",
-    "8": "routine-mismatch"
+    "8": "routine-mismatch",
+    "9": "other-session"
   }
 }

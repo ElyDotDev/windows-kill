@@ -31,6 +31,9 @@ final class WkNative {
 
     static final int STATUS_OK = 0;
     static final int STATUS_REQUESTED = 7;
+    static final int STATUS_BUFFER_TOO_SMALL = 8;
+    static final int MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x01;
+    static final int MATCH_ALL = 0x02;
     static final int METHOD_DEFAULT = 0x80000000;
     static final int FLAG_DEBUG_TRACE = 0x01;
     static final int FLAG_ALLOW_TERMINATE = 0x08;
@@ -55,6 +58,23 @@ final class WkNative {
 
     public interface Wk extends Library {
         int wk_send_wait(int pid, int sig, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
+
+        int wk_send_wait_handle(
+                Pointer process, int sig, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
+
+        int wk_open_matching(
+                Match match, Pointer[] handles, int capacity, IntByReference count, IntByReference unopened);
+
+        void wk_close_handles(Pointer[] handles, int count);
+
+        int wk_send_matching(
+                Match match,
+                int sig,
+                Options opts,
+                WaitOptions wait,
+                Pointer cancel,
+                PointerByReference entries,
+                TreeResult result);
 
         int wk_send_tree(
                 int pid,
@@ -118,6 +138,21 @@ final class WkNative {
         public TraceEvent(Pointer p) {
             super(p);
             read();
+        }
+    }
+
+    @Structure.FieldOrder({"structSize", "flags", "port", "name", "path", "directory", "commandLine"})
+    public static final class Match extends Structure {
+        public int structSize;
+        public int flags;
+        public int port;
+        public WString name;
+        public WString path;
+        public WString directory;
+        public WString commandLine;
+
+        public Match() {
+            structSize = size();
         }
     }
 

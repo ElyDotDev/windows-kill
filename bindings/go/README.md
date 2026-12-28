@@ -12,7 +12,7 @@ Send Ctrl+C, Ctrl+Break, a console close or a window close to a Windows process,
 Windows has no `kill -INT`. A program can only send Ctrl+C to processes on its own console, all of them at once. windows-kill reaches one process on any console. The [windows-kill library](https://github.com/ElyDotDev/windows-kill), `windows_kill.dll`, does the work, and this package loads it without cgo, so no C compiler is needed.
 
 ```sh
-go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.23
+go get github.com/ElyDotDev/windows-kill/bindings/go/v4@v4.0.0-beta.24
 ```
 
 ## Use
@@ -36,7 +36,7 @@ for _, p := range tree.Processes {
 }
 ```
 
-Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go hands the cancel over from another goroutine, so a cancel at the very moment `ForceAfter` runs out may come too late to stop the force. A `ctx` that is already done sends nothing and returns its error, or the `*windowskill.Error` for wrong arguments, which are checked first. `err` is an `*windowskill.Error` (with `Status`, `Reason`, `Win32Error` and `Result`) when the signal wasn't sent. With `Status` `System` it may have been sent all the same: `Result.Method` is then the method whose outcome is unknown, and sending again could signal the process twice. `Result` has what else is known, as `Forced` for a stopped service whose status then couldn't be read (added in 4.0.0-beta.21). A process still running after the wait is no error: `out.Exited` is false.
+Cancelling `ctx` ends the wait at once, and nothing is forced after that. Go hands the cancel over from another goroutine, so a cancel at the very moment `ForceAfter` runs out may come too late to stop the force. A `ctx` that is already done sends nothing and returns its error, or the `*windowskill.Error` for wrong arguments, which are checked first. `err` is an `*windowskill.Error` (with `Status`, `Reason`, `Win32Error` and `Result`) when the signal wasn't sent. A status this version doesn't know is `System`, and a reason it doesn't know keeps the library's number. With `Status` `System` it may have been sent all the same: `Result.Method` is then the method whose outcome is unknown, and sending again could signal the process twice. `Result` has what else is known, as `Forced` for a stopped service whose status then couldn't be read (added in 4.0.0-beta.21). A process still running after the wait is no error: `out.Exited` is false.
 
 For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while the handle is open, its PID can't go to another process. The handle needs `PROCESS_QUERY_LIMITED_INFORMATION` and `SYNCHRONIZE`, even without a wait, and `PROCESS_TERMINATE` to force. `KillTreeHandle` does the same for its whole tree (added in 4.0.0-beta.22).
 
@@ -61,17 +61,18 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 
 | Field | |
 | --- | --- |
-| `Wait` | Wait for the process to exit; `out.Exited` tells whether it did. Zero means not set: no wait, unless `ForceAfter` is set. |
-| `ForceAfter` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. If that worked, wait at least 1 s more for it to exit. `Forced` tells whether ending it was accepted, and `Exited` whether it had exited by the end of the wait. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `SigKill`. Zero means not set: never forced. |
+| `Wait` | Wait for the process to exit; `out.Exited` tells whether it did. Zero means not set: no wait, unless `ForceAfter` is set. `windowskill.Immediately` waits 0: it only checks whether the process has exited (added in 4.0.0-beta.23). |
+| `ForceAfter` | If it is still running this long after the signal, try to end it, through the handle held since before the signal, so never another process given its PID. If that worked, wait at least 1 s more for it to exit. `Forced` tells whether ending it was accepted, and `Exited` whether it had exited by the end of the wait. Only once the signal was delivered. The wait defaults to this + 5 s and can't be less. Trees: counted from the end of the last send attempt; a skipped `cmd.exe` is never forced. Not with `SigKill`. Zero means not set: never forced. `windowskill.Immediately` forces right after the signal (added in 4.0.0-beta.23). Other negative times are an `InvalidArgument` error. |
 | `AllowConsoleWide` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. Not for trees. |
 | `AllowEndSession` | `SigTerm` to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `ReasonFlagRequired`. |
-| `AllowThreadQuit` | `SigTerm` to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `ReasonNoWindow`. Added in 4.0.0-beta.15. |
+| `AllowThreadQuit` | `SigTerm` to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `ReasonNoWindow`; one in another session is refused with `ReasonOtherSession` with it too. Added in 4.0.0-beta.15. |
 | `BreakIfCtrlCIgnored` | `SigInt` to a process that ignores Ctrl+C: send `SigBreak` instead; `SentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SigClose` or `SigTerm` to end it. |
 | `CtrlCExitCode` | `SigKill` and `ForceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. |
 | `CloseEndsProcess` | `SigClose` only: wait up to this long for the close handler to return, then end the process if it's still running. Zero is not set. A positive time under 1 ms is 1 ms. With another signal, or for a tree, the call fails with `InvalidArgument` and sends nothing. |
 | `Methods` | Delivery methods to allow: `MethodKernel32`, `MethodHelper`, `MethodWindow`, `MethodTerminate`. The default is right for nearly everyone. |
 | `Trace` | Write each delivery attempt to stderr, or give it to the function set with `SetTrace`. |
 | `DescendantsOnly` | Trees: signal only what's under the process; with nothing under it, `NoSuchProcess`. |
+| `EndBatchPrompt` | Trees, for `SigInt` and `SigBreak`: a skipped `cmd.exe` asks "Terminate batch job (Y/N)?" when a child of it ends by Ctrl+C, and waits. `true` ends it then (watched for within the wait, or for 5 s without one; reported as forced). Not for an interactive `cmd.exe`, which it would close. Added in 4.0.0-beta.14. |
 
 ### Trees
 
@@ -80,6 +81,21 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 `SetTrace(fn)` gives the lines of the trace (`Trace`) to `fn` instead of stderr, for a program with no stderr to look at, such as a GUI program or a service; `SetTrace(nil)` goes back to stderr. Each is a `TraceEvent` with `PID`, `Signal` (0 for a service stop), `Method` (`MethodService` for a service stop), `Outcome` (`TraceDelivered`, `TraceNotAttempted`, `TraceFailed`, `TraceRequested`, `TraceUnknown`), `Win32Error`, `OthersMayHaveReceived`, `ProcessNotEnded` and `Text`, the line stderr would get. There is one for the whole process. `fn` runs during the call that sends, on its goroutine, before the call returns; on several at once when several goroutines send. A panic in it is recovered and dropped, and the send goes on. It must not call this package, and should return quickly. The error is the library's, when it can't be loaded, or off Windows. The library's `wk_set_trace`; added in 4.0.0-beta.22.
 
 `StopService(ctx, name, opts)` stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. With `ForceAfter`, the call is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. A service that doesn't answer the stop holds the call up: Windows gives it 30 seconds, on some machines minutes, and cancelling `ctx` doesn't shorten that. The stop then counts as asked for, and `Wait` and `ForceAfter` start. `ForceAfter` then ends the process only if the service reports that it is stopping: one that hangs without reporting that is left running, and `Forced` and `Exited` are both false (`Trace` says why) (since 4.0.0-beta.22). The result's `Method` is `MethodService` once the stop was asked for, in an error's `Result` too; 0 there means that nothing was asked. `MethodService` is only for results: in `Methods`, the library refuses it with `InvalidArgument` (added in 4.0.0-beta.22). A stop usually needs administrator rights; added in 4.0.0-beta.15.
+
+### Searches
+
+`Find(&windowskill.Match{Name: "node.exe"})` picks processes by what they run or do instead of by PID: `Name`, the program's file name; `Path`, its full path; `Directory`, a folder it is in at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`); `CommandLine`, text its command line contains; `Port`, a TCP port it listens on (not clients connected to it). A process must match each field that is set. Case is ignored, and there are no wildcards. It returns `*Matches` (call `Close`): `Processes`, each a `MatchedProcess` with its `PID` and a `Handle` held open, so its PID can't go to another process (pass it to `KillHandle` or `KillTreeHandle`), and `Unopened`, the ones that matched by name or port but couldn't be opened. Never found: your own process, the processes that started it, PID 0 and PID 4. If one of them matches, the error is an `*Error` with `ProtectedMatch` and nothing is found; a search by `CommandLine` skips them instead, since the text is in their command lines too. When who started your process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited) it is `AncestorsUnknown`, unless `AllowUnknownAncestors`. Windows only; added in 4.0.0-beta.24.
+
+```go
+import windowskill "github.com/ElyDotDev/windows-kill/bindings/go/v4"
+
+// Ctrl+C to what listens on port 3000, then wait up to 10 s; several matches are refused without All.
+m := &windowskill.Match{Port: 3000}
+tree, err := windowskill.KillMatching(ctx, m, windowskill.SigInt, &windowskill.Options{Wait: 10 * time.Second})
+fmt.Println(tree.OK(), err)
+```
+
+`KillMatching(ctx, match, sig, opts)` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, as `KillHandle` does, with one deadline for a wait and a force for them all. It returns a `KillTreeResult` with one entry per process. Several matches are an `*Error` with `SeveralMatches`, with nothing sent, unless `All`, as the command line's `--all`. No match is `NoSuchProcess`, or `Permission` if some matched but couldn't be opened.
 
 ## Where the DLL comes from
 
