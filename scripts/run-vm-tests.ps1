@@ -110,6 +110,7 @@ Invoke-Test "cli_unaligned_pid" "windows-kill.exe" @("-SIGINT", "1233") "never h
 Invoke-Test "cli_signal_without_pid" "windows-kill.exe" @("-SIGINT") "Not enough argument" 1
 Invoke-Test "cli_negative_wait" "windows-kill.exe" @("-SIGTERM", "1236", "--wait=-1") "Invalid --wait=-1" 1
 Invoke-Test "cli_zero_close_end" "windows-kill.exe" @("-SIGCLOSE", "1236", "--close-ends-process=0") "Invalid --close-ends-process=0" 1
+Invoke-Test "cli_zero_helper_timeout" "windows-kill.exe" @("-SIGINT", "1236", "--helper-timeout=0") "Invalid --helper-timeout=0" 1
 Invoke-Test "cli_close_end_needs_sigclose" "windows-kill.exe" @("-SIGINT", "1236", "--close-ends-process") "applies to -SIGCLOSE only" 1
 
 # These ask Windows: a PID no process has, and services that don't exist.

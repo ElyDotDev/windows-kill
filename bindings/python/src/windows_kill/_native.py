@@ -260,6 +260,9 @@ class _Library:
         self.set_trace = dll.wk_set_trace
         self.set_trace.argtypes = [ctypes.c_void_p, ctypes.c_void_p]  # a _TRACE_FN's address, or None (NULL)
         self.set_trace.restype = None
+        self.set_helper_timeout = dll.wk_set_helper_timeout
+        self.set_helper_timeout.argtypes = [u32]
+        self.set_helper_timeout.restype = i32
 
 
 _lock = threading.Lock()
@@ -569,6 +572,11 @@ def _deliver(event: Any, _context: object) -> None:
 # One for the life of the process, never freed: a send already under way may still call it after set_trace(None).
 _on_trace = _TRACE_FN(_deliver)
 _on_trace_address = ctypes.cast(_on_trace, ctypes.c_void_p).value
+
+
+def set_helper_timeout(ms: int) -> int:
+    """wk_set_helper_timeout: its status."""
+    return int(library().set_helper_timeout(ms))
 
 
 def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:

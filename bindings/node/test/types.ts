@@ -86,6 +86,8 @@ async function accepted(): Promise<void> {
     use(outcome, method, e.text);
   });
   windowsKill.setTrace(null);
+  windowsKill.setHelperTimeout(30000);
+  windowsKill.setHelperTimeout(null);
   const explained: wk.KillExplanation = explain(1234, 'SIGINT', { breakIfCtrlCIgnored: true, methods: ['kernel32'] });
   const check: wk.KillCheck = explained.helper.check;
   const firstMethod: wk.KillMethod | null = windowsKill.explain(child).method;

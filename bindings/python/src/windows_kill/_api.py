@@ -51,6 +51,7 @@ __all__ = [
     "kill_matching",
     "kill_tree",
     "kill_tree_async",
+    "set_helper_timeout",
     "set_trace",
 ]
 
@@ -1394,6 +1395,18 @@ def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
     if not _IS_WINDOWS:
         return
     _native.set_trace(None if callback is None else lambda e: callback(_trace_event(e)))
+
+
+def set_helper_timeout(seconds: float | None) -> None:
+    """How long a send waits for a helper program to start and send the event, in seconds, instead of 10: for a
+    machine whose security software holds up new programs. None goes back to 10. At most 3600; a positive time is
+    rounded up to whole milliseconds. A helper that takes longer is ended, and the send fails with status "system"
+    (win32_error 1460); no other method is tried, as the signal may have gone out. One for the whole process, for the
+    sends that start after this returns. The library's wk_set_helper_timeout (added in 4.0.0b24). Off Windows nothing
+    runs a helper, and this only checks seconds."""
+    ms = 0 if seconds is None else _check_ms("helper_timeout", seconds, _MAX_CLOSE_END_MS, min_ms=1)
+    if _IS_WINDOWS and _native.set_helper_timeout(ms) != 0:
+        raise ValueError(f"The helper_timeout option must be from 0.001 to 3600 seconds. Received {seconds}")
 
 
 _CHECK_NAMES: tuple[KillCheck, ...] = ("not-tried", "passed", "unsure", "refused")

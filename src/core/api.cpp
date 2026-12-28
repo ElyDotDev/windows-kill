@@ -441,6 +441,10 @@ wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory) {
     }
 }
 
+wk_status WK_CALL wk_set_helper_timeout(uint32_t ms) {
+    return wk::core::set_helper_timeout(ms) ? WK_OK : WK_ERR_INVALID_ARGUMENT;
+}
+
 void WK_CALL wk_set_trace(wk_trace_fn fn, void* context) {
     wk::core::set_trace(fn, context);
 }

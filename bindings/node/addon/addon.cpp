@@ -16,6 +16,7 @@
  *   stopService(name, flags, waitMs, forceAfterMs, async)
  *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
  *   enableTrace()   (wk_set_trace, once: each call's trace lines to the call itself, see on_trace)
+ *   setHelperTimeout(ms) -> status   (wk_set_helper_timeout)
  *   version() -> "4.0.0-beta.24"
  *   cli(args) -> exit code   (the command line, cli.cpp: its output goes to this process's stdout and stderr)
  *
@@ -902,6 +903,20 @@ napi_value js_enable_trace(napi_env, napi_callback_info) {
     return nullptr;
 }
 
+/* setHelperTimeout(ms): wk_set_helper_timeout, for the whole process (every Worker shares the library). */
+napi_value js_set_helper_timeout(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1];
+    WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
+    uint32_t ms = 0;
+    if (argc != 1 || !get_uint32(env, argv[0], &ms)) {
+        return throw_type_error(env, "windows-kill: bad arguments to the native setHelperTimeout");
+    }
+    napi_value v;
+    WK_NAPI(napi_create_int32(env, wk_set_helper_timeout(ms), &v));
+    return v;
+}
+
 /* The command line with these arguments, after argv[0], in UTF-16 as wmain takes them. It blocks until it ends. */
 napi_value js_cli(napi_env env, napi_callback_info info) {
     size_t argc = 1;
@@ -965,6 +980,7 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
         {"exists", nullptr, js_exists, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"explain", nullptr, js_explain, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"enableTrace", nullptr, js_enable_trace, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
+        {"setHelperTimeout", nullptr, js_set_helper_timeout, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"find", nullptr, js_find, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"sendMatching", nullptr, js_send_matching, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
         {"closeMatched", nullptr, js_close_matched, nullptr, nullptr, nullptr, napi_enumerable, nullptr},
