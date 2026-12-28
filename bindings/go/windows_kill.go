@@ -178,14 +178,43 @@ const (
 	NotAttached       Status = 4 // the target has no console the console methods can reach
 	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
 	System            Status = 6 // an unexpected Windows error (Error.Win32Error), or a status this version doesn't know; the signal may have been sent (see Error)
+	// ProtectedMatch: a search (Find) matched this process, one that started it, or PID 0 or 4; nothing was found or
+	// sent. Added in 4.0.0-beta.24.
+	ProtectedMatch Status = 10
+	// AncestorsUnknown: a search can't tell who started this process (Git Bash), so a match could be one of them;
+	// nothing was found or sent (see Match.AllowUnknownAncestors). Added in 4.0.0-beta.24.
+	AncestorsUnknown Status = 11
+	// SeveralMatches: KillMatching found several processes and Match.All isn't set; nothing was sent. Added in
+	// 4.0.0-beta.24.
+	SeveralMatches Status = 12
 )
+
+// Match is what Find and KillMatching look for: processes by what they run or do instead of by PID. Every field that
+// is set (not empty, not 0) must match, and at least one must be set. Case is ignored, with no wildcards. Never found:
+// this process, the processes that started it, PID 0 and PID 4. Added in 4.0.0-beta.24.
+type Match struct {
+	Name        string // the program's file name, exactly: "node.exe"
+	Path        string // the program's full path, exactly
+	Directory   string // a folder the program is in, at any depth: C:\App finds C:\App\bin\b.exe, not C:\App2\c.exe
+	CommandLine string // text the command line contains; this process and the ones that started it are skipped
+	Port        uint16 // listens on this TCP port, IPv4 or IPv6; clients connected to it don't count
+
+	// All: KillMatching signals every process that matches; without it, several are refused (SeveralMatches), as the
+	// command line's --all.
+	All bool
+	// AllowUnknownAncestors searches even when who started this process can't be told (Git Bash; see
+	// AncestorsUnknown).
+	AllowUnknownAncestors bool
+}
 
 // status is s as a Status: one this version doesn't know is System, since new statuses are only errors.
 func status(s int32) Status {
-	if s < int32(InvalidArgument) || s > int32(System) {
-		return System
+	switch Status(s) {
+	case InvalidArgument, NoSuchProcess, Permission, NotAttached, MethodUnavailable, System, ProtectedMatch,
+		AncestorsUnknown, SeveralMatches:
+		return Status(s)
 	}
-	return Status(s)
+	return System
 }
 
 // Reason is why no method could deliver the signal. One this version doesn't know keeps the library's number.
@@ -504,9 +533,10 @@ type treeResult struct {
 }
 
 const (
-	statusOK        = 0
-	statusRequested = 7
-	statusCancelled = 9
+	statusOK             = 0
+	statusRequested      = 7
+	statusCancelled      = 9
+	statusBufferTooSmall = 8
 
 	methodDefault        = 0x80000000
 	flagDebugTrace       = 0x01

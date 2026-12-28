@@ -436,6 +436,7 @@ int exit_for(wk_status status) {
             return kSystem;
         case WK_ERR_PROTECTED_MATCH:
         case WK_ERR_ANCESTORS_UNKNOWN:
+        case WK_ERR_SEVERAL_MATCHES:
             return kRefused;
     }
     return kSystem;
@@ -549,9 +550,19 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
 
 /* --json names: the same as the npm and Python packages' results. */
 const char* status_key(int32_t status) {
-    static const char* const kKeys[] = {
-        "ok",     "invalid-argument", "no-such-process", "permission", "not-attached",    "method-unavailable",
-        "system", "requested",        "system",          "system",     "protected-match", "ancestors-unknown"};
+    static const char* const kKeys[] = {"ok",
+                                        "invalid-argument",
+                                        "no-such-process",
+                                        "permission",
+                                        "not-attached",
+                                        "method-unavailable",
+                                        "system",
+                                        "requested",
+                                        "system",
+                                        "system",
+                                        "protected-match",
+                                        "ancestors-unknown",
+                                        "several-matches"};
     return status >= 0 && status < static_cast<int32_t>(std::size(kKeys)) ? kKeys[status] : "system";
 }
 
@@ -1235,23 +1246,45 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         };
         wk_match m{};
         m.struct_size = sizeof(m);
-        m.flags = match_flags;
+        m.flags = match_flags | (all ? WK_MATCH_ALL : 0u); /* without it, the library refuses several */
         m.port = search->port;
         m.name = text(search->name);
         m.path = text(search->path);
         m.directory = text(search->directory);
         m.command_line = text(search->command_line);
-        uint32_t count = 0;
-        wk_status status = WK_OK;
-        handles.assign(16, nullptr);
-        for (int attempt = 0;; ++attempt) {
-            status = wk_open_matching(&m, handles.data(), static_cast<uint32_t>(handles.size()), &count, &unopened);
-            if (status != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
-                break;
+        const auto open = [&]() {
+            uint32_t count = 0;
+            wk_status status = WK_OK;
+            handles.assign(16, nullptr);
+            for (int attempt = 0;; ++attempt) {
+                status = wk_open_matching(&m, handles.data(), static_cast<uint32_t>(handles.size()), &count, &unopened);
+                if (status != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
+                    break;
+                }
+                handles.assign(static_cast<std::size_t>(count) + 16, nullptr);
             }
-            handles.assign(static_cast<std::size_t>(count) + 16, nullptr);
+            handles.resize(status == WK_OK ? count : 0); /* only empty slots go */
+            return status;
+        };
+        const wk_status status = open();
+        if (status == WK_ERR_SEVERAL_MATCHES) {
+            m.flags |= WK_MATCH_ALL; /* again, only to say which: nothing is sent to them */
+            static_cast<void>(open());
+            for (void* process : handles) {
+                pids.push_back(GetProcessId(static_cast<HANDLE>(process)));
+            }
+            if (g_json) {
+                print_search_json("several-matches", how.sig, unopened, pids);
+                std::printf("],\"ok\":false}\n");
+            } else {
+                std::fprintf(stderr, "Error: %lu processes match:", static_cast<unsigned long>(pids.size()));
+                for (const uint32_t pid : pids) {
+                    std::fprintf(stderr, " %lu", static_cast<unsigned long>(pid));
+                }
+                std::fprintf(stderr, ". Nothing was sent: --all signals all of them.\n");
+            }
+            return kRefused;
         }
-        handles.resize(status == WK_OK ? count : 0); /* only empty slots go */
         if (status != WK_OK) {
             return refuse(status, how.sig);
         }
@@ -1270,19 +1303,6 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
                 std::fprintf(stderr, "Error: no process matches.\n");
             }
             return code;
-        }
-        if (pids.size() > 1 && !all) {
-            if (g_json) {
-                print_search_json("several-matches", how.sig, unopened, pids);
-                std::printf("],\"ok\":false}\n");
-            } else {
-                std::fprintf(stderr, "Error: %lu processes match:", static_cast<unsigned long>(pids.size()));
-                for (const uint32_t pid : pids) {
-                    std::fprintf(stderr, " %lu", static_cast<unsigned long>(pid));
-                }
-                std::fprintf(stderr, ". Nothing was sent: --all signals all of them.\n");
-            }
-            return kRefused;
         }
     }
 

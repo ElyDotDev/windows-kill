@@ -82,6 +82,21 @@ For a process you hold a handle to, `KillHandle(ctx, handle, sig, opts)`: while 
 
 `StopService(ctx, name, opts)` stops a Windows service through the Service Control Manager, as `sc stop` does; `name` is its service name, as `sc query` shows. `Wait` waits for it to stop; `ForceAfter` ends its process if it hasn't, only for a service with a process of its own. With `ForceAfter`, the call is refused, with nothing sent, for a service that shares its process (`svchost`), a driver, and a service already starting or stopping, whose process ID Windows doesn't vouch for then. A service that doesn't answer the stop holds the call up: Windows gives it 30 seconds, on some machines minutes, and cancelling `ctx` doesn't shorten that. The stop then counts as asked for, and `Wait` and `ForceAfter` start. `ForceAfter` then ends the process only if the service reports that it is stopping: one that hangs without reporting that is left running, and `Forced` and `Exited` are both false (`Trace` says why) (since 4.0.0-beta.22). The result's `Method` is `MethodService` once the stop was asked for, in an error's `Result` too; 0 there means that nothing was asked. `MethodService` is only for results: in `Methods`, the library refuses it with `InvalidArgument` (added in 4.0.0-beta.22). A stop usually needs administrator rights; added in 4.0.0-beta.15.
 
+### Searches
+
+`Find(&windowskill.Match{Name: "node.exe"})` picks processes by what they run or do instead of by PID: `Name`, the program's file name; `Path`, its full path; `Directory`, a folder it is in at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`); `CommandLine`, text its command line contains; `Port`, a TCP port it listens on (not clients connected to it). A process must match each field that is set. Case is ignored, and there are no wildcards. It returns `*Matches` (call `Close`): `Processes`, each a `MatchedProcess` with its `PID` and a `Handle` held open, so its PID can't go to another process (pass it to `KillHandle` or `KillTreeHandle`), and `Unopened`, the ones that matched by name or port but couldn't be opened. Never found: your own process, the processes that started it, PID 0 and PID 4. If one of them matches, the error is an `*Error` with `ProtectedMatch` and nothing is found; a search by `CommandLine` skips them instead, since the text is in their command lines too. When who started your process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited) it is `AncestorsUnknown`, unless `AllowUnknownAncestors`. Windows only; added in 4.0.0-beta.24.
+
+```go
+import windowskill "github.com/ElyDotDev/windows-kill/bindings/go/v4"
+
+// Ctrl+C to what listens on port 3000, then wait up to 10 s; several matches are refused without All.
+m := &windowskill.Match{Port: 3000}
+tree, err := windowskill.KillMatching(ctx, m, windowskill.SigInt, &windowskill.Options{Wait: 10 * time.Second})
+fmt.Println(tree.OK(), err)
+```
+
+`KillMatching(ctx, match, sig, opts)` is the library's `wk_send_matching`: the same search, then the signal to each through the handle it holds, as `KillHandle` does, with one deadline for a wait and a force for them all. It returns a `KillTreeResult` with one entry per process. Several matches are an `*Error` with `SeveralMatches`, with nothing sent, unless `All`, as the command line's `--all`. No match is `NoSuchProcess`, or `Permission` if some matched but couldn't be opened.
+
 ## Where the DLL comes from
 
 The package carries `windows_kill.dll` and its helper programs (`wk-helper-*.exe`), for amd64, 386 and arm64. On first use it writes them to `%LOCALAPPDATA%\windows-kill\go-<version>-<arch>-<hash>\` (each checked byte for byte) and loads the DLL from there; the helpers sit next to it, where the library looks for them. A process running elevated or with `uiAccess` never uses that folder, since the user's other programs can write there and could swap the DLL for one that would then run with its rights: it needs the DLL next to the program, and otherwise returns an error. Without `LOCALAPPDATA` (a service with a stripped environment, say), or if it isn't an absolute path or starts with `\\?\` or `\\.\`, it also writes nothing and returns an error: it never uses the temp folder, where other users may be able to swap the files.
