@@ -1079,19 +1079,15 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
 }
 #endif
 
-/* One send, and --wait: wk_send_wait, or wk_send_wait_handle for a process a search found. Returns the exit code. */
-int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opts, bool wait_requested,
-               unsigned long wait_ms, long force_after_ms) {
-    /* With --wait, the library holds the process from before the send and waits on that same handle. */
-    const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
-                               force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
-    wk_process_result result{};
-    /* Its status is in the result as well, which is read below. */
-    if (process != nullptr) {
-        static_cast<void>(wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result));
-    } else {
-        static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
-    }
+/* --wait and --force-after for the library: WK_NO_WAIT and WK_NO_FORCE when not given. */
+wk_wait_options wait_options(bool wait_requested, unsigned long wait_ms, long force_after_ms) {
+    return {sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
+            force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
+}
+
+/* One process's send and wait, printed as text or one JSON object. Returns the exit code. */
+int report_single(const wk_process_result& result, uint32_t pid, wk_signal sig, bool wait_requested,
+                  unsigned long wait_ms, long force_after_ms) {
     if (!g_json) {
         print_result(result, sig, static_cast<unsigned long>(pid));
     }
@@ -1107,6 +1103,8 @@ int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opt
             report_exit(result, wait_ms);
             code = result.exited == 1 ? kOk : kStillRunning;
 #else
+            static_cast<void>(wait_ms);
+            static_cast<void>(force_after_ms);
             std::fprintf(stderr, "--wait is supported on Windows only.\n");
             code = kUsage;
 #endif
@@ -1121,6 +1119,21 @@ int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opt
         std::printf("}%s", g_json_end);
     }
     return code;
+}
+
+/* One send, and --wait: wk_send_wait, or wk_send_wait_handle for a process a search found. Returns the exit code. */
+int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opts, bool wait_requested,
+               unsigned long wait_ms, long force_after_ms) {
+    /* With --wait, the library holds the process from before the send and waits on that same handle. */
+    const wk_wait_options wait = wait_options(wait_requested, wait_ms, force_after_ms);
+    wk_process_result result{};
+    /* Its status is in the result as well, which is read by report_single. */
+    if (process != nullptr) {
+        static_cast<void>(wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result));
+    } else {
+        static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
+    }
+    return report_single(result, pid, sig, wait_requested, wait_ms, force_after_ms);
 }
 
 #if defined(_WIN32)
@@ -1219,8 +1232,8 @@ bool read_stdin_pids(std::vector<uint32_t>& out) {
 }
 
 /*
- * A search (wk_open_matching) or PIDs from stdin: the processes, then the signal to each, as to one PID, through the
- * handle the search holds. Returns the exit code: as --tree's, the first failure's, or 0.
+ * A search or PIDs from stdin: the processes, then the signal to each, as to one PID, through the handle the search
+ * holds. Returns the exit code: as --tree's, the first failure's, or 0.
  */
 int run_many(const Search* search, bool all, bool allow_unknown, const Sending& how) {
     const uint32_t match_flags = allow_unknown ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u;
@@ -1231,6 +1244,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         wk_close_handles(list->data(), static_cast<uint32_t>(list->size()));
     };
     const std::unique_ptr<std::vector<void*>, decltype(close_all)> closer(&handles, close_all);
+    std::unique_ptr<wk_process_result, decltype(&wk_free_results)> sent(nullptr, &wk_free_results);
     if (search == nullptr) {
         if (!read_stdin_pids(pids)) {
             return kUsage;
@@ -1239,7 +1253,8 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         if (checked != WK_OK) {
             return refuse(checked, how.sig);
         }
-        handles.assign(pids.size(), nullptr); /* sent by PID, as one given on the command line */
+        /* Sent by PID, as one given on the command line, each with its own wait: wk_send_matching takes a search. */
+        handles.assign(pids.size(), nullptr);
     } else {
         const auto text = [](const std::wstring& value) {
             return value.empty() ? nullptr : value.c_str();
@@ -1252,27 +1267,50 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         m.path = text(search->path);
         m.directory = text(search->directory);
         m.command_line = text(search->command_line);
-        const auto open = [&]() {
-            uint32_t count = 0;
-            wk_status status = WK_OK;
-            handles.assign(16, nullptr);
-            for (int attempt = 0;; ++attempt) {
-                status = wk_open_matching(&m, handles.data(), static_cast<uint32_t>(handles.size()), &count, &unopened);
-                if (status != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
-                    break;
-                }
-                handles.assign(static_cast<std::size_t>(count) + 16, nullptr);
+        wk_status status = WK_OK;
+        if (how.sig != 0 && !how.tree && !how.children) {
+            /* Every match is sent the signal first, then one wait (and --force-after) for all of them. */
+            const wk_wait_options wait = wait_options(how.wait_requested, how.wait_ms, how.force_after_ms);
+            wk_tree_result t{};
+            t.struct_size = sizeof(t);
+            t.entry_size = sizeof(wk_process_result);
+            wk_process_result* entries = nullptr;
+            status = wk_send_matching(&m, how.sig, &how.opts, &wait, nullptr, &entries, &t);
+            sent.reset(entries);
+            unopened = t.unopened;
+            for (uint32_t i = 0; i < t.count; ++i) {
+                pids.push_back(entries[i].pid); /* with several, the PIDs it refused: nothing was sent */
             }
-            handles.resize(status == WK_OK ? count : 0); /* only empty slots go */
-            return status;
-        };
-        const wk_status status = open();
-        if (status == WK_ERR_SEVERAL_MATCHES) {
-            m.flags |= WK_MATCH_ALL; /* again, only to say which: nothing is sent to them */
-            static_cast<void>(open());
+            if (t.count == 0 && (status == WK_ERR_NO_SUCH_PROCESS || status == WK_ERR_PERMISSION)) {
+                status = WK_OK; /* nothing matched, or nothing it could open: said below, as for wk_open_matching */
+            }
+        } else {
+            /* -0 and --tree or --descendants-only for each match, which wk_send_matching doesn't do: the handles. */
+            const auto open = [&]() {
+                uint32_t count = 0;
+                wk_status opened = WK_OK;
+                handles.assign(16, nullptr);
+                for (int attempt = 0;; ++attempt) {
+                    opened =
+                        wk_open_matching(&m, handles.data(), static_cast<uint32_t>(handles.size()), &count, &unopened);
+                    if (opened != WK_ERR_BUFFER_TOO_SMALL || attempt == 4) {
+                        break;
+                    }
+                    handles.assign(static_cast<std::size_t>(count) + 16, nullptr);
+                }
+                handles.resize(opened == WK_OK ? count : 0); /* only empty slots go */
+                return opened;
+            };
+            status = open();
+            if (status == WK_ERR_SEVERAL_MATCHES) {
+                m.flags |= WK_MATCH_ALL; /* again, only to say which: nothing is sent to them */
+                static_cast<void>(open());
+            }
             for (void* process : handles) {
                 pids.push_back(GetProcessId(static_cast<HANDLE>(process)));
             }
+        }
+        if (status == WK_ERR_SEVERAL_MATCHES) {
             if (g_json) {
                 print_search_json("several-matches", how.sig, unopened, pids);
                 std::printf("],\"ok\":false}\n");
@@ -1287,9 +1325,6 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         }
         if (status != WK_OK) {
             return refuse(status, how.sig);
-        }
-        for (void* process : handles) {
-            pids.push_back(GetProcessId(static_cast<HANDLE>(process)));
         }
         if (pids.empty()) {
             const int code = unopened != 0 ? kPermission : kNoSuchProcess;
@@ -1324,12 +1359,13 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         if (g_json && i != 0) {
             std::printf(",");
         }
-        const int one = how.sig == 0 ? run_exists(pids[i])
-                        : how.tree || how.children
-                            ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt,
-                                       how.wait_requested, how.wait_ms, how.force_after_ms)
-                            : run_single(pids[i], handles[i], how.sig, how.opts, how.wait_requested, how.wait_ms,
-                                         how.force_after_ms);
+        const int one =
+            sent ? report_single(sent.get()[i], pids[i], how.sig, how.wait_requested, how.wait_ms, how.force_after_ms)
+            : how.sig == 0             ? run_exists(pids[i])
+            : how.tree || how.children ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt,
+                                                  how.wait_requested, how.wait_ms, how.force_after_ms)
+                                       : run_single(pids[i], handles[i], how.sig, how.opts, how.wait_requested,
+                                                    how.wait_ms, how.force_after_ms);
         if (code == kOk && one != kOk) {
             code = one;
         }
