@@ -27,7 +27,8 @@ trusted roots from `gh attestation trusted-root` (online), then `gh attestation 
 with no GitHub login and a proxy that refuses every connection, on: the npm tarball, the wheel, the nupkg as NuGet
 downloaded it, the x64 zip and SHA256SUMS.txt. nuget.org adds its repository signature to each package, so that
 nupkg can't match the attested one: its files are compared with those of the release's nupkg instead, which is
-verified first. The crate, the Go module, the JAR and the PowerShell module have no attestation of the release.
+verified first. The crate, the Go module, the JAR and the PowerShell module are attested from 4.0.0-beta.24 on, but
+this script doesn't check them (docs/security.md, "Checking a download").
 
 Exits 0 only if every package passed and every provenance check came out as expected.
 #>
@@ -405,7 +406,7 @@ try {
 foreach ($key in $results.Keys) { "{0,-20} {1}" -f $key, $results[$key] }
 "`n== Provenance (offline, the release's attestation)"
 foreach ($key in $provenance.Keys) { "{0,-46} {1}" -f $key, $provenance[$key] }
-foreach ($name in 'crates.io', 'Go', 'Maven Central', 'PowerShell Gallery') { "{0,-46} {1}" -f $name, 'no attestation of the release' }
+foreach ($name in 'crates.io', 'Go', 'Maven Central', 'PowerShell Gallery') { "{0,-46} {1}" -f $name, 'attested from 4.0.0-beta.24 on; not checked here' }
 $failed = @($results.Values + $provenance.Values | Where-Object { $_ -like 'failed*' }).Count
 "`nDONE: $($results.Count - @($results.Values | Where-Object { $_ -ne 'passed' }).Count) of 7 packages passed, $failed failures"
 exit [int]($failed -gt 0 -or $results.Count -ne 7)

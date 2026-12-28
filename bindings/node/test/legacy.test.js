@@ -208,7 +208,8 @@ test('each deprecation warning says what to use instead', () => {
   const cwd = fileURLToPath(new URL('..', import.meta.url));
   const run = spawnSync(process.execPath, ['-e', script], { cwd, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
-  const removed = 'It will be removed in windows-kill 5.0.0.';
+  const upgrade = `https://github.com/ElyDotDev/windows-kill/blob/v${wk.version}/bindings/node/README.md#upgrading-from-03`;
+  const removed = `It will be removed in windows-kill 5.0.0. How to upgrade: ${upgrade}`;
   const expected = [
     "WK_DEP0001 require('windows-kill')(options), the 0.3 interface, is deprecated: " +
       `call kill() or killSync() from windows-kill instead. ${removed}`,

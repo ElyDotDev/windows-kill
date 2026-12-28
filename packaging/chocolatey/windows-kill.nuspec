@@ -4,13 +4,13 @@
   <metadata>
     <id>windows-kill</id>
     <version>@VERSION@</version>
-    <packageSourceUrl>https://github.com/ElyDotDev/windows-kill/tree/develop/packaging/chocolatey</packageSourceUrl>
+    <packageSourceUrl>https://github.com/ElyDotDev/windows-kill/tree/v@VERSION@/packaging/chocolatey</packageSourceUrl>
     <owners>elydotdev</owners>
     <title>windows-kill</title>
     <authors>ElyDotDev</authors>
     <projectUrl>https://github.com/ElyDotDev/windows-kill</projectUrl>
     <iconUrl>https://raw.githubusercontent.com/ElyDotDev/windows-kill/6faceb8a9cf8f26add251895d454bd64174d9608/resources/logo.png</iconUrl>
-    <licenseUrl>https://github.com/ElyDotDev/windows-kill/blob/develop/LICENSE</licenseUrl>
+    <licenseUrl>https://github.com/ElyDotDev/windows-kill/blob/v@VERSION@/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <projectSourceUrl>https://github.com/ElyDotDev/windows-kill</projectSourceUrl>
     <docsUrl>https://github.com/ElyDotDev/windows-kill#readme</docsUrl>
@@ -42,7 +42,7 @@ The exit code reflects the result: 0 sent, 3 no such process, 4 permission, 8 st
 
 The package installs the build for your system: x86, x64 or ARM64. Windows 10 / Server 2016 or newer.
 ]]></description>
-    <releaseNotes>https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md</releaseNotes>
+    <releaseNotes>https://github.com/ElyDotDev/windows-kill/blob/v@VERSION@/CHANGELOG.md</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />
