@@ -976,6 +976,7 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
                                    (end_prompt ? WK_TREE_END_BATCH_PROMPT : 0u)};
     wk_process_result* array = nullptr;
     wk_tree_result tree{};
+    tree.struct_size = sizeof(wk_tree_result);   /* with ok, read below */
     tree.entry_size = sizeof(wk_process_result); /* the array is indexed below */
     if (process != nullptr) {                    /* held since a search found it */
         wk_send_tree_handle(process, sig, &opts, &wait, nullptr, &array, &tree);
