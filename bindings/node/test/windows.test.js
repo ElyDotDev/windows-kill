@@ -1,7 +1,7 @@
 // Windows: real signals to real processes, through the prebuilt addon for this Node's architecture.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +36,20 @@ async function startChild(t, signals = 'SIGINT') {
   });
   return { child, pid: pids[0], log };
 }
+
+test('the library names every status and reason as the shared vectors do', { skip }, async () => {
+  const vectors = /** @type {{ statuses: Record<string, string>, reasons: Record<string, string> }} */ (
+    JSON.parse(readFileSync(new URL('../../../tests/vectors/result-names.json', import.meta.url), 'utf8'))
+  );
+  const { loadNative } = /** @type {typeof import('../dist/native.js')} */ (
+    await import(new URL('native.js', import.meta.resolve('windows-kill')).href)
+  );
+  const native = loadNative();
+  for (const [value, name] of Object.entries(vectors.statuses)) assert.equal(native.statusName(Number(value)), name);
+  for (const [value, name] of Object.entries(vectors.reasons)) assert.equal(native.reasonName(Number(value)), name);
+  assert.equal(native.reasonName(0), null);
+  assert.equal(native.statusName(0xffff), null);
+});
 
 test('the addon and its helpers are in place', { skip }, () => {
   const dir = fileURLToPath(new URL(`../prebuilds/win32-${process.arch}/`, import.meta.url));
