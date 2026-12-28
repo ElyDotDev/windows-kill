@@ -78,7 +78,7 @@ KillStatus = Literal[
     "several-matches",
 ]
 """'protected-match' and 'ancestors-unknown': a search that was refused (see find); 'several-matches': an entry of
-kill_matching's when several match without all=True, nothing sent. Added in 4.0.0b23."""
+kill_matching's when several match without all=True, nothing sent. Added in 4.0.0b24."""
 KillTreeListStatus = Literal[
     "ok",
     "no-such-process",
@@ -1174,7 +1174,7 @@ def exists(target: KillTarget) -> bool:
 class MatchedProcess:
     """A process find() found, held open: while it is, its PID can't go to another process, so kill(),
     kill_tree() and explain() given it reach the process that was found. close() it, or use it in a with
-    block, when done; pid is None from then on. Added in 4.0.0b23."""
+    block, when done; pid is None from then on. Added in 4.0.0b24."""
 
     __slots__ = ("_handle", "_pid")
 
@@ -1253,7 +1253,7 @@ def find(
     ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line skips them instead. It raises
     ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told (Git Bash), unless
     allow_unknown_ancestors. Processes this account can't open are left out. Windows only: raises ENOTSUP
-    elsewhere. Added in 4.0.0b23."""
+    elsewhere. Added in 4.0.0b24."""
     status, found, _ = _find(name, path, directory, command_line, port, allow_unknown_ancestors)
     if status != "ok":
         raise _search_error(status)
@@ -1279,7 +1279,7 @@ def kill_matching(
     and an entry per match says which. No match is 'no-such-process' ('permission' if some couldn't be opened).
     Raises a WindowsKillError, with the KillTreeResult as `result`, when nothing was sent or a process wasn't
     signaled; with reject False it returns the KillTreeResult either way. pid is 0. Windows only. Added in
-    4.0.0b23."""
+    4.0.0b24."""
     reject = _check_bool("reject", reject)
     all_matches = _check_bool("all", all)
     allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
