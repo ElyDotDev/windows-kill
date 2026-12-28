@@ -81,7 +81,6 @@ fn main() {
         println!("cargo:rustc-link-lib=static:-bundle=stdc++");
     }
     if target_os == "windows" {
-        println!("cargo:rustc-link-lib=user32"); // EnumWindows, PostMessageW: WK_SIGTERM's window close
         println!("cargo:rustc-link-lib=advapi32"); // services and tokens; not left to std's own links
     }
     println!("cargo:rerun-if-changed={}", include.display());
