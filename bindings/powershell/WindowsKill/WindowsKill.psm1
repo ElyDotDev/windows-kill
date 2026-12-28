@@ -184,6 +184,10 @@ function Send-ProcessSignal {
     With SIGCLOSE: seconds to wait for the close handler to return, then end the process if it's still running, as a
     real console close does (Windows gives it 5).
 
+    .PARAMETER HelperTimeout
+    Seconds to wait for a helper process to start and send the event, instead of 10, at most 3600. One that takes longer
+    is ended, and the command fails with a system error. Added in 4.0.0-beta.24.
+
     .PARAMETER Method
     The delivery methods to allow, instead of the default ones, which are right for nearly everyone: kernel32, helper,
     window, terminate. Where security software blocks the usual method, helper alone sends Ctrl+C and Ctrl+Break
@@ -245,6 +249,8 @@ function Send-ProcessSignal {
         [switch]$CtrlCExitCode,
         [ValidateRange(0.001, 3600)]
         [double]$CloseEndsProcess = -1,
+        [ValidateRange(0.001, 3600)]
+        [double]$HelperTimeout = -1,
         [ValidateNotNullOrEmpty()]
         [ValidateSet('kernel32', 'helper', 'window', 'terminate')]
         [string[]]$Method,
@@ -280,6 +286,9 @@ function Send-ProcessSignal {
         if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$(ConvertTo-Millisecond $ForceAfter)") }
         if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
             $options.Add("--close-ends-process=$(ConvertTo-Millisecond $CloseEndsProcess)")
+        }
+        if ($PSBoundParameters.ContainsKey('HelperTimeout')) {
+            $options.Add("--helper-timeout=$(ConvertTo-Millisecond $HelperTimeout)")
         }
     }
     process {

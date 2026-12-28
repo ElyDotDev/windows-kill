@@ -15,6 +15,7 @@
  *   --version          print the version
  *   --method=LIST      comma-separated: helper, kernel32, window, terminate
  *   --close-ends-process[=MS]  after SIGCLOSE, end the process like a real console close
+ *   --helper-timeout=MS  how long to wait for a helper process (default 10000, at most 3600000)
  *   --allow-terminate  allow the terminate method (SIGKILL)
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
  *   --allow-end-session  let SIGTERM ask an app with no visible window to close, as installers do
@@ -300,6 +301,8 @@ void print_help() {
                 "                     The list is used as given; --allow-* adds a method only without it\n"
                 "  --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows\n"
                 "                     does) for the handler, then end the process if it is still running\n"
+                "  --helper-timeout=MS  wait up to MS (1 to 3600000, default 10000) for a helper process\n"
+                "                     to start and send the event; then end it and exit 7\n"
                 "  --allow-terminate  allow the terminate method (for -SIGKILL)\n"
                 "  --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's\n"
                 "                     console, as typing Ctrl+C there would (its children too). Used only\n"
@@ -1393,11 +1396,12 @@ int run(int argc, char* argv[]) {
     bool wait_requested = false; /* --wait=0 is a request too: check at once whether it has exited */
     long force_after_ms = -1;    /* --force-after; -1: never */
     uint32_t close_end_ms = 0;
-    bool tree = false;             /* --tree */
-    bool children = false;         /* --descendants-only */
-    bool end_prompt = false;       /* --end-batch-prompt */
-    bool explain = false;          /* --explain */
-    const char* service = nullptr; /* --service=NAME */
+    uint32_t helper_timeout_ms = 0; /* 0: the library's default */
+    bool tree = false;              /* --tree */
+    bool children = false;          /* --descendants-only */
+    bool end_prompt = false;        /* --end-batch-prompt */
+    bool explain = false;           /* --explain */
+    const char* service = nullptr;  /* --service=NAME */
     /* A search: --name, --path, --directory, --command-line (UTF-8 here, as every argument) and --port. */
     const char* search_text[4] = {nullptr, nullptr, nullptr, nullptr};
     unsigned long port = 0;
@@ -1484,6 +1488,16 @@ int run(int argc, char* argv[]) {
                 return kUsage;
             }
             close_end_ms = static_cast<uint32_t>(value);
+            continue;
+        }
+        if (std::strncmp(arg, "--helper-timeout=", 17) == 0) {
+            unsigned long value = 0;
+            if (!parse_ms(arg + 17, 1, WK_CLOSE_END_MS_MAX, value)) {
+                std::fprintf(stderr, "Invalid %s (use 1 to %lu milliseconds). Use -h for help.\n", arg,
+                             static_cast<unsigned long>(WK_CLOSE_END_MS_MAX));
+                return kUsage;
+            }
+            helper_timeout_ms = static_cast<uint32_t>(value);
             continue;
         }
         if (std::strncmp(arg, "--service=", 10) == 0) {
@@ -1633,8 +1647,8 @@ int run(int argc, char* argv[]) {
 
     if (service != nullptr) {
         if (signal != nullptr || pid_text != nullptr || tree || children || end_prompt || close_end_ms != 0 ||
-            methods != WK_METHOD_DEFAULT || (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0 ||
-            search || all || allow_unknown) {
+            helper_timeout_ms != 0 || methods != WK_METHOD_DEFAULT ||
+            (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0 || search || all || allow_unknown) {
             std::fprintf(stderr, "--service takes no signal or pid, and of the options only --wait, --force-after, "
                                  "--ctrl-c-exit-code, --trace and --json. Use -h for help.\n");
             return kUsage;
@@ -1690,8 +1704,8 @@ int run(int argc, char* argv[]) {
     }
 
     if (signal->sig == 0) {
-        if (tree || children || end_prompt || close_end_ms != 0 || wait_requested || force_after_ms >= 0 ||
-            methods != WK_METHOD_DEFAULT || flags != 0) {
+        if (tree || children || end_prompt || close_end_ms != 0 || helper_timeout_ms != 0 || wait_requested ||
+            force_after_ms >= 0 || methods != WK_METHOD_DEFAULT || flags != 0) {
             std::fprintf(stderr, "-0 only checks that the process exists: no option but --json goes with it. "
                                  "Use -h for help.\n");
             return kUsage;
@@ -1743,6 +1757,7 @@ int run(int argc, char* argv[]) {
         }
     }
 
+    (void)wk_set_helper_timeout(helper_timeout_ms); /* in range: checked above */
     const uint32_t pid = static_cast<uint32_t>(parsed);
     wk_options opts{sizeof(wk_options), methods, flags, close_end_ms};
     if (many) {

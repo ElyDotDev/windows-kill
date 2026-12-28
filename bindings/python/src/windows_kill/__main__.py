@@ -32,6 +32,7 @@ from ._api import (
     _tree,
     kill,
     kill_tree,
+    set_helper_timeout,
     stop_service,
 )
 from ._native import NativeLoadError
@@ -102,6 +103,8 @@ Options:
                      The list is used as given; --allow-* adds a method only without it
   --close-ends-process[=MS]  with -SIGCLOSE, wait up to MS (default 5000, as Windows
                      does) for the handler, then end the process if it is still running
+  --helper-timeout=MS  wait up to MS (1 to 3600000, default 10000) for a helper process
+                     to start and send the event; then end it and exit 7
   --allow-terminate  allow the terminate method (for -SIGKILL)
   --allow-console-wide  let -SIGINT / -SIGBREAK reach every process on the target's
                      console, as typing Ctrl+C there would (its children too). Used only
@@ -638,6 +641,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     wait_ms: int | None = None
     force_after_ms: int | None = None
     close_end_ms = 0
+    helper_timeout_ms = 0
     tree = children = as_json = explain = False
     service: str | None = None
     options: dict[str, object] = {"allow_terminate": False}
@@ -687,6 +691,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if value is None:
                 return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds).")
             close_end_ms = value
+        elif arg.startswith("--helper-timeout="):
+            value = _ms(arg[len("--helper-timeout=") :], 1, _MAX_CLOSE_END_MS)
+            if value is None:
+                return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds).")
+            helper_timeout_ms = value
         elif arg.startswith("--service="):
             service = arg[len("--service=") :]
             if not service:
@@ -747,7 +756,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if service is not None:
         allowed = {"allow_terminate", "trace", "ctrl_c_exit_code"}
-        if sig or pid_text or tree or children or close_end_ms or set(options) - allowed or options["allow_terminate"]:
+        if (
+            sig
+            or pid_text
+            or tree
+            or children
+            or close_end_ms
+            or helper_timeout_ms
+            or set(options) - allowed
+            or options["allow_terminate"]
+        ):
             return _usage(
                 "--service takes no signal or pid, and of the options only --wait, --force-after, "
                 "--ctrl-c-exit-code, --trace and --json."
@@ -779,6 +797,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         tree
         or children
         or close_end_ms
+        or helper_timeout_ms
         or wait_ms is not None
         or force_after_ms is not None
         or set(options) - {"allow_terminate"}
@@ -806,6 +825,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000
     try:
+        if helper_timeout_ms:
+            set_helper_timeout(helper_timeout_ms / 1000)
         if explain:
             return _run_explain(pid, sig, options, as_json)
         if sig == "0":

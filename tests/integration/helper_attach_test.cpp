@@ -498,8 +498,9 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
     }
 
     /*
-     * A helper that never finishes is ended after the helper timeout (10 s), and the call reports a system
-     * error with ERROR_TIMEOUT: it may have sent the signal, so no other method runs. This one sent nothing.
+     * A helper that never finishes is ended after the helper timeout, and the call reports a system error with
+     * ERROR_TIMEOUT: it may have sent the signal, so no other method runs. This one sent nothing. First with
+     * wk_set_helper_timeout's 1500 ms, then, after 0 put it back, with the default 10 s.
      */
     const std::wstring stuck = dir + L"\\helper-dir-stuck";
     CreateDirectoryW(stuck.c_str(), nullptr);
@@ -511,6 +512,15 @@ void test_helper_dir(const std::wstring& child_exe, const std::wstring& dir) {
         return;
     }
     CHECK(wk_set_helper_dir(stuck.c_str()) == WK_OK);
+    CHECK(wk_set_helper_timeout(1500) == WK_OK);
+    const ULONGLONG short_began = GetTickCount64();
+    const wk_result short_out = send_pid(static_cast<uint32_t>(alive.info.dwProcessId), WK_SIGINT, &opts);
+    const ULONGLONG short_took = GetTickCount64() - short_began;
+    CHECK(wk_set_helper_timeout(0) == WK_OK);
+    std::printf("stuck helper, 1500 ms timeout: status=%d win32=%u took=%llums\n", short_out.status,
+                short_out.win32_error, short_took);
+    CHECK(short_out.status == WK_ERR_SYSTEM && short_out.win32_error == wk::common::kWinErrorTimeout);
+    CHECK(short_took >= 1400 && short_took < 8000);
     const ULONGLONG began = GetTickCount64();
     const wk_result timed_out = send_pid(static_cast<uint32_t>(alive.info.dwProcessId), WK_SIGINT, &opts);
     const ULONGLONG took = GetTickCount64() - began;

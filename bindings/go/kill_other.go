@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 )
 
 var errNotWindows = errors.New("windows-kill: only on Windows")
@@ -47,6 +48,11 @@ func StopService(ctx context.Context, name string, opts *Options) (KillResult, e
 
 // SetTrace gives the debug trace's lines to fn; off Windows it returns an error.
 func SetTrace(fn func(TraceEvent)) error {
+	return errNotWindows
+}
+
+// SetHelperTimeout sets how long a send waits for a helper program; off Windows it returns an error.
+func SetHelperTimeout(d time.Duration) error {
 	return errNotWindows
 }
 

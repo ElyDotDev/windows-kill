@@ -943,6 +943,21 @@ public static class ProcessKiller
         }
     }
 
+    /// <summary>How long a send waits for a helper program to start and send the event, instead of 10 seconds: for a
+    /// machine whose security software holds up new programs. Null goes back to 10 seconds. A helper that takes longer
+    /// is ended, and the send fails with <see cref="KillStatus.System"/> (Win32Error 1460); no other method is tried, as
+    /// the signal may have gone out. There is one for the whole process, for the sends that start after this returns.
+    /// Added in 4.0.0-beta.24.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is zero, negative or over an hour
+    /// (3600000 ms); a positive time is rounded up to whole milliseconds.</exception>
+    /// <exception cref="InvalidOperationException">windows_kill.dll is another version than the package.</exception>
+    public static void SetHelperTimeout(TimeSpan? timeout)
+    {
+        var ms = timeout is { } t ? CloseEndMs(t, nameof(timeout)) : 0;
+        ThrowIfVersionProblem();
+        Native.wk_set_helper_timeout(ms);
+    }
+
     // What the library calls, kept for good: a send already under way may still call it after SetTrace(null).
     private static readonly Native.TraceFn OnTraceDelegate = OnTrace;
     private static readonly IntPtr OnTracePointer = Marshal.GetFunctionPointerForDelegate(OnTraceDelegate);

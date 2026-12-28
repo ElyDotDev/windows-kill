@@ -115,6 +115,8 @@ final class WkNative {
         String wk_reason_string(int reason);
 
         void wk_set_trace(TraceFn fn, Pointer context);
+
+        int wk_set_helper_timeout(int ms);
     }
 
     /** wk_trace_fn: __cdecl, as Library's functions are. */

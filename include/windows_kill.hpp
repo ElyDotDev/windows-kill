@@ -604,6 +604,19 @@ inline void set_helper_dir(const wchar_t* directory) {
     }
 }
 
+/*
+ * How long a send waits for a helper (wk_set_helper_timeout), in milliseconds: 0 for the default 10000, at most
+ * WK_CLOSE_END_MS_MAX. Throws wk::error (invalid_argument) above it; nothing changes then.
+ */
+inline void set_helper_timeout(std::uint32_t ms) {
+    const wk_status status = wk_set_helper_timeout(ms);
+    if (status != WK_OK) {
+        wk::result r;
+        r.status = static_cast<wk::status>(status);
+        throw error(r);
+    }
+}
+
 /* What a traced attempt came to (wk_trace_outcome). */
 enum class trace_outcome : int {
     delivered = WK_TRACE_DELIVERED,

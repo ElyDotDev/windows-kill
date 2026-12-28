@@ -180,6 +180,7 @@ int main(void) {
         "wk_version",
         "wk_version_string",
         "wk_set_helper_dir",
+        "wk_set_helper_timeout",
         "wk_open_descendants",
         "wk_open_descendants_handle",
         "wk_close_handles",

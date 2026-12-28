@@ -1243,6 +1243,20 @@ void test_set_helper_dir() {
 #endif
 }
 
+/* wk_set_helper_timeout: 10 s by default, 0 goes back to it, one hour at most; on every platform. */
+void test_set_helper_timeout() {
+    CHECK(wk::core::helper_timeout_ms() == 10000);
+    CHECK(wk_set_helper_timeout(250) == WK_OK);
+    CHECK(wk::core::helper_timeout_ms() == 250);
+    CHECK(wk_set_helper_timeout(WK_CLOSE_END_MS_MAX) == WK_OK);
+    CHECK(wk::core::helper_timeout_ms() == WK_CLOSE_END_MS_MAX);
+    CHECK(wk_set_helper_timeout(WK_CLOSE_END_MS_MAX + 1) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_timeout(0xFFFFFFFFu) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk::core::helper_timeout_ms() == WK_CLOSE_END_MS_MAX); /* a refused value changes nothing */
+    CHECK(wk_set_helper_timeout(0) == WK_OK);
+    CHECK(wk::core::helper_timeout_ms() == wk::common::kHelperTimeoutMs);
+}
+
 /* The path check behind wk_set_helper_dir, on every platform (the fuzzer runs it on Linux). */
 void test_helper_directory_path() {
     using wk::core::is_helper_directory_path;
@@ -2293,6 +2307,7 @@ int main(int argc, char** argv) {
     test_routine_check();
     test_every_reason_is_handled();
     test_set_helper_dir();
+    test_set_helper_timeout();
     test_helper_directory_path();
     test_wait_arguments();
     test_cancelled_before_the_call();

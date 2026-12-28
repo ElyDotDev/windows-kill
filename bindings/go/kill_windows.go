@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -402,6 +403,7 @@ var (
 	procStatusString   *syscall.Proc
 	procReasonString   *syscall.Proc
 	procSetTrace       *syscall.Proc
+	procHelperTimeout  *syscall.Proc
 
 	traceMu       sync.Mutex
 	traceCallback uintptr // onTrace for the library, made once: Go never frees a callback
@@ -462,23 +464,24 @@ func open(path string) error {
 		return fmt.Errorf("windows-kill: load %s: %w", path, err)
 	}
 	procs := map[string]**syscall.Proc{
-		"wk_send_wait":        &procSendWait,
-		"wk_send_wait_handle": &procSendWaitHandle,
-		"wk_send_tree":        &procSendTree,
-		"wk_send_tree_handle": &procSendTreeHandle,
-		"wk_stop_service":     &procStopService,
-		"wk_free_results":     &procFreeResults,
-		"wk_open_matching":    &procOpenMatching,
-		"wk_send_matching":    &procSendMatching,
-		"wk_process_exists":   &procProcessExists,
-		"wk_explain":          &procExplain,
-		"wk_cancel_create":    &procCancelCreate,
-		"wk_cancel_set":       &procCancelSet,
-		"wk_cancel_free":      &procCancelFree,
-		"wk_version_string":   &procVersionString,
-		"wk_status_string":    &procStatusString,
-		"wk_reason_string":    &procReasonString,
-		"wk_set_trace":        &procSetTrace,
+		"wk_send_wait":          &procSendWait,
+		"wk_send_wait_handle":   &procSendWaitHandle,
+		"wk_send_tree":          &procSendTree,
+		"wk_send_tree_handle":   &procSendTreeHandle,
+		"wk_stop_service":       &procStopService,
+		"wk_free_results":       &procFreeResults,
+		"wk_open_matching":      &procOpenMatching,
+		"wk_send_matching":      &procSendMatching,
+		"wk_process_exists":     &procProcessExists,
+		"wk_explain":            &procExplain,
+		"wk_cancel_create":      &procCancelCreate,
+		"wk_cancel_set":         &procCancelSet,
+		"wk_cancel_free":        &procCancelFree,
+		"wk_version_string":     &procVersionString,
+		"wk_status_string":      &procStatusString,
+		"wk_reason_string":      &procReasonString,
+		"wk_set_trace":          &procSetTrace,
+		"wk_set_helper_timeout": &procHelperTimeout,
 	}
 	for name, proc := range procs {
 		if *proc, err = dll.FindProc(name); err != nil {
@@ -583,6 +586,26 @@ func SetTrace(fn func(TraceEvent)) error {
 	}
 	traceFn.Store(&fn)
 	procSetTrace.Call(traceCallback, 0)
+	return nil
+}
+
+// SetHelperTimeout sets how long a send waits for a helper program to start and send the event, instead of 10
+// seconds: for a machine whose security software holds up new programs. Zero goes back to 10 seconds. At most an hour;
+// a positive time is rounded up to whole milliseconds. A negative or longer d is an *Error with InvalidArgument, and
+// nothing changes. A helper that takes longer is ended, and the send fails with System (Win32Error 1460); no other
+// method is tried, as the signal may have gone out. There is one for the whole process, for the sends that start
+// after it returns. The error is also the library's, when it can't be loaded. Added in 4.0.0-beta.24.
+func SetHelperTimeout(d time.Duration) error {
+	v, ok := ms(d, closeEndMsMax)
+	if !ok {
+		return &Error{Status: InvalidArgument}
+	}
+	if err := load(); err != nil {
+		return err
+	}
+	if r, _, _ := procHelperTimeout.Call(uintptr(v)); int32(r) != 0 {
+		return &Error{Status: status(int32(r))}
+	}
 	return nil
 }
 

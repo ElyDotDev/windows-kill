@@ -1203,6 +1203,24 @@ pub fn set_helper_dir(dir: &Path) -> Result<(), Error> {
     set_library_helper_dir(dir) // again: a first signal on another thread may have just set the cache
 }
 
+/// How long a send waits for a helper program to start and send the event, instead of 10 seconds: for a machine
+/// whose security software holds up new programs. `None` goes back to 10 seconds. At most an hour; a positive time is
+/// rounded up to whole milliseconds. Zero or longer is [`ErrorKind::InvalidArgument`], and nothing changes. A helper
+/// that takes longer is ended, and the send fails with [`ErrorKind::System`] (`win32_error` 1460); no other method is
+/// tried, as the signal may have gone out. One for the whole process, for the sends that start after it returns.
+/// Added in 4.0.0-beta.24.
+pub fn set_helper_timeout(timeout: Option<Duration>) -> Result<(), Error> {
+    let value = match timeout {
+        Some(d) if d.is_zero() => return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // 0 is the default in C
+        Some(d) => ms(d, sys::WK_CLOSE_END_MS_MAX)?,
+        None => 0,
+    };
+    match unsafe { sys::wk_set_helper_timeout(value) } {
+        sys::WK_OK => Ok(()),
+        status => Err(Error::new(status, 0, 0, 0)),
+    }
+}
+
 #[cfg(windows)]
 fn set_library_helper_dir(dir: &Path) -> Result<(), Error> {
     use std::os::windows::ffi::OsStrExt;
@@ -1880,6 +1898,19 @@ mod tests {
         unsafe { CloseHandle(token) };
         assert_eq!(flag, Some(0));
         assert!(counts_as_elevated(|class| token_flag(ptr::null_mut(), class)));
+    }
+
+    #[test]
+    fn the_helper_timeout_takes_up_to_an_hour() {
+        for bad in [Duration::ZERO, Duration::from_millis(3_600_001)] {
+            assert_eq!(
+                set_helper_timeout(Some(bad)).unwrap_err().kind,
+                ErrorKind::InvalidArgument
+            );
+        }
+        set_helper_timeout(Some(Duration::from_secs(3600))).unwrap();
+        set_helper_timeout(Some(Duration::from_nanos(1))).unwrap();
+        set_helper_timeout(None).unwrap();
     }
 
     #[cfg(windows)]
