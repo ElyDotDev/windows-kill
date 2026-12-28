@@ -1,7 +1,7 @@
 <#
 Puts the runtimes and programs that run.ps1 tests into one folder on a test VM. Zip archives from each project's own
 site (and one model file), checked against the hashes below, and unpacked: no installer runs, and no setting, PATH or registry entry
-changes. To remove them, delete the folder.
+changes. The Visual C++ runtime goes next to the programs that need it. To remove them, delete the folder.
 
   powershell -ExecutionPolicy Bypass -File install-runtimes.ps1 [-To C:\runtimes] [-From <folder>]
       [-AcceptAndroidSdkLicense]
@@ -45,7 +45,13 @@ $downloads = @(
         'c15cddbe3fe3675b503f4b30c09d729637157284ba3d86cdf58c5b275ed906fb'),
     # A model of 19 MB, which llama.cpp's own tests use.
     @('llama', -1, 'https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories15M-q4_0.gguf',
-        '66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739')
+        '66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739'),
+    # The Visual C++ runtime that llama.cpp and PostgreSQL need, and Windows doesn't have: Visual Studio's own package
+    # of its redistributable files (a zip), as Visual Studio 2026 18.13's manifest lists it, with its hash. Copied next
+    # to them below, which Microsoft allows, instead of running vc_redist.x64.exe, which would change the system.
+    @('vcruntime', 0, ('https://download.visualstudio.microsoft.com/download/pr/445e601d-e571-4267-8470-4d36c88c1105/' +
+            'c8e576595e76c04bbba7ebe3e37a8312ae16ec1280c368a8c0df650ed110366a/Microsoft.VC.14.53.CRT.Redist.X64.base.vsix'),
+        'c8e576595e76c04bbba7ebe3e37a8312ae16ec1280c368a8c0df650ed110366a')
 )
 # From Google's SDK repository, as sdkmanager would take them (emulator 37.3.10, platform-tools 37.0.3, the system
 # image system-images;android-30;default;x86_64 r11, without Google APIs or Play), and scrcpy with its own adb.
@@ -88,6 +94,9 @@ foreach ($download in $downloads) {
     if ($LASTEXITCODE -ne 0) { throw "tar failed ($LASTEXITCODE): $url" }
     if (-not $From) { Remove-Item $zip }
 }
+foreach ($folder in 'llama', 'pgsql\bin') {
+    Copy-Item "$To\vcruntime\Contents\VC\Redist\MSVC\14.53\x64\Microsoft.VC145.CRT\*.dll" (Join-Path $To $folder)
+}
 
 # A real MCP server for the recipe, from npm, as mcp\package-lock.json has it: npm checks each package's hash. No
 # package's install script runs.
@@ -100,10 +109,12 @@ if ($LASTEXITCODE -ne 0) { throw "npm failed ($LASTEXITCODE)" }
 if ($AcceptAndroidSdkLicense) {
     # The AVD, as avdmanager writes one; run.ps1 points ANDROID_SDK_ROOT and ANDROID_AVD_HOME here.
     'AVD wk'
-    $avd = "$To\android\avd"
-    New-Item -ItemType Directory "$avd\wk.avd" | Out-Null
-    Set-Content "$avd\wk.ini" "avd.ini.encoding=UTF-8`r`npath=$avd\wk.avd`r`ntarget=android-30"
-    Set-Content "$avd\wk.avd\config.ini" @'
+    # UTF-8 without a BOM, as they say: Windows PowerShell's Set-Content writes ANSI, or with -Encoding UTF8 a BOM.
+    # .NET's own UTF-8 is without one, and .NET needs a full path.
+    New-Item -ItemType Directory "$To\android\avd\wk.avd" | Out-Null
+    $avd = Convert-Path "$To\android\avd"
+    [IO.File]::WriteAllText("$avd\wk.ini", "avd.ini.encoding=UTF-8`r`npath=$avd\wk.avd`r`ntarget=android-30`r`n")
+    [IO.File]::WriteAllText("$avd\wk.avd\config.ini", @'
 avd.ini.encoding=UTF-8
 AvdId=wk
 avd.ini.displayname=wk
@@ -123,7 +134,8 @@ hw.audioInput=no
 hw.audioOutput=no
 PlayStore.enabled=no
 image.sysdir.1=system-images\android-30\default\x86_64\
-'@
+
+'@)
 }
 Set-Content "$To\ready.txt" 'install-runtimes.ps1 finished'
 "done: $To"
