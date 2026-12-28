@@ -515,7 +515,7 @@ def _run_tree(
     for entry in result.processes:
         if code == 0 and not entry.skipped and entry.status != "no-such-process":
             code = _STILL_RUNNING if _not_ended(entry) else _EXIT_CODES[entry.status]
-    if code == 0 and wait_ms is not None and any(p.exited is False for p in result.processes):
+    if code == 0 and not result.ok:  # the library's rule: with the rest fine, one is still running
         code = _STILL_RUNNING
     if as_json:
         print(_json(result, code == 0))

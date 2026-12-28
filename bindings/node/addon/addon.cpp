@@ -11,7 +11,7 @@
  *   send(pid, signal, methods, flags, closeEndMs, waitMs, forceAfterMs, async[, cancelled])
  *       -> { status, method, win32Error, reason, notes, exited, forced }
  *   tree(pid, signal, methods, flags, treeFlags, waitMs, forceAfterMs, async[, cancelled])
- *       -> { status, win32Error, unopened, entries: [{ pid, skipped, status, method, win32Error, reason,
+ *       -> { status, win32Error, unopened, ok, entries: [{ pid, skipped, status, method, win32Error, reason,
  *            notes, exited, forced }] }
  *   stopService(name, flags, waitMs, forceAfterMs, async)
  *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
@@ -150,6 +150,7 @@ struct TreeOutcome {
     wk_status status = WK_OK; /* opening the target and listing its descendants */
     uint32_t win32_error = 0;
     uint32_t unopened = 0;
+    bool ok = false; /* wk_tree_result.ok */
     /* The library's own array, kept as it is: nothing is allocated once the tree was signaled. */
     std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> entries{nullptr, free_results};
     uint32_t count = 0;
@@ -202,6 +203,7 @@ TreeOutcome run_tree(const TreeRequest& request) {
     TreeOutcome out;
     wk_process_result* entries = nullptr;
     wk_tree_result tree{};
+    tree.struct_size = sizeof(wk_tree_result);   /* with ok */
     tree.entry_size = sizeof(wk_process_result); /* the array is indexed */
     wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
                  &entries, &tree);
@@ -209,6 +211,7 @@ TreeOutcome run_tree(const TreeRequest& request) {
     out.status = tree.status;
     out.win32_error = tree.win32_error;
     out.unopened = tree.unopened;
+    out.ok = tree.ok != 0;
     if (tree.status == WK_OK && entries != nullptr) {
         out.count = tree.count;
     }
@@ -230,6 +233,7 @@ TreeOutcome run_matching(const MatchingRequest& request) {
     TreeOutcome out;
     wk_process_result* entries = nullptr;
     wk_tree_result tree{};
+    tree.struct_size = sizeof(wk_tree_result);   /* with ok */
     tree.entry_size = sizeof(wk_process_result); /* the array is indexed */
     wk_send_matching(&m, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr, &entries,
                      &tree);
@@ -237,6 +241,7 @@ TreeOutcome run_matching(const MatchingRequest& request) {
     out.status = tree.status;
     out.win32_error = tree.win32_error;
     out.unopened = tree.unopened;
+    out.ok = tree.ok != 0;
     out.count = entries != nullptr ? tree.count : 0;
     return out;
 }
@@ -353,7 +358,8 @@ napi_value tree_to_js(napi_env env, const TreeOutcome& t) {
         WK_NAPI(napi_set_element(env, entries, i, entry));
     }
     if (!set_number(env, object, "status", t.status) || !set_number(env, object, "win32Error", t.win32_error) ||
-        !set_number(env, object, "unopened", t.unopened) || !set_trace_lines(env, object, t.trace)) {
+        !set_number(env, object, "unopened", t.unopened) || !set_bool(env, object, "ok", t.ok) ||
+        !set_trace_lines(env, object, t.trace)) {
         return nullptr;
     }
     WK_NAPI(napi_set_named_property(env, object, "entries", entries));

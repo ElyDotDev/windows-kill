@@ -1067,16 +1067,16 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
                 }
             }
         }
-        bool all_exited = true;
         for (const wk_process_result& entry : entries) {
             if (waited_for(entry)) {
                 report_exit(entry, wait_ms);
-                all_exited = all_exited && entry.exited == 1;
             }
         }
-        if (code == kOk && !all_exited) {
-            code = kStillRunning;
-        }
+    }
+    /* The library's rule (wk_tree_result.ok): with every send and the listing fine, only a process still running is
+       left to fail it. */
+    if (code == kOk && tree.ok == 0) {
+        code = kStillRunning;
     }
     return finish_tree(code, WK_OK, pid, sig, tree.unopened, entries);
 }

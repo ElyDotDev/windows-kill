@@ -688,13 +688,8 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
 def _from_native_tree(request: _Request, t: _native.TreeOutcome) -> KillTreeResult:
     listed = _tree_status(_status_name(t.status))
     processes = tuple(_entry(request, e) for e in t.entries)
-    ok = (
-        listed == "ok"
-        and t.unopened == 0
-        and all((p.ok or p.skipped or p.status == "no-such-process") and p.exited is not False for p in processes)
-    )
     return KillTreeResult(
-        ok=ok,
+        ok=t.ok,
         list_status=listed,
         pid=request.pid,
         signal=request.signal,

@@ -212,7 +212,7 @@ func treeFrom(entries *processResult, t *treeResult, pid uint32) (KillTreeResult
 	if t.status != statusOK {
 		return KillTreeResult{}, &Error{Status: status(t.status), PID: pid, Win32Error: t.win32Error}
 	}
-	tree := KillTreeResult{Unopened: t.unopened}
+	tree := KillTreeResult{Unopened: t.unopened, ok: t.ok != 0}
 	for i := range list {
 		tree.Processes = append(tree.Processes, list[i].treeProcess())
 	}

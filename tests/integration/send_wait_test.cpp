@@ -279,9 +279,11 @@ void test_tree() {
         uint32_t added;
     };
     wk_tree_result t{};
+    t.struct_size = sizeof(wk_tree_result); /* with ok */
     t.entry_size = sizeof(Larger);
     CHECK(wk_send_tree(pids[0], WK_SIGINT, nullptr, &w, nullptr, &entries, &t) == WK_OK);
     CHECK(all_opened(t, entries, pids[0]) && t.count == 3 && t.entry_size == sizeof(Larger) && entries != nullptr);
+    CHECK(t.struct_size == sizeof(wk_tree_result) && t.ok == 1); /* each got it and exited within the wait */
     if (entries != nullptr && t.count == 3) {
         const Larger* const larger = reinterpret_cast<const Larger*>(entries);
         for (uint32_t i = 0; i < t.count; ++i) {

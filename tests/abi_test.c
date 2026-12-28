@@ -48,13 +48,14 @@ FROZEN(offsetof(wk_process_result, exited) == 28);
 FROZEN(offsetof(wk_process_result, forced) == 32);
 FROZEN(offsetof(wk_process_result, skipped) == 36);
 
-FROZEN(sizeof(wk_tree_result) == 24);
+FROZEN(sizeof(wk_tree_result) == 28);
 FROZEN(offsetof(wk_tree_result, struct_size) == 0);
 FROZEN(offsetof(wk_tree_result, status) == 4);
 FROZEN(offsetof(wk_tree_result, win32_error) == 8);
 FROZEN(offsetof(wk_tree_result, count) == 12);
 FROZEN(offsetof(wk_tree_result, unopened) == 16);
 FROZEN(offsetof(wk_tree_result, entry_size) == 20);
+FROZEN(offsetof(wk_tree_result, ok) == 24); /* 4.0.0-beta.24 */
 
 FROZEN(sizeof(wk_method_check) == 12);
 FROZEN(offsetof(wk_method_check, check) == 0);

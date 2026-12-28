@@ -1051,7 +1051,10 @@ def test_a_method_unavailable_error_gives_the_librarys_reason() -> None:
 
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
     return wk.KillTreeResult(
-        ok=list_status == "ok",
+        # What the library's wk_tree_result.ok would say for these entries.
+        ok=list_status == "ok"
+        and unopened == 0
+        and all((e.ok or e.skipped or e.status == "no-such-process") and e.exited is not False for e in entries),
         list_status=list_status,  # type: ignore[arg-type]
         pid=4,
         signal="SIGINT",
@@ -1087,10 +1090,11 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
             "",
             "Error: can't look for children started later, so some may still be running (win32 error 1223).",
         ),
-        # Still running, but no wait was asked for: a cmd.exe ended at its batch prompt that takes its time to exit.
+        # Not seen to exit, and no wait was asked for: a cmd.exe ended at its batch prompt that takes its time to exit
+        # (the library says "not waited for", never "still running", without a wait).
         (
             ["--tree", "--end-batch-prompt"],
-            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=False)),
+            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=None)),
             0,
             "Ending process 5",
             "",
@@ -1766,7 +1770,7 @@ def test_a_tree_and_its_entries_are_logged(caplog: pytest.LogCaptureFixture) -> 
     tree = a_tree("ok", 1, an_entry(pid=5), an_entry(pid=6, skipped=True))
     with caplog.at_level(logging.DEBUG, logger="windows_kill"):
         _api._finish_tree(tree, False, True)
-    assert caplog.messages[0] == "kill_tree pid 4 signal SIGINT: list ok, ok True, 2 processes, 1 unopened"
+    assert caplog.messages[0] == "kill_tree pid 4 signal SIGINT: list ok, ok False, 2 processes, 1 unopened"
     assert caplog.messages[1].startswith("kill_tree entry pid 5")
     assert caplog.messages[2].startswith("kill_tree entry (skipped) pid 6")
 

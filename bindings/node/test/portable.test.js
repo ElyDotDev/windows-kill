@@ -256,7 +256,7 @@ test('a service stop names its method once the stop was asked for', () => {
 
 test('a tree entry for no process keeps PID 0', () => {
   const { stdout, stderr } = withAddon(
-    `tree: () => ({ status: 0, win32Error: 0, unopened: 0, entries: [
+    `tree: () => ({ status: 0, win32Error: 0, unopened: 0, ok: false, entries: [
       { pid: ${noSuchPid}, skipped: false, status: 0, method: 0x20, win32Error: 0, reason: 0, notes: 0, exited: 1, forced: true },
       { pid: 0, skipped: false, status: 6, method: 0, win32Error: 1223, reason: 0, notes: 0, exited: -1, forced: false },
     ] }),
@@ -292,7 +292,7 @@ test('aborted before the call: the library is asked with its cancel set, and wro
   // As the library answers with a set cancel: 1 (invalid argument) for a PID Windows never gives out, else 9.
   const { stdout, stderr } = withAddon(
     `send: (...args) => answer(args, { skipped: false, method: 0, reason: 0, notes: 0, exited: -1, forced: false }),
-    tree: (...args) => answer(args, { unopened: 0, entries: [] }),
+    tree: (...args) => answer(args, { unopened: 0, ok: false, entries: [] }),
     exists: (pid) => ({ pid, skipped: false, status: pid % 4 ? 1 : 0, method: 0, win32Error: 0, reason: 0, notes: 0, exited: -1, forced: false })`,
     `
     function answer(args, rest) {

@@ -7,10 +7,12 @@ import java.util.List;
 public final class KillTreeResult {
     private final List<KillTreeEntry> processes;
     private final int unopened;
+    private final boolean ok;
 
-    KillTreeResult(List<KillTreeEntry> processes, int unopened) {
+    KillTreeResult(List<KillTreeEntry> processes, int unopened, boolean ok) {
         this.processes = Collections.unmodifiableList(processes);
         this.unopened = unopened;
+        this.ok = ok;
     }
 
     /** Deepest process first, then the process itself, then children that a forced end found later. */
@@ -23,24 +25,16 @@ public final class KillTreeResult {
         return unopened;
     }
 
-    /** Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited. */
+    /**
+     * Every process got the signal (or was skipped, or had exited before its turn), none was left unopened, and with a
+     * wait, all exited. The library's rule.
+     */
     public boolean ok() {
-        if (unopened != 0) {
-            return false;
-        }
-        for (KillTreeEntry p : processes) {
-            if (p.error() != null && p.error().status() == KillStatus.NO_SUCH_PROCESS) {
-                continue; // exited before its turn
-            }
-            if (p.error() != null || Boolean.FALSE.equals(p.result().exited())) {
-                return false;
-            }
-        }
-        return true;
+        return ok;
     }
 
     @Override
     public String toString() {
-        return "KillTreeResult{processes=" + processes + ", unopened=" + unopened + "}";
+        return "KillTreeResult{processes=" + processes + ", unopened=" + unopened + ", ok=" + ok + "}";
     }
 }

@@ -274,7 +274,7 @@ final class WkNative {
         }
     }
 
-    @Structure.FieldOrder({"structSize", "status", "win32Error", "count", "unopened", "entrySize"})
+    @Structure.FieldOrder({"structSize", "status", "win32Error", "count", "unopened", "entrySize", "ok"})
     public static final class TreeResult extends Structure {
         public int structSize;
         public int status;
@@ -282,6 +282,7 @@ final class WkNative {
         public int count;
         public int unopened;
         public int entrySize;
+        public int ok; // 4.0.0-beta.24
 
         public TreeResult() {
             structSize = size();
