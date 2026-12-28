@@ -1,6 +1,6 @@
 # Targets behind a security boundary
 
-What windows-kill can signal when the target runs inside an agent sandbox, in a Windows container, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. **The mxc and Administrator protection drivers haven't run yet:** their predictions below come from the documentation and the source cited, and nothing in the docs changes until a run confirms them. The container and blocked-helper drivers have run (below).
+What windows-kill can signal when the target runs inside an agent sandbox, in a Windows container, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. **The Administrator protection driver hasn't run yet:** its predictions below come from the documentation and the source cited, and nothing in the docs changes until a run confirms them. The mxc, container and blocked-helper drivers have run (below).
 
 - **`probe.cpp`** (`wk_isolation_probe.exe`) is the target: a console program that uses kernel32 alone, so it also starts where Win32k is off. It writes `ready <pid>` to its log once its handler is in place. On a console event it logs `event <n>` and exits with 100 + n: 100 Ctrl+C, 101 Ctrl+Break, 102 close, 106 shutdown. It ends by itself with 3 after a set time. With `inside`, it starts a copy of itself, runs windows-kill on that child, and logs both outcomes.
 - **`mxc.ps1`**: a target inside a [microsoft/mxc](https://github.com/microsoft/mxc) process container, signaled from outside it and from inside it. Each outside case also runs with no container, as the control.
@@ -14,6 +14,8 @@ Each result line is: the case, windows-kill's exit code and JSON status, how the
 The drivers signal only processes that they started: never one found by name, the caller or its parents. A PID that comes from a file (a target's ready file, or the other part's list under Administrator protection) is checked first by `OwnProbe.cs`. The process must run this run's target program (full path, case ignored) and must have started after the run began. Its handle, with query-limited access only, stays open from the check through the send, so the PID can't pass to another process in between. Otherwise the line says `refused: <pid> is not this run's probe` and nothing is sent. A target in the container must also be a child of the `wxc-exec.exe` the driver started. Every target ends by itself (60 s in mxc, 150 s under Administrator protection), and each case ends what it started that still runs. For mxc, ending `wxc-exec.exe` also ends everything in its container: mxc keeps the container's processes in a job object that ends them when `wxc-exec.exe` ends ([process termination](https://github.com/microsoft/mxc/blob/main/docs/backends/process-container/process-termination.md)).
 
 ## mxc
+
+The driver runs `C:\wk\mxc\x64\wxc-exec.exe`: the release's `mxc-release-binaries.zip` expanded into `C:\wk\mxc`. `-Mxc` names another. mxc sends diagnostic data to Microsoft that can't be turned off (its README, Telemetry).
 
 How mxc runs a command, from its source and docs (v1.3.0, December 2026):
 
@@ -39,6 +41,8 @@ The prediction for a sender outside the container, as the same user, not elevate
 From inside the container (the probe signals its own child, both in the container): the same token on both sides, so the same outcomes, with the helper started inside it too. If the case with Win32k off fails and the one with it on works, `windows-kill.exe` can't start without Win32k (it loads user32).
 
 Unknowns that would show as `DIFFERS`: whether a process security environment adds protection to the process object, whether a console host in the container lets a helper outside it attach, and whether `kernelbase.dll` loads at the same address in the container (`routine-mismatch` otherwise).
+
+Ran on wk-win11 (Windows 11 Enterprise Evaluation 26H2, 26300.10253) on 2026-12-29, with mxc 1.3.0 and a build of 4.0.0-beta.24: 25 of 31 cases as predicted. Every case from outside the container, and inside it with Win32k on, matched. Inside with Win32k off (mxc's default), `windows-kill.exe` didn't start: it exited with `0xC0000142` (`STATUS_DLL_INIT_FAILED`), because it imports `user32.dll`, which can't initialize without Win32k. `windows_kill.dll` imports it too. The helpers import only kernel32.
 
 ## Administrator protection
 
