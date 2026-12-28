@@ -148,7 +148,7 @@ void test_open_matching_arguments() {
     bad.port = 65536;
     CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     bad = m;
-    bad.flags = 2;
+    bad.flags = 4;
     CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     for (const wchar_t* wk_match::* field :
          {&wk_match::name, &wk_match::path, &wk_match::directory, &wk_match::command_line}) {
@@ -179,6 +179,33 @@ void test_open_matching_arguments() {
 #else
     CHECK(wk_open_matching(&larger.match, nullptr, 0, &count, nullptr) == WK_ERR_SYSTEM);
 #endif
+
+    /* wk_send_matching: the search's argument rules, then wk_send_wait's; result and entries required. */
+    wk_process_result sentinel{};
+    wk_process_result* entries = &sentinel; /* set to NULL by every call */
+    wk_tree_result t{};
+    t.struct_size = sizeof(t);
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(entries == nullptr);
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT &&
+          t.status == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_matching(nullptr, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_matching(&none, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_matching(&m, static_cast<wk_signal>(99), nullptr, nullptr, nullptr, &entries, &t) ==
+          WK_ERR_INVALID_ARGUMENT);
+    const wk_wait_options tree_wait{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY};
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, &tree_wait, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    const wk_wait_options kill_force{sizeof(wk_wait_options), 5000, 1000, 0}; /* no force after SIGKILL */
+    CHECK(wk_send_matching(&m, WK_SIGKILL, nullptr, &kill_force, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(entries == nullptr && t.count == 0 && t.entry_size == WK_PROCESS_RESULT_SIZE_4_0);
+#if defined(_WIN32)
+    m.port = 0;
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_NO_SUCH_PROCESS &&
+          entries == nullptr && t.count == 0);
+#else
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_SYSTEM &&
+          entries == nullptr && t.status == WK_ERR_SYSTEM);
+#endif
 }
 
 #if defined(_WIN32)
@@ -193,7 +220,7 @@ bool start_copy(const std::wstring& exe, const std::wstring& extra, PROCESS_INFO
 
 /* wk_open_matching with `m`, the PIDs it found in `pids`; the handles are closed. */
 wk_status match_pids(wk_match m, std::vector<std::uint32_t>& pids) {
-    m.flags |= WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; /* this test may run under Git Bash */
+    m.flags |= WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL; /* this test may run under Git Bash */
     void* handles[8] = {};
     std::uint32_t count = 0;
     const wk_status status = wk_open_matching(&m, handles, 8, &count, nullptr);
@@ -263,8 +290,13 @@ void test_open_matching_finds() {
         m.name = upper.c_str(); /* case ignored */
         CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2);
         void* one[1] = {nullptr};
+        void* two[2] = {nullptr, nullptr};
         std::uint32_t count = 0;
-        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS;
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; /* without WK_MATCH_ALL: several are refused, nothing open */
+        CHECK(wk_open_matching(&m, two, 2, &count, nullptr) == WK_ERR_SEVERAL_MATCHES && count == 2 &&
+              two[0] == nullptr && two[1] == nullptr);
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, nullptr) == WK_ERR_SEVERAL_MATCHES && count == 2);
+        m.flags |= WK_MATCH_ALL;
         CHECK(wk_open_matching(&m, one, 1, &count, nullptr) == WK_ERR_BUFFER_TOO_SMALL && count == 2 &&
               one[0] == nullptr);
         CHECK(wk_open_matching(&m, nullptr, 0, &count, nullptr) == WK_OK && count == 2);
@@ -296,6 +328,35 @@ void test_open_matching_finds() {
         m.directory = temp;
         m.name = name.c_str();
         CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2); /* at any depth */
+
+        /* wk_send_matching: several without WK_MATCH_ALL are their PIDs, nothing sent; with it, each ended. */
+        m = wk_match{};
+        m.name = name.c_str();
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS;
+        const wk_options terminate{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+        const wk_wait_options wait{sizeof(wk_wait_options), 5000, WK_NO_FORCE, 0};
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        t.entry_size = sizeof(wk_process_result);
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &terminate, &wait, nullptr, &entries, &t) == WK_ERR_SEVERAL_MATCHES &&
+              t.count == 2 && entries != nullptr);
+        for (std::uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+            CHECK(entries[i].status == WK_ERR_SEVERAL_MATCHES && entries[i].method_used == 0 &&
+                  entries[i].exited == -1 && (entries[i].pid == a.dwProcessId || entries[i].pid == b.dwProcessId));
+        }
+        wk_free_results(entries);
+        CHECK(WaitForSingleObject(a.hProcess, 0) == WAIT_TIMEOUT && WaitForSingleObject(b.hProcess, 0) == WAIT_TIMEOUT);
+        m.flags |= WK_MATCH_ALL;
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &terminate, &wait, nullptr, &entries, &t) == WK_OK && t.count == 2 &&
+              entries != nullptr);
+        for (std::uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+            CHECK(entries[i].status == WK_OK && entries[i].method_used == WK_METHOD_TERMINATE &&
+                  entries[i].exited == 1);
+        }
+        wk_free_results(entries);
+        CHECK(WaitForSingleObject(a.hProcess, 0) == WAIT_OBJECT_0 &&
+              WaitForSingleObject(b.hProcess, 0) == WAIT_OBJECT_0);
     }
     for (PROCESS_INFORMATION* child : {&a, &b}) {
         if (child->hProcess != nullptr) {
@@ -1360,7 +1421,8 @@ void test_every_status_has_text() {
                              WK_ERR_BUFFER_TOO_SMALL,
                              WK_ERR_CANCELLED,
                              WK_ERR_PROTECTED_MATCH,
-                             WK_ERR_ANCESTORS_UNKNOWN};
+                             WK_ERR_ANCESTORS_UNKNOWN,
+                             WK_ERR_SEVERAL_MATCHES};
     std::vector<std::string> seen;
     for (const wk_status status : all) {
         const std::string text = wk_status_string(status);
