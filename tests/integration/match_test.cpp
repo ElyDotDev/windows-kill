@@ -326,6 +326,11 @@ void test_one_wait(const std::wstring& tag, const std::wstring& gui_child) {
     for (int i = 0; i < kCount; ++i) {
         CHECK(has(out, " " + std::to_string(pids[i])) && !refused(i));
     }
+    /* -0 sends nothing, so it keeps the command line's own search: the same refusal and PIDs. */
+    CHECK(run_cli(L"-0 --name=" + name, out) == 9 && has(out, "Error: 3 processes match:"));
+    for (int i = 0; i < kCount; ++i) {
+        CHECK(has(out, " " + std::to_string(pids[i])));
+    }
 
     ULONGLONG began = GetTickCount64();
     CHECK(run_cli(L"-SIGTERM --name=" + name + L" --all --wait=3000", out) == 8);

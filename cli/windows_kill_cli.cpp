@@ -1121,18 +1121,14 @@ int report_single(const wk_process_result& result, uint32_t pid, wk_signal sig, 
     return code;
 }
 
-/* One send, and --wait: wk_send_wait, or wk_send_wait_handle for a process a search found. Returns the exit code. */
-int run_single(uint32_t pid, void* process, wk_signal sig, const wk_options& opts, bool wait_requested,
-               unsigned long wait_ms, long force_after_ms) {
+/* One send to a PID, and --wait (wk_send_wait). Returns the exit code. */
+int run_single(uint32_t pid, wk_signal sig, const wk_options& opts, bool wait_requested, unsigned long wait_ms,
+               long force_after_ms) {
     /* With --wait, the library holds the process from before the send and waits on that same handle. */
     const wk_wait_options wait = wait_options(wait_requested, wait_ms, force_after_ms);
     wk_process_result result{};
     /* Its status is in the result as well, which is read by report_single. */
-    if (process != nullptr) {
-        static_cast<void>(wk_send_wait_handle(process, sig, &opts, &wait, nullptr, &result));
-    } else {
-        static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
-    }
+    static_cast<void>(wk_send_wait(pid, sig, &opts, &wait, nullptr, &result));
     return report_single(result, pid, sig, wait_requested, wait_ms, force_after_ms);
 }
 
@@ -1361,11 +1357,11 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         }
         const int one =
             sent ? report_single(sent.get()[i], pids[i], how.sig, how.wait_requested, how.wait_ms, how.force_after_ms)
-            : how.sig == 0             ? run_exists(pids[i])
-            : how.tree || how.children ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt,
-                                                  how.wait_requested, how.wait_ms, how.force_after_ms)
-                                       : run_single(pids[i], handles[i], how.sig, how.opts, how.wait_requested,
-                                                    how.wait_ms, how.force_after_ms);
+            : how.sig == 0 ? run_exists(pids[i])
+            : how.tree || how.children
+                ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt, how.wait_requested,
+                           how.wait_ms, how.force_after_ms)
+                : run_single(pids[i], how.sig, how.opts, how.wait_requested, how.wait_ms, how.force_after_ms);
         if (code == kOk && one != kOk) {
             code = one;
         }
@@ -1782,7 +1778,7 @@ int run(int argc, char* argv[]) {
         return kUsage;
 #endif
     }
-    return run_single(pid, nullptr, signal->sig, opts, wait_requested, wait_ms, force_after_ms);
+    return run_single(pid, signal->sig, opts, wait_requested, wait_ms, force_after_ms);
 }
 
 } // namespace
