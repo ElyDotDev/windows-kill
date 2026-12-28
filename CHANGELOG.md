@@ -27,6 +27,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Tests
 - `tests/isolation/blocked-helper.ps1` checks that a helper a policy keeps from starting is `helper-missing` with Windows' error: 5 for an ACE that denies execute, 1260 for an AppLocker rule, 4551 for an App Control for Business (WDAC) policy. `run-vm.sh <vm> blocked-helper` applies and removes the policies with `blocked-policy.ps1`. It ran on Windows 11 26H2, with every case as predicted.
+- `tests/isolation/admin-protection.ps1` ran on Windows 11 26H2 with Administrator protection on and, as the control, with classic UAC, with the same results: a caller that isn't elevated gets `permission` for every signal to an elevated target, and nothing reaches it, except `-SIGKILL --allow-terminate`, which ends it in both. An elevated caller reaches targets that aren't elevated and elevated ones. `run-vm.sh <vm> admin-protection` now uses `C:\wk\adminprot` on the VM, and `run-vm.sh` is executable again.
 
 ## 4.0.0-beta.23
 

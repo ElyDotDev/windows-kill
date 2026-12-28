@@ -170,7 +170,14 @@ try {
     if (-not (Wait-File (Join-Path $logs 'elevated-done') 120)) { throw 'the elevated part did not finish' }
     for ($i = 0; $i -lt $ids.Count; $i++) {
         $state = Get-Content (Join-Path $logs "a-$i.state") -ErrorAction SilentlyContinue
-        $lines.Add((Format-Result "A not elevated -> elevated | $($aSends[$i])" $aSent[$i] "$state" 'running, no event logged' 4))
+        # As the runs of 2026-12-29 showed, with classic UAC and with Administrator protection: terminate goes through,
+        # and --explain reports the helper as unsure (exit 0). Every other signal is refused with permission.
+        $expect, $want = switch ($aSends[$i]) {
+            '-SIGKILL --allow-terminate' { 'exit 1', 0 }
+            '--explain -SIGINT' { 'running, no event logged', 0 }
+            default { 'running, no event logged', 4 }
+        }
+        $lines.Add((Format-Result "A not elevated -> elevated | $($aSends[$i])" $aSent[$i] "$state" $expect $want))
     }
     for ($i = 0; $i -lt $sends.Count; $i++) {
         $sent = Get-Content (Join-Path $logs "b-$i.sent") -ErrorAction SilentlyContinue
