@@ -574,9 +574,9 @@ _on_trace = _TRACE_FN(_deliver)
 _on_trace_address = ctypes.cast(_on_trace, ctypes.c_void_p).value
 
 
-def set_helper_timeout(ms: int) -> int:
-    """wk_set_helper_timeout: its status."""
-    return int(library().set_helper_timeout(ms))
+def set_helper_timeout(ms: int) -> None:
+    """wk_set_helper_timeout, with ms in its range."""
+    library().set_helper_timeout(ms)
 
 
 def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:

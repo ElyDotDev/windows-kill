@@ -1405,8 +1405,8 @@ def set_helper_timeout(seconds: float | None) -> None:
     sends that start after this returns. The library's wk_set_helper_timeout (added in 4.0.0b24). Off Windows nothing
     runs a helper, and this only checks seconds."""
     ms = 0 if seconds is None else _check_ms("helper_timeout", seconds, _MAX_CLOSE_END_MS, min_ms=1)
-    if _IS_WINDOWS and _native.set_helper_timeout(ms) != 0:
-        raise ValueError(f"The helper_timeout option must be from 0.001 to 3600 seconds. Received {seconds}")
+    if _IS_WINDOWS:
+        _native.set_helper_timeout(ms)  # in the library's range: checked above
 
 
 _CHECK_NAMES: tuple[KillCheck, ...] = ("not-tried", "passed", "unsure", "refused")
