@@ -12,6 +12,7 @@ import {
   killTree,
   killTreeSync,
   MatchedProcess,
+  setHelperTimeout,
   setTrace,
   stopService,
   stopServiceSync,
@@ -39,6 +40,7 @@ interface WindowsKillModule {
   killTree: typeof killTree;
   killTreeSync: typeof killTreeSync;
   MatchedProcess: typeof MatchedProcess;
+  setHelperTimeout: typeof setHelperTimeout;
   setTrace: typeof setTrace;
   stopService: typeof stopService;
   stopServiceSync: typeof stopServiceSync;
@@ -57,6 +59,7 @@ const cjs: WindowsKillModule = Object.assign(windowsKill, {
   killTree,
   killTreeSync,
   MatchedProcess,
+  setHelperTimeout,
   setTrace,
   stopService,
   stopServiceSync,

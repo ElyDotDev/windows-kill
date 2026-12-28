@@ -73,8 +73,8 @@ extern "C" {
  * too, but there the library fills the struct and the program only reads it (see its struct_size).
  *   - Values never change meaning or get reused, removed ones included.
  * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
- * send can take up to the helper timeout (10 s), plus close_end_ms for WK_SIGCLOSE. They start and
- * wait for processes, so never call them from DllMain or with the loader lock held.
+ * send can take up to the helper timeout (10 s unless wk_set_helper_timeout changed it), plus close_end_ms for
+ * WK_SIGCLOSE. They start and wait for processes, so never call them from DllMain or with the loader lock held.
  */
 
 /*
@@ -580,6 +580,20 @@ WK_API const char* WK_CALL wk_version_string(void);
  * writers.
  */
 WK_API wk_status WK_CALL wk_set_helper_dir(const wchar_t* directory);
+
+/*
+ * How long a send waits for a helper executable: from starting it until it answers with its exit code, which comes
+ * once it has sent the event or given up. A helper that hasn't answered by then is ended, and the send returns
+ * WK_ERR_SYSTEM with win32_error ERROR_TIMEOUT (1460); no other method runs, as the event may have gone out. With
+ * close_end_ms (WK_SIGCLOSE), the helper waits that long on purpose, and close_end_ms is added to this timeout.
+ * `ms` is in milliseconds, from 1 to WK_CLOSE_END_MS_MAX (one hour); 0 goes back to the default, 10000. Returns WK_OK,
+ * or WK_ERR_INVALID_ARGUMENT above WK_CLOSE_END_MS_MAX (nothing changes then). It applies to the whole process, and
+ * to sends that start after it returns; a helper already running keeps the timeout it started with. Works off Windows
+ * too, where no helper runs. Added in 4.0.0-beta.24.
+ *
+ * Threads: like wk_set_helper_dir, it can be called at any time, from any thread, also while other threads send.
+ */
+WK_API wk_status WK_CALL wk_set_helper_timeout(uint32_t ms);
 
 /*
  * The debug trace (WK_FLAG_DEBUG_TRACE) in a callback instead of on stderr, for a program that has none to look at,

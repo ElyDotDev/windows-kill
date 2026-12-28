@@ -28,6 +28,12 @@ std::uint32_t module_directory(std::wstring& out);
  */
 bool set_helper_directory(const wchar_t* directory);
 
+/* wk_set_helper_timeout: false above WK_CLOSE_END_MS_MAX; 0 is the default (kHelperTimeoutMs). Portable. */
+bool set_helper_timeout(std::uint32_t ms);
+
+/* How long run_helper waits for a helper before ending it, as wk_set_helper_timeout set it. */
+std::uint32_t helper_timeout_ms();
+
 /*
  * The check set_helper_directory makes: a drive path ("C:\...") or a UNC path with a server and a share
  * ("\\server\share..."), under 32767 characters. Portable, so it can be tested and fuzzed anywhere.

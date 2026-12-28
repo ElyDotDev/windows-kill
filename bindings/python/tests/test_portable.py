@@ -211,6 +211,34 @@ def test_set_trace_gives_each_line_to_the_callback_and_drops_an_exception(monkey
         wk.set_trace("print")  # type: ignore[arg-type]
 
 
+def test_set_helper_timeout_passes_milliseconds_and_refuses_what_the_library_would(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+
+    def set_helper_timeout(ms: int) -> int:
+        calls.append(ms)
+        return 0
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "library", lambda: types.SimpleNamespace(set_helper_timeout=set_helper_timeout))
+    wk.set_helper_timeout(2.5)
+    wk.set_helper_timeout(0.0001)  # rounded up, never to 0
+    wk.set_helper_timeout(3600)
+    wk.set_helper_timeout(None)  # the default again
+    assert calls == [2500, 1, 3_600_000, 0]
+    for bad in (3600.001, 0, -1, math.nan):
+        with pytest.raises(ValueError, match="helper_timeout"):
+            wk.set_helper_timeout(bad)
+    for wrong in ("10", True):
+        with pytest.raises(TypeError):
+            wk.set_helper_timeout(wrong)  # type: ignore[arg-type]
+    assert len(calls) == 4  # nothing refused reached the library
+    monkeypatch.setattr(_api, "_IS_WINDOWS", False)
+    wk.set_helper_timeout(5)
+    assert len(calls) == 4
+
+
 def test_an_explanation_is_what_the_library_filled_in(monkeypatch: pytest.MonkeyPatch) -> None:
     header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
     size = re.search(r"#define WK_EXPLANATION_SIZE_4_0 (\d+)u", header)
@@ -1506,12 +1534,22 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
     assert main(["-SIGINT", "--force-after=100", "1236"]) == 0  # a wait 5 s past the force, as the C tool's
     assert calls[-1]["force_after"] == 0.1
     assert calls[-1]["wait"] == 5.1
+    timeouts: list[float] = []
+    monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
+    assert main(["-SIGINT", "--helper-timeout=30000", "1236"]) == 0
+    assert timeouts == [30.0]
     count = len(calls)
+    assert main(["-SIGINT", "--helper-timeout=0", "1236"]) == 1
+    assert main(["-SIGINT", "--helper-timeout=3600001", "1236"]) == 1
+    assert main(["-0", "--helper-timeout=500", "1236"]) == 1
     assert main(["-SIGCLOSE", "--close-ends-process=0", "1236"]) == 1
     assert main(["-SIGINT", "--end-batch-prompt", "1236"]) == 1
     assert len(calls) == count  # refused before anything is sent
     err = capsys.readouterr().err
     assert "Invalid --close-ends-process=0" in err
+    assert "Invalid --helper-timeout=0" in err
+    assert "-0 only checks that the process exists" in err
+    assert timeouts == [30.0]
     assert "--end-batch-prompt is for --tree and --descendants-only." in err
 
 

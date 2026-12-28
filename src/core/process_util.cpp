@@ -1,6 +1,9 @@
 #include "process_util.hpp"
 
+#include <atomic>
 #include <cstring>
+
+#include "windows_kill.h"
 
 #include "../common/helper_codes.hpp"
 #include "../common/function_cast.hpp"
@@ -38,6 +41,22 @@ bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, 
 }
 
 bool g_self_helper = false;
+
+namespace {
+std::atomic<std::uint32_t> g_helper_timeout_ms{wk::common::kHelperTimeoutMs};
+} // namespace
+
+bool set_helper_timeout(std::uint32_t ms) {
+    if (ms > WK_CLOSE_END_MS_MAX) {
+        return false;
+    }
+    g_helper_timeout_ms.store(ms == 0 ? wk::common::kHelperTimeoutMs : ms);
+    return true;
+}
+
+std::uint32_t helper_timeout_ms() {
+    return g_helper_timeout_ms.load();
+}
 
 } // namespace wk::core
 
@@ -776,7 +795,7 @@ HelperResult run_helper(HelperProgram program, const std::wstring& args, std::ui
     const UniqueHandle helper_thread{info.hThread};
     const UniqueHandle helper{info.hProcess};
 
-    if (WaitForSingleObject(helper.get(), wk::common::kHelperTimeoutMs + extra_wait_ms) != WAIT_OBJECT_0) {
+    if (WaitForSingleObject(helper.get(), helper_timeout_ms() + extra_wait_ms) != WAIT_OBJECT_0) {
         /* A stuck helper must not hang the caller. End it and report the timeout. */
         /* Best effort: the result is a timeout whether or not these succeed. */
         (void)TerminateProcess(helper.get(), 1);

@@ -378,7 +378,7 @@ public final class KillOptions {
     }
 
     /** Whole milliseconds, rounded up, so a positive time is never 0. */
-    private static long ms(Duration d, long max, String name) {
+    static long ms(Duration d, long max, String name) {
         if (d.isNegative() || d.compareTo(Duration.ofMillis(max)) > 0) {
             throw new IllegalArgumentException("windows-kill: " + name + " must be 0 to " + max + " ms: " + d);
         }
