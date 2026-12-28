@@ -24,6 +24,9 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | Parameter | |
 | --- | --- |
 | `-Id` | The process ID, 1 to 4294967295 (since 4.0.0-beta.23; before, at most `[int]::MaxValue`). Objects from `Get-Process` bind from the pipeline. |
+| `-Name`, `-Port`, `-Path`, `-Directory`, `-CommandLine` | Instead of `-Id`, a search (added in 4.0.0-beta.24): the processes whose program has this file name with its extension (`node.exe`, not `Get-Process`'s `node`), that listen on this TCP port, whose program is at this full path or in this folder at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`), or whose command line contains this text. A process must match each one given; case is ignored, with no wildcards. Never `windows-kill` itself, a program that started it, or PID 0 or 4: if one of them matches, nothing is sent (a search by `-CommandLine` skips them instead). The command line's `--name`, `--port`, `--path`, `--directory` and `--command-line`. |
+| `-All` | Signals every process a search finds. Without it, several matches are refused, and nothing is sent. |
+| `-AllowUnknownAncestors` | Searches even when who started `windows-kill` can't be told (under Git Bash, whose launcher may have exited). Without it, such a search is refused, and nothing is sent. |
 | `-Signal` | `SIGINT` (Ctrl+C), `SIGBREAK` (Ctrl+Break), `SIGCLOSE` (the console close), `SIGSHUTDOWN` (the shutdown event, as when Windows shuts down: .NET apps on the Generic Host stop gracefully on it), `SIGTERM` (the default: asks the app to close, as clicking X would) or `SIGKILL` (ends it at once). |
 | `-Tree` | Signals the process and all its descendants, deepest first: for a program started through `cmd /c`, `npm run` or a file watcher. A process started after they were listed isn't signaled, but when its parent is ended by force (`SIGKILL` or `-ForceAfter`), it is ended too (since 4.0.0-beta.22); such processes come after the given process in `Processes`. A `cmd.exe` with children is skipped for Ctrl+C and Ctrl+Break, so it doesn't ask "Terminate batch job?"; if a child of it ends by Ctrl+C it asks all the same, and `-EndBatchPrompt` ends it then (not for an interactive `cmd.exe`, which it would close). Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/develop/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). |
 | `-DescendantsOnly` | Signals only its descendants. |
@@ -40,6 +43,13 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 | `-Trace` | Shows each delivery attempt: on the information stream (`6>` redirects it), or in the error's message when the command fails. Each line is a record of its own, tagged `WindowsKill.Trace`: `-InformationVariable lines` collects them, and `$lines.MessageData` has the text. The lines come once the command line has ended, as its output does. Added in 4.0.0-beta.22. |
 
 It supports `-WhatIf` and `-Confirm`.
+
+A search gives one result, `WindowsKill.SearchResult`: `ListStatus` (`ok`, or why nothing was sent: `several-matches`, `protected-match`, `ancestors-unknown`, `no-such-process`, `permission`), `Matches` (the PIDs found), `Unopened`, `Results` (one `WindowsKill.KillResult` per process, or `WindowsKill.KillTreeResult` with `-Tree`) and `Ok`. A refused search is an error with the ID `WindowsKill.Exit9` and the category `InvalidOperation`, its result as the target object.
+
+```powershell
+Send-ProcessSignal -Port 3000 -Signal SIGINT -Wait 10
+Send-ProcessSignal -CommandLine '--my-worker' -All -Signal SIGINT -Wait 10
+```
 
 Each process gives a result object (`WindowsKill.KillResult`, or `WindowsKill.KillTreeResult` with `-Tree` and `-DescendantsOnly`, whose `Processes` lists each one): `Ok`, `Pid`, `Signal`, `Method`, `Exited`, `Forced` and more, the same fields as the npm and Python packages' results. A failure is a non-terminating error whose `TargetObject` is that result; add `-ErrorAction Stop` to stop on it. The error category says what went wrong: `ObjectNotFound` (no such process), `PermissionDenied`, `OperationTimeout` (still running after `-Wait`), `InvalidArgument`.
 
