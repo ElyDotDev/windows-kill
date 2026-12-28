@@ -27,11 +27,16 @@
  * EnumWindows sees only the caller's own desktop, so a GUI program in another session (sent from a service, SSH or a
  * scheduled task in session 0) shows no window at all: that is WK_REASON_OTHER_SESSION, also with
  * WK_FLAG_ALLOW_THREAD_QUIT.
+ *
+ * user32 is loaded only here, on the first WK_SIGTERM, so a process with Win32k turned off can still use the library.
+ * There it doesn't load: a console program still gets its close event, and any other is WK_REASON_NO_WINDOW, with the
+ * load's error in win32_error.
  */
 #include "strategies.hpp"
 
 #include "process_util.hpp"
 
+#include "../common/function_cast.hpp"
 #include "../common/unique_handle.hpp"
 
 #if defined(_WIN32)
@@ -48,6 +53,65 @@
 namespace wk::core {
 
 namespace {
+
+/*
+ * user32, loaded on first use instead of imported: a process with Win32k turned off (an mxc sandbox, say) can't load
+ * it, and as an import it would stop the library, the command line and their caller from starting at all. Only this
+ * method calls it, and only for WK_SIGTERM. Loaded once, from System32 only, and kept loaded.
+ */
+struct User32 {
+    DWORD error = 0; /* why it couldn't be loaded; 0 once every function below is there */
+    decltype(&::EnumWindows) enum_windows = nullptr;
+    decltype(&::GetWindowThreadProcessId) get_window_thread_process_id = nullptr;
+    decltype(&::IsWindowVisible) is_window_visible = nullptr;
+    decltype(&::GetWindow) get_window = nullptr;
+    decltype(&::GetClassNameW) get_class_name = nullptr;
+    decltype(&::PostMessageW) post_message = nullptr;
+    decltype(&::SendMessageTimeoutW) send_message_timeout = nullptr;
+    decltype(&::SendNotifyMessageW) send_notify_message = nullptr;
+    decltype(&::PostThreadMessageW) post_thread_message = nullptr;
+    decltype(&::GetThreadDesktop) get_thread_desktop = nullptr;
+    decltype(&::SetThreadDesktop) set_thread_desktop = nullptr;
+    decltype(&::PeekMessageW) peek_message = nullptr;
+    decltype(&::MsgWaitForMultipleObjects) msg_wait_for_multiple_objects = nullptr;
+};
+
+template <typename Fn> bool find(HMODULE module, const char* name, Fn& fn) {
+    fn = wk::common::function_cast<Fn>(GetProcAddress(module, name));
+    return fn != nullptr;
+}
+
+User32 g_user32;                                 /* filled once, by load_user32 */
+INIT_ONCE g_user32_once = INIT_ONCE_STATIC_INIT; /* at the first WK_SIGTERM, never while the library loads */
+
+BOOL CALLBACK load_user32(PINIT_ONCE /*once*/, PVOID /*parameter*/, PVOID* /*context*/) {
+    User32& u = g_user32;
+    const HMODULE module = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const bool all = module != nullptr && find(module, "EnumWindows", u.enum_windows) &&
+                     find(module, "GetWindowThreadProcessId", u.get_window_thread_process_id) &&
+                     find(module, "IsWindowVisible", u.is_window_visible) && find(module, "GetWindow", u.get_window) &&
+                     find(module, "GetClassNameW", u.get_class_name) && find(module, "PostMessageW", u.post_message) &&
+                     find(module, "SendMessageTimeoutW", u.send_message_timeout) &&
+                     find(module, "SendNotifyMessageW", u.send_notify_message) &&
+                     find(module, "PostThreadMessageW", u.post_thread_message) &&
+                     find(module, "GetThreadDesktop", u.get_thread_desktop) &&
+                     find(module, "SetThreadDesktop", u.set_thread_desktop) &&
+                     find(module, "PeekMessageW", u.peek_message) &&
+                     find(module, "MsgWaitForMultipleObjects", u.msg_wait_for_multiple_objects);
+    if (!all) {
+        u.error = GetLastError();
+        if (u.error == 0) {
+            u.error = ERROR_DLL_INIT_FAILED;
+        }
+    }
+    return TRUE;
+}
+
+/* Callers past check() may assume it loaded: check() finds no window to act on otherwise. */
+const User32& user32() {
+    (void)InitOnceExecuteOnce(&g_user32_once, load_user32, nullptr, nullptr); /* load_user32 can't fail */
+    return g_user32;
+}
 
 struct Scan {
     DWORD pid;
@@ -70,7 +134,7 @@ bool is_console_or_ime_class(const wchar_t* class_name) {
 /* Whether SIGTERM closes this window: one of the target's own. */
 bool takes_close(HWND window, DWORD pid) {
     DWORD owner = 0;
-    GetWindowThreadProcessId(window, &owner);
+    user32().get_window_thread_process_id(window, &owner);
     if (owner != pid) {
         return false;
     }
@@ -78,7 +142,7 @@ bool takes_close(HWND window, DWORD pid) {
      * Only visible windows with no owner are the app's own windows, as taskkill uses. Hidden
      * windows (COM's, for example) and owned dialogs are internal to the app, so they are not closed.
      */
-    if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) != nullptr) {
+    if (!user32().is_window_visible(window) || user32().get_window(window, GW_OWNER) != nullptr) {
         return false;
     }
     /*
@@ -88,7 +152,7 @@ bool takes_close(HWND window, DWORD pid) {
      * method can use.
      */
     wchar_t class_name[64] = {0};
-    GetClassNameW(window, class_name, 64);
+    user32().get_class_name(window, class_name, 64);
     return !is_console_or_ime_class(class_name);
 }
 
@@ -104,7 +168,7 @@ BOOL CALLBACK post_close(HWND window, LPARAM lparam) {
         return TRUE;
     }
     ++scan->owned;
-    if (PostMessageW(window, WM_CLOSE, 0, 0)) {
+    if (user32().post_message(window, WM_CLOSE, 0, 0)) {
         ++scan->posted;
     } else {
         scan->error = GetLastError();
@@ -128,16 +192,16 @@ struct HiddenScan {
 BOOL CALLBACK collect_window(HWND window, LPARAM lparam) {
     HiddenScan* scan = reinterpret_cast<HiddenScan*>(lparam);
     DWORD owner = 0;
-    GetWindowThreadProcessId(window, &owner);
+    user32().get_window_thread_process_id(window, &owner);
     if (owner != scan->pid) {
         return TRUE;
     }
     wchar_t class_name[64] = {0};
-    GetClassNameW(window, class_name, 64);
+    user32().get_class_name(window, class_name, 64);
     if (is_console_or_ime_class(class_name)) {
         return TRUE;
     }
-    if (IsWindowVisible(window)) {
+    if (user32().is_window_visible(window)) {
         scan->visible = true;
     }
     try {
@@ -156,7 +220,7 @@ Outcome end_session_round(DWORD pid, DWORD caller, const HiddenScan& scan, ULONG
        and the caller only answers messages while it waits, it doesn't run a query of its own. */
     const auto still_its = [pid, caller](HWND window) {
         DWORD owner = 0;
-        return GetWindowThreadProcessId(window, &owner) != caller && owner == pid;
+        return user32().get_window_thread_process_id(window, &owner) != caller && owner == pid;
     };
     /* Each window gets what is left of the round's time; one that doesn't answer in it counts as a no.
        sent says whether the message went out at all (no time left, or not its window: it didn't). */
@@ -174,8 +238,8 @@ Outcome end_session_round(DWORD pid, DWORD caller, const HiddenScan& scan, ULONG
         }
         sent = true;
         SetLastError(0); /* so a failure doesn't report an older error */
-        return SendMessageTimeoutW(window, message, wparam, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
-                                   static_cast<UINT>(deadline - now), &answer) != 0;
+        return user32().send_message_timeout(window, message, wparam, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG,
+                                             static_cast<UINT>(deadline - now), &answer) != 0;
     };
     std::vector<HWND> asked;
     std::vector<HWND> late; /* the query may have reached it, but no answer came in time */
@@ -209,12 +273,12 @@ Outcome end_session_round(DWORD pid, DWORD caller, const HiddenScan& scan, ULONG
        late one hears it's off once its handler returns. Nothing here needs the answer. */
     for (const HWND window : asked) {
         if (still_its(window)) {
-            SendNotifyMessageW(window, WM_ENDSESSION, agreed ? TRUE : FALSE, ENDSESSION_CLOSEAPP);
+            user32().send_notify_message(window, WM_ENDSESSION, agreed ? TRUE : FALSE, ENDSESSION_CLOSEAPP);
         }
     }
     for (const HWND window : late) {
         if (still_its(window)) {
-            SendNotifyMessageW(window, WM_ENDSESSION, FALSE, ENDSESSION_CLOSEAPP);
+            user32().send_notify_message(window, WM_ENDSESSION, FALSE, ENDSESSION_CLOSEAPP);
         }
     }
     if (asked.empty()) {
@@ -242,7 +306,7 @@ struct WorkerStart {
 
 void run_end_session_job(WorkerStart& start) {
     EndSessionJob& job = *start.job;
-    if (job.desktop != nullptr && !SetThreadDesktop(job.desktop)) {
+    if (job.desktop != nullptr && !user32().set_thread_desktop(job.desktop)) {
         job.outcome = {Attempt::Failed, GetLastError()};
     } else {
         job.outcome = end_session_round(job.scan.pid, job.caller, job.scan, job.deadline);
@@ -296,7 +360,7 @@ Outcome thread_quit(const Request& request) {
         if (GetProcessIdOfThread(thread.get()) != request.pid) {
             continue; /* exited, and its ID reused before it was opened */
         }
-        if (PostThreadMessageW(entry.th32ThreadID, WM_QUIT, 0, 0)) {
+        if (user32().post_thread_message(entry.th32ThreadID, WM_QUIT, 0, 0)) {
             ++posted;
         } else if (GetLastError() != ERROR_INVALID_THREAD_ID) { /* that one: no message queue */
             error = GetLastError();
@@ -321,7 +385,7 @@ Outcome end_session(const Request& request, HiddenScan scan) {
     try {
         /* GetThreadDesktop's handle is not ours to close. */
         job = std::make_shared<EndSessionJob>(EndSessionJob{std::move(scan), GetCurrentThreadId(),
-                                                            GetThreadDesktop(GetCurrentThreadId()), deadline,
+                                                            user32().get_thread_desktop(GetCurrentThreadId()), deadline,
                                                             wk::common::UniqueHandle{}, wk::common::UniqueHandle{}});
         for_worker = std::make_unique<WorkerStart>(WorkerStart{job, nullptr});
     } catch (const std::bad_alloc&) {
@@ -365,12 +429,12 @@ Outcome end_session(const Request& request, HiddenScan scan) {
     DWORD woke = WAIT_OBJECT_0 + 1;
     while (woke == WAIT_OBJECT_0 + 1) {
         MSG message;
-        (void)PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); /* runs the sent ones */
+        (void)user32().peek_message(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE); /* runs the sent ones */
         const ULONGLONG now = GetTickCount64();
         /* At the limit, one last look: the outcome may have come in while a callback of the caller's ran. */
-        woke = now >= give_up
-                   ? WaitForSingleObject(done, 0)
-                   : MsgWaitForMultipleObjects(1, &done, FALSE, static_cast<DWORD>(give_up - now), QS_SENDMESSAGE);
+        woke = now >= give_up ? WaitForSingleObject(done, 0)
+                              : user32().msg_wait_for_multiple_objects(
+                                    1, &done, FALSE, static_cast<DWORD>(give_up - now), QS_SENDMESSAGE);
     }
     if (woke != WAIT_OBJECT_0) {
         /* A query may have gone out, and its outcome isn't known: no other method runs. */
@@ -384,7 +448,7 @@ enum class Ask { Windows, CloseEvent, EndSession, ThreadQuit };
 
 /* The hidden windows of a GUI or background program, and what may be sent to it. `scan` is filled. */
 Outcome check_hidden(const Request& request, Ask& ask, HiddenScan& scan) {
-    EnumWindows(collect_window, reinterpret_cast<LPARAM>(&scan));
+    user32().enum_windows(collect_window, reinterpret_cast<LPARAM>(&scan));
     if (scan.out_of_memory) {
         return {Attempt::Failed, ERROR_NOT_ENOUGH_MEMORY};
     }
@@ -418,8 +482,12 @@ Outcome check(const Request& request, Ask& ask, HiddenScan& hidden) {
     if (request.sig != WK_SIGTERM) {
         return {Attempt::NotAttempted, 0, WK_REASON_NOT_SUPPORTED};
     }
+    /* Without user32 (Win32k turned off here) no window shows: a console program still gets its close event. */
+    const DWORD no_user32 = user32().error;
     Scan scan{request.pid, 0, 0, 0};
-    EnumWindows(count_close, reinterpret_cast<LPARAM>(&scan));
+    if (no_user32 == 0) {
+        user32().enum_windows(count_close, reinterpret_cast<LPARAM>(&scan));
+    }
     if (scan.owned != 0) {
         ask = Ask::Windows;
         return {Attempt::Requested, 0};
@@ -437,7 +505,9 @@ Outcome check(const Request& request, Ask& ask, HiddenScan& hidden) {
         console = is_console_program(process.get());
     }
     if (!console) {
-        return check_hidden(request, ask, hidden);
+        /* A GUI program's windows, and WM_QUIT to its threads, are out of reach of a process without Win32k. */
+        return no_user32 != 0 ? Outcome{Attempt::NotAttempted, no_user32, WK_REASON_NO_WINDOW}
+                              : check_hidden(request, ask, hidden);
     }
     if ((request.methods & WK_METHOD_KERNEL32_LOOKUP) == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW};
@@ -449,7 +519,7 @@ Outcome check(const Request& request, Ask& ask, HiddenScan& hidden) {
 /* WM_CLOSE to the target's windows. */
 Outcome close_windows(const Request& request) {
     Scan scan{request.pid, 0, 0, 0};
-    EnumWindows(post_close, reinterpret_cast<LPARAM>(&scan));
+    user32().enum_windows(post_close, reinterpret_cast<LPARAM>(&scan));
     if (scan.owned == 0) {
         return {Attempt::NotAttempted, 0, WK_REASON_NO_WINDOW}; /* gone since check() saw it */
     }

@@ -110,10 +110,11 @@ if(BUILD_SHARED_LIBS)
 endif()
 add_library(windows_kill $<TARGET_OBJECTS:wk_core>)
 add_library(windows_kill::windows_kill ALIAS windows_kill)
-# The system libraries the core calls: user32 (window close, WM_QUIT), advapi32 (services, tokens). Named, not left to
-# the toolchain's defaults; a static library passes them on to whatever links it.
+# The system library the core calls: advapi32 (services, tokens). Named, not left to the toolchain's defaults; a static
+# library passes it on to whatever links it. user32 is not linked: window_close.cpp loads it at runtime, so a process with
+# Win32k turned off can start.
 if(WIN32)
-    set(WK_CORE_SYSTEM_LIBS user32 advapi32)
+    set(WK_CORE_SYSTEM_LIBS advapi32)
     target_link_libraries(windows_kill PRIVATE ${WK_CORE_SYSTEM_LIBS})
 endif()
 
