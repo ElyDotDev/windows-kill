@@ -539,6 +539,8 @@ def _prepare(
         exists_check=False,
         unsupported=False,
     )
+    if not tree and (not request.include_root or request.end_batch_prompt):
+        raise ValueError("descendants_only and end_batch_prompt are for kill_tree only")
     if _check_bool("trace", trace):
         request.flags |= _FLAG_TRACE
     if _check_bool("allow_console_wide", allow_console_wide):

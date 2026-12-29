@@ -1817,10 +1817,10 @@ _OPTION_CASES = json.loads((_REPO / "tests" / "vectors" / "options.json").read_t
 
 
 @pytest.mark.parametrize("case", _OPTION_CASES, ids=[case["name"] for case in _OPTION_CASES])
-def test_the_package_checks_its_options_as_the_library_does(case: dict[str, Any]) -> None:
+def test_the_package_checks_its_options_as_the_library_does(
+    case: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Python checks them itself, as it must off Windows, where kill() is os.kill and the library can't load.
-    if case["call"] == "send" and (case.get("descendants_only") or case.get("end_batch_prompt")):
-        pytest.skip("kill() has no tree parameters")
     seconds = {key: None if case.get(key) is None else case[key] / 1000 for key in ("wait_ms", "force_after_ms")}
     options: dict[str, Any] = {
         "wait": seconds["wait_ms"],
@@ -1830,11 +1830,17 @@ def test_the_package_checks_its_options_as_the_library_does(case: dict[str, Any]
         "descendants_only": case.get("descendants_only", False),
         "end_batch_prompt": case.get("end_batch_prompt", False),
     }
+    refused = r"force_after|close_ends_process|allow_console_wide|descendants_only"
     if case["problem"] != "ok":
-        with pytest.raises(ValueError, match=r"force_after|close_ends_process|allow_console_wide"):
+        with pytest.raises(ValueError, match=refused):
             _api._prepare(
                 NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
             )
+        if case["call"] == "send":
+            # kill_matching takes kill()'s options: refused before anything is searched or sent.
+            monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+            with pytest.raises(ValueError, match=refused):
+                wk.kill_matching(case["signal"], name="wk-no-such-process.exe", **options)
         return
     request = _api._prepare(
         NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options

@@ -980,7 +980,11 @@ typedef struct wk_option_check {
      * wk_result.struct_size, with WK_OPTION_CHECK_SIZE_4_0 the smallest size.
      */
     uint32_t struct_size;
-    wk_option_problem problem; /* WK_OPTION_OK, or the first rule found broken: the signal, opts, wait, then a tree's */
+    /*
+     * WK_OPTION_OK, or the first rule found broken, in this order: the signal, `call`, opts, wait, then the rules for
+     * the call (WK_OPTION_TREE_ONLY, WK_OPTION_NOT_FOR_TREE).
+     */
+    wk_option_problem problem;
     /*
      * The wait the send would use: wait_ms as given, or with force_after_ms and WK_NO_WAIT, force_after_ms + 5000 (at
      * most WK_MAX_WAIT). WK_NO_WAIT without a wait (and for a NULL `wait`). Set only when problem is WK_OPTION_OK.
