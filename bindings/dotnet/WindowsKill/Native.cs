@@ -46,6 +46,7 @@ internal static partial class Native
     {
         public uint StructSize, Flags, Port;
         public IntPtr Name, Path, Directory, CommandLine; // UTF-16, NUL-terminated; zero for "any"
+        public IntPtr EnvName, EnvValue; // added in 4.0.0-beta.24, as part of the 4.0 layout
     }
 
     [LibraryImport(Library)]

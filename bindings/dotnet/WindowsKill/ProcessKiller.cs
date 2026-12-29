@@ -445,6 +445,16 @@ public sealed record ProcessMatch
     /// the text is in their command lines too.</summary>
     public string? CommandLine { get; init; }
 
+    /// <summary>A variable in its environment, its name compared as Windows does (case ignored; no = in it). Children
+    /// inherit it, so a program started with MY_JOB=123 is found with what it started. This process and the ones that
+    /// started it are skipped, as for <see cref="CommandLine"/>. A process whose environment can't be read (another
+    /// user's, an elevated one) doesn't match. Needs a 64-bit process on 64-bit Windows: from a 32-bit one it is
+    /// <see cref="KillStatus.System"/>. Added in 4.0.0-beta.24.</summary>
+    public string? EnvName { get; init; }
+
+    /// <summary>With <see cref="EnvName"/>: only where the variable has exactly this value (case counts).</summary>
+    public string? EnvValue { get; init; }
+
     /// <summary>Listens on this TCP port (1 to 65535), IPv4 or IPv6; clients connected to it don't count. 0: any.</summary>
     public int Port { get; init; }
 
@@ -808,12 +818,16 @@ public static class ProcessKiller
     {
         ArgumentNullException.ThrowIfNull(match);
         ArgumentOutOfRangeException.ThrowIfNegative(match.Port);
-        foreach (var (text, name) in new[] { (match.Name, "Name"), (match.Path, "Path"), (match.Directory, "Directory"), (match.CommandLine, "CommandLine") })
+        foreach (var (text, name) in new[]
+        {
+            (match.Name, "Name"), (match.Path, "Path"), (match.Directory, "Directory"), (match.CommandLine, "CommandLine"),
+            (match.EnvName, "EnvName"), (match.EnvValue, "EnvValue"),
+        })
         {
             if (text != null && text.Contains('\0')) // C would read only up to it, and match more
                 throw new ArgumentException("must not contain a NUL", $"{nameof(match)}.{name}");
         }
-        var texts = new[] { match.Name, match.Path, match.Directory, match.CommandLine }
+        var texts = new[] { match.Name, match.Path, match.Directory, match.CommandLine, match.EnvName, match.EnvValue }
             .Select(t => t == null ? IntPtr.Zero : Marshal.StringToHGlobalUni(t)).ToArray();
         try
         {
@@ -826,6 +840,8 @@ public static class ProcessKiller
                 Path = texts[1],
                 Directory = texts[2],
                 CommandLine = texts[3],
+                EnvName = texts[4],
+                EnvValue = texts[5],
             });
         }
         finally

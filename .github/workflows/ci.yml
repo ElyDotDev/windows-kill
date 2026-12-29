@@ -1235,6 +1235,18 @@ jobs:
       - name: The exe the npm command is compared with
         shell: pwsh
         run: Add-Content $env:GITHUB_ENV "WK_CLI_EXE=$env:GITHUB_WORKSPACE\cli-exe\x64\windows-kill.exe"
+      # A search by environment across architectures, which no other job has together: the ARM64 exe reading an x64
+      # (emulated) and an x86 target, and the x64 exe (emulated) reading an ARM64 one.
+      - name: Environment searches across architectures
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($pair in @(@('arm64', 'x64'), @('arm64', 'x86'), @('x64', 'arm64'))) {
+            "windows-kill $($pair[0]), target $($pair[1])"
+            & ./tests/scenarios.ps1 "cli-exe/$($pair[0])/windows-kill.exe" "scenario-targets/$($pair[1])/wk_scenario_target.exe" -Only '^env-'
+            $failed += $LASTEXITCODE
+          }
+          exit $failed
       - name: npm package on x64 Node.js
         working-directory: bindings/node
         shell: pwsh

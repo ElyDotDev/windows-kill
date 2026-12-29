@@ -775,7 +775,8 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
 
 /*
  * Processes found by what they run or do instead of by PID: a program's name, its path or folder, text in its command
- * line, a TCP port it listens on. Added in 4.0.0-beta.22.
+ * line, a TCP port it listens on, a variable in its environment. Added in 4.0.0-beta.22 (the environment in
+ * 4.0.0-beta.24).
  *
  * wk_match.flags: WK_MATCH_ALLOW_UNKNOWN_ANCESTORS searches even when who started the caller can't be told. The walk up
  * from the caller to its ancestors follows each process's parent PID. Git Bash, MSYS2 and Cygwin start a program
@@ -793,9 +794,9 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  */
 #define WK_MATCH_ALL 0x00000002u
 
-/* sizeof(wk_match) in 4.0, the layout struct_size 0 asks for: its pointers make it 28 bytes in a 32-bit program and 48
-   in a 64-bit one. */
-#define WK_MATCH_SIZE_4_0 (sizeof(void*) == 8 ? 48u : 28u)
+/* sizeof(wk_match) in 4.0, the layout struct_size 0 asks for: its pointers make it 36 bytes in a 32-bit program and 64
+   in a 64-bit one (28 and 48 before 4.0.0-beta.24, which added env_name and env_value). */
+#define WK_MATCH_SIZE_4_0 (sizeof(void*) == 8 ? 64u : 36u)
 
 typedef struct wk_match {
     /*
@@ -824,6 +825,27 @@ typedef struct wk_match {
      * A process whose command line can't be read doesn't match.
      */
     const wchar_t* command_line;
+    /*
+     * A variable in its environment: `env_name` alone finds the processes that have it, with `env_value` too only those
+     * where it has exactly that value (case counts). The name is compared as Windows looks it up, case ignored; it
+     * can't contain `=`. Children inherit their parent's environment, so a program started with a variable of its own
+     * (MY_JOB=123) is found with everything it started, without parent PIDs. What is read is the process's Windows
+     * environment as it is now: what it inherited, unless it changed the variable itself (SetEnvironmentVariable;
+     * Node.js's process.env and Python's os.environ do). Git Bash's and MSYS2's own programs (sleep.exe, tail.exe) get
+     * only a few variables in theirs, so they aren't found; node.exe or python.exe started from Git Bash are.
+     *
+     * Windows has no documented way to read another process's environment: it is read from the process's memory (its
+     * PEB's process parameters), which takes PROCESS_VM_READ. A process that refuses it (another user's, an elevated
+     * one from a process that isn't, a protected one) doesn't match, and counts in `unopened` if it matches `name` or
+     * `port`. A console host (conhost.exe, OpenConsole.exe) has the environment of the program that made its console,
+     * and signaling it would end that console: never returned by a search with env_name. A 32-bit process on 64-bit
+     * Windows can't read 64-bit processes' memory: a search with env_name from it is WK_ERR_SYSTEM; use a 64-bit build.
+     * The library never prints or returns what it reads. A value given on a command line (windows-kill --env=, or the
+     * PowerShell module, which runs it) can be seen by other programs on the machine: search by a variable that holds
+     * no secret. Added in 4.0.0-beta.24.
+     */
+    const wchar_t* env_name;
+    const wchar_t* env_value; /* NULL: any value; set only with env_name */
 } wk_match;
 
 /*
@@ -837,9 +859,10 @@ typedef struct wk_match {
  * Never returned: the calling process, its ancestors (its parent, that one's parent, and so on), PID 0 and PID 4
  * (System; Windows' own web server, http.sys, listens on its ports as PID 4). If one of them matches, the call returns
  * WK_ERR_PROTECTED_MATCH and nothing at all, so a search for node.exe from a program that runs in Node.js ends nothing.
- * A search with command_line set skips the calling process and its ancestors instead (not returned, not counted, no
- * WK_ERR_PROTECTED_MATCH): the text searched for is in the caller's own command line, and often in a parent's too
- * (bash -c "...", cmd /c ..., powershell -Command ...). PID 0 and 4 can't match it: their command lines can't be read.
+ * A search with command_line or env_name set skips the calling process and its ancestors instead (not returned, not
+ * counted, no WK_ERR_PROTECTED_MATCH): the text searched for is in the caller's own command line, and often in a
+ * parent's too (bash -c "...", cmd /c ..., powershell -Command ...), and the caller usually inherited the variable it
+ * looks for. PID 0 and 4 can't match either: their command lines and environments can't be read.
  * The same with WK_ERR_ANCESTORS_UNKNOWN when the ancestors can't be told (see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS),
  * whether or not anything matches. The processes on the caller's console are not counted as ancestors: a process the
  * caller's shell started in the background is a usual target.
@@ -849,12 +872,14 @@ typedef struct wk_match {
  * the number needed and nothing left open. No match is WK_OK with `count` 0. More than one without WK_MATCH_ALL is
  * WK_ERR_SEVERAL_MATCHES, with `count` and `unopened` set as for WK_OK and nothing left open (since 4.0.0-beta.24).
  * `unopened`, if not NULL, gets the number of processes that this process can't open (an elevated one, say, or one that
- * refuses SYNCHRONIZE) and that match `name` and `port`, the fields that can be checked without opening them; it is 0
- * for a search with neither. The other outputs are 0 after an error.
+ * refuses SYNCHRONIZE), or whose environment it can't read for a search with env_name, and that match `name` and
+ * `port`, the fields that can be checked without opening them; it is 0 for a search with neither. The other outputs
+ * are 0 after an error.
  *
- * WK_ERR_INVALID_ARGUMENT for a NULL `match`, no field set, a port above 65535, or the struct_size and flags rules
- * above; WK_ERR_SYSTEM if the process list or the TCP table can't be read (iphlpapi.dll is loaded from System32 at the
- * first search by port), and off Windows.
+ * WK_ERR_INVALID_ARGUMENT for a NULL `match`, no field set, a port above 65535, an env_name with `=` in it, an
+ * env_value without env_name, or the struct_size and flags rules above; WK_ERR_SYSTEM if the process list or the TCP
+ * table can't be read (iphlpapi.dll is loaded from System32 at the first search by port), for a search with env_name
+ * from a 32-bit process on 64-bit Windows, and off Windows.
  */
 WK_API wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32_t capacity, uint32_t* count,
                                           uint32_t* unopened);

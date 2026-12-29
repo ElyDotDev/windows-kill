@@ -1,7 +1,7 @@
 # Runs tests/vectors/scenarios.json against the CLI: each scenario's target is started by wk_scenario_target.exe,
 # signaled with windows-kill.exe --json, and the result and exit code compared. Exit code: the failures.
-# Usage: scenarios.ps1 <windows-kill.exe> <wk_scenario_target.exe>
-param([Parameter(Mandatory)] [string] $Cli, [Parameter(Mandatory)] [string] $Target)
+# Usage: scenarios.ps1 <windows-kill.exe> <wk_scenario_target.exe> [-Only <regex of scenario names>]
+param([Parameter(Mandatory)] [string] $Cli, [Parameter(Mandatory)] [string] $Target, [string] $Only = '')
 
 # Stop on a missing or broken file (only here: script-wide, 5.1 would also stop on the CLI's stderr lines).
 $vectors = Get-Content (Join-Path $PSScriptRoot 'vectors/scenarios.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
@@ -9,10 +9,19 @@ $scenarios = @($vectors.scenarios) # a null entry, or no "scenarios" key (@($nul
 if ($scenarios.Count -eq 0 -or @($scenarios | Where-Object { -not $_.name }).Count) {
     'tests/vectors/scenarios.json has no scenarios, or one without a name'; exit 1
 }
+if ($Only) { $scenarios = @($scenarios | Where-Object { $_.name -match $Only }) }
+# A 32-bit windows-kill.exe on 64-bit Windows: a match is refused there (the scenarios' wow64).
+$bytes = [IO.File]::ReadAllBytes($Cli)
+$cliWow64 = [Environment]::Is64BitOperatingSystem -and [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4) -eq 0x14C
 $failures = 0
 $started = @()
 foreach ($s in $scenarios) {
+    # A match: a variable of this run's, which only the target gets (set here around its start, then removed).
+    $envName = "WK_SCENARIO_${PID}_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    $envValue = [guid]::NewGuid().ToString('N')
+    if ($s.call -eq 'match') { Set-Item "env:$envName" $envValue }
     $tpid = [int]((& $Target $s.target) | Select-Object -First 1)
+    if ($s.call -eq 'match') { Remove-Item "env:$envName" }
     $started += $tpid
     $arguments = @('--json')
     if ($s.call -eq 'exists') { $arguments += '-0' } else { $arguments += "-$($s.signal)" }
@@ -22,11 +31,27 @@ foreach ($s in $scenarios) {
     if ($null -ne $s.force_after_ms) { $arguments += "--force-after=$($s.force_after_ms)" }
     if ($s.methods) { $arguments += "--method=$($s.methods)" }
     if ($s.break_if_ctrl_c_ignored) { $arguments += '--break-if-ctrl-c-ignored' }
-    $json = (& $Cli @arguments $tpid 2>$null) -join ''
+    $arguments += $(if ($s.call -eq 'match') { "--env=$envName=$envValue", '--all' } else { $tpid })
+    $json = (& $Cli @arguments 2>$null) -join ''
     $code = $LASTEXITCODE
     $wrong = @()
     try { $r = $json | ConvertFrom-Json -ErrorAction Stop } catch { $r = $null }
     if ($null -eq $r) { $wrong += "no JSON result: '$json'" }
+    if ($s.call -eq 'match') {
+        if ($cliWow64 -and $s.wow64) {
+            if ($r.list_status -ne $s.wow64) { $wrong += "list_status $($r.list_status), not $($s.wow64)" }
+        } else {
+            if ($s.PSObject.Properties.Name -contains 'cli_exit' -and $code -ne $s.cli_exit) { $wrong += "exit $code, not $($s.cli_exit)" }
+            if ($r.list_status -ne $s.status) { $wrong += "list_status $($r.list_status), not $($s.status)" }
+            if ("$($r.ok)" -ne "$($s.ok)") { $wrong += "ok $($r.ok), not $($s.ok)" }
+            if ("$(@($r.matches) -join ',')" -ne "$tpid") { $wrong += "matches $(@($r.matches) -join ','), not the target $tpid" }
+            foreach ($p in $r.results) {
+                if (-not $p.ok -or $p.exited -ne $true) { $wrong += "process $($p.pid): ok $($p.ok), exited $($p.exited)" }
+            }
+        }
+        if ($wrong) { $failures++; "FAIL $($s.name): $($wrong -join '; ') ($json)" } else { "ok   $($s.name)" }
+        continue
+    }
     if ($s.PSObject.Properties.Name -contains 'cli_exit' -and $code -ne $s.cli_exit) { $wrong += "exit $code, not $($s.cli_exit)" }
     $actual = @{
         ok = $r.ok; status = $r.status; method = $r.method; exited = $r.exited; forced = $r.forced

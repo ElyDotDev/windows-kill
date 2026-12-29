@@ -249,8 +249,8 @@ func (m *Matches) Close() {
 }
 
 type match struct {
-	structSize, flags, port            uint32
-	name, path, directory, commandLine *uint16
+	structSize, flags, port                               uint32
+	name, path, directory, commandLine, envName, envValue *uint16
 }
 
 var procGetProcessID = syscall.NewLazyDLL("kernel32.dll").NewProc("GetProcessId")
@@ -270,7 +270,10 @@ func rawMatch(m *Match, all bool) (*match, error) {
 	for _, f := range []struct {
 		text string
 		to   **uint16
-	}{{m.Name, &raw.name}, {m.Path, &raw.path}, {m.Directory, &raw.directory}, {m.CommandLine, &raw.commandLine}} {
+	}{
+		{m.Name, &raw.name}, {m.Path, &raw.path}, {m.Directory, &raw.directory}, {m.CommandLine, &raw.commandLine},
+		{m.EnvName, &raw.envName}, {m.EnvValue, &raw.envValue},
+	} {
 		if f.text == "" {
 			continue // NULL: any
 		}

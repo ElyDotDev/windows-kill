@@ -89,7 +89,7 @@ FROZEN(offsetof(wk_trace_event, win32_error) == 20);
 FROZEN(offsetof(wk_trace_event, notes) == 24);
 FROZEN(offsetof(wk_trace_event, text) == (sizeof(void*) == 8 ? 32 : 28));
 FROZEN(sizeof(wk_match) == WK_MATCH_SIZE_4_0);
-FROZEN(WK_MATCH_SIZE_4_0 == (sizeof(void*) == 8 ? 48u : 28u));
+FROZEN(WK_MATCH_SIZE_4_0 == (sizeof(void*) == 8 ? 64u : 36u));
 FROZEN(offsetof(wk_match, struct_size) == 0);
 FROZEN(offsetof(wk_match, flags) == 4);
 FROZEN(offsetof(wk_match, port) == 8);
@@ -97,6 +97,8 @@ FROZEN(offsetof(wk_match, name) == (sizeof(void*) == 8 ? 16 : 12));
 FROZEN(offsetof(wk_match, path) == (sizeof(void*) == 8 ? 24 : 16));
 FROZEN(offsetof(wk_match, directory) == (sizeof(void*) == 8 ? 32 : 20));
 FROZEN(offsetof(wk_match, command_line) == (sizeof(void*) == 8 ? 40 : 24));
+FROZEN(offsetof(wk_match, env_name) == (sizeof(void*) == 8 ? 48 : 28));
+FROZEN(offsetof(wk_match, env_value) == (sizeof(void*) == 8 ? 56 : 32));
 
 FROZEN(WK_SIGBREAK == 21);
 FROZEN(WK_SIGINT == 2);

@@ -295,7 +295,9 @@ class ProcessKillerTest {
                 ProcessMatch.create().name("a.exe\0b"),
                 ProcessMatch.create().path("C:\\a.exe\0b"),
                 ProcessMatch.create().directory("C:\\App\0b"),
-                ProcessMatch.create().commandLine("a\0b"))) {
+                ProcessMatch.create().commandLine("a\0b"),
+                ProcessMatch.create().envName("A\0B"),
+                ProcessMatch.create().envName("A").envValue("1" + '\0' + "2"))) {
             assertThrows(IllegalArgumentException.class, () -> ProcessKiller.find(match));
             assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
         }

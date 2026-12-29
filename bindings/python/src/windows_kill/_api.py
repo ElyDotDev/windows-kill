@@ -1187,10 +1187,24 @@ class MatchedProcess:
 
 
 def _check_search(
-    name: str | None, path: str | None, directory: str | None, command_line: str | None, port: int | None
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    port: int | None,
+    env_name: str | None = None,
+    env_value: str | None = None,
 ) -> int:
     """The port to pass (0: any), once the texts and the port are checked: c_uint32 would wrap a port out of range."""
-    for field, text in (("name", name), ("path", path), ("directory", directory), ("command_line", command_line)):
+    texts = (
+        ("name", name),
+        ("path", path),
+        ("directory", directory),
+        ("command_line", command_line),
+        ("env_name", env_name),
+        ("env_value", env_value),
+    )
+    for field, text in texts:
         if isinstance(text, str) and "\0" in text:
             raise ValueError(f"The {field} must not contain NUL")  # C would read only up to it, and match more
     if port is None:
@@ -1209,12 +1223,16 @@ def _find(
     command_line: str | None,
     port: int | None,
     allow_unknown_ancestors: bool,
+    env_name: str | None = None,
+    env_value: str | None = None,
 ) -> tuple[KillTreeListStatus, list[MatchedProcess], int]:
-    port = _check_search(name, path, directory, command_line, port)
+    port = _check_search(name, path, directory, command_line, port, env_name, env_value)
     allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
     if not _IS_WINDOWS:
         raise _not_on_this_platform("find is supported on Windows only", 0)
-    status, found, unopened = _native.open_matching(name, path, directory, command_line, port, allow_unknown)
+    status, found, unopened = _native.open_matching(
+        name, path, directory, command_line, env_name, env_value, port, allow_unknown
+    )
     return _tree_status(_status_name(status)), [MatchedProcess(pid, handle) for pid, handle in found], unopened
 
 
@@ -1224,8 +1242,9 @@ def _search_error(status: KillTreeListStatus) -> WindowsKillError:
         "protected-match": "a process that matches is this process, one that started it, or PID 0 or 4",
         "ancestors-unknown": "can't tell who started this process (an MSYS2 or Cygwin program above it has a "
         "parent that has exited), so a match could be one of them; allow_unknown_ancestors searches all the same",
-        "invalid-argument": "set at least one of name, path, directory, command_line and port (0 is unset), "
-        "none of them empty",
+        "invalid-argument": "set at least one of name, path, directory, command_line, env_name and port (0 is "
+        "unset), none of them empty; env_value only with env_name, which can't contain =",
+        "system": "can't look for the processes (a search by env_name needs a 64-bit Python on 64-bit Windows)",
     }
     text = texts.get(status, "can't look for the processes")
     return _error(code, f"find {code}: {text}; nothing sent")
@@ -1239,17 +1258,20 @@ def find(
     command_line: str | None = None,
     port: int | None = None,
     allow_unknown_ancestors: bool = False,
+    env_name: str | None = None,
+    env_value: str | None = None,
 ) -> list[MatchedProcess]:
     """The processes that match every argument given (at least one), held (see MatchedProcess): name, the
     program's file name ('node.exe'); path, its full path; directory, a folder it is in at any depth; command_line,
-    text its command line contains; port, a TCP port it listens on. Case ignored, no wildcards. No match is [].
+    text its command line contains; port, a TCP port it listens on; env_name, a variable in its environment (name
+    case ignored), with exactly env_value if given (added in 4.0.0b24). Case ignored, no wildcards. No match is [].
 
     Never found: this process, the processes that started it, PID 0 and 4. If one of them matches, it raises
-    ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line skips them instead. It raises
-    ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told (Git Bash), unless
-    allow_unknown_ancestors. Processes this account can't open are left out. Windows only: raises ENOTSUP
-    elsewhere. Added in 4.0.0b24."""
-    status, found, _ = _find(name, path, directory, command_line, port, allow_unknown_ancestors)
+    ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line or env_name skips them instead. It
+    raises ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told (Git Bash), unless
+    allow_unknown_ancestors. Processes this account can't open (or, for env_name, read) are left out. Windows only:
+    raises ENOTSUP elsewhere; env_name needs a 64-bit Python on 64-bit Windows. Added in 4.0.0b24."""
+    status, found, _ = _find(name, path, directory, command_line, port, allow_unknown_ancestors, env_name, env_value)
     if status != "ok":
         raise _search_error(status)
     return found
@@ -1266,6 +1288,8 @@ def kill_matching(
     all: bool = False,  # the command line's --all
     allow_unknown_ancestors: bool = False,
     reject: bool = True,
+    env_name: str | None = None,
+    env_value: str | None = None,
     **options: Any,
 ) -> KillTreeResult:
     """Sends a signal to the processes find() finds with these arguments, each as kill() does (the library's
@@ -1278,7 +1302,7 @@ def kill_matching(
     reject = _check_bool("reject", reject)
     all_matches = _check_bool("all", all)
     allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
-    port = _check_search(name, path, directory, command_line, port)
+    port = _check_search(name, path, directory, command_line, port, env_name, env_value)
     if not _IS_WINDOWS:
         raise _not_on_this_platform("kill_matching is supported on Windows only", 0)
     request = _prepare(4, signal, tree=False, **{"wait": None, "methods": None, "trace": False, **options})
@@ -1295,6 +1319,8 @@ def kill_matching(
             path,
             directory,
             command_line,
+            env_name,
+            env_value,
             port,
             all_matches,
             allow_unknown,

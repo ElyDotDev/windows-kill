@@ -23,13 +23,25 @@ BeforeAll {
 # No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
 Describe 'Shared scenarios' {
     It '<Name>' -ForEach $script:scenarios -Skip:($script:skip) {
+        # A match scenario: a variable of this run's, which only the target gets (set around its start, then removed).
+        $envName = "WK_SCENARIO_${PID}_$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        $envValue = [guid]::NewGuid().ToString('N')
+        if ($S.call -eq 'match') { Set-Item "env:$envName" $envValue }
         $tpid = [int]((& $script:target $S.target) | Select-Object -First 1)
-        $LASTEXITCODE | Should -Be 0
+        $started = $LASTEXITCODE
+        if ($S.call -eq 'match') { Remove-Item "env:$envName" }
+        $started | Should -Be 0
         $actual = @{}
         if ($S.call -eq 'exists') {
             $actual.exists = Test-Process $tpid
         } else {
             $params = @{ Id = $tpid; Signal = $S.signal; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'failed' }
+            if ($S.call -eq 'match') {
+                $params.Remove('Id')
+                $params.EnvName = $envName
+                $params.EnvValue = $envValue
+                $params.All = $true
+            }
             if ($null -ne $S.wait_ms) { $params.Wait = $S.wait_ms / 1000 }
             if ($null -ne $S.force_after_ms) { $params.ForceAfter = $S.force_after_ms / 1000 }
             if ($S.methods) { $params.Method = $S.methods -split ',' }
@@ -46,6 +58,12 @@ Describe 'Shared scenarios' {
             $actual = @{
                 ok = $r.Ok; status = $r.Status; method = $r.Method; exited = $r.Exited; forced = $r.Forced
                 ctrl_c_ignored = $r.CtrlCIgnored; sent_break = $r.SentBreak
+            }
+            if ($S.call -eq 'match') {
+                $actual.status = $r.ListStatus
+                $actual.count = @($r.Matches).Count
+                "$(@($r.Matches) -join ',')" | Should -Be "$tpid" # the target, not its console's host
+                foreach ($p in $r.Results) { "$($p.Pid) $($p.Ok) $($p.Exited)" | Should -Be "$($p.Pid) True True" }
             }
             if ($S.call -eq 'tree') {
                 $actual.count = @($r.Processes).Count

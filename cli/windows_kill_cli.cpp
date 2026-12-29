@@ -33,6 +33,8 @@
  *   --directory=DIR    instead of a PID: the processes whose program is in this folder, at any depth
  *   --command-line=TEXT  instead of a PID: the processes whose command line contains TEXT (never windows-kill or
  *                        a program that started it, which are skipped)
+ *   --env=NAME[=VALUE]  instead of a PID: the processes with the variable NAME in their environment (with exactly
+ *                       VALUE); windows-kill and the programs that started it are skipped
  *   --all              signal every process a search finds (several are refused without it)
  *   --allow-unknown-ancestors  search even when who started windows-kill can't be told (Git Bash)
  *   -                  in place of the PID: PIDs from stdin, separated by spaces or new lines
@@ -211,9 +213,12 @@ bool parse_methods(const char* list, uint32_t& mask) {
     }
 }
 
-/* Which text field of a search `arg` sets: 0 --name=, 1 --path=, 2 --directory=, 3 --command-line=; -1 for none. */
+/*
+ * Which text field of a search `arg` sets: 0 --name=, 1 --path=, 2 --directory=, 3 --command-line=, 4 --env=; -1 for
+ * none.
+ */
 int search_option(const char* arg) {
-    static constexpr std::string_view kOptions[] = {"--name=", "--path=", "--directory=", "--command-line="};
+    static constexpr std::string_view kOptions[] = {"--name=", "--path=", "--directory=", "--command-line=", "--env="};
     for (std::size_t i = 0; i < std::size(kOptions); ++i) {
         if (std::string_view(arg).starts_with(kOptions[i])) {
             return static_cast<int>(i);
@@ -307,12 +312,17 @@ void print_help() {
                 "                     folder, at any depth (C:\\App, not C:\\App2)\n"
                 "  --command-line=TEXT  instead of a pid: the processes whose command line contains\n"
                 "                     TEXT, case ignored\n"
+                "  --env=NAME[=VALUE]  instead of a pid: the processes with the variable NAME\n"
+                "                     in their environment (inherited: a program and what it\n"
+                "                     started), with exactly VALUE if given. Others can see VALUE\n"
+                "                     on this command line: use a variable that holds no secret\n"
                 "                     Together, a process must match each of these. Several matches\n"
                 "                     are refused (exit 9) unless --all is given. Never windows-kill\n"
                 "                     itself, a program that started it, or PID 0 or 4: if one of\n"
-                "                     them matches, nothing is sent (exit 9). --command-line skips\n"
-                "                     windows-kill and the programs that started it instead: TEXT is\n"
-                "                     in their command lines\n"
+                "                     them matches, nothing is sent (exit 9). --command-line and\n"
+                "                     --env skip windows-kill and the programs that started it\n"
+                "                     instead: TEXT is in their command lines, NAME in their\n"
+                "                     environments\n"
                 "  --all              signal every process that matches\n"
                 "  --allow-unknown-ancestors  search even when who started windows-kill can't be\n"
                 "                     told: under Git Bash, MSYS2 or Cygwin, the program that started\n"
@@ -1140,6 +1150,8 @@ struct Search {
     std::wstring path;
     std::wstring directory;
     std::wstring command_line;
+    std::wstring env_name;
+    std::wstring env_value; /* empty: any value */
     uint32_t port = 0;
 };
 
@@ -1157,7 +1169,7 @@ void print_search_json(const char* status, wk_signal sig, uint32_t unopened, con
 }
 
 /* Why nothing was sent, when the library refused the search or the PIDs (WK_ERR_PROTECTED_MATCH and the like). */
-int refuse(wk_status status, wk_signal sig) {
+int refuse(wk_status status, wk_signal sig, bool by_environment = false) {
     if (g_json) {
         print_search_json(status_key(status), sig, 0, {});
         std::printf("],\"ok\":false}\n");
@@ -1169,6 +1181,10 @@ int refuse(wk_status status, wk_signal sig) {
                      "Error: can't tell who started windows-kill: an MSYS2 or Cygwin program above it (Git Bash) has a "
                      "parent that has exited, so a process found could be one that started it. Nothing was sent. "
                      "--allow-unknown-ancestors searches all the same.\n");
+    } else if (BOOL wow64 = FALSE;
+               status == WK_ERR_SYSTEM && by_environment && IsWow64Process(GetCurrentProcess(), &wow64) && wow64) {
+        std::fprintf(stderr, "Error: a 32-bit windows-kill can't read the environment of 64-bit processes: use the "
+                             "x64 or ARM64 one. Nothing was sent.\n");
     } else {
         std::fprintf(stderr, "Error: can't look for the processes: %s. Nothing was sent.\n", wk_status_string(status));
     }
@@ -1253,6 +1269,8 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         m.path = text(search->path);
         m.directory = text(search->directory);
         m.command_line = text(search->command_line);
+        m.env_name = text(search->env_name);
+        m.env_value = text(search->env_value);
         wk_status status = WK_OK;
         if (how.sig != 0 && !how.tree && !how.children) {
             /* Every match is sent the signal first, then one wait (and --force-after) for all of them. */
@@ -1311,7 +1329,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
             return kRefused;
         }
         if (status != WK_OK) {
-            return refuse(status, how.sig);
+            return refuse(status, how.sig, !search->env_name.empty());
         }
         if (pids.empty()) {
             const int code = unopened != 0 ? kPermission : kNoSuchProcess;
@@ -1395,7 +1413,7 @@ int run(int argc, char* argv[]) {
     bool explain = false;           /* --explain */
     const char* service = nullptr;  /* --service=NAME */
     /* A search: --name, --path, --directory, --command-line (UTF-8 here, as every argument) and --port. */
-    const char* search_text[4] = {nullptr, nullptr, nullptr, nullptr};
+    const char* search_text[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     unsigned long port = 0;
     bool all = false;           /* --all */
     bool allow_unknown = false; /* --allow-unknown-ancestors */
@@ -1508,6 +1526,10 @@ int run(int argc, char* argv[]) {
             continue;
         }
         if (const int field = search_option(arg); field >= 0) {
+            if (field == 4 && search_text[4] != nullptr) {
+                std::fprintf(stderr, "--env can be given once: a search looks for one variable. Use -h for help.\n");
+                return kUsage;
+            }
             search_text[field] = std::strchr(arg, '=') + 1;
             if (*search_text[field] == '\0') {
                 std::fprintf(stderr, "%s needs a value. Use -h for help.\n", arg);
@@ -1604,7 +1626,7 @@ int run(int argc, char* argv[]) {
     }
 
     const bool search = port != 0 || search_text[0] != nullptr || search_text[1] != nullptr ||
-                        search_text[2] != nullptr || search_text[3] != nullptr;
+                        search_text[2] != nullptr || search_text[3] != nullptr || search_text[4] != nullptr;
     const bool from_stdin = pid_text != nullptr && std::strcmp(pid_text, "-") == 0;
     /* --wait and --force-after are checked as for the send (wk_check_options, below), then not used. */
     if (explain &&
@@ -1618,13 +1640,13 @@ int run(int argc, char* argv[]) {
         return kUsage;
     }
     if (search && pid_text != nullptr) {
-        std::fprintf(stderr, "A search (--name, --port, --path, --directory, --command-line) takes the place of the "
-                             "pid: give one or the other. Use -h for help.\n");
+        std::fprintf(stderr, "A search (--name, --port, --path, --directory, --command-line, --env) takes the place "
+                             "of the pid: give one or the other. Use -h for help.\n");
         return kUsage;
     }
     if (all && !search) {
-        std::fprintf(stderr, "--all is for a search: --name, --port, --path, --directory or --command-line. Use -h "
-                             "for help.\n");
+        std::fprintf(stderr, "--all is for a search: --name, --port, --path, --directory, --command-line or --env. "
+                             "Use -h for help.\n");
         return kUsage;
     }
     if (allow_unknown && !search && !from_stdin) {
@@ -1718,8 +1740,9 @@ int run(int argc, char* argv[]) {
     if (many) {
 #if defined(_WIN32)
         Search wanted;
-        std::wstring* const fields[] = {&wanted.name, &wanted.path, &wanted.directory, &wanted.command_line};
-        const char* const options[] = {"--name", "--path", "--directory", "--command-line"};
+        std::wstring* const fields[] = {&wanted.name, &wanted.path, &wanted.directory, &wanted.command_line,
+                                        &wanted.env_name};
+        const char* const options[] = {"--name", "--path", "--directory", "--command-line", "--env"};
         for (std::size_t i = 0; i < std::size(fields); ++i) {
             if (search_text[i] != nullptr) {
                 *fields[i] = wide_argument(search_text[i]);
@@ -1727,6 +1750,17 @@ int run(int argc, char* argv[]) {
                     std::fprintf(stderr, "Invalid text in %s (not UTF-8). Use -h for help.\n", options[i]);
                     return kUsage;
                 }
+            }
+        }
+        /* --env=NAME=VALUE: a name can't hold =, so the first one ends it. Neither part is ever echoed: it may be a
+           secret. */
+        if (const std::size_t equals = wanted.env_name.find(L'='); equals != std::wstring::npos) {
+            wanted.env_value = wanted.env_name.substr(equals + 1);
+            wanted.env_name.resize(equals);
+            if (wanted.env_name.empty() || wanted.env_value.empty()) {
+                std::fprintf(stderr, "--env takes NAME or NAME=VALUE, both not empty (NAME alone for any value). Use "
+                                     "-h for help.\n");
+                return kUsage;
             }
         }
         wanted.port = static_cast<uint32_t>(port);

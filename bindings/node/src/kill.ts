@@ -1541,6 +1541,14 @@ export interface ProcessMatch {
   directory?: string | undefined;
   /** Text the command line contains. This process and the ones that started it are skipped, not refused. */
   commandLine?: string | undefined;
+  /**
+   * A variable in its environment (name case ignored; no `=` in it), which children inherit: a program started with
+   * MY_JOB=123 is found with what it started. Skips this process and the ones that started it, as commandLine does.
+   * Needs a 64-bit Node.js on 64-bit Windows. Added in 4.0.0-beta.24.
+   */
+  envName?: string | undefined;
+  /** With envName: only where the variable has exactly this value (case counts). */
+  envValue?: string | undefined;
   /** Listens on this TCP port (1 to 65535), IPv4 or IPv6; clients connected to it don't count. 0: any. */
   port?: number | undefined;
   /** killMatching signals every process that matches; without it, several are refused, as the command line's --all. */
@@ -1577,7 +1585,10 @@ export class MatchedProcess {
   }
 }
 
-function searchText(match: ProcessMatch, key: 'name' | 'path' | 'directory' | 'commandLine'): string | null {
+function searchText(
+  match: ProcessMatch,
+  key: 'name' | 'path' | 'directory' | 'commandLine' | 'envName' | 'envValue',
+): string | null {
   const value = match[key];
   if (value === undefined) {
     return null;
@@ -1617,7 +1628,9 @@ function checkMatch(match: ProcessMatch, name: string): CheckedMatch {
       throw argError('ERR_INVALID_ARG_TYPE', `The match.${key} option must be a boolean`);
     }
   }
-  const texts = (['name', 'path', 'directory', 'commandLine'] as const).map((key) => searchText(match, key));
+  const texts = (['name', 'path', 'directory', 'commandLine', 'envName', 'envValue'] as const).map((key) =>
+    searchText(match, key),
+  );
   if (!isWindows) {
     throw notOnThisPlatform(`${name} is supported on Windows only`, 0);
   }
@@ -1626,7 +1639,16 @@ function checkMatch(match: ProcessMatch, name: string): CheckedMatch {
 
 function search(match: ProcessMatch): Search {
   const { texts, port, flags } = checkMatch(match, 'find');
-  const r = loadNative().find(texts[0] ?? null, texts[1] ?? null, texts[2] ?? null, texts[3] ?? null, port, flags | 2);
+  const r = loadNative().find(
+    texts[0] ?? null,
+    texts[1] ?? null,
+    texts[2] ?? null,
+    texts[3] ?? null,
+    texts[4] ?? null,
+    texts[5] ?? null,
+    port,
+    flags | 2,
+  );
   return {
     listed: treeStatus(statusName(r.status)),
     found: r.processes.map((p) => new MatchedProcess(p.pid, p.held)),
@@ -1640,7 +1662,10 @@ function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matche
     'ancestors-unknown':
       "can't tell who started this process (an MSYS2 or Cygwin program above it has a parent that has exited), " +
       'so a match could be one of them; allowUnknownAncestors searches all the same',
-    'invalid-argument': 'give at least one of name, path, directory, commandLine and port, none of them empty',
+    'invalid-argument':
+      'give at least one of name, path, directory, commandLine, envName and port, none of them empty; ' +
+      "envValue only with envName, which can't contain =",
+    system: "can't look for the processes (a search by envName needs a 64-bit Node.js on 64-bit Windows)",
     'no-such-process': 'no process matches',
     permission: `${result?.unopened ?? 0} matching process(es) can't be opened by this process`,
     'several-matches': `${matches} processes match; match.all signals all of them`,
@@ -1653,7 +1678,7 @@ function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matche
 /**
  * The processes that match, held (see MatchedProcess). No match is []. Throws a WindowsKillError with
  * ERR_WINDOWS_KILL_PROTECTED_MATCH when this process, one that started it, or PID 0 or 4 matches (a search by
- * commandLine skips them instead), and ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
+ * commandLine or envName skips them instead), and ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
  * (Git Bash), unless allowUnknownAncestors. Processes this account can't open are left out. Windows only: throws
  * ENOTSUP elsewhere. Added in 4.0.0-beta.24.
  */
@@ -1739,6 +1764,8 @@ export async function killMatching(
       m.texts[1] ?? null,
       m.texts[2] ?? null,
       m.texts[3] ?? null,
+      m.texts[4] ?? null,
+      m.texts[5] ?? null,
       m.port,
       m.flags,
       wkSignal,
@@ -1771,6 +1798,8 @@ export function killMatchingSync(
       m.texts[1] ?? null,
       m.texts[2] ?? null,
       m.texts[3] ?? null,
+      m.texts[4] ?? null,
+      m.texts[5] ?? null,
       m.port,
       m.flags,
       wkSignal,

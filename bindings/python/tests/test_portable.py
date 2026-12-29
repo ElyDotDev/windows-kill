@@ -1307,7 +1307,7 @@ def test_searches_refuse_a_port_out_of_range(port: int) -> None:
         wk.kill_matching("SIGKILL", name="a.exe", port=port, all=True)
 
 
-@pytest.mark.parametrize("field", ["name", "path", "directory", "command_line"])
+@pytest.mark.parametrize("field", ["name", "path", "directory", "command_line", "env_name", "env_value"])
 def test_searches_refuse_text_with_nul(field: str) -> None:
     texts: dict[str, Any] = {field: "a.exe\0b"}
     with pytest.raises(ValueError, match="NUL"):  # C would read up to it and match more
@@ -1316,11 +1316,18 @@ def test_searches_refuse_text_with_nul(field: str) -> None:
         wk.kill_matching("SIGKILL", all=True, **texts)
 
 
+def test_the_match_struct_is_the_headers() -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    size = re.search(r"#define WK_MATCH_SIZE_4_0 \(sizeof\(void\*\) == 8 \? (\d+)u : (\d+)u\)", header)
+    assert size is not None
+    assert ctypes.sizeof(_native._Match) == int(size.group(1 if ctypes.sizeof(ctypes.c_void_p) == 8 else 2))
+
+
 def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[int] = []
 
     def open_matching(*args: Any) -> tuple[int, list[tuple[int, int]], int]:
-        seen.append(args[4])
+        seen.append(args[6])  # after the texts: name, path, directory, command_line, env_name, env_value
         return 0, [], 0
 
     monkeypatch.setattr(_api, "_IS_WINDOWS", True)
@@ -1588,7 +1595,7 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
     # The searches and -: in the package (find, kill_matching), not in its command yet.
     not_yet: tuple[str, ...] = ("A search ", "--all ", "--allow-unknown-ancestors ", "{} needs a value")
     not_yet += ("Invalid pid on stdin", "No pid on stdin", "Invalid {} (use 1 to 65535)", "--explain explains")
-    not_yet += ("Too many pids on stdin", "Invalid text in ")
+    not_yet += ("Too many pids on stdin", "Invalid text in ", "--env ")
     in_c = {text for text in in_c if not text.startswith(not_yet)}
     tree = ast.parse(pathlib.Path(cli.__file__).read_text(encoding="utf-8"))
     in_python = set()

@@ -441,7 +441,8 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_exists_with_method 1 ARGS -0 --method=helper 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_wait_ten_digits 1 ARGS -SIGINT 1236 --wait=0000000001 EXPECT "Invalid --wait=0000000001")
     # Searches (--name, --port, --path, --directory, --command-line) and PIDs from stdin (-): the usage errors.
-    wk_cli_test(cli_search_with_pid 1 ARGS -SIGINT --name=wk-x.exe 1236 EXPECT "A search \\(--name, --port, --path, --directory, --command-line\\) takes the place of the pid")
+    wk_cli_test(cli_search_with_pid 1 ARGS -SIGINT --name=wk-x.exe 1236 EXPECT "A search \\(--name, --port, --path, --directory, --command-line, --env\\) takes the place of the pid")
+    wk_cli_test(cli_env_twice 1 ARGS -SIGINT --env=WK_A=1 --env=WK_A=2 EXPECT "--env can be given once")
     wk_cli_test(cli_search_with_stdin 1 ARGS -SIGINT --port=80 - EXPECT "takes the place of the pid")
     wk_cli_test(cli_stdin_and_pid 1 ARGS -SIGINT - 1236 EXPECT "Only one pid can be given")
     wk_cli_test(cli_pid_and_stdin 1 ARGS -SIGINT 1236 - EXPECT "Only one pid can be given")
@@ -598,8 +599,9 @@ if(WK_BUILD_TESTS)
                  $<TARGET_FILE:wk_sync_target>)
         add_test(NAME explain COMMAND wk_explain_test ${WK_CHILD} ${WK_GUI_CHILD} ${WK_CLI} ${WK_TEST_SCRATCH})
         add_test(NAME service COMMAND wk_service_test $<TARGET_FILE:wk_test_service> ${WK_CLI} ${WK_TEST_SCRATCH})
-        # Searches and PIDs from stdin, on copies of the test program; Git Bash's ancestor walk where Git is installed.
-        add_test(NAME match COMMAND wk_match_test ${WK_CLI} ${WK_TEST_SCRATCH} ${WK_GUI_CHILD})
+        # Searches and PIDs from stdin, on copies of the test program; Git Bash's ancestor walk where Git is installed;
+        # --env, also on a 32-bit program from the x64 build.
+        add_test(NAME match COMMAND wk_match_test ${WK_CLI} ${WK_TEST_SCRATCH} ${WK_GUI_CHILD} ${WK_TREE_NODE_X86_ARG})
         # Services that don't answer their stop: 6 minutes on GitHub's runners, 1.5 with Windows' own limit. So once,
         # in the 64-bit build, and it skips itself on a pull request: a push, the scheduled runs and one by hand run it.
         if(CMAKE_SIZEOF_VOID_P EQUAL 8)
