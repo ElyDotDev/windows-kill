@@ -134,7 +134,7 @@ jobs:
       - name: Scan
         if: env.SCAN == 'true'
         run: |
-          dotnet tool install dotnet-sonarscanner --version 12.1.0 --tool-path "$env:RUNNER_TEMP\sonar"
+          dotnet tool install dotnet-sonarscanner --version 12.2.0 --tool-path "$env:RUNNER_TEMP\sonar"
           $scanner = "$env:RUNNER_TEMP\sonar\dotnet-sonarscanner.exe"
           & $scanner begin /k:ElyDotDev_windows-kill-dotnet /o:elydotdev /n:"windows-kill (.NET)" /d:sonar.host.url=https://sonarcloud.io /d:sonar.token="$env:SONAR_TOKEN" /d:sonar.coverage.exclusions=** "/d:sonar.inclusions=**/*.cs"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

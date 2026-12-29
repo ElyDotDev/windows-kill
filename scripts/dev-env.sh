@@ -9,7 +9,7 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 # no libicu needed in WSL
 
 # The same versions as CI's (.github/workflows/ci.yml).
-clang_format() { uvx -q --from clang-format==23.1.5 clang-format "$@"; }
-clang_tidy() { uvx -q --from clang-tidy==23.1.6 clang-tidy "$@"; }
+clang_format() { uvx -q --from clang-format==23.1.8 clang-format "$@"; }
+clang_tidy() { uvx -q --from clang-tidy==23.1.8 clang-tidy "$@"; }
 c_files() { git -C "$repo" ls-files '*.c' '*.cpp' '*.h' '*.hpp'; }
 export -f clang_format clang_tidy c_files
