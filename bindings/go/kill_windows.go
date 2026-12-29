@@ -67,15 +67,22 @@ func Exists(pid uint32) (bool, error) {
 
 // Explain tells what Kill(ctx, pid, sig, opts) would do, and why; nothing is sent, no helper started and no process
 // ended. The process is opened and read. The error is the *Error the send is known to give, with the checks in the
-// Explanation all the same; or not an *Error when the library can't be loaded. Wait, ForceAfter and Trace don't apply,
-// as nothing is sent. It takes no context: it only opens the process. Added in 4.0.0-beta.22.
+// Explanation all the same; or not an *Error when the library can't be loaded. Options Kill would refuse are an *Error
+// with InvalidArgument here too, Wait, ForceAfter and the tree options included (since 4.0.0-beta.24); otherwise Wait,
+// ForceAfter and Trace don't apply, as nothing is sent. It takes no context: it only opens the process. Added in
+// 4.0.0-beta.22.
 func Explain(pid uint32, sig Signal, opts *Options) (Explanation, error) {
-	o, _, ok := opts.raw(sig)
+	o, w, ok := opts.raw(sig)
 	if !ok {
 		return Explanation{}, &Error{Status: InvalidArgument, PID: pid}
 	}
 	if err := load(); err != nil {
 		return Explanation{}, err
+	}
+	// Refused as Kill would refuse them (the library's wk_check_options), the wait and tree options included.
+	if rc, _, _ := procCheckOptions.Call(uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)),
+		forSend, 0); int32(rc) != statusOK {
+		return Explanation{}, &Error{Status: status(int32(rc)), PID: pid}
 	}
 	e := &explanation{structSize: uint32(unsafe.Sizeof(explanation{}))}
 	procExplain.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(e)))
@@ -404,6 +411,7 @@ var (
 	procReasonString   *syscall.Proc
 	procSetTrace       *syscall.Proc
 	procHelperTimeout  *syscall.Proc
+	procCheckOptions   *syscall.Proc // added in 4.0.0-beta.24
 
 	traceMu       sync.Mutex
 	traceCallback uintptr // onTrace for the library, made once: Go never frees a callback
@@ -474,6 +482,7 @@ func open(path string) error {
 		"wk_send_matching":      &procSendMatching,
 		"wk_process_exists":     &procProcessExists,
 		"wk_explain":            &procExplain,
+		"wk_check_options":      &procCheckOptions,
 		"wk_cancel_create":      &procCancelCreate,
 		"wk_cancel_set":         &procCancelSet,
 		"wk_cancel_free":        &procCancelFree,

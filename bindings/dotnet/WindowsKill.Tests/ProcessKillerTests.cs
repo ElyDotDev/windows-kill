@@ -375,6 +375,20 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.Equal((KillStatus.NoSuchProcess, KillCheck.NotTried), (gone.Error!.Status, gone.Kernel32.Check));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Explain(-4, Signal.Int));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Explain(p.Id, Signal.Close, new KillOptions { CloseEndsProcess = TimeSpan.Zero }));
+        // What Kill refuses, Explain refuses (wk_check_options); a wait Kill takes is no error.
+        var second = TimeSpan.FromSeconds(1);
+        foreach (var (signal, refused) in new[]
+        {
+            (Signal.Kill, new KillOptions { ForceAfter = second }),
+            (Signal.Int, new KillOptions { Wait = second, ForceAfter = second * 2 }),
+            (Signal.Int, new KillOptions { DescendantsOnly = true }),
+        })
+        {
+            var e2 = ProcessKiller.Explain(p.Id, signal, refused);
+            Assert.Equal((KillStatus.InvalidArgument, KillCheck.NotTried, (bool?)null),
+                (e2.Error!.Status, e2.Kernel32.Check, e2.IgnoresCtrlC));
+        }
+        Assert.Null(ProcessKiller.Explain(p.Id, Signal.Int, new KillOptions { Wait = second * 2, ForceAfter = second }).Error);
         Thread.Sleep(500);
         Assert.False(p.HasExited); // nothing was sent
     }
