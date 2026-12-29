@@ -21,7 +21,7 @@ jobs:
   node:
     name: npm package on macOS (Node 24)
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 45 # GitHub's macOS arm64 runners can take over 15 minutes to pick a job up
     defaults:
       run:
         working-directory: bindings/node
@@ -42,7 +42,7 @@ jobs:
   python:
     name: Python package on macOS (Python 3.x)
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 45 # GitHub's macOS arm64 runners can take over 15 minutes to pick a job up
     defaults:
       run:
         working-directory: bindings/python
