@@ -21,15 +21,14 @@ constexpr bool valid_pid(std::uint32_t pid) {
     return pid != 0 && pid != 4 && (pid & 3u) == 0; /* 0: no process; 4: System, which a send can only fail or harm */
 }
 
-std::uint32_t target_pid(void* process); /* process_util.hpp: GetProcessId, 0 off Windows or for no process */
-
 /*
  * A process handle to look at: not NULL, and not INVALID_HANDLE_VALUE (-1), what a failed call may have returned. That
  * is also what GetCurrentProcess() returns, so a handle that was never opened would mean the calling process.
+ * The handle itself isn't touched: what only a look at it tells (not a process's, System's) comes after the other
+ * arguments and the cancel, where each call first reads its PID.
  */
 inline bool valid_handle(const void* process) {
-    return process != nullptr && reinterpret_cast<std::intptr_t>(process) != -1 &&
-           target_pid(const_cast<void*>(process)) != 4; /* System, refused as its PID is */
+    return process != nullptr && reinterpret_cast<std::intptr_t>(process) != -1;
 }
 
 /* Larger structs are refused: no real caller's struct comes near it, and it bounds the scan below. */
