@@ -4,7 +4,7 @@
 #
 # Usage: tests/isolation/build.sh <artifacts>
 #   <artifacts>  the folder with the binaries of one CI run, the windows-kill to test:
-#                gh run download <run id> -n powershell-bins -D <artifacts>
+#                gh run download <run id> -n powershell-bins -D <artifacts>/powershell-bins
 #
 # Needs MinGW-w64 (x86_64- and i686-w64-mingw32-g++), as scripts/check.sh c does.
 set -euo pipefail
