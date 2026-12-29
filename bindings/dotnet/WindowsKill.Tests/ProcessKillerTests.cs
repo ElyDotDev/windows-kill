@@ -725,3 +725,34 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.Contains("Wait = 00:00:01", wait.ToString());
     }
 }
+
+// The searches check the library's version as the sends do. The check's answer is swapped for the test, so it runs alone:
+// another class's sends would see it.
+[Collection(nameof(VersionProblemTests))]
+public sealed class VersionProblemTests
+{
+    [Fact]
+    public void SearchesRefuseAnotherVersionsLibrary()
+    {
+        var lazy = (Lazy<string?>)typeof(ProcessKiller)
+            .GetField("VersionProblem", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var value = typeof(Lazy<string?>).GetField("_value", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var before = lazy.Value; // made, so Value reads _value from now on
+        value.SetValue(lazy, "another version");
+        try
+        {
+            var match = new ProcessMatch { Name = "none.exe" };
+            Assert.Equal("another version", Assert.Throws<InvalidOperationException>(() => ProcessKiller.Find(match)).Message);
+            Assert.Throws<InvalidOperationException>(() => ProcessKiller.KillMatching(match, Signal.Int));
+        }
+        finally
+        {
+            value.SetValue(lazy, before);
+        }
+    }
+}
+
+[CollectionDefinition(nameof(VersionProblemTests), DisableParallelization = true)]
+public sealed class VersionProblemCollection
+{
+}

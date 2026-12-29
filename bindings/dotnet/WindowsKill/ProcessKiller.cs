@@ -827,6 +827,7 @@ public static class ProcessKiller
             if (text != null && text.Contains('\0')) // C would read only up to it, and match more
                 throw new ArgumentException("must not contain a NUL", $"{nameof(match)}.{name}");
         }
+        ThrowIfVersionProblem(); // Find calls the library only here
         var texts = new[] { match.Name, match.Path, match.Directory, match.CommandLine, match.EnvName, match.EnvValue }
             .Select(t => t == null ? IntPtr.Zero : Marshal.StringToHGlobalUni(t)).ToArray();
         try
