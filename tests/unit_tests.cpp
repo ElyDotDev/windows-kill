@@ -6,6 +6,7 @@
 #include <exception>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -274,21 +275,21 @@ void test_env_block_match() {
     CHECK(env_block_match(block, n, L"MY_JOB", L"123") == 1);
     CHECK(env_block_match(block, n, L"my_Job", L"123") == 1); /* case ignored in the name */
     CHECK(env_block_match(block, n, L"MY_JOB", L"456") == 0); /* the first entry of a name is the one */
-    CHECK(env_block_match(block, n, L"MY_JOB", nullptr) == 1);
+    CHECK(env_block_match(block, n, L"MY_JOB", std::nullopt) == 1);
     CHECK(env_block_match(block, n, L"MY_JOB", L"12") == 0);
     CHECK(env_block_match(block, n, L"MY_JOB", L"1234") == 0);
     CHECK(env_block_match(block, n, L"Path", L"c:\\windows") == 0); /* case counts in the value */
-    CHECK(env_block_match(block, n, L"=C:", nullptr) == 1);
-    CHECK(env_block_match(block, n, L"C:", nullptr) == 0);
-    CHECK(env_block_match(block, n, L"ODD", nullptr) == 0); /* no = in it: no variable */
-    CHECK(env_block_match(block, n, L"EMPTY", nullptr) == 1);
+    CHECK(env_block_match(block, n, L"=C:", std::nullopt) == 1);
+    CHECK(env_block_match(block, n, L"C:", std::nullopt) == 0);
+    CHECK(env_block_match(block, n, L"ODD", std::nullopt) == 0); /* no = in it: no variable */
+    CHECK(env_block_match(block, n, L"EMPTY", std::nullopt) == 1);
     CHECK(env_block_match(block, n, L"EMPTY", L"x") == 0);
-    CHECK(env_block_match(block, n, L"NOPE", nullptr) == 0);
-    CHECK(env_block_match(block, n - 1, L"NOPE", nullptr) == -1); /* no terminator */
-    CHECK(env_block_match(block, 12, L"NOPE", nullptr) == -1);    /* cut in an entry */
-    CHECK(env_block_match(block, 12, L"=C:", nullptr) == 1);      /* known before the cut */
-    CHECK(env_block_match(block, 0, L"NOPE", nullptr) == -1);
-    CHECK(env_block_match(L"\0", 1, L"NOPE", nullptr) == 0); /* an empty environment */
+    CHECK(env_block_match(block, n, L"NOPE", std::nullopt) == 0);
+    CHECK(env_block_match(block, n - 1, L"NOPE", std::nullopt) == -1); /* no terminator */
+    CHECK(env_block_match(block, 12, L"NOPE", std::nullopt) == -1);    /* cut in an entry */
+    CHECK(env_block_match(block, 12, L"=C:", std::nullopt) == 1);      /* known before the cut */
+    CHECK(env_block_match(block, 0, L"NOPE", std::nullopt) == -1);
+    CHECK(env_block_match(L"\0", 1, L"NOPE", std::nullopt) == 0); /* an empty environment */
 #if defined(_WIN32)
     const wchar_t accented[] = L"caf\u00e9=1\0\0";
     CHECK(env_block_match(accented, 7, L"CAF\u00c9", L"1") == 1); /* Windows' case table, past ASCII */

@@ -86,8 +86,8 @@ bool same_name(const wchar_t* a, std::size_t a_length, const wchar_t* b, std::si
 
 } // namespace
 
-int env_block_match(const wchar_t* block, std::size_t length, const wchar_t* name, const wchar_t* value) {
-    const std::size_t name_length = std::wcslen(name);
+int env_block_match(const wchar_t* block, std::size_t length, std::wstring_view name,
+                    std::optional<std::wstring_view> value) {
     std::size_t at = 0;
     while (at < length) {
         if (block[at] == L'\0') {
@@ -105,12 +105,8 @@ int env_block_match(const wchar_t* block, std::size_t length, const wchar_t* nam
         while (equals < end && block[equals] != L'=') {
             ++equals;
         }
-        if (equals < end && same_name(block + at, equals - at, name, name_length)) {
-            const std::size_t value_length = end - equals - 1;
-            return value == nullptr || (std::wcslen(value) == value_length &&
-                                        std::wmemcmp(block + equals + 1, value, value_length) == 0)
-                       ? 1
-                       : 0;
+        if (equals < end && same_name(block + at, equals - at, name.data(), name.size())) {
+            return !value || *value == std::wstring_view(block + equals + 1, end - equals - 1) ? 1 : 0;
         }
         at = end + 1;
     }
@@ -608,7 +604,7 @@ bool read_whole(void* context, std::uintptr_t at, void* into, std::size_t bytes)
 
 } // namespace
 
-int environment_match(void* process, const wchar_t* name, const wchar_t* value) {
+int environment_match(void* process, std::wstring_view name, std::optional<std::wstring_view> value) {
     const HANDLE handle = static_cast<HANDLE>(process);
     const NtQueryInformationProcessFn query = query_process_fn();
     if (query == nullptr || self_is_wow64()) {
@@ -1061,7 +1057,7 @@ std::uint32_t parent_pid(void*) {
 bool process_command_line(void*, std::wstring&) {
     return false;
 }
-int environment_match(void*, const wchar_t*, const wchar_t*) {
+int environment_match(void*, std::wstring_view, std::optional<std::wstring_view>) {
     return -1;
 }
 std::uint32_t target_pid(void*) {
