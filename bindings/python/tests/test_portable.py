@@ -161,12 +161,16 @@ def test_explain_checks_its_arguments_and_is_windows_only() -> None:
         wk.explain(NO_SUCH_PID, "SIGINT", methods=[])
     with pytest.raises(ValueError, match="SIGCLOSE only"):
         wk.explain(NO_SUCH_PID, "SIGINT", close_ends_process=True)
-    with pytest.raises(TypeError):
-        wk.explain(NO_SUCH_PID, "SIGINT", wait=1)  # type: ignore[call-arg]
+    # Refused as kill() refuses them; a wait kill() takes is checked, then doesn't apply.
+    with pytest.raises(ValueError, match="force_after"):
+        wk.explain(NO_SUCH_PID, "SIGKILL", force_after=1)
+    with pytest.raises(ValueError, match="less than force_after"):
+        wk.explain(NO_SUCH_PID, "SIGINT", wait=1, force_after=2)
     if not IS_WINDOWS:
-        with pytest.raises(wk.WindowsKillError) as raised:
-            wk.explain(NO_SUCH_PID, "SIGINT")
-        assert raised.value.code == "ENOTSUP"
+        for options in ({}, {"wait": 2, "force_after": 1, "trace": True}):
+            with pytest.raises(wk.WindowsKillError) as raised:
+                wk.explain(NO_SUCH_PID, "SIGINT", **options)  # type: ignore[arg-type]
+            assert raised.value.code == "ENOTSUP"
 
 
 def test_set_trace_gives_each_line_to_the_callback_and_drops_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -967,9 +971,24 @@ def test_the_command_explains_a_send(monkeypatch: pytest.MonkeyPatch, capsys: py
         "handler returns or after 5000 ms.",
     ]
 
-    for args in (["--wait=5"], ["--force-after=5"], ["--tree"], ["--descendants-only"], ["--trace"], ["-0"]):
+    for args in (["--tree"], ["--descendants-only"], ["--trace"], ["-0"]):
         assert main(["--explain", *args, "4320"] if args == ["-0"] else ["--explain", *args, "-SIGINT", "4320"]) == 1
         assert "--explain is about one send" in capsys.readouterr().err
+    # --wait and --force-after: checked as for the send, then not used (since 4.0.0b24).
+    assert main(["--explain", "--wait=5000", "--force-after=1000", "-SIGCLOSE", "4320"]) == 0
+    assert "Would send SIGCLOSE" in capsys.readouterr().out
+    assert main(["--explain", "--wait=500", "--force-after=1000", "-SIGINT", "4320"]) == 1
+    assert "--wait can't be less than --force-after" in capsys.readouterr().err
+    assert main(["--explain", "--force-after=1000", "-SIGKILL", "4320"]) == 1
+    assert "--force-after doesn't apply to -SIGKILL" in capsys.readouterr().err
+    # --helper-timeout too: explain starts no helper.
+    timeouts: list[float] = []
+    monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
+    assert main(["--explain", "--helper-timeout=1000", "-SIGCLOSE", "4320"]) == 0
+    assert "Would send SIGCLOSE" in capsys.readouterr().out
+    assert timeouts == [1.0]
+    assert main(["--explain", "--helper-timeout=0", "-SIGINT", "4320"]) == 1
+    assert "Invalid --helper-timeout=0" in capsys.readouterr().err
     assert main(["--explain", "--service=Spooler"]) == 1
     assert "--explain is about one send" in capsys.readouterr().err
 
@@ -1603,6 +1622,10 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
     assert main(["-SIGINT", "--force-after=100", "1236"]) == 0  # a wait 5 s past the force, as the C tool's
     assert calls[-1]["force_after"] == 0.1
     assert calls[-1]["wait"] == 5.1
+    # At most an hour, as --wait: MS + 5000 up to 3595000, then 3600000.
+    for force_ms, wait in ((3594999, 3599.999), (3595000, 3600.0), (3595001, 3600.0), (3600000, 3600.0)):
+        assert main(["-SIGINT", f"--force-after={force_ms}", "1236"]) == 0
+        assert calls[-1]["wait"] == wait
     timeouts: list[float] = []
     monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
     assert main(["-SIGINT", "--helper-timeout=30000", "1236"]) == 0
@@ -1858,3 +1881,40 @@ def test_kill_tree_names_the_signal_it_does_not_take() -> None:
     with pytest.raises(wk.WindowsKillError, match="signal SIGHUP is not supported") as caught:
         wk.kill_tree(NO_SUCH_PID if IS_WINDOWS else NO_SUCH_PID + 1, "SIGHUP")
     assert caught.value.code == "EINVAL"
+
+
+# ---- Option rules: tests/vectors/options.json, the library's wk_check_options ----
+
+_OPTION_CASES = json.loads((_REPO / "tests" / "vectors" / "options.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", _OPTION_CASES, ids=[case["name"] for case in _OPTION_CASES])
+def test_the_package_checks_its_options_as_the_library_does(
+    case: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Python checks them itself, as it must off Windows, where kill() is os.kill and the library can't load.
+    seconds = {key: None if case.get(key) is None else case[key] / 1000 for key in ("wait_ms", "force_after_ms")}
+    options: dict[str, Any] = {
+        "wait": seconds["wait_ms"],
+        "force_after": seconds["force_after_ms"],
+        "close_ends_process": case["close_end_ms"] / 1000 if "close_end_ms" in case else None,
+        "allow_console_wide": case.get("allow_console_wide", False),
+        "descendants_only": case.get("descendants_only", False),
+        "end_batch_prompt": case.get("end_batch_prompt", False),
+    }
+    refused = r"force_after|close_ends_process|allow_console_wide|descendants_only"
+    if case["problem"] != "ok":
+        with pytest.raises(ValueError, match=refused):
+            _api._prepare(
+                NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
+            )
+        if case["call"] == "send":
+            # kill_matching takes kill()'s options: refused before anything is searched or sent.
+            monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+            with pytest.raises(ValueError, match=refused):
+                wk.kill_matching(case["signal"], name="wk-no-such-process.exe", **options)
+        return
+    request = _api._prepare(
+        NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
+    )
+    assert request.wait_ms == (-1 if case["wait"] is None else case["wait"])

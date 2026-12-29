@@ -729,6 +729,26 @@ class ProcessKillerTest {
         assertEquals(KillStatus.NO_SUCH_PROCESS, gone.error().status());
         assertEquals(KillCheck.NOT_TRIED, gone.kernel32().check());
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.explain(0, Signal.INT));
+        // What kill refuses, explain refuses (wk_check_options); a wait kill takes is no error.
+        Duration second = Duration.ofSeconds(1);
+        KillOptions none = KillOptions.defaults();
+        assertEquals(
+                KillStatus.INVALID_ARGUMENT,
+                ProcessKiller.explain(pid, Signal.KILL, none.forceAfter(second))
+                        .error()
+                        .status());
+        KillExplanation shortWait =
+                ProcessKiller.explain(pid, Signal.INT, none.waitFor(second).forceAfter(second.multipliedBy(2)));
+        assertEquals(KillStatus.INVALID_ARGUMENT, shortWait.error().status());
+        assertEquals(KillCheck.NOT_TRIED, shortWait.kernel32().check());
+        assertEquals(
+                KillStatus.INVALID_ARGUMENT,
+                ProcessKiller.explain(pid, Signal.INT, none.descendantsOnly())
+                        .error()
+                        .status());
+        assertNull(ProcessKiller.explain(
+                        pid, Signal.INT, none.waitFor(second.multipliedBy(2)).forceAfter(second))
+                .error());
         Thread.sleep(500);
         assertTrue(target.isAlive(), "nothing was sent");
     }

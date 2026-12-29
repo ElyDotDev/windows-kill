@@ -93,8 +93,7 @@ async function accepted(): Promise<void> {
   const firstMethod: wk.KillMethod | null = windowsKill.explain(child).method;
   const ignores: boolean | null = explained.ignoresCtrlC;
   use(check, firstMethod, ignores);
-  // @ts-expect-error explain sends nothing, so it has no wait
-  explain(1234, 'SIGINT', { wait: 1000 });
+  explain(1234, 'SIGINT', { wait: 1000, forceAfter: 500 }); // checked as killSync checks them, then ignored
   const stopped = windowsKill.stopServiceSync('Spooler', { reject: false });
   if (stopped.ok) {
     const asked: 'ok' | 'requested' = stopped.status;

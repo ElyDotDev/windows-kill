@@ -168,6 +168,26 @@ FROZEN(WK_NO_FORCE == 0xFFFFFFFFu);
 FROZEN(WK_MAX_WAIT == 0xFFFFFFFEu);
 FROZEN(WK_TREE_DESCENDANTS_ONLY == 0x00000001u);
 FROZEN(WK_TREE_END_BATCH_PROMPT == 0x00000002u);
+/* wk_check_options, added in 4.0.0-beta.24. */
+FROZEN(sizeof(wk_option_check) == WK_OPTION_CHECK_SIZE_4_0);
+FROZEN(WK_OPTION_CHECK_SIZE_4_0 == 12u);
+FROZEN(offsetof(wk_option_check, problem) == 4);
+FROZEN(offsetof(wk_option_check, wait_ms) == 8);
+FROZEN(WK_FOR_SEND == 0u);
+FROZEN(WK_FOR_TREE == 1u);
+FROZEN(WK_OPTION_OK == 0u);
+FROZEN(WK_OPTION_SIGNAL == 1u);
+FROZEN(WK_OPTION_CALL == 2u);
+FROZEN(WK_OPTION_STRUCT_SIZE == 3u);
+FROZEN(WK_OPTION_METHODS == 4u);
+FROZEN(WK_OPTION_FLAGS == 5u);
+FROZEN(WK_OPTION_CLOSE_END_RANGE == 6u);
+FROZEN(WK_OPTION_CLOSE_END_SIGNAL == 7u);
+FROZEN(WK_OPTION_TREE_FLAGS == 8u);
+FROZEN(WK_OPTION_FORCE_WITH_KILL == 9u);
+FROZEN(WK_OPTION_WAIT_BELOW_FORCE == 10u);
+FROZEN(WK_OPTION_TREE_ONLY == 11u);
+FROZEN(WK_OPTION_NOT_FOR_TREE == 12u);
 
 int main(void) {
 #if defined(_WIN32)
@@ -208,6 +228,8 @@ int main(void) {
         /* Added in 4.0.0-beta.24: the checks for PIDs and helper folders found some other way. */
         "wk_check_not_protected",
         "wk_check_helper_dir",
+        /* added in 4.0.0-beta.24: the option check */
+        "wk_check_options",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {
