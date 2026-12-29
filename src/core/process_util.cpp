@@ -117,6 +117,38 @@ int env_block_match(const wchar_t* block, std::size_t length, const wchar_t* nam
     return -1;
 }
 
+std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* context) {
+    constexpr std::uintptr_t kPage = 4096;
+    unsigned char page[kPage];
+    bool low_zero = false;  /* the first byte of the character being read, which a page's end may have cut */
+    bool last_zero = false; /* the character before it was \0 */
+    std::size_t result = 0;
+    for (std::uintptr_t at = address; at - address < kEnvironmentCap && result == 0;) {
+        const std::size_t chunk = kPage - (at % kPage); /* up to the page's end: the next page may not be there */
+        if (!read(context, at, page, chunk)) {
+            break;
+        }
+        for (std::size_t i = 0; i < chunk; ++i) {
+            const std::size_t offset = at - address + i; /* characters are counted from `address`, odd or not */
+            if (offset % 2 == 0) {
+                low_zero = page[i] == 0;
+                continue;
+            }
+            const bool zero = low_zero && page[i] == 0;
+            if (zero && last_zero) {
+                result = offset + 1;
+                break;
+            }
+            last_zero = zero;
+        }
+        at += chunk;
+    }
+    for (volatile unsigned char& byte : page) { /* an environment can hold secrets; volatile, so it isn't left out */
+        byte = 0;
+    }
+    return result;
+}
+
 } // namespace wk::core
 
 #if defined(_WIN32)
@@ -555,7 +587,6 @@ constexpr std::uintptr_t kEnvironment64 = 0x80;
 constexpr std::uintptr_t kEnvironmentSize64 = 0x3F0;
 constexpr std::uintptr_t kEnvironment32 = 0x48;
 constexpr std::uintptr_t kEnvironmentSize32 = 0x290;
-constexpr std::size_t kEnvironmentCap = std::size_t{4} << 20; /* bytes; a larger block counts as unreadable */
 
 /* A block read from another process, wiped when it goes: an environment can hold secrets. */
 struct WipedBlock {
@@ -566,29 +597,11 @@ struct WipedBlock {
     ~WipedBlock() { SecureZeroMemory(chars.data(), chars.size() * sizeof(wchar_t)); }
 };
 
-/* The size of the block at `address` when EnvironmentSize isn't set: a page at a time up to its \0\0; 0 if unknown. */
-std::size_t measure_block(HANDLE process, std::uintptr_t address) {
-    constexpr std::uintptr_t kPage = 4096;
-    wchar_t page[kPage / sizeof(wchar_t)];
-    wchar_t last = L'x';
-    std::size_t result = 0;
-    for (std::uintptr_t at = address; at - address < kEnvironmentCap && result == 0;) {
-        const std::size_t chunk = kPage - (at % kPage);
-        SIZE_T read = 0;
-        if (!ReadProcessMemory(process, reinterpret_cast<LPCVOID>(at), page, chunk, &read) || read != chunk) {
-            break;
-        }
-        for (std::size_t i = 0; i < chunk / sizeof(wchar_t); ++i) {
-            if (page[i] == L'\0' && last == L'\0') {
-                result = at - address + (i + 1) * sizeof(wchar_t);
-                break;
-            }
-            last = page[i];
-        }
-        at += chunk;
-    }
-    SecureZeroMemory(page, sizeof(page));
-    return result;
+/* ReadMemoryFn for measure_env_block: `bytes` bytes of the process `context` at `at`, all of them or false. */
+bool read_whole(void* context, std::uintptr_t at, void* into, std::size_t bytes) {
+    SIZE_T read = 0;
+    return ReadProcessMemory(static_cast<HANDLE>(context), reinterpret_cast<LPCVOID>(at), into, bytes, &read) &&
+           read == bytes;
 }
 
 } // namespace
@@ -604,7 +617,12 @@ int environment_match(void* process, const wchar_t* name, const wchar_t* value) 
     if constexpr (wide) {
         wow64_target = process_is_wow64(process);
     }
-    for (int attempt = 0; attempt < 2; ++attempt) { /* again if the process swapped its block as it was read */
+    /*
+     * Once more if a read fails, the size is 0 (when it can't be measured) or out of range, or the copy has no \0\0: a
+     * block freed or cut short as it was read. A copy that is well formed but mixes the block before and after a change
+     * is taken as it is: that affects only whether it matches, never memory safety, as every read is bounded.
+     */
+    for (int attempt = 0; attempt < 2; ++attempt) {
         std::uintptr_t environment = 0;
         std::size_t size = 0;
         if (wow64_target) {
@@ -635,7 +653,7 @@ int environment_match(void* process, const wchar_t* name, const wchar_t* value) 
             }
         }
         if (size == 0 && environment != 0) {
-            size = measure_block(handle, environment);
+            size = measure_env_block(environment, read_whole, handle);
         }
         if (environment == 0 || size < 2 * sizeof(wchar_t) || size > kEnvironmentCap) {
             continue;

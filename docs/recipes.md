@@ -179,6 +179,8 @@ wk_send_tree_handle(pi.hProcess, WK_SIGINT, NULL, NULL, NULL, &entries, &tree);
 wk_free_results(entries);
 ```
 
+`{0}` sets `struct_size` to 0, which asks for the struct's size in the header you compile against. The struct grew during the 4.0 betas, so rebuild with each new beta's header: a program built with an older one passes 0 too, but its struct is smaller than the library thinks.
+
 In the packages, pass the object of the process you started, while it still holds its handle:
 
 - .NET: `ProcessKiller.KillTree(process, ...)`, until `process` is disposed.
