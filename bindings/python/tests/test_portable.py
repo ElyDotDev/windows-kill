@@ -1299,7 +1299,26 @@ def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(_native, "open_matching", open_matching)
     assert wk.find(name="a.exe", port=0) == []
     assert wk.find(port=65535) == []
-    assert seen == [0, 65535]
+    assert wk.find(name="a.exe") == []
+    assert seen == [0, 65535, 0]
+
+
+@pytest.mark.parametrize("port", ["80", True, 80.0])
+def test_searches_refuse_a_port_that_is_not_an_int(port: Any) -> None:
+    with pytest.raises(TypeError, match="port must be an int"):
+        wk.find(port=port)
+    with pytest.raises(TypeError, match="port must be an int"):
+        wk.kill_matching("SIGKILL", name="a.exe", port=port, all=True)
+
+
+def test_searches_check_their_arguments_before_the_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_api, "_IS_WINDOWS", False)
+    with pytest.raises(wk.WindowsKillError) as raised:
+        wk.find(name="a.exe", port=80)
+    assert raised.value.code == "ENOTSUP"
+    with pytest.raises(wk.WindowsKillError) as raised:
+        wk.kill_matching("SIGKILL", name="a.exe", port=80)
+    assert raised.value.code == "ENOTSUP"
 
 
 def _stop_service_awaited(name: str, **options: Any) -> wk.StopServiceResult:
