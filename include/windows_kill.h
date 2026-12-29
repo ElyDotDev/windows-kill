@@ -795,9 +795,9 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
 #define WK_MATCH_ALL 0x00000002u
 
 /* sizeof(wk_match) in 4.0, the layout struct_size 0 asks for: its pointers make it 36 bytes in a 32-bit program and 64
-   in a 64-bit one (28 and 48 before 4.0.0-beta.24, which added env_name and env_value). The library reads 0 as its
-   own 4.0 size, not the caller's: rebuild a program built against 4.0.0-beta.22 or beta.23 even if it passes 0, or the
-   library reads past its smaller struct. */
+   in a 64-bit one (28 and 48 before 4.0.0-beta.24, which added env_name and env_value). struct_size 0 means the 4.0
+   size of the library loaded at run time, which matches your header only when both come from the same version: rebuild
+   a program built against 4.0.0-beta.22 or beta.23, or pass its real sizeof (refused), or the library reads past it. */
 #define WK_MATCH_SIZE_4_0 (sizeof(void*) == 8 ? 64u : 36u)
 
 typedef struct wk_match {
@@ -940,9 +940,9 @@ WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
  */
 #define WK_WAIT_OPTIONS_SIZE_4_0 16u
 #define WK_PROCESS_RESULT_SIZE_4_0 40u
-/* 24 before 4.0.0-beta.24, which added ok. The library reads struct_size 0 as its own 4.0 size, not the caller's:
-   rebuild a program built against 4.0.0-beta.22 or beta.23 even if it passes 0, or the library writes past its smaller
-   struct. */
+/* 24 before 4.0.0-beta.24, which added ok. struct_size 0 means the 4.0 size of the library loaded at run time, which
+   matches your header only when both come from the same version: rebuild a program built against 4.0.0-beta.22 or
+   beta.23, or pass its real sizeof (refused), or the library writes past it. */
 #define WK_TREE_RESULT_SIZE_4_0 28u
 
 typedef struct wk_wait_options {
