@@ -581,18 +581,21 @@ void test_tree_ok() {
     t.count = 3;
     CHECK(wk::core::tree_ok(t, reinterpret_cast<const wk_process_result*>(wide.data())) == 0);
 
-    /* Filled by the call: 0 for one that sent nothing, and only for a caller whose struct has it. */
+    /* Filled by the call, 0 for one that sent nothing, also with struct_size 0 (the 4.0 layout has it). */
     wk_process_result* entries = nullptr;
-    wk_tree_result filled{};
-    filled.struct_size = sizeof(wk_tree_result);
-    filled.ok = 7;
-    CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &filled) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(filled.struct_size == sizeof(wk_tree_result) && filled.ok == 0);
-    filled = wk_tree_result{};
-    filled.struct_size = WK_TREE_RESULT_SIZE_4_0;
-    filled.ok = 7;
-    CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &filled) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(filled.struct_size == WK_TREE_RESULT_SIZE_4_0 && filled.ok == 7);
+    for (const uint32_t size : {0u, static_cast<uint32_t>(sizeof(wk_tree_result))}) {
+        wk_tree_result filled{};
+        filled.struct_size = size;
+        filled.ok = 7;
+        CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &filled) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(filled.struct_size == WK_TREE_RESULT_SIZE_4_0 && filled.ok == 0);
+    }
+    /* The beta layout without ok (24 bytes) is too small now: refused, and nothing written. */
+    wk_tree_result old{};
+    old.struct_size = 24;
+    old.ok = 7;
+    CHECK(wk_send_tree(kNoSuchPid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &old) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(old.struct_size == 24 && old.status == WK_OK && old.ok == 7);
 }
 
 /* close_end_ms above WK_CLOSE_END_MS_MAX is rejected before anything is sent. */

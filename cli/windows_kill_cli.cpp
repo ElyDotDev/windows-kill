@@ -1043,6 +1043,24 @@ int report_single(const wk_process_result& result, uint32_t pid, wk_signal sig, 
     return code;
 }
 
+/*
+ * One match of a search's send (wk_send_matching), reported as one PID's. Returns its exit code. One that exited
+ * before its signal is done, as in a tree (wk_tree_result.ok): 0.
+ */
+[[maybe_unused]] /* off Windows only cli_text_test calls it */
+int report_match(const wk_process_result& entry, wk_signal sig, bool wait_requested, unsigned long wait_ms,
+                 long force_after_ms) {
+    if (entry.status != WK_ERR_NO_SUCH_PROCESS) {
+        return report_single(entry, entry.pid, sig, wait_requested, wait_ms, force_after_ms);
+    }
+    if (g_json) {
+        static_cast<void>(report_single(entry, entry.pid, sig, false, 0, -1)); /* its entry, as it is */
+    } else {
+        std::printf("Process %lu has already exited.\n", static_cast<unsigned long>(entry.pid));
+    }
+    return kOk;
+}
+
 /* One send to a PID, and --wait (wk_send_wait). Returns the exit code. */
 int run_single(uint32_t pid, wk_signal sig, const wk_options& opts, bool wait_requested, unsigned long wait_ms,
                long force_after_ms) {
@@ -1163,6 +1181,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
     };
     const std::unique_ptr<std::vector<void*>, decltype(close_all)> closer(&handles, close_all);
     std::unique_ptr<wk_process_result, decltype(&wk_free_results)> sent(nullptr, &wk_free_results);
+    bool sent_ok = true; /* the library's wk_tree_result.ok for a search's send */
     if (search == nullptr) {
         if (!read_stdin_pids(pids)) {
             return kUsage;
@@ -1195,6 +1214,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
             wk_process_result* entries = nullptr;
             status = wk_send_matching(&m, how.sig, &how.opts, &wait, nullptr, &entries, &t);
             sent.reset(entries);
+            sent_ok = t.ok != 0;
             unopened = t.unopened;
             for (uint32_t i = 0; i < t.count; ++i) {
                 pids.push_back(entries[i].pid); /* with several, the PIDs it refused: nothing was sent */
@@ -1278,7 +1298,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
             std::printf(",");
         }
         const int one =
-            sent ? report_single(sent.get()[i], pids[i], how.sig, how.wait_requested, how.wait_ms, how.force_after_ms)
+            sent           ? report_match(sent.get()[i], how.sig, how.wait_requested, how.wait_ms, how.force_after_ms)
             : how.sig == 0 ? run_exists(pids[i])
             : how.tree || how.children
                 ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt, how.wait_requested,
@@ -1287,6 +1307,10 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         if (code == kOk && one != kOk) {
             code = one;
         }
+    }
+    /* The library's rule, as in run_tree: with every send and the search fine, only a process still running is left. */
+    if (code == kOk && !sent_ok) {
+        code = kStillRunning;
     }
     if (g_json) {
         g_json_end = "\n";

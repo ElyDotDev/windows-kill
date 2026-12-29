@@ -545,7 +545,7 @@ tree_result tree_send(signal sig, const options& opts, const wait_options& wait,
     }
     tree_result out;
     out.unopened = c_tree.unopened;
-    out.ok = c_tree.ok != 0; /* left 0 by a library too old to fill it */
+    out.ok = c_tree.ok != 0;
     out.entries.reserve(c_tree.count);
     for (std::uint32_t i = 0; i < c_tree.count; ++i) {
         out.entries.push_back(detail::from_c(c_entries[i]));

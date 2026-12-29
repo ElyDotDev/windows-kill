@@ -48,9 +48,9 @@ constexpr std::size_t kLateChildren = 128;
 
 static_assert(sizeof(wk_wait_options) == WK_WAIT_OPTIONS_SIZE_4_0,
               "wk_wait_options grew: read a new field only when struct_size covers it (0: the 4.0 size)");
-static_assert(sizeof(wk_process_result) == WK_PROCESS_RESULT_SIZE_4_0,
+static_assert(sizeof(wk_process_result) == WK_PROCESS_RESULT_SIZE_4_0 &&
+                  sizeof(wk_tree_result) == WK_TREE_RESULT_SIZE_4_0,
               "a result struct grew: add a _SIZE_ constant for the new layout");
-static_assert(sizeof(wk_tree_result) == WK_TREE_RESULT_SIZE_4_0 + 4, "wk_tree_result: the 4.0 fields, then ok");
 
 struct Wait {
     std::uint32_t wait_ms = WK_NO_WAIT;

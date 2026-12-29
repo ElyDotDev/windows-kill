@@ -55,7 +55,7 @@ FROZEN(offsetof(wk_tree_result, win32_error) == 8);
 FROZEN(offsetof(wk_tree_result, count) == 12);
 FROZEN(offsetof(wk_tree_result, unopened) == 16);
 FROZEN(offsetof(wk_tree_result, entry_size) == 20);
-FROZEN(offsetof(wk_tree_result, ok) == 24); /* 4.0.0-beta.24 */
+FROZEN(offsetof(wk_tree_result, ok) == 24);
 
 FROZEN(sizeof(wk_method_check) == 12);
 FROZEN(offsetof(wk_method_check, check) == 0);
@@ -152,7 +152,7 @@ FROZEN(WK_NOTE_GUI_PROGRAM == 0x00000010u);
 FROZEN(WK_RESULT_SIZE_4_0 == 24u);
 FROZEN(WK_WAIT_OPTIONS_SIZE_4_0 == 16u);
 FROZEN(WK_PROCESS_RESULT_SIZE_4_0 == 40u);
-FROZEN(WK_TREE_RESULT_SIZE_4_0 == 24u);
+FROZEN(WK_TREE_RESULT_SIZE_4_0 == 28u); /* with ok, since 4.0.0-beta.24 */
 FROZEN(WK_EXPLANATION_SIZE_4_0 == 88u);
 FROZEN(WK_CHECK_NOT_TRIED == 0u);
 FROZEN(WK_CHECK_PASSED == 1u);
