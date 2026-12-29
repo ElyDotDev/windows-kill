@@ -1006,7 +1006,8 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
 bool check_options(wk_signal sig, const wk_options* opts, uint32_t call, uint32_t tree_flags, bool& wait_requested,
                    unsigned long& wait_ms, long force_after_ms) {
     if (!wait_requested && force_after_ms >= 0) { /* the default, capped as --wait is: at most an hour */
-        wait_ms = std::min(static_cast<unsigned long>(force_after_ms) + 5000, kMaxWaitMs);
+        const unsigned long implied = static_cast<unsigned long>(force_after_ms) + 5000;
+        wait_ms = implied > kMaxWaitMs ? kMaxWaitMs : implied; /* not std::min: windows.h defines min */
         wait_requested = true;
     }
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
