@@ -1,6 +1,6 @@
 # Targets behind a security boundary
 
-What windows-kill can signal when the target runs inside an agent sandbox, in a Windows container, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. **The Administrator protection driver hasn't run yet:** its predictions below come from the documentation and the source cited, and nothing in the docs changes until a run confirms them. The mxc, container and blocked-helper drivers have run (below).
+What windows-kill can signal when the target runs inside an agent sandbox, in a Windows container, or elevated under Administrator protection. Run by hand on a test VM, prepared for it as below: not part of any build, package or CI job. Every driver here has run: the mxc, Administrator protection, container and blocked-helper results are below.
 
 - **`probe.cpp`** (`wk_isolation_probe.exe`) is the target: a console program that uses kernel32 alone, so it also starts where Win32k is off. It writes `ready <pid>` to its log once its handler is in place. On a console event it logs `event <n>` and exits with 100 + n: 100 Ctrl+C, 101 Ctrl+Break, 102 close, 106 shutdown. It ends by itself with 3 after a set time. With `inside`, it starts a copy of itself, runs windows-kill on that child, and logs both outcomes.
 - **`mxc.ps1`**: a target inside a [microsoft/mxc](https://github.com/microsoft/mxc) process container, signaled from outside it and from inside it. Each outside case also runs with no container, as the control.
@@ -48,15 +48,17 @@ Ran on wk-win11 (Windows 11 Enterprise Evaluation 26H2, 26300.10253) on 2026-12-
 
 From Microsoft's documentation ([Administrator protection](https://learn.microsoft.com/windows/security/application-security/application-control/administrator-protection/)): an elevated program gets a token from a hidden, system-managed, profile-separated account, and each elevation needs the user to authorize it interactively, with Windows Hello. It is off by default, needs KB5120998 or later, and is turned on by the policy "User Account Control: Configure type of Admin Approval Mode" set to "Admin Approval Mode with Administrator protection" (CSP `LocalPoliciesSecurityOptions/UserAccountControl_TypeOfAdminApprovalMode` = 2, [Policy CSP](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions)), then a restart. The docs don't say what an elevated process may do to the user's processes, or the other way round.
 
-The driver starts without elevation, asks for elevation once for its elevated part, and the two parts trade PIDs through files, each checked before a send as above. The elevated part turns on its debug privilege first, as `windows-kill.exe` does, so that it can open the other account's targets for the check. If Windows refuses even query-limited access to an elevated target, an A line says `refused: ... can't be opened` and shows as `DIFFERS`. windows-kill opens its target with that same access first, so it would have got `permission` too, but the run hasn't shown that. The prediction:
+The driver starts without elevation, asks for elevation once for its elevated part, and the two parts trade PIDs through files, each checked before a send as above. The elevated part turns on its debug privilege first, as `windows-kill.exe` does, so that it can open the other account's targets for the check. If Windows refuses even query-limited access to an elevated target, an A line says `refused: ... can't be opened` and shows as `DIFFERS`. windows-kill opens its target with that same access first, so it would have got `permission` too.
 
-| Direction | Predicted |
+Ran on 2026-12-29 on wk-win11 (Windows 11 26H2 26300.10253, Enterprise Evaluation), windows-kill 4.0.0-beta.24 x64, twice: with Administrator protection on (`TypeOfAdminApprovalMode` = 2 under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`) and, as the control, with classic UAC (1). Under Administrator protection the elevated part ran as `ADMIN_test`, with a SID of its own; under classic UAC, as the same user. Both runs gave the same 19 results:
+
+| Direction | Result |
 | --- | --- |
-| A: not elevated → elevated | every signal refused: exit 4, `permission`; the target logs nothing and keeps running. `--explain` says so too. |
-| B: elevated → not elevated | delivered: the elevated process runs as another account, which the target's process object doesn't grant, but `windows-kill.exe` turns on the debug privilege of an elevated caller |
+| A: not elevated → elevated | `-SIGINT`, `-SIGBREAK`, `-SIGCLOSE`, `-SIGTERM` and `--method=helper` refused: exit 4, `permission` (Windows error 5); the target logged nothing and kept running. **`-SIGKILL --allow-terminate` went through:** the elevated target ended, in both runs. `--explain` exits 0 with `helper` as the method: kernel32 `refused`, helper `unsure` (only the attempt tells), and the attempt then gets `permission`. |
+| B: elevated → not elevated | delivered: under Administrator protection the elevated process runs as another account, which the target's process object doesn't grant, but `windows-kill.exe` turns on the debug privilege of an elevated caller |
 | C: elevated → elevated | delivered |
 
-Not covered: a library caller that doesn't turn on the debug privilege. B may then be refused under Administrator protection (another account), where classic UAC allows it (the same account). The same driver on a VM with classic UAC is the control: A and C as above, B delivered.
+The prediction had been that A refuses every signal, terminate too; with or without the separate account, a process that isn't elevated can end one that the same user started elevated. Not covered: a library caller that doesn't turn on the debug privilege. B may then be refused under Administrator protection (another account), where classic UAC allows it (the same account).
 
 ## A process-isolated container
 
