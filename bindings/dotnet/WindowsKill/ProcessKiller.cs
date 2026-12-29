@@ -882,7 +882,8 @@ public static class ProcessKiller
     public static KillTreeResult KillMatching(ProcessMatch match, Signal signal, KillOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        var (opts, wait) = Raw(signal, options); // invalid options first, as everywhere
+        ArgumentNullException.ThrowIfNull(match);
+        var (opts, wait) = Raw(signal, options); // then invalid options, as everywhere
         return WithMatch(match, match.All, raw =>
         {
             var t = new Native.TreeResult

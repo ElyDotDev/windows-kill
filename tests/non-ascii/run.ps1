@@ -58,10 +58,10 @@ function Start-Target([string]$dir) {
 
 # Its handler ran, and it exited; ended here if it still runs.
 function Test-Target($p, [string]$dir) {
-    $p.WaitForExit(3000) | Out-Null
+    $exited = $p.WaitForExit(3000) # before the cleanup below, which would make any target count as exited
     $got = (Get-Content "$dir\marker" -ErrorAction SilentlyContinue) -eq 'signal'
-    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-    $got -and $p.HasExited
+    if (-not $exited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    $got -and $exited
 }
 
 # A probe that sends Ctrl+C by the helper alone (go/, rust/, Probe.java, probe.py, probe.cjs) to a new target.

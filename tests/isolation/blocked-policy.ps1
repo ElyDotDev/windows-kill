@@ -12,8 +12,9 @@ wk-helper-x86.exe. Elevated, on a test VM only, after a checkpoint to go back to
              the helper's path, deployed with CiTool (Windows 11 22H2 or later; no restart).
 
 apply writes each case it applied to applied.txt here, for the driver. remove takes away only what this script added,
-found by its name, so it needs no state: the AppLocker rules (the local policy is then empty again, as apply needs
-it; AppIDSvc is left running, with nothing to enforce), and the WDAC policy. status shows both.
+found by its name, so it needs no state: the AppLocker rules named for this test, any others kept (a rule collection
+left with none is not configured again, so the local policy is empty again when only these were there, as apply needs
+it; AppIDSvc is left running), and the WDAC policy. status shows both.
 #>
 param(
     [Parameter(Mandatory)][ValidateSet('apply', 'remove', 'status')][string]$Action,
@@ -28,7 +29,7 @@ function Get-Helper([string]$case) { Join-Path $here "$case\wk-helper-x86.exe" }
 function Get-AppLockerRule { ([xml](Get-AppLockerPolicy -Local -Xml)).SelectNodes('//*[@Action]') }
 function Set-AppLocker([string]$policy) {
     $file = Join-Path $env:TEMP 'wk-blocked-applocker.xml'
-    Set-Content -Path $file -Value $policy
+    Set-Content -Path $file -Value $policy -Encoding UTF8 # other rules' paths may not be ASCII
     Set-AppLockerPolicy -XmlPolicy $file
     Remove-Item $file
 }
@@ -41,9 +42,17 @@ if ($Action -eq 'status') {
 }
 
 if ($Action -eq 'remove') {
-    if (@(Get-AppLockerRule | Where-Object Name -Like "$name*").Count) {
-        Set-AppLocker '<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="NotConfigured" /></AppLockerPolicy>'
-        'AppLocker: rules removed'
+    $policy = [xml](Get-AppLockerPolicy -Local -Xml)
+    $ours = @($policy.SelectNodes('//*[@Action]') | Where-Object Name -Like "$name*")
+    if ($ours.Count) {
+        foreach ($rule in $ours) {
+            $collection = $rule.ParentNode
+            [void]$collection.RemoveChild($rule)
+            # Enforced with no rules left, a collection would block every program: not configured, as before apply.
+            if (-not $collection.SelectNodes('*[@Action]').Count) { $collection.SetAttribute('EnforcementMode', 'NotConfigured') }
+        }
+        Set-AppLocker $policy.DocumentElement.OuterXml # any other rules kept
+        "AppLocker: $($ours.Count) rule(s) removed"
     }
     foreach ($policy in Get-Wdac) {
         CiTool.exe --remove-policy $policy.PolicyID --json | Out-Null

@@ -228,6 +228,16 @@ public sealed class ProcessKillerTests : IDisposable
         }
     }
 
+    // A null match is an ArgumentNullException for both, before the options are checked.
+    [Fact]
+    public void SearchesRefuseANullMatch()
+    {
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.Find(null!));
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillMatching(null!, Signal.Kill));
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillMatching(null!, Signal.Kill,
+            new KillOptions { Wait = TimeSpan.FromSeconds(-1) }));
+    }
+
     // Zero, a negative time and over an hour are refused before the library is called; null is the default again.
     [Fact]
     public void SetHelperTimeoutTakesUpToAnHour()
