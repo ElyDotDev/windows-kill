@@ -117,6 +117,11 @@ def test_scenario_command(s: dict[str, Any], capsys: pytest.CaptureFixture[str])
     if "cli_exit" not in s:
         pytest.skip("no cli_exit")
     if s["call"] == "match":
-        pytest.skip("the command has no searches yet")
-    args = cli_args(s, start(s["target"]))
+        if WOW64 and "wow64" in s:
+            pytest.skip("a 32-bit Python can't search by --env (the package test checks its status)")
+        env_name, env_value = f"WK_SCENARIO_{os.getpid()}_{secrets.token_hex(4)}", secrets.token_hex(8)
+        start(s["target"], {env_name: env_value})
+        args = [*cli_args(s, 0)[:-1], f"--env={env_name}={env_value}", "--all"]
+    else:
+        args = cli_args(s, start(s["target"]))
     assert main(args) == s["cli_exit"], f"{args}: {capsys.readouterr()}"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import pathlib
 import re
@@ -65,4 +66,35 @@ def _library_names() -> dict[str, object]:
         "signal_name": signals.get,
         "method_from_name": lambda name: next((int(b) for b, n in names["methods"].items() if n == name), 0),
         "exit_code": lambda status: exit_codes.get(status, 7),
+        "check_options": functools.partial(_check_options, names["signals"]),
     }
+
+
+def _check_options(
+    signals: dict[str, int],
+    sig: int,
+    methods: int,
+    flags: int,
+    close_end_ms: int,
+    wait_ms: int,
+    force_after_ms: int,
+    tree_flags: int,
+    tree: bool,
+) -> tuple[int, int]:
+    """Off Windows: wk_check_options' rules for what the command gives it, as _native.check_options returns them.
+    test_the_library_checks_options_as_the_vectors_say runs it through tests/vectors/options.json."""
+    if close_end_ms > 3_600_000:
+        return 6, -1  # WK_OPTION_CLOSE_END_RANGE
+    if close_end_ms and sig != signals["SIGCLOSE"]:
+        return 7, -1  # WK_OPTION_CLOSE_END_SIGNAL
+    if force_after_ms >= 0 and sig == signals["SIGKILL"]:
+        return 9, -1  # WK_OPTION_FORCE_WITH_KILL
+    if 0 <= wait_ms < force_after_ms:
+        return 10, -1  # WK_OPTION_WAIT_BELOW_FORCE
+    if tree_flags and not tree:
+        return 11, -1  # WK_OPTION_TREE_ONLY
+    if tree and (close_end_ms or flags & 0x10):  # WK_FLAG_ALLOW_CONSOLE_WIDE
+        return 12, -1  # WK_OPTION_NOT_FOR_TREE
+    if wait_ms < 0 <= force_after_ms:
+        wait_ms = min(force_after_ms + 5000, 0xFFFFFFFE)  # WK_MAX_WAIT
+    return 0, wait_ms

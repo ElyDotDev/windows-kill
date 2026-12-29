@@ -218,7 +218,7 @@ The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntr
 
 ## Command line
 
-On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the standalone `windows-kill.exe`'s arguments for a PID or a service, and gives the same exit codes and `--json` output. It has no searches yet (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `--all`, `--allow-unknown-ancestors`) and doesn't read PIDs from stdin (`-`): it refuses those (use `find` and `kill_matching`, or the exe). Its messages follow the exe's, but some errors are worded differently. `--wait` and `--force-after` take at most 3600000 ms (one hour), as in the exe; `kill()` and the other functions take up to about 49 days, as the library does. Unlike the exe, it doesn't turn on an elevated administrator's debug privilege (see [security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/docs/security.md)), so another account's process or a service's may refuse it where the exe gets through. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
+On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the standalone `windows-kill.exe`'s arguments, and gives the same exit codes and `--json` output: a PID, a service, a search (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `--env`, with `--all` and `--allow-unknown-ancestors`; since 4.0.0b24) or `-`, PIDs from stdin (since 4.0.0b24). A search with a signal is `kill_matching` (several matches are refused, exit 9, unless `--all`); with `-0`, `--tree` or `--descendants-only` it goes to each process `find` finds. PIDs from stdin are checked as the exe checks them (the library's `wk_check_not_protected`), then each is sent the signal as one PID given on the command line. Its option rules are the library's (`wk_check_options`), as in the exe. Its messages follow the exe's, but some errors are worded differently. `--wait` and `--force-after` take at most 3600000 ms (one hour), as in the exe; `kill()` and the other functions take up to about 49 days, as the library does. Unlike the exe, it doesn't turn on an elevated administrator's debug privilege (see [security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/docs/security.md)), so another account's process or a service's may refuse it where the exe gets through. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
 
 ```sh
 windows-kill -SIGINT 4320
@@ -228,6 +228,9 @@ windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
 windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
 windows-kill --explain -SIGINT 4320 # what would that do, and why? nothing is sent (since 4.0.0b22)
 windows-kill -s int 4320            # names in any case, with or without SIG, and after -s
+windows-kill -SIGINT --port=3000    # the process that listens on TCP port 3000 (since 4.0.0b24)
+windows-kill -SIGTERM --name=node.exe --all   # every node.exe; without --all, several are refused
+echo 4320 4324 | windows-kill -SIGINT -        # PIDs from stdin
 ```
 
 `windows-kill -h` lists every option. A character of a service's name that the output's encoding doesn't have is printed as `?`; `--json` has it as a `\u` escape.

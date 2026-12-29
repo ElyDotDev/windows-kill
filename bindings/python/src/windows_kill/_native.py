@@ -56,6 +56,14 @@ class _WaitOptions(ctypes.Structure):
     ]
 
 
+class _OptionCheck(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("problem", ctypes.c_uint32),
+        ("wait_ms", ctypes.c_uint32),
+    ]
+
+
 class _Result(ctypes.Structure):
     _fields_ = [
         ("struct_size", ctypes.c_uint32),
@@ -231,6 +239,18 @@ class _Library:
             ctypes.POINTER(_TreeResult),
         ]
         self.send_matching.restype = i32
+        self.check_not_protected = dll.wk_check_not_protected
+        self.check_not_protected.argtypes = [ctypes.POINTER(u32), u32, u32]
+        self.check_not_protected.restype = i32
+        self.check_options = dll.wk_check_options
+        self.check_options.argtypes = [
+            i32,
+            ctypes.POINTER(_Options),
+            ctypes.POINTER(_WaitOptions),
+            u32,
+            ctypes.POINTER(_OptionCheck),
+        ]
+        self.check_options.restype = i32
         self.close_handles = dll.wk_close_handles
         self.close_handles.argtypes = [ctypes.POINTER(handle), u32]
         self.close_handles.restype = None
@@ -629,6 +649,32 @@ def send_matching(
     finally:
         lib.free_results(entries)
     return out
+
+
+def check_not_protected(pids: list[int], allow_unknown_ancestors: bool) -> int:
+    """wk_check_not_protected: WK_OK, or the status a search's rules refuse one of these PIDs with (the command
+    line's -)."""
+    flags = _MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0
+    return int(library().check_not_protected((ctypes.c_uint32 * len(pids))(*pids), len(pids), flags))
+
+
+def check_options(
+    sig: int,
+    methods: int,
+    flags: int,
+    close_end_ms: int,
+    wait_ms: int,
+    force_after_ms: int,
+    tree_flags: int,
+    tree: bool,
+) -> tuple[int, int]:
+    """wk_check_options, for wk_send_tree (tree) or the other sends: (the rule broken, WK_OPTION_OK 0 for none; the
+    wait the send would use, -1 for none). wait_ms and force_after_ms -1: none."""
+    check = _OptionCheck(ctypes.sizeof(_OptionCheck))
+    opts = _options(methods, flags, close_end_ms)
+    wait = _wait_options(wait_ms, force_after_ms, tree_flags)
+    library().check_options(sig, ctypes.byref(opts), ctypes.byref(wait), 1 if tree else 0, ctypes.byref(check))
+    return check.problem, -1 if check.problem or check.wait_ms == _NO_WAIT else check.wait_ms
 
 
 def close_handle(handle: int) -> None:
