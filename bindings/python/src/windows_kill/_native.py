@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import functools
 import sys
 import threading
 from collections.abc import Callable
@@ -263,6 +264,24 @@ class _Library:
         self.set_helper_timeout = dll.wk_set_helper_timeout
         self.set_helper_timeout.argtypes = [u32]
         self.set_helper_timeout.restype = i32
+        self.status_name = dll.wk_status_name
+        self.status_name.argtypes = [i32]
+        self.status_name.restype = ctypes.c_char_p
+        self.reason_name = dll.wk_reason_name
+        self.reason_name.argtypes = [i32]
+        self.reason_name.restype = ctypes.c_char_p
+        self.signal_name = dll.wk_signal_name
+        self.signal_name.argtypes = [i32]
+        self.signal_name.restype = ctypes.c_char_p
+        self.signal_from_name = dll.wk_signal_from_name
+        self.signal_from_name.argtypes = [ctypes.c_char_p]
+        self.signal_from_name.restype = i32
+        self.method_from_name = dll.wk_method_from_name
+        self.method_from_name.argtypes = [ctypes.c_char_p]
+        self.method_from_name.restype = u32
+        self.exit_code = dll.wk_exit_code
+        self.exit_code.argtypes = [i32]
+        self.exit_code.restype = i32
 
 
 _lock = threading.Lock()
@@ -428,6 +447,52 @@ def status_text(status: int) -> str:
 def reason_text(reason: int) -> str:
     """wk_reason_string."""
     return bytes(library().reason_string(reason)).decode("ascii", "replace")
+
+
+def _names(name_of: Callable[[int], bytes | None], first: int) -> tuple[str | None, ...]:
+    """The library's names by value, from `first` up to the first value it doesn't know (it numbers them without a
+    gap); None below `first`."""
+    names: list[str | None] = [None] * first
+    while (name := name_of(len(names))) is not None:
+        names.append(name.decode("ascii"))
+    return tuple(names)
+
+
+@functools.cache
+def status_names() -> tuple[str | None, ...]:
+    """wk_status_name of each status, by value: 'ok', 'invalid-argument', ..."""
+    return _names(library().status_name, 0)
+
+
+@functools.cache
+def reason_names() -> tuple[str | None, ...]:
+    """wk_reason_name of each reason, by value: None for 0 (none), then 'not-supported', ..."""
+    return _names(library().reason_name, 1)
+
+
+def signal_from_name(text: str) -> int:
+    """wk_signal_from_name: the signal windows-kill.exe takes for `text` (INT, sigint, 2), or 0 for none."""
+    if "\0" in text:  # C would read only what comes before it
+        return 0
+    return int(library().signal_from_name(text.encode("utf-8", "replace")))
+
+
+def signal_name(sig: int) -> str | None:
+    """wk_signal_name: 'SIGINT', ...; None for a value that isn't a signal."""
+    name = library().signal_name(sig)
+    return None if name is None else bytes(name).decode("ascii")
+
+
+def method_from_name(name: str) -> int:
+    """wk_method_from_name: the method's bit, or 0 for a name wk_options doesn't take."""
+    if "\0" in name:
+        return 0
+    return int(library().method_from_name(name.encode("utf-8", "replace")))
+
+
+def exit_code(status: int) -> int:
+    """wk_exit_code: windows-kill.exe's exit code for a status."""
+    return int(library().exit_code(status))
 
 
 def tree(

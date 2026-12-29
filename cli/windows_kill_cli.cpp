@@ -72,6 +72,7 @@
 
 #include <memory>
 #include <new>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -114,33 +115,20 @@ enum ExitCode : int {
     kRefused = 9,
 };
 
-struct SignalName {
-    const char* long_name;
-    const char* short_name; /* the number, as on Linux, macOS or Windows' CRT; nullptr: a signal none of them has */
+/* What -l lists, in its order. The names and numbers are the library's (wk_signal_name, wk_signal_from_name). */
+struct SignalHelp {
     wk_signal sig;
     const char* description;
 };
 
-constexpr SignalName kSignals[] = {
-    {"-0", "-0", 0, "check that the process exists; nothing is sent"},
-    {"-SIGBREAK", "-21", WK_SIGBREAK, "CTRL + Break"},
-    {"-SIGINT", "-2", WK_SIGINT, "CTRL + C"},
-    {"-SIGCLOSE", nullptr, WK_SIGCLOSE, "console close event, to the target only"},
-    {"-SIGSHUTDOWN", nullptr, WK_SIGSHUTDOWN, "shutdown event, to the target only"},
-    {"-SIGTERM", "-15", WK_SIGTERM, "graceful close: ask the app to close"},
-    {"-SIGKILL", "-9", WK_SIGKILL, "forced kill (TerminateProcess; needs --allow-terminate)"},
-};
-
-struct MethodName {
-    const char* name;
-    wk_method method;
-};
-
-constexpr MethodName kMethods[] = {
-    {"helper", WK_METHOD_HELPER_ATTACH},
-    {"kernel32", WK_METHOD_KERNEL32_LOOKUP},
-    {"window", WK_METHOD_WINDOW_CLOSE},
-    {"terminate", WK_METHOD_TERMINATE},
+constexpr SignalHelp kSignals[] = {
+    {0, "check that the process exists; nothing is sent"},
+    {WK_SIGBREAK, "CTRL + Break"},
+    {WK_SIGINT, "CTRL + C"},
+    {WK_SIGCLOSE, "console close event, to the target only"},
+    {WK_SIGSHUTDOWN, "shutdown event, to the target only"},
+    {WK_SIGTERM, "graceful close: ask the app to close"},
+    {WK_SIGKILL, "forced kill (TerminateProcess; needs --allow-terminate)"},
 };
 
 /* Numbers that name another signal elsewhere (and were ours before 4.0.0-beta.22): refused, with what to use. */
@@ -156,35 +144,19 @@ constexpr OldNumber kOldNumbers[] = {
     {"-6", "SIGABRT on Linux and macOS; for the shutdown event use -SIGSHUTDOWN"},
 };
 
-/* ASCII only, so no locale can change what a signal name matches. */
-bool same_ignoring_case(const char* a, const char* b) {
-    const auto upper = [](char c) {
-        return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
-    };
-    for (; *a != '\0' && upper(*a) == upper(*b); ++a, ++b) {
-    }
-    return upper(*a) == upper(*b);
-}
-
 /*
- * The signal `text` names: what follows the dash of -SIGNAL, or the argument of -s. A number as written (2, not 02),
- * or a name in any case, with or without SIG, as POSIX kill takes it: INT, int, SIGINT, sigint.
+ * The signal `text` names: what follows the dash of -SIGNAL, or the argument of -s, as wk_signal_from_name takes it, or
+ * 0, which asks whether the process exists. Empty if it names none.
  */
-const SignalName* find_signal(const char* text) {
-    const char* name =
-        (text[0] == 'S' || text[0] == 's') && (text[1] == 'I' || text[1] == 'i') && (text[2] == 'G' || text[2] == 'g')
-            ? text + 3
-            : text;
-    for (const SignalName& s : kSignals) {
-        if ((s.short_name != nullptr && std::strcmp(text, s.short_name + 1) == 0) ||
-            (s.long_name[1] == 'S' && *name != '\0' && same_ignoring_case(name, s.long_name + 4))) {
-            return &s;
-        }
+std::optional<wk_signal> find_signal(const char* text) {
+    const wk_signal sig = wk_signal_from_name(text);
+    if (sig != 0 || std::strcmp(text, "0") == 0) {
+        return sig;
     }
-    return nullptr;
+    return std::nullopt;
 }
 
-/* `text` as find_signal takes it. */
+/* `text` as find_signal takes it: the hint for 1, 3 and 6, or nullptr. */
 const char* old_number_hint(const char* text) {
     for (const OldNumber& o : kOldNumbers) {
         if (std::strcmp(text, o.arg + 1) == 0) {
@@ -195,21 +167,14 @@ const char* old_number_hint(const char* text) {
 }
 
 const char* method_name(uint32_t method) {
-    for (const MethodName& m : kMethods) {
-        if (static_cast<uint32_t>(m.method) == method) {
-            return m.name;
-        }
-    }
-    return "none";
+    const char* name = wk_method_name(method);
+    return name != nullptr ? name : "none";
 }
 
+/* The library's name, or "0" for -0, which sends nothing. */
 const char* signal_name(wk_signal sig) {
-    for (const SignalName& s : kSignals) {
-        if (s.sig == sig) {
-            return s.long_name + 1; /* without the leading '-' */
-        }
-    }
-    return "?";
+    const char* name = wk_signal_name(sig);
+    return name != nullptr ? name : sig == 0 ? "0" : "?";
 }
 
 /*
@@ -237,17 +202,11 @@ bool parse_methods(const char* list, uint32_t& mask) {
     for (;;) {
         const char* end = std::strchr(p, ',');
         const size_t length = end ? static_cast<size_t>(end - p) : std::strlen(p);
-        bool found = false;
-        for (const MethodName& m : kMethods) {
-            if (std::strlen(m.name) == length && std::strncmp(p, m.name, length) == 0) {
-                mask |= static_cast<uint32_t>(m.method);
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
+        const wk_method method = wk_method_from_name(std::string(p, length).c_str());
+        if (method == WK_METHOD_NONE) {
             return false;
         }
+        mask |= method;
         if (end == nullptr) {
             return true;
         }
@@ -381,11 +340,13 @@ void print_help() {
 
 void print_list() {
     std::printf("Available signal types\n");
-    for (const SignalName& s : kSignals) {
-        if (s.short_name == nullptr) {
-            std::printf("\t(%s) : %s\n", s.long_name + 1, s.description); /* a name only: no number */
+    for (const SignalHelp& s : kSignals) {
+        if (s.sig == 0) {
+            std::printf("\t(0) (0) : %s\n", s.description);
+        } else if (s.sig < 0x100) { /* below windows-kill's own range: the number other systems use too */
+            std::printf("\t(%ld) (%s) : %s\n", static_cast<long>(s.sig), wk_signal_name(s.sig), s.description);
         } else {
-            std::printf("\t(%s) (%s) : %s\n", s.short_name + 1, s.long_name + 1, s.description);
+            std::printf("\t(%s) : %s\n", wk_signal_name(s.sig), s.description); /* a name only: no number */
         }
     }
 }
@@ -418,31 +379,7 @@ void report_exit(const wk_process_result& r, unsigned long wait_ms) {
 #endif
 
 int exit_for(wk_status status) {
-    switch (status) {
-        case WK_OK:
-            return kOk;
-        case WK_REQUESTED:
-            return kOk;
-        case WK_ERR_INVALID_ARGUMENT:
-            return kInvalidArgument;
-        case WK_ERR_NO_SUCH_PROCESS:
-            return kNoSuchProcess;
-        case WK_ERR_PERMISSION:
-            return kPermission;
-        case WK_ERR_NOT_ATTACHED:
-            return kNotAttached;
-        case WK_ERR_METHOD_UNAVAILABLE:
-            return kMethodUnavailable;
-        case WK_ERR_SYSTEM:
-            return kSystem;
-        case WK_ERR_BUFFER_TOO_SMALL:
-            return kSystem;
-        case WK_ERR_PROTECTED_MATCH:
-        case WK_ERR_ANCESTORS_UNKNOWN:
-        case WK_ERR_SEVERAL_MATCHES:
-            return kRefused;
-    }
-    return kSystem;
+    return wk_exit_code(status);
 }
 
 /* -SIGCLOSE with --close-ends-process: the close was delivered, but ending the process failed, and it wasn't seen
@@ -551,29 +488,10 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
     }
 }
 
-/* --json names: the same as the npm and Python packages' results. */
+/* --json names: the library's, as the packages' results give them. A status it doesn't know is an error. */
 const char* status_key(int32_t status) {
-    static const char* const kKeys[] = {"ok",
-                                        "invalid-argument",
-                                        "no-such-process",
-                                        "permission",
-                                        "not-attached",
-                                        "method-unavailable",
-                                        "system",
-                                        "requested",
-                                        "system",
-                                        "system",
-                                        "protected-match",
-                                        "ancestors-unknown",
-                                        "several-matches"};
-    return status >= 0 && status < static_cast<int32_t>(std::size(kKeys)) ? kKeys[status] : "system";
-}
-
-const char* reason_key(int32_t reason) {
-    static const char* const kKeys[] = {
-        nullptr,     "not-supported",   "flag-required",     "helper-missing",   "shared-console",
-        "no-window", "helper-mismatch", "others-on-console", "routine-mismatch", "other-session"};
-    return reason > 0 && reason < static_cast<int32_t>(std::size(kKeys)) ? kKeys[reason] : nullptr;
+    const char* name = wk_status_name(status);
+    return name != nullptr ? name : "system";
 }
 
 void print_json_text(const char* text) {
@@ -614,7 +532,7 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
                 json_bool(result.status == WK_REQUESTED), pid, signal_name(sig));
     print_json_text(std::strcmp(method, "none") == 0 ? nullptr : method);
     std::printf(",\"status\":\"%s\",\"reason\":", status_key(result.status));
-    print_json_text(reason_key(result.reason));
+    print_json_text(wk_reason_name(result.reason));
     std::printf(",\"win32_error\":%lu,\"others_may_have_received\":%s,\"process_not_ended\":%s,"
                 "\"ctrl_c_ignored\":%s,\"sent_break\":%s,\"gui_program\":%s,\"exited\":%s,\"forced\":%s",
                 static_cast<unsigned long>(result.win32_error),
@@ -694,7 +612,7 @@ void print_explained_json(const wk_explanation& e, wk_signal asked, uint32_t pid
     std::printf(",\"status\":\"%s\",\"method\":", status_key(e.status));
     print_json_text(e.method != 0 ? method_name(e.method) : nullptr);
     std::printf(",\"reason\":");
-    print_json_text(reason_key(e.reason));
+    print_json_text(wk_reason_name(e.reason));
     std::printf(",\"win32_error\":%lu,\"machine\":", static_cast<unsigned long>(e.win32_error));
     print_json_text(machine != nullptr ? machine->key : nullptr);
     std::printf(",\"program\":");
@@ -705,7 +623,7 @@ void print_explained_json(const wk_explanation& e, wk_signal asked, uint32_t pid
     for (const NamedCheck& c : checks) {
         std::printf("%s\"%s\":{\"check\":\"%s\",\"reason\":", separator, c.method,
                     c.check.check < std::size(kCheckKeys) ? kCheckKeys[c.check.check] : "refused");
-        print_json_text(reason_key(c.check.reason));
+        print_json_text(wk_reason_name(c.check.reason));
         std::printf(",\"win32_error\":%lu}", static_cast<unsigned long>(c.check.win32_error));
         separator = ",";
     }
@@ -799,7 +717,7 @@ int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
                     break;
                 case WK_CHECK_REFUSED:
                     if (c.check.reason != WK_REASON_NONE || c.check.win32_error == 0) {
-                        const char* reason = reason_key(c.check.reason);
+                        const char* reason = wk_reason_name(c.check.reason);
                         std::printf("would not send (%s)\n", reason != nullptr ? reason : "not-supported");
                     } else {
                         std::printf("would fail (win32 error %lu)\n", static_cast<unsigned long>(c.check.win32_error));
@@ -1388,7 +1306,7 @@ int run(int argc, char* argv[]) {
         return kUsage;
     }
 
-    const SignalName* signal = nullptr;
+    std::optional<wk_signal> signal;
     const char* pid_text = nullptr;
     uint32_t methods = WK_METHOD_DEFAULT;
     uint32_t flags = 0;
@@ -1579,25 +1497,25 @@ int run(int argc, char* argv[]) {
             }
             const char* text = after_s ? argv[i] : arg + 1;
             const std::string shown = after_s ? std::string("-s ") + text : std::string(arg);
-            const SignalName* found = find_signal(text);
-            const char* hint = found == nullptr ? old_number_hint(text) : nullptr;
+            const std::optional<wk_signal> found = find_signal(text);
+            const char* hint = !found ? old_number_hint(text) : nullptr;
             if (hint != nullptr) {
                 std::fprintf(stderr, "Signal type %s not supported: %s is %s. Use -h for help.\n", shown.c_str(),
                              after_s ? text : arg, hint);
                 return kUsage;
             }
-            if (found != nullptr && after_s && found->sig != 0 && text[0] >= '0' && text[0] <= '9') {
+            if (found && after_s && *found != 0 && text[0] >= '0' && text[0] <= '9') {
                 std::fprintf(stderr,
                              "Signal type %s not supported: -s takes a name, as POSIX kill does (-s %s), or 0. "
                              "A number goes alone: %s. Use -h for help.\n",
-                             shown.c_str(), found->long_name + 4, found->short_name);
+                             shown.c_str(), wk_signal_name(*found) + 3, ("-" + std::string(text)).c_str());
                 return kUsage;
             }
-            if (found == nullptr) {
+            if (!found) {
                 std::fprintf(stderr, "Signal type %s not supported. Use -h for help.\n", shown.c_str());
                 return kUsage;
             }
-            if (signal != nullptr) {
+            if (signal) {
                 std::fprintf(stderr, "Only one signal type can be given. Use -h for help.\n");
                 return kUsage;
             }
@@ -1615,7 +1533,7 @@ int run(int argc, char* argv[]) {
                         search_text[2] != nullptr || search_text[3] != nullptr;
     const bool from_stdin = pid_text != nullptr && std::strcmp(pid_text, "-") == 0;
     if (explain && (service != nullptr || tree || children || end_prompt || wait_requested || force_after_ms >= 0 ||
-                    (flags & WK_FLAG_DEBUG_TRACE) != 0 || (signal != nullptr && signal->sig == 0))) {
+                    (flags & WK_FLAG_DEBUG_TRACE) != 0 || signal == 0)) {
         std::fprintf(stderr, "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
                              "--descendants-only, --end-batch-prompt, --service, --trace or -0. Use -h for help.\n");
         return kUsage;
@@ -1646,7 +1564,7 @@ int run(int argc, char* argv[]) {
 #endif
 
     if (service != nullptr) {
-        if (signal != nullptr || pid_text != nullptr || tree || children || end_prompt || close_end_ms != 0 ||
+        if (signal || pid_text != nullptr || tree || children || end_prompt || close_end_ms != 0 ||
             helper_timeout_ms != 0 || methods != WK_METHOD_DEFAULT ||
             (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0 || search || all || allow_unknown) {
             std::fprintf(stderr, "--service takes no signal or pid, and of the options only --wait, --force-after, "
@@ -1671,7 +1589,7 @@ int run(int argc, char* argv[]) {
         return kUsage;
 #endif
     }
-    if (signal == nullptr || (pid_text == nullptr && !search)) {
+    if (!signal || (pid_text == nullptr && !search)) {
         std::fprintf(stderr, "Not enough argument. Use -h for help.\n");
         return kUsage;
     }
@@ -1694,7 +1612,7 @@ int run(int argc, char* argv[]) {
             std::fprintf(stderr, "Invalid pid: %s (a Windows process ID never has its two low bits set)\n", pid_text);
             return kUsage;
         }
-        if (parsed == 4 && signal->sig != 0) { /* -0 only asks whether it exists */
+        if (parsed == 4 && *signal != 0) { /* -0 only asks whether it exists */
             std::fprintf(stderr,
                          "Invalid pid: %s (the System process, which can't be signaled; http.sys, Windows' "
                          "web server, listens on its ports as PID 4)\n",
@@ -1703,7 +1621,7 @@ int run(int argc, char* argv[]) {
         }
     }
 
-    if (signal->sig == 0) {
+    if (*signal == 0) {
         if (tree || children || end_prompt || close_end_ms != 0 || helper_timeout_ms != 0 || wait_requested ||
             force_after_ms >= 0 || methods != WK_METHOD_DEFAULT || flags != 0) {
             std::fprintf(stderr, "-0 only checks that the process exists: no option but --json goes with it. "
@@ -1715,7 +1633,7 @@ int run(int argc, char* argv[]) {
         }
     }
 
-    if (close_end_ms != 0 && signal->sig != WK_SIGCLOSE) {
+    if (close_end_ms != 0 && *signal != WK_SIGCLOSE) {
         std::fprintf(stderr, "--close-ends-process applies to -SIGCLOSE only. Use -h for help.\n");
         return kUsage;
     }
@@ -1742,7 +1660,7 @@ int run(int argc, char* argv[]) {
     }
 
     if (force_after_ms >= 0) {
-        if (signal->sig == WK_SIGKILL) {
+        if (*signal == WK_SIGKILL) {
             std::fprintf(stderr, "--force-after doesn't apply to -SIGKILL. Use -h for help.\n");
             return kUsage;
         }
@@ -1775,7 +1693,7 @@ int run(int argc, char* argv[]) {
             }
         }
         wanted.port = static_cast<uint32_t>(port);
-        const Sending how{signal->sig, opts, tree, children, end_prompt, wait_requested, wait_ms, force_after_ms};
+        const Sending how{*signal, opts, tree, children, end_prompt, wait_requested, wait_ms, force_after_ms};
         return run_many(search ? &wanted : nullptr, all, allow_unknown, how);
 #else
         std::fprintf(stderr, "A search and pids from stdin are supported on Windows only.\n");
@@ -1783,17 +1701,17 @@ int run(int argc, char* argv[]) {
 #endif
     }
     if (explain) {
-        return run_explain(pid, signal->sig, opts);
+        return run_explain(pid, *signal, opts);
     }
     if (tree || children) {
 #if defined(_WIN32)
-        return run_tree(pid, nullptr, signal->sig, opts, tree, end_prompt, wait_requested, wait_ms, force_after_ms);
+        return run_tree(pid, nullptr, *signal, opts, tree, end_prompt, wait_requested, wait_ms, force_after_ms);
 #else
         std::fprintf(stderr, "--tree and --descendants-only are supported on Windows only.\n");
         return kUsage;
 #endif
     }
-    return run_single(pid, signal->sig, opts, wait_requested, wait_ms, force_after_ms);
+    return run_single(pid, *signal, opts, wait_requested, wait_ms, force_after_ms);
 }
 
 } // namespace

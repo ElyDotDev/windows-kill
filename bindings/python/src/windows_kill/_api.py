@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Protocol, TypeVar, Union, runtime_checkable
+from typing import Any, Literal, Protocol, TypeVar, Union, get_args, runtime_checkable
 
 from . import _native
 
@@ -378,7 +378,7 @@ _NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "
 _CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT": "SIGBREAK"}
 
 _METHOD_BITS: dict[str, int] = {"helper": 0x01, "kernel32": 0x02, "window": 0x10, "terminate": 0x20}
-_BIT_METHODS: dict[int, KillMethod] = {0x01: "helper", 0x02: "kernel32", 0x10: "window", 0x20: "terminate"}
+_BIT_METHODS: dict[int, KillMethod] = {bit: name for name, bit in _METHOD_BITS.items()}  # type: ignore[misc]
 _METHOD_DEFAULT = 0x80000000
 _METHOD_SERVICE = 0x40  # results only, so not in _METHOD_BITS
 _FLAG_TRACE = 0x01
@@ -396,33 +396,10 @@ _NOTE_GUI_PROGRAM = 0x10
 _MAX_WAIT_MS = 0xFFFFFFFE
 _MAX_CLOSE_END_MS = 3_600_000
 
-_STATUS_NAMES: tuple[KillStatus, ...] = (
-    "ok",
-    "invalid-argument",
-    "no-such-process",
-    "permission",
-    "not-attached",
-    "method-unavailable",
-    "system",
-    "requested",
-    "system",  # 8, buffer too small: only from listing, which retries it
-    "system",  # 9, cancelled: Python's own cancel is raised instead
-    "protected-match",
-    "ancestors-unknown",
-    "several-matches",
-)
-_REASON_NAMES: tuple[KillReason | None, ...] = (
-    None,
-    "not-supported",
-    "flag-required",
-    "helper-missing",
-    "shared-console",
-    "no-window",
-    "helper-mismatch",
-    "others-on-console",
-    "routine-mismatch",
-    "other-session",
-)
+# The names come from the library (wk_status_name, wk_reason_name). A status this package's KillStatus lacks is
+# "system": 8 and 9 never reach a result (see tests/vectors/result-names.json), and newer statuses are only errors.
+_KILL_STATUSES: frozenset[str] = frozenset(get_args(KillStatus))
+_KILL_REASONS: frozenset[str] = frozenset(get_args(KillReason))
 _ERROR_CODES: dict[str, WindowsKillErrorCode | None] = {
     "ok": None,
     "requested": None,
@@ -625,7 +602,9 @@ def _prepare(
 
 
 def _status_name(status: int) -> KillStatus:
-    return _STATUS_NAMES[status] if 0 <= status < len(_STATUS_NAMES) else "system"
+    names = _native.status_names()
+    name = names[status] if 0 <= status < len(names) else None
+    return name if name in _KILL_STATUSES else "system"  # type: ignore[return-value]
 
 
 def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
@@ -637,7 +616,7 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
         signal=request.signal,
         method=_BIT_METHODS.get(o.method),
         status=status,
-        reason=_REASON_NAMES[o.reason] if 0 <= o.reason < len(_REASON_NAMES) else None,
+        reason=_reason_name(o.reason),
         win32_error=o.win32_error,
         others_may_have_received=o.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
@@ -760,7 +739,11 @@ def _describe(result: KillResult) -> str:
     if result.status == "not-attached":
         return f"process {result.pid} has no console this can reach"
     if result.status == "method-unavailable":
-        why = "unknown reason" if result.reason is None else _native.reason_text(_REASON_NAMES.index(result.reason))
+        why = (
+            "unknown reason"
+            if result.reason is None
+            else _native.reason_text(_native.reason_names().index(result.reason))
+        )
         return f"no delivery method succeeded for process {result.pid}: {why}"
     return f"process {result.pid}: {result.status} (win32 error {result.win32_error})"
 
@@ -1356,14 +1339,7 @@ def _matching_error(result: KillTreeResult) -> WindowsKillError:
 
 
 _TRACE_OUTCOMES: tuple[TraceOutcome, ...] = ("delivered", "not-attempted", "failed", "requested", "unknown")
-_SIGNAL_NAMES: dict[int, WindowsSignal] = {
-    2: "SIGINT",
-    21: "SIGBREAK",
-    15: "SIGTERM",
-    9: "SIGKILL",
-    0x101: "SIGCLOSE",
-    0x102: "SIGSHUTDOWN",
-}
+_SIGNAL_NAMES: dict[int, WindowsSignal] = {n: name for name, n in _SIGNAL_NUMBERS.items()}  # type: ignore[misc]
 
 
 def _trace_event(e: Any) -> TraceEvent:
@@ -1413,7 +1389,9 @@ _CHECK_NAMES: tuple[KillCheck, ...] = ("not-tried", "passed", "unsure", "refused
 
 
 def _reason_name(reason: int) -> KillReason | None:
-    return _REASON_NAMES[reason] if 0 <= reason < len(_REASON_NAMES) else None
+    names = _native.reason_names()
+    name = names[reason] if 0 <= reason < len(names) else None
+    return name if name in _KILL_REASONS else None  # type: ignore[return-value]
 
 
 def _method_check(c: Any) -> KillMethodCheck:
