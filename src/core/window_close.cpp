@@ -77,8 +77,8 @@ struct User32 {
     decltype(&::MsgWaitForMultipleObjects) msg_wait_for_multiple_objects = nullptr;
 };
 
-template <typename Fn> bool find(HMODULE module, const char* name, Fn& fn) {
-    fn = wk::common::function_cast<Fn>(GetProcAddress(module, name));
+template <typename Fn> bool find(HMODULE dll, const char* name, Fn& fn) {
+    fn = wk::common::function_cast<Fn>(GetProcAddress(dll, name));
     return fn != nullptr;
 }
 
@@ -87,26 +87,26 @@ INIT_ONCE g_user32_once = INIT_ONCE_STATIC_INIT; /* at the first WK_SIGTERM, nev
 
 BOOL CALLBACK load_user32(PINIT_ONCE /*once*/, PVOID /*parameter*/, PVOID* /*context*/) {
     User32& u = g_user32;
-    const HMODULE module = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (module == nullptr) {
+    const HMODULE dll = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (dll == nullptr) {
         u.error = GetLastError();
         return TRUE;
     }
     u.error = ERROR_PROC_NOT_FOUND; /* read only if one is missing */
     bool all = true;                /* & and not &&: no branch for each, which would never be taken */
-    all &= find(module, "EnumWindows", u.enum_windows);
-    all &= find(module, "GetWindowThreadProcessId", u.get_window_thread_process_id);
-    all &= find(module, "IsWindowVisible", u.is_window_visible);
-    all &= find(module, "GetWindow", u.get_window);
-    all &= find(module, "GetClassNameW", u.get_class_name);
-    all &= find(module, "PostMessageW", u.post_message);
-    all &= find(module, "SendMessageTimeoutW", u.send_message_timeout);
-    all &= find(module, "SendNotifyMessageW", u.send_notify_message);
-    all &= find(module, "PostThreadMessageW", u.post_thread_message);
-    all &= find(module, "GetThreadDesktop", u.get_thread_desktop);
-    all &= find(module, "SetThreadDesktop", u.set_thread_desktop);
-    all &= find(module, "PeekMessageW", u.peek_message);
-    all &= find(module, "MsgWaitForMultipleObjects", u.msg_wait_for_multiple_objects);
+    all &= find(dll, "EnumWindows", u.enum_windows);
+    all &= find(dll, "GetWindowThreadProcessId", u.get_window_thread_process_id);
+    all &= find(dll, "IsWindowVisible", u.is_window_visible);
+    all &= find(dll, "GetWindow", u.get_window);
+    all &= find(dll, "GetClassNameW", u.get_class_name);
+    all &= find(dll, "PostMessageW", u.post_message);
+    all &= find(dll, "SendMessageTimeoutW", u.send_message_timeout);
+    all &= find(dll, "SendNotifyMessageW", u.send_notify_message);
+    all &= find(dll, "PostThreadMessageW", u.post_thread_message);
+    all &= find(dll, "GetThreadDesktop", u.get_thread_desktop);
+    all &= find(dll, "SetThreadDesktop", u.set_thread_desktop);
+    all &= find(dll, "PeekMessageW", u.peek_message);
+    all &= find(dll, "MsgWaitForMultipleObjects", u.msg_wait_for_multiple_objects);
     u.loaded = all;
     return TRUE;
 }

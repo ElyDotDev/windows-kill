@@ -970,7 +970,9 @@ public static class ProcessKiller
     {
         var ms = timeout is { } t ? CloseEndMs(t, nameof(timeout)) : 0;
         ThrowIfVersionProblem();
-        Native.wk_set_helper_timeout(ms);
+        var status = Native.wk_set_helper_timeout(ms);
+        if (status != Native.StatusOk) // not expected: the time was checked above
+            throw new WindowsKillException((KillStatus)status, 0, KillReason.None, 0);
     }
 
     // What the library calls, kept for good: a send already under way may still call it after SetTrace(null).
