@@ -262,6 +262,8 @@ paket-files/
 /out/
 build/
 build-*/
+# Cargo's target/ of the test programs' crates (bindings/rust/.gitignore covers the binding's)
+tests/*/rust/target/
 scripts/vm-hosts.txt
 
 # Release zips and checksums from scripts/package-release.ps1
