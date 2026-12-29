@@ -42,7 +42,7 @@ From inside the container (the probe signals its own child, both in the containe
 
 Unknowns that would show as `DIFFERS`: whether a process security environment adds protection to the process object, whether a console host in the container lets a helper outside it attach, and whether `kernelbase.dll` loads at the same address in the container (`routine-mismatch` otherwise).
 
-Ran on wk-win11 (Windows 11 Enterprise Evaluation 26H2, 26300.10253) on 2026-12-29, with mxc 1.3.0 and a build of 4.0.0-beta.24: 25 of 31 cases as predicted. Every case from outside the container, and inside it with Win32k on, matched. Inside with Win32k off (mxc's default), `windows-kill.exe` didn't start: it exited with `0xC0000142` (`STATUS_DLL_INIT_FAILED`), because it imports `user32.dll`, which can't initialize without Win32k. `windows_kill.dll` imports it too. The helpers import only kernel32.
+Ran on wk-win11 (Windows 11 Enterprise Evaluation 26H2, 26300.10253) on 2026-12-29, with mxc 1.3.0 and a build of 4.0.0-beta.24 that loads `user32.dll` only for `-SIGTERM`'s window close: 31 of 31 cases as predicted. Inside the container with Win32k off (mxc's default), `windows-kill.exe` starts, every signal reaches the probe's child, and `-SIGTERM` is its close event. An earlier build of the same day imported `user32.dll`, which can't initialize without Win32k: there, those 6 cases exited with `0xC0000142` (`STATUS_DLL_INIT_FAILED`) and the other 25 matched.
 
 ## Administrator protection
 
