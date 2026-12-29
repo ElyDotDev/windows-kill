@@ -1,0 +1,28 @@
+{
+  "comment": "The option rules of a send (wk_check_options in include/windows_kill.h, which every send uses too). The library's unit test runs each case through wk_check_options; Python and npm, which check their options before the library can load (off Windows), run them through their own checks. One case per line, flat, so a test can read it without a JSON library. Inputs: call (send: wk_send_wait and the packages' kill; tree: wk_send_tree and kill_tree), signal, close_end_ms, allow_console_wide, wait_ms, force_after_ms, descendants_only, end_batch_prompt; an absent key is 0, false or not given. Expected: problem (WK_OPTION_* in kebab-case: ok, close-end-range, close-end-signal, force-with-kill, wait-below-force, tree-only, not-for-tree) and, when ok, wait (the wait the send uses, in ms; null: none).",
+  "cases": [
+    {"name": "nothing", "call": "send", "signal": "SIGINT", "problem": "ok", "wait": null},
+    {"name": "wait", "call": "send", "signal": "SIGINT", "wait_ms": 2000, "problem": "ok", "wait": 2000},
+    {"name": "longest-wait", "call": "send", "signal": "SIGINT", "wait_ms": 4294967294, "problem": "ok", "wait": 4294967294},
+    {"name": "force-after-sets-the-wait", "call": "send", "signal": "SIGINT", "force_after_ms": 1000, "problem": "ok", "wait": 6000},
+    {"name": "force-after-near-the-longest", "call": "send", "signal": "SIGTERM", "force_after_ms": 4294967000, "problem": "ok", "wait": 4294967294},
+    {"name": "wait-equal-to-force-after", "call": "send", "signal": "SIGINT", "wait_ms": 1000, "force_after_ms": 1000, "problem": "ok", "wait": 1000},
+    {"name": "wait-below-force-after", "call": "send", "signal": "SIGINT", "wait_ms": 999, "force_after_ms": 1000, "problem": "wait-below-force"},
+    {"name": "force-after-with-sigkill", "call": "send", "signal": "SIGKILL", "force_after_ms": 1000, "problem": "force-with-kill"},
+    {"name": "wait-with-sigkill", "call": "send", "signal": "SIGKILL", "wait_ms": 1000, "problem": "ok", "wait": 1000},
+    {"name": "close-end", "call": "send", "signal": "SIGCLOSE", "close_end_ms": 5000, "problem": "ok", "wait": null},
+    {"name": "close-end-longest", "call": "send", "signal": "SIGCLOSE", "close_end_ms": 3600000, "problem": "ok", "wait": null},
+    {"name": "close-end-too-long", "call": "send", "signal": "SIGCLOSE", "close_end_ms": 3600001, "problem": "close-end-range"},
+    {"name": "close-end-with-sigint", "call": "send", "signal": "SIGINT", "close_end_ms": 5000, "problem": "close-end-signal"},
+    {"name": "close-end-with-sigkill", "call": "send", "signal": "SIGKILL", "close_end_ms": 5000, "problem": "close-end-signal"},
+    {"name": "console-wide", "call": "send", "signal": "SIGINT", "allow_console_wide": true, "problem": "ok", "wait": null},
+    {"name": "descendants-only-without-a-tree", "call": "send", "signal": "SIGINT", "descendants_only": true, "problem": "tree-only"},
+    {"name": "end-batch-prompt-without-a-tree", "call": "send", "signal": "SIGINT", "end_batch_prompt": true, "problem": "tree-only"},
+    {"name": "tree", "call": "tree", "signal": "SIGINT", "problem": "ok", "wait": null},
+    {"name": "tree-flags", "call": "tree", "signal": "SIGINT", "descendants_only": true, "end_batch_prompt": true, "wait_ms": 3000, "problem": "ok", "wait": 3000},
+    {"name": "tree-force-after", "call": "tree", "signal": "SIGBREAK", "force_after_ms": 2000, "problem": "ok", "wait": 7000},
+    {"name": "tree-force-after-with-sigkill", "call": "tree", "signal": "SIGKILL", "force_after_ms": 2000, "problem": "force-with-kill"},
+    {"name": "tree-close-end", "call": "tree", "signal": "SIGCLOSE", "close_end_ms": 5000, "problem": "not-for-tree"},
+    {"name": "tree-console-wide", "call": "tree", "signal": "SIGINT", "allow_console_wide": true, "problem": "not-for-tree"}
+  ]
+}

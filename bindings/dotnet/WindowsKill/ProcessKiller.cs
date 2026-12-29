@@ -564,18 +564,24 @@ public static class ProcessKiller
 
     /// <summary>What <see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> would do with the same arguments,
     /// and why; nothing is sent, no helper started and no process ended. The process is opened and read. A send that
-    /// would fail is the answer (<see cref="KillExplanation.Error"/>), not an exception of this call.
-    /// <see cref="KillOptions.Wait"/>, <see cref="KillOptions.ForceAfter"/> and <see cref="KillOptions.Trace"/> don't apply,
-    /// as nothing is sent. Added in 4.0.0-beta.22.</summary>
+    /// would fail is the answer (<see cref="KillExplanation.Error"/>), not an exception of this call. Options Kill would
+    /// refuse are refused there too (<see cref="KillStatus.InvalidArgument"/>), <see cref="KillOptions.Wait"/>,
+    /// <see cref="KillOptions.ForceAfter"/> and the tree options included (since 4.0.0-beta.24); otherwise those and
+    /// <see cref="KillOptions.Trace"/> don't apply, as nothing is sent. Added in 4.0.0-beta.22.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is negative or
     /// too long, or <see cref="KillOptions.CloseEndsProcess"/> is zero.</exception>
     public static KillExplanation Explain(int processId, Signal signal, KillOptions? options = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(processId);
-        var (opts, _) = Raw(signal, options);
+        var (opts, wait) = Raw(signal, options);
         ThrowIfVersionProblem();
         var e = new Native.Explanation { StructSize = (uint)Marshal.SizeOf<Native.Explanation>() };
-        Native.wk_explain((uint)processId, (int)signal, ref opts, ref e);
+        // Refused as Kill would refuse them (the library's wk_check_options), the wait and tree options included.
+        var status = Native.wk_check_options((int)signal, ref opts, ref wait, Native.ForSend, IntPtr.Zero);
+        if (status == Native.StatusOk)
+            Native.wk_explain((uint)processId, (int)signal, ref opts, ref e);
+        else
+            (e.Status, e.IgnoresCtrlC, e.OthersOnConsole) = (status, -1, -1); // nothing looked at: unknown
         return Explained(e, processId);
     }
 

@@ -323,7 +323,8 @@ void print_help() {
                 "                     process there, does it ignore Ctrl+C, which methods would be\n"
                 "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
                 "                     code it would fail with (3, 4, 6 or 7). No promise: the process\n"
-                "                     can change. Not with --wait, --force-after, --tree,\n"
+                "                     can change. --wait, --force-after and --helper-timeout are\n"
+                "                     checked as for the send, then not used. Not with --tree,\n"
                 "                     --descendants-only, --end-batch-prompt, --service, --trace, -0,\n"
                 "                     a search or -\n"
                 "  --trace            print each delivery attempt to stderr\n"
@@ -998,6 +999,57 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
 }
 #endif
 
+/*
+ * The library's option rules (wk_check_options), with the CLI's words for a refusal: false once one is printed. Else
+ * wait_requested and wait_ms are the wait the send uses: --wait, or --force-after + 5000 (at most 3600000) without it.
+ */
+bool check_options(wk_signal sig, const wk_options* opts, uint32_t call, uint32_t tree_flags, bool& wait_requested,
+                   unsigned long& wait_ms, long force_after_ms) {
+    if (!wait_requested && force_after_ms >= 0) { /* the default, capped as --wait is: at most an hour */
+        const unsigned long implied = static_cast<unsigned long>(force_after_ms) + 5000;
+        wait_ms = implied > kMaxWaitMs ? kMaxWaitMs : implied; /* not std::min: windows.h defines min */
+        wait_requested = true;
+    }
+    const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
+                               force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, tree_flags};
+    wk_option_check check{sizeof(check), WK_OPTION_OK, WK_NO_WAIT};
+    if (wk_check_options(sig, opts, &wait, call, &check) == WK_OK) {
+        wait_requested = check.wait_ms != WK_NO_WAIT;
+        wait_ms = check.wait_ms;
+        return true;
+    }
+    switch (check.problem) {
+        case WK_OPTION_CLOSE_END_SIGNAL:
+            std::fprintf(stderr, "--close-ends-process applies to -SIGCLOSE only. Use -h for help.\n");
+            break;
+        case WK_OPTION_FORCE_WITH_KILL:
+            std::fprintf(stderr, "--force-after doesn't apply to -SIGKILL. Use -h for help.\n");
+            break;
+        case WK_OPTION_WAIT_BELOW_FORCE:
+            std::fprintf(stderr, "--wait can't be less than --force-after. Use -h for help.\n");
+            break;
+        case WK_OPTION_TREE_ONLY:
+            std::fprintf(stderr, "--end-batch-prompt is for --tree and --descendants-only. Use -h for help.\n");
+            break;
+        case WK_OPTION_NOT_FOR_TREE:
+            /* A real console close reaches them all at once, where this would wait for each process's handler in turn;
+               and a console-wide send reaches every process on the console, so a tree on one console would get it
+               twice. */
+            if (opts != nullptr && opts->close_end_ms != 0) {
+                std::fprintf(stderr, "--close-ends-process can't be used with --tree or --descendants-only. "
+                                     "Use -h for help.\n");
+            } else {
+                std::fprintf(stderr, "--tree and --descendants-only signal each process alone: not with "
+                                     "--allow-console-wide. Use -h for help.\n");
+            }
+            break;
+        default: /* the parser builds options that break no other rule; this is for a rule added later */
+            std::fprintf(stderr, "Invalid options (the library's rule %u).\n", static_cast<unsigned>(check.problem));
+            break;
+    }
+    return false;
+}
+
 /* --wait and --force-after for the library: WK_NO_WAIT and WK_NO_FORCE when not given. */
 wk_wait_options wait_options(bool wait_requested, unsigned long wait_ms, long force_after_ms) {
     return {sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
@@ -1554,10 +1606,11 @@ int run(int argc, char* argv[]) {
     const bool search = port != 0 || search_text[0] != nullptr || search_text[1] != nullptr ||
                         search_text[2] != nullptr || search_text[3] != nullptr;
     const bool from_stdin = pid_text != nullptr && std::strcmp(pid_text, "-") == 0;
-    if (explain && (service != nullptr || tree || children || end_prompt || wait_requested || force_after_ms >= 0 ||
-                    (flags & WK_FLAG_DEBUG_TRACE) != 0 || signal == 0)) {
-        std::fprintf(stderr, "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
-                             "--descendants-only, --end-batch-prompt, --service, --trace or -0. Use -h for help.\n");
+    /* --wait and --force-after are checked as for the send (wk_check_options, below), then not used. */
+    if (explain &&
+        (service != nullptr || tree || children || end_prompt || (flags & WK_FLAG_DEBUG_TRACE) != 0 || signal == 0)) {
+        std::fprintf(stderr, "--explain is about one send, and sends nothing: not with --tree, --descendants-only, "
+                             "--end-batch-prompt, --service, --trace or -0. Use -h for help.\n");
         return kUsage;
     }
     if (explain && (search || from_stdin)) {
@@ -1593,16 +1646,9 @@ int run(int argc, char* argv[]) {
                                  "--ctrl-c-exit-code, --trace and --json. Use -h for help.\n");
             return kUsage;
         }
-        if (force_after_ms >= 0) {
-            if (!wait_requested) {
-                wait_ms = static_cast<unsigned long>(force_after_ms) + 5000 > kMaxWaitMs
-                              ? kMaxWaitMs
-                              : static_cast<unsigned long>(force_after_ms) + 5000;
-                wait_requested = true;
-            } else if (wait_ms < static_cast<unsigned long>(force_after_ms)) {
-                std::fprintf(stderr, "--wait can't be less than --force-after. Use -h for help.\n");
-                return kUsage;
-            }
+        /* As wk_stop_service checks its wait: for WK_SIGTERM, with no options. */
+        if (!check_options(WK_SIGTERM, nullptr, WK_FOR_SEND, 0, wait_requested, wait_ms, force_after_ms)) {
+            return kUsage;
         }
 #if defined(_WIN32)
         return run_service(service, flags, wait_requested, wait_ms, force_after_ms);
@@ -1655,51 +1701,20 @@ int run(int argc, char* argv[]) {
         }
     }
 
-    if (close_end_ms != 0 && *signal != WK_SIGCLOSE) {
-        std::fprintf(stderr, "--close-ends-process applies to -SIGCLOSE only. Use -h for help.\n");
-        return kUsage;
-    }
-
     if (tree && children) {
         std::fprintf(stderr, "--tree and --descendants-only can't be used together. Use -h for help.\n");
         return kUsage;
     }
-    if (end_prompt && !tree && !children) {
-        std::fprintf(stderr, "--end-batch-prompt is for --tree and --descendants-only. Use -h for help.\n");
+    const wk_options opts{sizeof(wk_options), methods, flags, close_end_ms};
+    if (*signal != 0 && /* -0 takes no option (checked above), and is no signal of the library's */
+        !check_options(*signal, &opts, tree || children ? WK_FOR_TREE : WK_FOR_SEND,
+                       (children ? WK_TREE_DESCENDANTS_ONLY : 0u) | (end_prompt ? WK_TREE_END_BATCH_PROMPT : 0u),
+                       wait_requested, wait_ms, force_after_ms)) {
         return kUsage;
-    }
-    if ((tree || children) && close_end_ms != 0) {
-        /* It would wait for each process's handler in turn; a real console close reaches them all at once. */
-        std::fprintf(stderr,
-                     "--close-ends-process can't be used with --tree or --descendants-only. Use -h for help.\n");
-        return kUsage;
-    }
-    if ((tree || children) && (flags & WK_FLAG_ALLOW_CONSOLE_WIDE) != 0) {
-        /* A console-wide send reaches every process on the console, so a tree on one console would get it twice. */
-        std::fprintf(stderr, "--tree and --descendants-only signal each process alone: not with --allow-console-wide. "
-                             "Use -h for help.\n");
-        return kUsage;
-    }
-
-    if (force_after_ms >= 0) {
-        if (*signal == WK_SIGKILL) {
-            std::fprintf(stderr, "--force-after doesn't apply to -SIGKILL. Use -h for help.\n");
-            return kUsage;
-        }
-        if (!wait_requested) {
-            wait_ms = static_cast<unsigned long>(force_after_ms) + 5000 > kMaxWaitMs
-                          ? kMaxWaitMs
-                          : static_cast<unsigned long>(force_after_ms) + 5000;
-            wait_requested = true;
-        } else if (wait_ms < static_cast<unsigned long>(force_after_ms)) {
-            std::fprintf(stderr, "--wait can't be less than --force-after. Use -h for help.\n");
-            return kUsage;
-        }
     }
 
     (void)wk_set_helper_timeout(helper_timeout_ms); /* in range: checked above */
     const uint32_t pid = static_cast<uint32_t>(parsed);
-    wk_options opts{sizeof(wk_options), methods, flags, close_end_ms};
     if (many) {
 #if defined(_WIN32)
         Search wanted;

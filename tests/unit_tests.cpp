@@ -1581,6 +1581,109 @@ void test_process_exists() {
 #endif
 }
 
+/* wk_check_options: tests/vectors/options.json, which Python and npm check their own option checks against too. */
+void check_options_vectors() {
+    const std::string file = vector_file("options.json");
+    if (file.empty()) {
+        std::printf("options: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        return;
+    }
+    static const std::map<std::string, wk_option_problem> problems = {{"ok", WK_OPTION_OK},
+                                                                      {"close-end-range", WK_OPTION_CLOSE_END_RANGE},
+                                                                      {"close-end-signal", WK_OPTION_CLOSE_END_SIGNAL},
+                                                                      {"force-with-kill", WK_OPTION_FORCE_WITH_KILL},
+                                                                      {"wait-below-force", WK_OPTION_WAIT_BELOW_FORCE},
+                                                                      {"tree-only", WK_OPTION_TREE_ONLY},
+                                                                      {"not-for-tree", WK_OPTION_NOT_FOR_TREE}};
+    static const std::regex line(R"re(\{"name": [^\n]*\})re");
+    static const std::regex pair(R"re("(\w+)": ("[^"]*"|\w+))re");
+    int cases = 0;
+    for (auto c = std::sregex_iterator(file.begin(), file.end(), line); c != std::sregex_iterator(); ++c, ++cases) {
+        const std::string text = c->str();
+        std::map<std::string, std::string> k;
+        for (auto m = std::sregex_iterator(text.begin(), text.end(), pair); m != std::sregex_iterator(); ++m) {
+            const std::string v = (*m)[2];
+            k[(*m)[1]] = v.front() == '"' ? v.substr(1, v.size() - 2) : v;
+        }
+        const auto number = [&](const char* key, std::uint32_t absent) {
+            return k.count(key) != 0 && k[key] != "null" ? static_cast<std::uint32_t>(std::stoul(k[key])) : absent;
+        };
+        const wk_signal sig = wk_signal_from_name(k["signal"].c_str());
+        const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT,
+                              k["allow_console_wide"] == "true" ? WK_FLAG_ALLOW_CONSOLE_WIDE : 0u,
+                              number("close_end_ms", 0)};
+        const wk_wait_options wait{sizeof(wk_wait_options), number("wait_ms", WK_NO_WAIT),
+                                   number("force_after_ms", WK_NO_FORCE),
+                                   (k["descendants_only"] == "true" ? WK_TREE_DESCENDANTS_ONLY : 0u) |
+                                       (k["end_batch_prompt"] == "true" ? WK_TREE_END_BATCH_PROMPT : 0u)};
+        wk_option_check check{sizeof(check), 99, 0};
+        const wk_status status =
+            wk_check_options(sig, &opts, &wait, k["call"] == "tree" ? WK_FOR_TREE : WK_FOR_SEND, &check);
+        const wk_option_problem expected = problems.at(k["problem"]);
+        const bool right = check.problem == expected &&
+                           status == (expected == WK_OPTION_OK ? WK_OK : WK_ERR_INVALID_ARGUMENT) &&
+                           (expected != WK_OPTION_OK || check.wait_ms == number("wait", WK_NO_WAIT)) &&
+                           check.struct_size == sizeof(check);
+        if (!right) {
+            std::fprintf(stderr, "FAILED options case %s: status %d, problem %u, wait %u\n", k["name"].c_str(),
+                         static_cast<int>(status), check.problem, check.wait_ms);
+            ++failures;
+        }
+        /* The sends agree: each refuses what the check refuses (and nothing more) before it looks at the target. */
+        if (expected != WK_OPTION_OK && k["call"] == "send") {
+            wk_process_result r{};
+            CHECK(wk_send_wait(kNoSuchPid, sig, &opts, &wait, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+        }
+        if (expected != WK_OPTION_OK && k["call"] == "tree") {
+            wk_process_result* entries = nullptr;
+            wk_tree_result t{};
+            CHECK(wk_send_tree(kNoSuchPid, sig, &opts, &wait, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+        }
+    }
+    CHECK(cases >= 20);
+}
+
+void test_check_options_vectors() {
+    try {
+        check_options_vectors();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED options: %s\n", e.what());
+        ++failures;
+    }
+}
+
+/* The arguments wk_check_options checks itself, past the vectors. */
+void test_check_options_arguments() {
+    CHECK(wk_check_options(WK_SIGINT, nullptr, nullptr, WK_FOR_SEND, nullptr) == WK_OK);
+    wk_option_check check{}; /* struct_size 0: the 4.0 layout */
+    CHECK(wk_check_options(WK_SIGTERM, nullptr, nullptr, WK_FOR_TREE, &check) == WK_OK);
+    CHECK(check.struct_size == WK_OPTION_CHECK_SIZE_4_0 && check.problem == WK_OPTION_OK &&
+          check.wait_ms == WK_NO_WAIT);
+    check = wk_option_check{3, 99, 99}; /* refused: nothing written */
+    CHECK(wk_check_options(WK_SIGINT, nullptr, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(check.struct_size == 3 && check.problem == 99 && check.wait_ms == 99);
+    check = wk_option_check{};
+    CHECK(wk_check_options(0, nullptr, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_SIGNAL && check.wait_ms == WK_NO_WAIT);
+    CHECK(wk_check_options(WK_SIGINT, nullptr, nullptr, 2, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_CALL);
+    const wk_options too_small{8, WK_METHOD_DEFAULT, 0, 0};
+    CHECK(wk_check_options(WK_SIGINT, &too_small, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_STRUCT_SIZE);
+    const wk_options no_methods{sizeof(wk_options), WK_METHOD_NONE, 0, 0};
+    CHECK(wk_check_options(WK_SIGINT, &no_methods, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_METHODS);
+    const wk_options unknown_flag{sizeof(wk_options), WK_METHOD_DEFAULT, 0x80000000u, 0};
+    CHECK(wk_check_options(WK_SIGINT, &unknown_flag, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_FLAGS);
+    const wk_wait_options unknown_tree_flag{0, WK_NO_WAIT, WK_NO_FORCE, 4};
+    CHECK(wk_check_options(WK_SIGINT, nullptr, &unknown_tree_flag, WK_FOR_TREE, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_TREE_FLAGS);
+    const wk_wait_options short_wait{8, 1000, WK_NO_FORCE, 0};
+    CHECK(wk_check_options(WK_SIGINT, nullptr, &short_wait, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_STRUCT_SIZE);
+}
+
 void test_wait_arguments() {
     const uint32_t pid = 0x7FFFFFF0u; /* no such process, and a valid PID */
     wk_process_result r{};
@@ -2585,6 +2688,8 @@ int main(int argc, char** argv) {
     test_helper_directory_path();
     test_check_not_protected_arguments();
     test_wait_arguments();
+    test_check_options_vectors();
+    test_check_options_arguments();
     test_cancelled_before_the_call();
     test_cancelled_once_open();
     test_process_exists();

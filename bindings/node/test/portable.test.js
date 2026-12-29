@@ -655,8 +655,12 @@ test('explain checks its arguments, and is for Windows only', () => {
   assert.throws(() => wk.explain('123', 'SIGINT'), { code: 'ERR_INVALID_ARG_TYPE' });
   assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { methods: [] }), { code: 'ERR_INVALID_ARG_VALUE' });
   assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
-  // @ts-expect-error not an option of explain
-  assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { wait: 10 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  // Refused as kill() refuses them; a wait kill() takes is checked, then doesn't apply.
+  assert.throws(() => wk.explain(noSuchPid, 'SIGKILL', { forceAfter: 10 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { wait: 5, forceAfter: 10 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  if (!isWindows) {
+    assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { wait: 10, forceAfter: 5 }), { code: 'ENOTSUP' });
+  }
   if (!isWindows) {
     assert.throws(() => wk.explain(noSuchPid, 'SIGINT'), { code: 'ENOTSUP' });
   }
@@ -776,6 +780,40 @@ test('stopService checks its arguments first', async () => {
   await assert.rejects(wk.stopService('wk-no-such-service-here', { wait: -1 }), { code: 'ERR_OUT_OF_RANGE' });
   if (!isWindows) {
     await assert.rejects(wk.stopService('wk-no-such-service-here'), { code: 'ENOTSUP' });
+  }
+});
+
+test('the package checks its options as the library does: tests/vectors/options.json', () => {
+  /** @typedef {{ name: string, call: string, signal: import('windows-kill').KillSignal, problem: string, close_end_ms?: number, allow_console_wide?: boolean, wait_ms?: number, force_after_ms?: number, descendants_only?: boolean, end_batch_prompt?: boolean }} OptionCase */
+  const { cases } = /** @type {{ cases: OptionCase[] }} */ (
+    JSON.parse(readFileSync(new URL('../../../tests/vectors/options.json', import.meta.url), 'utf8'))
+  );
+  assert.ok(cases.length >= 20);
+  for (const c of cases) {
+    /** @type {Record<string, unknown>} */
+    const options = {
+      wait: c.wait_ms,
+      forceAfter: c.force_after_ms,
+      closeEndsProcess: c.close_end_ms,
+      allowConsoleWide: c.allow_console_wide,
+      descendantsOnly: c.descendants_only,
+      endBatchPrompt: c.end_batch_prompt,
+    };
+    // Nothing is sent: explain looks only, and a tree of a PID that can't exist has nothing to signal.
+    const call = () =>
+      c.call === 'tree' ? wk.killTreeSync(noSuchPid, c.signal, options) : wk.explain(noSuchPid, c.signal, options);
+    // A refusal is ERR_INVALID_ARG_VALUE, or ERR_OUT_OF_RANGE for a number past its limit.
+    const refused = (/** @type {unknown} */ error) =>
+      ['ERR_INVALID_ARG_VALUE', 'ERR_OUT_OF_RANGE'].includes(String(/** @type {{ code?: string }} */ (error).code));
+    if (c.problem !== 'ok') {
+      assert.throws(call, refused, c.name);
+      continue;
+    }
+    try {
+      call();
+    } catch (error) {
+      assert.ok(!refused(error), `${c.name}: ${String(error)}`);
+    }
   }
 });
 

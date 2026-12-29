@@ -157,6 +157,13 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int wk_explain(uint pid, int sig, ref Options opts, ref Explanation explanation);
 
+    // Added in 4.0.0-beta.24. check: a wk_option_check; only IntPtr.Zero is passed, for the status alone.
+    internal const uint ForSend = 0;
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_check_options(int sig, ref Options opts, ref WaitOptions wait, uint call, IntPtr check);
+
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial void wk_free_results(IntPtr entries);

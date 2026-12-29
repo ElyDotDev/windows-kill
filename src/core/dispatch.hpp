@@ -92,6 +92,9 @@ bool valid_signal(wk_signal sig);
  */
 bool resolve_options(const wk_options* opts, wk_signal sig, std::uint32_t& methods, std::uint32_t& flags,
                      std::uint32_t& close_end_ms);
+/* resolve_options, saying which rule is broken (wk_check_options' WK_OPTION_*): WK_OPTION_OK when it would be true. */
+wk_option_problem options_problem(const wk_options* opts, wk_signal sig, std::uint32_t& methods, std::uint32_t& flags,
+                                  std::uint32_t& close_end_ms);
 
 /*
  * The last WK_REASON_* value. wk_reason is an integer, not an enum, so no compiler warns about a
