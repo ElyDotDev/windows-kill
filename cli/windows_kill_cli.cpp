@@ -86,9 +86,6 @@
 
 #  include <string>
 #endif
-#if defined(_WIN32)
-#  include "../src/core/matching.hpp" /* check_not_protected, for PIDs from stdin */
-#endif
 
 namespace {
 
@@ -1186,7 +1183,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         if (!read_stdin_pids(pids)) {
             return kUsage;
         }
-        const wk_status checked = wk::core::check_not_protected(pids, match_flags);
+        const wk_status checked = wk_check_not_protected(pids.data(), static_cast<uint32_t>(pids.size()), match_flags);
         if (checked != WK_OK) {
             return refuse(checked, how.sig);
         }

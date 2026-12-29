@@ -11,7 +11,7 @@
 
 namespace wk::core {
 
-bool is_helper_directory_path(const std::wstring& value) {
+bool is_helper_directory_path(std::wstring_view value) {
     const bool drive = value.size() >= 3 && ((value[0] | 0x20) >= L'a' && (value[0] | 0x20) <= L'z') &&
                        value[1] == L':' && (value[2] == L'\\' || value[2] == L'/');
     const auto separator = [](wchar_t c) {

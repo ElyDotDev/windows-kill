@@ -1311,23 +1311,22 @@ fn counts_as_elevated(token_flag: impl Fn(u32) -> Option<u32>) -> bool {
         .any(|class| token_flag(*class) != Some(0))
 }
 
-/// Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
-/// rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+/// Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path: the library's own
+/// rule for a helper folder, wk_check_helper_dir, given the path as the library would get it.
 fn is_absolute_folder(path: &Path) -> bool {
-    let text = path.to_string_lossy();
-    let path = text.as_bytes();
-    let separator = |c: u8| c == b'\\' || c == b'/';
-    let drive = path.len() >= 3 && path[0].is_ascii_alphabetic() && path[1] == b':' && separator(path[2]);
-    let mut unc = path.len() >= 5 && separator(path[0]) && separator(path[1]) && !separator(path[2]);
-    if unc {
-        let i = path[2..]
-            .iter()
-            .position(|c| separator(*c))
-            .map_or(path.len(), |n| n + 2);
-        let device = i == 3 && (path[2] == b'?' || path[2] == b'.');
-        unc = !device && i + 1 < path.len() && !separator(path[i + 1]);
+    #[cfg(windows)]
+    let mut wide: Vec<sys::wchar_t> = {
+        use std::os::windows::ffi::OsStrExt;
+        path.as_os_str().encode_wide().collect()
+    };
+    // Off Windows (tests only), the same UTF-16 code units, so lengths count as on Windows.
+    #[cfg(not(windows))]
+    let mut wide: Vec<sys::wchar_t> = path.to_string_lossy().encode_utf16().map(u32::from).collect();
+    if wide.contains(&0) {
+        return false; // C would read only up to the NUL
     }
-    (drive || unc) && text.encode_utf16().count() < 32767
+    wide.push(0);
+    unsafe { sys::wk_check_helper_dir(wide.as_ptr()) == sys::WK_OK }
 }
 
 fn write_helpers() -> Option<std::path::PathBuf> {
@@ -1816,37 +1815,56 @@ mod tests {
         }
     }
 
-    /// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+    /// The library's rule for a helper folder, wk_check_helper_dir, against tests/vectors/helper-dirs.json, which Go's
+    /// and Java's copies of it are checked against too. Skipped in the published crate, which has no tests/.
     #[test]
     fn only_an_absolute_folder_is_written_to() {
-        let long = |length| format!("C:\\{}", "a".repeat(length));
-        for path in [
-            r"C:\helpers",
-            "c:/helpers",
-            r"\\server\share",
-            "//server/share/helpers/",
-            r"\\.a\share",
-            &long(32763),
-        ] {
-            assert!(is_absolute_folder(Path::new(path)), "{path}");
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/helper-dirs.json");
+        let Ok(json) = std::fs::read_to_string(path) else {
+            return;
+        };
+        // One string per line in "accepted" and "refused", with \\ the only escape; one object per line in "lengths".
+        let strings = |part: &str| -> Vec<String> {
+            let start = json.find(&format!("\"{part}\": [")).expect(part);
+            let block = &json[start..start + json[start..].find(']').unwrap()];
+            block
+                .lines()
+                .skip(1) // "accepted": [
+                .map(str::trim)
+                .filter(|l| l.starts_with('"'))
+                .map(|l| l.trim_end_matches(',').trim_matches('"').replace("\\\\", "\\"))
+                .collect()
+        };
+        let mut checked = 0;
+        for (part, want) in [("accepted", true), ("refused", false)] {
+            for path in strings(part) {
+                assert_eq!(is_absolute_folder(Path::new(&path)), want, "{part}: {path}");
+                checked += 1;
+            }
         }
-        for path in [
-            "",
-            "C:",
-            r"1:\helpers",
-            r"relative\helpers",
-            r"\no-drive",
-            r"\\server",
-            r"\\server\",
-            r"\\\share",
-            r"\\?\C:\helpers",
-            "//?/C:/helpers",
-            r"\\.\C:\helpers",
-            r"\\?\UNC\server\share",
-            &long(32767),
-        ] {
-            assert!(!is_absolute_folder(Path::new(path)), "{path}");
+        let start = json.find("\"lengths\": [").unwrap();
+        for line in json[start..]
+            .lines()
+            .skip(1)
+            .take_while(|l| l.trim_start().starts_with('{'))
+        {
+            let field = |name: &str| {
+                let rest = &line[line.find(&format!("\"{name}\": ")).expect(name) + name.len() + 4..];
+                rest[..rest.find([',', '}']).unwrap()]
+                    .trim()
+                    .trim_matches('"')
+                    .to_string()
+            };
+            let path = format!("C:\\{}", field("fill").repeat(field("count").parse().unwrap()));
+            assert_eq!(
+                is_absolute_folder(Path::new(&path)),
+                field("accepted") == "true",
+                "{line}"
+            );
+            checked += 1;
         }
+        assert!(checked >= 30, "{checked} cases");
+        assert!(!is_absolute_folder(Path::new("C:\\a\0b"))); // a NUL would cut the path short in C
     }
 
     /// A relative LOCALAPPDATA would put the helpers under the current folder: refused, with nothing written.
