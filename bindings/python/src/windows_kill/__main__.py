@@ -19,7 +19,15 @@ from typing import Any
 
 from . import _native
 from ._api import (
+    _FLAG_ALLOW_CONSOLE_WIDE,
+    _FLAG_ALLOW_END_SESSION,
     _FLAG_ALLOW_TERMINATE,
+    _FLAG_ALLOW_THREAD_QUIT,
+    _FLAG_BREAK_IF_CTRL_C_IGNORED,
+    _FLAG_CTRL_C_EXIT_CODE,
+    _FLAG_TRACE,
+    _METHOD_DEFAULT,
+    _SIGNAL_NUMBERS,
     KillExplanation,
     KillMethodCheck,
     KillReason,
@@ -202,6 +210,68 @@ def _ms(text: str, low: int, high: int) -> int | None:
 
 def _usage(message: str) -> int:
     print(f"{message} Use -h for help.", file=sys.stderr)
+    return _USAGE
+
+
+# The library's flag for each option of the command's that sets one.
+_OPTION_FLAGS = {
+    "trace": _FLAG_TRACE,
+    "allow_terminate": _FLAG_ALLOW_TERMINATE,
+    "allow_console_wide": _FLAG_ALLOW_CONSOLE_WIDE,
+    "allow_end_session": _FLAG_ALLOW_END_SESSION,
+    "allow_thread_quit": _FLAG_ALLOW_THREAD_QUIT,
+    "break_if_ctrl_c_ignored": _FLAG_BREAK_IF_CTRL_C_IGNORED,
+    "ctrl_c_exit_code": _FLAG_CTRL_C_EXIT_CODE,
+}
+
+
+def _check_options(
+    sig: str,
+    options: dict[str, object],
+    close_end_ms: int,
+    wait_ms: int | None,
+    force_after_ms: int | None,
+    tree: bool,
+    children: bool,
+) -> tuple[int, int | None]:
+    """The library's option rules (wk_check_options), as the exe checks them: (the rule broken, 0 for none; the wait the
+    send uses: --wait, or --force-after + 5000 without it)."""
+    if wait_ms is None and force_after_ms is not None:  # the default, capped as --wait is: at most an hour
+        wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
+    methods = 0 if "methods" in options else _METHOD_DEFAULT
+    for name in options.get("methods", ()):  # type: ignore[attr-defined]
+        methods |= _native.method_from_name(name)
+    flags = sum(bit for key, bit in _OPTION_FLAGS.items() if options.get(key))
+    tree_flags = (0x1 if children else 0) | (0x2 if options.get("end_batch_prompt") else 0)  # WK_TREE_*
+    problem, wait = _native.check_options(
+        _SIGNAL_NUMBERS[sig],
+        methods,
+        flags,
+        close_end_ms,
+        -1 if wait_ms is None else wait_ms,
+        -1 if force_after_ms is None else force_after_ms,
+        tree_flags,
+        tree or children,
+    )
+    return problem, None if wait < 0 else wait
+
+
+def _refuse_options(problem: int, close_end_ms: int) -> int:
+    """The exe's words for an option rule wk_check_options found broken."""
+    if problem == 7:  # WK_OPTION_CLOSE_END_SIGNAL
+        return _usage("--close-ends-process applies to -SIGCLOSE only.")
+    if problem == 9:  # WK_OPTION_FORCE_WITH_KILL
+        return _usage("--force-after doesn't apply to -SIGKILL.")
+    if problem == 10:  # WK_OPTION_WAIT_BELOW_FORCE
+        return _usage("--wait can't be less than --force-after.")
+    if problem == 11:  # WK_OPTION_TREE_ONLY
+        return _usage("--end-batch-prompt is for --tree and --descendants-only.")
+    if problem == 12 and close_end_ms:  # WK_OPTION_NOT_FOR_TREE
+        return _usage("--close-ends-process can't be used with --tree or --descendants-only.")
+    if problem == 12:
+        return _usage("--tree and --descendants-only signal each process alone: not with --allow-console-wide.")
+    # The parser builds options that break no other rule; this is for a rule added later.
+    print(f"Invalid options (the library's rule {problem}).", file=sys.stderr)
     return _USAGE
 
 
@@ -994,11 +1064,10 @@ def _main(argv: Sequence[str] | None) -> int:
                 "--service takes no signal or pid, and of the options only --wait, --force-after, "
                 "--ctrl-c-exit-code, --trace and --json."
             )
-        if force_after_ms is not None:
-            if wait_ms is None:
-                wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
-            elif wait_ms < force_after_ms:
-                return _usage("--wait can't be less than --force-after.")
+        # As wk_stop_service checks its wait: for SIGTERM, with no options.
+        problem, wait_ms = _check_options("SIGTERM", {}, 0, wait_ms, force_after_ms, False, False)
+        if problem:
+            return _refuse_options(problem, 0)
         return _run_service(service, wait_ms, force_after_ms, options, as_json)
     if sig is None or (pid_text is None and not searching):
         return _usage("Not enough argument.")
@@ -1031,23 +1100,13 @@ def _main(argv: Sequence[str] | None) -> int:
         or options["allow_terminate"]
     ):
         return _usage("-0 only checks that the process exists: no option but --json goes with it.")
-    if close_end_ms and sig != "SIGCLOSE":
-        return _usage("--close-ends-process applies to -SIGCLOSE only.")
     if tree and children:
         return _usage("--tree and --descendants-only can't be used together.")
-    if options.get("end_batch_prompt") and not (tree or children):
-        return _usage("--end-batch-prompt is for --tree and --descendants-only.")
-    if (tree or children) and close_end_ms:
-        return _usage("--close-ends-process can't be used with --tree or --descendants-only.")
-    if (tree or children) and options.get("allow_console_wide"):
-        return _usage("--tree and --descendants-only signal each process alone: not with --allow-console-wide.")
+    if sig != "0":  # -0 takes no option (checked above), and is no signal of the library's
+        problem, wait_ms = _check_options(sig, options, close_end_ms, wait_ms, force_after_ms, tree, children)
+        if problem:
+            return _refuse_options(problem, close_end_ms)
     if force_after_ms is not None:
-        if sig == "SIGKILL":
-            return _usage("--force-after doesn't apply to -SIGKILL.")
-        if wait_ms is None:
-            wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
-        elif wait_ms < force_after_ms:
-            return _usage("--wait can't be less than --force-after.")
         options["force_after"] = force_after_ms / 1000
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000

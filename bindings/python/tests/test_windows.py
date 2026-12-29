@@ -535,3 +535,38 @@ def test_find_and_kill_matching_reach_only_the_processes_started_here(pids: list
     assert wk.find(command_line=token) == []
     with pytest.raises(ProcessLookupError):
         wk.kill_matching("SIGKILL", command_line=token)
+
+
+def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None:
+    """python -m windows_kill with a search and with -, on processes started here only (a token in their command
+    lines; the search skips the command itself, whose command line holds it too)."""
+    token = f"wk-cli-{os.getpid()}-{time.monotonic_ns()}"
+    for _ in range(2):
+        process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+        pids.append(process.pid)
+
+    def command(*args: str, stdin: str = "") -> tuple[int, str, str]:
+        done = subprocess.run(
+            [sys.executable, "-m", "windows_kill", *args], input=stdin, capture_output=True, text=True, check=False
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    code, _, err = command("-SIGKILL", "--allow-terminate", f"--command-line={token}")
+    assert (code, err.startswith("Error: 2 processes match: ")) == (9, True), err
+    assert all(is_running(pid) for pid in pids), "several, without --all: nothing sent"
+    code, out, _ = command("-0", "--json", "-", stdin=f"{pids[0]}\n{pids[1]} {pids[0]}\n")
+    data = json.loads(out)
+    assert (code, data["list_status"], data["matches"], [r["ok"] for r in data["results"]]) == (
+        0,
+        "ok",
+        pids,
+        [True, True],
+    )
+    code, out, _ = command("-0", "-", stdin=str(os.getpid()))
+    assert code == 9, "the caller's ancestors are refused (wk_check_not_protected)"
+    code, out, _ = command(
+        "-SIGKILL", "--allow-terminate", "--wait=10000", "--all", "--json", f"--command-line={token}"
+    )
+    data = json.loads(out)
+    assert (code, data["ok"], sorted(data["matches"])) == (0, True, sorted(pids))
+    assert not any(is_running(pid) for pid in pids)

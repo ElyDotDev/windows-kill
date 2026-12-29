@@ -1318,12 +1318,12 @@ def test_the_command_sends_to_each_pid_from_stdin(
     assert len(sent) == 4, "nothing sent when refused"
 
 
+@pytest.mark.skipif(not IS_WINDOWS, reason="the library loads on Windows only")
 def test_the_library_checks_pids_from_stdin() -> None:
     """wk_check_not_protected through the package: a PID that 4 doesn't divide first, then (Windows) the ancestors."""
     assert _native.check_not_protected([8, 5], False) == 1  # WK_ERR_INVALID_ARGUMENT
-    assert _native.check_not_protected([4], True) == (10 if IS_WINDOWS else 6)  # PID 4; WK_ERR_SYSTEM off Windows
-    if IS_WINDOWS:
-        assert _native.check_not_protected([os.getpid()], True) == 10, "this process"
+    assert _native.check_not_protected([4], True) == 10  # PID 4: WK_ERR_PROTECTED_MATCH
+    assert _native.check_not_protected([os.getpid()], True) == 10, "this process"
 
 
 def test_the_command_sends_to_what_a_search_finds(
@@ -1359,7 +1359,9 @@ def test_the_command_sends_to_what_a_search_finds(
     assert "skipped" not in data["results"][0], "each as one PID's result, as the exe"
 
     several = an_entry(ok=False, method=None, status="several-matches")
-    result["value"] = a_tree("several-matches", 0, dataclasses.replace(several, pid=8), dataclasses.replace(several, pid=12))
+    result["value"] = a_tree(
+        "several-matches", 0, dataclasses.replace(several, pid=8), dataclasses.replace(several, pid=12)
+    )
     assert main(["-SIGINT", "--name=a.exe"]) == 9
     assert capsys.readouterr() == ("", "Error: 2 processes match: 8 12. Nothing was sent: --all signals all of them.\n")
     assert main(["-SIGINT", "--json", "--name=a.exe"]) == 9
@@ -1389,6 +1391,7 @@ def test_the_command_sends_to_what_a_search_finds(
     result["value"] = a_tree("ok", 0, an_entry(pid=8, exited=False))
     assert main(["-SIGINT", "--wait=10", "--name=a.exe"]) == 8
 
+    result["value"] = a_tree("ok", 0, an_entry(pid=8))
     assert main(["-SIGKILL", "--name=a.exe"]) == 0
     assert not calls[-1][0].flags & _api._FLAG_ALLOW_TERMINATE, "refused by the library, as the exe, not ended"
     assert main(["-SIGKILL", "--allow-terminate", "--allow-unknown-ancestors", "--name=a.exe"]) == 0
@@ -1437,6 +1440,7 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
     assert all(p.closed for p in held)
     assert main(["-SIGINT", "--tree", "--all", "--name=a.exe"]) == 0
     assert trees == [8, 12]
+    assert "pid: 12" in capsys.readouterr().out
     assert main(["-SIGINT", "--descendants-only", "--json", "--all", "--name=a.exe"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert [r["list_status"] for r in data["results"]] == ["ok", "ok"]
@@ -2051,6 +2055,7 @@ def test_the_command_prints_a_service_name_its_output_cannot_encode() -> None:
     code = (
         "import sys, windows_kill\n"
         "from windows_kill import __main__ as cli\n"
+        "cli._native.check_options = lambda *args: (0, args[4])  # no library here: the wait as given\n"
         "assert sys.stdout.errors == 'strict', 'an import leaves the output alone'\n"
         "sys.platform = 'win32'\n"
         "cli.stop_service = lambda name, **options: windows_kill.StopServiceResult(\n"
@@ -2168,3 +2173,24 @@ def test_the_package_checks_its_options_as_the_library_does(
         NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
     )
     assert request.wait_ms == (-1 if case["wait"] is None else case["wait"])
+
+
+@pytest.mark.parametrize("case", _OPTION_CASES, ids=[case["name"] for case in _OPTION_CASES])
+def test_the_library_checks_options_as_the_vectors_say(case: dict[str, Any]) -> None:
+    """wk_check_options through the package, as the command uses it; off Windows, conftest's stand-in for it."""
+    problems = {"ok": 0, "close-end-range": 6, "close-end-signal": 7, "force-with-kill": 9, "wait-below-force": 10}
+    problems |= {"tree-only": 11, "not-for-tree": 12}
+    tree_flags = (0x1 if case.get("descendants_only") else 0) | (0x2 if case.get("end_batch_prompt") else 0)
+    problem, wait = _native.check_options(
+        _api._SIGNAL_NUMBERS[case["signal"]],
+        _api._METHOD_DEFAULT,
+        _api._FLAG_ALLOW_CONSOLE_WIDE if case.get("allow_console_wide") else 0,
+        case.get("close_end_ms", 0),
+        case.get("wait_ms", -1),
+        case.get("force_after_ms", -1),
+        tree_flags,
+        case["call"] == "tree",
+    )
+    assert problem == problems[case["problem"]]
+    if problem == 0:
+        assert wait == (-1 if case["wait"] is None else case["wait"])
