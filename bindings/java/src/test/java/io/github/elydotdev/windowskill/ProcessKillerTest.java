@@ -864,7 +864,7 @@ class ProcessKillerTest {
 
     /**
      * The copy of the library's rule for a helper folder, against tests/vectors/helper-dirs.json, which the library is
-     * checked against too (by the Rust crate's tests). One string per line, with \\ the only escape.
+     * checked against too (by its own tests and the Rust crate's). One string per line, with \\ the only escape.
      */
     @Test
     void onlyAnAbsoluteFolderIsUnpackedTo() throws IOException {

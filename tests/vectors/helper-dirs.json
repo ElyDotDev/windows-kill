@@ -1,5 +1,5 @@
 {
-  "comment": "The library's rule for a helper folder (wk_check_helper_dir, wk_set_helper_dir): an absolute drive or UNC path with a server and a share, not a \\\\?\\ or \\\\.\\ device path, under 32767 UTF-16 code units. Rust's crate calls wk_check_helper_dir and its tests check the library against this file; Go and Java keep a copy of the rule, since they check a folder before they load the library, and their tests check that copy against it. One string per line, with \\\\ the only escape. In \"lengths\", each path is C:\\ followed by fill repeated count times.",
+  "comment": "The library's rule for a helper folder (wk_check_helper_dir, wk_set_helper_dir): an absolute drive or UNC path with a server and a share, not a \\\\?\\ or \\\\.\\ device path, under 32767 UTF-16 code units. The library's tests (wk_unit_tests) and the Rust crate's, which calls wk_check_helper_dir, check the library against this file; Go and Java keep a copy of the rule, since they check a folder before they load the library, and their tests check that copy against it. One string per line, with \\\\ the only escape. In \"lengths\", each path is C:\\ followed by fill repeated count times.",
   "accepted": [
     "C:\\helpers",
     "c:/helpers",

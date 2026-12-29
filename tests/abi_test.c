@@ -197,6 +197,13 @@ int main(void) {
         "wk_stop_service",
         "wk_explain",
         "wk_set_trace",
+        "wk_status_name",
+        "wk_reason_name",
+        "wk_signal_name",
+        "wk_method_name",
+        "wk_signal_from_name",
+        "wk_method_from_name",
+        "wk_exit_code",
         /* Added in 4.0.0-beta.24: the checks for PIDs and helper folders found some other way. */
         "wk_check_not_protected",
         "wk_check_helper_dir",

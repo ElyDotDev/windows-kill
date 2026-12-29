@@ -201,6 +201,10 @@ export interface Native {
   version(): string;
   /** wk_reason_string: the library's words for a wk_reason. */
   reasonString(reason: number): string;
+  /** wk_status_name: a wk_status's kebab-case name, or null for one the library doesn't know. */
+  statusName(status: number): string | null;
+  /** wk_reason_name: a wk_reason's kebab-case name, or null for none (0) and one the library doesn't know. */
+  reasonName(reason: number): string | null;
   /** The command line (addon/cli.cpp) with these arguments, after the program's name; returns its exit code. */
   cli(args: string[]): number;
 }

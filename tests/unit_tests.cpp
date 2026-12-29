@@ -2,6 +2,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
+#include <fstream>
+#include <map>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -84,6 +89,136 @@ void test_status_strings() {
     CHECK(!wk_succeeded(WK_ERR_BUFFER_TOO_SMALL) && !wk_succeeded(WK_ERR_CANCELLED));
     CHECK(wk_status_string(WK_ERR_SYSTEM) != nullptr);
     CHECK(std::strcmp(wk_status_string(999), "unknown status") == 0);
+}
+
+/* A tests/vectors file's text; empty where the build was copied without the sources (the VM runs). */
+std::string vector_file(const char* name) {
+    std::ifstream in(std::string(WK_VECTORS_DIR) + "/" + name, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+/* A JSON string's text, with the \uXXXX escapes (below U+0800) the vectors use as UTF-8. */
+std::string json_text(const std::string& raw) {
+    std::string out;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && raw[i + 1] == 'u') {
+            const unsigned long c = std::stoul(raw.substr(i + 2, 4), nullptr, 16);
+            if (c < 0x80) {
+                out += static_cast<char>(c);
+            } else {
+                out += static_cast<char>(0xC0 | (c >> 6));
+                out += static_cast<char>(0x80 | (c & 0x3F));
+            }
+            i += 5;
+        } else if (raw[i] == '\\') {
+            out += raw[++i];
+        } else {
+            out += raw[i];
+        }
+    }
+    return out;
+}
+
+/* The vectors' flat parts: "key": {"name": value, ...} as text pairs, and "key": ["text", ...]. */
+std::vector<std::pair<std::string, std::string>> vector_object(const std::string& file, const char* key) {
+    const std::size_t start = file.find(std::string("\"") + key + "\": {");
+    CHECK(start != std::string::npos);
+    const std::size_t first = file.find('{', start) + 1;
+    const std::string body = file.substr(first, file.find('}', first) - first);
+    static const std::regex pair(R"re("((?:[^"\\]|\\.)*)"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(-?\d+)))re");
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto m = std::sregex_iterator(body.begin(), body.end(), pair); m != std::sregex_iterator(); ++m) {
+        out.emplace_back(json_text((*m)[1]), (*m)[2].matched ? json_text((*m)[2]) : (*m)[3].str());
+    }
+    return out;
+}
+
+std::vector<std::string> vector_list(const std::string& file, const char* key) {
+    const std::size_t start = file.find(std::string("\"") + key + "\": [");
+    CHECK(start != std::string::npos);
+    const std::size_t first = file.find('[', start) + 1;
+    const std::string body = file.substr(first, file.find(']', first) - first);
+    static const std::regex text(R"re("((?:[^"\\]|\\.)*)")re");
+    std::vector<std::string> out;
+    for (auto m = std::sregex_iterator(body.begin(), body.end(), text); m != std::sregex_iterator(); ++m) {
+        out.push_back(json_text((*m)[1]));
+    }
+    return out;
+}
+
+bool named(const char* name, const std::string& expected) {
+    return name != nullptr && expected == name;
+}
+
+/* wk_status_name and the others: tests/vectors/result-names.json and names.json. */
+void check_names() {
+    const std::string results = vector_file("result-names.json");
+    const std::string names = vector_file("names.json");
+    if (results.empty() || names.empty()) {
+        std::printf("names: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        return;
+    }
+    const auto statuses = vector_object(results, "statuses");
+    const auto reasons = vector_object(results, "reasons");
+    CHECK(statuses.size() == 11 && reasons.size() == 9);
+    for (const auto& [value, name] : statuses) {
+        CHECK(named(wk_status_name(std::stoi(value)), name));
+    }
+    for (const auto& [value, name] : reasons) {
+        CHECK(named(wk_reason_name(std::stoi(value)), name));
+    }
+    /* The two the packages leave out (see result-names.json), and the ends. */
+    CHECK(named(wk_status_name(WK_ERR_BUFFER_TOO_SMALL), "buffer-too-small"));
+    CHECK(named(wk_status_name(WK_ERR_CANCELLED), "cancelled"));
+    CHECK(wk_status_name(-1) == nullptr && wk_status_name(13) == nullptr);
+    CHECK(wk_reason_name(WK_REASON_NONE) == nullptr && wk_reason_name(10) == nullptr && wk_reason_name(-1) == nullptr);
+
+    const auto signals = vector_object(names, "signals");
+    CHECK(signals.size() == 6);
+    for (const auto& [name, value] : signals) {
+        CHECK(named(wk_signal_name(std::stoi(value)), name));
+        CHECK(wk_signal_from_name(name.c_str()) == std::stoi(value));
+    }
+    CHECK(wk_signal_name(0) == nullptr && wk_signal_name(1) == nullptr && wk_signal_name(0x103) == nullptr);
+    for (const auto& [spelling, value] : vector_object(names, "spellings")) {
+        CHECK(wk_signal_from_name(spelling.c_str()) == std::stoi(value));
+    }
+    const auto not_signals = vector_list(names, "not_signals");
+    CHECK(not_signals.size() > 10);
+    for (const std::string& text : not_signals) {
+        CHECK(wk_signal_from_name(text.c_str()) == 0);
+    }
+    CHECK(wk_signal_from_name(nullptr) == 0);
+
+    for (const auto& [bit, name] : vector_object(names, "methods")) {
+        CHECK(wk_method_from_name(name.c_str()) == std::stoul(bit));
+    }
+    for (const auto& [bit, name] : vector_object(names, "result_methods")) {
+        CHECK(named(wk_method_name(static_cast<wk_method>(std::stoul(bit))), name));
+    }
+    for (const std::string& text : vector_list(names, "not_methods")) {
+        CHECK(wk_method_from_name(text.c_str()) == WK_METHOD_NONE);
+    }
+    CHECK(wk_method_from_name(nullptr) == WK_METHOD_NONE);
+    CHECK(wk_method_name(WK_METHOD_NONE) == nullptr && wk_method_name(WK_METHOD_DEFAULT) == nullptr &&
+          wk_method_name(WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP) == nullptr);
+
+    const auto exit_codes = vector_object(names, "exit_codes");
+    CHECK(exit_codes.size() == 15);
+    for (const auto& [status, code] : exit_codes) {
+        CHECK(wk_exit_code(std::stoi(status)) == std::stoi(code));
+    }
+}
+
+void test_names() {
+    try {
+        check_names();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED names: %s\n", e.what());
+        ++failures;
+    }
 }
 
 /*
@@ -1263,28 +1398,67 @@ void test_set_helper_timeout() {
     CHECK(wk::core::helper_timeout_ms() == wk::common::kHelperTimeoutMs);
 }
 
-/* The path check behind wk_set_helper_dir, on every platform (the fuzzer runs it on Linux). */
-void test_helper_directory_path() {
+/* UTF-8 as UTF-16 code units, one per wchar_t also where it has 32 bits, so a path's length counts as on Windows. */
+std::wstring utf16(const std::string& text) {
+    std::wstring out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const int extra = lead < 0x80 ? 0 : lead < 0xE0 ? 1 : lead < 0xF0 ? 2 : 3;
+        std::uint32_t c = extra == 0 ? lead : lead & (0x3Fu >> extra);
+        for (int k = 1; k <= extra; ++k) {
+            c = (c << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
+        }
+        i += 1 + extra;
+        if (c >= 0x10000) {
+            out += static_cast<wchar_t>(0xD800 + ((c - 0x10000) >> 10));
+            out += static_cast<wchar_t>(0xDC00 + (c & 0x3FF));
+        } else {
+            out += static_cast<wchar_t>(c);
+        }
+    }
+    return out;
+}
+
+/*
+ * The path check behind wk_set_helper_dir and wk_check_helper_dir, on every platform (the fuzzer runs it on Linux),
+ * against tests/vectors/helper-dirs.json, which Go's and Java's copies of it are held to too.
+ */
+void check_helper_dirs() {
     using wk::core::is_helper_directory_path;
-    CHECK(is_helper_directory_path(L"C:\\helpers"));
-    CHECK(is_helper_directory_path(L"c:/helpers"));
-    CHECK(is_helper_directory_path(L"\\\\server\\share"));
-    CHECK(is_helper_directory_path(L"//server/share/helpers/"));
-    CHECK(!is_helper_directory_path(L""));
-    CHECK(!is_helper_directory_path(L"C:"));
-    CHECK(!is_helper_directory_path(L"1:\\helpers"));
-    CHECK(!is_helper_directory_path(L"relative\\helpers"));
-    CHECK(!is_helper_directory_path(L"\\no-drive"));
-    CHECK(!is_helper_directory_path(L"\\\\server"));
-    CHECK(!is_helper_directory_path(L"\\\\server\\"));
-    CHECK(!is_helper_directory_path(L"\\\\\\share"));
-    CHECK(!is_helper_directory_path(L"\\\\?\\C:\\helpers"));
-    CHECK(!is_helper_directory_path(L"//?/C:/helpers"));
-    CHECK(!is_helper_directory_path(L"\\\\.\\C:\\helpers"));
-    CHECK(!is_helper_directory_path(L"\\\\?\\UNC\\server\\share"));
-    CHECK(is_helper_directory_path(L"\\\\.a\\share")); /* a server whose name starts with a dot */
-    CHECK(!is_helper_directory_path(std::wstring(32767, L'a').insert(0, L"C:\\")));
-    CHECK(is_helper_directory_path(std::wstring(32763, L'a').insert(0, L"C:\\")));
+    const std::string file = vector_file("helper-dirs.json");
+    if (file.empty()) {
+        std::printf("helper-dirs: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+    } else {
+        std::size_t checked = 0;
+        for (const std::string& path : vector_list(file, "accepted")) {
+            CHECK(is_helper_directory_path(utf16(path)));
+            ++checked;
+        }
+        for (const std::string& path : vector_list(file, "refused")) {
+            CHECK(!is_helper_directory_path(utf16(path)));
+            ++checked;
+        }
+        static const std::regex length(R"re(\{"fill": "([^"]+)", "count": (\d+), "accepted": (true|false)\})re");
+        for (auto m = std::sregex_iterator(file.begin(), file.end(), length); m != std::sregex_iterator(); ++m) {
+            const std::wstring fill = utf16((*m)[1]);
+            std::wstring path = L"C:\\";
+            for (int n = std::stoi((*m)[2]); n > 0; --n) {
+                path += fill;
+            }
+            CHECK(is_helper_directory_path(path) == ((*m)[3] == "true"));
+            ++checked;
+        }
+        CHECK(checked >= 30);
+    }
+}
+
+void test_helper_directory_path() {
+    try {
+        check_helper_dirs();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED helper-dirs: %s\n", e.what());
+        ++failures;
+    }
     /* The export: the same rule, with NULL and "" refused (wk_set_helper_dir takes them as "its own folder"). */
     CHECK(wk_check_helper_dir(L"C:\\helpers") == WK_OK);
     CHECK(wk_check_helper_dir(L"\\\\?\\C:\\helpers") == WK_ERR_INVALID_ARGUMENT);
@@ -2304,6 +2478,7 @@ int main(int argc, char** argv) {
     }
     test_version();
     test_status_strings();
+    test_names();
     test_rejects_pid_zero();
     test_rejects_pid_with_low_bits();
     test_rejects_unknown_signal();

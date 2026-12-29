@@ -285,7 +285,7 @@ func TestKillTreeProcessRefusesNil(t *testing.T) {
 }
 
 // The copy of the library's rule for a helper folder, against tests/vectors/helper-dirs.json, which the library is
-// checked against too (by the Rust crate's tests).
+// checked against too (by its own tests and the Rust crate's).
 func TestOnlyAnAbsoluteFolderIsUnpackedTo(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "vectors", "helper-dirs.json"))
 	if errors.Is(err, fs.ErrNotExist) {

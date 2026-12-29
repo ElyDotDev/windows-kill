@@ -149,7 +149,7 @@ v1 threw exceptions with short codes in `what()`. The C API never throws: `wk_se
 | `std::system_error` | `WK_ERR_SYSTEM`, with `win32_error` | `wk::status::system` |
 | other `std::runtime_error` | `WK_ERR_METHOD_UNAVAILABLE`, with `reason` | `wk::status::method_unavailable` |
 
-`wk_status_string` and `wk_reason_string` give readable text for each.
+`wk_status_string` and `wk_reason_string` give readable text for each, and `wk_status_name` and `wk_reason_name` the names the command line's `--json` and the packages use (`no-such-process`).
 
 ### Building
 
