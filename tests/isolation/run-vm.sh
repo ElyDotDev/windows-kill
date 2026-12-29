@@ -8,15 +8,16 @@
 # with blocked-policy.ps1, over SSH, elevated; it removes them however this script ends.
 #
 # As tests/handlers/run-vm.sh: the VM's address comes from scripts/vm-hosts.txt, WK_SSH_DIR says where ssh.exe and
-# scp.exe are, and one VM run goes on at a time. On the VM it uses C:\wk\isolation (container: C:\wk\container),
-# emptied first, and the scheduled task of that name, wk_isolation or wk_container, ended and deleted however this
-# script ends. The folder stays, with results.txt and logs\.
+# scp.exe are, and one VM run goes on at a time. On the VM it uses C:\wk\isolation (admin-protection: C:\wk\adminprot,
+# container: C:\wk\container), emptied first, and the scheduled task of that name (wk_isolation, wk_adminprot or
+# wk_container), ended and deleted however this script ends. The folder stays, with results.txt and logs\.
 # Exits 0 only if every case ran as predicted and the task was deleted.
 set -euo pipefail
 name="${1:?usage: run-vm.sh <vm name> mxc|admin-protection|container|blocked-helper}"
 driver="${2:?usage: run-vm.sh <vm name> mxc|admin-protection|container|blocked-helper}"
 case "$driver" in
-    mxc | admin-protection) dir=isolation level="" ;;
+    mxc) dir=isolation level="" ;;
+    admin-protection) dir=adminprot level="" ;;
     container) dir=container level="/RL HIGHEST" ;;
     blocked-helper) dir=blocked level="" ;;
     *) echo "no driver $driver"; exit 2 ;;

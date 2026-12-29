@@ -320,6 +320,68 @@ wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
 
 } // namespace
 
+namespace {
+
+/* By value. The names are public: tests/vectors/result-names.json and names.json pin them. */
+constexpr const char* kStatusNames[] = {"ok",
+                                        "invalid-argument",
+                                        "no-such-process",
+                                        "permission",
+                                        "not-attached",
+                                        "method-unavailable",
+                                        "system",
+                                        "requested",
+                                        "buffer-too-small",
+                                        "cancelled",
+                                        "protected-match",
+                                        "ancestors-unknown",
+                                        "several-matches"};
+constexpr const char* kReasonNames[] = {
+    nullptr,     "not-supported",   "flag-required",     "helper-missing",   "shared-console",
+    "no-window", "helper-mismatch", "others-on-console", "routine-mismatch", "other-session"};
+
+struct SignalName {
+    wk_signal sig;
+    const char* name;
+    const char* number; /* as written; nullptr in windows-kill's own range, which no other system has (wk_signal) */
+};
+constexpr SignalName kSignalNames[] = {{WK_SIGINT, "SIGINT", "2"},         {WK_SIGKILL, "SIGKILL", "9"},
+                                       {WK_SIGTERM, "SIGTERM", "15"},      {WK_SIGBREAK, "SIGBREAK", "21"},
+                                       {WK_SIGCLOSE, "SIGCLOSE", nullptr}, {WK_SIGSHUTDOWN, "SIGSHUTDOWN", nullptr}};
+
+struct MethodName {
+    wk_method method;
+    const char* name;
+};
+constexpr MethodName kMethodNames[] = {{WK_METHOD_HELPER_ATTACH, "helper"},
+                                       {WK_METHOD_KERNEL32_LOOKUP, "kernel32"},
+                                       {WK_METHOD_WINDOW_CLOSE, "window"},
+                                       {WK_METHOD_TERMINATE, "terminate"},
+                                       {WK_METHOD_SERVICE_CONTROL, "service"}};
+
+template <std::size_t N> const char* name_at(const char* const (&names)[N], std::int32_t value) {
+    return value >= 0 && static_cast<std::size_t>(value) < N ? names[value] : nullptr;
+}
+
+/* ASCII only, so no locale can change what a name matches. */
+char upper(char c) {
+    return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+}
+
+bool same_ignoring_case(const char* a, const char* b) {
+    for (; *a != '\0' && upper(*a) == upper(*b); ++a, ++b) {
+    }
+    return upper(*a) == upper(*b);
+}
+
+bool same(const char* a, const char* b) {
+    for (; *a != '\0' && *a == *b; ++a, ++b) {
+    }
+    return *a == *b;
+}
+
+} // namespace
+
 extern "C" {
 
 wk_status WK_CALL wk_send(uint32_t pid, wk_signal sig, const wk_options* opts, wk_result* result) {
@@ -434,6 +496,74 @@ const char* WK_CALL wk_status_string(wk_status status) {
             return "more than one process matches, and WK_MATCH_ALL isn't set; nothing returned or sent";
     }
     return "unknown status";
+}
+
+const char* WK_CALL wk_status_name(wk_status status) {
+    return name_at(kStatusNames, status);
+}
+
+const char* WK_CALL wk_reason_name(wk_reason reason) {
+    return name_at(kReasonNames, reason);
+}
+
+const char* WK_CALL wk_signal_name(wk_signal sig) {
+    for (const SignalName& s : kSignalNames) {
+        if (s.sig == sig) {
+            return s.name;
+        }
+    }
+    return nullptr;
+}
+
+const char* WK_CALL wk_method_name(wk_method method) {
+    for (const MethodName& m : kMethodNames) {
+        if (m.method == method) {
+            return m.name;
+        }
+    }
+    return nullptr;
+}
+
+wk_signal WK_CALL wk_signal_from_name(const char* name) {
+    if (name == nullptr || *name == '\0') {
+        return 0;
+    }
+    const char* bare = upper(name[0]) == 'S' && upper(name[1]) == 'I' && upper(name[2]) == 'G' ? name + 3 : name;
+    for (const SignalName& s : kSignalNames) {
+        if ((s.number != nullptr && same(name, s.number)) || (*bare != '\0' && same_ignoring_case(bare, s.name + 3))) {
+            return s.sig;
+        }
+    }
+    return 0;
+}
+
+wk_method WK_CALL wk_method_from_name(const char* name) {
+    for (const MethodName& m : kMethodNames) {
+        if (name != nullptr && m.method != WK_METHOD_SERVICE_CONTROL && same(name, m.name)) {
+            return m.method;
+        }
+    }
+    return WK_METHOD_NONE;
+}
+
+std::int32_t WK_CALL wk_exit_code(wk_status status) {
+    switch (status) {
+        case WK_OK:
+        case WK_REQUESTED:
+            return 0;
+        case WK_ERR_INVALID_ARGUMENT:
+        case WK_ERR_NO_SUCH_PROCESS:
+        case WK_ERR_PERMISSION:
+        case WK_ERR_NOT_ATTACHED:
+        case WK_ERR_METHOD_UNAVAILABLE:
+        case WK_ERR_SYSTEM:
+            return status + 1;
+        case WK_ERR_PROTECTED_MATCH:
+        case WK_ERR_ANCESTORS_UNKNOWN:
+        case WK_ERR_SEVERAL_MATCHES:
+            return 9;
+    }
+    return 7; /* a system error, as the command line reports a status it doesn't know */
 }
 
 uint32_t WK_CALL wk_version(void) {

@@ -217,6 +217,13 @@ int main(void) {
         "wk_stop_service",
         "wk_explain",
         "wk_set_trace",
+        "wk_status_name",
+        "wk_reason_name",
+        "wk_signal_name",
+        "wk_method_name",
+        "wk_signal_from_name",
+        "wk_method_from_name",
+        "wk_exit_code",
         /* added in 4.0.0-beta.24: the option check */
         "wk_check_options",
     };
