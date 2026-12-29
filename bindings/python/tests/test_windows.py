@@ -30,6 +30,7 @@ from helpers import (
 )
 
 import windows_kill as wk
+from windows_kill import __main__ as cli
 
 pytestmark = pytest.mark.skipif(not IS_WINDOWS, reason="Windows only")
 
@@ -331,6 +332,11 @@ def test_a_32_bit_target_from_x64(pids: list[int]) -> None:
     assert result.method == "kernel32"
     assert result.exited is True
     assert logged(log) == [f"{started[0]} SIGINT"]
+
+
+def test_the_command_asks_windows_whether_it_is_a_32_bit_python() -> None:
+    # The variable is set in a WOW64 process, and the tests' environment isn't cleaned.
+    assert cli._is_wow64() is ("PROCESSOR_ARCHITEW6432" in os.environ)
 
 
 def test_async_forms_run_on_threads_of_their_own(pids: list[int]) -> None:

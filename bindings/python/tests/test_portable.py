@@ -1295,6 +1295,11 @@ def test_the_command_stops_reading_stdin_at_the_first_bad_word(
     assert capsys.readouterr().err.startswith("Invalid pid on stdin")
 
 
+@pytest.mark.skipif(IS_WINDOWS, reason="off Windows only (test_windows.py asks Windows)")
+def test_the_command_is_no_wow64_process_off_windows() -> None:
+    assert cli._is_wow64() is False
+
+
 def test_the_command_sends_to_each_pid_from_stdin(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
