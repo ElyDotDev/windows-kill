@@ -290,23 +290,14 @@ type KillTreeResult struct {
 	// Unopened is how many descendants were found but not openable by this process (an elevated one, say):
 	// not signaled.
 	Unopened uint32
+
+	ok bool // the library's wk_tree_result.ok
 }
 
-// OK tells whether every process got the signal (or was skipped), none was left unopened, and with a wait,
-// all exited.
+// OK tells whether every process got the signal (or was skipped, or had exited before its turn), none was left
+// unopened, and with a wait, all exited. The library's rule.
 func (t *KillTreeResult) OK() bool {
-	if t.Unopened != 0 {
-		return false
-	}
-	for _, p := range t.Processes {
-		if e, ok := p.Err.(*Error); ok && e.Status == NoSuchProcess {
-			continue // exited before its turn
-		}
-		if p.Err != nil || (p.Result.Waited && !p.Result.Exited) {
-			return false
-		}
-	}
-	return true
+	return t.ok
 }
 
 // Check is what Explain says of one method.
@@ -530,6 +521,7 @@ type treeResult struct {
 	count      uint32
 	unopened   uint32
 	entrySize  uint32
+	ok         uint32 // 4.0.0-beta.24
 }
 
 const (

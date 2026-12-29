@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <vector>
@@ -780,11 +781,32 @@ wk_status tree_call(void* process, std::uint32_t pid, wk_signal sig, const wk_op
         t.win32_error = 8;
     }
     t.entry_size = stride;
+    t.ok = wk::core::tree_ok(t, entries != nullptr ? *entries : nullptr);
     copy_out(t, result, asked, WK_TREE_RESULT_SIZE_4_0);
     return t.status;
 }
 
 } // namespace
+
+namespace wk::core {
+
+std::uint32_t tree_ok(const wk_tree_result& t, const wk_process_result* entries) {
+    if (t.status != WK_OK || t.unopened != 0) {
+        return 0;
+    }
+    const auto* bytes = reinterpret_cast<const unsigned char*>(entries);
+    for (std::uint32_t i = 0; i < t.count; ++i) {
+        wk_process_result e{};
+        std::memcpy(&e, bytes + std::size_t{i} * t.entry_size, WK_PROCESS_RESULT_SIZE_4_0);
+        const bool not_ended = (e.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0 && e.exited != 1; /* close_end_ms failed */
+        if ((!wk_succeeded(e.status) && e.status != WK_ERR_NO_SUCH_PROCESS) || e.exited == 0 || not_ended) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+} // namespace wk::core
 
 extern "C" {
 
@@ -1239,6 +1261,7 @@ wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const w
         t.win32_error = 8;
     }
     t.entry_size = stride;
+    t.ok = wk::core::tree_ok(t, entries != nullptr ? *entries : nullptr);
     copy_out(t, result, asked, WK_TREE_RESULT_SIZE_4_0);
     return t.status;
 }

@@ -421,23 +421,9 @@ public sealed record KillTreeResult
     /// <summary>Descendants found but not openable by this process (an elevated one, say): not signaled.</summary>
     public int Unopened { get; init; }
 
-    /// <summary>Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited.</summary>
-    public bool Ok
-    {
-        get
-        {
-            if (Unopened != 0)
-                return false;
-            foreach (var p in Processes)
-            {
-                if (p.Error is { Status: KillStatus.NoSuchProcess })
-                    continue; // exited before its turn
-                if (p.Error != null || p.Result?.Exited == false)
-                    return false;
-            }
-            return true;
-        }
-    }
+    /// <summary>Every process got the signal (or was skipped, or had exited before its turn), none was left unopened, and
+    /// with a wait, all exited. The library's rule.</summary>
+    public bool Ok { get; internal init; }
 }
 
 /// <summary>What <see cref="ProcessKiller.Find"/> and <see cref="ProcessKiller.KillMatching"/> look for: processes by
@@ -734,7 +720,7 @@ public static class ProcessKiller
                 processes.Add(new KillTreeEntry { ProcessId = (int)r.Pid, Error = e });
             }
         }
-        var tree = new KillTreeResult { Processes = processes, Unopened = (int)t.Unopened };
+        var tree = new KillTreeResult { Processes = processes, Unopened = (int)t.Unopened, Ok = t.Ok != 0 };
         var errors = processes.Select(p => p.Error).OfType<WindowsKillException>()
             .Where(e => e.Status != KillStatus.NoSuchProcess).ToList(); // exited before its turn: done
         if (tree.Unopened != 0)

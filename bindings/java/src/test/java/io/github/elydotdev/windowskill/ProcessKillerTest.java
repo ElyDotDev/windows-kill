@@ -670,6 +670,7 @@ class ProcessKillerTest {
     void anExplanationIsTheLibrarys() {
         WkNative.Explanation e = new WkNative.Explanation();
         assertEquals(88, e.size()); // WK_EXPLANATION_SIZE_4_0
+        assertEquals(28, new WkNative.TreeResult().size()); // with ok, 4.0.0-beta.24
         e.status = WkNative.STATUS_REQUESTED;
         e.method = Method.KERNEL32.bit;
         e.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK | WkNative.NOTE_GUI_PROGRAM;
