@@ -1,18 +1,21 @@
 """The windows-kill command: `python -m windows_kill`, and the `windows-kill` script pip installs. Windows only.
 
-The arguments of windows-kill.exe for a PID or a service, with its exit codes and --json output, through this package's
-kill, kill_tree and stop_service. Not yet the searches (--name, --port, --path, --directory, --command-line, --all,
---allow-unknown-ancestors) or - (PIDs from stdin): it refuses those. The messages follow the exe's, but some errors are
-worded differently. Unlike the exe, it doesn't turn on the debug privilege.
+The arguments of windows-kill.exe, with its exit codes and --json output, through this package's kill, kill_tree,
+stop_service and kill_matching: a PID, a service, a search (--name, --port, --path, --directory, --command-line) or -
+(PIDs from stdin). The messages follow the exe's, but some errors are worded differently. Unlike the exe, it doesn't
+turn on the debug privilege.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import io
 import json
+import re
 import sys
 from collections.abc import Sequence
+from typing import Any
 
 from . import _native
 from ._api import (
@@ -22,11 +25,15 @@ from ._api import (
     KillReason,
     KillResult,
     KillTreeResult,
+    MatchedProcess,
     _describe,
     _explain,
+    _find,
     _finish_tree,
     _prepare,
     _send,
+    _send_matching,
+    _status_name,
     _tree,
     kill,
     kill_tree,
@@ -60,6 +67,7 @@ _STILL_RUNNING = 8
 _SYSTEM = 7  # wk_exit_code(WK_ERR_SYSTEM), for when the library can't load
 _MAX_WAIT_MS = 3_600_000
 _MAX_CLOSE_END_MS = 3_600_000
+_MAX_STDIN_PIDS = 65536  # far more processes than Windows runs at once
 
 _HELP = """You should give the signal type and the pid to send the signal.
 Example: windows-kill -SIGINT 1236
@@ -130,6 +138,26 @@ Options:
                      service name, as `sc query` shows) through the Service Control
                      Manager. --wait waits for it to stop; --force-after ends its
                      process, if it has one of its own. Usually needs admin rights
+  --name=NAME        instead of a pid: the processes whose program has this file
+                     name (node.exe), case ignored, without wildcards
+  --port=PORT        instead of a pid: the process that listens on this TCP port
+  --path=PATH        instead of a pid: the processes whose program is at this path
+  --directory=DIR    instead of a pid: the processes whose program is in this
+                     folder, at any depth (C:\\App, not C:\\App2)
+  --command-line=TEXT  instead of a pid: the processes whose command line contains
+                     TEXT, case ignored
+                     Together, a process must match each of these. Several matches
+                     are refused (exit 9) unless --all is given. Never windows-kill
+                     itself, a program that started it, or PID 0 or 4: if one of
+                     them matches, nothing is sent (exit 9). --command-line skips
+                     windows-kill and the programs that started it instead: TEXT is
+                     in their command lines
+  --all              signal every process that matches
+  --allow-unknown-ancestors  search even when who started windows-kill can't be
+                     told: under Git Bash, MSYS2 or Cygwin, the program that started
+                     the shell may then be found. Refused without it (exit 9)
+  -                  in place of the pid: pids from stdin, separated by spaces or new
+                     lines. The same rules as for a search, but several are taken
   --explain          say what the send would do and why, and send nothing: is the
                      process there, does it ignore Ctrl+C, which methods would be
                      tried. Exit 0 if nothing seen would stop the send, or else the
@@ -179,6 +207,7 @@ def _usage(message: str) -> int:
 def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
     data = dataclasses.asdict(value)
     data["ok"] = ok
+    data.pop("skipped", None)  # a search's match is reported as one PID, not as a tree's entry
     return json.dumps(data, separators=(",", ":"))
 
 
@@ -436,6 +465,11 @@ def _run_one(
         result = _send(pid, request)
     else:
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]
+    return _report_one(result, wait_ms, force_after_ms, as_json)
+
+
+def _report_one(result: KillResult, wait_ms: int | None, force_after_ms: int | None, as_json: bool) -> int:
+    """One process's send, and with --wait what became of it, as the exe reports it. Returns the exit code."""
     code = _exit_code(result.status)
     if _not_ended(result) or (wait_ms is not None and result.ok and result.exited is False):
         code = _STILL_RUNNING
@@ -448,6 +482,182 @@ def _run_one(
     elif wait_ms is not None and not result.ok:
         print(f"--wait not applied: the signal was not sent (status {_status_text(result.status)}).", file=sys.stderr)
     return code
+
+
+def _report_match(entry: KillResult, wait_ms: int | None, force_after_ms: int | None, as_json: bool) -> int:
+    """One match of a search's send, reported as one PID. One that exited before its signal is done, as in a tree."""
+    if entry.status != "no-such-process":
+        return _report_one(entry, wait_ms, force_after_ms, as_json)
+    if as_json:
+        _report_one(entry, None, None, as_json)
+    else:
+        print(f"Process {entry.pid} has already exited.")
+    return 0
+
+
+def _read_stdin_pids() -> list[int] | None:
+    """The PIDs on stdin, separated by white space, as the exe reads them; None, with a message, for anything else or
+    none. Not echoed: stdin can hold terminal escapes."""
+    # shortcut: reads all of stdin first, where the exe stops at the first bad word; fine for a list of PIDs.
+    data = sys.stdin.buffer.read() if sys.stdin is not None else b""
+    pids: dict[int, None] = {}  # each once, in order
+    for word in re.split(rb"[ \t\r\n]+", data):
+        if not word:
+            continue
+        value = int(word) if len(word) <= 10 and word.isdigit() else 0
+        if value == 0 or value > 0xFFFFFFFF or value & 3:
+            _usage("Invalid pid on stdin: each must be a number above 0 that 4 divides.")
+            return None
+        if value not in pids and len(pids) == _MAX_STDIN_PIDS:
+            _usage(f"Too many pids on stdin: at most {_MAX_STDIN_PIDS}.")
+            return None
+        pids[value] = None
+    if not pids:
+        _usage("No pid on stdin.")
+        return None
+    return list(pids)
+
+
+def _search_json(status: str, sig: str, unopened: int, pids: list[int], results: list[Any], ok: bool) -> str:
+    """The one JSON object of a search or of PIDs from stdin."""
+    data = {"list_status": status, "signal": sig, "unopened": unopened, "matches": pids, "results": results, "ok": ok}
+    return json.dumps(data, separators=(",", ":"))
+
+
+def _refuse(status: str, sig: str, as_json: bool) -> int:
+    """Why nothing was sent, when the library refused the search or the PIDs."""
+    if as_json:
+        print(_search_json(status, sig, 0, [], [], False))
+    elif status == "protected-match":
+        print(
+            "Error: one of the processes is windows-kill itself, a program that started it, or PID 0 or 4 (System: "
+            "Windows' web server, http.sys, listens as PID 4). Nothing was sent.",
+            file=sys.stderr,
+        )
+    elif status == "ancestors-unknown":
+        print(
+            "Error: can't tell who started windows-kill: an MSYS2 or Cygwin program above it (Git Bash) has a parent "
+            "that has exited, so a process found could be one that started it. Nothing was sent. "
+            "--allow-unknown-ancestors searches all the same.",
+            file=sys.stderr,
+        )
+    else:
+        print(f"Error: can't look for the processes: {_status_text(status)}. Nothing was sent.", file=sys.stderr)
+    return _exit_code(status)
+
+
+def _send_found(
+    search: dict[str, Any],
+    all_matches: bool,
+    allow_unknown: bool,
+    sig: str,
+    wait_ms: int | None,
+    options: dict[str, object],
+) -> KillTreeResult:
+    """A search's send (kill_matching's wk_send_matching): every match first, then one wait for all of them."""
+    allowed = options.pop("allow_terminate")
+    request = _prepare(
+        4,
+        sig,
+        wait=None if wait_ms is None else wait_ms / 1000,
+        tree=False,
+        methods=options.pop("methods", None),
+        trace=options.pop("trace", False),
+        **options,  # type: ignore[arg-type,unused-ignore]
+    )
+    request.pid = 0  # 4 above only passes the PID checks: no PID is given
+    if sig == "SIGKILL" and not allowed:
+        request.flags &= ~_FLAG_ALLOW_TERMINATE  # as for one PID: each match refused, not ended
+    return _send_matching(request, search, all_matches, allow_unknown)
+
+
+def _run_many(
+    search: dict[str, Any] | None,
+    all_matches: bool,
+    allow_unknown: bool,
+    sig: str,
+    tree: bool,
+    children: bool,
+    wait_ms: int | None,
+    force_after_ms: int | None,
+    options: dict[str, object],
+    as_json: bool,
+) -> int:
+    """A search, or (search None) PIDs from stdin: the processes, then the signal to each as to one PID. Returns the
+    exit code: as --tree's, the first failure's, or 0."""
+    found: list[MatchedProcess] = []
+    sent: KillTreeResult | None = None
+    unopened = 0
+    try:
+        if search is None:
+            pids = _read_stdin_pids()
+            if pids is None:
+                return _USAGE
+            listed: str = _status_name(_native.check_not_protected(pids, allow_unknown))
+            if listed != "ok":
+                return _refuse(listed, sig, as_json)
+        elif sig != "0" and not (tree or children):
+            sent = _send_found(search, all_matches, allow_unknown, sig, wait_ms, dict(options))
+            listed, unopened, pids = sent.list_status, sent.unopened, [p.pid for p in sent.processes]
+        else:
+            # -0, --tree and --descendants-only for each match, which wk_send_matching doesn't do: held while sent.
+            listed, found, unopened = _find(**search, allow_unknown_ancestors=allow_unknown)
+            pids = [m.pid or 0 for m in found]
+            if len(found) > 1 and not all_matches:
+                listed = "several-matches"  # wk_open_matching's rule without WK_MATCH_ALL, which _find sets
+        if listed == "several-matches":
+            if as_json:
+                print(_search_json(listed, sig, unopened, pids, [], False))
+            else:
+                which = " ".join(str(pid) for pid in pids)
+                print(
+                    f"Error: {len(pids)} processes match: {which}. Nothing was sent: --all signals all of them.",
+                    file=sys.stderr,
+                )
+            return _exit_code(listed)
+        if listed not in ("ok", "no-such-process", "permission"):
+            return _refuse(listed, sig, as_json)
+        if not pids:
+            listed = "permission" if unopened else "no-such-process"
+            if as_json:
+                print(_search_json(listed, sig, unopened, [], [], False))
+            elif unopened:
+                print(f"Error: {unopened} matching process(es) can't be opened by this process.", file=sys.stderr)
+            else:
+                print("Error: no process matches.", file=sys.stderr)
+            return _exit_code(listed)
+
+        code = 0
+        if unopened:
+            if not as_json:
+                print(
+                    f"Error: {unopened} matching process(es) can't be opened by this process and won't be signaled.",
+                    file=sys.stderr,
+                )
+            code = _exit_code("permission")
+        results: list[Any] = []
+        for i, pid in enumerate(pids):
+            with contextlib.redirect_stdout(io.StringIO()) if as_json else contextlib.nullcontext() as out:
+                if sent is not None:
+                    one = _report_match(sent.processes[i], wait_ms, force_after_ms, as_json)
+                elif sig == "0":
+                    one = _run_exists(pid, as_json)
+                elif tree or children:
+                    one = _run_tree(pid, sig, tree, wait_ms, force_after_ms, dict(options), as_json)
+                else:
+                    one = _run_one(pid, sig, wait_ms, force_after_ms, dict(options), as_json)
+            if out is not None:
+                results.append(json.loads(out.getvalue()))
+            if code == 0 and one != 0:
+                code = one
+        if code == 0 and sent is not None and not sent.ok:  # the library's rule: with the rest fine, one still runs
+            code = _STILL_RUNNING
+        if as_json:
+            print(_search_json("ok", sig, unopened, pids, results, code == 0))
+        return code
+    finally:
+        for process in found:
+            process.close()
 
 
 def _run_tree(
@@ -633,6 +843,8 @@ def _main(argv: Sequence[str] | None) -> int:
     helper_timeout_ms = 0
     tree = children = as_json = explain = False
     service: str | None = None
+    search: dict[str, Any] = dict.fromkeys(("name", "path", "directory", "command_line", "port"))
+    all_matches = allow_unknown = False
     options: dict[str, object] = {"allow_terminate": False}
     rest = iter(args)
     for arg in rest:
@@ -689,6 +901,19 @@ def _main(argv: Sequence[str] | None) -> int:
             service = arg[len("--service=") :]
             if not service:
                 return _usage("--service needs a service name.")
+        elif arg.startswith("--port="):
+            search["port"] = _ms(arg[len("--port=") :], 1, 65535)
+            if search["port"] is None:
+                return _usage(f"Invalid {arg} (use 1 to 65535).")
+        elif arg.startswith(("--name=", "--path=", "--directory=", "--command-line=")):
+            option, _, given = arg.partition("=")
+            if not given:
+                return _usage(f"{arg} needs a value.")
+            search[option[2:].replace("-", "_")] = given
+        elif arg == "--all":
+            all_matches = True
+        elif arg == "--allow-unknown-ancestors":
+            allow_unknown = True
         elif arg == "--tree":
             tree = True
         elif arg == "--descendants-only":
@@ -703,7 +928,7 @@ def _main(argv: Sequence[str] | None) -> int:
             as_json = True
         elif arg.startswith("--"):  # every signal name has one dash
             return _usage(f"Unknown option {arg}. A value goes after =, as in --wait=5000.")
-        elif arg.startswith("-"):
+        elif arg.startswith("-") and arg != "-":  # - alone: PIDs from stdin, in place of the PID
             # -s NAME as POSIX kill takes it: a name, or 0. -s never means anything else.
             after_s = arg == "-s"
             text = next(rest, None) if after_s else arg[1:]
@@ -743,6 +968,19 @@ def _main(argv: Sequence[str] | None) -> int:
             "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
             "--descendants-only, --end-batch-prompt, --service, --trace or -0."
         )
+    searching = any(value is not None for value in search.values())
+    from_stdin = pid_text == "-"
+    if explain and (searching or from_stdin):
+        return _usage("--explain explains one send to one pid: not with a search or -.")
+    if searching and pid_text is not None:
+        return _usage(
+            "A search (--name, --port, --path, --directory, --command-line) takes the place of the pid: give one or "
+            "the other."
+        )
+    if all_matches and not searching:
+        return _usage("--all is for a search: --name, --port, --path, --directory or --command-line.")
+    if allow_unknown and not searching and not from_stdin:
+        return _usage("--allow-unknown-ancestors is for a search or pids from stdin (-).")
     if service is not None:
         allowed = {"allow_terminate", "trace", "ctrl_c_exit_code"}
         if (
@@ -754,6 +992,9 @@ def _main(argv: Sequence[str] | None) -> int:
             or helper_timeout_ms
             or set(options) - allowed
             or options["allow_terminate"]
+            or searching
+            or all_matches
+            or allow_unknown
         ):
             return _usage(
                 "--service takes no signal or pid, and of the options only --wait, --force-after, "
@@ -765,23 +1006,26 @@ def _main(argv: Sequence[str] | None) -> int:
             elif wait_ms < force_after_ms:
                 return _usage("--wait can't be less than --force-after.")
         return _run_service(service, wait_ms, force_after_ms, options, as_json)
-    if sig is None or pid_text is None:
+    if sig is None or (pid_text is None and not searching):
         return _usage("Not enough argument.")
-    digits = pid_text.lstrip("0") if pid_text.isascii() and pid_text.isdigit() else ""
-    pid = int(digits) if 0 < len(digits) <= 10 else 0  # longer can't be a PID (and int() may refuse it)
-    if not 0 < pid <= 0xFFFFFFFF:
-        print(f"Invalid pid: {pid_text}", file=sys.stderr)
-        return _USAGE
-    if pid & 3:
-        print(f"Invalid pid: {pid_text} (a Windows process ID never has its two low bits set)", file=sys.stderr)
-        return _USAGE
-    if pid == 4 and sig != "0":  # -0 only asks whether it exists
-        print(
-            f"Invalid pid: {pid_text} (the System process, which can't be signaled; http.sys, Windows' "
-            "web server, listens on its ports as PID 4)",
-            file=sys.stderr,
-        )
-        return _USAGE
+    many = searching or from_stdin
+    pid = 0  # none for a search or PIDs from stdin
+    if pid_text is not None and not many:
+        digits = pid_text.lstrip("0") if pid_text.isascii() and pid_text.isdigit() else ""
+        pid = int(digits) if 0 < len(digits) <= 10 else 0  # longer can't be a PID (and int() may refuse it)
+        if not 0 < pid <= 0xFFFFFFFF:
+            print(f"Invalid pid: {pid_text}", file=sys.stderr)
+            return _USAGE
+        if pid & 3:
+            print(f"Invalid pid: {pid_text} (a Windows process ID never has its two low bits set)", file=sys.stderr)
+            return _USAGE
+        if pid == 4 and sig != "0":  # -0 only asks whether it exists
+            print(
+                f"Invalid pid: {pid_text} (the System process, which can't be signaled; http.sys, Windows' "
+                "web server, listens on its ports as PID 4)",
+                file=sys.stderr,
+            )
+            return _USAGE
     if sig == "0" and (
         tree
         or children
@@ -815,6 +1059,19 @@ def _main(argv: Sequence[str] | None) -> int:
         options["close_ends_process"] = close_end_ms / 1000
     if helper_timeout_ms:
         set_helper_timeout(helper_timeout_ms / 1000)
+    if many:
+        return _run_many(
+            search if searching else None,
+            all_matches,
+            allow_unknown,
+            sig,
+            tree,
+            children,
+            wait_ms,
+            force_after_ms,
+            options,
+            as_json,
+        )
     if explain:
         return _run_explain(pid, sig, options, as_json)
     if sig == "0":

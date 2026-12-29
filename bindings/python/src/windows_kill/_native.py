@@ -229,6 +229,9 @@ class _Library:
             ctypes.POINTER(_TreeResult),
         ]
         self.send_matching.restype = i32
+        self.check_not_protected = dll.wk_check_not_protected
+        self.check_not_protected.argtypes = [ctypes.POINTER(u32), u32, u32]
+        self.check_not_protected.restype = i32
         self.close_handles = dll.wk_close_handles
         self.close_handles.argtypes = [ctypes.POINTER(handle), u32]
         self.close_handles.restype = None
@@ -621,6 +624,13 @@ def send_matching(
     finally:
         lib.free_results(entries)
     return out
+
+
+def check_not_protected(pids: list[int], allow_unknown_ancestors: bool) -> int:
+    """wk_check_not_protected: WK_OK, or the status a search's rules refuse one of these PIDs with (the command
+    line's -)."""
+    flags = _MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0
+    return int(library().check_not_protected((ctypes.c_uint32 * len(pids))(*pids), len(pids), flags))
 
 
 def close_handle(handle: int) -> None:
