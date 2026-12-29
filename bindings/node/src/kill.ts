@@ -456,33 +456,23 @@ const maxWait = 0xfffffffe;
 const maxTimerMs = 0x7fffffff;
 const maxCloseEnd = 3600000;
 
-const statusNames: readonly KillStatus[] = [
-  'ok',
-  'invalid-argument',
-  'no-such-process',
-  'permission',
-  'not-attached',
-  'method-unavailable',
-  'system',
-  'requested',
-  'system' /* 8, buffer too small: the addon retries it */,
-  'system' /* 9, cancelled: the cancelSignal rejects instead */,
-  'protected-match',
-  'ancestors-unknown',
-  'several-matches',
-];
-const reasonNames: readonly (KillReason | null)[] = [
-  null,
-  'not-supported',
-  'flag-required',
-  'helper-missing',
-  'shared-console',
-  'no-window',
-  'helper-mismatch',
-  'others-on-console',
-  'routine-mismatch',
-  'other-session',
-];
+// The names are the library's (wk_status_name, wk_reason_name). 8 (buffer too small: the addon retries it) and 9
+// (cancelled: the cancelSignal rejects instead) never reach a result (see tests/vectors/result-names.json): 'system', as
+// a status newer than this package is.
+function statusName(status: number): KillStatus {
+  return status === 8 || status === 9 ? 'system' : ((loadNative().statusName(status) as KillStatus | null) ?? 'system');
+}
+
+function reasonName(reason: number): KillReason | null {
+  return loadNative().reasonName(reason) as KillReason | null;
+}
+
+// A reason's number, for wk_reason_string: the library numbers them from 1 without a gap.
+function reasonValue(reason: KillReason): number {
+  let n = 1;
+  for (let name = reasonName(n); name !== null && name !== reason; name = reasonName(n)) n++;
+  return n;
+}
 
 /**
  * A ChildProcess that has exited: Node has closed its handle, so Windows may already have given its PID
@@ -726,7 +716,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
 // ---- Results -----------------------------------------------------------------------------------
 
 function fromNative(request: Request, o: NativeOutcome): KillResult {
-  const status = statusNames[o.status] ?? 'system';
+  const status = statusName(o.status);
   // ok and status agree by construction; TypeScript can't follow a computed ok into the union.
   return {
     ok: status === 'ok' || status === 'requested',
@@ -735,7 +725,7 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
     signal: request.signal,
     method: bitMethods.get(o.method) ?? null,
     status,
-    reason: reasonNames[o.reason] ?? null,
+    reason: reasonName(o.reason),
     win32Error: o.win32Error,
     othersMayHaveReceived: (o.notes & noteOthersMayHaveReceived) !== 0,
     processNotEnded: (o.notes & noteProcessNotEnded) !== 0,
@@ -763,7 +753,7 @@ function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
 }
 
 function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
-  const listed = treeStatus(statusNames[t.status]);
+  const listed = treeStatus(statusName(t.status));
   // The library's own pid, 0 too: that entry is no process, least of all the root.
   const processes = t.entries.map((e): KillTreeEntry => ({
     ...fromNative(request, e),
@@ -844,7 +834,7 @@ function describe(result: KillResult): string {
     case 'method-unavailable':
       return (
         `no delivery method succeeded for process ${result.pid}: ` +
-        (result.reason === null ? 'unknown reason' : loadNative().reasonString(reasonNames.indexOf(result.reason)))
+        (result.reason === null ? 'unknown reason' : loadNative().reasonString(reasonValue(result.reason)))
       );
     default:
       return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
@@ -1355,7 +1345,7 @@ function traced<T extends { trace?: NativeTraceLine[] }>(outcome: T): T {
 const checkNames: readonly KillCheck[] = ['not-tried', 'passed', 'unsure', 'refused'];
 
 function methodCheck(c: NativeCheck): KillMethodCheck {
-  return { check: checkNames[c.check] ?? 'refused', reason: reasonNames[c.reason] ?? null, win32Error: c.win32Error };
+  return { check: checkNames[c.check] ?? 'refused', reason: reasonName(c.reason), win32Error: c.win32Error };
 }
 
 /** What the package answers itself, as sendBlocking does: nothing is known of the process. */
@@ -1402,7 +1392,7 @@ export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', opti
       : hasExited(target)
         ? nothingKnown(2)
         : loadNative().explain(request.pid, request.wkSignal, request.methods, request.flags, request.closeEndMs);
-  const status = statusNames[e.status] ?? 'system';
+  const status = statusName(e.status);
   return {
     ok: status === 'ok' || status === 'requested',
     requested: status === 'requested',
@@ -1410,7 +1400,7 @@ export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', opti
     signal: request.signal,
     method: bitMethods.get(e.method) ?? null,
     status,
-    reason: reasonNames[e.reason] ?? null,
+    reason: reasonName(e.reason),
     win32Error: e.win32Error,
     ctrlCIgnored: (e.notes & noteCtrlCIgnored) !== 0,
     sentBreak: (e.notes & noteSentBreak) !== 0,
@@ -1637,7 +1627,7 @@ function search(match: ProcessMatch): Search {
   const { texts, port, flags } = checkMatch(match, 'find');
   const r = loadNative().find(texts[0] ?? null, texts[1] ?? null, texts[2] ?? null, texts[3] ?? null, port, flags | 2);
   return {
-    listed: treeStatus(statusNames[r.status]),
+    listed: treeStatus(statusName(r.status)),
     found: r.processes.map((p) => new MatchedProcess(p.pid, p.held)),
     unopened: r.unopened,
   };
@@ -1887,7 +1877,7 @@ function prepareService(name: unknown, rawOptions: unknown, sync: boolean): Serv
 }
 
 function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolean): StopServiceResult {
-  const status = statusNames[o.status] ?? 'system';
+  const status = statusName(o.status);
   const ok = status === 'ok' || status === 'requested';
   const result = {
     ok,

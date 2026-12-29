@@ -197,6 +197,13 @@ int main(void) {
         "wk_stop_service",
         "wk_explain",
         "wk_set_trace",
+        "wk_status_name",
+        "wk_reason_name",
+        "wk_signal_name",
+        "wk_method_name",
+        "wk_signal_from_name",
+        "wk_method_from_name",
+        "wk_exit_code",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {

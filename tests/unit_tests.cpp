@@ -2,6 +2,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
+#include <fstream>
+#include <map>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -84,6 +89,136 @@ void test_status_strings() {
     CHECK(!wk_succeeded(WK_ERR_BUFFER_TOO_SMALL) && !wk_succeeded(WK_ERR_CANCELLED));
     CHECK(wk_status_string(WK_ERR_SYSTEM) != nullptr);
     CHECK(std::strcmp(wk_status_string(999), "unknown status") == 0);
+}
+
+/* A tests/vectors file's text; empty where the build was copied without the sources (the VM runs). */
+std::string vector_file(const char* name) {
+    std::ifstream in(std::string(WK_VECTORS_DIR) + "/" + name, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+/* A JSON string's text, with the \uXXXX escapes (below U+0800) the vectors use as UTF-8. */
+std::string json_text(const std::string& raw) {
+    std::string out;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && raw[i + 1] == 'u') {
+            const unsigned long c = std::stoul(raw.substr(i + 2, 4), nullptr, 16);
+            if (c < 0x80) {
+                out += static_cast<char>(c);
+            } else {
+                out += static_cast<char>(0xC0 | (c >> 6));
+                out += static_cast<char>(0x80 | (c & 0x3F));
+            }
+            i += 5;
+        } else if (raw[i] == '\\') {
+            out += raw[++i];
+        } else {
+            out += raw[i];
+        }
+    }
+    return out;
+}
+
+/* The vectors' flat parts: "key": {"name": value, ...} as text pairs, and "key": ["text", ...]. */
+std::vector<std::pair<std::string, std::string>> vector_object(const std::string& file, const char* key) {
+    const std::size_t start = file.find(std::string("\"") + key + "\": {");
+    CHECK(start != std::string::npos);
+    const std::size_t first = file.find('{', start) + 1;
+    const std::string body = file.substr(first, file.find('}', first) - first);
+    static const std::regex pair(R"re("((?:[^"\\]|\\.)*)"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(-?\d+)))re");
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto m = std::sregex_iterator(body.begin(), body.end(), pair); m != std::sregex_iterator(); ++m) {
+        out.emplace_back(json_text((*m)[1]), (*m)[2].matched ? json_text((*m)[2]) : (*m)[3].str());
+    }
+    return out;
+}
+
+std::vector<std::string> vector_list(const std::string& file, const char* key) {
+    const std::size_t start = file.find(std::string("\"") + key + "\": [");
+    CHECK(start != std::string::npos);
+    const std::size_t first = file.find('[', start) + 1;
+    const std::string body = file.substr(first, file.find(']', first) - first);
+    static const std::regex text(R"re("((?:[^"\\]|\\.)*)")re");
+    std::vector<std::string> out;
+    for (auto m = std::sregex_iterator(body.begin(), body.end(), text); m != std::sregex_iterator(); ++m) {
+        out.push_back(json_text((*m)[1]));
+    }
+    return out;
+}
+
+bool named(const char* name, const std::string& expected) {
+    return name != nullptr && expected == name;
+}
+
+/* wk_status_name and the others: tests/vectors/result-names.json and names.json. */
+void check_names() {
+    const std::string results = vector_file("result-names.json");
+    const std::string names = vector_file("names.json");
+    if (results.empty() || names.empty()) {
+        std::printf("names: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        return;
+    }
+    const auto statuses = vector_object(results, "statuses");
+    const auto reasons = vector_object(results, "reasons");
+    CHECK(statuses.size() == 11 && reasons.size() == 9);
+    for (const auto& [value, name] : statuses) {
+        CHECK(named(wk_status_name(std::stoi(value)), name));
+    }
+    for (const auto& [value, name] : reasons) {
+        CHECK(named(wk_reason_name(std::stoi(value)), name));
+    }
+    /* The two the packages leave out (see result-names.json), and the ends. */
+    CHECK(named(wk_status_name(WK_ERR_BUFFER_TOO_SMALL), "buffer-too-small"));
+    CHECK(named(wk_status_name(WK_ERR_CANCELLED), "cancelled"));
+    CHECK(wk_status_name(-1) == nullptr && wk_status_name(13) == nullptr);
+    CHECK(wk_reason_name(WK_REASON_NONE) == nullptr && wk_reason_name(10) == nullptr && wk_reason_name(-1) == nullptr);
+
+    const auto signals = vector_object(names, "signals");
+    CHECK(signals.size() == 6);
+    for (const auto& [name, value] : signals) {
+        CHECK(named(wk_signal_name(std::stoi(value)), name));
+        CHECK(wk_signal_from_name(name.c_str()) == std::stoi(value));
+    }
+    CHECK(wk_signal_name(0) == nullptr && wk_signal_name(1) == nullptr && wk_signal_name(0x103) == nullptr);
+    for (const auto& [spelling, value] : vector_object(names, "spellings")) {
+        CHECK(wk_signal_from_name(spelling.c_str()) == std::stoi(value));
+    }
+    const auto not_signals = vector_list(names, "not_signals");
+    CHECK(not_signals.size() > 10);
+    for (const std::string& text : not_signals) {
+        CHECK(wk_signal_from_name(text.c_str()) == 0);
+    }
+    CHECK(wk_signal_from_name(nullptr) == 0);
+
+    for (const auto& [bit, name] : vector_object(names, "methods")) {
+        CHECK(wk_method_from_name(name.c_str()) == std::stoul(bit));
+    }
+    for (const auto& [bit, name] : vector_object(names, "result_methods")) {
+        CHECK(named(wk_method_name(static_cast<wk_method>(std::stoul(bit))), name));
+    }
+    for (const std::string& text : vector_list(names, "not_methods")) {
+        CHECK(wk_method_from_name(text.c_str()) == WK_METHOD_NONE);
+    }
+    CHECK(wk_method_from_name(nullptr) == WK_METHOD_NONE);
+    CHECK(wk_method_name(WK_METHOD_NONE) == nullptr && wk_method_name(WK_METHOD_DEFAULT) == nullptr &&
+          wk_method_name(WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP) == nullptr);
+
+    const auto exit_codes = vector_object(names, "exit_codes");
+    CHECK(exit_codes.size() == 15);
+    for (const auto& [status, code] : exit_codes) {
+        CHECK(wk_exit_code(std::stoi(status)) == std::stoi(code));
+    }
+}
+
+void test_names() {
+    try {
+        check_names();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED names: %s\n", e.what());
+        ++failures;
+    }
 }
 
 /*
@@ -2282,6 +2417,7 @@ int main(int argc, char** argv) {
     }
     test_version();
     test_status_strings();
+    test_names();
     test_rejects_pid_zero();
     test_rejects_pid_with_low_bits();
     test_rejects_unknown_signal();
