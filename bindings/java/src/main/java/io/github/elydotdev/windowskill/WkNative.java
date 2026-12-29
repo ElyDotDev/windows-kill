@@ -441,7 +441,8 @@ final class WkNative {
 
     /**
      * Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
-     * rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+     * rule for a helper folder (wk_check_helper_dir), copied as the folder is checked before the library is loaded;
+     * tests/vectors/helper-dirs.json holds the two to the same cases.
      */
     static boolean isAbsoluteFolder(String path) {
         int size = path.length();

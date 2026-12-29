@@ -689,7 +689,8 @@ func countsAsElevated(tokenFlag func(class uint32) (uint32, error)) bool {
 }
 
 // isAbsoluteFolder tells whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path.
-// The library's own rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+// A copy of the library's rule for a helper folder (wk_check_helper_dir), as the folder is checked before the library
+// is loaded; tests/vectors/helper-dirs.json holds the two to the same cases.
 func isAbsoluteFolder(path string) bool {
 	separator := func(c byte) bool { return c == '\\' || c == '/' }
 	drive := len(path) >= 3 && path[0]|0x20 >= 'a' && path[0]|0x20 <= 'z' && path[1] == ':' && separator(path[2])
