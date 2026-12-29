@@ -475,7 +475,10 @@ std::vector<unsigned long> matches_of(const std::string& out) {
 void test_environment(const std::wstring& tag, const wchar_t* x86_node) {
     const std::wstring var = L"WK_MATCH_ENV_" + tag;
     const std::wstring value = L"private-" + tag;
-    const std::string secret(value.begin(), value.end());
+    std::string secret; /* the value as the output would hold it: ASCII */
+    for (const wchar_t c : value) {
+        secret += static_cast<char>(c);
+    }
     std::string out;
     BOOL wow64 = FALSE;
     if (IsWow64Process(GetCurrentProcess(), &wow64) && wow64) {

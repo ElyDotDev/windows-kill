@@ -600,10 +600,14 @@ int environment_match(void* process, const wchar_t* name, const wchar_t* value) 
         return -1; /* a 32-bit process on 64-bit Windows can't read a 64-bit one (wk_open_matching refuses first) */
     }
     constexpr bool wide = sizeof(void*) == 8;
+    bool wow64_target = false; /* a 32-bit process of this 64-bit one */
+    if constexpr (wide) {
+        wow64_target = process_is_wow64(process);
+    }
     for (int attempt = 0; attempt < 2; ++attempt) { /* again if the process swapped its block as it was read */
         std::uintptr_t environment = 0;
         std::size_t size = 0;
-        if (wide && process_is_wow64(process)) {
+        if (wow64_target) {
             /* A 32-bit process of this 64-bit one: its 32-bit PEB and parameters, which its own code uses. */
             ULONG_PTR peb32 = 0;
             std::uint32_t parameters = 0;
