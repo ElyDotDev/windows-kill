@@ -378,10 +378,18 @@ void test_open_matching_finds() {
     wk::core::read_ancestry(ancestry);
     CHECK(!ancestry.pids.empty() && ancestry.pids[0] == GetCurrentProcessId());
     CHECK(ancestry.pids.size() >= 2); /* ctest, or the shell, is still running */
-    CHECK(wk::core::check_not_protected({GetCurrentProcessId()}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) ==
-          WK_ERR_PROTECTED_MATCH);
-    CHECK(wk::core::check_not_protected({4}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
-    CHECK(wk::core::check_not_protected({kNoSuchPid}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+    const std::uint32_t self_pid = GetCurrentProcessId();
+    const std::uint32_t parent_pid = ancestry.pids.size() >= 2 ? ancestry.pids[1] : self_pid;
+    const std::uint32_t others[] = {kNoSuchPid, 4};
+    CHECK(wk_check_not_protected(&self_pid, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(&parent_pid, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(others, 2, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH); /* 4, last */
+    CHECK(wk_check_not_protected(others, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+    const std::uint32_t zero = 0;
+    const std::uint32_t self_plus_one = self_pid + 1; /* Windows would open this process */
+    CHECK(wk_check_not_protected(&self_plus_one, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&zero, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(nullptr, 0, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
 
     wchar_t self[MAX_PATH];
     CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
@@ -1392,28 +1400,90 @@ void test_set_helper_timeout() {
     CHECK(wk::core::helper_timeout_ms() == wk::common::kHelperTimeoutMs);
 }
 
-/* The path check behind wk_set_helper_dir, on every platform (the fuzzer runs it on Linux). */
-void test_helper_directory_path() {
+/* UTF-8 as UTF-16 code units, one per wchar_t also where it has 32 bits, so a path's length counts as on Windows. */
+std::wstring utf16(const std::string& text) {
+    std::wstring out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const int extra = lead < 0x80 ? 0 : lead < 0xE0 ? 1 : lead < 0xF0 ? 2 : 3;
+        std::uint32_t c = extra == 0 ? lead : lead & (0x3Fu >> extra);
+        for (int k = 1; k <= extra; ++k) {
+            c = (c << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
+        }
+        i += 1 + extra;
+        if (c >= 0x10000) {
+            out += static_cast<wchar_t>(0xD800 + ((c - 0x10000) >> 10));
+            out += static_cast<wchar_t>(0xDC00 + (c & 0x3FF));
+        } else {
+            out += static_cast<wchar_t>(c);
+        }
+    }
+    return out;
+}
+
+/*
+ * The path check behind wk_set_helper_dir and wk_check_helper_dir, on every platform (the fuzzer runs it on Linux),
+ * against tests/vectors/helper-dirs.json, which Go's and Java's copies of it are held to too.
+ */
+void check_helper_dirs() {
     using wk::core::is_helper_directory_path;
-    CHECK(is_helper_directory_path(L"C:\\helpers"));
-    CHECK(is_helper_directory_path(L"c:/helpers"));
-    CHECK(is_helper_directory_path(L"\\\\server\\share"));
-    CHECK(is_helper_directory_path(L"//server/share/helpers/"));
-    CHECK(!is_helper_directory_path(L""));
-    CHECK(!is_helper_directory_path(L"C:"));
-    CHECK(!is_helper_directory_path(L"1:\\helpers"));
-    CHECK(!is_helper_directory_path(L"relative\\helpers"));
-    CHECK(!is_helper_directory_path(L"\\no-drive"));
-    CHECK(!is_helper_directory_path(L"\\\\server"));
-    CHECK(!is_helper_directory_path(L"\\\\server\\"));
-    CHECK(!is_helper_directory_path(L"\\\\\\share"));
-    CHECK(!is_helper_directory_path(L"\\\\?\\C:\\helpers"));
-    CHECK(!is_helper_directory_path(L"//?/C:/helpers"));
-    CHECK(!is_helper_directory_path(L"\\\\.\\C:\\helpers"));
-    CHECK(!is_helper_directory_path(L"\\\\?\\UNC\\server\\share"));
-    CHECK(is_helper_directory_path(L"\\\\.a\\share")); /* a server whose name starts with a dot */
-    CHECK(!is_helper_directory_path(std::wstring(32767, L'a').insert(0, L"C:\\")));
-    CHECK(is_helper_directory_path(std::wstring(32763, L'a').insert(0, L"C:\\")));
+    const std::string file = vector_file("helper-dirs.json");
+    if (file.empty()) {
+        std::printf("helper-dirs: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+    } else {
+        std::size_t checked = 0;
+        for (const std::string& path : vector_list(file, "accepted")) {
+            CHECK(is_helper_directory_path(utf16(path)));
+            ++checked;
+        }
+        for (const std::string& path : vector_list(file, "refused")) {
+            CHECK(!is_helper_directory_path(utf16(path)));
+            ++checked;
+        }
+        static const std::regex length(R"re(\{"fill": "([^"]+)", "count": (\d+), "accepted": (true|false)\})re");
+        for (auto m = std::sregex_iterator(file.begin(), file.end(), length); m != std::sregex_iterator(); ++m) {
+            const std::wstring fill = utf16((*m)[1]);
+            std::wstring path = L"C:\\";
+            for (int n = std::stoi((*m)[2]); n > 0; --n) {
+                path += fill;
+            }
+            CHECK(is_helper_directory_path(path) == ((*m)[3] == "true"));
+            ++checked;
+        }
+        CHECK(checked >= 30);
+    }
+}
+
+void test_helper_directory_path() {
+    try {
+        check_helper_dirs();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED helper-dirs: %s\n", e.what());
+        ++failures;
+    }
+    /* The export: the same rule, with NULL and "" refused (wk_set_helper_dir takes them as "its own folder"). */
+    CHECK(wk_check_helper_dir(L"C:\\helpers") == WK_OK);
+    CHECK(wk_check_helper_dir(L"\\\\?\\C:\\helpers") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_helper_dir(L"") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_helper_dir(nullptr) == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* wk_check_not_protected's argument rules, on every platform; off Windows it has no ancestors to look up. */
+void test_check_not_protected_arguments() {
+    const std::uint32_t pid = kNoSuchPid;
+    CHECK(wk_check_not_protected(nullptr, 1, 0) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&pid, 1, WK_MATCH_ALL) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&pid, 1, 0x80000000u) == WK_ERR_INVALID_ARGUMENT);
+    /* Not a multiple of 4: Windows would open 1 to 3 as PID 0, and 5 as 4 (System). Refused before anything else. */
+    const std::uint32_t rounded[] = {1, 3, 5, kNoSuchPid + 1};
+    for (const std::uint32_t one : rounded) {
+        CHECK(wk_check_not_protected(&one, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
+    }
+    const std::uint32_t valid_then_rounded[] = {kNoSuchPid, 4, 5};
+    CHECK(wk_check_not_protected(valid_then_rounded, 3, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
+#if !defined(_WIN32)
+    CHECK(wk_check_not_protected(&pid, 1, 0) == WK_ERR_SYSTEM);
+#endif
 }
 
 /* wk_send_wait and wk_send_tree refuse bad wait options before anything is sent. */
@@ -2445,6 +2515,7 @@ int main(int argc, char** argv) {
     test_set_helper_dir();
     test_set_helper_timeout();
     test_helper_directory_path();
+    test_check_not_protected_arguments();
     test_wait_arguments();
     test_cancelled_before_the_call();
     test_cancelled_once_open();
