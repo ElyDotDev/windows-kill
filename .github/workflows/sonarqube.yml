@@ -35,7 +35,7 @@ jobs:
         ${{ github.event_name != 'pull_request' || (!github.event.pull_request.head.repo.fork &&
         github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]') }}
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - name: Fork
@@ -95,7 +95,7 @@ jobs:
           project-key: ElyDotDev_windows-kill # needed: the repository is bound to two projects
       - name: Scan
         if: env.SCAN == 'true'
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         with:
           args: >
             --define sonar.cfamily.compile-commands=${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json
@@ -116,7 +116,7 @@ jobs:
         ${{ github.event_name != 'pull_request' || (!github.event.pull_request.head.repo.fork &&
         github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]') }}
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,7 +134,7 @@ jobs:
       - name: Scan
         if: env.SCAN == 'true'
         run: |
-          dotnet tool install dotnet-sonarscanner --version 12.1.0 --tool-path "$env:RUNNER_TEMP\sonar"
+          dotnet tool install dotnet-sonarscanner --version 12.2.0 --tool-path "$env:RUNNER_TEMP\sonar"
           $scanner = "$env:RUNNER_TEMP\sonar\dotnet-sonarscanner.exe"
           & $scanner begin /k:ElyDotDev_windows-kill-dotnet /o:elydotdev /n:"windows-kill (.NET)" /d:sonar.host.url=https://sonarcloud.io /d:sonar.token="$env:SONAR_TOKEN" /d:sonar.coverage.exclusions=** "/d:sonar.inclusions=**/*.cs"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
