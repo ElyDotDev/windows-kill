@@ -792,6 +792,7 @@ public static class ProcessKiller
     /// <exception cref="WindowsKillException"><see cref="KillStatus.ProtectedMatch"/> or
     /// <see cref="KillStatus.AncestorsUnknown"/> when the search is refused, with nothing found;
     /// <see cref="KillStatus.InvalidArgument"/> for nothing set, an empty text or a port above 65535.</exception>
+    /// <exception cref="ArgumentException">A text with a NUL in it.</exception>
     public static ProcessMatches Find(ProcessMatch match) => WithMatch(match, true, raw =>
     {
         var handles = new IntPtr[16];
@@ -815,6 +816,11 @@ public static class ProcessKiller
     {
         ArgumentNullException.ThrowIfNull(match);
         ArgumentOutOfRangeException.ThrowIfNegative(match.Port);
+        foreach (var (text, name) in new[] { (match.Name, "Name"), (match.Path, "Path"), (match.Directory, "Directory"), (match.CommandLine, "CommandLine") })
+        {
+            if (text != null && text.Contains('\0')) // C would read only up to it, and match more
+                throw new ArgumentException("must not contain a NUL", $"{nameof(match)}.{name}");
+        }
         var texts = new[] { match.Name, match.Path, match.Directory, match.CommandLine }
             .Select(t => t == null ? IntPtr.Zero : Marshal.StringToHGlobalUni(t)).ToArray();
         try
