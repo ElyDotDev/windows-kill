@@ -1543,7 +1543,7 @@ export interface ProcessMatch {
   directory?: string | undefined;
   /** Text the command line contains. This process and the ones that started it are skipped, not refused. */
   commandLine?: string | undefined;
-  /** Listens on this TCP port (1 to 65535), IPv4 or IPv6; clients connected to it don't count. */
+  /** Listens on this TCP port (1 to 65535), IPv4 or IPv6; clients connected to it don't count. 0: any. */
   port?: number | undefined;
   /** killMatching signals every process that matches; without it, several are refused, as the command line's --all. */
   all?: boolean | undefined;
@@ -1609,7 +1609,10 @@ function checkMatch(match: ProcessMatch, name: string): CheckedMatch {
   }
   const port = match.port ?? 0;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
-    throw argError('ERR_OUT_OF_RANGE', `The match.port option must be an integer from 1 to 65535. Received ${port}`);
+    throw argError(
+      'ERR_OUT_OF_RANGE',
+      `The match.port option must be an integer from 0 to 65535 (0: any). Received ${port}`,
+    );
   }
   for (const key of ['all', 'allowUnknownAncestors'] as const) {
     if (match[key] !== undefined && typeof match[key] !== 'boolean') {

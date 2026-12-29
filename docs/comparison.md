@@ -119,7 +119,7 @@ Sysinternals [PsKill](https://learn.microsoft.com/en-us/sysinternals/downloads/p
 
 ## killport
 
-[killport](https://github.com/jkfran/killport) 2.0.4 (Rust) ends the processes listening on a port. It takes a signal (`-s`, `SIGKILL` by default), but on Windows it ignores it and calls TerminateProcess ([`src/windows.rs`](https://github.com/jkfran/killport/blob/v2.0.4/src/windows.rs)), so `-s sigint` ends the program at once too. windows-kill's command line looks up the port too (`windows-kill -SIGINT --port=3000`, since 4.0.0-beta.22), and sends the signal you asked for; the packages don't have the search yet: find the PID first there.
+[killport](https://github.com/jkfran/killport) 2.0.4 (Rust) ends the processes listening on a port. It takes a signal (`-s`, `SIGKILL` by default), but on Windows it ignores it and calls TerminateProcess ([`src/windows.rs`](https://github.com/jkfran/killport/blob/v2.0.4/src/windows.rs)), so `-s sigint` ends the program at once too. windows-kill's command line looks up the port too (`windows-kill -SIGINT --port=3000`, since 4.0.0-beta.22), and sends the signal you asked for; since 4.0.0-beta.24 every package has the search too (`find` and `kill_matching`, in its own naming).
 
 ## .NET and Go
 
