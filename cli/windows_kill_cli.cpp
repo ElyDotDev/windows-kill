@@ -838,7 +838,8 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
                                force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, 0};
     wk_process_result r{};
-    wk_stop_service(wide.c_str(), &opts, &wait, nullptr, &r);
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_stop_service(wide.c_str(), &opts, &wait, nullptr, &r));
     int code = exit_for(r.status);
     if (wk_succeeded(r.status) && wait_requested) {
         code = r.exited == 1 ? kOk : kStillRunning;
@@ -904,10 +905,11 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
     wk_tree_result tree{};
     tree.struct_size = sizeof(wk_tree_result);   /* with ok, read below */
     tree.entry_size = sizeof(wk_process_result); /* the array is indexed below */
-    if (process != nullptr) {                    /* held since a search found it */
-        wk_send_tree_handle(process, sig, &opts, &wait, nullptr, &array, &tree);
+    /* Its status is in the result as well, which is read below. */
+    if (process != nullptr) { /* held since a search found it */
+        static_cast<void>(wk_send_tree_handle(process, sig, &opts, &wait, nullptr, &array, &tree));
     } else {
-        wk_send_tree(pid, sig, &opts, &wait, nullptr, &array, &tree);
+        static_cast<void>(wk_send_tree(pid, sig, &opts, &wait, nullptr, &array, &tree));
     }
     /* The library's array as it is: a copy could fail to allocate after the tree was signaled. */
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(array, wk_free_results);
@@ -1816,17 +1818,23 @@ int wmain(int argc, wchar_t* argv[]) {
             }
             if (length > 1) {
                 utf8[i].resize(static_cast<std::size_t>(length));
-                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i], -1, utf8[i].data(), length, nullptr,
-                                    nullptr);
+                if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, argv[i], -1, utf8[i].data(), length, nullptr,
+                                        nullptr) != length) {
+                    std::fprintf(stderr, "Argument %d is not valid UTF-16. Use -h for help.\n", i);
+                    return kUsage;
+                }
                 utf8[i].resize(static_cast<std::size_t>(length - 1));
             }
             pointers[i] = utf8[i].data();
         }
-    } catch (const std::exception&) {
+        return run(argc, pointers.data()); /* in the try too: no exception from it ends the program in terminate */
+    } catch (const std::bad_alloc&) {
         std::fprintf(stderr, "Out of memory.\n");
         return kSystem;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error: %s\n", e.what());
+        return kSystem;
     }
-    return run(argc, pointers.data());
 }
 #else
 int main(int argc, char* argv[]) {
