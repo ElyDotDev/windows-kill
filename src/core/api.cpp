@@ -301,8 +301,8 @@ wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
 
     /* The caller's handle keeps the PID from being reused; it stays the caller's to close. */
     const std::uint32_t pid = wk::core::target_pid(process);
-    if (pid == 0) {
-        return invalid(); /* not a process handle, or no PROCESS_QUERY_LIMITED_INFORMATION access */
+    if (pid == 0 || pid == 4) {
+        return invalid(); /* not a process handle, no PROCESS_QUERY_LIMITED_INFORMATION access, or System */
     }
     switch (wk::core::poll_target(process)) {
         case wk::core::WaitState::CannotWait:

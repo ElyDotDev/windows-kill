@@ -645,7 +645,8 @@ wk_status send_tree_to(void* process, std::uint32_t pid, wk_signal sig, const wk
                        wk_tree_result& t) {
     if (process != nullptr) {
         /* Before anything is sent: a descendant would be signaled before the root's own send refused these. */
-        if (GetProcessId(process) == GetCurrentProcessId() ||
+        const DWORD root = GetProcessId(process);
+        if (root == GetCurrentProcessId() || root == 4 /* System */ ||
             wk::core::poll_target(process) == wk::core::WaitState::CannotWait) {
             return t.status = WK_ERR_INVALID_ARGUMENT;
         }
