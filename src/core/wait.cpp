@@ -779,7 +779,8 @@ std::uint32_t tree_ok(const wk_tree_result& t, const wk_process_result* entries)
     for (std::uint32_t i = 0; i < t.count; ++i) {
         wk_process_result e{};
         std::memcpy(&e, bytes + std::size_t{i} * t.entry_size, WK_PROCESS_RESULT_SIZE_4_0);
-        if ((!wk_succeeded(e.status) && e.status != WK_ERR_NO_SUCH_PROCESS) || e.exited == 0) {
+        const bool not_ended = (e.notes & WK_NOTE_PROCESS_NOT_ENDED) != 0 && e.exited != 1; /* close_end_ms failed */
+        if ((!wk_succeeded(e.status) && e.status != WK_ERR_NO_SUCH_PROCESS) || e.exited == 0 || not_ended) {
             return 0;
         }
     }

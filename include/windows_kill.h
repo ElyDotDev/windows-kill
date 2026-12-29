@@ -968,9 +968,10 @@ typedef struct wk_tree_result {
     uint32_t entry_size;
     /*
      * Out: 1 when the whole call went as asked, else 0. That is: status WK_OK, unopened 0, every entry WK_OK or
-     * WK_REQUESTED (a skipped cmd.exe's is WK_OK) or WK_ERR_NO_SUCH_PROCESS (it exited before its turn), and none
-     * still running after the wait (exited 0). The rule of the CLI's --json "ok" and of every package's tree and
-     * matching results. A library before 4.0.0-beta.24 doesn't fill it, and writes back a struct_size of
+     * WK_REQUESTED (a skipped cmd.exe's is WK_OK) or WK_ERR_NO_SUCH_PROCESS (it exited before its turn), none
+     * still running after the wait (exited 0), and none that close_end_ms couldn't end (WK_NOTE_PROCESS_NOT_ENDED,
+     * not seen to exit: wk_send_matching with WK_SIGCLOSE). The rule of the CLI's --json "ok" and of every package's
+     * tree and matching results. A library before 4.0.0-beta.24 doesn't fill it, and writes back a struct_size of
      * WK_TREE_RESULT_SIZE_4_0: read it only when struct_size reaches past it. Added in 4.0.0-beta.24.
      */
     uint32_t ok;

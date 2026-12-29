@@ -1055,7 +1055,12 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
         # What the library's wk_tree_result.ok would say for these entries.
         ok=list_status == "ok"
         and unopened == 0
-        and all((e.ok or e.skipped or e.status == "no-such-process") and e.exited is not False for e in entries),
+        and all(
+            (e.ok or e.skipped or e.status == "no-such-process")
+            and e.exited is not False
+            and not (e.process_not_ended and not e.exited)
+            for e in entries
+        ),
         list_status=list_status,  # type: ignore[arg-type]
         pid=4,
         signal="SIGINT",

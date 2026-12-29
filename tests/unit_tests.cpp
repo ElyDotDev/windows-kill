@@ -558,6 +558,14 @@ void test_tree_ok() {
     CHECK(ok({entry(WK_ERR_SYSTEM, -1)}) == 0);    /* pid 0: a look for later children failed */
     CHECK(ok({entry(WK_OK, 1)}, 1) == 0);          /* an unopened descendant */
     CHECK(ok({}, 0, WK_ERR_SEVERAL_MATCHES) == 0); /* nothing sent */
+    /* close_end_ms couldn't end it: a failure unless it was seen to exit, with or without a wait. */
+    wk_process_result not_ended = entry(WK_OK, -1);
+    not_ended.notes = WK_NOTE_PROCESS_NOT_ENDED;
+    CHECK(ok({not_ended}) == 0);
+    not_ended.exited = 0;
+    CHECK(ok({not_ended}) == 0);
+    not_ended.exited = 1;
+    CHECK(ok({not_ended}) == 1);
 
     /* Entries entry_size apart, as a caller with a larger struct asks. */
     std::vector<unsigned char> wide(std::size_t{3} * 48);
