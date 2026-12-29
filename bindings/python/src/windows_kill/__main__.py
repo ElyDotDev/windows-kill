@@ -1,9 +1,9 @@
 """The windows-kill command: `python -m windows_kill`, and the `windows-kill` script pip installs. Windows only.
 
 The arguments of windows-kill.exe, with its exit codes and --json output, through this package's kill, kill_tree,
-stop_service and kill_matching: a PID, a service, a search (--name, --port, --path, --directory, --command-line) or -
-(PIDs from stdin). The messages follow the exe's, but some errors are worded differently. Unlike the exe, it doesn't
-turn on the debug privilege.
+stop_service and kill_matching: a PID, a service, a search (--name, --port, --path, --directory, --command-line,
+--env) or - (PIDs from stdin). The messages follow the exe's, but some errors are worded differently. Unlike the
+exe, it doesn't turn on the debug privilege.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import io
 import json
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -155,12 +156,17 @@ Options:
                      folder, at any depth (C:\\App, not C:\\App2)
   --command-line=TEXT  instead of a pid: the processes whose command line contains
                      TEXT, case ignored
+  --env=NAME[=VALUE]  instead of a pid: the processes with the variable NAME
+                     in their environment (inherited: a program and what it
+                     started), with exactly VALUE if given. Others can see VALUE
+                     on this command line: use a variable that holds no secret
                      Together, a process must match each of these. Several matches
                      are refused (exit 9) unless --all is given. Never windows-kill
                      itself, a program that started it, or PID 0 or 4: if one of
-                     them matches, nothing is sent (exit 9). --command-line skips
-                     windows-kill and the programs that started it instead: TEXT is
-                     in their command lines
+                     them matches, nothing is sent (exit 9). --command-line and
+                     --env skip windows-kill and the programs that started it
+                     instead: TEXT is in their command lines, NAME in their
+                     environments
   --all              signal every process that matches
   --allow-unknown-ancestors  search even when who started windows-kill can't be
                      told: under Git Bash, MSYS2 or Cygwin, the program that started
@@ -596,7 +602,7 @@ def _search_json(status: str, sig: str, unopened: int, pids: list[int], results:
     return json.dumps(data, separators=(",", ":"))
 
 
-def _refuse(status: str, sig: str, as_json: bool) -> int:
+def _refuse(status: str, sig: str, as_json: bool, by_environment: bool = False) -> int:
     """Why nothing was sent, when the library refused the search or the PIDs."""
     if as_json:
         print(_search_json(status, sig, 0, [], [], False))
@@ -611,6 +617,12 @@ def _refuse(status: str, sig: str, as_json: bool) -> int:
             "Error: can't tell who started windows-kill: an MSYS2 or Cygwin program above it (Git Bash) has a parent "
             "that has exited, so a process found could be one that started it. Nothing was sent. "
             "--allow-unknown-ancestors searches all the same.",
+            file=sys.stderr,
+        )
+    elif status == "system" and by_environment and "PROCESSOR_ARCHITEW6432" in os.environ:  # a WOW64 process
+        print(
+            "Error: a 32-bit windows-kill can't read the environment of 64-bit processes: use the x64 or ARM64 one. "
+            "Nothing was sent.",
             file=sys.stderr,
         )
     else:
@@ -689,7 +701,7 @@ def _run_many(
                 )
             return _exit_code(listed)
         if listed not in ("ok", "no-such-process", "permission"):
-            return _refuse(listed, sig, as_json)
+            return _refuse(listed, sig, as_json, search is not None and search["env_name"] is not None)
         if not pids:
             listed = "permission" if unopened else "no-such-process"
             if as_json:
@@ -916,7 +928,9 @@ def _main(argv: Sequence[str] | None) -> int:
     helper_timeout_ms = 0
     tree = children = as_json = explain = False
     service: str | None = None
-    search: dict[str, Any] = dict.fromkeys(("name", "path", "directory", "command_line", "port"))
+    search: dict[str, Any] = dict.fromkeys(
+        ("name", "path", "directory", "command_line", "port", "env_name", "env_value")
+    )
     all_matches = allow_unknown = False
     options: dict[str, object] = {"allow_terminate": False}
     rest = iter(args)
@@ -978,11 +992,13 @@ def _main(argv: Sequence[str] | None) -> int:
             search["port"] = _ms(arg[len("--port=") :], 1, 65535)
             if search["port"] is None:
                 return _usage(f"Invalid {arg} (use 1 to 65535).")
-        elif arg.startswith(("--name=", "--path=", "--directory=", "--command-line=")):
+        elif arg.startswith(("--name=", "--path=", "--directory=", "--command-line=", "--env=")):
             option, _, given = arg.partition("=")
+            if option == "--env" and search["env_name"] is not None:
+                return _usage("--env can be given once: a search looks for one variable.")
             if not given:
                 return _usage(f"{arg} needs a value.")
-            search[option[2:].replace("-", "_")] = given
+            search["env_name" if option == "--env" else option[2:].replace("-", "_")] = given
         elif arg == "--all":
             all_matches = True
         elif arg == "--allow-unknown-ancestors":
@@ -1040,11 +1056,11 @@ def _main(argv: Sequence[str] | None) -> int:
         return _usage("--explain explains one send to one pid: not with a search or -.")
     if searching and pid_text is not None:
         return _usage(
-            "A search (--name, --port, --path, --directory, --command-line) takes the place of the pid: give one or "
-            "the other."
+            "A search (--name, --port, --path, --directory, --command-line, --env) takes the place of the pid: give "
+            "one or the other."
         )
     if all_matches and not searching:
-        return _usage("--all is for a search: --name, --port, --path, --directory or --command-line.")
+        return _usage("--all is for a search: --name, --port, --path, --directory, --command-line or --env.")
     if allow_unknown and not searching and not from_stdin:
         return _usage("--allow-unknown-ancestors is for a search or pids from stdin (-).")
     if service is not None:
@@ -1114,6 +1130,11 @@ def _main(argv: Sequence[str] | None) -> int:
         options["close_ends_process"] = close_end_ms / 1000
     if helper_timeout_ms:
         set_helper_timeout(helper_timeout_ms / 1000)
+    if searching and search["env_name"] is not None and "=" in search["env_name"]:
+        # --env=NAME=VALUE: a name can't hold =, so the first one ends it. Neither part is ever echoed.
+        search["env_name"], _, search["env_value"] = search["env_name"].partition("=")
+        if not search["env_name"] or not search["env_value"]:
+            return _usage("--env takes NAME or NAME=VALUE, both not empty (NAME alone for any value).")
     if many:
         return _run_many(
             search if searching else None,

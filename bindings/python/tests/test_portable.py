@@ -1193,8 +1193,11 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
 @pytest.mark.parametrize(
     ("args", "err"),
     [
-        (["-SIGINT", "--name=a.exe", "1236"], "A search (--name, --port, --path, --directory, --command-line) takes"),
-        (["-SIGINT", "--port=80", "-"], "A search (--name, --port, --path, --directory, --command-line) takes"),
+        (
+            ["-SIGINT", "--name=a.exe", "1236"],
+            "A search (--name, --port, --path, --directory, --command-line, --env) takes",
+        ),
+        (["-SIGINT", "--port=80", "-"], "A search (--name, --port, --path, --directory, --command-line, --env) takes"),
         (["-SIGINT", "--all", "1236"], "--all is for a search"),
         (["-SIGINT", "--all", "-"], "--all is for a search"),
         (["-SIGINT", "--allow-unknown-ancestors", "1236"], "--allow-unknown-ancestors is for a search"),
@@ -1209,6 +1212,11 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
         (["-SIGINT", "-", "-"], "Only one pid can be given."),
         (["-SIGINT", "-", "1236"], "Only one pid can be given."),
         (["--name=a.exe"], "Not enough argument."),
+        (["-SIGINT", "--env=A", "--env=B"], "--env can be given once: a search looks for one variable."),
+        (["-SIGINT", "--env="], "--env= needs a value."),
+        (["-SIGINT", "--env==secret"], "--env takes NAME or NAME=VALUE, both not empty"),
+        (["-SIGINT", "--env=A="], "--env takes NAME or NAME=VALUE, both not empty"),
+        (["-SIGINT", "--env=A=secret", "8"], "takes the place of the pid"),
         (["-0", "--wait=10", "--name=a.exe"], "-0 only checks that the process exists"),
         (["-SIGINT", "--tree", "--allow-console-wide", "--name=a.exe"], "--tree and --descendants-only signal each"),
     ],
@@ -1221,6 +1229,7 @@ def test_the_command_checks_a_search_and_stdin(
     out, printed = capsys.readouterr()
     assert (out, printed.endswith(" Use -h for help.\n")) == ("", True)
     assert err in printed
+    assert "secret" not in printed, "an --env value is never printed"
 
 
 def stdin(monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
@@ -1339,7 +1348,10 @@ def test_the_command_sends_to_what_a_search_finds(
     monkeypatch.setattr(cli, "_send_matching", stand_in)
     assert main(["-SIGINT", "--name=a.exe", "--port=80", "--all", "--wait=100"]) == 0
     request, search, all_matches, allow_unknown = calls[-1]
-    assert search == {"name": "a.exe", "path": None, "directory": None, "command_line": None, "port": 80}
+    assert search == dict.fromkeys(("path", "directory", "command_line", "env_name", "env_value")) | {
+        "name": "a.exe",
+        "port": 80,
+    }
     assert (all_matches, allow_unknown, request.pid, request.wait_ms) == (True, False, 0, 100)
     out, _ = capsys.readouterr()
     assert "Signal sent successfully. type: SIGINT | pid: 8" in out
@@ -1352,6 +1364,8 @@ def test_the_command_sends_to_what_a_search_finds(
         "directory": "C:\\App",
         "command_line": "x y",
         "port": 0,
+        "env_name": None,
+        "env_value": None,
     }
     data = json.loads(capsys.readouterr().out)
     assert (data["list_status"], data["matches"], data["ok"]) == ("ok", [8, 12], True)
@@ -1397,6 +1411,21 @@ def test_the_command_sends_to_what_a_search_finds(
     assert main(["-SIGKILL", "--allow-terminate", "--allow-unknown-ancestors", "--name=a.exe"]) == 0
     assert calls[-1][0].flags & _api._FLAG_ALLOW_TERMINATE
     assert calls[-1][3] is True
+    assert main(["-SIGINT", "--env=WK_JOB=a=b"]) == 0
+    assert (calls[-1][1]["env_name"], calls[-1][1]["env_value"]) == ("WK_JOB", "a=b"), "split at the first ="
+    assert main(["-SIGINT", "--env=WK_JOB"]) == 0
+    assert (calls[-1][1]["env_name"], calls[-1][1]["env_value"]) == ("WK_JOB", None), "any value"
+    capsys.readouterr()
+    result["value"] = a_tree("system", 0)
+    monkeypatch.setenv("PROCESSOR_ARCHITEW6432", "AMD64")
+    assert main(["-SIGINT", "--env=WK_JOB=secret-value"]) == 7
+    assert capsys.readouterr() == (
+        "",
+        "Error: a 32-bit windows-kill can't read the environment of 64-bit processes: use the x64 or ARM64 one. "
+        "Nothing was sent.\n",
+    )
+    assert main(["-SIGINT", "--name=a.exe"]) == 7
+    assert capsys.readouterr().err.startswith("Error: can't look for the processes: "), "not a search by --env"
 
 
 class HeldProcess:
@@ -1566,7 +1595,7 @@ def test_searches_refuse_a_port_out_of_range(port: int) -> None:
         wk.kill_matching("SIGKILL", name="a.exe", port=port, all=True)
 
 
-@pytest.mark.parametrize("field", ["name", "path", "directory", "command_line"])
+@pytest.mark.parametrize("field", ["name", "path", "directory", "command_line", "env_name", "env_value"])
 def test_searches_refuse_text_with_nul(field: str) -> None:
     texts: dict[str, Any] = {field: "a.exe\0b"}
     with pytest.raises(ValueError, match="NUL"):  # C would read up to it and match more
@@ -1575,11 +1604,18 @@ def test_searches_refuse_text_with_nul(field: str) -> None:
         wk.kill_matching("SIGKILL", all=True, **texts)
 
 
+def test_the_match_struct_is_the_headers() -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    size = re.search(r"#define WK_MATCH_SIZE_4_0 \(sizeof\(void\*\) == 8 \? (\d+)u : (\d+)u\)", header)
+    assert size is not None
+    assert ctypes.sizeof(_native._Match) == int(size.group(1 if ctypes.sizeof(ctypes.c_void_p) == 8 else 2))
+
+
 def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[int] = []
 
     def open_matching(*args: Any) -> tuple[int, list[tuple[int, int]], int]:
-        seen.append(args[4])
+        seen.append(args[6])  # after the texts: name, path, directory, command_line, env_name, env_value
         return 0, [], 0
 
     monkeypatch.setattr(_api, "_IS_WINDOWS", True)

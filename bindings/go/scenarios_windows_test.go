@@ -46,10 +46,18 @@ func TestSharedScenarios(t *testing.T) {
 		InvalidArgument: "invalid-argument", NoSuchProcess: "no-such-process", Permission: "permission",
 		NotAttached: "not-attached", MethodUnavailable: "method-unavailable", System: "system",
 	}
+	_, wow64 := os.LookupEnv("PROCESSOR_ARCHITEW6432") // a 32-bit build on 64-bit Windows
 	// No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
 	for _, s := range vectors.Scenarios {
 		t.Run(s["name"].(string), func(t *testing.T) {
-			out, err := exec.Command(target, s["target"].(string)).Output()
+			// A match scenario's variable, made up per run: only its target has it, never this process.
+			envName := fmt.Sprintf("WK_SCENARIO_%d_%d", os.Getpid(), time.Now().UnixNano())
+			envValue := strconv.FormatInt(time.Now().UnixNano(), 36)
+			start := exec.Command(target, s["target"].(string))
+			if s["call"] == "match" {
+				start.Env = append(os.Environ(), envName+"="+envValue)
+			}
+			out, err := start.Output()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +86,29 @@ func TestSharedScenarios(t *testing.T) {
 					}
 				}
 				sig := signals[s["signal"].(string)]
-				if s["call"] == "tree" {
+				if s["call"] == "match" {
+					found, err := KillMatching(context.Background(), &Match{EnvName: envName, EnvValue: envValue, All: true}, sig, opts)
+					status := "ok"
+					if err != nil {
+						var e *Error
+						if !errors.As(err, &e) {
+							t.Fatal(err)
+						}
+						status = statuses[e.Status]
+					}
+					if want, ok := s["wow64"]; ok && wow64 {
+						if status != want {
+							t.Errorf("status %s, not %v", status, want)
+						}
+						return
+					}
+					actual["ok"], actual["status"], actual["count"] = found.OK(), status, float64(len(found.Processes))
+					for _, p := range found.Processes {
+						if uint64(p.PID) != pid || p.Err != nil || !p.Result.Waited || !p.Result.Exited {
+							t.Errorf("process %d (the target is %d): %+v", p.PID, pid, p)
+						}
+					}
+				} else if s["call"] == "tree" {
 					tree, err := KillTree(context.Background(), uint32(pid), sig, opts)
 					if err != nil {
 						t.Fatal(err)

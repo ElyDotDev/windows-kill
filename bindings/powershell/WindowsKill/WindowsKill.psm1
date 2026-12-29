@@ -112,9 +112,10 @@ function Send-ProcessSignal {
 
     .PARAMETER Name
     Instead of -Id: the processes whose program has this file name, with its extension (node.exe, not Get-Process's
-    node). The search parameters (-Name, -Port, -Path, -Directory, -CommandLine) go together: a process must match each
-    one given. Case is ignored, with no wildcards. Never windows-kill itself, a program that started it, or PID 0 or 4:
-    if one of them matches, nothing is sent (exit code 9; a search by -CommandLine skips them instead). The search
+    node). The search parameters (-Name, -Port, -Path, -Directory, -CommandLine, -EnvName) go together: a process must
+    match each one given. Case is ignored, with no wildcards. Never windows-kill itself, a program that started it, or
+    PID 0 or 4: if one of them matches, nothing is sent (exit code 9; a search by -CommandLine or -EnvName skips them
+    instead). The search
     gives one result, with ListStatus, Matches (the PIDs) and Results (one per process). Added in 4.0.0-beta.24.
 
     .PARAMETER Port
@@ -129,6 +130,16 @@ function Send-ProcessSignal {
 
     .PARAMETER CommandLine
     Instead of -Id: the processes whose command line contains this text.
+
+    .PARAMETER EnvName
+    Instead of -Id: the processes with this variable in their environment (its name compared as Windows does, case
+    ignored). Children inherit it, so a program started with MY_JOB=123 is found with what it started. A process whose
+    environment can't be read (another user's, an elevated one) isn't found. Needs the 64-bit windows-kill.exe, which
+    a 64-bit Windows gets. Added in 4.0.0-beta.24.
+
+    .PARAMETER EnvValue
+    With -EnvName: only where the variable has exactly this value (case counts). It goes on windows-kill.exe's command
+    line, where other programs on the machine can see it: use a variable that holds no secret.
 
     .PARAMETER All
     Signal every process a search finds. Without it, several matches are refused, and nothing is sent.
@@ -229,6 +240,12 @@ function Send-ProcessSignal {
         [ValidatePattern('^[^"\x00]+$')]
         [string]$CommandLine,
         [Parameter(ParameterSetName = 'Match')]
+        [ValidatePattern('^[^"=\x00]+$')] # no =: --env=NAME=VALUE splits at the first one
+        [string]$EnvName,
+        [Parameter(ParameterSetName = 'Match')]
+        [ValidatePattern('^[^"\x00]+$')]
+        [string]$EnvValue,
+        [Parameter(ParameterSetName = 'Match')]
         [switch]$All,
         [Parameter(ParameterSetName = 'Match')]
         [switch]$AllowUnknownAncestors,
@@ -300,15 +317,25 @@ function Send-ProcessSignal {
                 if ($text.Value) { $search.Add("`"--$($text.Key)=$($text.Value -replace '(\\+)$', '$1$1')`"") }
             }
             if ($Port) { $search.Add("--port=$Port") }
-            if ($search.Count -eq 0) {
-                throw 'windows-kill: give -Id, or at least one of -Name, -Port, -Path, -Directory and -CommandLine.'
+            if ($EnvValue -and -not $EnvName) { throw 'windows-kill: -EnvValue goes with -EnvName.' }
+            # What -WhatIf, -Confirm and errors show: the search without the variable's value, which may be a secret.
+            $shown = [System.Collections.Generic.List[string]]::new($search)
+            if ($EnvName) {
+                $pair = if ($EnvValue) { "$EnvName=$EnvValue" } else { $EnvName }
+                $search.Add("`"--env=$($pair -replace '(\\+)$', '$1$1')`"")
+                $shown.Add($(if ($EnvValue) { "--env=$EnvName=..." } else { "--env=$EnvName" }))
             }
-            if ($All) { $search.Add('--all') }
-            if ($AllowUnknownAncestors) { $search.Add('--allow-unknown-ancestors') }
+            if ($search.Count -eq 0) {
+                throw 'windows-kill: give -Id, or at least one of -Name, -Port, -Path, -Directory, -CommandLine and -EnvName.'
+            }
+            foreach ($list in $search, $shown) {
+                if ($All) { $list.Add('--all') }
+                if ($AllowUnknownAncestors) { $list.Add('--allow-unknown-ancestors') }
+            }
             $targets = @($search -join ' ')
         }
         foreach ($processId in $targets) {
-            $what = if ($PSCmdlet.ParameterSetName -eq 'Match') { "processes matching $processId" } else { "process $processId" }
+            $what = if ($PSCmdlet.ParameterSetName -eq 'Match') { "processes matching $($shown -join ' ')" } else { "process $processId" }
             if (-not $PSCmdlet.ShouldProcess($what, $action)) { continue }
             $run = Invoke-WindowsKill ((@($options) + "$processId") -join ' ')
             $stdout = $run.Stdout

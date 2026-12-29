@@ -61,8 +61,14 @@ class ScenarioTest {
         assertEquals("null", s.get("exited"));
     }
 
-    private static long start(String target, String mode) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder(target, mode).start();
+    /** The target's PID; with {@code envName}, the target has that variable too (and its console's host). */
+    private static long start(String target, String mode, String envName, String envValue)
+            throws IOException, InterruptedException {
+        ProcessBuilder builder = new ProcessBuilder(target, mode);
+        if (envName != null) {
+            builder.environment().put(envName, envValue);
+        }
+        Process p = builder.start();
         String line;
         try (BufferedReader out =
                 new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
@@ -98,7 +104,11 @@ class ScenarioTest {
     }
 
     private static void run(String target, Map<String, String> s) throws IOException, InterruptedException {
-        long pid = start(target, s.get("target"));
+        // A match scenario's variable, made up per run: only its target has it, never this process.
+        boolean match = s.get("call").equals("match");
+        String envName = "WK_SCENARIO_" + System.nanoTime();
+        String envValue = java.util.UUID.randomUUID().toString();
+        long pid = start(target, s.get("target"), match ? envName : null, envValue);
         Map<String, String> actual = new HashMap<>();
         if (s.get("call").equals("exists")) {
             actual.put("exists", String.valueOf(ProcessKiller.exists(pid)));
@@ -120,7 +130,35 @@ class ScenarioTest {
                 }
                 options = options.methods(methods);
             }
-            if (s.get("call").equals("tree")) {
+            if (match) {
+                try {
+                    KillTreeResult found = ProcessKiller.killMatching(
+                            ProcessMatch.create()
+                                    .envName(envName)
+                                    .envValue(envValue)
+                                    .all(true),
+                            signal,
+                            options);
+                    actual.put("ok", String.valueOf(found.ok()));
+                    actual.put("status", "ok");
+                    actual.put("count", String.valueOf(found.processes().size()));
+                    for (KillTreeEntry p : found.processes()) {
+                        assertTrue(
+                                p.pid() == pid
+                                        && p.result() != null
+                                        && Boolean.TRUE.equals(p.result().exited()),
+                                p + " (the target is " + pid + ", not its console's host)");
+                    }
+                } catch (WindowsKillException e) {
+                    actual.put("ok", "false");
+                    actual.put("status", kebab(e.status().name()));
+                }
+                // A 32-bit JVM on 64-bit Windows can't read 64-bit environments.
+                if (s.containsKey("wow64") && System.getenv("PROCESSOR_ARCHITEW6432") != null) {
+                    assertEquals(s.get("wow64"), actual.get("status"), s.get("name"));
+                    return;
+                }
+            } else if (s.get("call").equals("tree")) {
                 KillTreeResult tree = ProcessKiller.killTree(pid, signal, options);
                 actual.put("ok", String.valueOf(tree.ok()));
                 actual.put("count", String.valueOf(tree.processes().size()));

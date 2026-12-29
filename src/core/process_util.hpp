@@ -1,6 +1,7 @@
 #ifndef WK_CORE_PROCESS_UTIL_HPP
 #define WK_CORE_PROCESS_UTIL_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -203,6 +204,20 @@ std::uint32_t parent_pid(void* process);
  * can't be read. Throws std::bad_alloc.
  */
 bool process_command_line(void* process, std::wstring& out);
+
+/*
+ * Whether the Windows environment block `block` ("NAME=VALUE\0...\0\0", `length` characters, perhaps more than the
+ * block) has the variable `name` (case ignored, as Windows looks it up: the first entry of that name) with `value`
+ * (exact; nullptr: any): 1 if it has, 0 if not, -1 if the block ends before that is known (no terminator). Portable.
+ */
+int env_block_match(const wchar_t* block, std::size_t length, const wchar_t* name, const wchar_t* value);
+
+/*
+ * env_block_match on the environment of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION and
+ * PROCESS_VM_READ), read from its memory: -1 if it can't be read (from a 32-bit process on 64-bit Windows, one whose
+ * pointer size differs). What is read is wiped before the return. Throws std::bad_alloc.
+ */
+int environment_match(void* process, const wchar_t* name, const wchar_t* value);
 
 /*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console

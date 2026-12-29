@@ -219,6 +219,8 @@ public sealed class ProcessKillerTests : IDisposable
             new ProcessMatch { Path = "C:\\a.exe\0b" },
             new ProcessMatch { Directory = "C:\\App\0b" },
             new ProcessMatch { CommandLine = "a\0b" },
+            new ProcessMatch { EnvName = "A\0B" },
+            new ProcessMatch { EnvName = "A", EnvValue = "1\02" },
         })
         {
             Assert.Contains("NUL", Assert.Throws<ArgumentException>(() => ProcessKiller.Find(match)).Message);

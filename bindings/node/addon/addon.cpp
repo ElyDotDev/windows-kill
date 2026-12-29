@@ -126,8 +126,8 @@ struct TreeRequest {
 
 /* wk_send_matching's: the search's texts (empty and not set: NULL, "any"), port and WK_MATCH_* flags. */
 struct MatchingRequest : TreeRequest {
-    std::wstring texts[4]; /* name, path, directory, command line */
-    bool set[4] = {};
+    std::wstring texts[6]; /* name, path, directory, command line, environment variable's name and value */
+    bool set[6] = {};
     uint32_t port = 0;
     uint32_t match_flags = 0;
 };
@@ -226,8 +226,8 @@ TreeOutcome run_matching(const MatchingRequest& request) {
     m.struct_size = sizeof(wk_match);
     m.flags = request.match_flags;
     m.port = request.port;
-    const wchar_t** fields[4] = {&m.name, &m.path, &m.directory, &m.command_line};
-    for (int i = 0; i < 4; ++i) {
+    const wchar_t** fields[6] = {&m.name, &m.path, &m.directory, &m.command_line, &m.env_name, &m.env_value};
+    for (int i = 0; i < 6; ++i) {
         *fields[i] = request.set[i] ? request.texts[i].c_str() : nullptr;
     }
     TreeOutcome out;
@@ -756,26 +756,28 @@ void finalize_held(napi_env, void* data, void*) {
     delete held;
 }
 
-/* wk_open_matching(name, path, directory, commandLine, port, flags): { status, unopened, processes: [{ pid, held }] }.
+/*
+ * wk_open_matching(name, path, directory, commandLine, envName, envValue, port, flags):
+ * { status, unopened, processes: [{ pid, held }] }.
  */
 napi_value js_find(napi_env env, napi_callback_info info) {
-    size_t argc = 6;
-    napi_value argv[6];
+    size_t argc = 8;
+    napi_value argv[8];
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
-    std::wstring texts[4];
-    bool set[4] = {};
+    std::wstring texts[6];
+    bool set[6] = {};
     wk_match m{};
     m.struct_size = sizeof(wk_match);
     try {
-        bool ok = argc == 6 && get_uint32(env, argv[4], &m.port) && get_uint32(env, argv[5], &m.flags);
-        for (int i = 0; ok && i < 4; ++i) {
+        bool ok = argc == 8 && get_uint32(env, argv[6], &m.port) && get_uint32(env, argv[7], &m.flags);
+        for (int i = 0; ok && i < 6; ++i) {
             ok = get_optional_text(env, argv[i], &texts[i], &set[i]);
         }
         if (!ok) {
             return throw_type_error(env, "windows-kill: bad arguments to the native find");
         }
-        const wchar_t** fields[4] = {&m.name, &m.path, &m.directory, &m.command_line};
-        for (int i = 0; i < 4; ++i) {
+        const wchar_t** fields[6] = {&m.name, &m.path, &m.directory, &m.command_line, &m.env_name, &m.env_value};
+        for (int i = 0; i < 6; ++i) {
             *fields[i] = set[i] ? texts[i].c_str() : nullptr;
         }
         std::vector<void*> handles(16);
@@ -825,12 +827,12 @@ napi_value js_find(napi_env env, napi_callback_info info) {
 }
 
 /*
- * wk_send_matching(name, path, directory, commandLine, port, matchFlags, sig, methods, flags, closeEndMs, waitMs,
- * forceAfterMs, async, cancelled?, collect?): as tree's outcome, or with async a promise of it.
+ * wk_send_matching(name, path, directory, commandLine, envName, envValue, port, matchFlags, sig, methods, flags,
+ * closeEndMs, waitMs, forceAfterMs, async, cancelled?, collect?): as tree's outcome, or with async a promise of it.
  */
 napi_value js_send_matching(napi_env env, napi_callback_info info) {
-    size_t argc = 15;
-    napi_value argv[15]; /* filled with undefined past argc */
+    size_t argc = 17;
+    napi_value argv[17]; /* filled with undefined past argc */
     WK_NAPI(napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr));
     MatchingRequest request;
     uint32_t sig = 0;
@@ -838,13 +840,13 @@ napi_value js_send_matching(napi_env env, napi_callback_info info) {
     bool cancelled = false;
     request.opts.struct_size = sizeof(wk_options);
     try {
-        bool ok = argc >= 13 && get_uint32(env, argv[4], &request.port) &&
-                  get_uint32(env, argv[5], &request.match_flags) && get_uint32(env, argv[6], &sig) &&
-                  get_uint32(env, argv[7], &request.opts.methods) && get_uint32(env, argv[8], &request.opts.flags) &&
-                  get_uint32(env, argv[9], &request.opts.close_end_ms) && get_wait(env, argv[10], &request.wait_ms) &&
-                  get_wait(env, argv[11], &request.force_after_ms) && get_bool(env, argv[12], &async) &&
-                  (!async || get_bool(env, argv[13], &cancelled)) && get_optional_bool(env, argv[14], &request.collect);
-        for (int i = 0; ok && i < 4; ++i) {
+        bool ok = argc >= 15 && get_uint32(env, argv[6], &request.port) &&
+                  get_uint32(env, argv[7], &request.match_flags) && get_uint32(env, argv[8], &sig) &&
+                  get_uint32(env, argv[9], &request.opts.methods) && get_uint32(env, argv[10], &request.opts.flags) &&
+                  get_uint32(env, argv[11], &request.opts.close_end_ms) && get_wait(env, argv[12], &request.wait_ms) &&
+                  get_wait(env, argv[13], &request.force_after_ms) && get_bool(env, argv[14], &async) &&
+                  (!async || get_bool(env, argv[15], &cancelled)) && get_optional_bool(env, argv[16], &request.collect);
+        for (int i = 0; ok && i < 6; ++i) {
             ok = get_optional_text(env, argv[i], &request.texts[i], &request.set[i]);
         }
         if (!ok) {

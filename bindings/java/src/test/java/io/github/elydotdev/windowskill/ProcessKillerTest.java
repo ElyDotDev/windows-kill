@@ -295,10 +295,37 @@ class ProcessKillerTest {
                 ProcessMatch.create().name("a.exe\0b"),
                 ProcessMatch.create().path("C:\\a.exe\0b"),
                 ProcessMatch.create().directory("C:\\App\0b"),
-                ProcessMatch.create().commandLine("a\0b"))) {
+                ProcessMatch.create().commandLine("a\0b"),
+                ProcessMatch.create().envName("A\0B"),
+                ProcessMatch.create().envName("A").envValue("1" + '\0' + "2"))) {
             assertThrows(IllegalArgumentException.class, () -> ProcessKiller.find(match));
             assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
         }
+    }
+
+    /** Each setter returns a new search with that one field changed and every other one kept. */
+    @Test
+    void processMatchSettersKeepTheOtherFields() {
+        ProcessMatch empty = ProcessMatch.create();
+        ProcessMatch m = empty.name("a.exe")
+                .path("C:\\App\\a.exe")
+                .directory("C:\\App")
+                .commandLine("x y")
+                .envName("WK_JOB")
+                .envValue("1")
+                .port(8080)
+                .all(true)
+                .allowUnknownAncestors(true);
+        assertEquals(
+                Arrays.asList("a.exe", "C:\\App\\a.exe", "C:\\App", "x y", "WK_JOB", "1"),
+                Arrays.asList(m.name, m.path, m.directory, m.commandLine, m.envName, m.envValue));
+        assertEquals(Arrays.asList(8080, true, true), Arrays.asList(m.port, m.all, m.allowUnknownAncestors));
+        assertNull(empty.envName, "a setter leaves the search it was called on as it was");
+        ProcessMatch other = m.envName("WK_OTHER").port(0).all(false);
+        assertEquals(
+                Arrays.asList("a.exe", "WK_OTHER", "1", 0, false, true),
+                Arrays.asList(
+                        other.name, other.envName, other.envValue, other.port, other.all, other.allowUnknownAncestors));
     }
 
     /** From the call itself, not in the future: a caller who never looks at that would miss the mistake. */

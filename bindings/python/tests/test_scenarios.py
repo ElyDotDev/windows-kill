@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 import sysconfig
 from pathlib import Path
@@ -22,21 +23,32 @@ TARGETS = os.environ.get("WK_SCENARIO_TARGETS")
 TARGET = os.path.join(TARGETS, ARCH, "wk_scenario_target.exe") if TARGETS else None
 VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors" / "scenarios.json"
 SCENARIOS = json.loads(VECTORS.read_text(encoding="utf-8"))["scenarios"]
+WOW64 = "PROCESSOR_ARCHITEW6432" in os.environ  # a 32-bit Python on 64-bit Windows
 
 pytestmark = pytest.mark.skipif(
     not TARGET and not os.environ.get("WK_SCENARIOS_REQUIRED"), reason="WK_SCENARIO_TARGETS is not set"
 )
 
 
-def start(mode: str) -> int:
+def start(mode: str, env: dict[str, str] | None = None) -> int:
+    """The target's PID; with `env`, the target has these variables too (and its console's host)."""
     assert TARGET, "WK_SCENARIO_TARGETS is not set"
-    out = subprocess.run([TARGET, mode], capture_output=True, text=True, check=True, timeout=60).stdout
+    out = subprocess.run(
+        [TARGET, mode],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+        env={**os.environ, **env} if env else None,
+    ).stdout
     return int(out.split()[0])
 
 
 @pytest.mark.parametrize("s", SCENARIOS, ids=[s["name"] for s in SCENARIOS])
 def test_scenario(s: dict[str, Any]) -> None:
-    pid = start(s["target"])
+    # A match scenario: a variable of this run's, which only its target has (never this process).
+    env_name, env_value = f"WK_SCENARIO_{os.getpid()}_{secrets.token_hex(4)}", secrets.token_hex(8)
+    pid = start(s["target"], {env_name: env_value} if s["call"] == "match" else None)
     if s["call"] == "exists":
         assert wk.exists(pid) == s["exists"]
         return
@@ -50,6 +62,16 @@ def test_scenario(s: dict[str, Any]) -> None:
     if s.get("break_if_ctrl_c_ignored"):
         options["break_if_ctrl_c_ignored"] = True
     # No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
+    if s["call"] == "match":
+        found = wk.kill_matching(s["signal"], env_name=env_name, env_value=env_value, all=True, **options)
+        if WOW64 and "wow64" in s:
+            assert found.list_status == s["wow64"], found
+            return
+        assert found.list_status == s["status"], found
+        assert found.ok == s["ok"]
+        assert [p.pid for p in found.processes] == [pid], found  # the target, not its console's host
+        assert all(p.ok and p.exited for p in found.processes), found
+        return
     if s["call"] == "tree":
         tree = wk.kill_tree(pid, s["signal"], descendants_only=s.get("descendants_only", False), **options)
         assert tree.ok == s["ok"]
@@ -94,5 +116,12 @@ def test_scenario_command(s: dict[str, Any], capsys: pytest.CaptureFixture[str])
     """The windows-kill command exits as windows-kill.exe does (cli_exit): its exit codes are its own code's."""
     if "cli_exit" not in s:
         pytest.skip("no cli_exit")
-    args = cli_args(s, start(s["target"]))
+    if s["call"] == "match":
+        if WOW64 and "wow64" in s:
+            pytest.skip("a 32-bit Python can't search by --env (the package test checks its status)")
+        env_name, env_value = f"WK_SCENARIO_{os.getpid()}_{secrets.token_hex(4)}", secrets.token_hex(8)
+        start(s["target"], {env_name: env_value})
+        args = [*cli_args(s, 0)[:-1], f"--env={env_name}={env_value}", "--all"]
+    else:
+        args = cli_args(s, start(s["target"]))
     assert main(args) == s["cli_exit"], f"{args}: {capsys.readouterr()}"

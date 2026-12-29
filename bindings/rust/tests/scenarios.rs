@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::time::Duration;
 
-use windows_kill::{exists, kill, kill_tree, Method, Options, Signal};
+use windows_kill::{exists, kill, kill_matching, kill_tree, Match, Method, Options, Signal};
 
 /// One scenario's line as key -> raw value (strings without their quotes). The file keeps each one flat on a line.
 fn scenarios(json: &str) -> Vec<HashMap<String, String>> {
@@ -58,13 +58,22 @@ fn every_shared_scenario() {
     let all = scenarios(&std::fs::read_to_string(path).expect("read scenarios.json"));
     assert!(all.len() >= 10, "{} scenarios read", all.len());
     let mut failures = Vec::new();
+    // A 32-bit build on 64-bit Windows, which a match scenario's wow64 is for.
+    let wow64 = std::env::var_os("PROCESSOR_ARCHITEW6432").is_some();
     // No clean-up: a target left running ends by itself within 60 s, and a PID may be another process's by then.
-    for s in &all {
+    for (n, s) in all.iter().enumerate() {
         let name = &s["name"];
-        let out = Command::new(&target)
-            .arg(&s["target"])
-            .output()
-            .expect("start the target");
+        // A match scenario's variable, made up per run: only its target has it, never this process.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let (env_name, env_value) = (format!("WK_SCENARIO_{}_{n}", std::process::id()), format!("{nanos:x}"));
+        let mut start = Command::new(&target);
+        start.arg(&s["target"]);
+        if s["call"] == "match" {
+            start.env(&env_name, &env_value);
+        }
+        let out = start.output().expect("start the target");
         assert!(out.status.success(), "{name}: the target did not start");
         let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().expect("its PID");
         let mut actual: HashMap<&str, String> = HashMap::new();
@@ -100,7 +109,32 @@ fn every_shared_scenario() {
                 options = options.methods(&methods);
             }
             options = options.break_if_ctrl_c_ignored(s.get("break_if_ctrl_c_ignored").is_some_and(|v| v == "true"));
-            if s["call"] == "tree" {
+            if s["call"] == "match" {
+                let m = Match::new().env_name(&env_name).env_value(&env_value).all(true);
+                let (ok, status, pids) = match kill_matching(&m, signal, &options) {
+                    Ok(t) => {
+                        for p in &t.processes {
+                            if !matches!(&p.result, Ok(r) if r.exited == Some(true)) {
+                                failures.push(format!("{name}: process {} {:?}", p.pid, p.result));
+                            }
+                        }
+                        (t.ok(), "ok".to_string(), t.processes.iter().map(|p| p.pid).collect())
+                    }
+                    Err(e) => (false, kebab(format!("{:?}", e.kind)), Vec::new()),
+                };
+                if wow64 && s.contains_key("wow64") {
+                    if status != s["wow64"] {
+                        failures.push(format!("{name}: status {status}, not {}", s["wow64"]));
+                    }
+                    continue;
+                }
+                actual.insert("count", pids.len().to_string());
+                if pids != [pid] {
+                    failures.push(format!("{name}: matched {pids:?}, not the target {pid} alone"));
+                }
+                actual.insert("ok", ok.to_string());
+                actual.insert("status", status);
+            } else if s["call"] == "tree" {
                 options = options.descendants_only(s.get("descendants_only").is_some_and(|v| v == "true"));
                 let tree = kill_tree(pid, signal, &options).expect("kill_tree");
                 actual.insert("ok", tree.ok().to_string());

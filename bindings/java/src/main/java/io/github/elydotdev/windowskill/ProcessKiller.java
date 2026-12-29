@@ -310,6 +310,8 @@ public final class ProcessKiller {
         m.path = searchText("path", match.path);
         m.directory = searchText("directory", match.directory);
         m.commandLine = searchText("commandLine", match.commandLine);
+        m.envName = searchText("envName", match.envName);
+        m.envValue = searchText("envValue", match.envValue);
         return m;
     }
 
