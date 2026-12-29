@@ -558,6 +558,46 @@ WK_API const char* WK_CALL wk_status_string(wk_status status);
 /* Human-readable name for a reason. Never returns NULL. */
 WK_API const char* WK_CALL wk_reason_string(wk_reason reason);
 
+/*
+ * Names, as windows-kill.exe's arguments and --json and the packages give them: static ASCII strings, the same in
+ * every 4.x release. NULL for a value this library doesn't know, so a program can tell one apart (treat an unknown
+ * status as an error). Added in 4.0.0-beta.24.
+ *   wk_status_name  kebab-case: "ok", "no-such-process", "several-matches" (tests/vectors/result-names.json), and
+ *                   "buffer-too-small" and "cancelled", which only a caller of those functions sees.
+ *   wk_reason_name  kebab-case: "flag-required", "other-session"; NULL for WK_REASON_NONE too.
+ *   wk_signal_name  "SIGINT", "SIGBREAK", "SIGTERM", "SIGKILL", "SIGCLOSE", "SIGSHUTDOWN".
+ *   wk_method_name  one bit: "kernel32", "helper", "window", "terminate", and "service" for
+ *                   WK_METHOD_SERVICE_CONTROL; NULL for WK_METHOD_NONE and for several bits.
+ */
+WK_API const char* WK_CALL wk_status_name(wk_status status);
+WK_API const char* WK_CALL wk_reason_name(wk_reason reason);
+WK_API const char* WK_CALL wk_signal_name(wk_signal sig);
+WK_API const char* WK_CALL wk_method_name(wk_method method);
+
+/*
+ * The signal `name` names, as windows-kill.exe takes it after - or -s, and POSIX kill does: the name in any ASCII
+ * case, with or without SIG (INT, int, SIGINT, sigint), or the number, written as wk_signal's comment gives it (2, not
+ * 02 or +2; WK_SIGCLOSE and WK_SIGSHUTDOWN have none). 0 for anything else, NULL included: 0 is no signal, and 1, 3
+ * and 6 aren't either (see wk_signal). Added in 4.0.0-beta.24.
+ */
+WK_API wk_signal WK_CALL wk_signal_from_name(const char* name);
+
+/*
+ * The method `name` names, as wk_method_name gives it, in lower case: one of those wk_options.methods takes
+ * ("service" is a result only). WK_METHOD_NONE for anything else, NULL included. A list, as windows-kill.exe's
+ * --method=helper,kernel32 takes it, is the caller's to split. Added in 4.0.0-beta.24.
+ */
+WK_API wk_method WK_CALL wk_method_from_name(const char* name);
+
+/*
+ * windows-kill.exe's exit code for a status: 0 for WK_OK and WK_REQUESTED; 2 to 7 for WK_ERR_INVALID_ARGUMENT,
+ * WK_ERR_NO_SUCH_PROCESS, WK_ERR_PERMISSION, WK_ERR_NOT_ATTACHED, WK_ERR_METHOD_UNAVAILABLE and WK_ERR_SYSTEM; 9
+ * (refused for safety) for WK_ERR_PROTECTED_MATCH, WK_ERR_ANCESTORS_UNKNOWN and WK_ERR_SEVERAL_MATCHES; 7 for any
+ * other status. The command line's other codes, 1 (usage) and 8 (still running after the wait), come from no status.
+ * Added in 4.0.0-beta.24.
+ */
+WK_API int32_t WK_CALL wk_exit_code(wk_status status);
+
 /* Library version as (major << 16) | (minor << 8) | patch. */
 WK_API uint32_t WK_CALL wk_version(void);
 

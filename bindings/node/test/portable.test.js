@@ -182,6 +182,11 @@ test('WindowsKillError', () => {
   assert.equal(error.pid, 4);
 });
 
+/** tests/vectors/result-names.json: the library's names, which the stand-in addon gives. */
+const resultNames = /** @type {{ statuses: Record<string, string>, reasons: Record<string, string> }} */ (
+  JSON.parse(readFileSync(new URL('../../../tests/vectors/result-names.json', import.meta.url), 'utf8'))
+);
+
 /**
  * Runs body in a process of its own, with members as a stand-in for the addon: nothing is sent, on any platform.
  * @param {string} members @param {string} body
@@ -190,7 +195,13 @@ function withAddon(members, body) {
   const script = `
     import fs from 'node:fs';
     import Module, { syncBuiltinESMExports } from 'node:module';
-    const addon = { version: () => ${JSON.stringify(pkg.version)}, ${members} };
+    const names = ${JSON.stringify(resultNames)};
+    const addon = {
+      version: () => ${JSON.stringify(pkg.version)},
+      statusName: (n) => names.statuses[n] ?? null,
+      reasonName: (n) => names.reasons[n] ?? null,
+      ${members}
+    };
     Object.defineProperty(process, 'platform', { value: 'win32' });
     fs.existsSync = () => true;
     syncBuiltinESMExports();
@@ -757,29 +768,26 @@ test('stopService checks its arguments first', async () => {
   }
 });
 
-test('the package names every status and reason as tests/vectors/result-names.json does', () => {
-  const vectors = /** @type {{ statuses: Record<string, string>, reasons: Record<string, string> }} */ (
-    JSON.parse(readFileSync(new URL('../../../tests/vectors/result-names.json', import.meta.url), 'utf8'))
+test("the names the package needs before the addon loads are tests/vectors/names.json's", () => {
+  // Arguments are checked off Windows too, where no addon loads: those tables are the package's own. The status and
+  // reason names come from the library (windows.test.js).
+  const names = /** @type {{ signals: Record<string, number>, methods: Record<string, string> }} */ (
+    JSON.parse(readFileSync(new URL('../../../tests/vectors/names.json', import.meta.url), 'utf8'))
   );
   // The built kill.js of the package this suite tests, as above.
   const source = readFileSync(new URL('kill.js', import.meta.resolve('windows-kill')), 'utf8');
-  /** @param {string} name */
-  const names = (name) => {
-    const match = new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(source);
+  /** @param {string} name @returns {Record<string, number>} */
+  const table = (name) => {
+    const match = new RegExp(`const ${name} = \\{([^}]*)\\}`).exec(source);
     assert.ok(match, name);
-    return [...match[1].matchAll(/null|'([a-z-]+)'/g)].map((m) => m[1] ?? null);
+    /** @type {Record<string, number>} */
+    const found = {};
+    for (const m of (match[1] ?? '').matchAll(/(\w+): (0x[0-9a-f]+|\d+)/g)) found[m[1] ?? ''] = Number(m[2]);
+    return found;
   };
-  const statuses = names('statusNames');
-  const reasons = names('reasonNames');
+  assert.deepEqual(table('signalNumbers'), names.signals);
   assert.deepEqual(
-    Object.fromEntries(Object.keys(vectors.statuses).map((v) => [v, statuses[Number(v)]])),
-    vectors.statuses,
+    table('methodBits'),
+    Object.fromEntries(Object.entries(names.methods).map(([bit, name]) => [name, Number(bit)])),
   );
-  assert.equal(statuses.length, Object.keys(vectors.statuses).length + 2); // and 8 and 9, as 'system'
-  assert.deepEqual(
-    Object.fromEntries(Object.keys(vectors.reasons).map((v) => [v, reasons[Number(v)]])),
-    vectors.reasons,
-  );
-  assert.deepEqual(reasons.slice(0, 1), [null]);
-  assert.equal(reasons.length, Object.keys(vectors.reasons).length + 1);
 });

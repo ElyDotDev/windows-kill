@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import types
+import typing
 from collections.abc import Callable
 from typing import Any
 
@@ -1015,12 +1016,12 @@ def test_the_command_reports_errors_as_the_exe_does(
 ) -> None:
     failed = a_result(ok=False, method=None, **changes)
     monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: failed)
-    assert main(["-SIGINT", "1236"]) == cli._EXIT_CODES[failed.status]
+    assert main(["-SIGINT", "1236"]) == cli._exit_code(failed.status)
     assert capsys.readouterr().err == err
-    assert main(["-SIGINT", "--wait=100", "1236"]) == cli._EXIT_CODES[failed.status]
-    status = _native.status_text(_api._STATUS_NAMES.index(failed.status))
+    assert main(["-SIGINT", "--wait=100", "1236"]) == cli._exit_code(failed.status)
+    status = _native.status_text(_native.status_names().index(failed.status))
     assert capsys.readouterr().err == f"{err}--wait not applied: the signal was not sent (status {status}).\n"
-    assert main(["-SIGINT", "--wait=100", "--json", "1236"]) == cli._EXIT_CODES[failed.status]
+    assert main(["-SIGINT", "--wait=100", "--json", "1236"]) == cli._exit_code(failed.status)
     assert capsys.readouterr().err == ""  # the exe prints no text with --json either
 
 
@@ -1431,25 +1432,30 @@ def test_the_vectors_are_the_headers_values() -> None:
 
 
 def test_the_package_names_every_status_and_reason_as_the_vectors_do() -> None:
+    """The library names them (on Windows the real one, off it the stand-in from the vectors); the package's
+    KillStatus and KillReason must list the same names."""
     vectors = _vectors()
-    assert {v: _api._STATUS_NAMES[v] for v in vectors["statuses"]} == vectors["statuses"]
-    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 2  # and 8 and 9, as "system"
-    assert {v: _api._REASON_NAMES[v] for v in vectors["reasons"]} == vectors["reasons"]
-    assert len(_api._REASON_NAMES) == len(vectors["reasons"]) + 1  # and 0, none
+    assert set(typing.get_args(wk.KillStatus)) == set(vectors["statuses"].values())
+    assert set(typing.get_args(wk.KillReason)) == set(vectors["reasons"].values())
+    assert {v: _api._status_name(v) for v in vectors["statuses"]} == vectors["statuses"]
+    assert {v: _api._reason_name(v) for v in vectors["reasons"]} == vectors["reasons"]
+    assert [_api._status_name(v) for v in (8, 9, 13, -1)] == ["system"] * 4  # see the vectors' comment
+    assert [_api._reason_name(v) for v in (0, 10, -1)] == [None] * 3
 
 
-def test_the_command_line_json_names_are_the_vectors() -> None:
-    """The CLI's --json keys, which the PowerShell module reads."""
-    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
-
-    def keys(function: str) -> list[str]:
-        body = source[source.index(f"const char* {function}(int32_t") :]
-        return re.findall(r'"([a-z-]+)"', body[: body.index("};")])
-
-    vectors = _vectors()
-    in_c = keys("status_key")
-    assert {v: in_c[v] for v in vectors["statuses"]} == vectors["statuses"]
-    assert keys("reason_key") == [vectors["reasons"][v] for v in sorted(vectors["reasons"])]
+def test_the_names_the_package_needs_before_the_library_loads_are_the_vectors() -> None:
+    """Arguments are checked off Windows too, where no library loads: those tables are the package's own."""
+    names = json.loads((_REPO / "tests" / "vectors" / "names.json").read_text(encoding="utf-8"))
+    assert names["signals"] == _api._SIGNAL_NUMBERS
+    assert {name: int(bit) for bit, name in names["methods"].items()} == _api._METHOD_BITS
+    assert {int(bit): name for bit, name in names["methods"].items()} == _api._BIT_METHODS
+    for spelling, sig in names["spellings"].items():
+        assert _native.signal_from_name(spelling) == sig, spelling
+    for text in names["not_signals"]:
+        assert _native.signal_from_name(text) == 0, text
+    assert _native.signal_from_name("INT\0") == 0
+    for status, code in names["exit_codes"].items():
+        assert _native.exit_code(int(status)) == code
 
 
 # ---- The two command lines: windows-kill.exe (cli/windows_kill_cli.cpp) and python -m windows_kill ----
@@ -1471,12 +1477,15 @@ def test_the_command_lines_print_the_same_help() -> None:
 
 def test_the_command_lines_print_the_same_list_and_copyright() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
-    start = source.index("constexpr SignalName kSignals[] = {")
+    start = source.index("constexpr SignalHelp kSignals[] = {")
+    numbers = json.loads((_REPO / "tests" / "vectors" / "names.json").read_text(encoding="utf-8"))["signals"]
     lines = ["Available signal types"]
-    for long_name, short_name, text in re.findall(
-        r'\{"-(\w+)", (?:"-(\w+)"|nullptr), \w+, "([^"]*)"\}', source[start : source.index("};", start)]
-    ):
-        lines.append(f"\t({short_name}) ({long_name}) : {text}" if short_name else f"\t({long_name}) : {text}")
+    for name, text in re.findall(r'\{(?:0|WK_(\w+)), "([^"]*)"\}', source[start : source.index("};", start)]):
+        number = numbers[name] if name else 0  # 0: -0, which sends nothing
+        if number < 0x100:  # windows-kill's own range has no number (wk_signal)
+            lines.append(f"\t({number}) ({name or 0}) : {text}")
+        else:
+            lines.append(f"\t({name}) : {text}")
     assert "\n".join(lines) == cli._LIST
     cmake = (_REPO / "CMakeLists.txt").read_text(encoding="utf-8")
     copyright_line = re.search(r'set\(WK_COPYRIGHT "([^"]*)"\)', cmake)

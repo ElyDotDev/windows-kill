@@ -17,8 +17,6 @@ from collections.abc import Sequence
 from . import _native
 from ._api import (
     _FLAG_ALLOW_TERMINATE,
-    _REASON_NAMES,
-    _STATUS_NAMES,
     KillExplanation,
     KillMethodCheck,
     KillReason,
@@ -38,10 +36,6 @@ from ._api import (
 from ._native import NativeLoadError
 from ._version import LIBRARY_VERSION
 
-# What follows the dash of -SIGNAL, or the argument of -s: a number as written (2, not 02), or a name, which
-# _signal_for takes in any case, with or without SIG, as POSIX kill does.
-_NUMBERS = {"0": "0", "21": "SIGBREAK", "2": "SIGINT", "15": "SIGTERM", "9": "SIGKILL"}
-_NAMES = ("SIGBREAK", "SIGINT", "SIGCLOSE", "SIGSHUTDOWN", "SIGTERM", "SIGKILL")
 # Numbers that name another signal elsewhere (and were ours before 4.0.0-beta.22): refused, with what to use.
 _OLD_NUMBERS = {
     "1": "SIGHUP on Linux and macOS; for Ctrl+Break use -SIGBREAK or -21",
@@ -51,28 +45,19 @@ _OLD_NUMBERS = {
 
 
 def _signal_for(text: str) -> str | None:
-    if text in _NUMBERS:
-        return _NUMBERS[text]
-    if not text.isascii():  # str.upper() turns some other letters into ASCII ones (U+017F into "S")
-        return None
-    upper = text.upper()
-    name = upper[3:] if upper.startswith("SIG") else upper
-    return f"SIG{name}" if name and f"SIG{name}" in _NAMES else None
+    """The signal what follows the dash of -SIGNAL, or the argument of -s, names, as windows-kill.exe takes it (the
+    library's wk_signal_from_name: INT, sigint, 2), or "0"; None for none."""
+    return "0" if text == "0" else _native.signal_name(_native.signal_from_name(text))
 
 
-_METHODS = ("helper", "kernel32", "window", "terminate")
-_EXIT_CODES = {
-    "ok": 0,
-    "requested": 0,
-    "invalid-argument": 2,
-    "no-such-process": 3,
-    "permission": 4,
-    "not-attached": 5,
-    "method-unavailable": 6,
-    "system": 7,
-}
+def _exit_code(status: str) -> int:
+    """windows-kill.exe's exit code for a status (the library's wk_exit_code)."""
+    return _native.exit_code(_native.status_names().index(status))
+
+
 _USAGE = 1
 _STILL_RUNNING = 8
+_SYSTEM = 7  # wk_exit_code(WK_ERR_SYSTEM), for when the library can't load
 _MAX_WAIT_MS = 3_600_000
 _MAX_CLOSE_END_MS = 3_600_000
 
@@ -282,7 +267,7 @@ def _report(result: KillResult) -> None:
 
 def _status_text(status: str) -> str:
     """The library's wk_status_string, as the exe prints it."""
-    return _native.status_text(_STATUS_NAMES.index(status))
+    return _native.status_text(_native.status_names().index(status))
 
 
 def _late(result: KillResult) -> bool:
@@ -317,7 +302,7 @@ def _run_exists(pid: int, as_json: bool) -> int:
         )
     else:
         _report(result)
-    return _EXIT_CODES[result.status]
+    return _exit_code(result.status)
 
 
 # windows-kill.exe's names for IMAGE_FILE_MACHINE_* (in --json, then in text) and IMAGE_SUBSYSTEM_*.
@@ -336,9 +321,9 @@ def _would(e: KillExplanation, sig: str, unsure: bool, close_end_ms: int) -> str
         hint = _hint(e.reason, sig)
         if hint is not None:
             return f"Would fail: {hint}"
-        line = f"Would fail: {_native.status_text(_STATUS_NAMES.index(e.status))}"
+        line = f"Would fail: {_native.status_text(_native.status_names().index(e.status))}"
         if e.reason is not None:
-            line += f": {_native.reason_text(_REASON_NAMES.index(e.reason))}"
+            line += f": {_native.reason_text(_native.reason_names().index(e.reason))}"
         if e.win32_error:
             line += f" (win32 error {e.win32_error})"
         return line + "."
@@ -370,7 +355,7 @@ def _run_explain(pid: int, sig: str, options: dict[str, object], as_json: bool) 
     would = "SIGBREAK" if e.sent_break else sig
     checks = {"kernel32": e.kernel32, "helper": e.helper, "window": e.window, "terminate": e.terminate}
     machine = _MACHINES.get(e.machine)
-    code = _EXIT_CODES[e.status]
+    code = _exit_code(e.status)
     if as_json:
         data = {
             "sent": False,
@@ -451,7 +436,7 @@ def _run_one(
         result = _send(pid, request)
     else:
         result = kill(pid, sig, wait=wait, reject=False, **options)  # type: ignore[arg-type]
-    code = _EXIT_CODES[result.status]
+    code = _exit_code(result.status)
     if _not_ended(result) or (wait_ms is not None and result.ok and result.exited is False):
         code = _STILL_RUNNING
     if as_json:
@@ -507,14 +492,14 @@ def _run_tree(
         )
     code = 0
     if result.list_status != "ok":
-        code = _EXIT_CODES[result.list_status]
+        code = _exit_code(result.list_status)
     elif result.unopened:
-        code = _EXIT_CODES["permission"]
+        code = _exit_code("permission")
     elif not result.processes:
-        code = _EXIT_CODES["no-such-process"]
+        code = _exit_code("no-such-process")
     for entry in result.processes:
         if code == 0 and not entry.skipped and entry.status != "no-such-process":
-            code = _STILL_RUNNING if _not_ended(entry) else _EXIT_CODES[entry.status]
+            code = _STILL_RUNNING if _not_ended(entry) else _exit_code(entry.status)
     if code == 0 and not result.ok:  # the library's rule: with the rest fine, one is still running
         code = _STILL_RUNNING
     if as_json:
@@ -557,19 +542,15 @@ def _run_tree(
 def _run_service(
     name: str, wait_ms: int | None, force_after_ms: int | None, options: dict[str, object], as_json: bool
 ) -> int:
-    try:
-        r = stop_service(
-            name,
-            wait=None if wait_ms is None else wait_ms / 1000,
-            force_after=None if force_after_ms is None else force_after_ms / 1000,
-            reject=False,
-            ctrl_c_exit_code=bool(options.get("ctrl_c_exit_code")),
-            trace=bool(options.get("trace")),
-        )
-    except NativeLoadError as error:
-        print(f"Error: {error}", file=sys.stderr)
-        return _EXIT_CODES["system"]
-    code = _EXIT_CODES.get(r.status, 0) if not r.ok else 0
+    r = stop_service(
+        name,
+        wait=None if wait_ms is None else wait_ms / 1000,
+        force_after=None if force_after_ms is None else force_after_ms / 1000,
+        reject=False,
+        ctrl_c_exit_code=bool(options.get("ctrl_c_exit_code")),
+        trace=bool(options.get("trace")),
+    )
+    code = _exit_code(r.status) if not r.ok else 0
     if r.ok and wait_ms is not None:
         code = 0 if r.exited else _STILL_RUNNING
     if as_json:
@@ -620,6 +601,14 @@ def _run_service(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the command with argv (sys.argv[1:] by default) and returns its exit code."""
+    try:
+        return _main(argv)
+    except NativeLoadError as error:  # no library, or the wrong one: what to reinstall, not a traceback
+        print(f"Error: {error}", file=sys.stderr)
+        return _SYSTEM
+
+
+def _main(argv: Sequence[str] | None) -> int:
     if sys.platform != "win32":  # kill() works here; the command's options and output are Windows'
         print("windows-kill: this command works on Windows only. Here, use kill.", file=sys.stderr)
         return 1
@@ -661,7 +650,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if arg.startswith("--method="):
             names = arg[len("--method=") :].split(",")
-            if not all(name in _METHODS for name in names):
+            if not all(_native.method_from_name(name) for name in names):
                 return _usage(f"Unknown method in {arg}.")
             options["methods"] = names
         elif arg == "--allow-console-wide":
@@ -725,7 +714,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if text in _OLD_NUMBERS:
                 number = text if after_s else arg
                 return _usage(f"Signal type {shown} not supported: {number} is {_OLD_NUMBERS[text]}.")
-            if found is not None and after_s and found != "0" and text in _NUMBERS:
+            if found is not None and after_s and found != "0" and text[0] in "123456789":
                 return _usage(
                     f"Signal type {shown} not supported: -s takes a name, as POSIX kill does (-s {found[3:]}), "
                     f"or 0. A number goes alone: {'-' + text}."
@@ -824,19 +813,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         options["force_after"] = force_after_ms / 1000
     if close_end_ms:
         options["close_ends_process"] = close_end_ms / 1000
-    try:
-        if helper_timeout_ms:
-            set_helper_timeout(helper_timeout_ms / 1000)
-        if explain:
-            return _run_explain(pid, sig, options, as_json)
-        if sig == "0":
-            return _run_exists(pid, as_json)
-        if tree or children:
-            return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
-        return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
-    except NativeLoadError as error:  # no library, or the wrong one: what to reinstall, not a traceback
-        print(f"Error: {error}", file=sys.stderr)
-        return _EXIT_CODES["system"]
+    if helper_timeout_ms:
+        set_helper_timeout(helper_timeout_ms / 1000)
+    if explain:
+        return _run_explain(pid, sig, options, as_json)
+    if sig == "0":
+        return _run_exists(pid, as_json)
+    if tree or children:
+        return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
+    return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
 
 
 if __name__ == "__main__":
