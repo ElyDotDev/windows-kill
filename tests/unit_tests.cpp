@@ -1444,22 +1444,12 @@ void test_process_exists() {
 }
 
 /* wk_check_options: tests/vectors/options.json, which Python and npm check their own option checks against too. */
-std::string options_vector() { /* empty where the build was copied without the sources (the VM runs) */
-    std::ifstream in(std::string(WK_VECTORS_DIR) + "/options.json", std::ios::binary);
-    std::ostringstream text;
-    text << in.rdbuf();
-    return text.str();
-}
-
 void check_options_vectors() {
-    const std::string file = options_vector();
+    const std::string file = vector_file("options.json");
     if (file.empty()) {
         std::printf("options: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
         return;
     }
-    static const std::map<std::string, wk_signal> signals = {{"SIGINT", WK_SIGINT},     {"SIGBREAK", WK_SIGBREAK},
-                                                             {"SIGCLOSE", WK_SIGCLOSE}, {"SIGSHUTDOWN", WK_SIGSHUTDOWN},
-                                                             {"SIGTERM", WK_SIGTERM},   {"SIGKILL", WK_SIGKILL}};
     static const std::map<std::string, wk_option_problem> problems = {{"ok", WK_OPTION_OK},
                                                                       {"close-end-range", WK_OPTION_CLOSE_END_RANGE},
                                                                       {"close-end-signal", WK_OPTION_CLOSE_END_SIGNAL},
@@ -1480,6 +1470,7 @@ void check_options_vectors() {
         const auto number = [&](const char* key, std::uint32_t absent) {
             return k.count(key) != 0 && k[key] != "null" ? static_cast<std::uint32_t>(std::stoul(k[key])) : absent;
         };
+        const wk_signal sig = wk_signal_from_name(k["signal"].c_str());
         const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT,
                               k["allow_console_wide"] == "true" ? WK_FLAG_ALLOW_CONSOLE_WIDE : 0u,
                               number("close_end_ms", 0)};
@@ -1488,8 +1479,8 @@ void check_options_vectors() {
                                    (k["descendants_only"] == "true" ? WK_TREE_DESCENDANTS_ONLY : 0u) |
                                        (k["end_batch_prompt"] == "true" ? WK_TREE_END_BATCH_PROMPT : 0u)};
         wk_option_check check{sizeof(check), 99, 0};
-        const wk_status status = wk_check_options(signals.at(k["signal"]), &opts, &wait,
-                                                  k["call"] == "tree" ? WK_FOR_TREE : WK_FOR_SEND, &check);
+        const wk_status status =
+            wk_check_options(sig, &opts, &wait, k["call"] == "tree" ? WK_FOR_TREE : WK_FOR_SEND, &check);
         const wk_option_problem expected = problems.at(k["problem"]);
         const bool right = check.problem == expected &&
                            status == (expected == WK_OPTION_OK ? WK_OK : WK_ERR_INVALID_ARGUMENT) &&
@@ -1503,14 +1494,12 @@ void check_options_vectors() {
         /* The sends agree: each refuses what the check refuses (and nothing more) before it looks at the target. */
         if (expected != WK_OPTION_OK && k["call"] == "send") {
             wk_process_result r{};
-            CHECK(wk_send_wait(kNoSuchPid, signals.at(k["signal"]), &opts, &wait, nullptr, &r) ==
-                  WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_wait(kNoSuchPid, sig, &opts, &wait, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
         }
         if (expected != WK_OPTION_OK && k["call"] == "tree") {
             wk_process_result* entries = nullptr;
             wk_tree_result t{};
-            CHECK(wk_send_tree(kNoSuchPid, signals.at(k["signal"]), &opts, &wait, nullptr, &entries, &t) ==
-                  WK_ERR_INVALID_ARGUMENT);
+            CHECK(wk_send_tree(kNoSuchPid, sig, &opts, &wait, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
         }
     }
     CHECK(cases >= 20);
