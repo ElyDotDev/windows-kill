@@ -9,10 +9,10 @@ exe, it doesn't turn on the debug privilege.
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import dataclasses
 import io
 import json
-import os
 import re
 import sys
 from collections.abc import Sequence
@@ -576,20 +576,29 @@ def _report_match(entry: KillResult, wait_ms: int | None, force_after_ms: int | 
 def _read_stdin_pids() -> list[int] | None:
     """The PIDs on stdin, separated by white space, as the exe reads them; None, with a message, for anything else or
     none. Not echoed: stdin can hold terminal escapes."""
-    # shortcut: reads all of stdin first, where the exe stops at the first bad word; fine for a list of PIDs.
-    data = sys.stdin.buffer.read() if sys.stdin is not None else b""
+    stdin = sys.stdin if sys.stdin is not None else io.StringIO()
+    # What has come so far, not waiting for more (read1): it stops at the first bad word, or past the cap, as the exe.
+    buffer = getattr(stdin, "buffer", None)  # none in an io.StringIO, from main(argv) in code
+    read = buffer.read1 if isinstance(buffer, io.BufferedIOBase) else lambda n: stdin.read(n).encode("utf-8", "replace")
     pids: dict[int, None] = {}  # each once, in order
-    for word in re.split(rb"[ \t\r\n]+", data):
-        if not word:
-            continue
-        value = int(word) if len(word) <= 10 and word.isdigit() else 0
-        if value == 0 or value > 0xFFFFFFFF or value & 3:
-            _usage("Invalid pid on stdin: each must be a number above 0 that 4 divides.")
-            return None
-        if value not in pids and len(pids) == _MAX_STDIN_PIDS:
-            _usage(f"Too many pids on stdin: at most {_MAX_STDIN_PIDS}.")
-            return None
-        pids[value] = None
+    rest = b""
+    while True:
+        chunk = read(65536)
+        words = re.split(rb"[ \t\r\n]+", rest + chunk)
+        rest = words.pop()[:11] if chunk else b""  # may go on in the next chunk; past 10 bytes it's refused anyway
+        for word in words:
+            if not word:
+                continue
+            value = int(word) if len(word) <= 10 and word.isdigit() else 0
+            if value == 0 or value > 0xFFFFFFFF or value & 3:
+                _usage("Invalid pid on stdin: each must be a number above 0 that 4 divides.")
+                return None
+            if value not in pids and len(pids) == _MAX_STDIN_PIDS:
+                _usage(f"Too many pids on stdin: at most {_MAX_STDIN_PIDS}.")
+                return None
+            pids[value] = None
+        if not chunk:
+            break
     if not pids:
         _usage("No pid on stdin.")
         return None
@@ -600,6 +609,18 @@ def _search_json(status: str, sig: str, unopened: int, pids: list[int], results:
     """The one JSON object of a search or of PIDs from stdin."""
     data = {"list_status": status, "signal": sig, "unopened": unopened, "matches": pids, "results": results, "ok": ok}
     return json.dumps(data, separators=(",", ":"))
+
+
+def _is_wow64() -> bool:
+    """Whether this is a 32-bit Python on 64-bit Windows, as the exe asks: IsWow64Process, not an environment variable
+    that a cleaned environment lacks."""
+    if sys.platform != "win32":  # tells mypy
+        return False
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.IsWow64Process.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+    wow64 = ctypes.c_int()
+    return bool(kernel32.IsWow64Process(kernel32.GetCurrentProcess(), ctypes.byref(wow64))) and bool(wow64.value)
 
 
 def _refuse(status: str, sig: str, as_json: bool, by_environment: bool = False) -> int:
@@ -619,7 +640,7 @@ def _refuse(status: str, sig: str, as_json: bool, by_environment: bool = False) 
             "--allow-unknown-ancestors searches all the same.",
             file=sys.stderr,
         )
-    elif status == "system" and by_environment and "PROCESSOR_ARCHITEW6432" in os.environ:  # a WOW64 process
+    elif status == "system" and by_environment and _is_wow64():
         print(
             "Error: a 32-bit windows-kill can't read the environment of 64-bit processes: use the x64 or ARM64 one. "
             "Nothing was sent.",
@@ -918,6 +939,8 @@ def _main(argv: Sequence[str] | None) -> int:
             arg.encode("utf-16-le")
         except UnicodeEncodeError:  # a lone surrogate: as U+FFFD it could name another service
             return _usage(f"Argument {i} is not valid UTF-16.")
+        if "\0" in arg:  # only main(argv) from code can pass one; C would read a text up to it
+            return _usage(f"Argument {i} has a NUL in it.")
     if not args:
         return _usage("Not enough argument.")
     sig: str | None = None

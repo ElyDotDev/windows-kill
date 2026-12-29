@@ -1219,6 +1219,8 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
         (["-SIGINT", "--env=A=secret", "8"], "takes the place of the pid"),
         (["-0", "--wait=10", "--name=a.exe"], "-0 only checks that the process exists"),
         (["-SIGINT", "--tree", "--allow-console-wide", "--name=a.exe"], "--tree and --descendants-only signal each"),
+        (["-SIGINT", "--name=a.exe\0b"], "Argument 2 has a NUL in it."),  # main(argv) from code, not a traceback
+        (["--service=a\0b"], "Argument 1 has a NUL in it."),
     ],
 )
 def test_the_command_checks_a_search_and_stdin(
@@ -1261,6 +1263,36 @@ def test_the_command_reads_pids_from_stdin_as_the_exe(
     stdin(monkeypatch, data)
     assert main(["-SIGINT", "-"]) == 1
     assert capsys.readouterr() == ("", f"{err} Use -h for help.\n")
+
+
+def test_the_command_stops_reading_stdin_at_the_first_bad_word(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Endless(io.RawIOBase):  # a pipe that never ends: "8 12 x" first, then "8 " forever
+        def __init__(self) -> None:
+            self.reads = 0
+
+        def readable(self) -> bool:
+            return True
+
+        def readinto(self, buffer: Any) -> int:
+            self.reads += 1
+            data = b"8 12 x" if self.reads == 1 else b"8 "
+            buffer[: len(data)] = data
+            return len(data)
+
+    raw = Endless()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BufferedReader(raw)))
+    assert main(["-SIGINT", "-"]) == 1
+    assert (
+        capsys.readouterr().err
+        == "Invalid pid on stdin: each must be a number above 0 that 4 divides. Use -h for help.\n"
+    )
+    assert raw.reads == 2, "x ends at the next separator, as in the exe, and nothing after it is read"
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("8 x"))  # no .buffer: main(argv) from code
+    assert main(["-SIGINT", "-"]) == 1
+    assert capsys.readouterr().err.startswith("Invalid pid on stdin")
 
 
 def test_the_command_sends_to_each_pid_from_stdin(
@@ -1417,7 +1449,10 @@ def test_the_command_sends_to_what_a_search_finds(
     assert (calls[-1][1]["env_name"], calls[-1][1]["env_value"]) == ("WK_JOB", None), "any value"
     capsys.readouterr()
     result["value"] = a_tree("system", 0)
-    monkeypatch.setenv("PROCESSOR_ARCHITEW6432", "AMD64")
+    monkeypatch.setattr(cli, "_is_wow64", lambda: False)
+    assert main(["-SIGINT", "--env=WK_JOB=secret-value"]) == 7
+    assert capsys.readouterr().err.startswith("Error: can't look for the processes: "), "a 64-bit Python"
+    monkeypatch.setattr(cli, "_is_wow64", lambda: True)
     assert main(["-SIGINT", "--env=WK_JOB=secret-value"]) == 7
     assert capsys.readouterr() == (
         "",
@@ -1887,6 +1922,8 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
             message = node.args[0]
             parts = message.values if isinstance(message, ast.JoinedStr) else [message]
             in_python.add("".join(str(p.value) if isinstance(p, ast.Constant) else "{}" for p in parts))
+    # A NUL: only main(argv) from code can pass one, never a command line.
+    in_python.discard("Argument {} has a NUL in it.")
     assert in_c == in_python
 
 
