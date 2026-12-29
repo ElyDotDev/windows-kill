@@ -2868,8 +2868,77 @@ void test_open_matching_environment() {
         }
     }
 }
+
+/* Writes `size` into a child's RTL_USER_PROCESS_PARAMETERS.EnvironmentSize, at the offsets environment_match reads. */
+bool set_environment_size(HANDLE child, SIZE_T size) {
+    using QueryFn = LONG(WINAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+    struct Basic {
+        LONG exit_status;
+        void* peb;
+        ULONG_PTR affinity;
+        LONG base_priority;
+        ULONG_PTR pid;
+        ULONG_PTR parent_pid;
+    };
+    const auto query =
+        wk::common::function_cast<QueryFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess"));
+    Basic info{};
+    constexpr bool wide = sizeof(void*) == 8;
+    std::uintptr_t parameters = 0;
+    return query != nullptr && query(child, 0, &info, sizeof(info), nullptr) >= 0 &&
+           ReadProcessMemory(child, static_cast<const unsigned char*>(info.peb) + (wide ? 0x20 : 0x10), &parameters,
+                             sizeof(parameters), nullptr) &&
+           WriteProcessMemory(child, reinterpret_cast<void*>(parameters + (wide ? 0x3F0 : 0x290)), &size, sizeof(size),
+                              nullptr);
+}
+
+/*
+ * The EnvironmentSize edges, on suspended copies of this test whose size is rewritten before they run: 0 (some
+ * processes have none), read page by page up to the block's end, and found; past the 4 MiB cap, unreadable, which
+ * counts in unopened with a name. Only the copies are ended.
+ */
+void test_open_matching_environment_size() {
+    if (wk::core::self_is_wow64()) {
+        return; /* refused before any read: test_open_matching_environment */
+    }
+    const std::wstring var =
+        L"WK_TEST_ENV_SIZE_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const std::wstring self_name = std::wstring(self).substr(std::wstring(self).find_last_of(L'\\') + 1);
+    PROCESS_INFORMATION unsized{};
+    PROCESS_INFORMATION oversized{};
+    CHECK(SetEnvironmentVariableW(var.c_str(), L"edge"));
+    const bool ready = start_copy(self, L"", unsized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       start_copy(self, L"", oversized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       set_environment_size(unsized.hProcess, 0) &&
+                       set_environment_size(oversized.hProcess, (SIZE_T{4} << 20) + 2);
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+    CHECK(ready);
+    if (ready) {
+        wk_match m{};
+        m.env_name = var.c_str();
+        m.env_value = L"edge";
+        std::vector<std::uint32_t> pids;
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == unsized.dwProcessId);
+        m.name = self_name.c_str();
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
+        std::uint32_t count = 0;
+        std::uint32_t unopened = 0;
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, &unopened) == WK_OK && count == 1 && unopened == 1);
+    }
+    for (PROCESS_INFORMATION* child : {&unsized, &oversized}) {
+        if (child->hProcess != nullptr) {
+            TerminateProcess(child->hProcess, 0);
+            WaitForSingleObject(child->hProcess, 5000);
+            CloseHandle(child->hThread);
+            CloseHandle(child->hProcess);
+        }
+    }
+}
 #else
 void test_open_matching_environment() {}
+void test_open_matching_environment_size() {}
 #endif
 
 int main(int argc, char** argv) {
@@ -2934,6 +3003,7 @@ int main(int argc, char** argv) {
     test_open_matching_arguments();
     test_open_matching_finds();
     test_open_matching_environment();
+    test_open_matching_environment_size();
     test_every_status_has_text();
     test_newer_library_older_caller();
     test_wait_struct_sizes();
