@@ -1285,17 +1285,26 @@ def kill_matching(
     request.pid = 0  # 4 above only passes the PID checks: no PID is given
     if request.exists_check:
         raise ValueError("kill_matching does not take signal 0: find() says which processes are there")
-    if request.wk_signal is None:
-        raise ValueError(f"signal {request.signal} is not supported on Windows")
+    search = {"name": name, "path": path, "directory": directory, "command_line": command_line, "port": port}
+    result = _send_matching(request, search, all_matches, allow_unknown)
+    if reject and not result.ok:
+        raise _matching_error(result)
+    return result
+
+
+def _send_matching(request: _Request, search: dict[str, Any], all_matches: bool, allow_unknown: bool) -> KillTreeResult:
+    """kill_matching's send (wk_send_matching), its other arguments checked; search holds find()'s arguments."""
     wk_signal = request.wk_signal
+    if wk_signal is None:
+        raise ValueError(f"signal {request.signal} is not supported on Windows")
 
     def run(cancel: _native.Cancel | None) -> KillTreeResult:
         outcome = _native.send_matching(
-            name,
-            path,
-            directory,
-            command_line,
-            port,
+            search["name"],
+            search["path"],
+            search["directory"],
+            search["command_line"],
+            search["port"],
             all_matches,
             allow_unknown,
             wk_signal,
@@ -1308,10 +1317,7 @@ def kill_matching(
         )
         return _from_native_tree(request, outcome)
 
-    result = _interruptible(run, request.wait_ms >= 0)
-    if reject and not result.ok:
-        raise _matching_error(result)
-    return result
+    return _interruptible(run, request.wait_ms >= 0)
 
 
 def _matching_error(result: KillTreeResult) -> WindowsKillError:
