@@ -101,6 +101,7 @@ internal static partial class Native
         public uint StructSize;
         public int Status;
         public uint Win32Error, Count, Unopened, EntrySize;
+        public uint Ok; // 4.0.0-beta.24
     }
 
     [LibraryImport(Library)]

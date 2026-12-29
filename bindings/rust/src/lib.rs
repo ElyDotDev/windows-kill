@@ -782,16 +782,14 @@ pub struct KillTreeResult {
     pub processes: Vec<KillTreeEntry>,
     /// Descendants found but not openable by this process (an elevated one, say): not signaled.
     pub unopened: u32,
+    ok: bool, // the library's wk_tree_result.ok
 }
 
 impl KillTreeResult {
-    /// Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited.
+    /// Every process got the signal (or was skipped, or had exited before its turn), none was left unopened, and with a
+    /// wait, all exited. The library's rule.
     pub fn ok(&self) -> bool {
-        self.unopened == 0
-            && self.processes.iter().all(|p| match &p.result {
-                Ok(o) => o.exited != Some(false),
-                Err(e) => e.kind == ErrorKind::NoSuchProcess, // exited before its turn
-            })
+        self.ok
     }
 }
 
@@ -900,6 +898,7 @@ fn tree_result(
     Ok(KillTreeResult {
         processes,
         unopened: t.unopened,
+        ok: t.ok != 0,
     })
 }
 
@@ -1757,27 +1756,16 @@ mod tests {
         }
     }
 
-    /// A tree is ok when nothing was unopened and each process got the signal (or had exited) and, waited
-    /// for, exited.
+    /// A tree's ok is the library's.
     #[test]
-    fn a_tree_is_ok_only_when_every_process_is() {
-        let entry = |result| KillTreeEntry {
-            pid: 8,
-            skipped: false,
-            result,
-        };
-        let tree = |unopened, results: Vec<Result<KillResult, Error>>| KillTreeResult {
-            processes: results.into_iter().map(entry).collect(),
-            unopened,
-        };
-        let sent = |exited| outcome(&raw_result(sys::WK_OK, 0, exited));
-        let gone = || Err(Error::new(sys::WK_ERR_NO_SUCH_PROCESS, 8, 0, 0));
-        let refused = || Err(Error::new(sys::WK_ERR_PERMISSION, 8, 0, 5));
-        assert!(tree(0, vec![]).ok());
-        assert!(tree(0, vec![sent(-1), sent(1), gone()]).ok());
-        assert!(!tree(0, vec![sent(1), sent(0)]).ok()); // still running after the wait
-        assert!(!tree(0, vec![sent(1), refused()]).ok());
-        assert!(!tree(1, vec![sent(1)]).ok());
+    fn a_tree_is_ok_as_the_library_says() {
+        for ok in [0, 1] {
+            let t = sys::wk_tree_result {
+                ok,
+                ..Default::default()
+            };
+            assert_eq!(tree_result(ptr::null_mut(), &t, 8).unwrap().ok(), ok == 1);
+        }
     }
 
     #[test]

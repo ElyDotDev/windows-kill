@@ -398,6 +398,9 @@ private:
 struct tree_result {
     std::vector<process_result> entries;
     std::uint32_t unopened = 0; /* descendants found but not openable by this process: not signaled, not ended */
+    /* The library's wk_tree_result.ok: every process got the signal (or was skipped, or had exited), none unopened, and
+       none still running after the wait. Added in 4.0.0-beta.24. */
+    bool ok = false;
 };
 
 /*
@@ -542,6 +545,7 @@ tree_result tree_send(signal sig, const options& opts, const wait_options& wait,
     }
     tree_result out;
     out.unopened = c_tree.unopened;
+    out.ok = c_tree.ok != 0;
     out.entries.reserve(c_tree.count);
     for (std::uint32_t i = 0; i < c_tree.count; ++i) {
         out.entries.push_back(detail::from_c(c_entries[i]));

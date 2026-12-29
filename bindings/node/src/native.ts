@@ -40,6 +40,8 @@ export interface NativeTree {
   status: number;
   win32Error: number;
   unopened: number;
+  /** wk_tree_result.ok: the library's rule for a tree's or a matching call's overall ok. */
+  ok: boolean;
   entries: NativeOutcome[];
   /** A collecting call's trace lines, if any. */
   trace?: NativeTraceLine[];

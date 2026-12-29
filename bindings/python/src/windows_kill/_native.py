@@ -90,6 +90,7 @@ class _TreeResult(ctypes.Structure):
         ("count", ctypes.c_uint32),
         ("unopened", ctypes.c_uint32),
         ("entry_size", ctypes.c_uint32),
+        ("ok", ctypes.c_uint32),  # 4.0.0-beta.24
     ]
 
 
@@ -169,6 +170,7 @@ class TreeOutcome:
     win32_error: int = 0
     unopened: int = 0
     entries: list[Outcome] = field(default_factory=list)
+    ok: bool = False  # the library's wk_tree_result.ok
 
 
 class _Library:
@@ -519,7 +521,9 @@ def tree(
         lib.send_tree(
             pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result)
         )
-        out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
+        out = TreeOutcome(
+            status=result.status, win32_error=result.win32_error, unopened=result.unopened, ok=result.ok != 0
+        )
         if result.status == WK_OK and entries:
             out.entries = [_outcome(entries[i]) for i in range(result.count)]
     finally:
@@ -609,7 +613,9 @@ def send_matching(
             ctypes.byref(entries),
             ctypes.byref(result),
         )
-        out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
+        out = TreeOutcome(
+            status=result.status, win32_error=result.win32_error, unopened=result.unopened, ok=result.ok != 0
+        )
         if entries:
             out.entries = [_outcome(entries[i]) for i in range(result.count)]
     finally:

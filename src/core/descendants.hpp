@@ -65,6 +65,12 @@ std::uint32_t open_new_children(const std::vector<void*>& parents, const std::ve
                                 std::vector<void*>& found, std::size_t room, std::vector<std::uint32_t>& unopened,
                                 ListProcesses list = list_processes);
 
+/*
+ * wk_tree_result.ok for a finished call: t as filled (status, count, unopened, entry_size), and its entries (NULL when
+ * there are none). Defined in wait.cpp.
+ */
+std::uint32_t tree_ok(const wk_tree_result& t, const wk_process_result* entries);
+
 } // namespace wk::core
 
 #endif

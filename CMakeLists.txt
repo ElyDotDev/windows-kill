@@ -275,6 +275,9 @@ if(WK_BUILD_TESTS)
     add_test(NAME cli_text_service_forced COMMAND wk_cli_text_test service)
     set_tests_properties(cli_text_service_forced PROPERTIES PASS_REGULAR_EXPRESSION
         "^Error: could not stop service x: system error \\(win32 error 8\\)\\.[\r\n]+Service x had not stopped after 100 ms: its process was ended\\.[\r\n]+$")
+    add_test(NAME cli_text_match_exited COMMAND wk_cli_text_test match x)
+    set_tests_properties(cli_text_match_exited PROPERTIES PASS_REGULAR_EXPRESSION
+        "^Process 1236 has already exited\\.[\r\n]+code 0[\r\n]+$")
 
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)

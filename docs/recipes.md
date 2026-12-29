@@ -175,7 +175,7 @@ wk_process_result *entries = NULL;
 wk_tree_result tree = {0};
 tree.entry_size = sizeof(wk_process_result);
 wk_send_tree_handle(pi.hProcess, WK_SIGINT, NULL, NULL, NULL, &entries, &tree);
-/* entries[i].pid and .status for i < tree.count; the wrapper's is WK_ERR_NO_SUCH_PROCESS */
+/* tree.ok: each one got it; entries[i].pid and .status for i < tree.count; the wrapper's is WK_ERR_NO_SUCH_PROCESS */
 wk_free_results(entries);
 ```
 

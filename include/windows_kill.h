@@ -911,7 +911,7 @@ WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
  */
 #define WK_WAIT_OPTIONS_SIZE_4_0 16u
 #define WK_PROCESS_RESULT_SIZE_4_0 40u
-#define WK_TREE_RESULT_SIZE_4_0 24u
+#define WK_TREE_RESULT_SIZE_4_0 28u /* 24 before 4.0.0-beta.24, which added ok */
 
 typedef struct wk_wait_options {
     /*
@@ -990,6 +990,14 @@ typedef struct wk_tree_result {
      * in this struct, so an older one would ignore a new input. New inputs go in wk_wait_options.
      */
     uint32_t entry_size;
+    /*
+     * Out: 1 when the whole call went as asked, else 0. That is: status WK_OK, unopened 0, every entry WK_OK or
+     * WK_REQUESTED (a skipped cmd.exe's is WK_OK) or WK_ERR_NO_SUCH_PROCESS (it exited before its turn), none
+     * still running after the wait (exited 0), and none that close_end_ms couldn't end (WK_NOTE_PROCESS_NOT_ENDED,
+     * not seen to exit: wk_send_matching with WK_SIGCLOSE). The rule of the CLI's --json "ok" and of every package's
+     * tree and matching results. Added in 4.0.0-beta.24, as part of the 4.0 layout.
+     */
+    uint32_t ok;
 } wk_tree_result;
 
 /*
