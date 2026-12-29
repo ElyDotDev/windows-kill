@@ -124,7 +124,9 @@ std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* c
     bool last_zero = false; /* the character before it was \0 */
     std::size_t result = 0;
     for (std::uintptr_t at = address; at - address < kEnvironmentCap && result == 0;) {
-        const std::size_t chunk = kPage - (at % kPage); /* up to the page's end: the next page may not be there */
+        /* Up to the page's end, as the next page may not be there, and never past the cap. */
+        const std::size_t room = kEnvironmentCap - (at - address);
+        const std::size_t chunk = kPage - (at % kPage) < room ? kPage - (at % kPage) : room;
         if (!read(context, at, page, chunk)) {
             break;
         }

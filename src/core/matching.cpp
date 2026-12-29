@@ -241,6 +241,12 @@ Held held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint
     if (c.port != 0 && !contains_pid(listening, GetProcessId(process))) {
         return Held::No;
     }
+    if (!c.command_line.empty()) {
+        std::wstring text;
+        if (!wk::core::process_command_line(process, text) || !contains_text(text, c.command_line)) {
+            return Held::No;
+        }
+    }
     if (!c.name.empty() || !c.path.empty() || !c.directory.empty() || !c.env_name.empty()) {
         std::wstring path;
         if (!image_path(process, path)) {
@@ -255,12 +261,6 @@ Held held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint
             (!c.directory.empty() &&
              (path.size() <= c.directory.size() ||
               !same_text(path.data(), c.directory.size(), c.directory.data(), c.directory.size())))) {
-            return Held::No;
-        }
-    }
-    if (!c.command_line.empty()) {
-        std::wstring text;
-        if (!wk::core::process_command_line(process, text) || !contains_text(text, c.command_line)) {
             return Held::No;
         }
     }

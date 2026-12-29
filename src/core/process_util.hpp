@@ -220,8 +220,9 @@ using ReadMemoryFn = bool (*)(void* context, std::uintptr_t at, void* into, std:
 
 /*
  * The size in bytes, up to and with its \0\0, of the UTF-16 environment block at `address`, for a process whose
- * EnvironmentSize isn't set: read by `read` a page at a time, none past a page's end before that page is needed. Any
- * address, an odd one too. 0 if a read fails or no \0\0 is found in kEnvironmentCap bytes. Portable.
+ * EnvironmentSize isn't set: read by `read` a page at a time, none past a page's end before that page is needed and
+ * none past kEnvironmentCap bytes. Any address, an odd one too. 0 if a read fails or no \0\0 is found in those bytes.
+ * Portable.
  */
 std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* context);
 

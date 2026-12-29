@@ -350,6 +350,12 @@ void test_measure_env_block() {
     m.end = m.base + 9000;
     CHECK(wk::core::measure_env_block(m.base, read_fake, &m) == 0);
     CHECK(measure_fake(u"A=1"s, 0x10001, m) == 0 && !m.crossed_page && m.reads <= wk::core::kEnvironmentCap / 4096 + 2);
+    /* An end at the cap is found; one 2 bytes past it isn't, though an unaligned start leaves it in the last page read.
+     */
+    const std::size_t cap_chars = wk::core::kEnvironmentCap / 2;
+    CHECK(measure_fake(std::u16string(cap_chars - 2, u'a') + u"\0\0"s, 0x10000 + 4093, m) == wk::core::kEnvironmentCap);
+    CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4093, m) == 0);
+    CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4094, m) == 0);
 }
 
 /* wk_open_matching refuses bad arguments the same way on every platform, and clears its outputs. */
