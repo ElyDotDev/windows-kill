@@ -822,6 +822,8 @@ struct match {
     std::wstring path;                    /* its full path, exactly */
     std::wstring directory;               /* a folder it is in, at any depth */
     std::wstring command_line;            /* text its command line contains, case ignored */
+    std::wstring env_name;                /* a variable in its environment, case ignored (wk_match.env_name) */
+    std::wstring env_value;               /* ...with exactly this value; empty: any */
     std::uint32_t port = 0;               /* a TCP port it listens on */
     bool all = false;                     /* WK_MATCH_ALL: every match; without it, several are several_matches */
     bool allow_unknown_ancestors = false; /* WK_MATCH_ALLOW_UNKNOWN_ANCESTORS */
@@ -842,6 +844,8 @@ inline wk_match to_c(const match& m) noexcept {
     c.path = text(m.path);
     c.directory = text(m.directory);
     c.command_line = text(m.command_line);
+    c.env_name = text(m.env_name);
+    c.env_value = text(m.env_value);
     return c;
 }
 

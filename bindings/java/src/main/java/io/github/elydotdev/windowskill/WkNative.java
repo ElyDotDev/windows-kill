@@ -147,7 +147,17 @@ final class WkNative {
         }
     }
 
-    @Structure.FieldOrder({"structSize", "flags", "port", "name", "path", "directory", "commandLine"})
+    @Structure.FieldOrder({
+        "structSize",
+        "flags",
+        "port",
+        "name",
+        "path",
+        "directory",
+        "commandLine",
+        "envName",
+        "envValue"
+    })
     public static final class Match extends Structure {
         public int structSize;
         public int flags;
@@ -156,6 +166,8 @@ final class WkNative {
         public WString path;
         public WString directory;
         public WString commandLine;
+        public WString envName; // added in 4.0.0-beta.24, as part of the 4.0 layout
+        public WString envValue;
 
         public Match() {
             structSize = size();

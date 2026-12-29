@@ -915,6 +915,8 @@ pub struct Match {
     path: Option<String>,
     directory: Option<String>,
     command_line: Option<String>,
+    env_name: Option<String>,
+    env_value: Option<String>,
     port: u16,
     all: bool,
     allow_unknown_ancestors: bool,
@@ -947,6 +949,22 @@ impl Match {
     /// refused: the text is in their command lines too.
     pub fn command_line(mut self, text: &str) -> Self {
         self.command_line = Some(text.to_owned());
+        self
+    }
+
+    /// A variable in its environment, its name compared as Windows does (case ignored; no `=` in it). Children inherit
+    /// it, so a program started with `MY_JOB=123` is found with everything it started. This process and the ones that
+    /// started it are skipped, as for [`Match::command_line`]. A process whose environment can't be read (another
+    /// user's, an elevated one) doesn't match. Needs a 64-bit build on 64-bit Windows: from a 32-bit one it is
+    /// [`ErrorKind::System`]. Added in 4.0.0-beta.24.
+    pub fn env_name(mut self, name: &str) -> Self {
+        self.env_name = Some(name.to_owned());
+        self
+    }
+
+    /// With [`Match::env_name`]: only where the variable has exactly this value (case counts).
+    pub fn env_value(mut self, value: &str) -> Self {
+        self.env_value = Some(value.to_owned());
         self
     }
 
@@ -996,8 +1014,16 @@ extern "system" {
 
 /// `m` as the library's struct, which points into `wide`'s strings: keep `wide` while it is used. `all`: WK_MATCH_ALL.
 #[cfg(windows)]
-fn raw_match(m: &Match, all: bool, wide: &mut [Option<Vec<u16>>; 4]) -> Result<sys::wk_match, Error> {
-    for (to, from) in wide.iter_mut().zip([&m.name, &m.path, &m.directory, &m.command_line]) {
+fn raw_match(m: &Match, all: bool, wide: &mut [Option<Vec<u16>>; 6]) -> Result<sys::wk_match, Error> {
+    let texts = [
+        &m.name,
+        &m.path,
+        &m.directory,
+        &m.command_line,
+        &m.env_name,
+        &m.env_value,
+    ];
+    for (to, from) in wide.iter_mut().zip(texts) {
         *to = match from {
             None => None,
             Some(s) if s.contains('\0') => return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // C would stop there
@@ -1018,6 +1044,8 @@ fn raw_match(m: &Match, all: bool, wide: &mut [Option<Vec<u16>>; 4]) -> Result<s
         path: ptr_of(&wide[1]),
         directory: ptr_of(&wide[2]),
         command_line: ptr_of(&wide[3]),
+        env_name: ptr_of(&wide[4]),
+        env_value: ptr_of(&wide[5]),
     })
 }
 

@@ -198,6 +198,13 @@ type Match struct {
 	Directory   string // a folder the program is in, at any depth: C:\App finds C:\App\bin\b.exe, not C:\App2\c.exe
 	CommandLine string // text the command line contains; this process and the ones that started it are skipped
 	Port        uint16 // listens on this TCP port, IPv4 or IPv6; clients connected to it don't count
+	// EnvName: a variable in its environment, its name compared as Windows does (case ignored; no = in it). Children
+	// inherit it, so a program started with MY_JOB=123 is found with what it started. This process and the ones that
+	// started it are skipped. A process whose environment can't be read doesn't match. Needs a 64-bit build on 64-bit
+	// Windows: from a 32-bit one the error is System. Added in 4.0.0-beta.24.
+	EnvName string
+	// EnvValue, with EnvName: only where the variable has exactly this value (case counts).
+	EnvValue string
 
 	// All: KillMatching signals every process that matches; without it, several are refused (SeveralMatches), as the
 	// command line's --all.

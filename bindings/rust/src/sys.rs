@@ -74,6 +74,8 @@ pub struct wk_match {
     pub path: *const u16,
     pub directory: *const u16,
     pub command_line: *const u16,
+    pub env_name: *const u16, // added in 4.0.0-beta.24, as part of the 4.0 layout
+    pub env_value: *const u16,
 }
 
 #[repr(C)]

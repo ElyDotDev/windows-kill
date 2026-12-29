@@ -111,6 +111,8 @@ class _Match(ctypes.Structure):
         ("path", ctypes.c_wchar_p),
         ("directory", ctypes.c_wchar_p),
         ("command_line", ctypes.c_wchar_p),
+        ("env_name", ctypes.c_wchar_p),
+        ("env_value", ctypes.c_wchar_p),
     ]
 
 
@@ -561,12 +563,14 @@ def _match(
     path: str | None,
     directory: str | None,
     command_line: str | None,
+    env_name: str | None,
+    env_value: str | None,
     port: int,
     all_matches: bool,
     allow_unknown_ancestors: bool,
 ) -> _Match:
     flags = (_MATCH_ALL if all_matches else 0) | (_MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0)
-    return _Match(ctypes.sizeof(_Match), flags, port, name, path, directory, command_line)
+    return _Match(ctypes.sizeof(_Match), flags, port, name, path, directory, command_line, env_name, env_value)
 
 
 def open_matching(
@@ -574,13 +578,15 @@ def open_matching(
     path: str | None,
     directory: str | None,
     command_line: str | None,
+    env_name: str | None,
+    env_value: str | None,
     port: int,
     allow_unknown_ancestors: bool,
 ) -> tuple[int, list[tuple[int, int]], int]:
     """wk_open_matching with WK_MATCH_ALL: (status, [(pid, handle)], unopened). The handles are held; close_handle
     each."""
     lib = library()
-    match = _match(name, path, directory, command_line, port, True, allow_unknown_ancestors)
+    match = _match(name, path, directory, command_line, env_name, env_value, port, True, allow_unknown_ancestors)
     count, unopened = ctypes.c_uint32(), ctypes.c_uint32()
     capacity = 16
     for attempt in range(5):
@@ -603,6 +609,8 @@ def send_matching(
     path: str | None,
     directory: str | None,
     command_line: str | None,
+    env_name: str | None,
+    env_value: str | None,
     port: int,
     all_matches: bool,
     allow_unknown_ancestors: bool,
@@ -617,7 +625,7 @@ def send_matching(
     """wk_send_matching: the matches, each sent the signal through the handle the search holds. The entries come
     with WK_ERR_SEVERAL_MATCHES too: they say which processes match."""
     lib = library()
-    match = _match(name, path, directory, command_line, port, all_matches, allow_unknown_ancestors)
+    match = _match(name, path, directory, command_line, env_name, env_value, port, all_matches, allow_unknown_ancestors)
     opts = _options(methods, flags, close_end_ms)
     wait = _wait_options(wait_ms, force_after_ms)
     native = cancel.native if cancel is not None else None

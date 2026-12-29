@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -265,6 +266,35 @@ void test_rejects_short_options_struct() {
     CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
 }
 
+/* The environment block parser: names as Windows compares them, exact values, the first entry, a cut-off block. */
+void test_env_block_match() {
+    using wk::core::env_block_match;
+    const wchar_t block[] = L"=C:=C:\\dir\0Path=C:\\Windows\0MY_JOB=123\0my_job=456\0ODD\0EMPTY=\0\0";
+    const std::size_t n = sizeof(block) / sizeof(wchar_t) - 1; /* without the literal's own NUL */
+    CHECK(env_block_match(block, n, L"MY_JOB", L"123") == 1);
+    CHECK(env_block_match(block, n, L"my_Job", L"123") == 1); /* case ignored in the name */
+    CHECK(env_block_match(block, n, L"MY_JOB", L"456") == 0); /* the first entry of a name is the one */
+    CHECK(env_block_match(block, n, L"MY_JOB", nullptr) == 1);
+    CHECK(env_block_match(block, n, L"MY_JOB", L"12") == 0);
+    CHECK(env_block_match(block, n, L"MY_JOB", L"1234") == 0);
+    CHECK(env_block_match(block, n, L"Path", L"c:\\windows") == 0); /* case counts in the value */
+    CHECK(env_block_match(block, n, L"=C:", nullptr) == 1);
+    CHECK(env_block_match(block, n, L"C:", nullptr) == 0);
+    CHECK(env_block_match(block, n, L"ODD", nullptr) == 0); /* no = in it: no variable */
+    CHECK(env_block_match(block, n, L"EMPTY", nullptr) == 1);
+    CHECK(env_block_match(block, n, L"EMPTY", L"x") == 0);
+    CHECK(env_block_match(block, n, L"NOPE", nullptr) == 0);
+    CHECK(env_block_match(block, n - 1, L"NOPE", nullptr) == -1); /* no terminator */
+    CHECK(env_block_match(block, 12, L"NOPE", nullptr) == -1);    /* cut in an entry */
+    CHECK(env_block_match(block, 12, L"=C:", nullptr) == 1);      /* known before the cut */
+    CHECK(env_block_match(block, 0, L"NOPE", nullptr) == -1);
+    CHECK(env_block_match(L"\0", 1, L"NOPE", nullptr) == 0); /* an empty environment */
+#if defined(_WIN32)
+    const wchar_t accented[] = L"caf\u00e9=1\0\0";
+    CHECK(env_block_match(accented, 7, L"CAF\u00c9", L"1") == 1); /* Windows' case table, past ASCII */
+#endif
+}
+
 /* wk_open_matching refuses bad arguments the same way on every platform, and clears its outputs. */
 void test_open_matching_arguments() {
     std::uint32_t count = 7;
@@ -291,7 +321,21 @@ void test_open_matching_arguments() {
         bad.*field = L"";
         CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     }
-    for (const std::uint32_t size : {4u, 6u, WK_MATCH_SIZE_4_0 - 4u, WK_MATCH_SIZE_4_0 + 2u, 4100u}) {
+    bad = m;
+    bad.env_name = L"WK_X";
+    bad.env_value = L""; /* empty, as for every text field */
+    CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    bad.env_value = nullptr;
+    for (const wchar_t* name : {L"", L"A=B", L"=C:"}) { /* empty, or an = in it */
+        bad.env_name = name;
+        CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
+    bad = m;
+    bad.env_value = L"1"; /* a value without a name */
+    CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    /* The sizes refused include beta.22's and beta.23's, before env_name and env_value. */
+    for (const std::uint32_t size : {4u, 6u, WK_MATCH_SIZE_4_0 - 4u, WK_MATCH_SIZE_4_0 + 2u, 4100u,
+                                     static_cast<std::uint32_t>(sizeof(void*) == 8 ? 48u : 28u)}) {
         bad = m;
         bad.struct_size = size;
         CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
@@ -313,6 +357,16 @@ void test_open_matching_arguments() {
     CHECK(wk_open_matching(&m, handles, 2, &count, &unopened) == WK_OK && count == 0 && unopened == 0);
 #else
     CHECK(wk_open_matching(&larger.match, nullptr, 0, &count, nullptr) == WK_ERR_SYSTEM);
+#endif
+    wk_match by_env{};
+    by_env.env_name = L"WK_NO_SUCH_VARIABLE_ANYWHERE";
+    by_env.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS;
+#if defined(_WIN32)
+    CHECK(wk_open_matching(&by_env, nullptr, 0, &count, &unopened) ==
+              (wk::core::self_is_wow64() ? WK_ERR_SYSTEM : WK_OK) &&
+          count == 0 && unopened == 0);
+#else
+    CHECK(wk_open_matching(&by_env, nullptr, 0, &count, &unopened) == WK_ERR_SYSTEM);
 #endif
 
     /* wk_send_matching: the search's argument rules, then wk_send_wait's; result and entries required. */
@@ -345,12 +399,13 @@ void test_open_matching_arguments() {
 
 #if defined(_WIN32)
 /* Runs a copy of this test at `exe` in its sleeping mode (--target), with `extra` after it. */
-bool start_copy(const std::wstring& exe, const std::wstring& extra, PROCESS_INFORMATION& child) {
+bool start_copy(const std::wstring& exe, const std::wstring& extra, PROCESS_INFORMATION& child,
+                DWORD flags = CREATE_NO_WINDOW) {
     std::wstring command = L"\"" + exe + L"\" --target " + extra;
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
-    return CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                          &startup, &child) != FALSE;
+    return CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &startup,
+                          &child) != FALSE;
 }
 
 /* wk_open_matching with `m`, the PIDs it found in `pids`; the handles are closed. */
@@ -2657,6 +2712,235 @@ void test_trace_threads() {
     CHECK(one.lines + two.lines + on_stderr == kThreads * kSends * 3);
 }
 
+#if defined(_WIN32)
+/*
+ * This process's own Environment and EnvironmentSize, read at the offsets environment_match reads another process's
+ * at: the size must cover the block, also once SetEnvironmentVariableW has made it larger (and moved it).
+ */
+void check_own_environment_size(const std::wstring& var) {
+    using QueryFn = LONG(WINAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+    struct Basic {
+        LONG exit_status;
+        void* peb;
+        ULONG_PTR affinity;
+        LONG base_priority;
+        ULONG_PTR pid;
+        ULONG_PTR parent_pid;
+    };
+    const auto query =
+        wk::common::function_cast<QueryFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess"));
+    Basic info{};
+    CHECK(query != nullptr && query(GetCurrentProcess(), 0, &info, sizeof(info), nullptr) >= 0);
+    if (info.peb == nullptr) {
+        return;
+    }
+    constexpr bool wide = sizeof(void*) == 8;
+    const auto check = [&](const char* when) {
+        const unsigned char* parameters = nullptr;
+        std::memcpy(&parameters, static_cast<const unsigned char*>(info.peb) + (wide ? 0x20 : 0x10),
+                    sizeof(parameters));
+        const wchar_t* environment = nullptr;
+        std::size_t size = 0;
+        std::memcpy(&environment, parameters + (wide ? 0x80 : 0x48), sizeof(environment));
+        std::memcpy(&size, parameters + (wide ? 0x3F0 : 0x290), sizeof(size));
+        std::size_t used = 1;
+        while (environment[used] != L'\0' || environment[used - 1] != L'\0') {
+            ++used;
+        }
+        used = (used + 1) * sizeof(wchar_t);
+        if (size < used) {
+            std::fprintf(stderr, "EnvironmentSize %zu, block %zu bytes (%s)\n", size, used, when);
+        }
+        CHECK(size >= used);
+    };
+    check("at the start");
+    const std::wstring large(100000, L'x'); /* past the room the block had */
+    CHECK(SetEnvironmentVariableW(var.c_str(), large.c_str()));
+    check("after SetEnvironmentVariableW");
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+}
+
+/*
+ * A search by environment, on copies of this test that inherit a variable of this run's: one plain, one still
+ * suspended (its parameters as CreateProcess left them), one in a console of its own (whose host has the variable
+ * too, and is never returned), one with another value, one that can be opened but not read. Never this process,
+ * which has the variable as they start. Only the copies are ended.
+ */
+void test_open_matching_environment() {
+    const std::wstring var =
+        L"WK_TEST_ENV_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    std::vector<std::uint32_t> pids;
+    wk_match m{};
+    m.env_name = var.c_str();
+    if (wk::core::self_is_wow64()) {
+        CHECK(match_pids(m, pids) == WK_ERR_SYSTEM); /* a 32-bit process can't read 64-bit ones */
+        return;
+    }
+    check_own_environment_size(var);
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const std::wstring self_name = std::wstring(self).substr(std::wstring(self).find_last_of(L'\\') + 1);
+    PROCESS_INFORMATION plain{};
+    PROCESS_INFORMATION suspended{};
+    PROCESS_INFORMATION console{};
+    PROCESS_INFORMATION other{};
+    PROCESS_INFORMATION locked{};
+    CHECK(SetEnvironmentVariableW(var.c_str(), L"job-1"));
+    CHECK(match_pids(m, pids) == WK_OK && pids.empty()); /* this process has it: skipped, not refused */
+    bool ready = start_copy(self, L"", plain) &&
+                 start_copy(self, L"", suspended, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                 start_copy(self, L"", console, CREATE_NEW_CONSOLE);
+    /* Query and wait only: no PROCESS_VM_READ, unless this process may open anything (SeDebugPrivilege). */
+    ready = ready && start_locked_target(L"D:(A;;0x101000;;;WD)", locked);
+    ready = ready && SetEnvironmentVariableW(var.c_str(), L"job-2") && start_copy(self, L"", other);
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+    CHECK(ready);
+    const auto sorted = [](std::vector<std::uint32_t> list) {
+        std::sort(list.begin(), list.end());
+        return list;
+    };
+    if (ready) {
+        Sleep(500);
+        const HANDLE probe = OpenProcess(PROCESS_VM_READ, FALSE, locked.dwProcessId);
+        const bool locked_readable = probe != nullptr;
+        if (probe != nullptr) {
+            CloseHandle(probe);
+        }
+        std::vector<std::uint32_t> job1 = {plain.dwProcessId, suspended.dwProcessId, console.dwProcessId};
+        if (locked_readable) {
+            job1.push_back(locked.dwProcessId);
+        }
+        job1 = sorted(job1);
+        m.env_value = L"job-1";
+        const wk_status status = match_pids(m, pids);
+        CHECK(status == WK_OK && sorted(pids) == job1);
+        if (status != WK_OK || sorted(pids) != job1) {
+            std::printf("environment search: status %d, found", static_cast<int>(status));
+            for (const std::uint32_t pid : pids) {
+                std::printf(" %u", pid);
+            }
+            std::printf("; copies %lu %lu %lu, locked %lu\n", plain.dwProcessId, suspended.dwProcessId,
+                        console.dwProcessId, locked.dwProcessId);
+        }
+        std::wstring upper = var;
+        for (wchar_t& c : upper) {
+            c = static_cast<wchar_t>(c >= L'a' && c <= L'z' ? c - L'a' + L'A' : c);
+        }
+        m.env_name = upper.c_str(); /* case ignored in the name */
+        CHECK(match_pids(m, pids) == WK_OK && sorted(pids) == job1);
+        m.env_name = var.c_str();
+        m.env_value = L"JOB-1"; /* case counts in the value */
+        CHECK(match_pids(m, pids) == WK_OK && pids.empty());
+        m.env_value = L"job";
+        CHECK(match_pids(m, pids) == WK_OK && pids.empty());
+        m.env_value = L"job-2";
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == other.dwProcessId);
+        m.env_value = nullptr;
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == job1.size() + 1);
+        /* With the name too: this process runs the same program, and is skipped, not refused; the locked copy counts
+           in unopened, as it matches the name but can't be read. */
+        m.env_value = L"job-1";
+        m.name = self_name.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && sorted(pids) == job1);
+        std::uint32_t count = 0;
+        std::uint32_t unopened = 0;
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, &unopened) == WK_OK && count == job1.size() &&
+              unopened == (locked_readable ? 0u : 1u));
+        /* A handle returned has what the header promises, not PROCESS_VM_READ. */
+        void* handles[8] = {};
+        CHECK(wk_open_matching(&m, handles, 8, &count, nullptr) == WK_OK && count == job1.size());
+        for (std::uint32_t i = 0; i < count && i < 8; ++i) {
+            wchar_t probe_byte = 0;
+            SIZE_T got = 0;
+            CHECK(ReadProcessMemory(handles[i], reinterpret_cast<LPCVOID>(0x10000), &probe_byte, sizeof(probe_byte),
+                                    &got) == FALSE &&
+                  GetLastError() == ERROR_ACCESS_DENIED);
+        }
+        wk_close_handles(handles, count < 8 ? count : 8);
+    }
+    for (PROCESS_INFORMATION* child : {&plain, &suspended, &console, &other, &locked}) {
+        if (child->hProcess != nullptr) {
+            TerminateProcess(child->hProcess, 0);
+            WaitForSingleObject(child->hProcess, 5000);
+            CloseHandle(child->hThread);
+            CloseHandle(child->hProcess);
+        }
+    }
+}
+
+/* Writes `size` into a child's RTL_USER_PROCESS_PARAMETERS.EnvironmentSize, at the offsets environment_match reads. */
+bool set_environment_size(HANDLE child, SIZE_T size) {
+    using QueryFn = LONG(WINAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+    struct Basic {
+        LONG exit_status;
+        void* peb;
+        ULONG_PTR affinity;
+        LONG base_priority;
+        ULONG_PTR pid;
+        ULONG_PTR parent_pid;
+    };
+    const auto query =
+        wk::common::function_cast<QueryFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess"));
+    Basic info{};
+    constexpr bool wide = sizeof(void*) == 8;
+    std::uintptr_t parameters = 0;
+    return query != nullptr && query(child, 0, &info, sizeof(info), nullptr) >= 0 &&
+           ReadProcessMemory(child, static_cast<const unsigned char*>(info.peb) + (wide ? 0x20 : 0x10), &parameters,
+                             sizeof(parameters), nullptr) &&
+           WriteProcessMemory(child, reinterpret_cast<void*>(parameters + (wide ? 0x3F0 : 0x290)), &size, sizeof(size),
+                              nullptr);
+}
+
+/*
+ * The EnvironmentSize edges, on suspended copies of this test whose size is rewritten before they run: 0 (some
+ * processes have none), read page by page up to the block's end, and found; past the 4 MiB cap, unreadable, which
+ * counts in unopened with a name. Only the copies are ended.
+ */
+void test_open_matching_environment_size() {
+    if (wk::core::self_is_wow64()) {
+        return; /* refused before any read: test_open_matching_environment */
+    }
+    const std::wstring var =
+        L"WK_TEST_ENV_SIZE_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const std::wstring self_name = std::wstring(self).substr(std::wstring(self).find_last_of(L'\\') + 1);
+    PROCESS_INFORMATION unsized{};
+    PROCESS_INFORMATION oversized{};
+    CHECK(SetEnvironmentVariableW(var.c_str(), L"edge"));
+    const bool ready = start_copy(self, L"", unsized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       start_copy(self, L"", oversized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       set_environment_size(unsized.hProcess, 0) &&
+                       set_environment_size(oversized.hProcess, (SIZE_T{4} << 20) + 2);
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+    CHECK(ready);
+    if (ready) {
+        wk_match m{};
+        m.env_name = var.c_str();
+        m.env_value = L"edge";
+        std::vector<std::uint32_t> pids;
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == unsized.dwProcessId);
+        m.name = self_name.c_str();
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
+        std::uint32_t count = 0;
+        std::uint32_t unopened = 0;
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, &unopened) == WK_OK && count == 1 && unopened == 1);
+    }
+    for (PROCESS_INFORMATION* child : {&unsized, &oversized}) {
+        if (child->hProcess != nullptr) {
+            TerminateProcess(child->hProcess, 0);
+            WaitForSingleObject(child->hProcess, 5000);
+            CloseHandle(child->hThread);
+            CloseHandle(child->hProcess);
+        }
+    }
+}
+#else
+void test_open_matching_environment() {}
+void test_open_matching_environment_size() {}
+#endif
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -2715,8 +2999,11 @@ int main(int argc, char** argv) {
     test_options_unknown_tail();
     test_open_descendants_arguments();
     test_tree_ok();
+    test_env_block_match();
     test_open_matching_arguments();
     test_open_matching_finds();
+    test_open_matching_environment();
+    test_open_matching_environment_size();
     test_every_status_has_text();
     test_newer_library_older_caller();
     test_wait_struct_sizes();

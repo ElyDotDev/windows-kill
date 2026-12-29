@@ -215,6 +215,8 @@ test(
         script,
         installed(),
         join(targets, arch, 'wk_scenario_target.exe'),
+        // A 32-bit Node on 64-bit Windows runs the command 32-bit: a search by --env is refused there.
+        ...(process.arch === 'ia32' && process.env.PROCESSOR_ARCHITEW6432 ? ['-Wow64'] : []),
       ],
       { encoding: 'utf8', timeout: 240000, env: targetEnv() },
     );
