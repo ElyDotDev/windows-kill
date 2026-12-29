@@ -2119,6 +2119,14 @@ void test_system_pid_refused() {
                   WK_ERR_INVALID_ARGUMENT &&
               entries == nullptr);
         CHECK(wk_open_descendants_handle(system, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+        /* System is what a look at the handle tells: after the cancel (see wk_cancel), as for any other handle. */
+        wk_cancel* cancel = wk_cancel_create();
+        CHECK(cancel != nullptr);
+        wk_cancel_set(cancel);
+        CHECK(wk_send_wait_handle(system, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
+        CHECK(wk_send_tree_handle(system, WK_SIGINT, nullptr, nullptr, cancel, &entries, &t) == WK_ERR_CANCELLED &&
+              entries == nullptr);
+        wk_cancel_free(cancel);
         CloseHandle(system);
     } else {
         std::printf("System handle: skipped, this process can't open PID 4\n");
