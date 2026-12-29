@@ -98,6 +98,17 @@ test('argument checks', async () => {
   });
 });
 
+test('searches check the port and the text before the platform', async () => {
+  for (const port of [-1, 65536, 2 ** 32, 2 ** 32 + 80, 1.5]) {
+    assert.throws(() => wk.find({ port }), { code: 'ERR_OUT_OF_RANGE', message: /0 to 65535 \(0: any\)/ });
+  }
+  for (const key of ['name', 'path', 'directory', 'commandLine']) {
+    assert.throws(() => wk.find({ [key]: 'a.exe\0b' }), { code: 'ERR_INVALID_ARG_TYPE', message: /NUL/ });
+  }
+  await assert.rejects(wk.killMatching({ name: 'a.exe', port: 2 ** 32 }, 'SIGKILL'), { code: 'ERR_OUT_OF_RANGE' });
+  assert.throws(() => wk.killMatchingSync({ name: 'a.exe\0b' }, 'SIGKILL'), { code: 'ERR_INVALID_ARG_TYPE' });
+});
+
 // The same call without the option fails the same way: false changes nothing.
 test('killTree accepts allowConsoleWide: false and closeEndsProcess: false', async () => {
   const code = isWindows ? 'ESRCH' : 'ENOTSUP';

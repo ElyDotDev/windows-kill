@@ -288,6 +288,19 @@ class ProcessKillerTest {
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(1L << 32, Signal.INT));
     }
 
+    /** C would read a search text only up to a NUL, and match more than asked. */
+    @Test
+    void searchTextWithANulIsRefusedBeforeAnythingLoads() {
+        for (ProcessMatch match : Arrays.asList(
+                ProcessMatch.create().name("a.exe\0b"),
+                ProcessMatch.create().path("C:\\a.exe\0b"),
+                ProcessMatch.create().directory("C:\\App\0b"),
+                ProcessMatch.create().commandLine("a\0b"))) {
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.find(match));
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
+        }
+    }
+
     /** From the call itself, not in the future: a caller who never looks at that would miss the mistake. */
     @Test
     void asyncCallsThrowWrongArgumentsAtOnce() {

@@ -212,21 +212,21 @@ function Send-ProcessSignal {
         [Parameter(Mandatory = $true, Position = 0, ValueFromPipeline = $true, ValueFromPipelineByPropertyName = $true, ParameterSetName = 'Id')]
         [ValidateRange(1, [uint32]::MaxValue)]
         [uint32[]]$Id,
-        # The search's texts go to the command line in quotes: none may hold one.
+        # The search's texts go to the command line in quotes: none may hold one, or a NUL, which would end it there.
         [Parameter(ParameterSetName = 'Match')]
-        [ValidatePattern('^[^"]+$')]
+        [ValidatePattern('^[^"\x00]+$')]
         [string]$Name,
         [Parameter(ParameterSetName = 'Match')]
         [ValidateRange(1, 65535)]
         [int]$Port,
         [Parameter(ParameterSetName = 'Match')]
-        [ValidatePattern('^[^"]+$')]
+        [ValidatePattern('^[^"\x00]+$')]
         [string]$Path,
         [Parameter(ParameterSetName = 'Match')]
-        [ValidatePattern('^[^"]+$')]
+        [ValidatePattern('^[^"\x00]+$')]
         [string]$Directory,
         [Parameter(ParameterSetName = 'Match')]
-        [ValidatePattern('^[^"]+$')]
+        [ValidatePattern('^[^"\x00]+$')]
         [string]$CommandLine,
         [Parameter(ParameterSetName = 'Match')]
         [switch]$All,

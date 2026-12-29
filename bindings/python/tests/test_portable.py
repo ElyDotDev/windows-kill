@@ -1270,6 +1270,38 @@ def test_the_break_fallback_flag_and_note_match_the_header() -> None:
     assert not _api._from_native(flagged, _native.Outcome(pid=4)).sent_break
 
 
+@pytest.mark.parametrize("port", [-1, 65536, 2**32, 2**32 + 80])
+def test_searches_refuse_a_port_out_of_range(port: int) -> None:
+    # c_uint32 would wrap it: 2**32 + 80 would search port 80, and 2**32 any port
+    with pytest.raises(ValueError, match="0 to 65535"):
+        wk.find(port=port)
+    with pytest.raises(ValueError, match="0 to 65535"):
+        wk.kill_matching("SIGKILL", name="a.exe", port=port, all=True)
+
+
+@pytest.mark.parametrize("field", ["name", "path", "directory", "command_line"])
+def test_searches_refuse_text_with_nul(field: str) -> None:
+    texts: dict[str, Any] = {field: "a.exe\0b"}
+    with pytest.raises(ValueError, match="NUL"):  # C would read up to it and match more
+        wk.find(**texts)
+    with pytest.raises(ValueError, match="NUL"):
+        wk.kill_matching("SIGKILL", all=True, **texts)
+
+
+def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    def open_matching(*args: Any) -> tuple[int, list[tuple[int, int]], int]:
+        seen.append(args[4])
+        return 0, [], 0
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "open_matching", open_matching)
+    assert wk.find(name="a.exe", port=0) == []
+    assert wk.find(port=65535) == []
+    assert seen == [0, 65535]
+
+
 def _stop_service_awaited(name: str, **options: Any) -> wk.StopServiceResult:
     return asyncio.run(wk.stop_service_async(name, **options))
 
