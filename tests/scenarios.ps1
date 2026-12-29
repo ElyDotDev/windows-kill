@@ -1,7 +1,8 @@
 # Runs tests/vectors/scenarios.json against the CLI: each scenario's target is started by wk_scenario_target.exe,
 # signaled with windows-kill.exe --json, and the result and exit code compared. Exit code: the failures.
-# Usage: scenarios.ps1 <windows-kill.exe> <wk_scenario_target.exe> [-Only <regex of scenario names>]
-param([Parameter(Mandatory)] [string] $Cli, [Parameter(Mandatory)] [string] $Target, [string] $Only = '')
+# Usage: scenarios.ps1 <windows-kill.exe> <wk_scenario_target.exe> [-Only <regex of scenario names>] [-Wow64]
+# -Wow64: the CLI is a script (npm's windows-kill.cmd) that runs 32-bit on 64-bit Windows; an exe is read instead.
+param([Parameter(Mandatory)] [string] $Cli, [Parameter(Mandatory)] [string] $Target, [string] $Only = '', [switch] $Wow64)
 
 # Stop on a missing or broken file (only here: script-wide, 5.1 would also stop on the CLI's stderr lines).
 $vectors = Get-Content (Join-Path $PSScriptRoot 'vectors/scenarios.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
@@ -12,7 +13,9 @@ if ($scenarios.Count -eq 0 -or @($scenarios | Where-Object { -not $_.name }).Cou
 if ($Only) { $scenarios = @($scenarios | Where-Object { $_.name -match $Only }) }
 # A 32-bit windows-kill.exe on 64-bit Windows: a match is refused there (the scenarios' wow64).
 $bytes = [IO.File]::ReadAllBytes($Cli)
-$cliWow64 = [Environment]::Is64BitOperatingSystem -and [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4) -eq 0x14C
+$isExe = $bytes.Length -ge 0x40 -and $bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A # MZ
+$cliWow64 = $Wow64 -or ($isExe -and [Environment]::Is64BitOperatingSystem -and
+    [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4) -eq 0x14C)
 $failures = 0
 $started = @()
 foreach ($s in $scenarios) {
