@@ -11,7 +11,8 @@
  *      (environment_match), and the handle returned without that right.
  *   4. If a match is this process, an ancestor, PID 0 or 4, nothing is returned (WK_ERR_PROTECTED_MATCH). A search by
  *      command line or environment skips this process and its ancestors instead: the search text is in their command
- *      lines, and the variable usually in their environments. A search by environment skips console hosts too.
+ *      lines, and the variable usually in their environments. A search by environment skips console hosts too: by the
+ *      listing's name, then by the path read through the handle, as a console host may have taken a listed PID.
  *
  * The walk in 1 ends early under Git Bash, MSYS2 and Cygwin, which start a program through a process that exits soon
  * after: see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS in windows_kill.h.
@@ -240,23 +241,26 @@ Held held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint
     if (c.port != 0 && !contains_pid(listening, GetProcessId(process))) {
         return Held::No;
     }
-    if (!c.name.empty() || !c.path.empty() || !c.directory.empty()) {
-        std::wstring path;
-        if (!image_path(process, path)) {
-            return Held::No;
-        }
-        const std::size_t slash = path.find_last_of(L'\\');
-        const std::wstring exe = slash == std::wstring::npos ? path : path.substr(slash + 1);
-        if ((!c.name.empty() && !same_text(exe, c.name)) || (!c.path.empty() && !same_text(path, c.path)) ||
-            (!c.directory.empty() &&
-             (path.size() <= c.directory.size() ||
-              !same_text(path.data(), c.directory.size(), c.directory.data(), c.directory.size())))) {
-            return Held::No;
-        }
-    }
     if (!c.command_line.empty()) {
         std::wstring text;
         if (!wk::core::process_command_line(process, text) || !contains_text(text, c.command_line)) {
+            return Held::No;
+        }
+    }
+    if (!c.name.empty() || !c.path.empty() || !c.directory.empty() || !c.env_name.empty()) {
+        std::wstring path;
+        if (!image_path(process, path)) {
+            /* Read only for the console host check: counted as an environment that can't be read is. */
+            return c.name.empty() && c.path.empty() && c.directory.empty() ? Held::Unreadable : Held::No;
+        }
+        const std::size_t slash = path.find_last_of(L'\\');
+        const std::wstring exe = slash == std::wstring::npos ? path : path.substr(slash + 1);
+        /* The listing's name was another process's if a console host has taken its PID since. */
+        if ((!c.env_name.empty() && is_console_host(exe)) || (!c.name.empty() && !same_text(exe, c.name)) ||
+            (!c.path.empty() && !same_text(path, c.path)) ||
+            (!c.directory.empty() &&
+             (path.size() <= c.directory.size() ||
+              !same_text(path.data(), c.directory.size(), c.directory.data(), c.directory.size())))) {
             return Held::No;
         }
     }

@@ -795,7 +795,9 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
 #define WK_MATCH_ALL 0x00000002u
 
 /* sizeof(wk_match) in 4.0, the layout struct_size 0 asks for: its pointers make it 36 bytes in a 32-bit program and 64
-   in a 64-bit one (28 and 48 before 4.0.0-beta.24, which added env_name and env_value). */
+   in a 64-bit one (28 and 48 before 4.0.0-beta.24, which added env_name and env_value). struct_size 0 means the 4.0
+   size of the library loaded at run time, which matches your header only when both come from the same version: rebuild
+   a program built against 4.0.0-beta.22 or beta.23, or pass its real sizeof (refused), or the library reads past it. */
 #define WK_MATCH_SIZE_4_0 (sizeof(void*) == 8 ? 64u : 36u)
 
 typedef struct wk_match {
@@ -840,6 +842,8 @@ typedef struct wk_match {
      * `port`. A console host (conhost.exe, OpenConsole.exe) has the environment of the program that made its console,
      * and signaling it would end that console: never returned by a search with env_name. A 32-bit process on 64-bit
      * Windows can't read 64-bit processes' memory: a search with env_name from it is WK_ERR_SYSTEM; use a 64-bit build.
+     * A process that changes its environment while it is read may be seen before or after the change, or as a mix of
+     * the two: that affects only whether it matches, never memory safety.
      * The library never prints or returns what it reads. A value given on a command line (windows-kill --env=, or the
      * PowerShell module, which runs it) can be seen by other programs on the machine: search by a variable that holds
      * no secret. Added in 4.0.0-beta.24.
@@ -936,7 +940,10 @@ WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
  */
 #define WK_WAIT_OPTIONS_SIZE_4_0 16u
 #define WK_PROCESS_RESULT_SIZE_4_0 40u
-#define WK_TREE_RESULT_SIZE_4_0 28u /* 24 before 4.0.0-beta.24, which added ok */
+/* 24 before 4.0.0-beta.24, which added ok. struct_size 0 means the 4.0 size of the library loaded at run time, which
+   matches your header only when both come from the same version: rebuild a program built against 4.0.0-beta.22 or
+   beta.23, or pass its real sizeof (refused), or the library writes past it. */
+#define WK_TREE_RESULT_SIZE_4_0 28u
 
 typedef struct wk_wait_options {
     /*
@@ -985,8 +992,8 @@ typedef struct wk_process_result {
  * WK_ERR_INVALID_ARGUMENT, with nothing sent, for bad wait options. wait NULL: no wait. cancel may be NULL.
  * wk_send_wait_handle takes a handle the caller holds (not closed), with the rights wk_send_handle needs
  * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, even without a wait) and PROCESS_TERMINATE to force, and refuses
- * the handles wk_send_handle refuses. Off Windows,
- * as wk_send, and nothing is waited for.
+ * the handles wk_send_handle refuses. Its result's pid is the handle's, read before the cancel is looked at, so a
+ * WK_ERR_CANCELLED result still carries it. Off Windows, as wk_send, and nothing is waited for.
  * With a wait or force_after_ms, the process is opened with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE (and
  * PROCESS_TERMINATE to force, or without it if that is refused): a process that refuses SYNCHRONIZE gets nothing, with
  * WK_ERR_PERMISSION and win32_error 5, where wk_send would send. A caller with SeDebugPrivilege turned on opens any
