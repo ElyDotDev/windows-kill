@@ -912,8 +912,8 @@ WK_API wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t c
  *   1. the arguments themselves (a PID, signal or options that can't be right, a NULL handle or INVALID_HANDLE_VALUE,
  *      no service name): WK_ERR_INVALID_ARGUMENT, cancel set or not;
  *   2. the cancel: if it is set, WK_ERR_CANCELLED, also when the process or service doesn't exist or can't be opened;
- *   3. the target, and what only a look at it tells: a handle that isn't a process's or lacks the access (for a
- *      tree, also one to the calling process), a service whose process force_after_ms can't end.
+ *   3. the target, and what only a look at it tells: a handle that isn't a process's, is System's or lacks the access
+ *      (for a tree, also one to the calling process), a service whose process force_after_ms can't end.
  * The cancel is looked at again right before the send.
  * wk_cancel_create returns NULL if it can't be made (GetLastError says why). Free it once no call uses it.
  */

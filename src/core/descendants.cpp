@@ -568,10 +568,13 @@ wk_status WK_CALL wk_open_descendants(uint32_t pid, void** handles, uint32_t cap
 wk_status WK_CALL wk_open_descendants_handle(void* process, void** handles, uint32_t capacity, uint32_t* count,
                                              uint32_t* unopened) {
     clear_outputs(count, unopened);
-    if (!wk::core::valid_handle(process) || !arguments_ok(handles, capacity, count)) {
+    if (!arguments_ok(handles, capacity, count) || !wk::core::valid_handle(process)) {
         return WK_ERR_INVALID_ARGUMENT;
     }
 #if defined(_WIN32)
+    if (GetProcessId(static_cast<HANDLE>(process)) == 4) {
+        return WK_ERR_INVALID_ARGUMENT; /* System, refused as its PID is */
+    }
     try {
         return open_descendants(static_cast<HANDLE>(process), handles, capacity, count, unopened);
     } catch (...) {
