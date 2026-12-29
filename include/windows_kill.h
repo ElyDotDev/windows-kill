@@ -867,8 +867,9 @@ WK_API wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles,
  * opened or sent. An ancestor started before the caller and still runs, so its PID can't name another process while
  * the caller runs; the other PIDs are only as good as when they were found (send through a held handle where you can).
  *
- * WK_ERR_INVALID_ARGUMENT for a NULL `pids` with `count` above 0, or a `flags` bit other than
- * WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; WK_ERR_SYSTEM if memory runs out, and off Windows.
+ * WK_ERR_INVALID_ARGUMENT, checked first, for a PID that isn't a multiple of 4 (Windows opens PID 5 as PID 4, and an
+ * ancestor's PID + 1 as that ancestor; every send refuses such a PID too), a NULL `pids` with `count` above 0, or a
+ * `flags` bit other than WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; WK_ERR_SYSTEM if memory runs out, and off Windows.
  */
 WK_API wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, uint32_t flags);
 

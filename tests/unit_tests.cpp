@@ -386,6 +386,8 @@ void test_open_matching_finds() {
     CHECK(wk_check_not_protected(others, 2, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH); /* 4, last */
     CHECK(wk_check_not_protected(others, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
     const std::uint32_t zero = 0;
+    const std::uint32_t self_plus_one = self_pid + 1; /* Windows would open this process */
+    CHECK(wk_check_not_protected(&self_plus_one, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_check_not_protected(&zero, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
     CHECK(wk_check_not_protected(nullptr, 0, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
 
@@ -1472,6 +1474,13 @@ void test_check_not_protected_arguments() {
     CHECK(wk_check_not_protected(nullptr, 1, 0) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_check_not_protected(&pid, 1, WK_MATCH_ALL) == WK_ERR_INVALID_ARGUMENT);
     CHECK(wk_check_not_protected(&pid, 1, 0x80000000u) == WK_ERR_INVALID_ARGUMENT);
+    /* Not a multiple of 4: Windows would open 1 to 3 as PID 0, and 5 as 4 (System). Refused before anything else. */
+    const std::uint32_t rounded[] = {1, 3, 5, kNoSuchPid + 1};
+    for (const std::uint32_t one : rounded) {
+        CHECK(wk_check_not_protected(&one, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
+    }
+    const std::uint32_t valid_then_rounded[] = {kNoSuchPid, 4, 5};
+    CHECK(wk_check_not_protected(valid_then_rounded, 3, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
 #if !defined(_WIN32)
     CHECK(wk_check_not_protected(&pid, 1, 0) == WK_ERR_SYSTEM);
 #endif

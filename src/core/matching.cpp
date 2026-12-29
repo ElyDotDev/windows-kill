@@ -478,6 +478,11 @@ wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, u
     if ((count != 0 && pids == nullptr) || (flags & ~WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) != 0) {
         return WK_ERR_INVALID_ARGUMENT;
     }
+    for (uint32_t i = 0; i < count; ++i) {
+        if ((pids[i] & 3u) != 0) { /* Windows opens PID 5 as 4, and an ancestor's PID + 1 as that ancestor */
+            return WK_ERR_INVALID_ARGUMENT;
+        }
+    }
 #if defined(_WIN32)
     try {
         /* No handle needed: an ancestor started before this process and still runs, so its PID names no other. */
