@@ -456,11 +456,12 @@ std::vector<unsigned long> matches_of(const std::string& out) {
     const char* p = out.c_str() + at + 11;
     while (*p != ']' && *p != '\0') {
         char* end = nullptr;
-        pids.push_back(std::strtoul(p, &end, 10));
-        p = *end == ',' ? end + 1 : end;
-        if (end == nullptr || (*end != ',' && *end != ']')) {
-            break;
+        const unsigned long pid = std::strtoul(p, &end, 10);
+        if (end == p || (*end != ',' && *end != ']')) {
+            break; /* no digits, or not a list of numbers */
         }
+        pids.push_back(pid);
+        p = *end == ',' ? end + 1 : end;
     }
     std::sort(pids.begin(), pids.end());
     return pids;
