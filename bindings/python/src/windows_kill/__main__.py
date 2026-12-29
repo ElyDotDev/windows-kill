@@ -755,7 +755,7 @@ def _main(argv: Sequence[str] | None) -> int:
             )
         if force_after_ms is not None:
             if wait_ms is None:
-                wait_ms = force_after_ms + 5000  # as the library's default, past --wait's one-hour cap
+                wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
             elif wait_ms < force_after_ms:
                 return _usage("--wait can't be less than --force-after.")
         return _run_service(service, wait_ms, force_after_ms, options, as_json)
@@ -801,7 +801,7 @@ def _main(argv: Sequence[str] | None) -> int:
         if sig == "SIGKILL":
             return _usage("--force-after doesn't apply to -SIGKILL.")
         if wait_ms is None:
-            wait_ms = force_after_ms + 5000  # as the library's default, past the one-hour cap of --wait itself
+            wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
         elif wait_ms < force_after_ms:
             return _usage("--wait can't be less than --force-after.")
         options["force_after"] = force_after_ms / 1000

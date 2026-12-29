@@ -1613,6 +1613,10 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
     assert main(["-SIGINT", "--force-after=100", "1236"]) == 0  # a wait 5 s past the force, as the C tool's
     assert calls[-1]["force_after"] == 0.1
     assert calls[-1]["wait"] == 5.1
+    # At most an hour, as --wait: MS + 5000 up to 3595000, then 3600000.
+    for force_ms, wait in ((3594999, 3599.999), (3595000, 3600.0), (3595001, 3600.0), (3600000, 3600.0)):
+        assert main(["-SIGINT", f"--force-after={force_ms}", "1236"]) == 0
+        assert calls[-1]["wait"] == wait
     timeouts: list[float] = []
     monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
     assert main(["-SIGINT", "--helper-timeout=30000", "1236"]) == 0

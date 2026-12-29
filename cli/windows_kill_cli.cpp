@@ -1000,10 +1000,14 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
 
 /*
  * The library's option rules (wk_check_options), with the CLI's words for a refusal: false once one is printed. Else
- * wait_requested and wait_ms are the wait the send uses: --wait, or --force-after + 5000 without it.
+ * wait_requested and wait_ms are the wait the send uses: --wait, or --force-after + 5000 (at most 3600000) without it.
  */
 bool check_options(wk_signal sig, const wk_options* opts, uint32_t call, uint32_t tree_flags, bool& wait_requested,
                    unsigned long& wait_ms, long force_after_ms) {
+    if (!wait_requested && force_after_ms >= 0) { /* the default, capped as --wait is: at most an hour */
+        wait_ms = std::min(static_cast<unsigned long>(force_after_ms) + 5000, kMaxWaitMs);
+        wait_requested = true;
+    }
     const wk_wait_options wait{sizeof(wk_wait_options), wait_requested ? static_cast<uint32_t>(wait_ms) : WK_NO_WAIT,
                                force_after_ms >= 0 ? static_cast<uint32_t>(force_after_ms) : WK_NO_FORCE, tree_flags};
     wk_option_check check{sizeof(check), WK_OPTION_OK, WK_NO_WAIT};

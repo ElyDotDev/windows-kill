@@ -414,6 +414,9 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_explain_with_kill_force_after 1 ARGS --explain -SIGKILL --force-after=100 1236 EXPECT "--force-after doesn't apply to -SIGKILL")
     wk_cli_test(cli_explain_with_wait ${wk_explain_code} ARGS --explain -SIGINT --wait=200 --force-after=100 --json 4294967292
                 EXPECT "^\\{\"sent\":false,\"pid\":4294967292")
+    # The longest --force-after: its default wait, capped at 3600000 as --wait is, is not below it.
+    wk_cli_test(cli_explain_with_longest_force_after ${wk_explain_code} ARGS --explain -SIGINT --force-after=3600000 --json 4294967292
+                EXPECT "^\\{\"sent\":false,\"pid\":4294967292")
     # --helper-timeout: checked, then not used (explain starts no helper).
     wk_cli_test(cli_explain_with_helper_timeout ${wk_explain_code} ARGS --explain -SIGINT --helper-timeout=1000 --json 4294967292
                 EXPECT "^\\{\"sent\":false,\"pid\":4294967292")
