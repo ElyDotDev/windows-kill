@@ -894,7 +894,8 @@ jobs:
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
         run: mvn -B -ntp -P release -DskipTests deploy
-      # The files that mvn deploy built and uploaded, as it staged them for Central (the bundle it sent).
+      # The jars, the POM and their .asc signatures that mvn deploy built and uploaded, as it staged them for Central
+      # (the bundle it sent); not the checksum files beside them.
       # Maven builds and uploads in one command, so this comes after the upload.
       - name: Build provenance
         if: env.PUBLISH == 'true'
@@ -903,6 +904,7 @@ jobs:
           subject-path: |
             java/target/central-staging/**/*.jar
             java/target/central-staging/**/*.pom
+            java/target/central-staging/**/*.asc
 
   # The Go module has no registry and no install step: `go get` takes it from a tag. So the signed DLL and
   # helpers, as tested in `release`, go into bindings/go/bin on a commit of their own on the go-releases
