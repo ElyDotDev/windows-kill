@@ -212,6 +212,20 @@ bool process_command_line(void* process, std::wstring& out);
  */
 int env_block_match(const wchar_t* block, std::size_t length, const wchar_t* name, const wchar_t* value);
 
+/* The largest environment block read, in bytes: a larger one counts as unreadable. */
+constexpr std::size_t kEnvironmentCap = std::size_t{4} << 20;
+
+/* Fills `into` with the `bytes` bytes at `at` in the memory `context` stands for; false unless all of them are read. */
+using ReadMemoryFn = bool (*)(void* context, std::uintptr_t at, void* into, std::size_t bytes);
+
+/*
+ * The size in bytes, up to and with its \0\0, of the UTF-16 environment block at `address`, for a process whose
+ * EnvironmentSize isn't set: read by `read` a page at a time, none past a page's end before that page is needed and
+ * none past kEnvironmentCap bytes. Any address, an odd one too. 0 if a read fails or no \0\0 is found in those bytes.
+ * Portable.
+ */
+std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* context);
+
 /*
  * env_block_match on the environment of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION and
  * PROCESS_VM_READ), read from its memory: -1 if it can't be read (from a 32-bit process on 64-bit Windows, one whose

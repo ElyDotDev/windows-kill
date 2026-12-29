@@ -295,6 +295,69 @@ void test_env_block_match() {
 #endif
 }
 
+/* Memory for measure_env_block: UTF-16LE `bytes` at `base`, then 'x' up to `end`, past which a read fails. */
+struct FakeMemory {
+    std::uintptr_t base = 0;
+    std::uintptr_t end = 0;
+    std::vector<unsigned char> bytes;
+    std::size_t reads = 0;
+    bool crossed_page = false; /* a read went past a page's end */
+};
+
+bool read_fake(void* context, std::uintptr_t at, void* into, std::size_t size) {
+    FakeMemory& m = *static_cast<FakeMemory*>(context);
+    ++m.reads;
+    m.crossed_page = m.crossed_page || size == 0 || at % 4096 + size > 4096;
+    if (at < m.base || at + size > m.end) {
+        return false;
+    }
+    auto* out = static_cast<unsigned char*>(into);
+    for (std::size_t i = 0; i < size; ++i) {
+        const std::size_t offset = at - m.base + i;
+        out[i] = offset < m.bytes.size() ? m.bytes[offset] : static_cast<unsigned char>('x');
+    }
+    return true;
+}
+
+std::size_t measure_fake(const std::u16string& block, std::uintptr_t base, FakeMemory& m) {
+    m = FakeMemory{};
+    m.base = base;
+    m.end = base + (std::size_t{8} << 20);
+    for (const char16_t c : block) {
+        m.bytes.push_back(static_cast<unsigned char>(c & 0xFF));
+        m.bytes.push_back(static_cast<unsigned char>(c >> 8));
+    }
+    return wk::core::measure_env_block(base, read_fake, &m);
+}
+
+/* measure_env_block: the block's end found across pages, from an odd address too, and never a \0\0 out of step. */
+void test_measure_env_block() {
+    using namespace std::string_literals;
+    FakeMemory m;
+    const std::u16string two = u"A=1\0B=22\0\0"s;
+    CHECK(measure_fake(two, 0x10000, m) == 20);
+    CHECK(measure_fake(two, 0x10001, m) == 20);
+    CHECK(measure_fake(u"\0\0"s, 0x10001, m) == 4); /* an empty environment */
+    /* The last \0 cut by a page's end, at an odd address. */
+    CHECK(measure_fake(u"ABCDEF=\0\0"s, 0x10000 + 4096 - 15, m) == 18);
+    /* "1\0" then U+4100: four 0 bytes in a row, which a scan one byte out of step takes for the end. */
+    CHECK(measure_fake(u"A=1\0\u4100=2\0\0"s, 0x10000 + 4096 - 1, m) == 18);
+    /* Several pages, odd. */
+    const std::u16string long_block = u"V="s + std::u16string(5000, u'a') + u"\0\0"s;
+    CHECK(measure_fake(long_block, 0x20003, m) == 10008 && m.reads == 3 && !m.crossed_page);
+    /* No end before a read fails, or in the cap: 0, and no read past it. */
+    measure_fake(u"A=1"s, 0x10001, m);
+    m.end = m.base + 9000;
+    CHECK(wk::core::measure_env_block(m.base, read_fake, &m) == 0);
+    CHECK(measure_fake(u"A=1"s, 0x10001, m) == 0 && !m.crossed_page && m.reads <= wk::core::kEnvironmentCap / 4096 + 2);
+    /* An end at the cap is found; one 2 bytes past it isn't, though an unaligned start leaves it in the last page read.
+     */
+    const std::size_t cap_chars = wk::core::kEnvironmentCap / 2;
+    CHECK(measure_fake(std::u16string(cap_chars - 2, u'a') + u"\0\0"s, 0x10000 + 4093, m) == wk::core::kEnvironmentCap);
+    CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4093, m) == 0);
+    CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4094, m) == 0);
+}
+
 /* wk_open_matching refuses bad arguments the same way on every platform, and clears its outputs. */
 void test_open_matching_arguments() {
     std::uint32_t count = 7;
@@ -2869,8 +2932,8 @@ void test_open_matching_environment() {
     }
 }
 
-/* Writes `size` into a child's RTL_USER_PROCESS_PARAMETERS.EnvironmentSize, at the offsets environment_match reads. */
-bool set_environment_size(HANDLE child, SIZE_T size) {
+/* Writes `value` into a child's RTL_USER_PROCESS_PARAMETERS at the offset environment_match reads for its bitness. */
+bool set_parameter(HANDLE child, std::uintptr_t offset64, std::uintptr_t offset32, SIZE_T value) {
     using QueryFn = LONG(WINAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
     struct Basic {
         LONG exit_status;
@@ -2888,14 +2951,24 @@ bool set_environment_size(HANDLE child, SIZE_T size) {
     return query != nullptr && query(child, 0, &info, sizeof(info), nullptr) >= 0 &&
            ReadProcessMemory(child, static_cast<const unsigned char*>(info.peb) + (wide ? 0x20 : 0x10), &parameters,
                              sizeof(parameters), nullptr) &&
-           WriteProcessMemory(child, reinterpret_cast<void*>(parameters + (wide ? 0x3F0 : 0x290)), &size, sizeof(size),
-                              nullptr);
+           WriteProcessMemory(child, reinterpret_cast<void*>(parameters + (wide ? offset64 : offset32)), &value,
+                              sizeof(value), nullptr);
+}
+
+bool set_environment_size(HANDLE child, SIZE_T size) {
+    return set_parameter(child, 0x3F0, 0x290, size);
+}
+
+/* Points a child's Environment at `address`. */
+bool set_environment_pointer(HANDLE child, SIZE_T address) {
+    return set_parameter(child, 0x80, 0x48, address);
 }
 
 /*
  * The EnvironmentSize edges, on suspended copies of this test whose size is rewritten before they run: 0 (some
  * processes have none), read page by page up to the block's end, and found; past the 4 MiB cap, unreadable, which
- * counts in unopened with a name. Only the copies are ended.
+ * counts in unopened with a name; and a block at an address that isn't there, unreadable too, also when this process
+ * may read any process. Only the copies are ended.
  */
 void test_open_matching_environment_size() {
     if (wk::core::self_is_wow64()) {
@@ -2908,11 +2981,14 @@ void test_open_matching_environment_size() {
     const std::wstring self_name = std::wstring(self).substr(std::wstring(self).find_last_of(L'\\') + 1);
     PROCESS_INFORMATION unsized{};
     PROCESS_INFORMATION oversized{};
+    PROCESS_INFORMATION unmapped{};
     CHECK(SetEnvironmentVariableW(var.c_str(), L"edge"));
     const bool ready = start_copy(self, L"", unsized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
                        start_copy(self, L"", oversized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       start_copy(self, L"", unmapped, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
                        set_environment_size(unsized.hProcess, 0) &&
-                       set_environment_size(oversized.hProcess, (SIZE_T{4} << 20) + 2);
+                       set_environment_size(oversized.hProcess, (SIZE_T{4} << 20) + 2) &&
+                       set_environment_pointer(unmapped.hProcess, 0x10); /* the first page is never mapped */
     CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
     CHECK(ready);
     if (ready) {
@@ -2925,9 +3001,9 @@ void test_open_matching_environment_size() {
         m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
         std::uint32_t count = 0;
         std::uint32_t unopened = 0;
-        CHECK(wk_open_matching(&m, nullptr, 0, &count, &unopened) == WK_OK && count == 1 && unopened == 1);
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, &unopened) == WK_OK && count == 1 && unopened == 2);
     }
-    for (PROCESS_INFORMATION* child : {&unsized, &oversized}) {
+    for (PROCESS_INFORMATION* child : {&unsized, &oversized, &unmapped}) {
         if (child->hProcess != nullptr) {
             TerminateProcess(child->hProcess, 0);
             WaitForSingleObject(child->hProcess, 5000);
@@ -3000,6 +3076,7 @@ int main(int argc, char** argv) {
     test_open_descendants_arguments();
     test_tree_ok();
     test_env_block_match();
+    test_measure_env_block();
     test_open_matching_arguments();
     test_open_matching_finds();
     test_open_matching_environment();
