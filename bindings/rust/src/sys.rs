@@ -7,6 +7,11 @@ use std::os::raw::{c_char, c_void};
 pub type wk_status = i32;
 pub type wk_signal = i32;
 pub type wk_reason = i32;
+/// The C wchar_t: a UTF-16 code unit on Windows, 32 bits elsewhere (where the crate's tests call wk_check_helper_dir).
+#[cfg(windows)]
+pub type wchar_t = u16;
+#[cfg(not(windows))]
+pub type wchar_t = u32;
 
 pub const WK_OK: wk_status = 0;
 pub const WK_ERR_INVALID_ARGUMENT: wk_status = 1;
@@ -251,6 +256,7 @@ extern "C" {
     pub fn wk_cancel_free(cancel: *mut wk_cancel);
     pub fn wk_set_helper_dir(directory: *const u16) -> wk_status;
     pub fn wk_set_helper_timeout(ms: u32) -> wk_status;
+    pub fn wk_check_helper_dir(directory: *const wchar_t) -> wk_status;
     // Added in 4.0.0-beta.24. `check` is a wk_option_check; only NULL is passed, for the status alone.
     pub fn wk_check_options(
         sig: wk_signal,

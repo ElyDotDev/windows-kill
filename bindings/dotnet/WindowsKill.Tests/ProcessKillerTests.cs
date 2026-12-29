@@ -209,6 +209,23 @@ public sealed class ProcessKillerTests : IDisposable
             Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(missing, signal, tick)).Status);
     }
 
+    // Text with a NUL is refused before the library is called: C would read up to it and match more.
+    [Fact]
+    public void SearchesRefuseTextWithANul()
+    {
+        foreach (var match in new[]
+        {
+            new ProcessMatch { Name = "a.exe\0b" },
+            new ProcessMatch { Path = "C:\\a.exe\0b" },
+            new ProcessMatch { Directory = "C:\\App\0b" },
+            new ProcessMatch { CommandLine = "a\0b" },
+        })
+        {
+            Assert.Contains("NUL", Assert.Throws<ArgumentException>(() => ProcessKiller.Find(match)).Message);
+            Assert.Throws<ArgumentException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        }
+    }
+
     // Zero, a negative time and over an hour are refused before the library is called; null is the default again.
     [Fact]
     public void SetHelperTimeoutTakesUpToAnHour()

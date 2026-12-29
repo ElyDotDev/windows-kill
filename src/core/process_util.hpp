@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace wk::core {
@@ -37,8 +38,9 @@ std::uint32_t helper_timeout_ms();
 /*
  * The check set_helper_directory makes: a drive path ("C:\...") or a UNC path with a server and a share
  * ("\\server\share..."), under 32767 characters. Portable, so it can be tested and fuzzed anywhere.
+ * Exported as wk_check_helper_dir.
  */
-bool is_helper_directory_path(const std::wstring& value);
+bool is_helper_directory_path(std::wstring_view value);
 
 /*
  * Which helper a method runs.

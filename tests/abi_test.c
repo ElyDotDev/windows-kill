@@ -224,6 +224,9 @@ int main(void) {
         "wk_signal_from_name",
         "wk_method_from_name",
         "wk_exit_code",
+        /* Added in 4.0.0-beta.24: the checks for PIDs and helper folders found some other way. */
+        "wk_check_not_protected",
+        "wk_check_helper_dir",
         /* added in 4.0.0-beta.24: the option check */
         "wk_check_options",
     };

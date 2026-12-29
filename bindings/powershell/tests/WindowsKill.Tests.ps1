@@ -226,6 +226,18 @@ Describe 'Send-ProcessSignal' {
         { Send-ServiceStop x -ForceAfter -1 } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ServiceStop'
     }
 
+    It 'refuses a quote or a NUL in the search texts, and a port outside 1 to 65535, before running the command line' {
+        $refused = 'ParameterArgumentValidationError,Send-ProcessSignal'
+        foreach ($text in 'a"b', "a`0b") {
+            { Send-ProcessSignal -Name $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+            { Send-ProcessSignal -Path $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+            { Send-ProcessSignal -Directory $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+            { Send-ProcessSignal -CommandLine $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+        }
+        { Send-ProcessSignal -Port 0 -Signal SIGINT } | Should -Throw -ErrorId $refused
+        { Send-ProcessSignal -Port 65536 -Signal SIGINT } | Should -Throw -ErrorId $refused
+    }
+
     It 'sends with the -Method it is given, and says so with -Trace' {
         $target = Start-Target
         $result = Send-ProcessSignal $target.Id SIGINT -Method helper -Trace -Wait 10 -InformationVariable shown 6>$null

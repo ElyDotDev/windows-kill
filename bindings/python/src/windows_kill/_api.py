@@ -1191,6 +1191,22 @@ class MatchedProcess:
         return f"MatchedProcess(pid={self.pid})"
 
 
+def _check_search(
+    name: str | None, path: str | None, directory: str | None, command_line: str | None, port: int | None
+) -> int:
+    """The port to pass (0: any), once the texts and the port are checked: c_uint32 would wrap a port out of range."""
+    for field, text in (("name", name), ("path", path), ("directory", directory), ("command_line", command_line)):
+        if isinstance(text, str) and "\0" in text:
+            raise ValueError(f"The {field} must not contain NUL")  # C would read only up to it, and match more
+    if port is None:
+        return 0
+    if isinstance(port, bool) or not isinstance(port, int):
+        raise TypeError("The port must be an int")
+    if not 0 <= port <= 65535:
+        raise ValueError(f"The port must be an integer from 0 to 65535 (0: any). Received {port}")
+    return port
+
+
 def _find(
     name: str | None,
     path: str | None,
@@ -1199,13 +1215,11 @@ def _find(
     port: int | None,
     allow_unknown_ancestors: bool,
 ) -> tuple[KillTreeListStatus, list[MatchedProcess], int]:
+    port = _check_search(name, path, directory, command_line, port)
+    allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
     if not _IS_WINDOWS:
         raise _not_on_this_platform("find is supported on Windows only", 0)
-    if port is not None and (isinstance(port, bool) or not isinstance(port, int)):
-        raise TypeError("The port must be an int")
-    status, found, unopened = _native.open_matching(
-        name, path, directory, command_line, port or 0, _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
-    )
+    status, found, unopened = _native.open_matching(name, path, directory, command_line, port, allow_unknown)
     return _tree_status(_status_name(status)), [MatchedProcess(pid, handle) for pid, handle in found], unopened
 
 
@@ -1215,8 +1229,8 @@ def _search_error(status: KillTreeListStatus) -> WindowsKillError:
         "protected-match": "a process that matches is this process, one that started it, or PID 0 or 4",
         "ancestors-unknown": "can't tell who started this process (an MSYS2 or Cygwin program above it has a "
         "parent that has exited), so a match could be one of them; allow_unknown_ancestors searches all the same",
-        "invalid-argument": "set at least one of name, path, directory, command_line and port, none of them empty, "
-        "and port from 1 to 65535",
+        "invalid-argument": "set at least one of name, path, directory, command_line and port (0 is unset), "
+        "none of them empty",
     }
     text = texts.get(status, "can't look for the processes")
     return _error(code, f"find {code}: {text}; nothing sent")
@@ -1269,10 +1283,9 @@ def kill_matching(
     reject = _check_bool("reject", reject)
     all_matches = _check_bool("all", all)
     allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
+    port = _check_search(name, path, directory, command_line, port)
     if not _IS_WINDOWS:
         raise _not_on_this_platform("kill_matching is supported on Windows only", 0)
-    if port is not None and (isinstance(port, bool) or not isinstance(port, int)):
-        raise TypeError("The port must be an int")
     request = _prepare(4, signal, tree=False, **{"wait": None, "methods": None, "trace": False, **options})
     request.pid = 0  # 4 above only passes the PID checks: no PID is given
     if request.exists_check:
@@ -1287,7 +1300,7 @@ def kill_matching(
             path,
             directory,
             command_line,
-            port or 0,
+            port,
             all_matches,
             allow_unknown,
             wk_signal,

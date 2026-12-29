@@ -237,6 +237,7 @@ public final class ProcessKiller {
      *
      * @throws WindowsKillException {@code PROTECTED_MATCH} or {@code ANCESTORS_UNKNOWN} when the search is refused,
      *     with nothing found; {@code INVALID_ARGUMENT} for nothing set, an empty text or a port above 65535
+     * @throws IllegalArgumentException a text with a NUL in it
      * @throws UnsupportedOperationException not on Windows
      */
     public static List<MatchedProcess> find(ProcessMatch match) {
@@ -305,11 +306,18 @@ public final class ProcessKiller {
         m.flags = (all ? WkNative.MATCH_ALL : 0)
                 | (match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0);
         m.port = match.port;
-        m.name = match.name == null ? null : new WString(match.name);
-        m.path = match.path == null ? null : new WString(match.path);
-        m.directory = match.directory == null ? null : new WString(match.directory);
-        m.commandLine = match.commandLine == null ? null : new WString(match.commandLine);
+        m.name = searchText("name", match.name);
+        m.path = searchText("path", match.path);
+        m.directory = searchText("directory", match.directory);
+        m.commandLine = searchText("commandLine", match.commandLine);
         return m;
+    }
+
+    private static WString searchText(String field, String text) {
+        if (text != null && text.indexOf('\0') >= 0) { // C would read only up to it, and match more
+            throw new IllegalArgumentException("windows-kill: the " + field + " to search for must not contain NUL");
+        }
+        return text == null ? null : new WString(text);
     }
 
     private static Found search(ProcessMatch match) {
