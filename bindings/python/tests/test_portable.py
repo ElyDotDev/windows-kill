@@ -970,9 +970,16 @@ def test_the_command_explains_a_send(monkeypatch: pytest.MonkeyPatch, capsys: py
         "handler returns or after 5000 ms.",
     ]
 
-    for args in (["--wait=5"], ["--force-after=5"], ["--tree"], ["--descendants-only"], ["--trace"], ["-0"]):
+    for args in (["--tree"], ["--descendants-only"], ["--trace"], ["-0"]):
         assert main(["--explain", *args, "4320"] if args == ["-0"] else ["--explain", *args, "-SIGINT", "4320"]) == 1
         assert "--explain is about one send" in capsys.readouterr().err
+    # --wait and --force-after: checked as for the send, then not used (since 4.0.0b24).
+    assert main(["--explain", "--wait=5000", "--force-after=1000", "-SIGCLOSE", "4320"]) == 0
+    assert "Would send SIGCLOSE" in capsys.readouterr().out
+    assert main(["--explain", "--wait=500", "--force-after=1000", "-SIGINT", "4320"]) == 1
+    assert "--wait can't be less than --force-after" in capsys.readouterr().err
+    assert main(["--explain", "--force-after=1000", "-SIGKILL", "4320"]) == 1
+    assert "--force-after doesn't apply to -SIGKILL" in capsys.readouterr().err
     assert main(["--explain", "--service=Spooler"]) == 1
     assert "--explain is about one send" in capsys.readouterr().err
 

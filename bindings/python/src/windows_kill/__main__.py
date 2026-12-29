@@ -149,9 +149,9 @@ Options:
                      process there, does it ignore Ctrl+C, which methods would be
                      tried. Exit 0 if nothing seen would stop the send, or else the
                      code it would fail with (3, 4, 6 or 7). No promise: the process
-                     can change. Not with --wait, --force-after, --tree,
-                     --descendants-only, --end-batch-prompt, --service, --trace, -0,
-                     a search or -
+                     can change. --wait and --force-after are checked as for the send,
+                     then not used. Not with --tree, --descendants-only,
+                     --end-batch-prompt, --service, --trace, -0, a search or -
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same. "signal" is the one asked for: SIGINT, with
@@ -741,18 +741,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             pid_text = arg
 
     if explain and (
-        service is not None
-        or tree
-        or children
-        or options.get("end_batch_prompt")
-        or wait_ms is not None
-        or force_after_ms is not None
-        or options.get("trace")
-        or sig == "0"
-    ):
+        service is not None or tree or children or options.get("end_batch_prompt") or options.get("trace") or sig == "0"
+    ):  # --wait and --force-after are checked as for the send, below, then not used
         return _usage(
-            "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
-            "--descendants-only, --end-batch-prompt, --service, --trace or -0."
+            "--explain is about one send, and sends nothing: not with --tree, --descendants-only, "
+            "--end-batch-prompt, --service, --trace or -0."
         )
     if service is not None:
         allowed = {"allow_terminate", "trace", "ctrl_c_exit_code"}
@@ -772,7 +765,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         if force_after_ms is not None:
             if wait_ms is None:
-                wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
+                wait_ms = force_after_ms + 5000  # as the library's default, past --wait's one-hour cap
             elif wait_ms < force_after_ms:
                 return _usage("--wait can't be less than --force-after.")
         return _run_service(service, wait_ms, force_after_ms, options, as_json)
@@ -818,7 +811,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if sig == "SIGKILL":
             return _usage("--force-after doesn't apply to -SIGKILL.")
         if wait_ms is None:
-            wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
+            wait_ms = force_after_ms + 5000  # as the library's default, past the one-hour cap of --wait itself
         elif wait_ms < force_after_ms:
             return _usage("--wait can't be less than --force-after.")
         options["force_after"] = force_after_ms / 1000

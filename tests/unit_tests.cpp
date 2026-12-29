@@ -1410,8 +1410,8 @@ void test_check_options_arguments() {
           check.problem == WK_OPTION_SIGNAL && check.wait_ms == WK_NO_WAIT);
     CHECK(wk_check_options(WK_SIGINT, nullptr, nullptr, 2, &check) == WK_ERR_INVALID_ARGUMENT &&
           check.problem == WK_OPTION_CALL);
-    const wk_options small{8, WK_METHOD_DEFAULT, 0, 0};
-    CHECK(wk_check_options(WK_SIGINT, &small, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+    const wk_options too_small{8, WK_METHOD_DEFAULT, 0, 0};
+    CHECK(wk_check_options(WK_SIGINT, &too_small, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
           check.problem == WK_OPTION_STRUCT_SIZE);
     const wk_options no_methods{sizeof(wk_options), WK_METHOD_NONE, 0, 0};
     CHECK(wk_check_options(WK_SIGINT, &no_methods, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&

@@ -367,9 +367,9 @@ void print_help() {
                 "                     process there, does it ignore Ctrl+C, which methods would be\n"
                 "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
                 "                     code it would fail with (3, 4, 6 or 7). No promise: the process\n"
-                "                     can change. Not with --wait, --force-after, --tree,\n"
-                "                     --descendants-only, --end-batch-prompt, --service, --trace, -0,\n"
-                "                     a search or -\n"
+                "                     can change. --wait and --force-after are checked as for the send,\n"
+                "                     then not used. Not with --tree, --descendants-only,\n"
+                "                     --end-batch-prompt, --service, --trace, -0, a search or -\n"
                 "  --trace            print each delivery attempt to stderr\n"
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
                 "                     code is the same. \"signal\" is the one asked for: SIGINT, with\n"
@@ -1660,10 +1660,11 @@ int run(int argc, char* argv[]) {
     const bool search = port != 0 || search_text[0] != nullptr || search_text[1] != nullptr ||
                         search_text[2] != nullptr || search_text[3] != nullptr;
     const bool from_stdin = pid_text != nullptr && std::strcmp(pid_text, "-") == 0;
-    if (explain && (service != nullptr || tree || children || end_prompt || wait_requested || force_after_ms >= 0 ||
-                    (flags & WK_FLAG_DEBUG_TRACE) != 0 || (signal != nullptr && signal->sig == 0))) {
-        std::fprintf(stderr, "--explain is about one send, and sends nothing: not with --wait, --force-after, --tree, "
-                             "--descendants-only, --end-batch-prompt, --service, --trace or -0. Use -h for help.\n");
+    /* --wait and --force-after are checked as for the send (wk_check_options, below), then not used. */
+    if (explain && (service != nullptr || tree || children || end_prompt || (flags & WK_FLAG_DEBUG_TRACE) != 0 ||
+                    (signal != nullptr && signal->sig == 0))) {
+        std::fprintf(stderr, "--explain is about one send, and sends nothing: not with --tree, --descendants-only, "
+                             "--end-batch-prompt, --service, --trace or -0. Use -h for help.\n");
         return kUsage;
     }
     if (explain && (search || from_stdin)) {

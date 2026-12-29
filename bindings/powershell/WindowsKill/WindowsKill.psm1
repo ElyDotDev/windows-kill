@@ -459,6 +459,14 @@ function Get-ProcessSignalExplanation {
     .PARAMETER Signal
     As for Send-ProcessSignal.
 
+    .PARAMETER Wait
+    As for Send-ProcessSignal: checked as the send checks it (with -ForceAfter, not less than it), then not used, as
+    nothing is sent. Added in 4.0.0-beta.24.
+
+    .PARAMETER ForceAfter
+    As for Send-ProcessSignal: checked as the send checks it (not with SIGKILL), then not used. Added in
+    4.0.0-beta.24.
+
     .EXAMPLE
     Get-ProcessSignalExplanation 1234 SIGINT
 
@@ -479,6 +487,10 @@ function Get-ProcessSignalExplanation {
         [switch]$AllowThreadQuit,
         [switch]$BreakIfCtrlCIgnored,
         [switch]$CtrlCExitCode,
+        [ValidateRange(0, 3600)]
+        [double]$Wait = -1,
+        [ValidateRange(0, 3600)]
+        [double]$ForceAfter = -1,
         [ValidateRange(0.001, 3600)]
         [double]$CloseEndsProcess = -1,
         [ValidateNotNullOrEmpty()]
@@ -503,6 +515,9 @@ function Get-ProcessSignalExplanation {
         if ($PSBoundParameters.ContainsKey('CloseEndsProcess')) {
             $options.Add("--close-ends-process=$(ConvertTo-Millisecond $CloseEndsProcess)")
         }
+        # Checked by windows-kill.exe as for the send, then not used (since 4.0.0-beta.24).
+        if ($PSBoundParameters.ContainsKey('Wait')) { $options.Add("--wait=$(ConvertTo-Millisecond $Wait)") }
+        if ($PSBoundParameters.ContainsKey('ForceAfter')) { $options.Add("--force-after=$(ConvertTo-Millisecond $ForceAfter)") }
     }
     process {
         foreach ($processId in $Id) {

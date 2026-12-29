@@ -353,12 +353,12 @@ Describe 'Send-ProcessSignal' {
             $saved = $script:Exe
             $script:Exe = $stub
             try {
-                $e = Get-ProcessSignalExplanation 4 SIGCLOSE -CloseEndsProcess 2.5 -Method window, kernel32 -AllowEndSession -ErrorAction Stop
+                $e = Get-ProcessSignalExplanation 4 SIGCLOSE -CloseEndsProcess 2.5 -Method window, kernel32 -AllowEndSession -Wait 3 -ForceAfter 2 -ErrorAction Stop
                 $passed = Get-Content (Join-Path (Split-Path $stub) 'args.txt')
                 $passed | Should -Match '^--explain -SIGCLOSE --json '
                 $passed | Should -Match '--allow-end-session'
                 $passed | Should -Match '--method=window,kernel32'
-                $passed | Should -Match '--close-ends-process=2500 4$'
+                $passed | Should -Match '--close-ends-process=2500 --wait=3000 --force-after=2000 4$' # checked by the exe, then not used
                 ($e.Status, $e.Reason, $e.Machine, $e.CtrlCIgnored) | Should -Be @('method-unavailable', 'not-supported', 'x64', $null)
                 $e.Methods.PSObject.TypeNames[0] | Should -Be 'WindowsKill.MethodChecks'
                 ($e.Methods.Window.Check, $e.Methods.Window.Win32Error) | Should -Be @('refused', 5)
