@@ -244,7 +244,8 @@ Held held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint
     if (!c.name.empty() || !c.path.empty() || !c.directory.empty() || !c.env_name.empty()) {
         std::wstring path;
         if (!image_path(process, path)) {
-            return Held::No;
+            /* Read only for the console host check: counted as an environment that can't be read is. */
+            return c.name.empty() && c.path.empty() && c.directory.empty() ? Held::Unreadable : Held::No;
         }
         const std::size_t slash = path.find_last_of(L'\\');
         const std::wstring exe = slash == std::wstring::npos ? path : path.substr(slash + 1);
