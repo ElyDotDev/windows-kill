@@ -981,6 +981,14 @@ def test_the_command_explains_a_send(monkeypatch: pytest.MonkeyPatch, capsys: py
     assert "--wait can't be less than --force-after" in capsys.readouterr().err
     assert main(["--explain", "--force-after=1000", "-SIGKILL", "4320"]) == 1
     assert "--force-after doesn't apply to -SIGKILL" in capsys.readouterr().err
+    # --helper-timeout too: explain starts no helper.
+    timeouts: list[float] = []
+    monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
+    assert main(["--explain", "--helper-timeout=1000", "-SIGCLOSE", "4320"]) == 0
+    assert "Would send SIGCLOSE" in capsys.readouterr().out
+    assert timeouts == [1.0]
+    assert main(["--explain", "--helper-timeout=0", "-SIGINT", "4320"]) == 1
+    assert "Invalid --helper-timeout=0" in capsys.readouterr().err
     assert main(["--explain", "--service=Spooler"]) == 1
     assert "--explain is about one send" in capsys.readouterr().err
 

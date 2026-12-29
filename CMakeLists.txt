@@ -414,6 +414,10 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_explain_with_kill_force_after 1 ARGS --explain -SIGKILL --force-after=100 1236 EXPECT "--force-after doesn't apply to -SIGKILL")
     wk_cli_test(cli_explain_with_wait ${wk_explain_code} ARGS --explain -SIGINT --wait=200 --force-after=100 --json 4294967292
                 EXPECT "^\\{\"sent\":false,\"pid\":4294967292")
+    # --helper-timeout: checked, then not used (explain starts no helper).
+    wk_cli_test(cli_explain_with_helper_timeout ${wk_explain_code} ARGS --explain -SIGINT --helper-timeout=1000 --json 4294967292
+                EXPECT "^\\{\"sent\":false,\"pid\":4294967292")
+    wk_cli_test(cli_explain_with_bad_helper_timeout 1 ARGS --explain -SIGINT --helper-timeout=0 1236 EXPECT "Invalid --helper-timeout=0")
     wk_cli_test(cli_explain_with_tree 1 ARGS --explain -SIGINT --tree 1236 EXPECT "--explain is about one send")
     wk_cli_test(cli_explain_with_descendants 1 ARGS --explain -SIGINT --descendants-only 1236 EXPECT "--explain is about one send")
     wk_cli_test(cli_explain_with_trace 1 ARGS --explain -SIGINT --trace 1236 EXPECT "--explain is about one send")

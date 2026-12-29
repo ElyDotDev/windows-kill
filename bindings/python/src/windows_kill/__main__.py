@@ -134,9 +134,10 @@ Options:
                      process there, does it ignore Ctrl+C, which methods would be
                      tried. Exit 0 if nothing seen would stop the send, or else the
                      code it would fail with (3, 4, 6 or 7). No promise: the process
-                     can change. --wait and --force-after are checked as for the send,
-                     then not used. Not with --tree, --descendants-only,
-                     --end-batch-prompt, --service, --trace, -0, a search or -
+                     can change. --wait, --force-after and --helper-timeout are
+                     checked as for the send, then not used. Not with --tree,
+                     --descendants-only, --end-batch-prompt, --service, --trace, -0,
+                     a search or -
   --trace            print each delivery attempt to stderr
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same. "signal" is the one asked for: SIGINT, with
