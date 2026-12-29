@@ -1828,8 +1828,11 @@ int wmain(int argc, wchar_t* argv[]) {
             pointers[i] = utf8[i].data();
         }
         return run(argc, pointers.data()); /* in the try too: no exception from it ends the program in terminate */
-    } catch (const std::exception&) {
+    } catch (const std::bad_alloc&) {
         std::fprintf(stderr, "Out of memory.\n");
+        return kSystem;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Error: %s\n", e.what());
         return kSystem;
     }
 }
