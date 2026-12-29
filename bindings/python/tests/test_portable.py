@@ -1351,7 +1351,7 @@ def test_the_command_sends_to_what_a_search_finds(
         "path": "C:\\App\\a.exe",
         "directory": "C:\\App",
         "command_line": "x y",
-        "port": None,
+        "port": 0,
     }
     data = json.loads(capsys.readouterr().out)
     assert (data["list_status"], data["matches"], data["ok"]) == ("ok", [8, 12], True)

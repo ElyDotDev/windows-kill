@@ -34,6 +34,7 @@ from ._api import (
     KillResult,
     KillTreeResult,
     MatchedProcess,
+    _check_search,
     _describe,
     _explain,
     _find,
@@ -639,7 +640,8 @@ def _send_found(
     request.pid = 0  # 4 above only passes the PID checks: no PID is given
     if sig == "SIGKILL" and not allowed:
         request.flags &= ~_FLAG_ALLOW_TERMINATE  # as for one PID: each match refused, not ended
-    return _send_matching(request, search, all_matches, allow_unknown)
+    # The port as kill_matching passes it: 0 for any.
+    return _send_matching(request, {**search, "port": _check_search(**search)}, all_matches, allow_unknown)
 
 
 def _run_many(
