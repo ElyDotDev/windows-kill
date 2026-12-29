@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Keep the app's settings for everything this file leaves out (without this, they fall to the schema defaults).
+inheritance: true
+reviews:
+  auto_review:
+    enabled: true
+    # Pull requests into a release branch, besides the default branch (develop).
+    base_branches:
+      - ^release/.*
