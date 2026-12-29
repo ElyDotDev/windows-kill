@@ -553,7 +553,7 @@ public final class ProcessKiller {
                 processes.add(new KillTreeEntry(p, false, null, e));
             }
         }
-        return new KillTreeResult(processes, t.unopened);
+        return new KillTreeResult(processes, t.unopened, t.ok != 0);
     }
 
     static KillResult outcome(WkNative.ProcessResult r) {

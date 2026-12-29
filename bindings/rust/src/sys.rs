@@ -126,6 +126,7 @@ pub struct wk_tree_result {
     pub count: u32,
     pub unopened: u32,
     pub entry_size: u32,
+    pub ok: u32, // 4.0.0-beta.24
 }
 
 pub type wk_check = u32;

@@ -126,17 +126,10 @@ func TestTimesRoundUpToWholeMilliseconds(t *testing.T) {
 	}
 }
 
-func TestATreeIsOKOnlyIfEveryProcessGotIt(t *testing.T) {
-	exited := KillResult{Waited: true, Exited: true}
-	gone := &Error{Status: NoSuchProcess}
-	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: exited}, {Err: gone}}}); !tree.OK() {
-		t.Error("a process that exited before its turn")
-	}
-	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: KillResult{Waited: true}}}}); tree.OK() {
-		t.Error("still running after the wait")
-	}
-	if tree := (KillTreeResult{Unopened: 1}); tree.OK() {
-		t.Error("an unopened descendant")
+// The tree result's mirror has the library's ok field (4.0.0-beta.24), which OK() reports.
+func TestTreeResultHasTheLibrarysOK(t *testing.T) {
+	if size := unsafe.Sizeof(treeResult{}); size != 28 {
+		t.Errorf("treeResult is %d bytes, want 28", size)
 	}
 }
 

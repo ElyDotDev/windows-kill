@@ -538,6 +538,74 @@ void test_open_descendants_arguments() {
     CHECK(handles[0] == nullptr && handles[1] == nullptr);
 }
 
+/* wk_tree_result.ok: the rule every package and the CLI used to keep their own copy of. */
+void test_tree_ok() {
+    const auto entry = [](wk_status status, int32_t exited, uint32_t skipped = 0) {
+        wk_process_result e{};
+        e.struct_size = sizeof(wk_process_result);
+        e.pid = 8;
+        e.status = status;
+        e.exited = exited;
+        e.skipped = skipped;
+        return e;
+    };
+    const auto ok = [](std::vector<wk_process_result> entries, uint32_t unopened = 0, wk_status status = WK_OK) {
+        wk_tree_result t{};
+        t.status = status;
+        t.count = static_cast<uint32_t>(entries.size());
+        t.unopened = unopened;
+        t.entry_size = sizeof(wk_process_result);
+        return wk::core::tree_ok(t, entries.empty() ? nullptr : entries.data());
+    };
+    CHECK(ok({}) == 1);
+    CHECK(ok({entry(WK_OK, -1), entry(WK_OK, 1), entry(WK_REQUESTED, 1), entry(WK_ERR_NO_SUCH_PROCESS, -1)}) == 1);
+    CHECK(ok({entry(WK_OK, 1, 1)}) == 1);               /* a skipped cmd.exe that exited */
+    CHECK(ok({entry(WK_OK, 1), entry(WK_OK, 0)}) == 0); /* still running after the wait */
+    CHECK(ok({entry(WK_OK, 0, 1)}) == 0);               /* a skipped one too */
+    CHECK(ok({entry(WK_OK, 1), entry(WK_ERR_PERMISSION, -1)}) == 0);
+    CHECK(ok({entry(WK_ERR_SYSTEM, -1)}) == 0);    /* pid 0: a look for later children failed */
+    CHECK(ok({entry(WK_OK, 1)}, 1) == 0);          /* an unopened descendant */
+    CHECK(ok({}, 0, WK_ERR_SEVERAL_MATCHES) == 0); /* nothing sent */
+    /* close_end_ms couldn't end it: a failure unless it was seen to exit, with or without a wait. */
+    wk_process_result not_ended = entry(WK_OK, -1);
+    not_ended.notes = WK_NOTE_PROCESS_NOT_ENDED;
+    CHECK(ok({not_ended}) == 0);
+    not_ended.exited = 0;
+    CHECK(ok({not_ended}) == 0);
+    not_ended.exited = 1;
+    CHECK(ok({not_ended}) == 1);
+
+    /* Entries entry_size apart, as a caller with a larger struct asks. */
+    std::vector<unsigned char> wide(std::size_t{3} * 48);
+    const wk_process_result sent = entry(WK_OK, 1);
+    const wk_process_result running = entry(WK_OK, 0);
+    std::memcpy(wide.data(), &sent, sizeof sent);
+    std::memcpy(wide.data() + 48, &sent, sizeof sent);
+    std::memcpy(wide.data() + 96, &running, sizeof running);
+    wk_tree_result t{};
+    t.count = 2;
+    t.entry_size = 48;
+    CHECK(wk::core::tree_ok(t, reinterpret_cast<const wk_process_result*>(wide.data())) == 1);
+    t.count = 3;
+    CHECK(wk::core::tree_ok(t, reinterpret_cast<const wk_process_result*>(wide.data())) == 0);
+
+    /* Filled by the call, 0 for one that sent nothing, also with struct_size 0 (the 4.0 layout has it). */
+    wk_process_result* entries = nullptr;
+    for (const uint32_t size : {0u, static_cast<uint32_t>(sizeof(wk_tree_result))}) {
+        wk_tree_result filled{};
+        filled.struct_size = size;
+        filled.ok = 7;
+        CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &filled) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(filled.struct_size == WK_TREE_RESULT_SIZE_4_0 && filled.ok == 0);
+    }
+    /* The beta layout without ok (24 bytes) is too small now: refused, and nothing written. */
+    wk_tree_result old{};
+    old.struct_size = 24;
+    old.ok = 7;
+    CHECK(wk_send_tree(kNoSuchPid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &old) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(old.struct_size == 24 && old.status == WK_OK && old.ok == 7);
+}
+
 /* close_end_ms above WK_CLOSE_END_MS_MAX is rejected before anything is sent. */
 void test_rejects_close_end_ms_over_max() {
     wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, 0, WK_CLOSE_END_MS_MAX + 1};
@@ -1533,7 +1601,7 @@ void test_wait_arguments() {
     /* entries is required, and the result says so. */
     t = {};
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == WK_TREE_RESULT_SIZE_4_0);
     wk_tree_result by_handle{};
     CHECK(wk_send_tree_handle(&t, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &by_handle) ==
           WK_ERR_INVALID_ARGUMENT);
@@ -1542,7 +1610,7 @@ void test_wait_arguments() {
     CHECK(wk_send_tree(pid, WK_SIGCLOSE, &close_end, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     const wk_options console_wide{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_CONSOLE_WIDE, 0};
     CHECK(wk_send_tree(pid, WK_SIGINT, &console_wide, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(t.struct_size == sizeof(wk_tree_result) && t.entry_size == sizeof(wk_process_result));
+    CHECK(t.struct_size == WK_TREE_RESULT_SIZE_4_0 && t.entry_size == sizeof(wk_process_result));
     CHECK(entries == nullptr);
     wk_free_results(nullptr);
 
@@ -1784,7 +1852,7 @@ void test_tree_struct_sizes() {
     t = wk_tree_result{};
     t.entry_size = sizeof(wk_process_result) + 2; /* not whole fields */
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == WK_TREE_RESULT_SIZE_4_0);
     t = wk_tree_result{};
     t.entry_size = 4100; /* over the largest struct the ABI allows */
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
@@ -2533,6 +2601,7 @@ int main(int argc, char** argv) {
     test_resolve_options_expands_defaults();
     test_options_unknown_tail();
     test_open_descendants_arguments();
+    test_tree_ok();
     test_open_matching_arguments();
     test_open_matching_finds();
     test_every_status_has_text();

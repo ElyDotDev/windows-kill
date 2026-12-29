@@ -760,12 +760,8 @@ function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
     pid: e.pid,
     skipped: e.skipped,
   }));
-  const ok =
-    listed === 'ok' &&
-    t.unopened === 0 &&
-    processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
   return {
-    ok,
+    ok: t.ok, // the library's rule, which implies listStatus 'ok' and unopened 0
     listStatus: listed,
     pid: request.pid,
     signal: request.signal,
