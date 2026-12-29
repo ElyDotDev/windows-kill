@@ -208,9 +208,10 @@ bool process_command_line(void* process, std::wstring& out);
 /*
  * Whether the Windows environment block `block` ("NAME=VALUE\0...\0\0", `length` characters, perhaps more than the
  * block) has the variable `name` (case ignored, as Windows looks it up: the first entry of that name) with `value`
- * (exact; nullptr: any): 1 if it has, 0 if not, -1 if the block ends before that is known (no terminator). Portable.
+ * (exact; nullopt: any): 1 if it has, 0 if not, -1 if the block ends before that is known (no terminator). Portable.
  */
-int env_block_match(const wchar_t* block, std::size_t length, const wchar_t* name, const wchar_t* value);
+int env_block_match(const wchar_t* block, std::size_t length, std::wstring_view name,
+                    std::optional<std::wstring_view> value);
 
 /* The largest environment block read, in bytes: a larger one counts as unreadable. */
 constexpr std::size_t kEnvironmentCap = std::size_t{4} << 20;
@@ -231,7 +232,7 @@ std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* c
  * PROCESS_VM_READ), read from its memory: -1 if it can't be read (from a 32-bit process on 64-bit Windows, one whose
  * pointer size differs). What is read is wiped before the return. Throws std::bad_alloc.
  */
-int environment_match(void* process, const wchar_t* name, const wchar_t* value);
+int environment_match(void* process, std::wstring_view name, std::optional<std::wstring_view> value);
 
 /*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console

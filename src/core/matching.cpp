@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -49,7 +50,7 @@ struct Criteria {
     std::wstring directory; /* with a trailing backslash */
     std::wstring command_line;
     std::wstring env_name;
-    const wchar_t* env_value = nullptr; /* the caller's, valid during the search */
+    std::optional<std::wstring> env_value; /* nullopt: any value */
 };
 
 #if defined(_WIN32)
@@ -265,7 +266,7 @@ Held held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint
         }
     }
     if (!c.env_name.empty()) {
-        const int found = wk::core::environment_match(process, c.env_name.c_str(), c.env_value);
+        const int found = wk::core::environment_match(process, c.env_name, c.env_value);
         return found < 0 ? Held::Unreadable : found > 0 ? Held::Yes : Held::No;
     }
     return Held::Yes;
@@ -421,7 +422,9 @@ wk_status wk::core::find_matching(const wk_match& match, std::vector<UniqueHandl
             return WK_ERR_SYSTEM; /* a 32-bit process on 64-bit Windows can't read 64-bit processes' environments */
         }
         c.env_name = match.env_name;
-        c.env_value = match.env_value;
+        if (match.env_value != nullptr) {
+            c.env_value = match.env_value;
+        }
     }
     if ((match.path != nullptr && !full_path(match.path, c.path)) ||
         (match.directory != nullptr && !full_path(match.directory, c.directory))) {
