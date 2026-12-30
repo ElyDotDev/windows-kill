@@ -260,7 +260,7 @@ if(WK_BUILD_TESTS)
     target_include_directories(wk_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(wk_unit_tests PRIVATE "WK_VECTORS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/tests/vectors\"")
     if(WIN32)
-        target_compile_definitions(wk_unit_tests PRIVATE _WIN32_WINNT=0x0A00)
+        target_compile_definitions(wk_unit_tests PRIVATE _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS) # std::getenv
     endif()
     add_test(NAME unit_tests COMMAND wk_unit_tests)
 
