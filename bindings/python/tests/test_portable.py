@@ -454,6 +454,7 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
         assert asyncio.run(wk.kill_tree_async(match, "SIGINT")).pid == 8
         assert wk.explain(match, "SIGINT").pid == 8
         assert wk.kill(8, "SIGINT").pid == 8
+        assert wk.kill_tree(8, "SIGINT").pid == 8
     assert calls == [
         ("duplicate", 100, 201),
         ("send", 8, 201),
@@ -469,12 +470,15 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
         ("close", 204),
         ("explain", 8),
         ("send", 8, None),
+        ("tree", 8, None),
         ("close", 100),
     ]
     calls.clear()
     for call in (wk.kill, _kill_awaited, wk.kill_tree, _kill_tree_awaited):
         with pytest.raises(TypeError, match="no pid"):
             call(match, "SIGINT")
+    with pytest.raises(TypeError, match="no pid"):
+        match._hold()  # a close() from another thread after the checks: no copy, nothing sent
     match.close()
     assert calls == [], "nothing sent, and closed once"
 
