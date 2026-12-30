@@ -43,7 +43,7 @@ Go has no package file of ours: the module proxy makes the zip from the module's
 - **It can't make a program act.** A signal asks; the program decides. A program that ignores Ctrl+C, or a handler that keeps it running, is reported, not overridden, unless you force it.
 - **The helper folder is trusted.** The library runs the helpers in its folder, or in the one set with `wk_set_helper_dir`, with your program's rights. Anyone who can write there can run code as your program.
 - **Java: JNA's own DLL needs the same care.** By default JNA unpacks `jnidispatch.dll` to the user's temp folder, where the user's unelevated programs could swap it. An elevated Java program should set `jna.boot.library.path` to a folder only administrators can write, and `jna.nounpack=true`; see the [Java README](../bindings/java/README.md#the-library-and-its-helpers).
-- **Security software may object.** Starting a thread in another process is what some malware does; EDR products may block or flag it. `--method=helper` avoids it.
+- **Security software may object.** Starting a thread in another process is what some malware does; EDR products may block or flag it. `--method=helper` avoids it. [Security software](edr.md) lists what such a tool may see, why, and how to allow it.
 
 ## Threat model
 

@@ -117,6 +117,24 @@ windows-kill's `killTree` / `kill_tree` / `--tree` sends the signal you choose t
 
 Sysinternals [PsKill](https://learn.microsoft.com/en-us/sysinternals/downloads/pskill) terminates processes: by PID, or every process with a given name, with their descendants (`-t`), and on another computer too (`\\computer`). Its page mentions no Ctrl+C or other way to ask a program to stop, only to kill it. windows-kill sends the signal you choose.
 
+## pkill and pgrep
+
+On Linux, `pkill` and `pgrep` (procps-ng) find processes by a pattern. windows-kill's searches take the place of the most used options:
+
+| pkill, pgrep | windows-kill | The difference |
+| --- | --- | --- |
+| `pkill -INT -x node` | `-SIGINT --name=node.exe --all` | The whole file name with its `.exe`, case ignored. |
+| `pkill node` (part of a name, or a regular expression) | not available | `--name` takes no pattern. |
+| `pkill -f server.js` | `-SIGTERM --command-line=server.js --all` | Plain text anywhere in the command line, case ignored; not a regular expression. |
+| `-INT`, `-TERM`, `-KILL`, `-9` | `-INT`, `-TERM`, `-KILL --allow-terminate`, `-9 --allow-terminate` | A signal must be given: there is no default. `-HUP`, `-QUIT`, `-USR1` and others that Windows has nothing for are refused. |
+| `pgrep -x node` | `-0 --name=node.exe --all`, with `--json` for scripts | It prints a sentence for each process; with `--json`, the PIDs are in `matches`. Exit code 3 when there is none (`pgrep`: 1). |
+| `-i` | always so | |
+| `-F app.pid` | `-SIGINT - < app.pid` | `-` reads PIDs from stdin (in `cmd` or bash; PowerShell has no `<`: `Get-Content app.pid \| windows-kill -SIGINT -`). |
+| `-P 4320` | `-SIGINT --descendants-only 4320` | Every process under it, not only its own children. It sends: it can't list them. |
+| `-u` (user), `-t` (terminal), `-n` (newest), `-o` (oldest), `-q` (a value sent with the signal) | not available yet | |
+
+Without `--all`, several matches are refused, with their PIDs, and nothing is sent; `pkill` signals them all. windows-kill also searches by what they don't: `--port`, `--path`, `--directory` and `--env` ([By name, port or folder](../README.md#by-name-port-or-folder)).
+
 ## killport
 
 [killport](https://github.com/jkfran/killport) 2.0.4 (Rust) ends the processes listening on a port. It takes a signal (`-s`, `SIGKILL` by default), but on Windows it ignores it and calls TerminateProcess ([`src/windows.rs`](https://github.com/jkfran/killport/blob/v2.0.4/src/windows.rs)), so `-s sigint` ends the program at once too. windows-kill's command line looks up the port too (`windows-kill -SIGINT --port=3000`, since 4.0.0-beta.22), and sends the signal you asked for; since 4.0.0-beta.24 every package has the search too (`find` and `kill_matching`, in its own naming).
