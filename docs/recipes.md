@@ -139,7 +139,7 @@ This fits apps that start tool servers with `npx` (MCP clients, for example): cl
 windows-kill -SIGINT --port=3000 --tree --wait=10000 --force-after=5000
 ```
 
-This finds the process that listens on TCP port 3000, sends Ctrl+C to it and everything under it, and after 5 seconds ends each process that got the Ctrl+C and still runs. One that couldn't be sent it is reported, not ended, and a `cmd.exe` with children is skipped ([Process trees](../README.md#process-trees)). If several processes listen on that port, nothing is sent (exit code 9) unless you add `--all`. `--tree` goes down from the listener, not up: a watcher above it (nodemon, say) may start it again, so then signal the watcher's PID with `--tree` instead.
+This finds the process that listens on TCP port 3000, sends Ctrl+C to it and everything under it, and after 5 seconds tries to end each process that got the Ctrl+C and still runs. Exit code 0 means that all of it worked. A process that couldn't be sent the Ctrl+C is reported, not ended, and a `cmd.exe` with children is skipped ([Process trees](../README.md#process-trees)). If several processes listen on that port, nothing is sent (exit code 9) unless you add `--all`. One that this account can't open doesn't count there: the other one gets the signal, and the exit code is 4. `--tree` goes down from the listener, not up: a watcher above it (nodemon, say) may start it again, so then signal the watcher's PID with `--tree` instead.
 
 Then check that nothing listens there any more:
 
