@@ -78,11 +78,10 @@ run_vm() {
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
     ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 5 -and (Test-Path '"$dir"'\*);$i++){ if ($i) { Start-Sleep -Seconds 2 }; Remove-Item -Recurse -Force '"$dir"'\* -ErrorAction SilentlyContinue }; exit [int](Test-Path '"$dir"'\*)"' >/dev/null 2>&1 \
         || { echo "  could not empty $dir"; return; }
-    scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null 2>&1 \
-        || { sleep 5; scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null; } \
+    # tests/vectors goes to <dir>\vectors, where run-vm-tests.ps1 points the unit tests (WK_VECTORS_DIR).
+    scp_ -r "${files[@]}" "$here/run-vm-tests.ps1" "$vectors" "$target:$scp_dir/" >/dev/null 2>&1 \
+        || { sleep 5; scp_ -r "${files[@]}" "$here/run-vm-tests.ps1" "$vectors" "$target:$scp_dir/" >/dev/null; } \
         || { echo "  copy failed"; return; }
-    # The unit tests' vector checks read them from <dir>\vectors (run-vm-tests.ps1 points WK_VECTORS_DIR there).
-    scp_ -r "$vectors" "$target:$scp_dir/" >/dev/null || echo "  could not copy tests/vectors; the unit tests skip their checks"
     if [[ -n "$x86" ]] && [[ -f "$x86/wk-helper-x86.exe" ]]; then
         scp_ "$x86/wk-helper-x86.exe" "$target:$scp_dir/" >/dev/null
         [[ -f "$x86/wk_ctrl_routine_probe.exe" ]] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:$scp_dir/wk_ctrl_routine_probe_x86.exe" >/dev/null
