@@ -133,6 +133,25 @@ await killTree(child.pid, 'SIGINT', { forceAfter: 5000, endBatchPrompt: true });
 
 This fits apps that start tool servers with `npx` (MCP clients, for example): closing their stdin isn't always enough, and the servers otherwise stay behind as orphans.
 
+## Free a port
+
+```sh
+windows-kill -SIGINT --port=3000 --tree --wait=10000 --force-after=5000
+```
+
+This finds the process that listens on TCP port 3000, sends Ctrl+C to it and everything under it, and ends what is left after 5 seconds. If several processes listen on that port, nothing is sent (exit code 9) unless you add `--all`. `--tree` goes down from the listener, not up: a watcher above it (nodemon, say) may start it again, so then signal the watcher's PID with `--tree` instead.
+
+Then check that nothing listens there any more:
+
+```sh
+windows-kill -0 --port=3000
+```
+
+Exit code 3 means that nothing does. Any other code isn't "free": 0 is a listener, 4 one this account can't open, 9 several of them, or one that a search refuses (PID 4, for one: Windows' own web server, `http.sys`). In PowerShell, `Get-NetTCPConnection -LocalPort 3000 -State Listen` shows the same, and prints an error when there is none.
+
+- **`--port` is about TCP listeners only,** IPv4 and IPv6: not UDP, and not the clients connected to the port.
+- **Closed connections can stay a while in `TIME_WAIT`.** They have no listener, so `-0 --port` doesn't count them; `Get-NetTCPConnection -LocalPort 3000` without `-State` lists them. Most servers can listen again at once, but one that sets `SO_EXCLUSIVEADDRUSE` [may have to wait until the old connections are gone](https://learn.microsoft.com/en-us/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse). No signal helps there: wait, and try again.
+
 ## Stop an MCP server, or any child that talks over stdin
 
 The MCP specification's stdio transport says how a client stops a server: close the server's stdin, wait for it to exit, and only then end it by force. On Windows the force step usually hits the wrong process: a server started through `npx` or `uvx` runs as `cmd.exe`, then `node` or `python`, and ending `cmd.exe` leaves the real server running. Signal the tree instead, while its root is still there:

@@ -15,6 +15,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Project
 - New icon and logo: `windows-kill.exe` and the helper programs carry the new icon, and the README, the Chocolatey package and `resources/` use the new design. The old banners are gone.
+- Docs: [what security software may see, and how to allow windows-kill](docs/edr.md), the most common commands at the top of the README, a recipe to free a port, `pkill` and `pgrep` options next to windows-kill's, stopping a program with no window or console through a named event, and signals in a pseudoconsole.
 
 ## 4.0.0-beta.24
 
