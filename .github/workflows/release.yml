@@ -203,7 +203,7 @@ jobs:
     name: Submit the files to SignPath
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45 # above both steps' own limits: a job that times out would send a second request when run again
     permissions:
       contents: read
       actions: read # SignPath reads this run's details and downloads the unsigned artifact
@@ -239,6 +239,7 @@ jobs:
       - name: Wait until SignPath has the files
         if: needs.build.outputs.sign == 'true'
         continue-on-error: true
+        timeout-minutes: 20 # a stalled status call can outlast the script's 900 seconds
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}

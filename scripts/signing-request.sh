@@ -55,10 +55,12 @@ get() {
 }
 
 last=''
+reply=$(mktemp) # a file, not stdout: curl's retry would add to the part of a reply it already wrote there
+trap 'rm -f "$reply"' EXIT
 while :; do
-    json=$(get "$url/Status")
-    status=$(jq -r '.status // ""' <<<"$json")
-    workflow=$(jq -r '.workflowStatus // ""' <<<"$json")
+    get -o "$reply" "$url/Status"
+    status=$(jq -r '.status // ""' "$reply")
+    workflow=$(jq -r '.workflowStatus // ""' "$reply")
     [[ "$status $workflow" == "$last" ]] || echo "$(date -u +%H:%M:%S) $status ($workflow)"
     last="$status $workflow"
     case $(verdict "$mode" "$status" "$workflow") in
