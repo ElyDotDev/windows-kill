@@ -9,7 +9,7 @@
     <title>windows-kill</title>
     <authors>ElyDotDev</authors>
     <projectUrl>https://github.com/ElyDotDev/windows-kill</projectUrl>
-    <iconUrl>https://raw.githubusercontent.com/ElyDotDev/windows-kill/6faceb8a9cf8f26add251895d454bd64174d9608/resources/logo.png</iconUrl>
+    <iconUrl>https://raw.githubusercontent.com/ElyDotDev/windows-kill/27e73f35964b5f244e922c7b48a008ae0c0c3a4d/resources/icon.png</iconUrl>
     <licenseUrl>https://github.com/ElyDotDev/windows-kill/blob/v@VERSION@/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
     <projectSourceUrl>https://github.com/ElyDotDev/windows-kill</projectSourceUrl>
