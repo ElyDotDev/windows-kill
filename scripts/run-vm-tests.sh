@@ -48,6 +48,7 @@ scp_() { "$ssh_dir/scp.exe" -i "$key" -o BatchMode=yes "$@"; }
 files=()
 while IFS= read -r f; do files+=("$f"); done < <(find "$build" -maxdepth 1 \( -name '*.exe' -o -name '*.dll' \) ! -name 'wk-helper-x86.exe')
 [[ "${#files[@]}" -gt 0 ]] || { echo "no binaries in $build"; exit 2; }
+vectors="$(cd "$here/../tests/vectors" && pwd)" || exit 2
 
 # Ends and deletes the VM's task, of any branch, then ends its test processes and waits until they have exited: they
 # would disturb the next run, and a process lets go of its files only then. The task first, or it starts more.
@@ -80,6 +81,8 @@ run_vm() {
     scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null 2>&1 \
         || { sleep 5; scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null; } \
         || { echo "  copy failed"; return; }
+    # The unit tests' vector checks read them from <dir>\vectors (run-vm-tests.ps1 points WK_VECTORS_DIR there).
+    scp_ -r "$vectors" "$target:$scp_dir/" >/dev/null || echo "  could not copy tests/vectors; the unit tests skip their checks"
     if [[ -n "$x86" ]] && [[ -f "$x86/wk-helper-x86.exe" ]]; then
         scp_ "$x86/wk-helper-x86.exe" "$target:$scp_dir/" >/dev/null
         [[ -f "$x86/wk_ctrl_routine_probe.exe" ]] && scp_ "$x86/wk_ctrl_routine_probe.exe" "$target:$scp_dir/wk_ctrl_routine_probe_x86.exe" >/dev/null

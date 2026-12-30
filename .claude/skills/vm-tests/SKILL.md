@@ -19,7 +19,7 @@ State what will happen and on which VMs, then wait for an explicit yes. A run, o
   versions of the script, and no run uses or empties them, except `C:\wk\handlers`: `tests/handlers/run-vm.sh`
   uses it. Only the maintainer deletes any of them;
 - ends the scheduled task `wk_tests` and force-stops every process running from `C:\wk\`, any branch's;
-- copies the binaries and `run-vm-tests.ps1` there;
+- copies the binaries, `run-vm-tests.ps1` and `tests/vectors` (for the unit tests' vector checks) there;
 - creates or replaces the scheduled task `wk_tests`, which runs the tests in the logged-on user's desktop
   session (`/IT`). The tests start their own child programs and send them real Ctrl events and window
   closes.
