@@ -217,25 +217,25 @@ class ProcessKillerTest {
                 String name = m.group(2).toUpperCase(java.util.Locale.ROOT).replace('-', '_');
                 if (part.equals("reasons")) {
                     assertEquals(name, KillReason.of(value).name(), "reason " + value);
-                } else if (value >= 1 && value <= 6) { // ok and requested are no error
+                } else if (value != 0 && value != 7) { // ok and requested are no error
                     assertEquals(name, KillStatus.of(value).name(), "status " + value);
                 }
                 checked++;
             }
         }
-        assertEquals(KillReason.values().length - 1 + 8, checked); // every reason but NONE, and the 8 statuses
-        assertEquals(6, KillStatus.values().length);
+        assertEquals(KillReason.values().length - 1 + 11, checked); // every reason but NONE, and the 11 statuses
+        assertEquals(9, KillStatus.values().length); // the statuses but ok and requested
     }
 
     @Test
     void anUnknownStatusIsSystem() {
-        assertEquals(KillStatus.SYSTEM, KillStatus.of(10)); // one a later library could add
+        assertEquals(KillStatus.SYSTEM, KillStatus.of(99)); // one a later library could add
     }
 
     @Test
     @EnabledOnOs(OS.WINDOWS) // the message comes from the library
     void anExceptionKeepsTheNumberOfAnUnknownReason() {
-        WindowsKillException e = new WindowsKillException(10, 1236, 20, 0, null);
+        WindowsKillException e = new WindowsKillException(99, 1236, 20, 0, null);
         assertEquals(KillStatus.SYSTEM, e.status());
         assertEquals(KillReason.NONE, e.reason());
         assertEquals(20, e.reasonCode());
@@ -286,6 +286,46 @@ class ProcessKillerTest {
                         1234, Signal.INT, KillOptions.defaults().waitFor(Duration.ofMillis(0xFFFFFFFFL))));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(0, Signal.INT));
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.kill(1L << 32, Signal.INT));
+    }
+
+    /** C would read a search text only up to a NUL, and match more than asked. */
+    @Test
+    void searchTextWithANulIsRefusedBeforeAnythingLoads() {
+        for (ProcessMatch match : Arrays.asList(
+                ProcessMatch.create().name("a.exe\0b"),
+                ProcessMatch.create().path("C:\\a.exe\0b"),
+                ProcessMatch.create().directory("C:\\App\0b"),
+                ProcessMatch.create().commandLine("a\0b"),
+                ProcessMatch.create().envName("A\0B"),
+                ProcessMatch.create().envName("A").envValue("1" + '\0' + "2"))) {
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.find(match));
+            assertThrows(IllegalArgumentException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
+        }
+    }
+
+    /** Each setter returns a new search with that one field changed and every other one kept. */
+    @Test
+    void processMatchSettersKeepTheOtherFields() {
+        ProcessMatch empty = ProcessMatch.create();
+        ProcessMatch m = empty.name("a.exe")
+                .path("C:\\App\\a.exe")
+                .directory("C:\\App")
+                .commandLine("x y")
+                .envName("WK_JOB")
+                .envValue("1")
+                .port(8080)
+                .all(true)
+                .allowUnknownAncestors(true);
+        assertEquals(
+                Arrays.asList("a.exe", "C:\\App\\a.exe", "C:\\App", "x y", "WK_JOB", "1"),
+                Arrays.asList(m.name, m.path, m.directory, m.commandLine, m.envName, m.envValue));
+        assertEquals(Arrays.asList(8080, true, true), Arrays.asList(m.port, m.all, m.allowUnknownAncestors));
+        assertNull(empty.envName, "a setter leaves the search it was called on as it was");
+        ProcessMatch other = m.envName("WK_OTHER").port(0).all(false);
+        assertEquals(
+                Arrays.asList("a.exe", "WK_OTHER", "1", 0, false, true),
+                Arrays.asList(
+                        other.name, other.envName, other.envValue, other.port, other.all, other.allowUnknownAncestors));
     }
 
     /** From the call itself, not in the future: a caller who never looks at that would miss the mistake. */
@@ -446,6 +486,23 @@ class ProcessKillerTest {
         for (Thread t : threads) {
             assertEquals(Thread.currentThread(), t);
         }
+    }
+
+    @Test
+    void setHelperTimeoutRefusesZeroNegativeAndOverAnHour() {
+        for (Duration bad : new Duration[] {Duration.ZERO, Duration.ofMillis(-1), Duration.ofMillis(3_600_001)}) {
+            IllegalArgumentException e =
+                    assertThrows(IllegalArgumentException.class, () -> ProcessKiller.setHelperTimeout(bad));
+            assertTrue(e.getMessage().contains("helperTimeout"), e.getMessage());
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void setHelperTimeoutTakesUpToAnHourAndNullForTheDefault() {
+        ProcessKiller.setHelperTimeout(Duration.ofHours(1));
+        ProcessKiller.setHelperTimeout(Duration.ofNanos(1));
+        ProcessKiller.setHelperTimeout(null);
     }
 
     @Test
@@ -640,6 +697,7 @@ class ProcessKillerTest {
     void anExplanationIsTheLibrarys() {
         WkNative.Explanation e = new WkNative.Explanation();
         assertEquals(88, e.size()); // WK_EXPLANATION_SIZE_4_0
+        assertEquals(28, new WkNative.TreeResult().size()); // with ok, 4.0.0-beta.24
         e.status = WkNative.STATUS_REQUESTED;
         e.method = Method.KERNEL32.bit;
         e.notes = WkNative.NOTE_CTRL_C_IGNORED | WkNative.NOTE_SENT_BREAK | WkNative.NOTE_GUI_PROGRAM;
@@ -698,6 +756,26 @@ class ProcessKillerTest {
         assertEquals(KillStatus.NO_SUCH_PROCESS, gone.error().status());
         assertEquals(KillCheck.NOT_TRIED, gone.kernel32().check());
         assertThrows(IllegalArgumentException.class, () -> ProcessKiller.explain(0, Signal.INT));
+        // What kill refuses, explain refuses (wk_check_options); a wait kill takes is no error.
+        Duration second = Duration.ofSeconds(1);
+        KillOptions none = KillOptions.defaults();
+        assertEquals(
+                KillStatus.INVALID_ARGUMENT,
+                ProcessKiller.explain(pid, Signal.KILL, none.forceAfter(second))
+                        .error()
+                        .status());
+        KillExplanation shortWait =
+                ProcessKiller.explain(pid, Signal.INT, none.waitFor(second).forceAfter(second.multipliedBy(2)));
+        assertEquals(KillStatus.INVALID_ARGUMENT, shortWait.error().status());
+        assertEquals(KillCheck.NOT_TRIED, shortWait.kernel32().check());
+        assertEquals(
+                KillStatus.INVALID_ARGUMENT,
+                ProcessKiller.explain(pid, Signal.INT, none.descendantsOnly())
+                        .error()
+                        .status());
+        assertNull(ProcessKiller.explain(
+                        pid, Signal.INT, none.waitFor(second.multipliedBy(2)).forceAfter(second))
+                .error());
         Thread.sleep(500);
         assertTrue(target.isAlive(), "nothing was sent");
     }
@@ -769,6 +847,64 @@ class ProcessKillerTest {
         assertTrue(t.ok(), t.toString());
     }
 
+    /** Searches look only for a token these processes' command lines hold, never for a common program. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void findAndKillMatchingReachOnlyTheProcessesStartedHere() throws Exception {
+        String token = "wk-match-" + java.util.UUID.randomUUID();
+        List<Process> started = new ArrayList<>();
+        try {
+            for (int i = 0; i < 2; i++) {
+                started.add(new ProcessBuilder("cmd", "/d", "/c", "ping -n 30 127.0.0.1 >nul & rem " + token)
+                        .redirectErrorStream(true)
+                        .redirectOutput(new java.io.File("NUL"))
+                        .start());
+            }
+            List<Long> ids = new ArrayList<>();
+            for (Process p : started) {
+                ids.add(ProcessKiller.pidOf(p));
+            }
+            ids.sort(null);
+            ProcessMatch match = ProcessMatch.create().commandLine(token);
+            List<Long> found = new ArrayList<>();
+            for (MatchedProcess p : ProcessKiller.find(match)) {
+                found.add(p.pid());
+                p.close();
+            }
+            found.sort(null);
+            assertEquals(ids, found);
+
+            WindowsKillException refused =
+                    assertThrows(WindowsKillException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
+            assertEquals(KillStatus.SEVERAL_MATCHES, refused.status());
+            for (long id : ids) {
+                assertTrue(ProcessKiller.exists(id), "nothing was sent");
+            }
+
+            KillTreeResult t = ProcessKiller.killMatching(
+                    match.all(true), Signal.KILL, KillOptions.defaults().waitFor(Duration.ofSeconds(10)));
+            assertTrue(t.ok(), t.toString());
+            List<Long> signaled = new ArrayList<>();
+            for (KillTreeEntry e : t.processes()) {
+                signaled.add(e.pid());
+            }
+            signaled.sort(null);
+            assertEquals(ids, signaled);
+            assertTrue(ProcessKiller.find(match).isEmpty());
+            WindowsKillException none =
+                    assertThrows(WindowsKillException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
+            assertEquals(KillStatus.NO_SUCH_PROCESS, none.status());
+        } finally {
+            for (Process p : started) {
+                try {
+                    ProcessKiller.killTree(p, Signal.KILL); // and its ping
+                } catch (WindowsKillException e) {
+                    p.destroyForcibly(); // gone already
+                }
+            }
+        }
+    }
+
     @Test
     @EnabledOnOs(OS.WINDOWS)
     void cancellingTheFutureEndsTheWaitAndNothingIsForced() throws Exception {
@@ -787,42 +923,38 @@ class ProcessKillerTest {
         assertFalse(target.waitFor(8, TimeUnit.SECONDS), "forced after the cancel");
     }
 
-    /** The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp). */
+    /**
+     * The copy of the library's rule for a helper folder, against tests/vectors/helper-dirs.json, which the library is
+     * checked against too (by its own tests and the Rust crate's). One string per line, with \\ the only escape.
+     */
     @Test
-    void onlyAnAbsoluteFolderIsUnpackedTo() {
-        for (String path : new String[] {
-            "C:\\helpers",
-            "c:/helpers",
-            "\\\\server\\share",
-            "//server/share/helpers/",
-            "\\\\.a\\share",
-            longPath(32763)
-        }) {
-            assertTrue(WkNative.isAbsoluteFolder(path), path);
+    void onlyAnAbsoluteFolderIsUnpackedTo() throws IOException {
+        String json = new String(
+                Files.readAllBytes(Paths.get("../../tests/vectors/helper-dirs.json")), StandardCharsets.UTF_8);
+        int checked = 0;
+        for (String part : new String[] {"accepted", "refused"}) {
+            int start = json.indexOf("\"" + part + "\": [");
+            assertTrue(start >= 0, part);
+            Matcher m =
+                    Pattern.compile("(?m)^\\s*\"(.*)\",?$").matcher(json.substring(start, json.indexOf(']', start)));
+            while (m.find()) {
+                String path = m.group(1).replace("\\\\", "\\");
+                assertEquals(part.equals("accepted"), WkNative.isAbsoluteFolder(path), part + ": " + path);
+                checked++;
+            }
         }
-        for (String path : new String[] {
-            "",
-            "C:",
-            "1:\\helpers",
-            "relative\\helpers",
-            "\\no-drive",
-            "\\\\server",
-            "\\\\server\\",
-            "\\\\\\share",
-            "\\\\?\\C:\\helpers",
-            "//?/C:/helpers",
-            "\\\\.\\C:\\helpers",
-            "\\\\?\\UNC\\server\\share",
-            longPath(32767)
-        }) {
-            assertFalse(WkNative.isAbsoluteFolder(path), path);
+        Matcher m = Pattern.compile("\\{\"fill\": \"(.+?)\", \"count\": (\\d+), \"accepted\": (true|false)\\}")
+                .matcher(json);
+        while (m.find()) {
+            String fill = m.group(1);
+            StringBuilder path = new StringBuilder("C:\\");
+            for (int i = Integer.parseInt(m.group(2)); i > 0; i--) {
+                path.append(fill);
+            }
+            assertEquals(Boolean.parseBoolean(m.group(3)), WkNative.isAbsoluteFolder(path.toString()), m.group());
+            checked++;
         }
-    }
-
-    private static String longPath(int length) {
-        char[] name = new char[length];
-        java.util.Arrays.fill(name, 'a');
-        return "C:\\" + new String(name);
+        assertTrue(checked >= 30, checked + " cases");
     }
 
     /** An elevated token, one with uiAccess, and one with a flag that can't be read (null). */

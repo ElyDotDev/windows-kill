@@ -48,13 +48,14 @@ FROZEN(offsetof(wk_process_result, exited) == 28);
 FROZEN(offsetof(wk_process_result, forced) == 32);
 FROZEN(offsetof(wk_process_result, skipped) == 36);
 
-FROZEN(sizeof(wk_tree_result) == 24);
+FROZEN(sizeof(wk_tree_result) == 28);
 FROZEN(offsetof(wk_tree_result, struct_size) == 0);
 FROZEN(offsetof(wk_tree_result, status) == 4);
 FROZEN(offsetof(wk_tree_result, win32_error) == 8);
 FROZEN(offsetof(wk_tree_result, count) == 12);
 FROZEN(offsetof(wk_tree_result, unopened) == 16);
 FROZEN(offsetof(wk_tree_result, entry_size) == 20);
+FROZEN(offsetof(wk_tree_result, ok) == 24);
 
 FROZEN(sizeof(wk_method_check) == 12);
 FROZEN(offsetof(wk_method_check, check) == 0);
@@ -88,7 +89,7 @@ FROZEN(offsetof(wk_trace_event, win32_error) == 20);
 FROZEN(offsetof(wk_trace_event, notes) == 24);
 FROZEN(offsetof(wk_trace_event, text) == (sizeof(void*) == 8 ? 32 : 28));
 FROZEN(sizeof(wk_match) == WK_MATCH_SIZE_4_0);
-FROZEN(WK_MATCH_SIZE_4_0 == (sizeof(void*) == 8 ? 48u : 28u));
+FROZEN(WK_MATCH_SIZE_4_0 == (sizeof(void*) == 8 ? 64u : 36u));
 FROZEN(offsetof(wk_match, struct_size) == 0);
 FROZEN(offsetof(wk_match, flags) == 4);
 FROZEN(offsetof(wk_match, port) == 8);
@@ -96,6 +97,8 @@ FROZEN(offsetof(wk_match, name) == (sizeof(void*) == 8 ? 16 : 12));
 FROZEN(offsetof(wk_match, path) == (sizeof(void*) == 8 ? 24 : 16));
 FROZEN(offsetof(wk_match, directory) == (sizeof(void*) == 8 ? 32 : 20));
 FROZEN(offsetof(wk_match, command_line) == (sizeof(void*) == 8 ? 40 : 24));
+FROZEN(offsetof(wk_match, env_name) == (sizeof(void*) == 8 ? 48 : 28));
+FROZEN(offsetof(wk_match, env_value) == (sizeof(void*) == 8 ? 56 : 32));
 
 FROZEN(WK_SIGBREAK == 21);
 FROZEN(WK_SIGINT == 2);
@@ -115,7 +118,9 @@ FROZEN(WK_ERR_BUFFER_TOO_SMALL == 8);
 FROZEN(WK_ERR_CANCELLED == 9);
 FROZEN(WK_ERR_PROTECTED_MATCH == 10);
 FROZEN(WK_ERR_ANCESTORS_UNKNOWN == 11);
+FROZEN(WK_ERR_SEVERAL_MATCHES == 12);
 FROZEN(WK_MATCH_ALLOW_UNKNOWN_ANCESTORS == 0x00000001u);
+FROZEN(WK_MATCH_ALL == 0x00000002u);
 FROZEN(WK_REASON_NONE == 0);
 FROZEN(WK_REASON_NOT_SUPPORTED == 1);
 FROZEN(WK_REASON_FLAG_REQUIRED == 2);
@@ -149,7 +154,7 @@ FROZEN(WK_NOTE_GUI_PROGRAM == 0x00000010u);
 FROZEN(WK_RESULT_SIZE_4_0 == 24u);
 FROZEN(WK_WAIT_OPTIONS_SIZE_4_0 == 16u);
 FROZEN(WK_PROCESS_RESULT_SIZE_4_0 == 40u);
-FROZEN(WK_TREE_RESULT_SIZE_4_0 == 24u);
+FROZEN(WK_TREE_RESULT_SIZE_4_0 == 28u); /* with ok, since 4.0.0-beta.24 */
 FROZEN(WK_EXPLANATION_SIZE_4_0 == 88u);
 FROZEN(WK_CHECK_NOT_TRIED == 0u);
 FROZEN(WK_CHECK_PASSED == 1u);
@@ -165,6 +170,26 @@ FROZEN(WK_NO_FORCE == 0xFFFFFFFFu);
 FROZEN(WK_MAX_WAIT == 0xFFFFFFFEu);
 FROZEN(WK_TREE_DESCENDANTS_ONLY == 0x00000001u);
 FROZEN(WK_TREE_END_BATCH_PROMPT == 0x00000002u);
+/* wk_check_options, added in 4.0.0-beta.24. */
+FROZEN(sizeof(wk_option_check) == WK_OPTION_CHECK_SIZE_4_0);
+FROZEN(WK_OPTION_CHECK_SIZE_4_0 == 12u);
+FROZEN(offsetof(wk_option_check, problem) == 4);
+FROZEN(offsetof(wk_option_check, wait_ms) == 8);
+FROZEN(WK_FOR_SEND == 0u);
+FROZEN(WK_FOR_TREE == 1u);
+FROZEN(WK_OPTION_OK == 0u);
+FROZEN(WK_OPTION_SIGNAL == 1u);
+FROZEN(WK_OPTION_CALL == 2u);
+FROZEN(WK_OPTION_STRUCT_SIZE == 3u);
+FROZEN(WK_OPTION_METHODS == 4u);
+FROZEN(WK_OPTION_FLAGS == 5u);
+FROZEN(WK_OPTION_CLOSE_END_RANGE == 6u);
+FROZEN(WK_OPTION_CLOSE_END_SIGNAL == 7u);
+FROZEN(WK_OPTION_TREE_FLAGS == 8u);
+FROZEN(WK_OPTION_FORCE_WITH_KILL == 9u);
+FROZEN(WK_OPTION_WAIT_BELOW_FORCE == 10u);
+FROZEN(WK_OPTION_TREE_ONLY == 11u);
+FROZEN(WK_OPTION_NOT_FOR_TREE == 12u);
 
 int main(void) {
 #if defined(_WIN32)
@@ -178,6 +203,7 @@ int main(void) {
         "wk_version",
         "wk_version_string",
         "wk_set_helper_dir",
+        "wk_set_helper_timeout",
         "wk_open_descendants",
         "wk_open_descendants_handle",
         "wk_close_handles",
@@ -190,9 +216,22 @@ int main(void) {
         "wk_send_tree",
         "wk_send_tree_handle",
         "wk_free_results",
+        "wk_send_matching",
         "wk_stop_service",
         "wk_explain",
         "wk_set_trace",
+        "wk_status_name",
+        "wk_reason_name",
+        "wk_signal_name",
+        "wk_method_name",
+        "wk_signal_from_name",
+        "wk_method_from_name",
+        "wk_exit_code",
+        /* Added in 4.0.0-beta.24: the checks for PIDs and helper folders found some other way. */
+        "wk_check_not_protected",
+        "wk_check_helper_dir",
+        /* added in 4.0.0-beta.24: the option check */
+        "wk_check_options",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {

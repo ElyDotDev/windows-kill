@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -66,15 +67,22 @@ func Exists(pid uint32) (bool, error) {
 
 // Explain tells what Kill(ctx, pid, sig, opts) would do, and why; nothing is sent, no helper started and no process
 // ended. The process is opened and read. The error is the *Error the send is known to give, with the checks in the
-// Explanation all the same; or not an *Error when the library can't be loaded. Wait, ForceAfter and Trace don't apply,
-// as nothing is sent. It takes no context: it only opens the process. Added in 4.0.0-beta.22.
+// Explanation all the same; or not an *Error when the library can't be loaded. Options Kill would refuse are an *Error
+// with InvalidArgument here too, Wait, ForceAfter and the tree options included (since 4.0.0-beta.24); otherwise Wait,
+// ForceAfter and Trace don't apply, as nothing is sent. It takes no context: it only opens the process. Added in
+// 4.0.0-beta.22.
 func Explain(pid uint32, sig Signal, opts *Options) (Explanation, error) {
-	o, _, ok := opts.raw(sig)
+	o, w, ok := opts.raw(sig)
 	if !ok {
 		return Explanation{}, &Error{Status: InvalidArgument, PID: pid}
 	}
 	if err := load(); err != nil {
 		return Explanation{}, err
+	}
+	// Refused as Kill would refuse them (the library's wk_check_options), the wait and tree options included.
+	if rc, _, _ := procCheckOptions.Call(uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(w)),
+		forSend, 0); int32(rc) != statusOK {
+		return Explanation{}, &Error{Status: status(int32(rc)), PID: pid}
 	}
 	e := &explanation{structSize: uint32(unsafe.Sizeof(explanation{}))}
 	procExplain.Call(uintptr(pid), uintptr(sig), uintptr(unsafe.Pointer(o)), uintptr(unsafe.Pointer(e)))
@@ -198,6 +206,11 @@ func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signa
 	if err != nil {
 		return KillTreeResult{}, err
 	}
+	return treeFrom(entries, t, pid)
+}
+
+// treeFrom is the library's array (freed here) and result as a KillTreeResult, or an *Error naming pid.
+func treeFrom(entries *processResult, t *treeResult, pid uint32) (KillTreeResult, error) {
 	var list []processResult
 	if entries != nil {
 		list = append(list, unsafe.Slice(entries, t.count)...)
@@ -206,14 +219,140 @@ func killTree(ctx context.Context, process syscall.Handle, pid uint32, sig Signa
 	if t.status != statusOK {
 		return KillTreeResult{}, &Error{Status: status(t.status), PID: pid, Win32Error: t.win32Error}
 	}
-	tree := KillTreeResult{Unopened: t.unopened}
+	tree := KillTreeResult{Unopened: t.unopened, ok: t.ok != 0}
 	for i := range list {
 		tree.Processes = append(tree.Processes, list[i].treeProcess())
 	}
 	return tree, nil
 }
 
-// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.23".
+// MatchedProcess is a process Find found, held: while Handle is open, its PID can't go to another process. Pass Handle
+// to KillHandle or KillTreeHandle. Added in 4.0.0-beta.24.
+type MatchedProcess struct {
+	PID    uint32
+	Handle syscall.Handle
+}
+
+// Matches is what Find found. Close it when done. Added in 4.0.0-beta.24.
+type Matches struct {
+	Processes []MatchedProcess
+	// Unopened is how many processes match by name or port but can't be opened by this process (an elevated one).
+	Unopened uint32
+}
+
+// Close closes every handle.
+func (m *Matches) Close() {
+	for _, p := range m.Processes {
+		syscall.CloseHandle(p.Handle)
+	}
+	m.Processes = nil
+}
+
+type match struct {
+	structSize, flags, port                               uint32
+	name, path, directory, commandLine, envName, envValue *uint16
+}
+
+var procGetProcessID = syscall.NewLazyDLL("kernel32.dll").NewProc("GetProcessId")
+
+// rawMatch is m as the library's struct, which points into strings it allocates; all is WK_MATCH_ALL.
+func rawMatch(m *Match, all bool) (*match, error) {
+	if m == nil {
+		return nil, &Error{Status: InvalidArgument}
+	}
+	raw := &match{structSize: uint32(unsafe.Sizeof(match{})), port: uint32(m.Port)}
+	if all {
+		raw.flags |= 2 // WK_MATCH_ALL
+	}
+	if m.AllowUnknownAncestors {
+		raw.flags |= 1 // WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+	}
+	for _, f := range []struct {
+		text string
+		to   **uint16
+	}{
+		{m.Name, &raw.name}, {m.Path, &raw.path}, {m.Directory, &raw.directory}, {m.CommandLine, &raw.commandLine},
+		{m.EnvName, &raw.envName}, {m.EnvValue, &raw.envValue},
+	} {
+		if f.text == "" {
+			continue // NULL: any
+		}
+		p, err := syscall.UTF16PtrFromString(f.text)
+		if err != nil {
+			return nil, &Error{Status: InvalidArgument} // a NUL in it: C would stop there
+		}
+		*f.to = p
+	}
+	return raw, nil
+}
+
+// Find returns the processes that match m, held (see MatchedProcess): every one, whatever Match.All says. No match is
+// no error, and no processes. The error is an *Error with ProtectedMatch or AncestorsUnknown when the library refuses
+// the search, with nothing found; InvalidArgument for a Match with nothing set or a text with a NUL in it. Added in
+// 4.0.0-beta.24.
+func Find(m *Match) (*Matches, error) {
+	raw, err := rawMatch(m, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := load(); err != nil {
+		return nil, err
+	}
+	handles := make([]syscall.Handle, 16)
+	var count, unopened uint32
+	var rc uintptr
+	for attempt := 0; ; attempt++ {
+		rc, _, _ = procOpenMatching.Call(uintptr(unsafe.Pointer(raw)), uintptr(unsafe.Pointer(&handles[0])),
+			uintptr(len(handles)), uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&unopened)))
+		if int32(rc) != statusBufferTooSmall || attempt == 4 {
+			break
+		}
+		handles = make([]syscall.Handle, count+16) // the list may grow meanwhile
+	}
+	runtime.KeepAlive(raw)
+	if int32(rc) != statusOK {
+		return nil, &Error{Status: status(int32(rc))}
+	}
+	found := &Matches{Unopened: unopened}
+	for _, h := range handles[:count] {
+		pid, _, _ := procGetProcessID.Call(uintptr(h))
+		found.Processes = append(found.Processes, MatchedProcess{PID: uint32(pid), Handle: h})
+	}
+	return found, nil
+}
+
+// KillMatching sends sig to the processes that match m, each through the handle the search holds, as KillHandle does
+// (the library's wk_send_matching; a wait and a force have one deadline for them all): one entry each in the result.
+// The error is an *Error, with nothing sent, for several matches without Match.All (SeveralMatches, as the command
+// line's --all), for no match (NoSuchProcess, or Permission if some matched but couldn't be opened), and as Find's.
+// Each process's own result is in KillTreeResult.Processes. Added in 4.0.0-beta.24.
+func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (KillTreeResult, error) {
+	o, w, ok := opts.raw(sig)
+	if !ok {
+		return KillTreeResult{}, &Error{Status: InvalidArgument}
+	}
+	raw, err := rawMatch(m, m != nil && m.All)
+	if err != nil {
+		return KillTreeResult{}, err
+	}
+	if err := load(); err != nil {
+		return KillTreeResult{}, err
+	}
+	var entries *processResult
+	t := &treeResult{structSize: uint32(unsafe.Sizeof(treeResult{})), entrySize: uint32(unsafe.Sizeof(processResult{}))}
+	err = withCancel(ctx, func(cancel uintptr) uintptr {
+		status, _, _ := procSendMatching.Call(uintptr(unsafe.Pointer(raw)), uintptr(sig), uintptr(unsafe.Pointer(o)),
+			uintptr(unsafe.Pointer(w)), cancel, uintptr(unsafe.Pointer(&entries)), uintptr(unsafe.Pointer(t)))
+		return status
+	})
+	runtime.KeepAlive(raw)
+	if err != nil {
+		return KillTreeResult{}, err
+	}
+	return treeFrom(entries, t, 0)
+}
+
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.24".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
 		return "", err
@@ -263,6 +402,8 @@ var (
 	procSendTreeHandle *syscall.Proc
 	procStopService    *syscall.Proc
 	procFreeResults    *syscall.Proc
+	procOpenMatching   *syscall.Proc
+	procSendMatching   *syscall.Proc
 	procProcessExists  *syscall.Proc
 	procExplain        *syscall.Proc
 	procCancelCreate   *syscall.Proc
@@ -272,6 +413,8 @@ var (
 	procStatusString   *syscall.Proc
 	procReasonString   *syscall.Proc
 	procSetTrace       *syscall.Proc
+	procHelperTimeout  *syscall.Proc
+	procCheckOptions   *syscall.Proc // added in 4.0.0-beta.24
 
 	traceMu       sync.Mutex
 	traceCallback uintptr // onTrace for the library, made once: Go never frees a callback
@@ -332,21 +475,25 @@ func open(path string) error {
 		return fmt.Errorf("windows-kill: load %s: %w", path, err)
 	}
 	procs := map[string]**syscall.Proc{
-		"wk_send_wait":        &procSendWait,
-		"wk_send_wait_handle": &procSendWaitHandle,
-		"wk_send_tree":        &procSendTree,
-		"wk_send_tree_handle": &procSendTreeHandle,
-		"wk_stop_service":     &procStopService,
-		"wk_free_results":     &procFreeResults,
-		"wk_process_exists":   &procProcessExists,
-		"wk_explain":          &procExplain,
-		"wk_cancel_create":    &procCancelCreate,
-		"wk_cancel_set":       &procCancelSet,
-		"wk_cancel_free":      &procCancelFree,
-		"wk_version_string":   &procVersionString,
-		"wk_status_string":    &procStatusString,
-		"wk_reason_string":    &procReasonString,
-		"wk_set_trace":        &procSetTrace,
+		"wk_send_wait":          &procSendWait,
+		"wk_send_wait_handle":   &procSendWaitHandle,
+		"wk_send_tree":          &procSendTree,
+		"wk_send_tree_handle":   &procSendTreeHandle,
+		"wk_stop_service":       &procStopService,
+		"wk_free_results":       &procFreeResults,
+		"wk_open_matching":      &procOpenMatching,
+		"wk_send_matching":      &procSendMatching,
+		"wk_process_exists":     &procProcessExists,
+		"wk_explain":            &procExplain,
+		"wk_check_options":      &procCheckOptions,
+		"wk_cancel_create":      &procCancelCreate,
+		"wk_cancel_set":         &procCancelSet,
+		"wk_cancel_free":        &procCancelFree,
+		"wk_version_string":     &procVersionString,
+		"wk_status_string":      &procStatusString,
+		"wk_reason_string":      &procReasonString,
+		"wk_set_trace":          &procSetTrace,
+		"wk_set_helper_timeout": &procHelperTimeout,
 	}
 	for name, proc := range procs {
 		if *proc, err = dll.FindProc(name); err != nil {
@@ -451,6 +598,26 @@ func SetTrace(fn func(TraceEvent)) error {
 	}
 	traceFn.Store(&fn)
 	procSetTrace.Call(traceCallback, 0)
+	return nil
+}
+
+// SetHelperTimeout sets how long a send waits for a helper program to start and send the event, instead of 10
+// seconds: for a machine whose security software holds up new programs. Zero goes back to 10 seconds. At most an hour;
+// a positive time is rounded up to whole milliseconds. A negative or longer d is an *Error with InvalidArgument, and
+// nothing changes. A helper that takes longer is ended, and the send fails with System (Win32Error 1460); no other
+// method is tried, as the signal may have gone out. There is one for the whole process, for the sends that start
+// after it returns. The error is also the library's, when it can't be loaded. Added in 4.0.0-beta.24.
+func SetHelperTimeout(d time.Duration) error {
+	v, ok := ms(d, closeEndMsMax)
+	if !ok {
+		return &Error{Status: InvalidArgument}
+	}
+	if err := load(); err != nil {
+		return err
+	}
+	if r, _, _ := procHelperTimeout.Call(uintptr(v)); int32(r) != 0 {
+		return &Error{Status: status(int32(r))}
+	}
 	return nil
 }
 

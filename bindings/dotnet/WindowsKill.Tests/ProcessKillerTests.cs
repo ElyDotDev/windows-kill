@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -43,6 +44,34 @@ public sealed class ProcessKillerTests : IDisposable
     private Process Ping() => StartPing("ping", "-n 30 127.0.0.1");
 
     private Process CmdWithPing() => StartPing("cmd", "/d /c ping -n 30 127.0.0.1");
+
+    // Searches look only for a token these processes' command lines hold, never for a common program.
+    [Fact]
+    public void FindAndKillMatchingReachOnlyTheProcessesStartedHere()
+    {
+        var token = $"wk-match-{Environment.ProcessId}-{Guid.NewGuid():N}";
+        var started = new[] { Start("cmd", $"/d /c ping -n 30 127.0.0.1 >nul & rem {token}"), Start("cmd", $"/d /c ping -n 30 127.0.0.1 >nul & rem {token}") };
+        var ids = new[] { started[0].Id, started[1].Id };
+        Array.Sort(ids);
+        var match = new ProcessMatch { CommandLine = token };
+        using (var found = ProcessKiller.Find(match))
+        {
+            var foundIds = found.Processes.Select(p => p.ProcessId).Order().ToArray();
+            Assert.Equal(ids, foundIds);
+        }
+
+        var refused = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        Assert.Equal(KillStatus.SeveralMatches, refused.Status);
+        Assert.All(ids, id => Assert.True(ProcessKiller.Exists(id))); // nothing was sent
+
+        var killed = ProcessKiller.KillMatching(match with { All = true }, Signal.Kill, new KillOptions { Wait = TimeSpan.FromSeconds(10) });
+        Assert.True(killed.Ok);
+        Assert.Equal(ids, killed.Processes.Select(p => p.ProcessId).Order().ToArray());
+        using (var none = ProcessKiller.Find(match))
+            Assert.Empty(none.Processes);
+        var missing = Assert.Throws<WindowsKillException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        Assert.Equal(KillStatus.NoSuchProcess, missing.Status);
+    }
 
     // What a failed test left running, and what that started.
     public void Dispose()
@@ -180,6 +209,46 @@ public sealed class ProcessKillerTests : IDisposable
             Assert.Equal(KillStatus.InvalidArgument, Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(missing, signal, tick)).Status);
     }
 
+    // Text with a NUL is refused before the library is called: C would read up to it and match more.
+    [Fact]
+    public void SearchesRefuseTextWithANul()
+    {
+        foreach (var match in new[]
+        {
+            new ProcessMatch { Name = "a.exe\0b" },
+            new ProcessMatch { Path = "C:\\a.exe\0b" },
+            new ProcessMatch { Directory = "C:\\App\0b" },
+            new ProcessMatch { CommandLine = "a\0b" },
+            new ProcessMatch { EnvName = "A\0B" },
+            new ProcessMatch { EnvName = "A", EnvValue = "1\02" },
+        })
+        {
+            Assert.Contains("NUL", Assert.Throws<ArgumentException>(() => ProcessKiller.Find(match)).Message);
+            Assert.Throws<ArgumentException>(() => ProcessKiller.KillMatching(match, Signal.Kill));
+        }
+    }
+
+    // A null match is an ArgumentNullException for both, before the options are checked.
+    [Fact]
+    public void SearchesRefuseANullMatch()
+    {
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.Find(null!));
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillMatching(null!, Signal.Kill));
+        Assert.Throws<ArgumentNullException>(() => ProcessKiller.KillMatching(null!, Signal.Kill,
+            new KillOptions { Wait = TimeSpan.FromSeconds(-1) }));
+    }
+
+    // Zero, a negative time and over an hour are refused before the library is called; null is the default again.
+    [Fact]
+    public void SetHelperTimeoutTakesUpToAnHour()
+    {
+        foreach (var bad in new[] { TimeSpan.Zero, TimeSpan.FromMilliseconds(-1), TimeSpan.FromMilliseconds(3600001) })
+            Assert.Equal("timeout", Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.SetHelperTimeout(bad)).ParamName);
+        ProcessKiller.SetHelperTimeout(TimeSpan.FromHours(1));
+        ProcessKiller.SetHelperTimeout(TimeSpan.FromTicks(1));
+        ProcessKiller.SetHelperTimeout(null);
+    }
+
     // An error keeps what the library knows: a helper whose outcome is unknown, a service's process ended before the
     // read of its status failed.
     [Fact]
@@ -206,7 +275,7 @@ public sealed class ProcessKillerTests : IDisposable
     public void AnUnknownStatusIsSystem()
     {
         object r = Activator.CreateInstance(typeof(ProcessKiller).Assembly.GetType("WindowsKill.Native+ProcessResult", throwOnError: true)!)!;
-        r.GetType().GetField("Status")!.SetValue(r, 10);
+        r.GetType().GetField("Status")!.SetValue(r, 99);
         r.GetType().GetField("Reason")!.SetValue(r, 20);
         var map = typeof(ProcessKiller).GetMethod("Result", BindingFlags.NonPublic | BindingFlags.Static)!;
         var thrown = Assert.Throws<TargetInvocationException>(() => map.Invoke(null, new[] { r }));
@@ -318,6 +387,20 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.Equal((KillStatus.NoSuchProcess, KillCheck.NotTried), (gone.Error!.Status, gone.Kernel32.Check));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Explain(-4, Signal.Int));
         Assert.Throws<ArgumentOutOfRangeException>(() => ProcessKiller.Explain(p.Id, Signal.Close, new KillOptions { CloseEndsProcess = TimeSpan.Zero }));
+        // What Kill refuses, Explain refuses (wk_check_options); a wait Kill takes is no error.
+        var second = TimeSpan.FromSeconds(1);
+        foreach (var (signal, refused) in new[]
+        {
+            (Signal.Kill, new KillOptions { ForceAfter = second }),
+            (Signal.Int, new KillOptions { Wait = second, ForceAfter = second * 2 }),
+            (Signal.Int, new KillOptions { DescendantsOnly = true }),
+        })
+        {
+            var e2 = ProcessKiller.Explain(p.Id, signal, refused);
+            Assert.Equal((KillStatus.InvalidArgument, KillCheck.NotTried, (bool?)null),
+                (e2.Error!.Status, e2.Kernel32.Check, e2.IgnoresCtrlC));
+        }
+        Assert.Null(ProcessKiller.Explain(p.Id, Signal.Int, new KillOptions { Wait = second * 2, ForceAfter = second }).Error);
         Thread.Sleep(500);
         Assert.False(p.HasExited); // nothing was sent
     }
@@ -651,4 +734,35 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.NotEqual(wait, wait with { Trace = false });
         Assert.Contains("Wait = 00:00:01", wait.ToString());
     }
+}
+
+// The searches check the library's version as the sends do. The check's answer is swapped for the test, so it runs alone:
+// another class's sends would see it.
+[Collection(nameof(VersionProblemTests))]
+public sealed class VersionProblemTests
+{
+    [Fact]
+    public void SearchesRefuseAnotherVersionsLibrary()
+    {
+        var lazy = (Lazy<string?>)typeof(ProcessKiller)
+            .GetField("VersionProblem", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var value = typeof(Lazy<string?>).GetField("_value", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var before = lazy.Value; // made, so Value reads _value from now on
+        value.SetValue(lazy, "another version");
+        try
+        {
+            var match = new ProcessMatch { Name = "none.exe" };
+            Assert.Equal("another version", Assert.Throws<InvalidOperationException>(() => ProcessKiller.Find(match)).Message);
+            Assert.Throws<InvalidOperationException>(() => ProcessKiller.KillMatching(match, Signal.Int));
+        }
+        finally
+        {
+            value.SetValue(lazy, before);
+        }
+    }
+}
+
+[CollectionDefinition(nameof(VersionProblemTests), DisableParallelization = true)]
+public sealed class VersionProblemCollection
+{
 }

@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Protocol, TypeVar, Union, runtime_checkable
+from typing import Any, Literal, Protocol, TypeVar, Union, get_args, runtime_checkable
 
 from . import _native
 
@@ -37,6 +37,7 @@ __all__ = [
     "KillTreeEntry",
     "KillTreeListStatus",
     "KillTreeResult",
+    "MatchedProcess",
     "TraceEvent",
     "TraceOutcome",
     "WindowsKillError",
@@ -44,10 +45,13 @@ __all__ = [
     "WindowsSignal",
     "exists",
     "explain",
+    "find",
     "kill",
     "kill_async",
+    "kill_matching",
     "kill_tree",
     "kill_tree_async",
+    "set_helper_timeout",
     "set_trace",
 ]
 
@@ -70,10 +74,24 @@ KillStatus = Literal[
     "not-attached",
     "method-unavailable",
     "system",
+    "protected-match",
+    "ancestors-unknown",
+    "several-matches",
 ]
-KillTreeListStatus = Literal["ok", "no-such-process", "permission", "invalid-argument", "system"]
-"""Of listing a process and its descendants: 'ok' (found; KillTreeResult.ok is the outcome), or why
-nothing was sent."""
+"""'protected-match' and 'ancestors-unknown': a search that was refused (see find); 'several-matches': an entry of
+kill_matching's when several match without all=True, nothing sent. Added in 4.0.0b24."""
+KillTreeListStatus = Literal[
+    "ok",
+    "no-such-process",
+    "permission",
+    "invalid-argument",
+    "system",
+    "protected-match",
+    "ancestors-unknown",
+    "several-matches",
+]
+"""Of listing a process and its descendants, or of kill_matching's search: 'ok' (found; KillTreeResult.ok is the
+outcome), or why nothing was sent."""
 
 KillReason = Literal[
     "not-supported",
@@ -107,6 +125,9 @@ WindowsKillErrorCode = Literal[
     "ERR_WINDOWS_KILL_NOT_ATTACHED",  # the target has no console this can reach
     "ERR_WINDOWS_KILL_NO_METHOD",  # no delivery method could send it; see error.reason
     "ERR_WINDOWS_KILL_SYSTEM",  # an unexpected Windows error; see error.win32_error
+    "ERR_WINDOWS_KILL_PROTECTED_MATCH",  # a search matched this process, one that started it, or PID 0 or 4
+    "ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN",  # a search can't tell who started this process (Git Bash)
+    "ERR_WINDOWS_KILL_SEVERAL_MATCHES",  # several processes match, without all=True
 ]
 
 
@@ -357,7 +378,7 @@ _NUMBER_NAMES: dict[int, str] = {2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM", 21: "
 _CTRL_EVENT_NAMES: dict[str, str] = {"CTRL_C_EVENT": "SIGINT", "CTRL_BREAK_EVENT": "SIGBREAK"}
 
 _METHOD_BITS: dict[str, int] = {"helper": 0x01, "kernel32": 0x02, "window": 0x10, "terminate": 0x20}
-_BIT_METHODS: dict[int, KillMethod] = {0x01: "helper", 0x02: "kernel32", 0x10: "window", 0x20: "terminate"}
+_BIT_METHODS: dict[int, KillMethod] = {bit: name for name, bit in _METHOD_BITS.items()}  # type: ignore[misc]
 _METHOD_DEFAULT = 0x80000000
 _METHOD_SERVICE = 0x40  # results only, so not in _METHOD_BITS
 _FLAG_TRACE = 0x01
@@ -375,30 +396,11 @@ _NOTE_GUI_PROGRAM = 0x10
 _MAX_WAIT_MS = 0xFFFFFFFE
 _MAX_CLOSE_END_MS = 3_600_000
 
-_STATUS_NAMES: tuple[KillStatus, ...] = (
-    "ok",
-    "invalid-argument",
-    "no-such-process",
-    "permission",
-    "not-attached",
-    "method-unavailable",
-    "system",
-    "requested",
-    "system",  # 8, buffer too small: only from listing, which retries it
-)
-_REASON_NAMES: tuple[KillReason | None, ...] = (
-    None,
-    "not-supported",
-    "flag-required",
-    "helper-missing",
-    "shared-console",
-    "no-window",
-    "helper-mismatch",
-    "others-on-console",
-    "routine-mismatch",
-    "other-session",
-)
-_ERROR_CODES: dict[KillStatus, WindowsKillErrorCode | None] = {
+# The names come from the library (wk_status_name, wk_reason_name). A status this package's KillStatus lacks is
+# "system": 8 and 9 never reach a result (see tests/vectors/result-names.json), and newer statuses are only errors.
+_KILL_STATUSES: frozenset[str] = frozenset(get_args(KillStatus))
+_KILL_REASONS: frozenset[str] = frozenset(get_args(KillReason))
+_ERROR_CODES: dict[str, WindowsKillErrorCode | None] = {
     "ok": None,
     "requested": None,
     "invalid-argument": "EINVAL",
@@ -407,6 +409,9 @@ _ERROR_CODES: dict[KillStatus, WindowsKillErrorCode | None] = {
     "not-attached": "ERR_WINDOWS_KILL_NOT_ATTACHED",
     "method-unavailable": "ERR_WINDOWS_KILL_NO_METHOD",
     "system": "ERR_WINDOWS_KILL_SYSTEM",
+    "protected-match": "ERR_WINDOWS_KILL_PROTECTED_MATCH",
+    "ancestors-unknown": "ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN",
+    "several-matches": "ERR_WINDOWS_KILL_SEVERAL_MATCHES",
 }
 
 
@@ -534,6 +539,8 @@ def _prepare(
         exists_check=False,
         unsupported=False,
     )
+    if not tree and (not request.include_root or request.end_batch_prompt):
+        raise ValueError("descendants_only and end_batch_prompt are for kill_tree only")
     if _check_bool("trace", trace):
         request.flags |= _FLAG_TRACE
     if _check_bool("allow_console_wide", allow_console_wide):
@@ -597,7 +604,9 @@ def _prepare(
 
 
 def _status_name(status: int) -> KillStatus:
-    return _STATUS_NAMES[status] if 0 <= status < len(_STATUS_NAMES) else "system"
+    names = _native.status_names()
+    name = names[status] if 0 <= status < len(names) else None
+    return name if name in _KILL_STATUSES else "system"  # type: ignore[return-value]
 
 
 def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
@@ -609,7 +618,7 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
         signal=request.signal,
         method=_BIT_METHODS.get(o.method),
         status=status,
-        reason=_REASON_NAMES[o.reason] if 0 <= o.reason < len(_REASON_NAMES) else None,
+        reason=_reason_name(o.reason),
         win32_error=o.win32_error,
         others_may_have_received=o.notes & _NOTE_OTHERS_MAY_HAVE_RECEIVED != 0,
         process_not_ended=o.notes & _NOTE_PROCESS_NOT_ENDED != 0,
@@ -622,7 +631,15 @@ def _from_native(request: _Request, o: _native.Outcome) -> KillResult:
 
 
 def _tree_status(status: KillStatus) -> KillTreeListStatus:
-    if status in ("ok", "no-such-process", "permission", "invalid-argument"):
+    if status in (
+        "ok",
+        "no-such-process",
+        "permission",
+        "invalid-argument",
+        "protected-match",
+        "ancestors-unknown",
+        "several-matches",
+    ):
         return status
     return "system"
 
@@ -652,13 +669,8 @@ def _entry(request: _Request, o: _native.Outcome) -> KillTreeEntry:
 def _from_native_tree(request: _Request, t: _native.TreeOutcome) -> KillTreeResult:
     listed = _tree_status(_status_name(t.status))
     processes = tuple(_entry(request, e) for e in t.entries)
-    ok = (
-        listed == "ok"
-        and t.unopened == 0
-        and all((p.ok or p.skipped or p.status == "no-such-process") and p.exited is not False for p in processes)
-    )
     return KillTreeResult(
-        ok=ok,
+        ok=t.ok,
         list_status=listed,
         pid=request.pid,
         signal=request.signal,
@@ -724,7 +736,11 @@ def _describe(result: KillResult) -> str:
     if result.status == "not-attached":
         return f"process {result.pid} has no console this can reach"
     if result.status == "method-unavailable":
-        why = "unknown reason" if result.reason is None else _native.reason_text(_REASON_NAMES.index(result.reason))
+        why = (
+            "unknown reason"
+            if result.reason is None
+            else _native.reason_text(_native.reason_names().index(result.reason))
+        )
         return f"no delivery method succeeded for process {result.pid}: {why}"
     return f"process {result.pid}: {result.status} (win32 error {result.win32_error})"
 
@@ -1133,15 +1149,240 @@ def exists(target: KillTarget) -> bool:
     raise _error_for(result) or _error("ERR_WINDOWS_KILL_SYSTEM", "kill: no answer", result.pid, result)
 
 
+# ---- Searches -----------------------------------------------------------------------------------------
+
+
+class MatchedProcess:
+    """A process find() found, held open: while it is, its PID can't go to another process, so kill(),
+    kill_tree() and explain() given it reach the process that was found. close() it, or use it in a with
+    block, when done; pid is None from then on. Added in 4.0.0b24."""
+
+    __slots__ = ("_handle", "_pid")
+
+    def __init__(self, pid: int, handle: int) -> None:
+        self._pid = pid
+        self._handle = handle
+
+    @property
+    def pid(self) -> int | None:
+        return self._pid if self._handle else None
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, 0
+        if handle:
+            _native.close_handle(handle)
+
+    def __enter__(self) -> MatchedProcess:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.close()
+
+    def __repr__(self) -> str:
+        return f"MatchedProcess(pid={self.pid})"
+
+
+def _check_search(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    port: int | None,
+    env_name: str | None = None,
+    env_value: str | None = None,
+) -> int:
+    """The port to pass (0: any), once the texts and the port are checked: c_uint32 would wrap a port out of range."""
+    texts = (
+        ("name", name),
+        ("path", path),
+        ("directory", directory),
+        ("command_line", command_line),
+        ("env_name", env_name),
+        ("env_value", env_value),
+    )
+    for field, text in texts:
+        if isinstance(text, str) and "\0" in text:
+            raise ValueError(f"The {field} must not contain NUL")  # C would read only up to it, and match more
+    if port is None:
+        return 0
+    if isinstance(port, bool) or not isinstance(port, int):
+        raise TypeError("The port must be an int")
+    if not 0 <= port <= 65535:
+        raise ValueError(f"The port must be an integer from 0 to 65535 (0: any). Received {port}")
+    return port
+
+
+def _find(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    port: int | None,
+    allow_unknown_ancestors: bool,
+    env_name: str | None = None,
+    env_value: str | None = None,
+) -> tuple[KillTreeListStatus, list[MatchedProcess], int]:
+    port = _check_search(name, path, directory, command_line, port, env_name, env_value)
+    allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
+    if not _IS_WINDOWS:
+        raise _not_on_this_platform("find is supported on Windows only", 0)
+    status, found, unopened = _native.open_matching(
+        name, path, directory, command_line, env_name, env_value, port, allow_unknown
+    )
+    return _tree_status(_status_name(status)), [MatchedProcess(pid, handle) for pid, handle in found], unopened
+
+
+def _search_error(status: KillTreeListStatus) -> WindowsKillError:
+    code = _ERROR_CODES.get(status) or "ERR_WINDOWS_KILL_SYSTEM"
+    texts = {
+        "protected-match": "a process that matches is this process, one that started it, or PID 0 or 4",
+        "ancestors-unknown": "can't tell who started this process (an MSYS2 or Cygwin program above it has a "
+        "parent that has exited), so a match could be one of them; allow_unknown_ancestors searches all the same",
+        "invalid-argument": "set at least one of name, path, directory, command_line, env_name and port (0 is "
+        "unset), none of them empty; env_value only with env_name, which can't contain =",
+        "system": "can't look for the processes (a search by env_name needs a 64-bit Python on 64-bit Windows)",
+    }
+    text = texts.get(status, "can't look for the processes")
+    return _error(code, f"find {code}: {text}; nothing sent")
+
+
+def find(
+    *,
+    name: str | None = None,
+    path: str | None = None,
+    directory: str | None = None,
+    command_line: str | None = None,
+    port: int | None = None,
+    allow_unknown_ancestors: bool = False,
+    env_name: str | None = None,
+    env_value: str | None = None,
+) -> list[MatchedProcess]:
+    """The processes that match every argument given (at least one), held (see MatchedProcess): name, the
+    program's file name ('node.exe'); path, its full path; directory, a folder it is in at any depth; command_line,
+    text its command line contains; port, a TCP port it listens on; env_name, a variable in its environment (name
+    case ignored), with exactly env_value if given (added in 4.0.0b24). Case ignored, no wildcards. No match is [].
+
+    Never found: this process, the processes that started it, PID 0 and 4. If one of them matches, it raises
+    ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line or env_name skips them instead. It
+    raises ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told (Git Bash), unless
+    allow_unknown_ancestors. Processes this account can't open (or, for env_name, read) are left out. Windows only:
+    raises ENOTSUP elsewhere; env_name needs a 64-bit Python on 64-bit Windows. Added in 4.0.0b24."""
+    status, found, _ = _find(name, path, directory, command_line, port, allow_unknown_ancestors, env_name, env_value)
+    if status != "ok":
+        raise _search_error(status)
+    return found
+
+
+def kill_matching(
+    signal: KillSignal = "SIGTERM",
+    *,
+    name: str | None = None,
+    path: str | None = None,
+    directory: str | None = None,
+    command_line: str | None = None,
+    port: int | None = None,
+    all: bool = False,  # the command line's --all
+    allow_unknown_ancestors: bool = False,
+    reject: bool = True,
+    env_name: str | None = None,
+    env_value: str | None = None,
+    **options: Any,
+) -> KillTreeResult:
+    """Sends a signal to the processes find() finds with these arguments, each as kill() does (the library's
+    wk_send_matching); `options` are kill()'s, and `wait` and `force_after` have one deadline for them all. Several
+    matches are refused unless all=True, as the command line's --all: list_status 'several-matches', nothing sent,
+    and an entry per match says which. No match is 'no-such-process' ('permission' if some couldn't be opened).
+    Raises a WindowsKillError, with the KillTreeResult as `result`, when nothing was sent or a process wasn't
+    signaled; with reject False it returns the KillTreeResult either way. pid is 0. Windows only. Added in
+    4.0.0b24."""
+    reject = _check_bool("reject", reject)
+    all_matches = _check_bool("all", all)
+    allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
+    port = _check_search(name, path, directory, command_line, port, env_name, env_value)
+    if not _IS_WINDOWS:
+        raise _not_on_this_platform("kill_matching is supported on Windows only", 0)
+    request = _prepare(4, signal, tree=False, **{"wait": None, "methods": None, "trace": False, **options})
+    request.pid = 0  # 4 above only passes the PID checks: no PID is given
+    if request.exists_check:
+        raise ValueError("kill_matching does not take signal 0: find() says which processes are there")
+    search = {"name": name, "path": path, "directory": directory, "command_line": command_line, "port": port}
+    search |= {"env_name": env_name, "env_value": env_value}
+    result = _send_matching(request, search, all_matches, allow_unknown)
+    if reject and not result.ok:
+        raise _matching_error(result)
+    return result
+
+
+def _send_matching(request: _Request, search: dict[str, Any], all_matches: bool, allow_unknown: bool) -> KillTreeResult:
+    """kill_matching's send (wk_send_matching), its other arguments checked; search holds find()'s arguments."""
+    wk_signal = request.wk_signal
+    if wk_signal is None:
+        raise ValueError(f"signal {request.signal} is not supported on Windows")
+
+    def run(cancel: _native.Cancel | None) -> KillTreeResult:
+        outcome = _native.send_matching(
+            search["name"],
+            search["path"],
+            search["directory"],
+            search["command_line"],
+            search["env_name"],
+            search["env_value"],
+            search["port"],
+            all_matches,
+            allow_unknown,
+            wk_signal,
+            request.methods,
+            request.flags,
+            request.close_end_ms,
+            request.wait_ms,
+            request.force_after_ms,
+            cancel,
+        )
+        return _from_native_tree(request, outcome)
+
+    return _interruptible(run, request.wait_ms >= 0)
+
+
+def _matching_error(result: KillTreeResult) -> WindowsKillError:
+    listed = result.list_status
+    code = _ERROR_CODES[listed] or "ERR_WINDOWS_KILL_SYSTEM"
+    if listed == "several-matches":
+        pids = ", ".join(str(p.pid) for p in result.processes)
+        text = f"{len(result.processes)} processes match ({pids}); nothing sent: all=True signals all of them"
+        return _error(code, f"kill_matching {code}: {text}", None, result)
+    if listed in ("no-such-process", "permission"):
+        text = (
+            "no process matches"
+            if listed == "no-such-process"
+            else f"{result.unopened} matching process(es) can't be opened"
+        )
+        return _error(code, f"kill_matching {code}: {text}; nothing sent", None, result)
+    if listed != "ok":
+        error = _search_error(listed)
+        return _error(error.code, str(error).replace("find ", "kill_matching ", 1), None, result)
+    failed = next((p for p in result.processes if not p.ok and p.status != "no-such-process"), None)
+    if failed is not None:
+        code = _ERROR_CODES[failed.status] or "ERR_WINDOWS_KILL_SYSTEM"
+        return _error(code, f"kill_matching {code}: {_describe(failed)}", failed.pid, result)
+    if result.unopened:
+        return _error(
+            "EPERM",
+            f"kill_matching EPERM: {result.unopened} matching process(es) can't be opened by this process and were "
+            "not signaled",
+            None,
+            result,
+        )
+    return _error(
+        "ETIMEDOUT", "kill_matching ETIMEDOUT: matching processes are still running after the wait", None, result
+    )
+
+
 _TRACE_OUTCOMES: tuple[TraceOutcome, ...] = ("delivered", "not-attempted", "failed", "requested", "unknown")
-_SIGNAL_NAMES: dict[int, WindowsSignal] = {
-    2: "SIGINT",
-    21: "SIGBREAK",
-    15: "SIGTERM",
-    9: "SIGKILL",
-    0x101: "SIGCLOSE",
-    0x102: "SIGSHUTDOWN",
-}
+_SIGNAL_NAMES: dict[int, WindowsSignal] = {n: name for name, n in _SIGNAL_NUMBERS.items()}  # type: ignore[misc]
 
 
 def _trace_event(e: Any) -> TraceEvent:
@@ -1175,11 +1416,25 @@ def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:
     _native.set_trace(None if callback is None else lambda e: callback(_trace_event(e)))
 
 
+def set_helper_timeout(seconds: float | None) -> None:
+    """How long a send waits for a helper program to start and send the event, in seconds, instead of 10: for a
+    machine whose security software holds up new programs. None goes back to 10. At most 3600; a positive time is
+    rounded up to whole milliseconds. A helper that takes longer is ended, and the send fails with status "system"
+    (win32_error 1460); no other method is tried, as the signal may have gone out. One for the whole process, for the
+    sends that start after this returns. The library's wk_set_helper_timeout (added in 4.0.0b24). Off Windows nothing
+    runs a helper, and this only checks seconds."""
+    ms = 0 if seconds is None else _check_ms("helper_timeout", seconds, _MAX_CLOSE_END_MS, min_ms=1)
+    if _IS_WINDOWS:
+        _native.set_helper_timeout(ms)  # in the library's range: checked above
+
+
 _CHECK_NAMES: tuple[KillCheck, ...] = ("not-tried", "passed", "unsure", "refused")
 
 
 def _reason_name(reason: int) -> KillReason | None:
-    return _REASON_NAMES[reason] if 0 <= reason < len(_REASON_NAMES) else None
+    names = _native.reason_names()
+    name = names[reason] if 0 <= reason < len(names) else None
+    return name if name in _KILL_REASONS else None  # type: ignore[return-value]
 
 
 def _method_check(c: Any) -> KillMethodCheck:
@@ -1226,9 +1481,12 @@ def explain(
     target: KillTarget,
     signal: KillSignal = "SIGTERM",
     *,
+    wait: float | None = None,
+    force_after: float | None = None,
     allow_console_wide: bool = False,
     close_ends_process: float | bool | None = None,
     methods: Sequence[KillMethod] | None = None,
+    trace: bool = False,
     allow_end_session: bool = False,
     allow_thread_quit: bool = False,
     break_if_ctrl_c_ignored: bool = False,
@@ -1236,14 +1494,17 @@ def explain(
 ) -> KillExplanation:
     """What kill(target, signal, ...) would do with the same options, and why; nothing is sent, no helper started and
     no process ended. The process is opened and read. A send that would fail is the answer, not an error: this raises
-    only for wrong arguments (signal 0: use exists). Windows only: raises a WindowsKillError ENOTSUP elsewhere, where
-    kill() is os.kill. The library's wk_explain (added in 4.0.0b22)."""
+    only for wrong arguments (signal 0: use exists), the options kill() would refuse included. wait, force_after and
+    trace are checked as kill() checks them, then don't apply, as nothing is sent (added in 4.0.0b24). Windows only:
+    raises a WindowsKillError ENOTSUP elsewhere, where kill() is os.kill. The library's wk_explain (added in
+    4.0.0b22)."""
     request = _prepare(
         target,
         signal,
-        wait=None,
+        wait=wait,
+        force_after=force_after,
         methods=methods,
-        trace=False,
+        trace=trace,
         allow_end_session=allow_end_session,
         allow_thread_quit=allow_thread_quit,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,

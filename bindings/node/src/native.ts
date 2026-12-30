@@ -40,6 +40,8 @@ export interface NativeTree {
   status: number;
   win32Error: number;
   unopened: number;
+  /** wk_tree_result.ok: the library's rule for a tree's or a matching call's overall ok. */
+  ok: boolean;
   entries: NativeOutcome[];
   /** A collecting call's trace lines, if any. */
   trace?: NativeTraceLine[];
@@ -69,6 +71,13 @@ export interface NativeExplanation {
   helper: NativeCheck;
   window: NativeCheck;
   terminate: NativeCheck;
+}
+
+/** wk_open_matching's outcome: each process held by `held`, which closeMatched (or the GC) closes. */
+export interface NativeMatches {
+  status: number;
+  unopened: number;
+  processes: { pid: number; held: object }[];
 }
 
 export interface Native {
@@ -140,13 +149,70 @@ export interface Native {
   ): Cancelable<NativeOutcome>;
   /** wk_set_trace, once for the process: a collecting call's lines come back in its result, the others' go to stderr. */
   enableTrace(): void;
+  /** wk_set_helper_timeout, for the whole process: its status. */
+  setHelperTimeout(ms: number): number;
   /** wk_process_exists: signal 0. Nothing is sent. */
   exists(pid: number): NativeOutcome;
   /** wk_explain: what a send would do. Nothing is sent. */
   explain(pid: number, signal: number, methods: number, flags: number, closeEndMs: number): NativeExplanation;
+  /** wk_open_matching: the texts null for "any". */
+  find(
+    name: string | null,
+    path: string | null,
+    directory: string | null,
+    commandLine: string | null,
+    envName: string | null,
+    envValue: string | null,
+    port: number,
+    flags: number,
+  ): NativeMatches;
+  closeMatched(held: object): void;
+  /** wk_send_matching: the texts null for "any"; matchFlags WK_MATCH_*. */
+  sendMatching(
+    name: string | null,
+    path: string | null,
+    directory: string | null,
+    commandLine: string | null,
+    envName: string | null,
+    envValue: string | null,
+    port: number,
+    matchFlags: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    closeEndMs: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: false,
+    cancelled?: undefined,
+    collect?: boolean,
+  ): NativeTree;
+  sendMatching(
+    name: string | null,
+    path: string | null,
+    directory: string | null,
+    commandLine: string | null,
+    envName: string | null,
+    envValue: string | null,
+    port: number,
+    matchFlags: number,
+    signal: number,
+    methods: number,
+    flags: number,
+    closeEndMs: number,
+    waitMs: number,
+    forceAfterMs: number,
+    async: true,
+    cancelled: boolean,
+    collect?: boolean,
+  ): Cancelable<NativeTree>;
   version(): string;
   /** wk_reason_string: the library's words for a wk_reason. */
   reasonString(reason: number): string;
+  /** wk_status_name: a wk_status's kebab-case name, or null for one the library doesn't know. */
+  statusName(status: number): string | null;
+  /** wk_reason_name: a wk_reason's kebab-case name, or null for none (0) and one the library doesn't know. */
+  reasonName(reason: number): string | null;
   /** The command line (addon/cli.cpp) with these arguments, after the program's name; returns its exit code. */
   cli(args: string[]): number;
 }

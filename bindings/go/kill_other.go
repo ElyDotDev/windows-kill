@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 )
 
 var errNotWindows = errors.New("windows-kill: only on Windows")
@@ -35,6 +36,11 @@ func killTreeProcess(ctx context.Context, p *os.Process, sig Signal, opts *Optio
 	return KillTreeResult{}, errNotWindows
 }
 
+// KillMatching sends sig to the processes that match m; off Windows it returns an error.
+func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (KillTreeResult, error) {
+	return KillTreeResult{}, errNotWindows
+}
+
 // StopService stops a Windows service; off Windows it returns an error.
 func StopService(ctx context.Context, name string, opts *Options) (KillResult, error) {
 	return KillResult{}, errNotWindows
@@ -42,6 +48,11 @@ func StopService(ctx context.Context, name string, opts *Options) (KillResult, e
 
 // SetTrace gives the debug trace's lines to fn; off Windows it returns an error.
 func SetTrace(fn func(TraceEvent)) error {
+	return errNotWindows
+}
+
+// SetHelperTimeout sets how long a send waits for a helper program; off Windows it returns an error.
+func SetHelperTimeout(d time.Duration) error {
 	return errNotWindows
 }
 

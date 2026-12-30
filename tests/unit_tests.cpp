@@ -1,7 +1,14 @@
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <regex>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -86,6 +93,136 @@ void test_status_strings() {
     CHECK(std::strcmp(wk_status_string(999), "unknown status") == 0);
 }
 
+/* A tests/vectors file's text; empty where the build was copied without the sources (the VM runs). */
+std::string vector_file(const char* name) {
+    std::ifstream in(std::string(WK_VECTORS_DIR) + "/" + name, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+/* A JSON string's text, with the \uXXXX escapes (below U+0800) the vectors use as UTF-8. */
+std::string json_text(const std::string& raw) {
+    std::string out;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && raw[i + 1] == 'u') {
+            const unsigned long c = std::stoul(raw.substr(i + 2, 4), nullptr, 16);
+            if (c < 0x80) {
+                out += static_cast<char>(c);
+            } else {
+                out += static_cast<char>(0xC0 | (c >> 6));
+                out += static_cast<char>(0x80 | (c & 0x3F));
+            }
+            i += 5;
+        } else if (raw[i] == '\\') {
+            out += raw[++i];
+        } else {
+            out += raw[i];
+        }
+    }
+    return out;
+}
+
+/* The vectors' flat parts: "key": {"name": value, ...} as text pairs, and "key": ["text", ...]. */
+std::vector<std::pair<std::string, std::string>> vector_object(const std::string& file, const char* key) {
+    const std::size_t start = file.find(std::string("\"") + key + "\": {");
+    CHECK(start != std::string::npos);
+    const std::size_t first = file.find('{', start) + 1;
+    const std::string body = file.substr(first, file.find('}', first) - first);
+    static const std::regex pair(R"re("((?:[^"\\]|\\.)*)"\s*:\s*(?:"((?:[^"\\]|\\.)*)"|(-?\d+)))re");
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto m = std::sregex_iterator(body.begin(), body.end(), pair); m != std::sregex_iterator(); ++m) {
+        out.emplace_back(json_text((*m)[1]), (*m)[2].matched ? json_text((*m)[2]) : (*m)[3].str());
+    }
+    return out;
+}
+
+std::vector<std::string> vector_list(const std::string& file, const char* key) {
+    const std::size_t start = file.find(std::string("\"") + key + "\": [");
+    CHECK(start != std::string::npos);
+    const std::size_t first = file.find('[', start) + 1;
+    const std::string body = file.substr(first, file.find(']', first) - first);
+    static const std::regex text(R"re("((?:[^"\\]|\\.)*)")re");
+    std::vector<std::string> out;
+    for (auto m = std::sregex_iterator(body.begin(), body.end(), text); m != std::sregex_iterator(); ++m) {
+        out.push_back(json_text((*m)[1]));
+    }
+    return out;
+}
+
+bool named(const char* name, const std::string& expected) {
+    return name != nullptr && expected == name;
+}
+
+/* wk_status_name and the others: tests/vectors/result-names.json and names.json. */
+void check_names() {
+    const std::string results = vector_file("result-names.json");
+    const std::string names = vector_file("names.json");
+    if (results.empty() || names.empty()) {
+        std::printf("names: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        return;
+    }
+    const auto statuses = vector_object(results, "statuses");
+    const auto reasons = vector_object(results, "reasons");
+    CHECK(statuses.size() == 11 && reasons.size() == 9);
+    for (const auto& [value, name] : statuses) {
+        CHECK(named(wk_status_name(std::stoi(value)), name));
+    }
+    for (const auto& [value, name] : reasons) {
+        CHECK(named(wk_reason_name(std::stoi(value)), name));
+    }
+    /* The two the packages leave out (see result-names.json), and the ends. */
+    CHECK(named(wk_status_name(WK_ERR_BUFFER_TOO_SMALL), "buffer-too-small"));
+    CHECK(named(wk_status_name(WK_ERR_CANCELLED), "cancelled"));
+    CHECK(wk_status_name(-1) == nullptr && wk_status_name(13) == nullptr);
+    CHECK(wk_reason_name(WK_REASON_NONE) == nullptr && wk_reason_name(10) == nullptr && wk_reason_name(-1) == nullptr);
+
+    const auto signals = vector_object(names, "signals");
+    CHECK(signals.size() == 6);
+    for (const auto& [name, value] : signals) {
+        CHECK(named(wk_signal_name(std::stoi(value)), name));
+        CHECK(wk_signal_from_name(name.c_str()) == std::stoi(value));
+    }
+    CHECK(wk_signal_name(0) == nullptr && wk_signal_name(1) == nullptr && wk_signal_name(0x103) == nullptr);
+    for (const auto& [spelling, value] : vector_object(names, "spellings")) {
+        CHECK(wk_signal_from_name(spelling.c_str()) == std::stoi(value));
+    }
+    const auto not_signals = vector_list(names, "not_signals");
+    CHECK(not_signals.size() > 10);
+    for (const std::string& text : not_signals) {
+        CHECK(wk_signal_from_name(text.c_str()) == 0);
+    }
+    CHECK(wk_signal_from_name(nullptr) == 0);
+
+    for (const auto& [bit, name] : vector_object(names, "methods")) {
+        CHECK(wk_method_from_name(name.c_str()) == std::stoul(bit));
+    }
+    for (const auto& [bit, name] : vector_object(names, "result_methods")) {
+        CHECK(named(wk_method_name(static_cast<wk_method>(std::stoul(bit))), name));
+    }
+    for (const std::string& text : vector_list(names, "not_methods")) {
+        CHECK(wk_method_from_name(text.c_str()) == WK_METHOD_NONE);
+    }
+    CHECK(wk_method_from_name(nullptr) == WK_METHOD_NONE);
+    CHECK(wk_method_name(WK_METHOD_NONE) == nullptr && wk_method_name(WK_METHOD_DEFAULT) == nullptr &&
+          wk_method_name(WK_METHOD_HELPER_ATTACH | WK_METHOD_KERNEL32_LOOKUP) == nullptr);
+
+    const auto exit_codes = vector_object(names, "exit_codes");
+    CHECK(exit_codes.size() == 15);
+    for (const auto& [status, code] : exit_codes) {
+        CHECK(wk_exit_code(std::stoi(status)) == std::stoi(code));
+    }
+}
+
+void test_names() {
+    try {
+        check_names();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED names: %s\n", e.what());
+        ++failures;
+    }
+}
+
 /*
  * A PID no process has, for tests that must get past option checks without signaling anything:
  * on Windows the call stops at WK_ERR_NO_SUCH_PROCESS, elsewhere no method exists.
@@ -130,6 +267,98 @@ void test_rejects_short_options_struct() {
     CHECK(r.status == WK_ERR_INVALID_ARGUMENT);
 }
 
+/* The environment block parser: names as Windows compares them, exact values, the first entry, a cut-off block. */
+void test_env_block_match() {
+    using wk::core::env_block_match;
+    const wchar_t block[] = L"=C:=C:\\dir\0Path=C:\\Windows\0MY_JOB=123\0my_job=456\0ODD\0EMPTY=\0\0";
+    const std::size_t n = sizeof(block) / sizeof(wchar_t) - 1; /* without the literal's own NUL */
+    CHECK(env_block_match(block, n, L"MY_JOB", L"123") == 1);
+    CHECK(env_block_match(block, n, L"my_Job", L"123") == 1); /* case ignored in the name */
+    CHECK(env_block_match(block, n, L"MY_JOB", L"456") == 0); /* the first entry of a name is the one */
+    CHECK(env_block_match(block, n, L"MY_JOB", std::nullopt) == 1);
+    CHECK(env_block_match(block, n, L"MY_JOB", L"12") == 0);
+    CHECK(env_block_match(block, n, L"MY_JOB", L"1234") == 0);
+    CHECK(env_block_match(block, n, L"Path", L"c:\\windows") == 0); /* case counts in the value */
+    CHECK(env_block_match(block, n, L"=C:", std::nullopt) == 1);
+    CHECK(env_block_match(block, n, L"C:", std::nullopt) == 0);
+    CHECK(env_block_match(block, n, L"ODD", std::nullopt) == 0); /* no = in it: no variable */
+    CHECK(env_block_match(block, n, L"EMPTY", std::nullopt) == 1);
+    CHECK(env_block_match(block, n, L"EMPTY", L"x") == 0);
+    CHECK(env_block_match(block, n, L"NOPE", std::nullopt) == 0);
+    CHECK(env_block_match(block, n - 1, L"NOPE", std::nullopt) == -1); /* no terminator */
+    CHECK(env_block_match(block, 12, L"NOPE", std::nullopt) == -1);    /* cut in an entry */
+    CHECK(env_block_match(block, 12, L"=C:", std::nullopt) == 1);      /* known before the cut */
+    CHECK(env_block_match(block, 0, L"NOPE", std::nullopt) == -1);
+    CHECK(env_block_match(L"\0", 1, L"NOPE", std::nullopt) == 0); /* an empty environment */
+#if defined(_WIN32)
+    const wchar_t accented[] = L"caf\u00e9=1\0\0";
+    CHECK(env_block_match(accented, 7, L"CAF\u00c9", L"1") == 1); /* Windows' case table, past ASCII */
+#endif
+}
+
+/* Memory for measure_env_block: UTF-16LE `bytes` at `base`, then 'x' up to `end`, past which a read fails. */
+struct FakeMemory {
+    std::uintptr_t base = 0;
+    std::uintptr_t end = 0;
+    std::vector<unsigned char> bytes;
+    std::size_t reads = 0;
+    bool crossed_page = false; /* a read went past a page's end */
+};
+
+bool read_fake(void* context, std::uintptr_t at, void* into, std::size_t size) {
+    FakeMemory& m = *static_cast<FakeMemory*>(context);
+    ++m.reads;
+    m.crossed_page = m.crossed_page || size == 0 || at % 4096 + size > 4096;
+    if (at < m.base || at + size > m.end) {
+        return false;
+    }
+    auto* out = static_cast<unsigned char*>(into);
+    for (std::size_t i = 0; i < size; ++i) {
+        const std::size_t offset = at - m.base + i;
+        out[i] = offset < m.bytes.size() ? m.bytes[offset] : static_cast<unsigned char>('x');
+    }
+    return true;
+}
+
+std::size_t measure_fake(const std::u16string& block, std::uintptr_t base, FakeMemory& m) {
+    m = FakeMemory{};
+    m.base = base;
+    m.end = base + (std::size_t{8} << 20);
+    for (const char16_t c : block) {
+        m.bytes.push_back(static_cast<unsigned char>(c & 0xFF));
+        m.bytes.push_back(static_cast<unsigned char>(c >> 8));
+    }
+    return wk::core::measure_env_block(base, read_fake, &m);
+}
+
+/* measure_env_block: the block's end found across pages, from an odd address too, and never a \0\0 out of step. */
+void test_measure_env_block() {
+    using namespace std::string_literals;
+    FakeMemory m;
+    const std::u16string two = u"A=1\0B=22\0\0"s;
+    CHECK(measure_fake(two, 0x10000, m) == 20);
+    CHECK(measure_fake(two, 0x10001, m) == 20);
+    CHECK(measure_fake(u"\0\0"s, 0x10001, m) == 4); /* an empty environment */
+    /* The last \0 cut by a page's end, at an odd address. */
+    CHECK(measure_fake(u"ABCDEF=\0\0"s, 0x10000 + 4096 - 15, m) == 18);
+    /* "1\0" then U+4100: four 0 bytes in a row, which a scan one byte out of step takes for the end. */
+    CHECK(measure_fake(u"A=1\0\u4100=2\0\0"s, 0x10000 + 4096 - 1, m) == 18);
+    /* Several pages, odd. */
+    const std::u16string long_block = u"V="s + std::u16string(5000, u'a') + u"\0\0"s;
+    CHECK(measure_fake(long_block, 0x20003, m) == 10008 && m.reads == 3 && !m.crossed_page);
+    /* No end before a read fails, or in the cap: 0, and no read past it. */
+    measure_fake(u"A=1"s, 0x10001, m);
+    m.end = m.base + 9000;
+    CHECK(wk::core::measure_env_block(m.base, read_fake, &m) == 0);
+    CHECK(measure_fake(u"A=1"s, 0x10001, m) == 0 && !m.crossed_page && m.reads <= wk::core::kEnvironmentCap / 4096 + 2);
+    /* An end at the cap is found; one 2 bytes past it isn't, though an unaligned start leaves it in the last page read.
+     */
+    const std::size_t cap_chars = wk::core::kEnvironmentCap / 2;
+    CHECK(measure_fake(std::u16string(cap_chars - 2, u'a') + u"\0\0"s, 0x10000 + 4093, m) == wk::core::kEnvironmentCap);
+    CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4093, m) == 0);
+    CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4094, m) == 0);
+}
+
 /* wk_open_matching refuses bad arguments the same way on every platform, and clears its outputs. */
 void test_open_matching_arguments() {
     std::uint32_t count = 7;
@@ -148,7 +377,7 @@ void test_open_matching_arguments() {
     bad.port = 65536;
     CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     bad = m;
-    bad.flags = 2;
+    bad.flags = 4;
     CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     for (const wchar_t* wk_match::* field :
          {&wk_match::name, &wk_match::path, &wk_match::directory, &wk_match::command_line}) {
@@ -156,7 +385,21 @@ void test_open_matching_arguments() {
         bad.*field = L"";
         CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     }
-    for (const std::uint32_t size : {4u, 6u, WK_MATCH_SIZE_4_0 - 4u, WK_MATCH_SIZE_4_0 + 2u, 4100u}) {
+    bad = m;
+    bad.env_name = L"WK_X";
+    bad.env_value = L""; /* empty, as for every text field */
+    CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    bad.env_value = nullptr;
+    for (const wchar_t* name : {L"", L"A=B", L"=C:"}) { /* empty, or an = in it */
+        bad.env_name = name;
+        CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    }
+    bad = m;
+    bad.env_value = L"1"; /* a value without a name */
+    CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    /* The sizes refused include beta.22's and beta.23's, before env_name and env_value. */
+    for (const std::uint32_t size : {4u, 6u, WK_MATCH_SIZE_4_0 - 4u, WK_MATCH_SIZE_4_0 + 2u, 4100u,
+                                     static_cast<std::uint32_t>(sizeof(void*) == 8 ? 48u : 28u)}) {
         bad = m;
         bad.struct_size = size;
         CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
@@ -179,21 +422,59 @@ void test_open_matching_arguments() {
 #else
     CHECK(wk_open_matching(&larger.match, nullptr, 0, &count, nullptr) == WK_ERR_SYSTEM);
 #endif
+    wk_match by_env{};
+    by_env.env_name = L"WK_NO_SUCH_VARIABLE_ANYWHERE";
+    by_env.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS;
+#if defined(_WIN32)
+    CHECK(wk_open_matching(&by_env, nullptr, 0, &count, &unopened) ==
+              (wk::core::self_is_wow64() ? WK_ERR_SYSTEM : WK_OK) &&
+          count == 0 && unopened == 0);
+#else
+    CHECK(wk_open_matching(&by_env, nullptr, 0, &count, &unopened) == WK_ERR_SYSTEM);
+#endif
+
+    /* wk_send_matching: the search's argument rules, then wk_send_wait's; result and entries required. */
+    wk_process_result sentinel{};
+    wk_process_result* entries = &sentinel; /* set to NULL by every call */
+    wk_tree_result t{};
+    t.struct_size = sizeof(t);
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(entries == nullptr);
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT &&
+          t.status == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_matching(nullptr, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_matching(&none, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_send_matching(&m, static_cast<wk_signal>(99), nullptr, nullptr, nullptr, &entries, &t) ==
+          WK_ERR_INVALID_ARGUMENT);
+    const wk_wait_options tree_wait{sizeof(wk_wait_options), WK_NO_WAIT, WK_NO_FORCE, WK_TREE_DESCENDANTS_ONLY};
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, &tree_wait, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    const wk_wait_options kill_force{sizeof(wk_wait_options), 5000, 1000, 0}; /* no force after SIGKILL */
+    CHECK(wk_send_matching(&m, WK_SIGKILL, nullptr, &kill_force, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(entries == nullptr && t.count == 0 && t.entry_size == WK_PROCESS_RESULT_SIZE_4_0);
+#if defined(_WIN32)
+    m.port = 0;
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_NO_SUCH_PROCESS &&
+          entries == nullptr && t.count == 0);
+#else
+    CHECK(wk_send_matching(&m, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_SYSTEM &&
+          entries == nullptr && t.status == WK_ERR_SYSTEM);
+#endif
 }
 
 #if defined(_WIN32)
 /* Runs a copy of this test at `exe` in its sleeping mode (--target), with `extra` after it. */
-bool start_copy(const std::wstring& exe, const std::wstring& extra, PROCESS_INFORMATION& child) {
+bool start_copy(const std::wstring& exe, const std::wstring& extra, PROCESS_INFORMATION& child,
+                DWORD flags = CREATE_NO_WINDOW) {
     std::wstring command = L"\"" + exe + L"\" --target " + extra;
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
-    return CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                          &startup, &child) != FALSE;
+    return CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, flags, nullptr, nullptr, &startup,
+                          &child) != FALSE;
 }
 
 /* wk_open_matching with `m`, the PIDs it found in `pids`; the handles are closed. */
 wk_status match_pids(wk_match m, std::vector<std::uint32_t>& pids) {
-    m.flags |= WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; /* this test may run under Git Bash */
+    m.flags |= WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL; /* this test may run under Git Bash */
     void* handles[8] = {};
     std::uint32_t count = 0;
     const wk_status status = wk_open_matching(&m, handles, 8, &count, nullptr);
@@ -216,10 +497,18 @@ void test_open_matching_finds() {
     wk::core::read_ancestry(ancestry);
     CHECK(!ancestry.pids.empty() && ancestry.pids[0] == GetCurrentProcessId());
     CHECK(ancestry.pids.size() >= 2); /* ctest, or the shell, is still running */
-    CHECK(wk::core::check_not_protected({GetCurrentProcessId()}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) ==
-          WK_ERR_PROTECTED_MATCH);
-    CHECK(wk::core::check_not_protected({4}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
-    CHECK(wk::core::check_not_protected({kNoSuchPid}, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+    const std::uint32_t self_pid = GetCurrentProcessId();
+    const std::uint32_t parent_pid = ancestry.pids.size() >= 2 ? ancestry.pids[1] : self_pid;
+    const std::uint32_t others[] = {kNoSuchPid, 4};
+    CHECK(wk_check_not_protected(&self_pid, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(&parent_pid, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(others, 2, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH); /* 4, last */
+    CHECK(wk_check_not_protected(others, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+    const std::uint32_t zero = 0;
+    const std::uint32_t self_plus_one = self_pid + 1; /* Windows would open this process */
+    CHECK(wk_check_not_protected(&self_plus_one, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&zero, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+    CHECK(wk_check_not_protected(nullptr, 0, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
 
     wchar_t self[MAX_PATH];
     CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
@@ -263,8 +552,13 @@ void test_open_matching_finds() {
         m.name = upper.c_str(); /* case ignored */
         CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2);
         void* one[1] = {nullptr};
+        void* two[2] = {nullptr, nullptr};
         std::uint32_t count = 0;
-        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS;
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; /* without WK_MATCH_ALL: several are refused, nothing open */
+        CHECK(wk_open_matching(&m, two, 2, &count, nullptr) == WK_ERR_SEVERAL_MATCHES && count == 2 &&
+              two[0] == nullptr && two[1] == nullptr);
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, nullptr) == WK_ERR_SEVERAL_MATCHES && count == 2);
+        m.flags |= WK_MATCH_ALL;
         CHECK(wk_open_matching(&m, one, 1, &count, nullptr) == WK_ERR_BUFFER_TOO_SMALL && count == 2 &&
               one[0] == nullptr);
         CHECK(wk_open_matching(&m, nullptr, 0, &count, nullptr) == WK_OK && count == 2);
@@ -296,6 +590,35 @@ void test_open_matching_finds() {
         m.directory = temp;
         m.name = name.c_str();
         CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2); /* at any depth */
+
+        /* wk_send_matching: several without WK_MATCH_ALL are their PIDs, nothing sent; with it, each ended. */
+        m = wk_match{};
+        m.name = name.c_str();
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS;
+        const wk_options terminate{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+        const wk_wait_options wait{sizeof(wk_wait_options), 5000, WK_NO_FORCE, 0};
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        t.entry_size = sizeof(wk_process_result);
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &terminate, &wait, nullptr, &entries, &t) == WK_ERR_SEVERAL_MATCHES &&
+              t.count == 2 && entries != nullptr);
+        for (std::uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+            CHECK(entries[i].status == WK_ERR_SEVERAL_MATCHES && entries[i].method_used == 0 &&
+                  entries[i].exited == -1 && (entries[i].pid == a.dwProcessId || entries[i].pid == b.dwProcessId));
+        }
+        wk_free_results(entries);
+        CHECK(WaitForSingleObject(a.hProcess, 0) == WAIT_TIMEOUT && WaitForSingleObject(b.hProcess, 0) == WAIT_TIMEOUT);
+        m.flags |= WK_MATCH_ALL;
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &terminate, &wait, nullptr, &entries, &t) == WK_OK && t.count == 2 &&
+              entries != nullptr);
+        for (std::uint32_t i = 0; entries != nullptr && i < t.count; ++i) {
+            CHECK(entries[i].status == WK_OK && entries[i].method_used == WK_METHOD_TERMINATE &&
+                  entries[i].exited == 1);
+        }
+        wk_free_results(entries);
+        CHECK(WaitForSingleObject(a.hProcess, 0) == WAIT_OBJECT_0 &&
+              WaitForSingleObject(b.hProcess, 0) == WAIT_OBJECT_0);
     }
     for (PROCESS_INFORMATION* child : {&a, &b}) {
         if (child->hProcess != nullptr) {
@@ -332,6 +655,74 @@ void test_open_descendants_arguments() {
     wk_close_handles(nullptr, 3); /* no-op */
     wk_close_handles(handles, 2); /* NULL entries are skipped */
     CHECK(handles[0] == nullptr && handles[1] == nullptr);
+}
+
+/* wk_tree_result.ok: the rule every package and the CLI used to keep their own copy of. */
+void test_tree_ok() {
+    const auto entry = [](wk_status status, int32_t exited, uint32_t skipped = 0) {
+        wk_process_result e{};
+        e.struct_size = sizeof(wk_process_result);
+        e.pid = 8;
+        e.status = status;
+        e.exited = exited;
+        e.skipped = skipped;
+        return e;
+    };
+    const auto ok = [](std::vector<wk_process_result> entries, uint32_t unopened = 0, wk_status status = WK_OK) {
+        wk_tree_result t{};
+        t.status = status;
+        t.count = static_cast<uint32_t>(entries.size());
+        t.unopened = unopened;
+        t.entry_size = sizeof(wk_process_result);
+        return wk::core::tree_ok(t, entries.empty() ? nullptr : entries.data());
+    };
+    CHECK(ok({}) == 1);
+    CHECK(ok({entry(WK_OK, -1), entry(WK_OK, 1), entry(WK_REQUESTED, 1), entry(WK_ERR_NO_SUCH_PROCESS, -1)}) == 1);
+    CHECK(ok({entry(WK_OK, 1, 1)}) == 1);               /* a skipped cmd.exe that exited */
+    CHECK(ok({entry(WK_OK, 1), entry(WK_OK, 0)}) == 0); /* still running after the wait */
+    CHECK(ok({entry(WK_OK, 0, 1)}) == 0);               /* a skipped one too */
+    CHECK(ok({entry(WK_OK, 1), entry(WK_ERR_PERMISSION, -1)}) == 0);
+    CHECK(ok({entry(WK_ERR_SYSTEM, -1)}) == 0);    /* pid 0: a look for later children failed */
+    CHECK(ok({entry(WK_OK, 1)}, 1) == 0);          /* an unopened descendant */
+    CHECK(ok({}, 0, WK_ERR_SEVERAL_MATCHES) == 0); /* nothing sent */
+    /* close_end_ms couldn't end it: a failure unless it was seen to exit, with or without a wait. */
+    wk_process_result not_ended = entry(WK_OK, -1);
+    not_ended.notes = WK_NOTE_PROCESS_NOT_ENDED;
+    CHECK(ok({not_ended}) == 0);
+    not_ended.exited = 0;
+    CHECK(ok({not_ended}) == 0);
+    not_ended.exited = 1;
+    CHECK(ok({not_ended}) == 1);
+
+    /* Entries entry_size apart, as a caller with a larger struct asks. */
+    std::vector<unsigned char> wide(std::size_t{3} * 48);
+    const wk_process_result sent = entry(WK_OK, 1);
+    const wk_process_result running = entry(WK_OK, 0);
+    std::memcpy(wide.data(), &sent, sizeof sent);
+    std::memcpy(wide.data() + 48, &sent, sizeof sent);
+    std::memcpy(wide.data() + 96, &running, sizeof running);
+    wk_tree_result t{};
+    t.count = 2;
+    t.entry_size = 48;
+    CHECK(wk::core::tree_ok(t, reinterpret_cast<const wk_process_result*>(wide.data())) == 1);
+    t.count = 3;
+    CHECK(wk::core::tree_ok(t, reinterpret_cast<const wk_process_result*>(wide.data())) == 0);
+
+    /* Filled by the call, 0 for one that sent nothing, also with struct_size 0 (the 4.0 layout has it). */
+    wk_process_result* entries = nullptr;
+    for (const uint32_t size : {0u, static_cast<uint32_t>(sizeof(wk_tree_result))}) {
+        wk_tree_result filled{};
+        filled.struct_size = size;
+        filled.ok = 7;
+        CHECK(wk_send_tree(0, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &filled) == WK_ERR_INVALID_ARGUMENT);
+        CHECK(filled.struct_size == WK_TREE_RESULT_SIZE_4_0 && filled.ok == 0);
+    }
+    /* The beta layout without ok (24 bytes) is too small now: refused, and nothing written. */
+    wk_tree_result old{};
+    old.struct_size = 24;
+    old.ok = 7;
+    CHECK(wk_send_tree(kNoSuchPid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &old) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(old.struct_size == 24 && old.status == WK_OK && old.ok == 7);
 }
 
 /* close_end_ms above WK_CLOSE_END_MS_MAX is rejected before anything is sent. */
@@ -1182,28 +1573,104 @@ void test_set_helper_dir() {
 #endif
 }
 
-/* The path check behind wk_set_helper_dir, on every platform (the fuzzer runs it on Linux). */
-void test_helper_directory_path() {
+/* wk_set_helper_timeout: 10 s by default, 0 goes back to it, one hour at most; on every platform. */
+void test_set_helper_timeout() {
+    CHECK(wk::core::helper_timeout_ms() == 10000);
+    CHECK(wk_set_helper_timeout(250) == WK_OK);
+    CHECK(wk::core::helper_timeout_ms() == 250);
+    CHECK(wk_set_helper_timeout(WK_CLOSE_END_MS_MAX) == WK_OK);
+    CHECK(wk::core::helper_timeout_ms() == WK_CLOSE_END_MS_MAX);
+    CHECK(wk_set_helper_timeout(WK_CLOSE_END_MS_MAX + 1) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_set_helper_timeout(0xFFFFFFFFu) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk::core::helper_timeout_ms() == WK_CLOSE_END_MS_MAX); /* a refused value changes nothing */
+    CHECK(wk_set_helper_timeout(0) == WK_OK);
+    CHECK(wk::core::helper_timeout_ms() == wk::common::kHelperTimeoutMs);
+}
+
+/* UTF-8 as UTF-16 code units, one per wchar_t also where it has 32 bits, so a path's length counts as on Windows. */
+std::wstring utf16(const std::string& text) {
+    std::wstring out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const int extra = lead < 0x80 ? 0 : lead < 0xE0 ? 1 : lead < 0xF0 ? 2 : 3;
+        std::uint32_t c = extra == 0 ? lead : lead & (0x3Fu >> extra);
+        for (int k = 1; k <= extra; ++k) {
+            c = (c << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
+        }
+        i += 1 + extra;
+        if (c >= 0x10000) {
+            out += static_cast<wchar_t>(0xD800 + ((c - 0x10000) >> 10));
+            out += static_cast<wchar_t>(0xDC00 + (c & 0x3FF));
+        } else {
+            out += static_cast<wchar_t>(c);
+        }
+    }
+    return out;
+}
+
+/*
+ * The path check behind wk_set_helper_dir and wk_check_helper_dir, on every platform (the fuzzer runs it on Linux),
+ * against tests/vectors/helper-dirs.json, which Go's and Java's copies of it are held to too.
+ */
+void check_helper_dirs() {
     using wk::core::is_helper_directory_path;
-    CHECK(is_helper_directory_path(L"C:\\helpers"));
-    CHECK(is_helper_directory_path(L"c:/helpers"));
-    CHECK(is_helper_directory_path(L"\\\\server\\share"));
-    CHECK(is_helper_directory_path(L"//server/share/helpers/"));
-    CHECK(!is_helper_directory_path(L""));
-    CHECK(!is_helper_directory_path(L"C:"));
-    CHECK(!is_helper_directory_path(L"1:\\helpers"));
-    CHECK(!is_helper_directory_path(L"relative\\helpers"));
-    CHECK(!is_helper_directory_path(L"\\no-drive"));
-    CHECK(!is_helper_directory_path(L"\\\\server"));
-    CHECK(!is_helper_directory_path(L"\\\\server\\"));
-    CHECK(!is_helper_directory_path(L"\\\\\\share"));
-    CHECK(!is_helper_directory_path(L"\\\\?\\C:\\helpers"));
-    CHECK(!is_helper_directory_path(L"//?/C:/helpers"));
-    CHECK(!is_helper_directory_path(L"\\\\.\\C:\\helpers"));
-    CHECK(!is_helper_directory_path(L"\\\\?\\UNC\\server\\share"));
-    CHECK(is_helper_directory_path(L"\\\\.a\\share")); /* a server whose name starts with a dot */
-    CHECK(!is_helper_directory_path(std::wstring(32767, L'a').insert(0, L"C:\\")));
-    CHECK(is_helper_directory_path(std::wstring(32763, L'a').insert(0, L"C:\\")));
+    const std::string file = vector_file("helper-dirs.json");
+    if (file.empty()) {
+        std::printf("helper-dirs: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+    } else {
+        std::size_t checked = 0;
+        for (const std::string& path : vector_list(file, "accepted")) {
+            CHECK(is_helper_directory_path(utf16(path)));
+            ++checked;
+        }
+        for (const std::string& path : vector_list(file, "refused")) {
+            CHECK(!is_helper_directory_path(utf16(path)));
+            ++checked;
+        }
+        static const std::regex length(R"re(\{"fill": "([^"]+)", "count": (\d+), "accepted": (true|false)\})re");
+        for (auto m = std::sregex_iterator(file.begin(), file.end(), length); m != std::sregex_iterator(); ++m) {
+            const std::wstring fill = utf16((*m)[1]);
+            std::wstring path = L"C:\\";
+            for (int n = std::stoi((*m)[2]); n > 0; --n) {
+                path += fill;
+            }
+            CHECK(is_helper_directory_path(path) == ((*m)[3] == "true"));
+            ++checked;
+        }
+        CHECK(checked >= 30);
+    }
+}
+
+void test_helper_directory_path() {
+    try {
+        check_helper_dirs();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED helper-dirs: %s\n", e.what());
+        ++failures;
+    }
+    /* The export: the same rule, with NULL and "" refused (wk_set_helper_dir takes them as "its own folder"). */
+    CHECK(wk_check_helper_dir(L"C:\\helpers") == WK_OK);
+    CHECK(wk_check_helper_dir(L"\\\\?\\C:\\helpers") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_helper_dir(L"") == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_helper_dir(nullptr) == WK_ERR_INVALID_ARGUMENT);
+}
+
+/* wk_check_not_protected's argument rules, on every platform; off Windows it has no ancestors to look up. */
+void test_check_not_protected_arguments() {
+    const std::uint32_t pid = kNoSuchPid;
+    CHECK(wk_check_not_protected(nullptr, 1, 0) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&pid, 1, WK_MATCH_ALL) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_check_not_protected(&pid, 1, 0x80000000u) == WK_ERR_INVALID_ARGUMENT);
+    /* Not a multiple of 4: Windows would open 1 to 3 as PID 0, and 5 as 4 (System). Refused before anything else. */
+    const std::uint32_t rounded[] = {1, 3, 5, kNoSuchPid + 1};
+    for (const std::uint32_t one : rounded) {
+        CHECK(wk_check_not_protected(&one, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
+    }
+    const std::uint32_t valid_then_rounded[] = {kNoSuchPid, 4, 5};
+    CHECK(wk_check_not_protected(valid_then_rounded, 3, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_INVALID_ARGUMENT);
+#if !defined(_WIN32)
+    CHECK(wk_check_not_protected(&pid, 1, 0) == WK_ERR_SYSTEM);
+#endif
 }
 
 /* wk_send_wait and wk_send_tree refuse bad wait options before anything is sent. */
@@ -1233,6 +1700,109 @@ void test_process_exists() {
 #endif
 }
 
+/* wk_check_options: tests/vectors/options.json, which Python and npm check their own option checks against too. */
+void check_options_vectors() {
+    const std::string file = vector_file("options.json");
+    if (file.empty()) {
+        std::printf("options: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        return;
+    }
+    static const std::map<std::string, wk_option_problem> problems = {{"ok", WK_OPTION_OK},
+                                                                      {"close-end-range", WK_OPTION_CLOSE_END_RANGE},
+                                                                      {"close-end-signal", WK_OPTION_CLOSE_END_SIGNAL},
+                                                                      {"force-with-kill", WK_OPTION_FORCE_WITH_KILL},
+                                                                      {"wait-below-force", WK_OPTION_WAIT_BELOW_FORCE},
+                                                                      {"tree-only", WK_OPTION_TREE_ONLY},
+                                                                      {"not-for-tree", WK_OPTION_NOT_FOR_TREE}};
+    static const std::regex line(R"re(\{"name": [^\n]*\})re");
+    static const std::regex pair(R"re("(\w+)": ("[^"]*"|\w+))re");
+    int cases = 0;
+    for (auto c = std::sregex_iterator(file.begin(), file.end(), line); c != std::sregex_iterator(); ++c, ++cases) {
+        const std::string text = c->str();
+        std::map<std::string, std::string> k;
+        for (auto m = std::sregex_iterator(text.begin(), text.end(), pair); m != std::sregex_iterator(); ++m) {
+            const std::string v = (*m)[2];
+            k[(*m)[1]] = v.front() == '"' ? v.substr(1, v.size() - 2) : v;
+        }
+        const auto number = [&](const char* key, std::uint32_t absent) {
+            return k.count(key) != 0 && k[key] != "null" ? static_cast<std::uint32_t>(std::stoul(k[key])) : absent;
+        };
+        const wk_signal sig = wk_signal_from_name(k["signal"].c_str());
+        const wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT,
+                              k["allow_console_wide"] == "true" ? WK_FLAG_ALLOW_CONSOLE_WIDE : 0u,
+                              number("close_end_ms", 0)};
+        const wk_wait_options wait{sizeof(wk_wait_options), number("wait_ms", WK_NO_WAIT),
+                                   number("force_after_ms", WK_NO_FORCE),
+                                   (k["descendants_only"] == "true" ? WK_TREE_DESCENDANTS_ONLY : 0u) |
+                                       (k["end_batch_prompt"] == "true" ? WK_TREE_END_BATCH_PROMPT : 0u)};
+        wk_option_check check{sizeof(check), 99, 0};
+        const wk_status status =
+            wk_check_options(sig, &opts, &wait, k["call"] == "tree" ? WK_FOR_TREE : WK_FOR_SEND, &check);
+        const wk_option_problem expected = problems.at(k["problem"]);
+        const bool right = check.problem == expected &&
+                           status == (expected == WK_OPTION_OK ? WK_OK : WK_ERR_INVALID_ARGUMENT) &&
+                           (expected != WK_OPTION_OK || check.wait_ms == number("wait", WK_NO_WAIT)) &&
+                           check.struct_size == sizeof(check);
+        if (!right) {
+            std::fprintf(stderr, "FAILED options case %s: status %d, problem %u, wait %u\n", k["name"].c_str(),
+                         static_cast<int>(status), check.problem, check.wait_ms);
+            ++failures;
+        }
+        /* The sends agree: each refuses what the check refuses (and nothing more) before it looks at the target. */
+        if (expected != WK_OPTION_OK && k["call"] == "send") {
+            wk_process_result r{};
+            CHECK(wk_send_wait(kNoSuchPid, sig, &opts, &wait, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+        }
+        if (expected != WK_OPTION_OK && k["call"] == "tree") {
+            wk_process_result* entries = nullptr;
+            wk_tree_result t{};
+            CHECK(wk_send_tree(kNoSuchPid, sig, &opts, &wait, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
+        }
+    }
+    CHECK(cases >= 20);
+}
+
+void test_check_options_vectors() {
+    try {
+        check_options_vectors();
+    } catch (const std::exception& e) { /* a vector file this reader can't read */
+        std::fprintf(stderr, "FAILED options: %s\n", e.what());
+        ++failures;
+    }
+}
+
+/* The arguments wk_check_options checks itself, past the vectors. */
+void test_check_options_arguments() {
+    CHECK(wk_check_options(WK_SIGINT, nullptr, nullptr, WK_FOR_SEND, nullptr) == WK_OK);
+    wk_option_check check{}; /* struct_size 0: the 4.0 layout */
+    CHECK(wk_check_options(WK_SIGTERM, nullptr, nullptr, WK_FOR_TREE, &check) == WK_OK);
+    CHECK(check.struct_size == WK_OPTION_CHECK_SIZE_4_0 && check.problem == WK_OPTION_OK &&
+          check.wait_ms == WK_NO_WAIT);
+    check = wk_option_check{3, 99, 99}; /* refused: nothing written */
+    CHECK(wk_check_options(WK_SIGINT, nullptr, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(check.struct_size == 3 && check.problem == 99 && check.wait_ms == 99);
+    check = wk_option_check{};
+    CHECK(wk_check_options(0, nullptr, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_SIGNAL && check.wait_ms == WK_NO_WAIT);
+    CHECK(wk_check_options(WK_SIGINT, nullptr, nullptr, 2, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_CALL);
+    const wk_options too_small{8, WK_METHOD_DEFAULT, 0, 0};
+    CHECK(wk_check_options(WK_SIGINT, &too_small, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_STRUCT_SIZE);
+    const wk_options no_methods{sizeof(wk_options), WK_METHOD_NONE, 0, 0};
+    CHECK(wk_check_options(WK_SIGINT, &no_methods, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_METHODS);
+    const wk_options unknown_flag{sizeof(wk_options), WK_METHOD_DEFAULT, 0x80000000u, 0};
+    CHECK(wk_check_options(WK_SIGINT, &unknown_flag, nullptr, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_FLAGS);
+    const wk_wait_options unknown_tree_flag{0, WK_NO_WAIT, WK_NO_FORCE, 4};
+    CHECK(wk_check_options(WK_SIGINT, nullptr, &unknown_tree_flag, WK_FOR_TREE, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_TREE_FLAGS);
+    const wk_wait_options short_wait{8, 1000, WK_NO_FORCE, 0};
+    CHECK(wk_check_options(WK_SIGINT, nullptr, &short_wait, WK_FOR_SEND, &check) == WK_ERR_INVALID_ARGUMENT &&
+          check.problem == WK_OPTION_STRUCT_SIZE);
+}
+
 void test_wait_arguments() {
     const uint32_t pid = 0x7FFFFFF0u; /* no such process, and a valid PID */
     wk_process_result r{};
@@ -1253,7 +1823,7 @@ void test_wait_arguments() {
     /* entries is required, and the result says so. */
     t = {};
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == WK_TREE_RESULT_SIZE_4_0);
     wk_tree_result by_handle{};
     CHECK(wk_send_tree_handle(&t, WK_SIGINT, nullptr, nullptr, nullptr, nullptr, &by_handle) ==
           WK_ERR_INVALID_ARGUMENT);
@@ -1262,7 +1832,7 @@ void test_wait_arguments() {
     CHECK(wk_send_tree(pid, WK_SIGCLOSE, &close_end, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
     const wk_options console_wide{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_CONSOLE_WIDE, 0};
     CHECK(wk_send_tree(pid, WK_SIGINT, &console_wide, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(t.struct_size == sizeof(wk_tree_result) && t.entry_size == sizeof(wk_process_result));
+    CHECK(t.struct_size == WK_TREE_RESULT_SIZE_4_0 && t.entry_size == sizeof(wk_process_result));
     CHECK(entries == nullptr);
     wk_free_results(nullptr);
 
@@ -1360,7 +1930,8 @@ void test_every_status_has_text() {
                              WK_ERR_BUFFER_TOO_SMALL,
                              WK_ERR_CANCELLED,
                              WK_ERR_PROTECTED_MATCH,
-                             WK_ERR_ANCESTORS_UNKNOWN};
+                             WK_ERR_ANCESTORS_UNKNOWN,
+                             WK_ERR_SEVERAL_MATCHES};
     std::vector<std::string> seen;
     for (const wk_status status : all) {
         const std::string text = wk_status_string(status);
@@ -1503,7 +2074,7 @@ void test_tree_struct_sizes() {
     t = wk_tree_result{};
     t.entry_size = sizeof(wk_process_result) + 2; /* not whole fields */
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
-    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == sizeof(wk_tree_result));
+    CHECK(t.status == WK_ERR_INVALID_ARGUMENT && t.struct_size == WK_TREE_RESULT_SIZE_4_0);
     t = wk_tree_result{};
     t.entry_size = 4100; /* over the largest struct the ABI allows */
     CHECK(wk_send_tree(pid, WK_SIGINT, nullptr, nullptr, nullptr, &entries, &t) == WK_ERR_INVALID_ARGUMENT);
@@ -1667,6 +2238,14 @@ void test_system_pid_refused() {
                   WK_ERR_INVALID_ARGUMENT &&
               entries == nullptr);
         CHECK(wk_open_descendants_handle(system, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+        /* System is what a look at the handle tells: after the cancel (see wk_cancel), as for any other handle. */
+        wk_cancel* cancel = wk_cancel_create();
+        CHECK(cancel != nullptr);
+        wk_cancel_set(cancel);
+        CHECK(wk_send_wait_handle(system, WK_SIGINT, nullptr, nullptr, cancel, &r) == WK_ERR_CANCELLED);
+        CHECK(wk_send_tree_handle(system, WK_SIGINT, nullptr, nullptr, cancel, &entries, &t) == WK_ERR_CANCELLED &&
+              entries == nullptr);
+        wk_cancel_free(cancel);
         CloseHandle(system);
     } else {
         std::printf("System handle: skipped, this process can't open PID 4\n");
@@ -2197,6 +2776,248 @@ void test_trace_threads() {
     CHECK(one.lines + two.lines + on_stderr == kThreads * kSends * 3);
 }
 
+#if defined(_WIN32)
+/*
+ * This process's own Environment and EnvironmentSize, read at the offsets environment_match reads another process's
+ * at: the size must cover the block, also once SetEnvironmentVariableW has made it larger (and moved it).
+ */
+void check_own_environment_size(const std::wstring& var) {
+    using QueryFn = LONG(WINAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+    struct Basic {
+        LONG exit_status;
+        void* peb;
+        ULONG_PTR affinity;
+        LONG base_priority;
+        ULONG_PTR pid;
+        ULONG_PTR parent_pid;
+    };
+    const auto query =
+        wk::common::function_cast<QueryFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess"));
+    Basic info{};
+    CHECK(query != nullptr && query(GetCurrentProcess(), 0, &info, sizeof(info), nullptr) >= 0);
+    if (info.peb == nullptr) {
+        return;
+    }
+    constexpr bool wide = sizeof(void*) == 8;
+    const auto check = [&](const char* when) {
+        const unsigned char* parameters = nullptr;
+        std::memcpy(&parameters, static_cast<const unsigned char*>(info.peb) + (wide ? 0x20 : 0x10),
+                    sizeof(parameters));
+        const wchar_t* environment = nullptr;
+        std::size_t size = 0;
+        std::memcpy(&environment, parameters + (wide ? 0x80 : 0x48), sizeof(environment));
+        std::memcpy(&size, parameters + (wide ? 0x3F0 : 0x290), sizeof(size));
+        std::size_t used = 1;
+        while (environment[used] != L'\0' || environment[used - 1] != L'\0') {
+            ++used;
+        }
+        used = (used + 1) * sizeof(wchar_t);
+        if (size < used) {
+            std::fprintf(stderr, "EnvironmentSize %zu, block %zu bytes (%s)\n", size, used, when);
+        }
+        CHECK(size >= used);
+    };
+    check("at the start");
+    const std::wstring large(100000, L'x'); /* past the room the block had */
+    CHECK(SetEnvironmentVariableW(var.c_str(), large.c_str()));
+    check("after SetEnvironmentVariableW");
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+}
+
+/*
+ * A search by environment, on copies of this test that inherit a variable of this run's: one plain, one still
+ * suspended (its parameters as CreateProcess left them), one in a console of its own (whose host has the variable
+ * too, and is never returned), one with another value, one that can be opened but not read. Never this process,
+ * which has the variable as they start. Only the copies are ended.
+ */
+void test_open_matching_environment() {
+    const std::wstring var =
+        L"WK_TEST_ENV_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    std::vector<std::uint32_t> pids;
+    wk_match m{};
+    m.env_name = var.c_str();
+    if (wk::core::self_is_wow64()) {
+        CHECK(match_pids(m, pids) == WK_ERR_SYSTEM); /* a 32-bit process can't read 64-bit ones */
+        return;
+    }
+    check_own_environment_size(var);
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const std::wstring self_name = std::wstring(self).substr(std::wstring(self).find_last_of(L'\\') + 1);
+    PROCESS_INFORMATION plain{};
+    PROCESS_INFORMATION suspended{};
+    PROCESS_INFORMATION console{};
+    PROCESS_INFORMATION other{};
+    PROCESS_INFORMATION locked{};
+    CHECK(SetEnvironmentVariableW(var.c_str(), L"job-1"));
+    CHECK(match_pids(m, pids) == WK_OK && pids.empty()); /* this process has it: skipped, not refused */
+    bool ready = start_copy(self, L"", plain) &&
+                 start_copy(self, L"", suspended, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                 start_copy(self, L"", console, CREATE_NEW_CONSOLE);
+    /* Query and wait only: no PROCESS_VM_READ, unless this process may open anything (SeDebugPrivilege). */
+    ready = ready && start_locked_target(L"D:(A;;0x101000;;;WD)", locked);
+    ready = ready && SetEnvironmentVariableW(var.c_str(), L"job-2") && start_copy(self, L"", other);
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+    CHECK(ready);
+    const auto sorted = [](std::vector<std::uint32_t> list) {
+        std::sort(list.begin(), list.end());
+        return list;
+    };
+    if (ready) {
+        Sleep(500);
+        const HANDLE probe = OpenProcess(PROCESS_VM_READ, FALSE, locked.dwProcessId);
+        const bool locked_readable = probe != nullptr;
+        if (probe != nullptr) {
+            CloseHandle(probe);
+        }
+        std::vector<std::uint32_t> job1 = {plain.dwProcessId, suspended.dwProcessId, console.dwProcessId};
+        if (locked_readable) {
+            job1.push_back(locked.dwProcessId);
+        }
+        job1 = sorted(job1);
+        m.env_value = L"job-1";
+        const wk_status status = match_pids(m, pids);
+        CHECK(status == WK_OK && sorted(pids) == job1);
+        if (status != WK_OK || sorted(pids) != job1) {
+            std::printf("environment search: status %d, found", static_cast<int>(status));
+            for (const std::uint32_t pid : pids) {
+                std::printf(" %u", pid);
+            }
+            std::printf("; copies %lu %lu %lu, locked %lu\n", plain.dwProcessId, suspended.dwProcessId,
+                        console.dwProcessId, locked.dwProcessId);
+        }
+        std::wstring upper = var;
+        for (wchar_t& c : upper) {
+            c = static_cast<wchar_t>(c >= L'a' && c <= L'z' ? c - L'a' + L'A' : c);
+        }
+        m.env_name = upper.c_str(); /* case ignored in the name */
+        CHECK(match_pids(m, pids) == WK_OK && sorted(pids) == job1);
+        m.env_name = var.c_str();
+        m.env_value = L"JOB-1"; /* case counts in the value */
+        CHECK(match_pids(m, pids) == WK_OK && pids.empty());
+        m.env_value = L"job";
+        CHECK(match_pids(m, pids) == WK_OK && pids.empty());
+        m.env_value = L"job-2";
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == other.dwProcessId);
+        m.env_value = nullptr;
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == job1.size() + 1);
+        /* With the name too: this process runs the same program, and is skipped, not refused; the locked copy counts
+           in unopened, as it matches the name but can't be read. */
+        m.env_value = L"job-1";
+        m.name = self_name.c_str();
+        CHECK(match_pids(m, pids) == WK_OK && sorted(pids) == job1);
+        std::uint32_t count = 0;
+        std::uint32_t unopened = 0;
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, &unopened) == WK_OK && count == job1.size() &&
+              unopened == (locked_readable ? 0u : 1u));
+        /* A handle returned has what the header promises, not PROCESS_VM_READ. */
+        void* handles[8] = {};
+        CHECK(wk_open_matching(&m, handles, 8, &count, nullptr) == WK_OK && count == job1.size());
+        for (std::uint32_t i = 0; i < count && i < 8; ++i) {
+            wchar_t probe_byte = 0;
+            SIZE_T got = 0;
+            CHECK(ReadProcessMemory(handles[i], reinterpret_cast<LPCVOID>(0x10000), &probe_byte, sizeof(probe_byte),
+                                    &got) == FALSE &&
+                  GetLastError() == ERROR_ACCESS_DENIED);
+        }
+        wk_close_handles(handles, count < 8 ? count : 8);
+    }
+    for (PROCESS_INFORMATION* child : {&plain, &suspended, &console, &other, &locked}) {
+        if (child->hProcess != nullptr) {
+            TerminateProcess(child->hProcess, 0);
+            WaitForSingleObject(child->hProcess, 5000);
+            CloseHandle(child->hThread);
+            CloseHandle(child->hProcess);
+        }
+    }
+}
+
+/* Writes `value` into a child's RTL_USER_PROCESS_PARAMETERS at the offset environment_match reads for its bitness. */
+bool set_parameter(HANDLE child, std::uintptr_t offset64, std::uintptr_t offset32, SIZE_T value) {
+    using QueryFn = LONG(WINAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+    struct Basic {
+        LONG exit_status;
+        void* peb;
+        ULONG_PTR affinity;
+        LONG base_priority;
+        ULONG_PTR pid;
+        ULONG_PTR parent_pid;
+    };
+    const auto query =
+        wk::common::function_cast<QueryFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess"));
+    Basic info{};
+    constexpr bool wide = sizeof(void*) == 8;
+    std::uintptr_t parameters = 0;
+    return query != nullptr && query(child, 0, &info, sizeof(info), nullptr) >= 0 &&
+           ReadProcessMemory(child, static_cast<const unsigned char*>(info.peb) + (wide ? 0x20 : 0x10), &parameters,
+                             sizeof(parameters), nullptr) &&
+           WriteProcessMemory(child, reinterpret_cast<void*>(parameters + (wide ? offset64 : offset32)), &value,
+                              sizeof(value), nullptr);
+}
+
+bool set_environment_size(HANDLE child, SIZE_T size) {
+    return set_parameter(child, 0x3F0, 0x290, size);
+}
+
+/* Points a child's Environment at `address`. */
+bool set_environment_pointer(HANDLE child, SIZE_T address) {
+    return set_parameter(child, 0x80, 0x48, address);
+}
+
+/*
+ * The EnvironmentSize edges, on suspended copies of this test whose size is rewritten before they run: 0 (some
+ * processes have none), read page by page up to the block's end, and found; past the 4 MiB cap, unreadable, which
+ * counts in unopened with a name; and a block at an address that isn't there, unreadable too, also when this process
+ * may read any process. Only the copies are ended.
+ */
+void test_open_matching_environment_size() {
+    if (wk::core::self_is_wow64()) {
+        return; /* refused before any read: test_open_matching_environment */
+    }
+    const std::wstring var =
+        L"WK_TEST_ENV_SIZE_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64());
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const std::wstring self_name = std::wstring(self).substr(std::wstring(self).find_last_of(L'\\') + 1);
+    PROCESS_INFORMATION unsized{};
+    PROCESS_INFORMATION oversized{};
+    PROCESS_INFORMATION unmapped{};
+    CHECK(SetEnvironmentVariableW(var.c_str(), L"edge"));
+    const bool ready = start_copy(self, L"", unsized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       start_copy(self, L"", oversized, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       start_copy(self, L"", unmapped, CREATE_NO_WINDOW | CREATE_SUSPENDED) &&
+                       set_environment_size(unsized.hProcess, 0) &&
+                       set_environment_size(oversized.hProcess, (SIZE_T{4} << 20) + 2) &&
+                       set_environment_pointer(unmapped.hProcess, 0x10); /* the first page is never mapped */
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+    CHECK(ready);
+    if (ready) {
+        wk_match m{};
+        m.env_name = var.c_str();
+        m.env_value = L"edge";
+        std::vector<std::uint32_t> pids;
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 1 && pids[0] == unsized.dwProcessId);
+        m.name = self_name.c_str();
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
+        std::uint32_t count = 0;
+        std::uint32_t unopened = 0;
+        CHECK(wk_open_matching(&m, nullptr, 0, &count, &unopened) == WK_OK && count == 1 && unopened == 2);
+    }
+    for (PROCESS_INFORMATION* child : {&unsized, &oversized, &unmapped}) {
+        if (child->hProcess != nullptr) {
+            TerminateProcess(child->hProcess, 0);
+            WaitForSingleObject(child->hProcess, 5000);
+            CloseHandle(child->hThread);
+            CloseHandle(child->hProcess);
+        }
+    }
+}
+#else
+void test_open_matching_environment() {}
+void test_open_matching_environment_size() {}
+#endif
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
@@ -2206,6 +3027,7 @@ int main(int argc, char** argv) {
     }
     test_version();
     test_status_strings();
+    test_names();
     test_rejects_pid_zero();
     test_rejects_pid_with_low_bits();
     test_rejects_unknown_signal();
@@ -2231,8 +3053,12 @@ int main(int argc, char** argv) {
     test_routine_check();
     test_every_reason_is_handled();
     test_set_helper_dir();
+    test_set_helper_timeout();
     test_helper_directory_path();
+    test_check_not_protected_arguments();
     test_wait_arguments();
+    test_check_options_vectors();
+    test_check_options_arguments();
     test_cancelled_before_the_call();
     test_cancelled_once_open();
     test_process_exists();
@@ -2249,8 +3075,13 @@ int main(int argc, char** argv) {
     test_resolve_options_expands_defaults();
     test_options_unknown_tail();
     test_open_descendants_arguments();
+    test_tree_ok();
+    test_env_block_match();
+    test_measure_env_block();
     test_open_matching_arguments();
     test_open_matching_finds();
+    test_open_matching_environment();
+    test_open_matching_environment_size();
     test_every_status_has_text();
     test_newer_library_older_caller();
     test_wait_struct_sizes();

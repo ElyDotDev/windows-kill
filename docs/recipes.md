@@ -175,9 +175,11 @@ wk_process_result *entries = NULL;
 wk_tree_result tree = {0};
 tree.entry_size = sizeof(wk_process_result);
 wk_send_tree_handle(pi.hProcess, WK_SIGINT, NULL, NULL, NULL, &entries, &tree);
-/* entries[i].pid and .status for i < tree.count; the wrapper's is WK_ERR_NO_SUCH_PROCESS */
+/* tree.ok: each one got it; entries[i].pid and .status for i < tree.count; the wrapper's is WK_ERR_NO_SUCH_PROCESS */
 wk_free_results(entries);
 ```
+
+`{0}` sets `struct_size` to 0, which means the 4.0 size of the library loaded at run time; that matches your header only when both come from the same version. The struct grew during the 4.0 betas, so a program built against 4.0.0-beta.22 or beta.23 must be rebuilt, or pass its real `sizeof` (refused), or the library writes past its struct.
 
 In the packages, pass the object of the process you started, while it still holds its handle:
 

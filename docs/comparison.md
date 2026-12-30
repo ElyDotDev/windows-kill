@@ -7,6 +7,7 @@ You want a program on Windows to shut down the way Ctrl+C would: run its cleanup
 | **windows-kill** | yes | yes | yes | yes (`--tree`) | yes |
 | `taskkill` | no | only `WM_CLOSE`, for windowed apps | only with `/F`, which kills | yes (`/T`) | no |
 | `taskkill /F`, `Stop-Process` | no | no: ends it at once | yes, by killing | `/T` | no |
+| Sysinternals `pskill` | no | no: ends it at once | yes, by killing | yes (`-t`) | no |
 | `GenerateConsoleCtrlEvent` | no: the whole console | yes | only on your own console | no | no |
 | Python `os.kill` | no: the whole console | yes for `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` when the event can be sent; other values kill | your own console only | no | no |
 | Node.js `process.kill` | no | no: ends it at once | yes, by killing | no | no |
@@ -112,9 +113,13 @@ The windows-kill npm package's `kill(pid, 'SIGINT')` sends the real Ctrl+C, and 
 
 windows-kill's `killTree` / `kill_tree` / `--tree` sends the signal you choose to each process, deepest first, so every one gets its chance to clean up. Add `forceAfter` (or `--force-after`) to end any the signal reached that are still running a few seconds later. For Ctrl+C and Ctrl+Break, a `cmd.exe` with children is skipped, since it can go on to run the rest of its batch file once its children exit; it's never forced.
 
+## PsKill
+
+Sysinternals [PsKill](https://learn.microsoft.com/en-us/sysinternals/downloads/pskill) terminates processes: by PID, or every process with a given name, with their descendants (`-t`), and on another computer too (`\\computer`). Its page mentions no Ctrl+C or other way to ask a program to stop, only to kill it. windows-kill sends the signal you choose.
+
 ## killport
 
-[killport](https://github.com/jkfran/killport) 2.0.4 (Rust) ends the processes listening on a port. It takes a signal (`-s`, `SIGKILL` by default), but on Windows it ignores it and calls TerminateProcess ([`src/windows.rs`](https://github.com/jkfran/killport/blob/v2.0.4/src/windows.rs)), so `-s sigint` ends the program at once too. windows-kill's command line looks up the port too (`windows-kill -SIGINT --port=3000`, since 4.0.0-beta.22), and sends the signal you asked for; the packages don't have the search yet: find the PID first there.
+[killport](https://github.com/jkfran/killport) 2.0.4 (Rust) ends the processes listening on a port. It takes a signal (`-s`, `SIGKILL` by default), but on Windows it ignores it and calls TerminateProcess ([`src/windows.rs`](https://github.com/jkfran/killport/blob/v2.0.4/src/windows.rs)), so `-s sigint` ends the program at once too. windows-kill's command line looks up the port too (`windows-kill -SIGINT --port=3000`, since 4.0.0-beta.22), and sends the signal you asked for; since 4.0.0-beta.24 every package has the search too (`find` and `kill_matching`, in its own naming).
 
 ## .NET and Go
 

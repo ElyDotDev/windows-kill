@@ -33,16 +33,16 @@ classifiers = [
 windows-kill = "windows_kill.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/ElyDotDev/windows-kill/tree/develop/bindings/python#readme"
+Homepage = "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.24/bindings/python#readme"
 Source = "https://github.com/ElyDotDev/windows-kill"
 Issues = "https://github.com/ElyDotDev/windows-kill/issues"
-Changelog = "https://github.com/ElyDotDev/windows-kill/blob/develop/CHANGELOG.md"
+Changelog = "https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/CHANGELOG.md"
 
 [dependency-groups]
 # To build and test a wheel (the Windows CI jobs install only these). hatchling: as in [build-system], here so
 # that the lock gives its hash; the wheels are built with --no-isolation.
 test = ["build==1.6.1", "coverage==7.18.0; python_version >= '3.11'", "hatchling==1.33.0", "hypothesis==6.168.5", "pytest==9.2.0"]
-dev = [{ include-group = "test" }, "mypy==2.4.1", "ruff==0.17.7", "twine==7.0.0"]
+dev = [{ include-group = "test" }, "mypy==2.5.0", "ruff==0.17.8", "twine==7.0.0"]
 
 [tool.hatch.version]
 path = "src/windows_kill/_version.py"

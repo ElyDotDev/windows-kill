@@ -13,7 +13,10 @@
  *   - the same with --allow-unknown-ancestors: the search finds the agent itself, which shows the hole.
  * And what a search finds of an MSYS2 program: Git Bash's sleep.exe by its name, its folder and its command line.
  *
- * Usage: wk_match_test.exe <windows-kill.exe> <scratch dir>
+ * And --env: targets that inherit a variable of this run's (see test_environment), a 32-bit one too where the x64 test
+ * is given a 32-bit wk_tree_node.exe.
+ *
+ * Usage: wk_match_test.exe <windows-kill.exe> <scratch dir> <wk_gui_child.exe> [32-bit wk_tree_node.exe]
  *        wk_match_test.exe --child <ready file> [listen]   (a target: writes "<pid> <port>", sleeps 60 s)
  *        wk_match_test.exe --agent <bash.exe> <script> <arguments...>   (runs bash, returns its exit code)
  */
@@ -21,6 +24,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -106,10 +110,11 @@ struct Target {
     unsigned port = 0;
 };
 
-bool start_target(const std::wstring& exe, const std::wstring& extra, Target& t, bool listen_tcp = false) {
+bool start_target(const std::wstring& exe, const std::wstring& extra, Target& t, bool listen_tcp = false,
+                  DWORD flags = 0) {
     static int n = 0;
     const std::wstring ready = g_dir + L"\\ready" + std::to_wstring(n++) + L".txt";
-    if (!g_job->start(exe, L"--child \"" + ready + L"\"" + (listen_tcp ? L" listen" : L"") + L" " + extra, 0,
+    if (!g_job->start(exe, L"--child \"" + ready + L"\"" + (listen_tcp ? L" listen" : L"") + L" " + extra, flags,
                       t.child)) {
         std::fprintf(stderr, "could not start %ls\n", exe.c_str());
         return false;
@@ -187,10 +192,11 @@ bool running(Target& t) {
     return WaitForSingleObject(t.child.info.hProcess, 0) == WAIT_TIMEOUT;
 }
 
-std::wstring copy_of_self(const std::wstring& folder, const std::wstring& name) {
+/* A copy of `from` (this test, by default) named `name` in `folder`; "" if it couldn't be made. */
+std::wstring copy_of_self(const std::wstring& folder, const std::wstring& name, const std::wstring& from = g_self) {
     CreateDirectoryW(folder.c_str(), nullptr);
     const std::wstring path = folder + L"\\" + name;
-    return CopyFileW(g_self.c_str(), path.c_str(), FALSE) ? path : std::wstring();
+    return CopyFileW(from.c_str(), path.c_str(), FALSE) ? path : std::wstring();
 }
 
 std::wstring quoted(const std::wstring& text) {
@@ -293,6 +299,69 @@ void test_searches(const std::wstring& tag) {
           has(out, "windows-kill itself, a program that started it"));
 }
 
+/*
+ * A search's sends are wk_send_matching's: every match is sent the signal first, then one wait for them all, so
+ * --all --wait with three matches takes about one wait, not three. The targets are copies of wk_gui_child that refuse
+ * WM_CLOSE: -SIGTERM is asked and they stay, so each wait runs to its end. Before, each match had its own wait in turn.
+ * Without --all, the PIDs the refusal names are those of that one search, with nothing sent to them.
+ */
+void test_one_wait(const std::wstring& tag, const std::wstring& gui_child) {
+    const std::wstring name = L"wkw" + tag + L".exe";
+    const std::wstring exe = copy_of_self(g_dir + L"\\slow", name, gui_child);
+    CHECK(!exe.empty());
+    constexpr int kCount = 3;
+    Child kids[kCount];
+    DWORD pids[kCount] = {};
+    std::wstring markers[kCount];
+    for (int i = 0; i < kCount; ++i) {
+        markers[i] = g_dir + L"\\slow\\marker" + std::to_wstring(i) + L".txt";
+        const std::wstring ready = g_dir + L"\\slow\\ready" + std::to_wstring(i) + L".txt";
+        CHECK(g_job->start(exe, quoted(markers[i]) + L" " + quoted(ready) + L" refuse", 0, kids[i]) &&
+              read_pid(ready, kReadyTimeoutMs, pids[i]));
+    }
+    const auto refused = [&](int i) { /* the child saw WM_CLOSE */
+                                      return GetFileAttributesW((markers[i] + L".refused").c_str()) !=
+                                             INVALID_FILE_ATTRIBUTES;
+    };
+    std::string out;
+
+    CHECK(run_cli(L"-SIGTERM --name=" + name + L" --json", out) == 9 &&
+          has(out, "\"list_status\":\"several-matches\"") && has(out, "\"results\":[],\"ok\":false}"));
+    CHECK(run_cli(L"-SIGTERM --name=" + name, out) == 9 && has(out, "Error: 3 processes match:"));
+    for (int i = 0; i < kCount; ++i) {
+        CHECK(has(out, " " + std::to_string(pids[i])) && !refused(i));
+    }
+    /* -0 sends nothing, so it keeps the command line's own search: the same refusal and PIDs. */
+    CHECK(run_cli(L"-0 --name=" + name, out) == 9 && has(out, "Error: 3 processes match:"));
+    for (int i = 0; i < kCount; ++i) {
+        CHECK(has(out, " " + std::to_string(pids[i])));
+    }
+
+    ULONGLONG began = GetTickCount64();
+    CHECK(run_cli(L"-SIGTERM --name=" + name + L" --all --wait=3000", out) == 8);
+    ULONGLONG took = GetTickCount64() - began;
+    std::printf("--all --wait=3000 with %d matches took %llu ms\n", kCount, took);
+    CHECK(took >= 2900 && took < 6000); /* one wait; one per match would be 9 s */
+    for (int i = 0; i < kCount; ++i) {
+        const std::string pid = std::to_string(pids[i]);
+        CHECK(has(out, "Signal sent successfully (the app may still refuse). type: SIGTERM | pid: " + pid + " |"));
+        CHECK(has(out, "Process " + pid + " is still running after 3000 ms."));
+        CHECK(refused(i) && WaitForSingleObject(kids[i].info.hProcess, 0) == WAIT_TIMEOUT);
+    }
+
+    /* --force-after: every one still running at the one deadline is ended. */
+    began = GetTickCount64();
+    CHECK(run_cli(L"-SIGTERM --name=" + name + L" --all --force-after=2000 --json", out) == 0 &&
+          has(out, "\"list_status\":\"ok\"") && has(out, "],\"ok\":true}"));
+    took = GetTickCount64() - began;
+    std::printf("--all --force-after=2000 with %d matches took %llu ms\n", kCount, took);
+    CHECK(took >= 1900 && took < 4000); /* one per match would be 6 s */
+    for (int i = 0; i < kCount; ++i) {
+        CHECK(has(out, "\"pid\":" + std::to_string(pids[i]) + ",\"signal\":\"SIGTERM\""));
+        CHECK(WaitForSingleObject(kids[i].info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0);
+    }
+}
+
 /* Git Bash's bash.exe, or "" without it. */
 std::wstring git_bash() {
     /* ProgramW6432 first: a 32-bit test's ProgramFiles is Program Files (x86). */
@@ -377,6 +446,111 @@ void test_git_bash(const std::wstring& tag) {
     CHECK(run_cli(kKill + L"--name=sleep.exe --command-line=" + wide, text) == 0);
 }
 
+/* The PIDs in --json's "matches" list, sorted. */
+std::vector<unsigned long> matches_of(const std::string& out) {
+    std::vector<unsigned long> pids;
+    const std::size_t at = out.find("\"matches\":[");
+    if (at == std::string::npos) {
+        return pids;
+    }
+    const char* p = out.c_str() + at + 11;
+    while (*p != ']' && *p != '\0') {
+        char* end = nullptr;
+        const unsigned long pid = std::strtoul(p, &end, 10);
+        if (end == p || (*end != ',' && *end != ']')) {
+            break; /* no digits, or not a list of numbers */
+        }
+        pids.push_back(pid);
+        p = *end == ',' ? end + 1 : end;
+    }
+    std::sort(pids.begin(), pids.end());
+    return pids;
+}
+
+/*
+ * --env: targets that inherit a variable of this run's, which this test still has when it runs windows-kill (so
+ * windows-kill, its child, has it too: both are skipped, not refused). One runs in a console of its own, whose host
+ * has the variable too and is never found; with `x86_node` (a 32-bit wk_tree_node.exe, given to the x64 test), a
+ * 32-bit program, read through its 32-bit PEB. Neither the value nor anything else of an environment is printed.
+ */
+void test_environment(const std::wstring& tag, const wchar_t* x86_node) {
+    const std::wstring var = L"WK_MATCH_ENV_" + tag;
+    const std::wstring value = L"private-" + tag;
+    std::string secret; /* the value as the output would hold it: ASCII */
+    for (const wchar_t c : value) {
+        secret += static_cast<char>(c);
+    }
+    std::string out;
+    BOOL wow64 = FALSE;
+    if (IsWow64Process(GetCurrentProcess(), &wow64) && wow64) {
+        /* This 32-bit build on 64-bit Windows: refused, as 64-bit processes can't be read. */
+        CHECK(run_cli(L"-0 --env=" + var + L" --json", out) == 7 && has(out, "\"list_status\":\"system\""));
+        CHECK(run_cli(L"-0 --env=" + var, out) == 7 && has(out, "a 32-bit windows-kill can't read"));
+        return;
+    }
+    Target a;
+    Target b;
+    Target c;
+    Child x86;
+    CHECK(SetEnvironmentVariableW(var.c_str(), L"other"));
+    bool ready = start_target(g_self, L"", c);
+    CHECK(SetEnvironmentVariableW(var.c_str(), value.c_str()));
+    ready = ready && start_target(g_self, L"", a) && start_target(g_self, L"", b, false, CREATE_NEW_CONSOLE);
+    unsigned long x86_pid = 0;
+    if (ready && x86_node != nullptr && *x86_node != L'\0') {
+        ready = g_job->start(x86_node, quoted(g_dir) + L" x86env 0", CREATE_NO_WINDOW, x86);
+        for (int i = 0; ready && x86_pid == 0 && i < 300; ++i) {
+            x86_pid = std::strtoul(read_text(g_dir + L"\\x86env.ready").c_str(), nullptr, 10);
+            Sleep(x86_pid == 0 ? 50 : 0);
+        }
+        ready = ready && x86_pid == x86.info.dwProcessId;
+    }
+    CHECK(ready);
+    if (!ready) {
+        SetEnvironmentVariableW(var.c_str(), nullptr);
+        return;
+    }
+    std::vector<unsigned long> job = {a.pid, b.pid};
+    if (x86_pid != 0) {
+        job.push_back(x86_pid);
+    }
+    std::sort(job.begin(), job.end());
+    std::vector<unsigned long> any = job;
+    any.push_back(c.pid);
+    std::sort(any.begin(), any.end());
+    const std::wstring by_value = L"--env=" + var + L"=" + value;
+    CHECK(run_cli(L"-0 " + by_value + L" --json", out) == 9 && has(out, "\"list_status\":\"several-matches\""));
+    CHECK(!has(out, secret));
+    CHECK(run_cli(L"-0 " + by_value + L" --all --json", out) == 0 && matches_of(out) == job && !has(out, secret));
+    std::wstring lower = var;
+    for (wchar_t& ch : lower) {
+        ch = static_cast<wchar_t>(ch >= L'A' && ch <= L'Z' ? ch - L'A' + L'a' : ch);
+    }
+    CHECK(run_cli(L"-0 --env=" + lower + L"=" + value + L" --all --json", out) == 0 && matches_of(out) == job);
+    CHECK(run_cli(L"-0 --env=" + var + L"=PRIVATE-" + tag + L" --all --json", out) == 3 && matches_of(out).empty());
+    CHECK(run_cli(L"-0 --env=" + var + L" --all --json", out) == 0 && matches_of(out) == any);
+    CHECK(run_cli(L"-0 --env=" + var + L"=other --json", out) == 0 &&
+          matches_of(out) == std::vector<unsigned long>{c.pid});
+    /* This test runs the same program as a and b: skipped, not refused, with --name too. */
+    const std::wstring self_name = g_self.substr(g_self.find_last_of(L'\\') + 1);
+    std::vector<unsigned long> named = {a.pid, b.pid};
+    std::sort(named.begin(), named.end());
+    CHECK(run_cli(L"-0 " + by_value + L" --name=" + self_name + L" --all --json", out) == 0 &&
+          matches_of(out) == named);
+    /* Usage errors don't echo the value either. */
+    CHECK(run_cli(L"-0 " + by_value + L" " + by_value, out) == 1 && has(out, "--env can be given once") &&
+          !has(out, secret));
+    CHECK(run_cli(L"-0 --env==" + value, out) == 1 && has(out, "--env takes NAME") && !has(out, secret));
+    CHECK(run_cli(L"-0 --env=" + var + L"=", out) == 1 && has(out, "--env takes NAME"));
+    CHECK(run_cli(kKill + L"--env=" + var + L"=other", out) == 0 && ended(c));
+    CHECK(running(a) && running(b));
+    CHECK(run_cli(kKill + L"--trace " + by_value + L" --all", out) == 0 && ended(a) && ended(b) && !has(out, secret));
+    if (x86_pid != 0) {
+        CHECK(WaitForSingleObject(x86.info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0);
+    }
+    CHECK(SetEnvironmentVariableW(var.c_str(), nullptr));
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t* argv[]) {
@@ -386,8 +560,9 @@ int wmain(int argc, wchar_t* argv[]) {
     if (argc >= 3 && std::wcscmp(argv[1], L"--agent") == 0) {
         return agent_main(argc, argv);
     }
-    if (argc < 3) {
-        std::fprintf(stderr, "usage: wk_match_test.exe <windows-kill.exe> <scratch dir>\n");
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: wk_match_test.exe <windows-kill.exe> <scratch dir> <wk_gui_child.exe> "
+                             "[32-bit wk_tree_node.exe]\n");
         return 2;
     }
     g_cli = argv[1];
@@ -400,7 +575,9 @@ int wmain(int argc, wchar_t* argv[]) {
     Job job; /* every target ends with it, whatever happens */
     g_job = &job;
     test_searches(tag);
+    test_one_wait(tag, argv[3]);
     test_git_bash(tag);
+    test_environment(tag, argc >= 5 ? argv[4] : nullptr);
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

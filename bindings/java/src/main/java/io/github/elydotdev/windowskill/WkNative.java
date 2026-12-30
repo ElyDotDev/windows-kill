@@ -30,7 +30,11 @@ final class WkNative {
     private WkNative() {}
 
     static final int STATUS_OK = 0;
+    static final int FOR_SEND = 0; // wk_check_options' call, added in 4.0.0-beta.24
     static final int STATUS_REQUESTED = 7;
+    static final int STATUS_BUFFER_TOO_SMALL = 8;
+    static final int MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x01;
+    static final int MATCH_ALL = 0x02;
     static final int METHOD_DEFAULT = 0x80000000;
     static final int FLAG_DEBUG_TRACE = 0x01;
     static final int FLAG_ALLOW_TERMINATE = 0x08;
@@ -55,6 +59,23 @@ final class WkNative {
 
     public interface Wk extends Library {
         int wk_send_wait(int pid, int sig, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
+
+        int wk_send_wait_handle(
+                Pointer process, int sig, Options opts, WaitOptions wait, Pointer cancel, ProcessResult result);
+
+        int wk_open_matching(
+                Match match, Pointer[] handles, int capacity, IntByReference count, IntByReference unopened);
+
+        void wk_close_handles(Pointer[] handles, int count);
+
+        int wk_send_matching(
+                Match match,
+                int sig,
+                Options opts,
+                WaitOptions wait,
+                Pointer cancel,
+                PointerByReference entries,
+                TreeResult result);
 
         int wk_send_tree(
                 int pid,
@@ -95,6 +116,11 @@ final class WkNative {
         String wk_reason_string(int reason);
 
         void wk_set_trace(TraceFn fn, Pointer context);
+
+        int wk_set_helper_timeout(int ms);
+
+        /** Added in 4.0.0-beta.24. {@code check} is a wk_option_check; only null is passed, for the status alone. */
+        int wk_check_options(int sig, Options opts, WaitOptions wait, int call, Pointer check);
     }
 
     /** wk_trace_fn: __cdecl, as Library's functions are. */
@@ -118,6 +144,33 @@ final class WkNative {
         public TraceEvent(Pointer p) {
             super(p);
             read();
+        }
+    }
+
+    @Structure.FieldOrder({
+        "structSize",
+        "flags",
+        "port",
+        "name",
+        "path",
+        "directory",
+        "commandLine",
+        "envName",
+        "envValue"
+    })
+    public static final class Match extends Structure {
+        public int structSize;
+        public int flags;
+        public int port;
+        public WString name;
+        public WString path;
+        public WString directory;
+        public WString commandLine;
+        public WString envName; // added in 4.0.0-beta.24, as part of the 4.0 layout
+        public WString envValue;
+
+        public Match() {
+            structSize = size();
         }
     }
 
@@ -237,7 +290,7 @@ final class WkNative {
         }
     }
 
-    @Structure.FieldOrder({"structSize", "status", "win32Error", "count", "unopened", "entrySize"})
+    @Structure.FieldOrder({"structSize", "status", "win32Error", "count", "unopened", "entrySize", "ok"})
     public static final class TreeResult extends Structure {
         public int structSize;
         public int status;
@@ -245,6 +298,7 @@ final class WkNative {
         public int count;
         public int unopened;
         public int entrySize;
+        public int ok; // 4.0.0-beta.24
 
         public TreeResult() {
             structSize = size();
@@ -404,7 +458,8 @@ final class WkNative {
 
     /**
      * Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
-     * rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+     * rule for a helper folder (wk_check_helper_dir), copied as the folder is checked before the library is loaded;
+     * tests/vectors/helper-dirs.json holds the two to the same cases.
      */
     static boolean isAbsoluteFolder(String path) {
         int size = path.length();

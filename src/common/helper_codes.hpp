@@ -121,7 +121,8 @@ constexpr std::uint32_t kHelperRoutineMismatch = 0xFFFF0006u;
 /* How long the helper stays attached after generating a Ctrl event, so the event is delivered first. */
 constexpr unsigned kEventDeliveryMs = 50;
 
-/* How long the library waits for a helper process before ending it and reporting a timeout. */
+/* How long the library waits for a helper process before ending it and reporting a timeout, by default
+   (wk_set_helper_timeout changes it). */
 constexpr unsigned kHelperTimeoutMs = 10000;
 
 /* STATUS_CONTROL_C_EXIT: the exit code Windows gives a process ended by a console control event. */

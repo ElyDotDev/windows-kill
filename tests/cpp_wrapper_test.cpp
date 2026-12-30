@@ -258,7 +258,21 @@ void test_open_matching_errors() {
         std::fprintf(stderr, "open_matching: %s\n", e.what());
     }
     CHECK(empty);
+    threw = false;
+    try {
+        (void)wk::send_matching(m, wk::signal::sigint); /* no match: nothing sent */
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::no_such_process;
+    }
+    CHECK(threw);
 #endif
+    threw = false;
+    try {
+        (void)wk::send_matching(wk::match{}, wk::signal::sigint);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
 }
 
 /* A cancel that can't be made throws with wk_cancel_create's error. */
@@ -315,6 +329,16 @@ void test_wait_tree_service() {
         threw = e.status() == wk::status::invalid_argument;
     }
     CHECK(threw);
+
+    threw = false;
+    try {
+        wk::set_helper_timeout(WK_CLOSE_END_MS_MAX + 1);
+    } catch (const wk::error& e) {
+        threw = e.status() == wk::status::invalid_argument;
+    }
+    CHECK(threw);
+    wk::set_helper_timeout(WK_CLOSE_END_MS_MAX);
+    wk::set_helper_timeout(0); /* back to 10 s */
 
 #if defined(_WIN32)
     wk::set_helper_dir(nullptr); /* back to the library's folder */

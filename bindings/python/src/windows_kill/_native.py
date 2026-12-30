@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import functools
 import sys
 import threading
 from collections.abc import Callable
@@ -55,6 +56,14 @@ class _WaitOptions(ctypes.Structure):
     ]
 
 
+class _OptionCheck(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("problem", ctypes.c_uint32),
+        ("wait_ms", ctypes.c_uint32),
+    ]
+
+
 class _Result(ctypes.Structure):
     _fields_ = [
         ("struct_size", ctypes.c_uint32),
@@ -89,6 +98,21 @@ class _TreeResult(ctypes.Structure):
         ("count", ctypes.c_uint32),
         ("unopened", ctypes.c_uint32),
         ("entry_size", ctypes.c_uint32),
+        ("ok", ctypes.c_uint32),  # 4.0.0-beta.24
+    ]
+
+
+class _Match(ctypes.Structure):
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("port", ctypes.c_uint32),
+        ("name", ctypes.c_wchar_p),
+        ("path", ctypes.c_wchar_p),
+        ("directory", ctypes.c_wchar_p),
+        ("command_line", ctypes.c_wchar_p),
+        ("env_name", ctypes.c_wchar_p),
+        ("env_value", ctypes.c_wchar_p),
     ]
 
 
@@ -156,6 +180,7 @@ class TreeOutcome:
     win32_error: int = 0
     unopened: int = 0
     entries: list[Outcome] = field(default_factory=list)
+    ok: bool = False  # the library's wk_tree_result.ok
 
 
 class _Library:
@@ -194,6 +219,41 @@ class _Library:
             ctypes.POINTER(_ProcessResult),
         ]
         self.stop_service.restype = i32
+        self.open_matching = dll.wk_open_matching
+        self.open_matching.argtypes = [
+            ctypes.POINTER(_Match),
+            ctypes.POINTER(handle),
+            u32,
+            ctypes.POINTER(u32),
+            ctypes.POINTER(u32),
+        ]
+        self.open_matching.restype = i32
+        self.send_matching = dll.wk_send_matching
+        self.send_matching.argtypes = [
+            ctypes.POINTER(_Match),
+            i32,
+            ctypes.POINTER(_Options),
+            ctypes.POINTER(_WaitOptions),
+            handle,
+            ctypes.POINTER(ctypes.POINTER(_ProcessResult)),
+            ctypes.POINTER(_TreeResult),
+        ]
+        self.send_matching.restype = i32
+        self.check_not_protected = dll.wk_check_not_protected
+        self.check_not_protected.argtypes = [ctypes.POINTER(u32), u32, u32]
+        self.check_not_protected.restype = i32
+        self.check_options = dll.wk_check_options
+        self.check_options.argtypes = [
+            i32,
+            ctypes.POINTER(_Options),
+            ctypes.POINTER(_WaitOptions),
+            u32,
+            ctypes.POINTER(_OptionCheck),
+        ]
+        self.check_options.restype = i32
+        self.close_handles = dll.wk_close_handles
+        self.close_handles.argtypes = [ctypes.POINTER(handle), u32]
+        self.close_handles.restype = None
         self.free_results = dll.wk_free_results
         self.free_results.argtypes = [ctypes.POINTER(_ProcessResult)]
         self.free_results.restype = None
@@ -225,6 +285,27 @@ class _Library:
         self.set_trace = dll.wk_set_trace
         self.set_trace.argtypes = [ctypes.c_void_p, ctypes.c_void_p]  # a _TRACE_FN's address, or None (NULL)
         self.set_trace.restype = None
+        self.set_helper_timeout = dll.wk_set_helper_timeout
+        self.set_helper_timeout.argtypes = [u32]
+        self.set_helper_timeout.restype = i32
+        self.status_name = dll.wk_status_name
+        self.status_name.argtypes = [i32]
+        self.status_name.restype = ctypes.c_char_p
+        self.reason_name = dll.wk_reason_name
+        self.reason_name.argtypes = [i32]
+        self.reason_name.restype = ctypes.c_char_p
+        self.signal_name = dll.wk_signal_name
+        self.signal_name.argtypes = [i32]
+        self.signal_name.restype = ctypes.c_char_p
+        self.signal_from_name = dll.wk_signal_from_name
+        self.signal_from_name.argtypes = [ctypes.c_char_p]
+        self.signal_from_name.restype = i32
+        self.method_from_name = dll.wk_method_from_name
+        self.method_from_name.argtypes = [ctypes.c_char_p]
+        self.method_from_name.restype = u32
+        self.exit_code = dll.wk_exit_code
+        self.exit_code.argtypes = [i32]
+        self.exit_code.restype = i32
 
 
 _lock = threading.Lock()
@@ -392,6 +473,52 @@ def reason_text(reason: int) -> str:
     return bytes(library().reason_string(reason)).decode("ascii", "replace")
 
 
+def _names(name_of: Callable[[int], bytes | None], first: int) -> tuple[str | None, ...]:
+    """The library's names by value, from `first` up to the first value it doesn't know (it numbers them without a
+    gap); None below `first`."""
+    names: list[str | None] = [None] * first
+    while (name := name_of(len(names))) is not None:
+        names.append(name.decode("ascii"))
+    return tuple(names)
+
+
+@functools.cache
+def status_names() -> tuple[str | None, ...]:
+    """wk_status_name of each status, by value: 'ok', 'invalid-argument', ..."""
+    return _names(library().status_name, 0)
+
+
+@functools.cache
+def reason_names() -> tuple[str | None, ...]:
+    """wk_reason_name of each reason, by value: None for 0 (none), then 'not-supported', ..."""
+    return _names(library().reason_name, 1)
+
+
+def signal_from_name(text: str) -> int:
+    """wk_signal_from_name: the signal windows-kill.exe takes for `text` (INT, sigint, 2), or 0 for none."""
+    if "\0" in text:  # C would read only what comes before it
+        return 0
+    return int(library().signal_from_name(text.encode("utf-8", "replace")))
+
+
+def signal_name(sig: int) -> str | None:
+    """wk_signal_name: 'SIGINT', ...; None for a value that isn't a signal."""
+    name = library().signal_name(sig)
+    return None if name is None else bytes(name).decode("ascii")
+
+
+def method_from_name(name: str) -> int:
+    """wk_method_from_name: the method's bit, or 0 for a name wk_options doesn't take."""
+    if "\0" in name:
+        return 0
+    return int(library().method_from_name(name.encode("utf-8", "replace")))
+
+
+def exit_code(status: int) -> int:
+    """wk_exit_code: windows-kill.exe's exit code for a status."""
+    return int(library().exit_code(status))
+
+
 def tree(
     pid: int,
     sig: int,
@@ -416,12 +543,142 @@ def tree(
         lib.send_tree(
             pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result)
         )
-        out = TreeOutcome(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
+        out = TreeOutcome(
+            status=result.status, win32_error=result.win32_error, unopened=result.unopened, ok=result.ok != 0
+        )
         if result.status == WK_OK and entries:
             out.entries = [_outcome(entries[i]) for i in range(result.count)]
     finally:
         lib.free_results(entries)
     return out
+
+
+_MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x1
+_MATCH_ALL = 0x2
+_BUFFER_TOO_SMALL = 8
+
+
+def _match(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    env_name: str | None,
+    env_value: str | None,
+    port: int,
+    all_matches: bool,
+    allow_unknown_ancestors: bool,
+) -> _Match:
+    flags = (_MATCH_ALL if all_matches else 0) | (_MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0)
+    return _Match(ctypes.sizeof(_Match), flags, port, name, path, directory, command_line, env_name, env_value)
+
+
+def open_matching(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    env_name: str | None,
+    env_value: str | None,
+    port: int,
+    allow_unknown_ancestors: bool,
+) -> tuple[int, list[tuple[int, int]], int]:
+    """wk_open_matching with WK_MATCH_ALL: (status, [(pid, handle)], unopened). The handles are held; close_handle
+    each."""
+    lib = library()
+    match = _match(name, path, directory, command_line, env_name, env_value, port, True, allow_unknown_ancestors)
+    count, unopened = ctypes.c_uint32(), ctypes.c_uint32()
+    capacity = 16
+    for attempt in range(5):
+        handles = (ctypes.c_void_p * capacity)()
+        status = lib.open_matching(ctypes.byref(match), handles, capacity, ctypes.byref(count), ctypes.byref(unopened))
+        if status != _BUFFER_TOO_SMALL or attempt == 4:
+            break
+        capacity = count.value + 16  # the list may grow meanwhile
+    if status != WK_OK:
+        return status, [], 0
+    if sys.platform != "win32":  # library() has refused already; this tells mypy
+        return status, [], 0
+    get_pid = ctypes.WinDLL("kernel32").GetProcessId
+    get_pid.argtypes, get_pid.restype = [ctypes.c_void_p], ctypes.c_uint32
+    return status, [(get_pid(h), h) for h in handles[: count.value] if h], unopened.value
+
+
+def send_matching(
+    name: str | None,
+    path: str | None,
+    directory: str | None,
+    command_line: str | None,
+    env_name: str | None,
+    env_value: str | None,
+    port: int,
+    all_matches: bool,
+    allow_unknown_ancestors: bool,
+    sig: int,
+    methods: int,
+    flags: int,
+    close_end_ms: int,
+    wait_ms: int,
+    force_after_ms: int = -1,
+    cancel: Cancel | None = None,
+) -> TreeOutcome:
+    """wk_send_matching: the matches, each sent the signal through the handle the search holds. The entries come
+    with WK_ERR_SEVERAL_MATCHES too: they say which processes match."""
+    lib = library()
+    match = _match(name, path, directory, command_line, env_name, env_value, port, all_matches, allow_unknown_ancestors)
+    opts = _options(methods, flags, close_end_ms)
+    wait = _wait_options(wait_ms, force_after_ms)
+    native = cancel.native if cancel is not None else None
+    entries = ctypes.POINTER(_ProcessResult)()
+    result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
+    try:  # the call inside: an interrupt as it returns must not leak the array it filled in
+        lib.send_matching(
+            ctypes.byref(match),
+            sig,
+            ctypes.byref(opts),
+            ctypes.byref(wait),
+            native,
+            ctypes.byref(entries),
+            ctypes.byref(result),
+        )
+        out = TreeOutcome(
+            status=result.status, win32_error=result.win32_error, unopened=result.unopened, ok=result.ok != 0
+        )
+        if entries:
+            out.entries = [_outcome(entries[i]) for i in range(result.count)]
+    finally:
+        lib.free_results(entries)
+    return out
+
+
+def check_not_protected(pids: list[int], allow_unknown_ancestors: bool) -> int:
+    """wk_check_not_protected: WK_OK, or the status a search's rules refuse one of these PIDs with (the command
+    line's -)."""
+    flags = _MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0
+    return int(library().check_not_protected((ctypes.c_uint32 * len(pids))(*pids), len(pids), flags))
+
+
+def check_options(
+    sig: int,
+    methods: int,
+    flags: int,
+    close_end_ms: int,
+    wait_ms: int,
+    force_after_ms: int,
+    tree_flags: int,
+    tree: bool,
+) -> tuple[int, int]:
+    """wk_check_options, for wk_send_tree (tree) or the other sends: (the rule broken, WK_OPTION_OK 0 for none; the
+    wait the send would use, -1 for none). wait_ms and force_after_ms -1: none."""
+    check = _OptionCheck(ctypes.sizeof(_OptionCheck))
+    opts = _options(methods, flags, close_end_ms)
+    wait = _wait_options(wait_ms, force_after_ms, tree_flags)
+    library().check_options(sig, ctypes.byref(opts), ctypes.byref(wait), 1 if tree else 0, ctypes.byref(check))
+    return check.problem, -1 if check.problem or check.wait_ms == _NO_WAIT else check.wait_ms
+
+
+def close_handle(handle: int) -> None:
+    library().close_handles((ctypes.c_void_p * 1)(handle), 1)
 
 
 _trace: Callable[[TraceEvent], object] | None = None
@@ -440,6 +697,11 @@ def _deliver(event: Any, _context: object) -> None:
 # One for the life of the process, never freed: a send already under way may still call it after set_trace(None).
 _on_trace = _TRACE_FN(_deliver)
 _on_trace_address = ctypes.cast(_on_trace, ctypes.c_void_p).value
+
+
+def set_helper_timeout(ms: int) -> None:
+    """wk_set_helper_timeout, with ms in its range."""
+    library().set_helper_timeout(ms)
 
 
 def set_trace(callback: Callable[[TraceEvent], object] | None) -> None:

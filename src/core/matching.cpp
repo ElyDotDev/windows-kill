@@ -7,8 +7,12 @@
  *      can still match is opened and held.
  *   3. Through each handle, its full path and command line are read, and the TCP table again: what is checked is the
  *      process held, not an earlier one that had its PID.
+ *      For a search by environment, each is opened with PROCESS_VM_READ too, its environment read from its memory
+ *      (environment_match), and the handle returned without that right.
  *   4. If a match is this process, an ancestor, PID 0 or 4, nothing is returned (WK_ERR_PROTECTED_MATCH). A search by
- *      command line skips this process and its ancestors instead: the search text is in their command lines.
+ *      command line or environment skips this process and its ancestors instead: the search text is in their command
+ *      lines, and the variable usually in their environments. A search by environment skips console hosts too: by the
+ *      listing's name, then by the path read through the handle, as a console host may have taken a listed PID.
  *
  * The walk in 1 ends early under Git Bash, MSYS2 and Cygwin, which start a program through a process that exits soon
  * after: see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS in windows_kill.h.
@@ -18,6 +22,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,13 +49,15 @@ struct Criteria {
     std::wstring path;
     std::wstring directory; /* with a trailing backslash */
     std::wstring command_line;
+    std::wstring env_name;
+    std::optional<std::wstring> env_value; /* nullopt: any value */
 };
+
+#if defined(_WIN32)
 
 bool contains_pid(const std::vector<std::uint32_t>& pids, std::uint32_t pid) {
     return std::find(pids.begin(), pids.end(), pid) != pids.end();
 }
-
-#if defined(_WIN32)
 
 using wk::common::UniqueHandle;
 
@@ -222,31 +230,65 @@ bool list_with_names(std::vector<Listed>& out) {
     return true;
 }
 
-/* Whether the held `process` matches what can be read through its handle. */
-bool held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint32_t>& listening) {
+/* The programs a console runs in, which have the environment of the program that made the console. */
+bool is_console_host(const std::wstring& exe) {
+    return _wcsicmp(exe.c_str(), L"conhost.exe") == 0 || _wcsicmp(exe.c_str(), L"OpenConsole.exe") == 0;
+}
+
+enum class Held { No, Yes, Unreadable };
+
+/* Whether the held `process` matches what can be read through its handle; Unreadable: all but its environment. */
+Held held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint32_t>& listening) {
     if (c.port != 0 && !contains_pid(listening, GetProcessId(process))) {
-        return false;
-    }
-    if (!c.name.empty() || !c.path.empty() || !c.directory.empty()) {
-        std::wstring path;
-        if (!image_path(process, path)) {
-            return false;
-        }
-        const std::size_t slash = path.find_last_of(L'\\');
-        const std::wstring exe = slash == std::wstring::npos ? path : path.substr(slash + 1);
-        if ((!c.name.empty() && !same_text(exe, c.name)) || (!c.path.empty() && !same_text(path, c.path)) ||
-            (!c.directory.empty() &&
-             (path.size() <= c.directory.size() ||
-              !same_text(path.data(), c.directory.size(), c.directory.data(), c.directory.size())))) {
-            return false;
-        }
+        return Held::No;
     }
     if (!c.command_line.empty()) {
         std::wstring text;
         if (!wk::core::process_command_line(process, text) || !contains_text(text, c.command_line)) {
-            return false;
+            return Held::No;
         }
     }
+    if (!c.name.empty() || !c.path.empty() || !c.directory.empty() || !c.env_name.empty()) {
+        std::wstring path;
+        if (!image_path(process, path)) {
+            /* Read only for the console host check: counted as an environment that can't be read is. */
+            return c.name.empty() && c.path.empty() && c.directory.empty() ? Held::Unreadable : Held::No;
+        }
+        const std::size_t slash = path.find_last_of(L'\\');
+        const std::wstring exe = slash == std::wstring::npos ? path : path.substr(slash + 1);
+        /* The listing's name was another process's if a console host has taken its PID since. */
+        if ((!c.env_name.empty() && is_console_host(exe)) || (!c.name.empty() && !same_text(exe, c.name)) ||
+            (!c.path.empty() && !same_text(path, c.path)) ||
+            (!c.directory.empty() &&
+             (path.size() <= c.directory.size() ||
+              !same_text(path.data(), c.directory.size(), c.directory.data(), c.directory.size())))) {
+            return Held::No;
+        }
+    }
+    if (!c.env_name.empty()) {
+        const int found = wk::core::environment_match(process, c.env_name, c.env_value);
+        return found < 0 ? Held::Unreadable : found > 0 ? Held::Yes : Held::No;
+    }
+    return Held::Yes;
+}
+
+/* A process held, with the access it was opened with. */
+struct HeldProcess {
+    UniqueHandle handle;
+    DWORD access = 0;
+};
+
+/* `p` again without PROCESS_VM_READ, which the caller of wk_open_matching wasn't promised; false if it can't be. */
+bool drop_vm_read(HeldProcess& p) {
+    if ((p.access & PROCESS_VM_READ) == 0) {
+        return true;
+    }
+    HANDLE narrower = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), p.handle.get(), GetCurrentProcess(), &narrower,
+                         p.access & ~static_cast<DWORD>(PROCESS_VM_READ), FALSE, 0)) {
+        return false;
+    }
+    p.handle.reset(narrower);
     return true;
 }
 
@@ -267,12 +309,13 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
     }
     /* Only the name and the port can be checked without a handle: the rest can't for PID 0 and 4, which have none. */
     const bool checked_unopened = !c.name.empty() || c.port != 0;
-    const bool needs_handle = !c.path.empty() || !c.directory.empty() || !c.command_line.empty();
+    const bool by_environment = !c.env_name.empty();
+    const bool needs_handle = !c.path.empty() || !c.directory.empty() || !c.command_line.empty() || by_environment;
     /* windows-kill's own command line holds the text, and so does a parent's (bash -c, cmd /c): skipped, not refused.
-     */
-    const bool skip_ancestors = !c.command_line.empty();
+       The same for a variable, which the caller usually inherited from the same parents. */
+    const bool skip_ancestors = !c.command_line.empty() || by_environment;
     bool protected_match = false;
-    std::vector<UniqueHandle> held;
+    std::vector<HeldProcess> held;
     for (const Listed& entry : list) {
         if ((!c.name.empty() && !same_text(entry.exe, c.name)) ||
             (c.port != 0 && !contains_pid(listening, entry.pid))) {
@@ -282,15 +325,21 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
             protected_match = protected_match || !needs_handle;
             continue;
         }
-        if (skip_ancestors && contains_pid(ancestry.pids, entry.pid)) {
+        if ((skip_ancestors && contains_pid(ancestry.pids, entry.pid)) ||
+            (by_environment && is_console_host(entry.exe))) {
             continue;
         }
-        /* PROCESS_TERMINATE too where it is given, for wk_send_wait_handle's force_after_ms and SIGKILL. */
-        UniqueHandle process{OpenProcess(kMatchAccess | PROCESS_TERMINATE, FALSE, entry.pid)};
-        if (!process) {
-            process.reset(OpenProcess(kMatchAccess, FALSE, entry.pid));
+        /* PROCESS_TERMINATE too where it is given, for wk_send_wait_handle's force_after_ms and SIGKILL;
+           PROCESS_VM_READ to read an environment, dropped before the handle is returned. */
+        const DWORD read = by_environment ? PROCESS_VM_READ : 0;
+        const DWORD tries[] = {kMatchAccess | PROCESS_TERMINATE | read, kMatchAccess | read,
+                               kMatchAccess | PROCESS_TERMINATE, kMatchAccess};
+        HeldProcess process;
+        for (std::size_t i = 0; !process.handle && i < (by_environment ? 4u : 2u); ++i) {
+            process.access = tries[i];
+            process.handle.reset(OpenProcess(process.access, FALSE, entry.pid));
         }
-        if (!process) {
+        if (!process.handle) {
             if (GetLastError() != ERROR_INVALID_PARAMETER && checked_unopened) { /* ERROR_INVALID_PARAMETER: exited */
                 if (contains_pid(ancestry.pids, entry.pid) && !needs_handle) {
                     protected_match = true;
@@ -305,11 +354,20 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
     if (c.port != 0 && !listeners(c.port, listening)) { /* again, now that they are held */
         return WK_ERR_SYSTEM;
     }
-    for (UniqueHandle& process : held) {
-        if (held_matches(process.get(), c, listening)) {
-            protected_match = protected_match || contains_pid(ancestry.pids, GetProcessId(process.get()));
-            found.push_back(std::move(process));
+    for (HeldProcess& process : held) {
+        const Held matched = held_matches(process.handle.get(), c, listening);
+        if (matched == Held::Unreadable && checked_unopened) {
+            ++unopened;
         }
+        if (matched != Held::Yes) {
+            continue;
+        }
+        protected_match = protected_match || contains_pid(ancestry.pids, GetProcessId(process.handle.get()));
+        if (!drop_vm_read(process)) {
+            found.clear();
+            return WK_ERR_SYSTEM;
+        }
+        found.push_back(std::move(process.handle));
     }
     if (protected_match) {
         found.clear();
@@ -321,34 +379,18 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
 
 wk_status open_matching(const wk_match& match, void** handles, std::uint32_t capacity, std::uint32_t* count,
                         std::uint32_t* unopened) {
-    Criteria c;
-    c.flags = match.flags;
-    c.port = match.port;
-    if (match.name != nullptr) {
-        c.name = match.name;
-    }
-    if (match.command_line != nullptr) {
-        c.command_line = match.command_line;
-    }
-    if ((match.path != nullptr && !full_path(match.path, c.path)) ||
-        (match.directory != nullptr && !full_path(match.directory, c.directory))) {
-        return WK_ERR_INVALID_ARGUMENT;
-    }
-    if (!c.directory.empty() && c.directory.back() != L'\\') {
-        c.directory += L'\\'; /* so that C:\App2 isn't taken for C:\App */
-    }
     std::vector<UniqueHandle> found;
     std::uint32_t not_opened = 0;
-    const wk_status status = find_matches(c, found, not_opened);
-    if (status != WK_OK) {
+    const wk_status status = wk::core::find_matching(match, found, not_opened);
+    if (status != WK_OK && status != WK_ERR_SEVERAL_MATCHES) {
         return status;
     }
     if (unopened != nullptr) {
         *unopened = not_opened;
     }
     *count = static_cast<std::uint32_t>(found.size());
-    if (capacity == 0) {
-        return WK_OK; /* only the count was asked for */
+    if (status != WK_OK || capacity == 0) {
+        return status; /* only the count was asked for, or several without WK_MATCH_ALL: nothing handed out */
     }
     if (found.size() > capacity) {
         return WK_ERR_BUFFER_TOO_SMALL; /* `count` says how many are needed; nothing is handed out */
@@ -364,6 +406,42 @@ wk_status open_matching(const wk_match& match, void** handles, std::uint32_t cap
 } // namespace
 
 #if defined(_WIN32)
+
+wk_status wk::core::find_matching(const wk_match& match, std::vector<UniqueHandle>& found, std::uint32_t& unopened) {
+    Criteria c;
+    c.flags = match.flags;
+    c.port = match.port;
+    if (match.name != nullptr) {
+        c.name = match.name;
+    }
+    if (match.command_line != nullptr) {
+        c.command_line = match.command_line;
+    }
+    if (match.env_name != nullptr) {
+        if (wk::core::self_is_wow64()) {
+            return WK_ERR_SYSTEM; /* a 32-bit process on 64-bit Windows can't read 64-bit processes' environments */
+        }
+        c.env_name = match.env_name;
+        if (match.env_value != nullptr) {
+            c.env_value = match.env_value;
+        }
+    }
+    if ((match.path != nullptr && !full_path(match.path, c.path)) ||
+        (match.directory != nullptr && !full_path(match.directory, c.directory))) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    if (!c.directory.empty() && c.directory.back() != L'\\') {
+        c.directory += L'\\'; /* so that C:\App2 isn't taken for C:\App */
+    }
+    unopened = 0;
+    const wk_status status = find_matches(c, found, unopened);
+    if (status != WK_OK) {
+        found.clear();
+        unopened = 0;
+        return status;
+    }
+    return found.size() > 1 && (c.flags & WK_MATCH_ALL) == 0 ? WK_ERR_SEVERAL_MATCHES : WK_OK;
+}
 
 void wk::core::read_ancestry(Ancestry& out) {
     out.pids.assign(1, GetCurrentProcessId());
@@ -410,18 +488,26 @@ void wk::core::read_ancestry(Ancestry& out) {
 
 #endif
 
-wk_status wk::core::check_not_protected(const std::vector<std::uint32_t>& pids, std::uint32_t flags) {
-    Ancestry ancestry;
-    read_ancestry(ancestry);
-    if (ancestry.unknown && (flags & WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == 0) {
-        return WK_ERR_ANCESTORS_UNKNOWN;
+bool wk::core::valid_match(const wk_match* match, wk_match& out) {
+    if (match == nullptr) {
+        return false;
     }
-    for (const std::uint32_t pid : pids) {
-        if (pid == 0 || pid == 4 || contains_pid(ancestry.pids, pid)) {
-            return WK_ERR_PROTECTED_MATCH;
-        }
+    const std::uint32_t size = match->struct_size == 0 ? WK_MATCH_SIZE_4_0 : match->struct_size;
+    if (size < WK_MATCH_SIZE_4_0 || !wk::core::whole_fields(size) ||
+        !wk::core::tail_is_zero(match, size, sizeof(wk_match))) {
+        return false;
     }
-    return WK_OK;
+    out = wk_match{};
+    std::memcpy(&out, match, size < sizeof(wk_match) ? size : sizeof(wk_match));
+    const auto empty = [](const wchar_t* text) {
+        return text != nullptr && *text == L'\0';
+    };
+    const bool none = out.port == 0 && out.name == nullptr && out.path == nullptr && out.directory == nullptr &&
+                      out.command_line == nullptr && out.env_name == nullptr;
+    const bool env_ok = out.env_name != nullptr ? std::wcschr(out.env_name, L'=') == nullptr : out.env_value == nullptr;
+    return (out.flags & ~(WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL)) == 0 && out.port <= 65535 && !none &&
+           !empty(out.name) && !empty(out.path) && !empty(out.directory) && !empty(out.command_line) &&
+           !empty(out.env_name) && !empty(out.env_value) && env_ok;
 }
 
 extern "C" {
@@ -434,29 +520,14 @@ wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32
     if (unopened != nullptr) {
         *unopened = 0;
     }
-    if (match == nullptr || count == nullptr || (capacity != 0 && handles == nullptr)) {
-        return WK_ERR_INVALID_ARGUMENT;
-    }
-    const std::uint32_t size = match->struct_size == 0 ? WK_MATCH_SIZE_4_0 : match->struct_size;
-    if (size < WK_MATCH_SIZE_4_0 || !wk::core::whole_fields(size) ||
-        !wk::core::tail_is_zero(match, size, sizeof(wk_match))) {
-        return WK_ERR_INVALID_ARGUMENT;
-    }
     wk_match m{};
-    std::memcpy(&m, match, size < sizeof(wk_match) ? size : sizeof(wk_match));
-    const auto empty = [](const wchar_t* text) {
-        return text != nullptr && *text == L'\0';
-    };
-    const bool none =
-        m.port == 0 && m.name == nullptr && m.path == nullptr && m.directory == nullptr && m.command_line == nullptr;
-    if ((m.flags & ~WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) != 0 || m.port > 65535 || none || empty(m.name) ||
-        empty(m.path) || empty(m.directory) || empty(m.command_line)) {
+    if (count == nullptr || (capacity != 0 && handles == nullptr) || !wk::core::valid_match(match, m)) {
         return WK_ERR_INVALID_ARGUMENT;
     }
 #if defined(_WIN32)
     try {
         const wk_status status = open_matching(m, handles, capacity, count, unopened);
-        if (status != WK_OK && status != WK_ERR_BUFFER_TOO_SMALL) {
+        if (status != WK_OK && status != WK_ERR_BUFFER_TOO_SMALL && status != WK_ERR_SEVERAL_MATCHES) {
             *count = 0;
         }
         return status;
@@ -469,6 +540,37 @@ wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32
     }
 #else
     return WK_ERR_SYSTEM; /* no processes to look through off Windows */
+#endif
+}
+
+wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, uint32_t flags) {
+    if ((count != 0 && pids == nullptr) || (flags & ~WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) != 0) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if ((pids[i] & 3u) != 0) { /* Windows opens PID 5 as 4, and an ancestor's PID + 1 as that ancestor */
+            return WK_ERR_INVALID_ARGUMENT;
+        }
+    }
+#if defined(_WIN32)
+    try {
+        /* No handle needed: an ancestor started before this process and still runs, so its PID names no other. */
+        wk::core::Ancestry ancestry;
+        wk::core::read_ancestry(ancestry);
+        if (ancestry.unknown && (flags & WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == 0) {
+            return WK_ERR_ANCESTORS_UNKNOWN;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (pids[i] == 0 || pids[i] == 4 || contains_pid(ancestry.pids, pids[i])) {
+                return WK_ERR_PROTECTED_MATCH;
+            }
+        }
+        return WK_OK;
+    } catch (...) {
+        return WK_ERR_SYSTEM; /* out of memory */
+    }
+#else
+    return WK_ERR_SYSTEM; /* no ancestors to look up off Windows */
 #endif
 }
 

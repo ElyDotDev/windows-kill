@@ -23,6 +23,7 @@ test('exports', () => {
     'killSync',
     'killTree',
     'killTreeSync',
+    'setHelperTimeout',
     'setTrace',
     'stopService',
     'stopServiceSync',
@@ -95,6 +96,17 @@ test('argument checks', async () => {
   assert.throws(() => wk.killTreeSync(4, 'SIGINT', { cancelSignal: new AbortController().signal }), {
     code: 'ERR_INVALID_ARG_VALUE',
   });
+});
+
+test('searches check the port and the text before the platform', async () => {
+  for (const port of [-1, 65536, 2 ** 32, 2 ** 32 + 80, 1.5]) {
+    assert.throws(() => wk.find({ port }), { code: 'ERR_OUT_OF_RANGE', message: /0 to 65535 \(0: any\)/ });
+  }
+  for (const key of ['name', 'path', 'directory', 'commandLine', 'envName', 'envValue']) {
+    assert.throws(() => wk.find({ [key]: 'a.exe\0b' }), { code: 'ERR_INVALID_ARG_TYPE', message: /NUL/ });
+  }
+  await assert.rejects(wk.killMatching({ name: 'a.exe', port: 2 ** 32 }, 'SIGKILL'), { code: 'ERR_OUT_OF_RANGE' });
+  assert.throws(() => wk.killMatchingSync({ name: 'a.exe\0b' }, 'SIGKILL'), { code: 'ERR_INVALID_ARG_TYPE' });
 });
 
 // The same call without the option fails the same way: false changes nothing.
@@ -181,6 +193,11 @@ test('WindowsKillError', () => {
   assert.equal(error.pid, 4);
 });
 
+/** tests/vectors/result-names.json: the library's names, which the stand-in addon gives. */
+const resultNames = /** @type {{ statuses: Record<string, string>, reasons: Record<string, string> }} */ (
+  JSON.parse(readFileSync(new URL('../../../tests/vectors/result-names.json', import.meta.url), 'utf8'))
+);
+
 /**
  * Runs body in a process of its own, with members as a stand-in for the addon: nothing is sent, on any platform.
  * @param {string} members @param {string} body
@@ -189,7 +206,13 @@ function withAddon(members, body) {
   const script = `
     import fs from 'node:fs';
     import Module, { syncBuiltinESMExports } from 'node:module';
-    const addon = { version: () => ${JSON.stringify(pkg.version)}, ${members} };
+    const names = ${JSON.stringify(resultNames)};
+    const addon = {
+      version: () => ${JSON.stringify(pkg.version)},
+      statusName: (n) => names.statuses[n] ?? null,
+      reasonName: (n) => names.reasons[n] ?? null,
+      ${members}
+    };
     Object.defineProperty(process, 'platform', { value: 'win32' });
     fs.existsSync = () => true;
     syncBuiltinESMExports();
@@ -255,7 +278,7 @@ test('a service stop names its method once the stop was asked for', () => {
 
 test('a tree entry for no process keeps PID 0', () => {
   const { stdout, stderr } = withAddon(
-    `tree: () => ({ status: 0, win32Error: 0, unopened: 0, entries: [
+    `tree: () => ({ status: 0, win32Error: 0, unopened: 0, ok: false, entries: [
       { pid: ${noSuchPid}, skipped: false, status: 0, method: 0x20, win32Error: 0, reason: 0, notes: 0, exited: 1, forced: true },
       { pid: 0, skipped: false, status: 6, method: 0, win32Error: 1223, reason: 0, notes: 0, exited: -1, forced: false },
     ] }),
@@ -291,7 +314,7 @@ test('aborted before the call: the library is asked with its cancel set, and wro
   // As the library answers with a set cancel: 1 (invalid argument) for a PID Windows never gives out, else 9.
   const { stdout, stderr } = withAddon(
     `send: (...args) => answer(args, { skipped: false, method: 0, reason: 0, notes: 0, exited: -1, forced: false }),
-    tree: (...args) => answer(args, { unopened: 0, entries: [] }),
+    tree: (...args) => answer(args, { unopened: 0, ok: false, entries: [] }),
     exists: (pid) => ({ pid, skipped: false, status: pid % 4 ? 1 : 0, method: 0, win32Error: 0, reason: 0, notes: 0, exited: -1, forced: false })`,
     `
     function answer(args, rest) {
@@ -612,13 +635,32 @@ test('setTrace takes a function or null', () => {
   wk.setTrace(null);
 });
 
+test('setHelperTimeout takes 1 to 3600000 ms, or null for the default', () => {
+  for (const bad of [0, -1, 1.5, 3600001, Infinity, '10']) {
+    assert.throws(
+      () => {
+        wk.setHelperTimeout(/** @type {number} */ (bad));
+      },
+      { code: 'ERR_OUT_OF_RANGE' },
+      String(bad),
+    );
+  }
+  wk.setHelperTimeout(3600000);
+  wk.setHelperTimeout(1);
+  wk.setHelperTimeout(null);
+});
+
 test('explain checks its arguments, and is for Windows only', () => {
   assert.throws(() => wk.explain(noSuchPid, 0), { code: 'ERR_INVALID_ARG_VALUE', message: /signal 0/ });
   assert.throws(() => wk.explain('123', 'SIGINT'), { code: 'ERR_INVALID_ARG_TYPE' });
   assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { methods: [] }), { code: 'ERR_INVALID_ARG_VALUE' });
   assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { closeEndsProcess: true }), { code: 'ERR_INVALID_ARG_VALUE' });
-  // @ts-expect-error not an option of explain
-  assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { wait: 10 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  // Refused as kill() refuses them; a wait kill() takes is checked, then doesn't apply.
+  assert.throws(() => wk.explain(noSuchPid, 'SIGKILL', { forceAfter: 10 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { wait: 5, forceAfter: 10 }), { code: 'ERR_INVALID_ARG_VALUE' });
+  if (!isWindows) {
+    assert.throws(() => wk.explain(noSuchPid, 'SIGINT', { wait: 10, forceAfter: 5 }), { code: 'ENOTSUP' });
+  }
   if (!isWindows) {
     assert.throws(() => wk.explain(noSuchPid, 'SIGINT'), { code: 'ENOTSUP' });
   }
@@ -741,29 +783,60 @@ test('stopService checks its arguments first', async () => {
   }
 });
 
-test('the package names every status and reason as tests/vectors/result-names.json does', () => {
-  const vectors = /** @type {{ statuses: Record<string, string>, reasons: Record<string, string> }} */ (
-    JSON.parse(readFileSync(new URL('../../../tests/vectors/result-names.json', import.meta.url), 'utf8'))
+test('the package checks its options as the library does: tests/vectors/options.json', () => {
+  /** @typedef {{ name: string, call: string, signal: import('windows-kill').KillSignal, problem: string, close_end_ms?: number, allow_console_wide?: boolean, wait_ms?: number, force_after_ms?: number, descendants_only?: boolean, end_batch_prompt?: boolean }} OptionCase */
+  const { cases } = /** @type {{ cases: OptionCase[] }} */ (
+    JSON.parse(readFileSync(new URL('../../../tests/vectors/options.json', import.meta.url), 'utf8'))
+  );
+  assert.ok(cases.length >= 20);
+  for (const c of cases) {
+    /** @type {Record<string, unknown>} */
+    const options = {
+      wait: c.wait_ms,
+      forceAfter: c.force_after_ms,
+      closeEndsProcess: c.close_end_ms,
+      allowConsoleWide: c.allow_console_wide,
+      descendantsOnly: c.descendants_only,
+      endBatchPrompt: c.end_batch_prompt,
+    };
+    // Nothing is sent: explain looks only, and a tree of a PID that can't exist has nothing to signal.
+    const call = () =>
+      c.call === 'tree' ? wk.killTreeSync(noSuchPid, c.signal, options) : wk.explain(noSuchPid, c.signal, options);
+    // A refusal is ERR_INVALID_ARG_VALUE, or ERR_OUT_OF_RANGE for a number past its limit.
+    const refused = (/** @type {unknown} */ error) =>
+      ['ERR_INVALID_ARG_VALUE', 'ERR_OUT_OF_RANGE'].includes(String(/** @type {{ code?: string }} */ (error).code));
+    if (c.problem !== 'ok') {
+      assert.throws(call, refused, c.name);
+      continue;
+    }
+    try {
+      call();
+    } catch (error) {
+      assert.ok(!refused(error), `${c.name}: ${String(error)}`);
+    }
+  }
+});
+
+test("the names the package needs before the addon loads are tests/vectors/names.json's", () => {
+  // Arguments are checked off Windows too, where no addon loads: those tables are the package's own. The status and
+  // reason names come from the library (windows.test.js).
+  const names = /** @type {{ signals: Record<string, number>, methods: Record<string, string> }} */ (
+    JSON.parse(readFileSync(new URL('../../../tests/vectors/names.json', import.meta.url), 'utf8'))
   );
   // The built kill.js of the package this suite tests, as above.
   const source = readFileSync(new URL('kill.js', import.meta.resolve('windows-kill')), 'utf8');
-  /** @param {string} name */
-  const names = (name) => {
-    const match = new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(source);
+  /** @param {string} name @returns {Record<string, number>} */
+  const table = (name) => {
+    const match = new RegExp(`const ${name} = \\{([^}]*)\\}`).exec(source);
     assert.ok(match, name);
-    return [...match[1].matchAll(/null|'([a-z-]+)'/g)].map((m) => m[1] ?? null);
+    /** @type {Record<string, number>} */
+    const found = {};
+    for (const m of (match[1] ?? '').matchAll(/(\w+): (0x[0-9a-f]+|\d+)/g)) found[m[1] ?? ''] = Number(m[2]);
+    return found;
   };
-  const statuses = names('statusNames');
-  const reasons = names('reasonNames');
+  assert.deepEqual(table('signalNumbers'), names.signals);
   assert.deepEqual(
-    Object.fromEntries(Object.keys(vectors.statuses).map((v) => [v, statuses[Number(v)]])),
-    vectors.statuses,
+    table('methodBits'),
+    Object.fromEntries(Object.entries(names.methods).map(([bit, name]) => [name, Number(bit)])),
   );
-  assert.equal(statuses.length, Object.keys(vectors.statuses).length + 1); // and 8, buffer too small, as 'system'
-  assert.deepEqual(
-    Object.fromEntries(Object.keys(vectors.reasons).map((v) => [v, reasons[Number(v)]])),
-    vectors.reasons,
-  );
-  assert.deepEqual(reasons.slice(0, 1), [null]);
-  assert.equal(reasons.length, Object.keys(vectors.reasons).length + 1);
 });

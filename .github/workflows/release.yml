@@ -1,11 +1,14 @@
 # On a version tag (v4.0.0-beta.1, v4.0.0, ...): builds with MSVC, runs the same tests as CI (the
 # integration tests too, and ARM64 on an ARM64 runner), code-signs the executables through SignPath if
-# that is on (env.SIGN, see .signpath/README.md), packages one zip per architecture, the npm package (.tgz)
-# and the Python wheels with SHA-256 checksums and build provenance, and creates a draft GitHub release
-# to review and publish. Then it stages the npm package on npmjs.com, where it goes public only when
-# approved there with 2FA (npm stage approve), and publishes the wheels to PyPI, the crate to crates.io,
-# the NuGet package to nuget.org and the Go module's tag (on the go-releases branch), each once approved
-# in its environment.
+# that is on (env.SIGN, see .signpath/README.md), packages one zip per architecture, the npm package (.tgz),
+# the Python wheels, the NuGet package and the PowerShell module's .nupkg with SHA-256 checksums and build
+# provenance, and creates a draft GitHub release to review and publish. Then it stages the npm package on
+# npmjs.com, where it goes public only when approved there with 2FA (npm stage approve), and publishes the
+# wheels to PyPI, the crate to crates.io, the NuGet package to nuget.org, the module to the PowerShell
+# Gallery, the jars to Maven Central and the Go module's tag (on the go-releases branch), each once approved
+# in its environment. Every published file has build provenance (docs/security.md, "Checking a download"):
+# the release job attests what it uploads to the release and to npm, PyPI, NuGet and the Gallery; the crate,
+# the Maven files and the Go module zip are built in their publish jobs, which attest them there.
 #
 # A dry run (Actions > Release > Run workflow, on any branch, with the tag it would release): everything
 # above is built, signed (once signing is on) and tested the same way, and each publish job runs its
@@ -48,7 +51,7 @@ jobs:
     permissions:
       actions: read
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - name: Wait for CI
@@ -78,7 +81,7 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 30
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,7 +120,7 @@ jobs:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
       WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,7 +186,7 @@ jobs:
           if-no-files-found: error
       - name: Sign
         if: env.SIGN == 'true'
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -360,7 +363,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nuget-package
-          path: dist/*.nupkg
+          path: dist/WindowsKill.*.nupkg # not the PowerShell module's
           if-no-files-found: error
       # The PowerShell module with the signed windows-kill.exe of each architecture, tested here on x64 in
       # Windows PowerShell 5.1 and PowerShell 7 (the tests check the module is the release's version).
@@ -372,6 +375,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pwsh -NoProfile -File bindings/powershell/test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The module as the PowerShell Gallery gets it: one .nupkg, which psgallery publishes as is
+      # (Publish-PSResource -NupkgPath), so the provenance below covers the bytes the Gallery receives. In
+      # dist/ under its own name: the NuGet package is WindowsKill.<version>.nupkg too.
+      - name: PowerShell module package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory ps-nupkg | Out-Null
+          Compress-PSResource -Path bindings/powershell/WindowsKill -DestinationPath ps-nupkg
+          $nupkg = Get-Item ps-nupkg/*.nupkg
+          $name = "windows-kill-powershell-$($env:TAG.Substring(1)).nupkg"
+          Copy-Item $nupkg.FullName "dist/$name"
+          Add-Content dist/SHA256SUMS.txt ('{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $nupkg).Hash.ToLower(), $name)
+          "$($nupkg.Name), in dist/ as $name"
       # The Java package with the signed library and helpers (native/ from the step above), tested here on x64
       # (the tests check the library is the package's version). Published from its own job.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -399,8 +415,14 @@ jobs:
           name: powershell-module
           path: bindings/powershell/WindowsKill/
           if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: powershell-package
+          path: ps-nupkg/*.nupkg
+          if-no-files-found: error
       # A signed statement that these files were built by this workflow from this commit:
       # gh attestation verify <file> --repo ElyDotDev/windows-kill
+      # (dist/*.nupkg: the NuGet package and the PowerShell module's)
       - name: Build provenance
         id: provenance
         if: env.PUBLISH == 'true'
@@ -463,7 +485,7 @@ jobs:
       WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
       WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -631,7 +653,7 @@ jobs:
       contents: read
       id-token: write # trusted publishing
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -673,7 +695,7 @@ jobs:
     permissions:
       id-token: write # trusted publishing
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -701,9 +723,10 @@ jobs:
       name: ${{ github.event_name == 'push' && 'crates-io' || '' }}
       url: https://crates.io/crates/windows-kill
     permissions:
-      id-token: write # trusted publishing
+      id-token: write     # trusted publishing, and signing the provenance attestation
+      attestations: write # store it
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -713,6 +736,16 @@ jobs:
         with:
           name: rust-files
           path: bindings/rust
+      # cargo publish packs the crate again and uploads that: the same bytes, since cargo packs
+      # reproducibly (fixed timestamps), and the check after the upload compares crates.io's checksum.
+      - name: cargo package
+        working-directory: bindings/rust
+        run: cargo package --allow-dirty
+      - name: Build provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: bindings/rust/target/package/*.crate
       - name: crates.io login
         if: env.PUBLISH == 'true'
         id: login
@@ -722,6 +755,14 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.login.outputs.token }}
         run: cargo publish --allow-dirty $([ "$PUBLISH" = true ] || echo --dry-run)
+      # cargo publish returns once the index lists the version; its cksum is the uploaded file's SHA-256.
+      - name: crates.io has the attested crate
+        if: env.PUBLISH == 'true'
+        run: |
+          want=$(sha256sum "bindings/rust/target/package/windows-kill-${TAG#v}.crate" | cut -d' ' -f1)
+          got=$(curl -fsS https://index.crates.io/wi/nd/windows-kill | jq -r --arg v "${TAG#v}" 'select(.vers == $v) | .cksum')
+          echo "attested $want, crates.io $got"
+          [ "$got" = "$want" ] || { echo "::error::crates.io's windows-kill ${TAG#v} is not the attested .crate"; exit 1; }
 
   # Publishes the NuGet package built and tested in `release`, through trusted publishing (GitHub's OIDC
   # token, exchanged for a key that lasts an hour: no NuGet key is stored anywhere). Gate: the nuget
@@ -739,7 +780,7 @@ jobs:
     permissions:
       id-token: write # trusted publishing
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -772,17 +813,21 @@ jobs:
       name: ${{ github.event_name == 'push' && 'psgallery' || '' }}
       url: https://www.powershellgallery.com/packages/WindowsKill
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
+      # The .nupkg built and attested in `release`, published as is.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: powershell-module
-          path: WindowsKill
+          name: powershell-package
       - name: The module (dry run)
         if: env.PUBLISH != 'true'
         shell: pwsh
         run: |
+          if (-not (Get-Command Publish-PSResource).Parameters.ContainsKey('NupkgPath')) { throw 'Publish-PSResource has no -NupkgPath' }
+          $nupkg = Get-Item WindowsKill.*.nupkg
+          Copy-Item $nupkg.FullName module.zip
+          Expand-Archive module.zip WindowsKill
           Test-ModuleManifest WindowsKill/WindowsKill.psd1 | Format-List Name, Version, PrivateData
           Get-ChildItem -Recurse WindowsKill -File | ForEach-Object FullName
       - name: Publish-PSResource
@@ -790,7 +835,7 @@ jobs:
         shell: pwsh
         env:
           PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
-        run: Publish-PSResource -Path WindowsKill -Repository PSGallery -ApiKey $env:PSGALLERY_API_KEY
+        run: Publish-PSResource -NupkgPath (Get-Item WindowsKill.*.nupkg).FullName -Repository PSGallery -ApiKey $env:PSGALLERY_API_KEY
 
   # Publishes the Java package to Maven Central (central.sonatype.com) under io.github.elydotdev, which has no
   # trusted publishing: a Central Portal user token and a GPG key (Central needs signed files), as secrets of
@@ -805,8 +850,12 @@ jobs:
     environment:
       name: ${{ github.event_name == 'push' && 'maven-central' || '' }}
       url: https://central.sonatype.com/artifact/io.github.elydotdev/windows-kill
+    permissions:
+      contents: read
+      id-token: write     # sign the provenance attestation
+      attestations: write # store it
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -828,13 +877,15 @@ jobs:
         run: |
           v=$(mvn -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)
           [ "$v" = "${TAG#v}" ] || { echo "pom.xml's version is $v, not ${TAG#v}"; exit 1; }
-      # The tests ran on Windows in the release job; here only the jars, javadoc and signatures.
+      # The tests ran on Windows in the release job; here only the jars, javadoc and signatures, staged
+      # for Central as mvn deploy would upload them.
       - name: The package (dry run)
         if: env.PUBLISH != 'true'
         working-directory: java
         run: |
-          mvn -B -ntp -P release -DskipTests -Dgpg.skip verify
+          mvn -B -ntp -P release -DskipTests -Dgpg.skip -DskipUpload=true deploy
           unzip -l target/windows-kill-*[0-9].jar
+          find target/central-staging -type f -name '*.jar' -o -type f -name '*.pom'
       - name: mvn deploy
         if: env.PUBLISH == 'true'
         working-directory: java
@@ -843,6 +894,17 @@ jobs:
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
         run: mvn -B -ntp -P release -DskipTests deploy
+      # The jars, the POM and their .asc signatures that mvn deploy built and uploaded, as it staged them for Central
+      # (the bundle it sent); not the checksum files beside them.
+      # Maven builds and uploads in one command, so this comes after the upload.
+      - name: Build provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            java/target/central-staging/**/*.jar
+            java/target/central-staging/**/*.pom
+            java/target/central-staging/**/*.asc
 
   # The Go module has no registry and no install step: `go get` takes it from a tag. So the signed DLL and
   # helpers, as tested in `release`, go into bindings/go/bin on a commit of their own on the go-releases
@@ -857,9 +919,11 @@ jobs:
     timeout-minutes: 30
     environment: ${{ github.event_name == 'push' && 'go-releases' || '' }}
     permissions:
-      contents: write # the go-releases branch and the module's tag
+      contents: write     # the go-releases branch and the module's tag
+      id-token: write     # sign the provenance attestation
+      attestations: write # store it
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -869,7 +933,8 @@ jobs:
         with:
           name: go-bin
           path: bindings/go/bin
-      - name: Commit the binaries and tag the module
+      - name: Commit the binaries
+        id: commit
         run: |
           version="${TAG#v}"
           grep -qx "const Version = \"$version\"" bindings/go/windows_kill.go || { echo "bindings/go/windows_kill.go's Version is not $version"; exit 1; }
@@ -887,9 +952,51 @@ jobs:
           fi
           commit=$(git commit-tree "$tree" "${parents[@]}" -m "Go module $version: windows_kill.dll and the helpers")
           git show --stat --format='%H %s' "$commit"
-          if [ "$PUBLISH" = true ]; then
-            git tag "bindings/go/v$version" "$commit" # fails if it exists: a module tag is never moved
-            git push origin "$commit:refs/heads/go-releases" "refs/tags/bindings/go/v$version"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      # The module as Go fetches it, made by the Go toolchain from that commit through a local copy (nothing
+      # is pushed yet): the zip, and its h1: hash (.ziphash), which go.sum and sum.golang.org record and
+      # every download is checked against.
+      - name: The module zip
+        env:
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          version="${TAG#v}"
+          repo="$RUNNER_TEMP/module.git"
+          git init -q --bare "$repo"
+          git push -q "$repo" "$COMMIT:refs/tags/bindings/go/v$version"
+          (cd "$RUNNER_TEMP" && GOMODCACHE="$RUNNER_TEMP/gomodcache" GOPROXY=direct GOPRIVATE=github.com/ElyDotDev/windows-kill \
+            GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$repo.insteadOf" \
+            GIT_CONFIG_VALUE_0=https://github.com/ElyDotDev/windows-kill \
+            go mod download -json "github.com/ElyDotDev/windows-kill/bindings/go/v4@v$version") > "$RUNNER_TEMP/module.json" \
+            || { cat "$RUNNER_TEMP/module.json"; exit 1; }
+          zip=$(jq -r .Zip "$RUNNER_TEMP/module.json")
+          mkdir go-module
+          cp "$zip" "${zip%.zip}.ziphash" go-module/
+          ls -l go-module
+          cat go-module/*.ziphash; echo
+          unzip -l go-module/*.zip
+      - name: Build provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            go-module/*.zip
+            go-module/*.ziphash
+      - name: Tag the module
+        if: env.PUBLISH == 'true'
+        env:
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: |
+          version="${TAG#v}"
+          git tag "bindings/go/v$version" "$COMMIT" # fails if it exists: a module tag is never moved
+          git push origin "$COMMIT:refs/heads/go-releases" "refs/tags/bindings/go/v$version"
+          # Whether the proxy serves the very zip attested above (Go checks the h1: hash either way).
+          proxied=$(cd "$RUNNER_TEMP" && GOMODCACHE="$RUNNER_TEMP/proxied" GOPROXY=https://proxy.golang.org \
+            go mod download -json "github.com/ElyDotDev/windows-kill/bindings/go/v4@v$version" | jq -r .Zip) || true
+          if [ -n "$proxied" ] && cmp -s "$proxied" go-module/*.zip; then
+            echo "::notice::proxy.golang.org serves the attested module zip"
+          else
+            echo "::warning::proxy.golang.org's module zip is not the attested one byte for byte; its .ziphash (h1:) is what verifies"
           fi
 
   # After a release: each published package installed from its registry on a clean Windows machine, as a
@@ -912,7 +1019,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit # records each outbound call; nothing blocked yet
       - name: Versions

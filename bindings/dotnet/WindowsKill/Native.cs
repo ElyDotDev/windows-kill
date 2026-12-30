@@ -36,7 +36,31 @@ internal static partial class Native
     internal const uint CloseEndMsMax = 3600000;
     internal const int StatusOk = 0;
     internal const int StatusRequested = 7;
+    internal const int StatusBufferTooSmall = 8;
     internal const int StatusCancelled = 9;
+    internal const uint MatchAllowUnknownAncestors = 0x01;
+    internal const uint MatchAll = 0x02;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Match
+    {
+        public uint StructSize, Flags, Port;
+        public IntPtr Name, Path, Directory, CommandLine; // UTF-16, NUL-terminated; zero for "any"
+        public IntPtr EnvName, EnvValue; // added in 4.0.0-beta.24, as part of the 4.0 layout
+    }
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_open_matching(ref Match match, [Out] IntPtr[] handles, uint capacity, out uint count,
+        out uint unopened);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_send_matching(ref Match match, int sig, ref Options opts, ref WaitOptions wait,
+        IntPtr cancel, out IntPtr entries, ref TreeResult result);
+
+    [LibraryImport("kernel32")]
+    internal static partial uint GetProcessId(SafeProcessHandle process);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Options
@@ -78,6 +102,7 @@ internal static partial class Native
         public uint StructSize;
         public int Status;
         public uint Win32Error, Count, Unopened, EntrySize;
+        public uint Ok; // 4.0.0-beta.24
     }
 
     [LibraryImport(Library)]
@@ -133,6 +158,13 @@ internal static partial class Native
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int wk_explain(uint pid, int sig, ref Options opts, ref Explanation explanation);
 
+    // Added in 4.0.0-beta.24. check: a wk_option_check; only IntPtr.Zero is passed, for the status alone.
+    internal const uint ForSend = 0;
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_check_options(int sig, ref Options opts, ref WaitOptions wait, uint call, IntPtr check);
+
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial void wk_free_results(IntPtr entries);
@@ -179,6 +211,10 @@ internal static partial class Native
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial void wk_set_trace(IntPtr fn, IntPtr context);
+
+    [LibraryImport(Library)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int wk_set_helper_timeout(uint ms);
 
     internal static string Text(IntPtr s) => Marshal.PtrToStringAnsi(s) ?? "";
 }

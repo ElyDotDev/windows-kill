@@ -75,10 +75,26 @@ export type KillStatus =
   | 'permission'
   | 'not-attached'
   | 'method-unavailable'
-  | 'system';
+  | 'system'
+  /** A search that was refused (see find; added in 4.0.0-beta.24). */
+  | 'protected-match'
+  | 'ancestors-unknown'
+  /** An entry of killMatching's when several match without match.all: nothing sent (added in 4.0.0-beta.24). */
+  | 'several-matches';
 
-/** Of listing a process and its descendants: 'ok' (found; KillTreeResult.ok is the outcome), or why nothing was sent. */
-export type KillTreeListStatus = 'ok' | 'no-such-process' | 'permission' | 'invalid-argument' | 'system';
+/**
+ * Of listing a process and its descendants, or of killMatching's search: 'ok' (found; KillTreeResult.ok is the
+ * outcome), or why nothing was sent.
+ */
+export type KillTreeListStatus =
+  | 'ok'
+  | 'no-such-process'
+  | 'permission'
+  | 'invalid-argument'
+  | 'system'
+  | 'protected-match'
+  | 'ancestors-unknown'
+  | 'several-matches';
 
 export type KillReason =
   | 'not-supported'
@@ -265,8 +281,12 @@ export type KillTreeResult =
       unopened: number;
     });
 
-/** The options of explain: those of killSync that shape the send. */
-export type ExplainOptions = Omit<KillSyncOptions, 'wait' | 'forceAfter' | 'reject' | 'trace'>;
+/**
+ * The options of explain: killSync's. Each is checked as killSync checks it, so explain refuses what the send would
+ * refuse; wait, forceAfter, trace and reject then don't apply, as nothing is sent (they were refused or left out of the
+ * type before 4.0.0-beta.24).
+ */
+export type ExplainOptions = KillSyncOptions;
 
 /**
  * What explain says of one method: 'not-tried' (not enabled for this send, or the process couldn't be opened),
@@ -335,7 +355,10 @@ export type WindowsKillErrorCode =
   | 'ENOTSUP' // not on this platform (killTree off Windows, ...)
   | 'ERR_WINDOWS_KILL_NOT_ATTACHED' // the target has no console this can reach
   | 'ERR_WINDOWS_KILL_NO_METHOD' // no delivery method could send it; see error.reason
-  | 'ERR_WINDOWS_KILL_SYSTEM'; // an unexpected Windows error; see error.win32Error
+  | 'ERR_WINDOWS_KILL_SYSTEM' // an unexpected Windows error; see error.win32Error
+  | 'ERR_WINDOWS_KILL_PROTECTED_MATCH' // a search matched this process, one that started it, or PID 0 or 4
+  | 'ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN' // a search can't tell who started this process (Git Bash)
+  | 'ERR_WINDOWS_KILL_SEVERAL_MATCHES'; // several processes match, without match.all
 
 const errorCodes: Readonly<Record<KillStatus, WindowsKillErrorCode | undefined>> = {
   ok: undefined,
@@ -346,6 +369,9 @@ const errorCodes: Readonly<Record<KillStatus, WindowsKillErrorCode | undefined>>
   'not-attached': 'ERR_WINDOWS_KILL_NOT_ATTACHED',
   'method-unavailable': 'ERR_WINDOWS_KILL_NO_METHOD',
   system: 'ERR_WINDOWS_KILL_SYSTEM',
+  'protected-match': 'ERR_WINDOWS_KILL_PROTECTED_MATCH',
+  'ancestors-unknown': 'ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN',
+  'several-matches': 'ERR_WINDOWS_KILL_SEVERAL_MATCHES',
 };
 
 /**
@@ -434,29 +460,23 @@ const maxWait = 0xfffffffe;
 const maxTimerMs = 0x7fffffff;
 const maxCloseEnd = 3600000;
 
-const statusNames: readonly KillStatus[] = [
-  'ok',
-  'invalid-argument',
-  'no-such-process',
-  'permission',
-  'not-attached',
-  'method-unavailable',
-  'system',
-  'requested',
-  'system' /* 8, buffer too small: only wk_open_descendants returns it, which the addon doesn't call */,
-];
-const reasonNames: readonly (KillReason | null)[] = [
-  null,
-  'not-supported',
-  'flag-required',
-  'helper-missing',
-  'shared-console',
-  'no-window',
-  'helper-mismatch',
-  'others-on-console',
-  'routine-mismatch',
-  'other-session',
-];
+// The names are the library's (wk_status_name, wk_reason_name). 8 (buffer too small: the addon retries it) and 9
+// (cancelled: the cancelSignal rejects instead) never reach a result (see tests/vectors/result-names.json): 'system', as
+// a status newer than this package is.
+function statusName(status: number): KillStatus {
+  return status === 8 || status === 9 ? 'system' : ((loadNative().statusName(status) as KillStatus | null) ?? 'system');
+}
+
+function reasonName(reason: number): KillReason | null {
+  return loadNative().reasonName(reason) as KillReason | null;
+}
+
+// A reason's number, for wk_reason_string: the library numbers them from 1 without a gap.
+function reasonValue(reason: KillReason): number {
+  let n = 1;
+  for (let name = reasonName(n); name !== null && name !== reason; name = reasonName(n)) n++;
+  return n;
+}
 
 /**
  * A ChildProcess that has exited: Node has closed its handle, so Windows may already have given its PID
@@ -700,7 +720,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
 // ---- Results -----------------------------------------------------------------------------------
 
 function fromNative(request: Request, o: NativeOutcome): KillResult {
-  const status = statusNames[o.status] ?? 'system';
+  const status = statusName(o.status);
   // ok and status agree by construction; TypeScript can't follow a computed ok into the union.
   return {
     ok: status === 'ok' || status === 'requested',
@@ -709,7 +729,7 @@ function fromNative(request: Request, o: NativeOutcome): KillResult {
     signal: request.signal,
     method: bitMethods.get(o.method) ?? null,
     status,
-    reason: reasonNames[o.reason] ?? null,
+    reason: reasonName(o.reason),
     win32Error: o.win32Error,
     othersMayHaveReceived: (o.notes & noteOthersMayHaveReceived) !== 0,
     processNotEnded: (o.notes & noteProcessNotEnded) !== 0,
@@ -727,6 +747,9 @@ function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
     case 'no-such-process':
     case 'permission':
     case 'invalid-argument':
+    case 'protected-match':
+    case 'ancestors-unknown':
+    case 'several-matches':
       return status;
     default:
       return 'system';
@@ -734,19 +757,15 @@ function treeStatus(status: KillStatus | undefined): KillTreeListStatus {
 }
 
 function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
-  const listed = treeStatus(statusNames[t.status]);
+  const listed = treeStatus(statusName(t.status));
   // The library's own pid, 0 too: that entry is no process, least of all the root.
   const processes = t.entries.map((e): KillTreeEntry => ({
     ...fromNative(request, e),
     pid: e.pid,
     skipped: e.skipped,
   }));
-  const ok =
-    listed === 'ok' &&
-    t.unopened === 0 &&
-    processes.every((p) => (p.ok || p.skipped || p.status === 'no-such-process') && p.exited !== false);
   return {
-    ok,
+    ok: t.ok, // the library's rule, which implies listStatus 'ok' and unopened 0
     listStatus: listed,
     pid: request.pid,
     signal: request.signal,
@@ -815,7 +834,7 @@ function describe(result: KillResult): string {
     case 'method-unavailable':
       return (
         `no delivery method succeeded for process ${result.pid}: ` +
-        (result.reason === null ? 'unknown reason' : loadNative().reasonString(reasonNames.indexOf(result.reason)))
+        (result.reason === null ? 'unknown reason' : loadNative().reasonString(reasonValue(result.reason)))
       );
     default:
       return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
@@ -1283,6 +1302,20 @@ export function setTrace(callback: ((event: TraceEvent) => void) | null): void {
   traceCallback = callback;
 }
 
+/**
+ * How long a send waits for a helper program to start and send the event, in milliseconds, instead of 10000: for a
+ * machine whose security software holds up new programs. null goes back to 10000; at most 3600000. A helper that takes
+ * longer is ended, and the send fails with code ERR_WINDOWS_KILL_SYSTEM (win32Error 1460); no other method is tried,
+ * as the signal may have gone out. One for the whole process, Workers included, for the sends that start after it
+ * returns. Windows only; elsewhere it only checks ms. The library's wk_set_helper_timeout (added in 4.0.0-beta.24).
+ */
+export function setHelperTimeout(ms: number | null): void {
+  const value = ms === null ? 0 : checkMs('helperTimeout', ms, 1, maxCloseEnd);
+  if (isWindows) {
+    loadNative().setHelperTimeout(value);
+  }
+}
+
 /** Whether a call with these flags collects its trace lines for setTrace's function. */
 function collects(flags: number): boolean {
   return (flags & flagTrace) !== 0 && traceCallback !== null;
@@ -1312,7 +1345,7 @@ function traced<T extends { trace?: NativeTraceLine[] }>(outcome: T): T {
 const checkNames: readonly KillCheck[] = ['not-tried', 'passed', 'unsure', 'refused'];
 
 function methodCheck(c: NativeCheck): KillMethodCheck {
-  return { check: checkNames[c.check] ?? 'refused', reason: reasonNames[c.reason] ?? null, win32Error: c.win32Error };
+  return { check: checkNames[c.check] ?? 'refused', reason: reasonName(c.reason), win32Error: c.win32Error };
 }
 
 /** What the package answers itself, as sendBlocking does: nothing is known of the process. */
@@ -1342,10 +1375,8 @@ function nothingKnown(status: number): NativeExplanation {
  * process.kill(). The library's wk_explain (added in 4.0.0-beta.22).
  */
 export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', options?: ExplainOptions): KillExplanation {
+  // Checked as kill() checks them, wait and forceAfter included, so explain refuses what the send would refuse.
   const request = prepare(target, signal, options, false, true);
-  if (request.waitMs >= 0) {
-    throw argError('ERR_INVALID_ARG_VALUE', 'explain is about the send: it takes no wait or forceAfter');
-  }
   if (request.signal === 0) {
     throw argError('ERR_INVALID_ARG_VALUE', 'explain does not take signal 0: exists() checks that a process exists');
   }
@@ -1359,7 +1390,7 @@ export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', opti
       : hasExited(target)
         ? nothingKnown(2)
         : loadNative().explain(request.pid, request.wkSignal, request.methods, request.flags, request.closeEndMs);
-  const status = statusNames[e.status] ?? 'system';
+  const status = statusName(e.status);
   return {
     ok: status === 'ok' || status === 'requested',
     requested: status === 'requested',
@@ -1367,7 +1398,7 @@ export function explain(target: KillTarget, signal: KillSignal = 'SIGTERM', opti
     signal: request.signal,
     method: bitMethods.get(e.method) ?? null,
     status,
-    reason: reasonNames[e.reason] ?? null,
+    reason: reasonName(e.reason),
     win32Error: e.win32Error,
     ctrlCIgnored: (e.notes & noteCtrlCIgnored) !== 0,
     sentBreak: (e.notes & noteSentBreak) !== 0,
@@ -1494,6 +1525,297 @@ export function killTreeSync(
   return finishTree('killTreeSync', fromNativeTree(request, tree), reject, request.includeRoot);
 }
 
+// ---- Searches ------------------------------------------------------------------------------------
+
+/**
+ * What find and killMatching look for: processes by what they run or do instead of by PID. Every field given must
+ * match, and at least one must be given. Case is ignored, with no wildcards. Never found: this process, the processes
+ * that started it, PID 0 and PID 4. Added in 4.0.0-beta.24.
+ */
+export interface ProcessMatch {
+  /** The program's file name, exactly: 'node.exe'. */
+  name?: string | undefined;
+  /** The program's full path, exactly. */
+  path?: string | undefined;
+  /** A folder the program is in, at any depth: C:\App finds C:\App\bin\b.exe, not C:\App2\c.exe. */
+  directory?: string | undefined;
+  /** Text the command line contains. This process and the ones that started it are skipped, not refused. */
+  commandLine?: string | undefined;
+  /**
+   * A variable in its environment (name case ignored; no `=` in it), which children inherit: a program started with
+   * MY_JOB=123 is found with what it started. Skips this process and the ones that started it, as commandLine does.
+   * Needs a 64-bit Node.js on 64-bit Windows. Added in 4.0.0-beta.24.
+   */
+  envName?: string | undefined;
+  /** With envName: only where the variable has exactly this value (case counts). */
+  envValue?: string | undefined;
+  /** Listens on this TCP port (1 to 65535), IPv4 or IPv6; clients connected to it don't count. 0: any. */
+  port?: number | undefined;
+  /** killMatching signals every process that matches; without it, several are refused, as the command line's --all. */
+  all?: boolean | undefined;
+  /** Search even when who started this process can't be told (Git Bash; see 'ancestors-unknown'). */
+  allowUnknownAncestors?: boolean | undefined;
+}
+
+/**
+ * A process find found, held open: while it is, its PID can't go to another process, so kill, killTree and explain
+ * given it reach the process that was found. close() it when done; pid is undefined from then on. Added in
+ * 4.0.0-beta.24.
+ */
+export class MatchedProcess {
+  readonly #pid: number;
+  #held: object | undefined;
+
+  /** @internal The package creates these. */
+  constructor(pid: number, held: object) {
+    this.#pid = pid;
+    this.#held = held;
+  }
+
+  get pid(): number | undefined {
+    return this.#held === undefined ? undefined : this.#pid;
+  }
+
+  close(): void {
+    const held = this.#held;
+    this.#held = undefined;
+    if (held !== undefined) {
+      loadNative().closeMatched(held);
+    }
+  }
+}
+
+function searchText(
+  match: ProcessMatch,
+  key: 'name' | 'path' | 'directory' | 'commandLine' | 'envName' | 'envValue',
+): string | null {
+  const value = match[key];
+  if (value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string' || value.includes('\0')) {
+    throw argError('ERR_INVALID_ARG_TYPE', `The match.${key} option must be a string with no NUL`);
+  }
+  return value;
+}
+
+interface Search {
+  listed: KillTreeListStatus;
+  found: MatchedProcess[];
+  unopened: number;
+}
+
+interface CheckedMatch {
+  texts: (string | null)[];
+  port: number;
+  /** WK_MATCH_ALL and WK_MATCH_ALLOW_UNKNOWN_ANCESTORS as asked; find adds WK_MATCH_ALL. */
+  flags: number;
+}
+
+function checkMatch(match: ProcessMatch, name: string): CheckedMatch {
+  if (typeof match !== 'object' || (match as unknown) === null) {
+    throw argError('ERR_INVALID_ARG_TYPE', 'The match must be an object');
+  }
+  const port = match.port ?? 0;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw argError(
+      'ERR_OUT_OF_RANGE',
+      `The match.port option must be an integer from 0 to 65535 (0: any). Received ${port}`,
+    );
+  }
+  for (const key of ['all', 'allowUnknownAncestors'] as const) {
+    if (match[key] !== undefined && typeof match[key] !== 'boolean') {
+      throw argError('ERR_INVALID_ARG_TYPE', `The match.${key} option must be a boolean`);
+    }
+  }
+  const texts = (['name', 'path', 'directory', 'commandLine', 'envName', 'envValue'] as const).map((key) =>
+    searchText(match, key),
+  );
+  if (!isWindows) {
+    throw notOnThisPlatform(`${name} is supported on Windows only`, 0);
+  }
+  return { texts, port, flags: (match.all === true ? 2 : 0) | (match.allowUnknownAncestors === true ? 1 : 0) };
+}
+
+function search(match: ProcessMatch): Search {
+  const { texts, port, flags } = checkMatch(match, 'find');
+  const r = loadNative().find(
+    texts[0] ?? null,
+    texts[1] ?? null,
+    texts[2] ?? null,
+    texts[3] ?? null,
+    texts[4] ?? null,
+    texts[5] ?? null,
+    port,
+    flags | 2,
+  );
+  return {
+    listed: treeStatus(statusName(r.status)),
+    found: r.processes.map((p) => new MatchedProcess(p.pid, p.held)),
+    unopened: r.unopened,
+  };
+}
+
+function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matches = 0): WindowsKillError {
+  const texts: Partial<Record<KillTreeListStatus, string>> = {
+    'protected-match': 'a process that matches is this process, one that started it, or PID 0 or 4',
+    'ancestors-unknown':
+      "can't tell who started this process (an MSYS2 or Cygwin program above it has a parent that has exited), " +
+      'so a match could be one of them; allowUnknownAncestors searches all the same',
+    'invalid-argument':
+      'give at least one of name, path, directory, commandLine, envName and port, none of them empty; ' +
+      "envValue only with envName, which can't contain =",
+    system: "can't look for the processes (a search by envName needs a 64-bit Node.js on 64-bit Windows)",
+    'no-such-process': 'no process matches',
+    permission: `${result?.unopened ?? 0} matching process(es) can't be opened by this process`,
+    'several-matches': `${matches} processes match; match.all signals all of them`,
+  };
+  const code = (listed === 'ok' ? undefined : errorCodes[listed]) ?? 'ERR_WINDOWS_KILL_SYSTEM';
+  const text = texts[listed] ?? "can't look for the processes";
+  return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, undefined, result);
+}
+
+/**
+ * The processes that match, held (see MatchedProcess). No match is []. Throws a WindowsKillError with
+ * ERR_WINDOWS_KILL_PROTECTED_MATCH when this process, one that started it, or PID 0 or 4 matches (a search by
+ * commandLine or envName skips them instead), and ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
+ * (Git Bash), unless allowUnknownAncestors. Processes this account can't open are left out. Windows only: throws
+ * ENOTSUP elsewhere. Added in 4.0.0-beta.24.
+ */
+export function find(match: ProcessMatch): MatchedProcess[] {
+  const { listed, found } = search(match);
+  if (listed !== 'ok') {
+    throw searchError(listed);
+  }
+  return found;
+}
+
+/** killMatching's request: the match checked, and kill()'s options for a send with no PID. */
+function matchingRequest(
+  match: ProcessMatch,
+  signal: KillSignal,
+  options: KillOptions | undefined,
+  sync: boolean,
+  name: string,
+): { request: Request; wkSignal: number; m: CheckedMatch } {
+  const m = checkMatch(match, name);
+  const request = prepare(4, signal, options, false, sync); // 4 only passes the PID checks: no PID is given
+  request.pid = 0;
+  if (request.exists) {
+    throw argError('ERR_INVALID_ARG_VALUE', `${name} does not take signal 0: find says which processes are there`);
+  }
+  if (request.unsupported || request.wkSignal === undefined) {
+    throw argError('ERR_INVALID_ARG_VALUE', `signal ${String(request.signal)} is not supported on Windows`);
+  }
+  return { request, wkSignal: request.wkSignal, m };
+}
+
+function finishMatching(name: string, result: KillTreeResult, reject: boolean): KillTreeResult {
+  logTree(name, result);
+  if (!reject || result.ok) {
+    return result;
+  }
+  if (result.listStatus !== 'ok') {
+    throw searchError(result.listStatus, result, result.processes.length);
+  }
+  return throwMatching(result);
+}
+
+function throwMatching(result: KillTreeResult): never {
+  const failed = result.processes.find((p) => !p.ok && p.status !== 'no-such-process');
+  if (failed !== undefined) {
+    const code = errorCodes[failed.status] ?? 'ERR_WINDOWS_KILL_SYSTEM';
+    throw new WindowsKillError(code, `kill ${code}: ${describe(failed)}`, failed.pid, result);
+  }
+  if (result.unopened !== 0) {
+    throw new WindowsKillError(
+      'EPERM',
+      `kill EPERM: ${result.unopened} matching process(es) can't be opened by this process and were not signaled`,
+      undefined,
+      result,
+    );
+  }
+  throw new WindowsKillError(
+    'ETIMEDOUT',
+    'kill ETIMEDOUT: matching processes are still running after the wait',
+    undefined,
+    result,
+  );
+}
+
+/**
+ * Sends a signal to the processes find finds, each as kill() does, through the handle the search holds (the library's
+ * wk_send_matching; wait and forceAfter have one deadline for them all). Several matches are refused unless match.all,
+ * as the command line's --all: listStatus 'several-matches', nothing sent, and an entry per match says which. No match
+ * is 'no-such-process' ('permission' if some couldn't be opened). Rejects with a WindowsKillError, with the
+ * KillTreeResult as `result`, when nothing was sent or a process wasn't signaled; with options.reject false it
+ * resolves the KillTreeResult either way. pid is 0. Windows only. Added in 4.0.0-beta.24.
+ */
+export async function killMatching(
+  match: ProcessMatch,
+  signal: KillSignal = 'SIGTERM',
+  options?: KillOptions,
+): Promise<KillTreeResult> {
+  const reject = rejects(options);
+  const { request, wkSignal, m } = matchingRequest(match, signal, options, false, 'killMatching');
+  const t = await cancelable(
+    loadNative().sendMatching(
+      m.texts[0] ?? null,
+      m.texts[1] ?? null,
+      m.texts[2] ?? null,
+      m.texts[3] ?? null,
+      m.texts[4] ?? null,
+      m.texts[5] ?? null,
+      m.port,
+      m.flags,
+      wkSignal,
+      request.methods,
+      request.flags,
+      request.closeEndMs,
+      request.waitMs,
+      request.forceAfterMs,
+      true,
+      request.cancelSignal?.aborted === true,
+      collects(request.flags),
+    ),
+    request.cancelSignal,
+    (outcome) => fromNativeTree(request, outcome),
+  );
+  return finishMatching('killMatching', fromNativeTree(request, t), reject);
+}
+
+/** killMatching(), blocking. */
+export function killMatchingSync(
+  match: ProcessMatch,
+  signal: KillSignal = 'SIGTERM',
+  options?: KillSyncOptions,
+): KillTreeResult {
+  const reject = rejects(options);
+  const { request, wkSignal, m } = matchingRequest(match, signal, options, true, 'killMatchingSync');
+  const t = traced(
+    loadNative().sendMatching(
+      m.texts[0] ?? null,
+      m.texts[1] ?? null,
+      m.texts[2] ?? null,
+      m.texts[3] ?? null,
+      m.texts[4] ?? null,
+      m.texts[5] ?? null,
+      m.port,
+      m.flags,
+      wkSignal,
+      request.methods,
+      request.flags,
+      request.closeEndMs,
+      request.waitMs,
+      request.forceAfterMs,
+      false,
+      undefined,
+      collects(request.flags),
+    ),
+  );
+  return finishMatching('killMatchingSync', fromNativeTree(request, t), reject);
+}
+
 // ---- Windows services ----------------------------------------------------------------------------
 
 export interface StopServiceOptions {
@@ -1585,7 +1907,7 @@ function prepareService(name: unknown, rawOptions: unknown, sync: boolean): Serv
 }
 
 function serviceResult(request: ServiceRequest, o: NativeOutcome, reject: boolean): StopServiceResult {
-  const status = statusNames[o.status] ?? 'system';
+  const status = statusName(o.status);
   const ok = status === 'ok' || status === 'requested';
   const result = {
     ok,

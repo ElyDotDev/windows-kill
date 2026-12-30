@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
@@ -68,6 +69,15 @@ public enum KillStatus
     /// <summary>An unexpected Windows error (<see cref="WindowsKillException.Win32Error"/>), or a status this version
     /// doesn't know. The signal may have been sent: see <see cref="WindowsKillException"/>.</summary>
     System = 6,
+    /// <summary>A search (<see cref="ProcessKiller.Find"/>) matched this process, one that started it, or PID 0 or 4;
+    /// nothing was found or sent. Added in 4.0.0-beta.24.</summary>
+    ProtectedMatch = 10,
+    /// <summary>A search can't tell who started this process (Git Bash), so a match could be one of them; nothing was
+    /// found or sent (see <see cref="ProcessMatch.AllowUnknownAncestors"/>). Added in 4.0.0-beta.24.</summary>
+    AncestorsUnknown = 11,
+    /// <summary><see cref="ProcessKiller.KillMatching"/> found several processes and <see cref="ProcessMatch.All"/>
+    /// isn't set; nothing was sent. Added in 4.0.0-beta.24.</summary>
+    SeveralMatches = 12,
 }
 
 /// <summary>Why no method could deliver the signal. One this version doesn't know keeps the library's number.</summary>
@@ -325,7 +335,7 @@ public sealed class WindowsKillException : Exception
     internal WindowsKillException(KillStatus status, int processId, KillReason reason, int win32Error, KillResult? result = null)
         : base(Describe(status, processId, reason, win32Error))
     {
-        Status = status is > 0 and < KillStatus.System ? status : KillStatus.System; // new statuses are only errors
+        Status = status > 0 && Enum.IsDefined(status) ? status : KillStatus.System; // statuses newer than this version are System
         ProcessId = processId;
         Reason = reason;
         Win32Error = win32Error;
@@ -390,8 +400,9 @@ public sealed record KillTreeEntry
 /// got it. Added in 4.0.0-beta.16.</summary>
 public sealed class KillTreeException : AggregateException
 {
-    internal KillTreeException(int processId, KillTreeResult result, IEnumerable<WindowsKillException> errors)
-        : base($"windows-kill: not every process in the tree of {processId} could be signaled.", errors)
+    internal KillTreeException(int processId, KillTreeResult result, IEnumerable<WindowsKillException> errors,
+        string? message = null)
+        : base(message ?? $"windows-kill: not every process in the tree of {processId} could be signaled.", errors)
     {
         Result = result;
     }
@@ -410,22 +421,94 @@ public sealed record KillTreeResult
     /// <summary>Descendants found but not openable by this process (an elevated one, say): not signaled.</summary>
     public int Unopened { get; init; }
 
-    /// <summary>Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited.</summary>
-    public bool Ok
+    /// <summary>Every process got the signal (or was skipped, or had exited before its turn), none was left unopened, and
+    /// with a wait, all exited. The library's rule.</summary>
+    public bool Ok { get; internal init; }
+}
+
+/// <summary>What <see cref="ProcessKiller.Find"/> and <see cref="ProcessKiller.KillMatching"/> look for: processes by
+/// what they run or do instead of by PID. Every property that is set must match, and at least one must be set. Case is
+/// ignored, with no wildcards. Never found: this process, the processes that started it, PID 0 and PID 4. Added in
+/// 4.0.0-beta.24.</summary>
+public sealed record ProcessMatch
+{
+    /// <summary>The program's file name, exactly: "node.exe".</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The program's full path, exactly.</summary>
+    public string? Path { get; init; }
+
+    /// <summary>A folder the program is in, at any depth: C:\App finds C:\App\bin\b.exe, not C:\App2\c.exe.</summary>
+    public string? Directory { get; init; }
+
+    /// <summary>Text the command line contains. This process and the ones that started it are skipped, not refused:
+    /// the text is in their command lines too.</summary>
+    public string? CommandLine { get; init; }
+
+    /// <summary>A variable in its environment, its name compared as Windows does (case ignored; no = in it). Children
+    /// inherit it, so a program started with MY_JOB=123 is found with what it started. This process and the ones that
+    /// started it are skipped, as for <see cref="CommandLine"/>. A process whose environment can't be read (another
+    /// user's, an elevated one) doesn't match. Needs a 64-bit process on 64-bit Windows: from a 32-bit one it is
+    /// <see cref="KillStatus.System"/>. Added in 4.0.0-beta.24.</summary>
+    public string? EnvName { get; init; }
+
+    /// <summary>With <see cref="EnvName"/>: only where the variable has exactly this value (case counts).</summary>
+    public string? EnvValue { get; init; }
+
+    /// <summary>Listens on this TCP port (1 to 65535), IPv4 or IPv6; clients connected to it don't count. 0: any.</summary>
+    public int Port { get; init; }
+
+    /// <summary><see cref="ProcessKiller.KillMatching"/> signals every process that matches; without it, several are
+    /// refused (<see cref="KillStatus.SeveralMatches"/>), as the command line's --all.</summary>
+    public bool All { get; init; }
+
+    /// <summary>Search even when who started this process can't be told (Git Bash; see
+    /// <see cref="KillStatus.AncestorsUnknown"/>).</summary>
+    public bool AllowUnknownAncestors { get; init; }
+}
+
+/// <summary>A process <see cref="ProcessKiller.Find"/> found, held: while <see cref="Handle"/> is open, its PID can't
+/// go to another process. Dispose it when done. Added in 4.0.0-beta.24.</summary>
+public sealed class MatchedProcess : IDisposable
+{
+    internal MatchedProcess(SafeProcessHandle handle)
     {
-        get
-        {
-            if (Unopened != 0)
-                return false;
-            foreach (var p in Processes)
-            {
-                if (p.Error is { Status: KillStatus.NoSuchProcess })
-                    continue; // exited before its turn
-                if (p.Error != null || p.Result?.Exited == false)
-                    return false;
-            }
-            return true;
-        }
+        Handle = handle;
+        ProcessId = (int)Native.GetProcessId(handle);
+    }
+
+    /// <summary>The process.</summary>
+    public int ProcessId { get; }
+
+    /// <summary>Its handle, with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE, and PROCESS_TERMINATE where this
+    /// process may end it.</summary>
+    public SafeProcessHandle Handle { get; }
+
+    /// <summary>Closes <see cref="Handle"/>.</summary>
+    public void Dispose() => Handle.Dispose();
+}
+
+/// <summary>What <see cref="ProcessKiller.Find"/> found. Disposing it closes every handle. Added in
+/// 4.0.0-beta.24.</summary>
+public sealed class ProcessMatches : IDisposable
+{
+    internal ProcessMatches(IReadOnlyList<MatchedProcess> processes, int unopened)
+    {
+        Processes = processes;
+        Unopened = unopened;
+    }
+
+    /// <summary>The processes that match, held.</summary>
+    public IReadOnlyList<MatchedProcess> Processes { get; }
+
+    /// <summary>Processes that match by name or port but that this process can't open (an elevated one, say).</summary>
+    public int Unopened { get; }
+
+    /// <summary>Closes every handle.</summary>
+    public void Dispose()
+    {
+        foreach (var p in Processes)
+            p.Dispose();
     }
 }
 
@@ -433,7 +516,7 @@ public sealed record KillTreeResult
 [SupportedOSPlatform("windows")]
 public static class ProcessKiller
 {
-    /// <summary>The library's version, as written in its header: "4.0.0-beta.23".</summary>
+    /// <summary>The library's version, as written in its header: "4.0.0-beta.24".</summary>
     public static string LibraryVersion => Native.Text(Native.wk_version_string());
 
     // Checked before the first send: another version's DLL would misread the structs.
@@ -491,18 +574,24 @@ public static class ProcessKiller
 
     /// <summary>What <see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> would do with the same arguments,
     /// and why; nothing is sent, no helper started and no process ended. The process is opened and read. A send that
-    /// would fail is the answer (<see cref="KillExplanation.Error"/>), not an exception of this call.
-    /// <see cref="KillOptions.Wait"/>, <see cref="KillOptions.ForceAfter"/> and <see cref="KillOptions.Trace"/> don't apply,
-    /// as nothing is sent. Added in 4.0.0-beta.22.</summary>
+    /// would fail is the answer (<see cref="KillExplanation.Error"/>), not an exception of this call. Options Kill would
+    /// refuse are refused there too (<see cref="KillStatus.InvalidArgument"/>), <see cref="KillOptions.Wait"/>,
+    /// <see cref="KillOptions.ForceAfter"/> and the tree options included (since 4.0.0-beta.24); otherwise those and
+    /// <see cref="KillOptions.Trace"/> don't apply, as nothing is sent. Added in 4.0.0-beta.22.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="processId"/> is negative, or a time is negative or
     /// too long, or <see cref="KillOptions.CloseEndsProcess"/> is zero.</exception>
     public static KillExplanation Explain(int processId, Signal signal, KillOptions? options = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(processId);
-        var (opts, _) = Raw(signal, options);
+        var (opts, wait) = Raw(signal, options);
         ThrowIfVersionProblem();
         var e = new Native.Explanation { StructSize = (uint)Marshal.SizeOf<Native.Explanation>() };
-        Native.wk_explain((uint)processId, (int)signal, ref opts, ref e);
+        // Refused as Kill would refuse them (the library's wk_check_options), the wait and tree options included.
+        var status = Native.wk_check_options((int)signal, ref opts, ref wait, Native.ForSend, IntPtr.Zero);
+        if (status == Native.StatusOk)
+            Native.wk_explain((uint)processId, (int)signal, ref opts, ref e);
+        else
+            (e.Status, e.IgnoresCtrlC, e.OthersOnConsole) = (status, -1, -1); // nothing looked at: unknown
         return Explained(e, processId);
     }
 
@@ -603,6 +692,12 @@ public static class ProcessKiller
         WithCancel(cancel => handle == null
             ? Native.wk_send_tree((uint)processId, (int)signal, ref opts, ref wait, cancel, out entries, ref t)
             : Native.wk_send_tree_handle(handle, (int)signal, ref opts, ref wait, cancel, out entries, ref t), cancellationToken);
+        return TreeResult(entries, t, processId, null);
+    }
+
+    // The library's array (freed here) and result as a KillTreeResult, or the exceptions; processId is the one they name.
+    private static KillTreeResult TreeResult(IntPtr entries, Native.TreeResult t, int processId, string? message)
+    {
         var list = new List<Native.ProcessResult>();
         if (entries != IntPtr.Zero)
         {
@@ -635,13 +730,13 @@ public static class ProcessKiller
                 processes.Add(new KillTreeEntry { ProcessId = (int)r.Pid, Error = e });
             }
         }
-        var tree = new KillTreeResult { Processes = processes, Unopened = (int)t.Unopened };
+        var tree = new KillTreeResult { Processes = processes, Unopened = (int)t.Unopened, Ok = t.Ok != 0 };
         var errors = processes.Select(p => p.Error).OfType<WindowsKillException>()
             .Where(e => e.Status != KillStatus.NoSuchProcess).ToList(); // exited before its turn: done
         if (tree.Unopened != 0)
             errors.Add(new WindowsKillException(KillStatus.Permission, processId, KillReason.None, 0));
         if (errors.Count != 0)
-            throw new KillTreeException(processId, tree, errors);
+            throw new KillTreeException(processId, tree, errors, message);
         return tree;
     }
 
@@ -692,6 +787,115 @@ public static class ProcessKiller
             return KillTree(IdOf(process), signal, options, cancellationToken);
         _ = Raw(signal, options); // invalid options first, then the process, as everywhere
         return KillTree(process.Id, TreeHandleOf(process), signal, options, cancellationToken);
+    }
+
+    /// <summary>The processes that match <paramref name="match"/>, held (see <see cref="MatchedProcess"/>). No match is an
+    /// empty list. Added in 4.0.0-beta.24.</summary>
+    /// <exception cref="WindowsKillException"><see cref="KillStatus.ProtectedMatch"/> or
+    /// <see cref="KillStatus.AncestorsUnknown"/> when the search is refused, with nothing found;
+    /// <see cref="KillStatus.InvalidArgument"/> for nothing set, an empty text or a port above 65535.</exception>
+    /// <exception cref="ArgumentException">A text with a NUL in it.</exception>
+    public static ProcessMatches Find(ProcessMatch match) => WithMatch(match, true, raw =>
+    {
+        var handles = new IntPtr[16];
+        uint count, unopened;
+        int status;
+        for (var attempt = 0; ; attempt++)
+        {
+            status = Native.wk_open_matching(ref raw, handles, (uint)handles.Length, out count, out unopened);
+            if (status != Native.StatusBufferTooSmall || attempt == 4)
+                break;
+            handles = new IntPtr[count + 16]; // the list may grow meanwhile
+        }
+        if (status != Native.StatusOk)
+            throw new WindowsKillException((KillStatus)status, 0, KillReason.None, 0);
+        var found = handles.Take((int)count).Select(h => new MatchedProcess(new SafeProcessHandle(h, true))).ToList();
+        return new ProcessMatches(found, (int)unopened);
+    });
+
+    // use(the library's struct for match), its strings allocated for the call; all: WK_MATCH_ALL.
+    private static T WithMatch<T>(ProcessMatch match, bool all, Func<Native.Match, T> use)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        ArgumentOutOfRangeException.ThrowIfNegative(match.Port);
+        foreach (var (text, name) in new[]
+        {
+            (match.Name, "Name"), (match.Path, "Path"), (match.Directory, "Directory"), (match.CommandLine, "CommandLine"),
+            (match.EnvName, "EnvName"), (match.EnvValue, "EnvValue"),
+        })
+        {
+            if (text != null && text.Contains('\0')) // C would read only up to it, and match more
+                throw new ArgumentException("must not contain a NUL", $"{nameof(match)}.{name}");
+        }
+        ThrowIfVersionProblem(); // Find calls the library only here
+        var texts = new[] { match.Name, match.Path, match.Directory, match.CommandLine, match.EnvName, match.EnvValue }
+            .Select(t => t == null ? IntPtr.Zero : Marshal.StringToHGlobalUni(t)).ToArray();
+        try
+        {
+            return use(new Native.Match
+            {
+                StructSize = (uint)Marshal.SizeOf<Native.Match>(),
+                Flags = (all ? Native.MatchAll : 0) | (match.AllowUnknownAncestors ? Native.MatchAllowUnknownAncestors : 0),
+                Port = (uint)match.Port,
+                Name = texts[0],
+                Path = texts[1],
+                Directory = texts[2],
+                CommandLine = texts[3],
+                EnvName = texts[4],
+                EnvValue = texts[5],
+            });
+        }
+        finally
+        {
+            foreach (var t in texts)
+                Marshal.FreeHGlobal(t);
+        }
+    }
+
+    /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> through the handle
+    /// <see cref="Find"/> holds. Added in 4.0.0-beta.24.</summary>
+    public static KillResult Kill(MatchedProcess process, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        return Kill(process.Handle, signal, options, cancellationToken);
+    }
+
+    /// <summary><see cref="KillTree(int, Signal, KillOptions?, CancellationToken)"/> through the handle
+    /// <see cref="Find"/> holds. Added in 4.0.0-beta.24.</summary>
+    public static KillTreeResult KillTree(MatchedProcess process, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        return KillTree(process.ProcessId, process.Handle, signal, options, cancellationToken);
+    }
+
+    /// <summary>Sends <paramref name="signal"/> to the processes that match <paramref name="match"/>, each through the
+    /// handle the search holds, as <see cref="Kill(MatchedProcess, Signal, KillOptions?, CancellationToken)"/> does (the
+    /// library's wk_send_matching; a wait and a force have one deadline for them all); one entry each in the result.
+    /// Added in 4.0.0-beta.24.</summary>
+    /// <exception cref="WindowsKillException">Nothing was sent: several matches without <see cref="ProcessMatch.All"/>
+    /// (<see cref="KillStatus.SeveralMatches"/>, as the command line's --all); no match
+    /// (<see cref="KillStatus.NoSuchProcess"/>, or <see cref="KillStatus.Permission"/> if some matched but couldn't be
+    /// opened); or the search was refused, as for <see cref="Find"/>.</exception>
+    /// <exception cref="KillTreeException">Not every process could be signaled, as for a tree.</exception>
+    public static KillTreeResult KillMatching(ProcessMatch match, Signal signal, KillOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        var (opts, wait) = Raw(signal, options); // then invalid options, as everywhere
+        return WithMatch(match, match.All, raw =>
+        {
+            var t = new Native.TreeResult
+            {
+                StructSize = (uint)Marshal.SizeOf<Native.TreeResult>(),
+                EntrySize = (uint)Marshal.SizeOf<Native.ProcessResult>(),
+            };
+            var entries = IntPtr.Zero;
+            WithCancel(cancel => Native.wk_send_matching(ref raw, (int)signal, ref opts, ref wait, cancel, out entries,
+                ref t), cancellationToken);
+            return TreeResult(entries, t, 0, "windows-kill: not every matching process could be signaled.");
+        });
     }
 
     /// <summary><see cref="Kill(int, Signal, KillOptions?, CancellationToken)"/> on a thread of its own.</summary>
@@ -753,6 +957,23 @@ public static class ProcessKiller
             _trace = callback;
             Native.wk_set_trace(callback != null ? OnTracePointer : IntPtr.Zero, IntPtr.Zero);
         }
+    }
+
+    /// <summary>How long a send waits for a helper program to start and send the event, instead of 10 seconds: for a
+    /// machine whose security software holds up new programs. Null goes back to 10 seconds. A helper that takes longer
+    /// is ended, and the send fails with <see cref="KillStatus.System"/> (Win32Error 1460); no other method is tried, as
+    /// the signal may have gone out. There is one for the whole process, for the sends that start after this returns.
+    /// Added in 4.0.0-beta.24.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is zero, negative or over an hour
+    /// (3600000 ms); a positive time is rounded up to whole milliseconds.</exception>
+    /// <exception cref="InvalidOperationException">windows_kill.dll is another version than the package.</exception>
+    public static void SetHelperTimeout(TimeSpan? timeout)
+    {
+        var ms = timeout is { } t ? CloseEndMs(t, nameof(timeout)) : 0;
+        ThrowIfVersionProblem();
+        var status = Native.wk_set_helper_timeout(ms);
+        if (status != Native.StatusOk) // not expected: the time was checked above
+            throw new WindowsKillException((KillStatus)status, 0, KillReason.None, 0);
     }
 
     // What the library calls, kept for good: a send already under way may still call it after SetTrace(null).

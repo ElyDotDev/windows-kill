@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import types
+import typing
 from collections.abc import Callable
 from typing import Any
 
@@ -160,12 +161,16 @@ def test_explain_checks_its_arguments_and_is_windows_only() -> None:
         wk.explain(NO_SUCH_PID, "SIGINT", methods=[])
     with pytest.raises(ValueError, match="SIGCLOSE only"):
         wk.explain(NO_SUCH_PID, "SIGINT", close_ends_process=True)
-    with pytest.raises(TypeError):
-        wk.explain(NO_SUCH_PID, "SIGINT", wait=1)  # type: ignore[call-arg]
+    # Refused as kill() refuses them; a wait kill() takes is checked, then doesn't apply.
+    with pytest.raises(ValueError, match="force_after"):
+        wk.explain(NO_SUCH_PID, "SIGKILL", force_after=1)
+    with pytest.raises(ValueError, match="less than force_after"):
+        wk.explain(NO_SUCH_PID, "SIGINT", wait=1, force_after=2)
     if not IS_WINDOWS:
-        with pytest.raises(wk.WindowsKillError) as raised:
-            wk.explain(NO_SUCH_PID, "SIGINT")
-        assert raised.value.code == "ENOTSUP"
+        for options in ({}, {"wait": 2, "force_after": 1, "trace": True}):
+            with pytest.raises(wk.WindowsKillError) as raised:
+                wk.explain(NO_SUCH_PID, "SIGINT", **options)  # type: ignore[arg-type]
+            assert raised.value.code == "ENOTSUP"
 
 
 def test_set_trace_gives_each_line_to_the_callback_and_drops_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -209,6 +214,34 @@ def test_set_trace_gives_each_line_to_the_callback_and_drops_an_exception(monkey
     ]
     with pytest.raises(TypeError):
         wk.set_trace("print")  # type: ignore[arg-type]
+
+
+def test_set_helper_timeout_passes_milliseconds_and_refuses_what_the_library_would(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+
+    def set_helper_timeout(ms: int) -> int:
+        calls.append(ms)
+        return 0
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "library", lambda: types.SimpleNamespace(set_helper_timeout=set_helper_timeout))
+    wk.set_helper_timeout(2.5)
+    wk.set_helper_timeout(0.0001)  # rounded up, never to 0
+    wk.set_helper_timeout(3600)
+    wk.set_helper_timeout(None)  # the default again
+    assert calls == [2500, 1, 3_600_000, 0]
+    for bad in (3600.001, 0, -1, math.nan):
+        with pytest.raises(ValueError, match="helper_timeout"):
+            wk.set_helper_timeout(bad)
+    for wrong in ("10", True):
+        with pytest.raises(TypeError):
+            wk.set_helper_timeout(wrong)  # type: ignore[arg-type]
+    assert len(calls) == 4  # nothing refused reached the library
+    monkeypatch.setattr(_api, "_IS_WINDOWS", False)
+    wk.set_helper_timeout(5)
+    assert len(calls) == 4
 
 
 def test_an_explanation_is_what_the_library_filled_in(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -938,9 +971,24 @@ def test_the_command_explains_a_send(monkeypatch: pytest.MonkeyPatch, capsys: py
         "handler returns or after 5000 ms.",
     ]
 
-    for args in (["--wait=5"], ["--force-after=5"], ["--tree"], ["--descendants-only"], ["--trace"], ["-0"]):
+    for args in (["--tree"], ["--descendants-only"], ["--trace"], ["-0"]):
         assert main(["--explain", *args, "4320"] if args == ["-0"] else ["--explain", *args, "-SIGINT", "4320"]) == 1
         assert "--explain is about one send" in capsys.readouterr().err
+    # --wait and --force-after: checked as for the send, then not used (since 4.0.0b24).
+    assert main(["--explain", "--wait=5000", "--force-after=1000", "-SIGCLOSE", "4320"]) == 0
+    assert "Would send SIGCLOSE" in capsys.readouterr().out
+    assert main(["--explain", "--wait=500", "--force-after=1000", "-SIGINT", "4320"]) == 1
+    assert "--wait can't be less than --force-after" in capsys.readouterr().err
+    assert main(["--explain", "--force-after=1000", "-SIGKILL", "4320"]) == 1
+    assert "--force-after doesn't apply to -SIGKILL" in capsys.readouterr().err
+    # --helper-timeout too: explain starts no helper.
+    timeouts: list[float] = []
+    monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
+    assert main(["--explain", "--helper-timeout=1000", "-SIGCLOSE", "4320"]) == 0
+    assert "Would send SIGCLOSE" in capsys.readouterr().out
+    assert timeouts == [1.0]
+    assert main(["--explain", "--helper-timeout=0", "-SIGINT", "4320"]) == 1
+    assert "Invalid --helper-timeout=0" in capsys.readouterr().err
     assert main(["--explain", "--service=Spooler"]) == 1
     assert "--explain is about one send" in capsys.readouterr().err
 
@@ -987,12 +1035,12 @@ def test_the_command_reports_errors_as_the_exe_does(
 ) -> None:
     failed = a_result(ok=False, method=None, **changes)
     monkeypatch.setattr(cli, "kill", lambda *args, **kwargs: failed)
-    assert main(["-SIGINT", "1236"]) == cli._EXIT_CODES[failed.status]
+    assert main(["-SIGINT", "1236"]) == cli._exit_code(failed.status)
     assert capsys.readouterr().err == err
-    assert main(["-SIGINT", "--wait=100", "1236"]) == cli._EXIT_CODES[failed.status]
-    status = _native.status_text(_api._STATUS_NAMES.index(failed.status))
+    assert main(["-SIGINT", "--wait=100", "1236"]) == cli._exit_code(failed.status)
+    status = _native.status_text(_native.status_names().index(failed.status))
     assert capsys.readouterr().err == f"{err}--wait not applied: the signal was not sent (status {status}).\n"
-    assert main(["-SIGINT", "--wait=100", "--json", "1236"]) == cli._EXIT_CODES[failed.status]
+    assert main(["-SIGINT", "--wait=100", "--json", "1236"]) == cli._exit_code(failed.status)
     assert capsys.readouterr().err == ""  # the exe prints no text with --json either
 
 
@@ -1023,7 +1071,15 @@ def test_a_method_unavailable_error_gives_the_librarys_reason() -> None:
 
 def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntry) -> wk.KillTreeResult:
     return wk.KillTreeResult(
-        ok=list_status == "ok",
+        # What the library's wk_tree_result.ok would say for these entries.
+        ok=list_status == "ok"
+        and unopened == 0
+        and all(
+            (e.ok or e.skipped or e.status == "no-such-process")
+            and e.exited is not False
+            and not (e.process_not_ended and not e.exited)
+            for e in entries
+        ),
         list_status=list_status,  # type: ignore[arg-type]
         pid=4,
         signal="SIGINT",
@@ -1059,10 +1115,11 @@ def a_tree(list_status: str = "ok", unopened: int = 0, *entries: wk.KillTreeEntr
             "",
             "Error: can't look for children started later, so some may still be running (win32 error 1223).",
         ),
-        # Still running, but no wait was asked for: a cmd.exe ended at its batch prompt that takes its time to exit.
+        # Not seen to exit, and no wait was asked for: a cmd.exe ended at its batch prompt that takes its time to exit
+        # (the library says "not waited for", never "still running", without a wait).
         (
             ["--tree", "--end-batch-prompt"],
-            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=False)),
+            a_tree("ok", 0, an_entry(pid=5, skipped=True, method=None, forced=True, exited=None)),
             0,
             "Ending process 5",
             "",
@@ -1128,6 +1185,334 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
     assert len(flags) == 1
     assert not flags[0] & _api._FLAG_ALLOW_TERMINATE, "listed and refused, as the exe, not ended"
     assert "-SIGKILL needs --allow-terminate" in capsys.readouterr().err
+
+
+# ---- The command's searches and - (PIDs from stdin), from made-up results ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "err"),
+    [
+        (
+            ["-SIGINT", "--name=a.exe", "1236"],
+            "A search (--name, --port, --path, --directory, --command-line, --env) takes",
+        ),
+        (["-SIGINT", "--port=80", "-"], "A search (--name, --port, --path, --directory, --command-line, --env) takes"),
+        (["-SIGINT", "--all", "1236"], "--all is for a search"),
+        (["-SIGINT", "--all", "-"], "--all is for a search"),
+        (["-SIGINT", "--allow-unknown-ancestors", "1236"], "--allow-unknown-ancestors is for a search"),
+        (["-SIGINT", "--port=0"], "Invalid --port=0 (use 1 to 65535)."),
+        (["-SIGINT", "--port=65536"], "Invalid --port=65536 (use 1 to 65535)."),
+        (["-SIGINT", "--port=+80"], "Invalid --port=+80 (use 1 to 65535)."),
+        (["-SIGINT", "--command-line="], "--command-line= needs a value."),
+        (["--explain", "-SIGINT", "--name=a.exe"], "--explain explains one send to one pid"),
+        (["--explain", "-SIGINT", "-"], "--explain explains one send to one pid"),
+        (["--service=x", "--name=a.exe"], "--service takes no signal or pid"),
+        (["--service=x", "--allow-unknown-ancestors"], "--allow-unknown-ancestors is for a search"),
+        (["-SIGINT", "-", "-"], "Only one pid can be given."),
+        (["-SIGINT", "-", "1236"], "Only one pid can be given."),
+        (["--name=a.exe"], "Not enough argument."),
+        (["-SIGINT", "--env=A", "--env=B"], "--env can be given once: a search looks for one variable."),
+        (["-SIGINT", "--env="], "--env= needs a value."),
+        (["-SIGINT", "--env==secret"], "--env takes NAME or NAME=VALUE, both not empty"),
+        (["-SIGINT", "--env=A="], "--env takes NAME or NAME=VALUE, both not empty"),
+        (["-SIGINT", "--env=A=secret", "8"], "takes the place of the pid"),
+        (["-0", "--wait=10", "--name=a.exe"], "-0 only checks that the process exists"),
+        (["-SIGINT", "--tree", "--allow-console-wide", "--name=a.exe"], "--tree and --descendants-only signal each"),
+        (["-SIGINT", "--name=a.exe\0b"], "Argument 2 has a NUL in it."),  # main(argv) from code, not a traceback
+        (["--service=a\0b"], "Argument 1 has a NUL in it."),
+    ],
+)
+def test_the_command_checks_a_search_and_stdin(
+    args: list[str], err: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"8")))
+    assert main(args) == 1
+    out, printed = capsys.readouterr()
+    assert (out, printed.endswith(" Use -h for help.\n")) == ("", True)
+    assert err in printed
+    assert "secret" not in printed, "an --env value is never printed"
+
+
+def stdin(monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+
+
+@pytest.mark.parametrize(
+    ("data", "err"),
+    [
+        (b"", "No pid on stdin."),
+        (b" \r\n\t", "No pid on stdin."),
+        (b"8 x", "Invalid pid on stdin: each must be a number above 0 that 4 divides."),
+        (b"5", "Invalid pid on stdin: each must be a number above 0 that 4 divides."),
+        (b"0", "Invalid pid on stdin: each must be a number above 0 that 4 divides."),
+        (b"+8", "Invalid pid on stdin: each must be a number above 0 that 4 divides."),
+        (b"8\x0b12", "Invalid pid on stdin: each must be a number above 0 that 4 divides."),  # not a separator
+        (b"4294967296", "Invalid pid on stdin: each must be a number above 0 that 4 divides."),
+        (b"\x1b[2J", "Invalid pid on stdin: each must be a number above 0 that 4 divides."),  # never echoed
+        (" ".join(str(4 * n) for n in range(1, 65538)).encode(), "Too many pids on stdin: at most 65536."),
+    ],
+)
+def test_the_command_reads_pids_from_stdin_as_the_exe(
+    data: bytes, err: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def never(*args: object) -> int:
+        raise AssertionError("nothing is checked or sent")
+
+    monkeypatch.setattr(_native, "check_not_protected", never)
+    stdin(monkeypatch, data)
+    assert main(["-SIGINT", "-"]) == 1
+    assert capsys.readouterr() == ("", f"{err} Use -h for help.\n")
+
+
+def test_the_command_stops_reading_stdin_at_the_first_bad_word(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Endless(io.RawIOBase):  # a pipe that never ends: "8 12 x" first, then "8 " forever
+        def __init__(self) -> None:
+            self.reads = 0
+
+        def readable(self) -> bool:
+            return True
+
+        def readinto(self, buffer: Any) -> int:
+            self.reads += 1
+            data = b"8 12 x" if self.reads == 1 else b"8 "
+            buffer[: len(data)] = data
+            return len(data)
+
+    raw = Endless()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BufferedReader(raw)))
+    assert main(["-SIGINT", "-"]) == 1
+    assert (
+        capsys.readouterr().err
+        == "Invalid pid on stdin: each must be a number above 0 that 4 divides. Use -h for help.\n"
+    )
+    assert raw.reads == 2, "x ends at the next separator, as in the exe, and nothing after it is read"
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("8 x"))  # no .buffer: main(argv) from code
+    assert main(["-SIGINT", "-"]) == 1
+    assert capsys.readouterr().err.startswith("Invalid pid on stdin")
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="off Windows only (test_windows.py asks Windows)")
+def test_the_command_is_no_wow64_process_off_windows() -> None:
+    assert cli._is_wow64() is False
+
+
+def test_the_command_sends_to_each_pid_from_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checked: list[tuple[list[int], bool]] = []
+    status = {"value": 0}
+
+    def check(pids: list[int], allow_unknown: bool) -> int:
+        checked.append((pids, allow_unknown))
+        return status["value"]
+
+    sent: list[tuple[int, object]] = []
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        sent.append((pid, sig))
+        return a_result(pid=pid, signal=sig, ok=pid != 12, status="ok" if pid != 12 else "no-such-process")
+
+    monkeypatch.setattr(_native, "check_not_protected", check)
+    monkeypatch.setattr(cli, "kill", stand_in)
+    stdin(monkeypatch, b"8\r\n12 8\n")
+    assert main(["-SIGINT", "-"]) == 3, "the first failure's code"
+    assert checked == [([8, 12], False)], "each once, in order, through wk_check_not_protected"
+    assert sent == [(8, "SIGINT"), (12, "SIGINT")]
+    out, err = capsys.readouterr()
+    assert "Signal sent successfully. type: SIGINT | pid: 8" in out
+    assert err == "Error: Pid doesn't exist.\n"
+
+    stdin(monkeypatch, b"8 12")
+    assert main(["-SIGINT", "--json", "--allow-unknown-ancestors", "-"]) == 3
+    assert checked[-1] == ([8, 12], True)
+    data = json.loads(capsys.readouterr().out)
+    assert list(data) == ["list_status", "signal", "unopened", "matches", "results", "ok"]
+    assert (data["list_status"], data["signal"], data["unopened"], data["matches"], data["ok"]) == (
+        "ok",
+        "SIGINT",
+        0,
+        [8, 12],
+        False,
+    )
+    assert [r["pid"] for r in data["results"]] == [8, 12]
+    assert list(data["results"][0]) == list(json.loads(cli._json(a_result(), True)))
+
+    for number, code, err in (
+        (10, 9, "Error: one of the processes is windows-kill itself"),
+        (11, 9, "Error: can't tell who started windows-kill"),
+        (6, 7, "Error: can't look for the processes: "),
+    ):
+        status["value"] = number
+        stdin(monkeypatch, b"8")
+        assert main(["-SIGINT", "-"]) == code
+        assert capsys.readouterr().err.startswith(err)
+    stdin(monkeypatch, b"8")
+    status["value"] = 10
+    assert main(["-SIGINT", "--json", "-"]) == 9
+    assert json.loads(capsys.readouterr().out) == {
+        "list_status": "protected-match",
+        "signal": "SIGINT",
+        "unopened": 0,
+        "matches": [],
+        "results": [],
+        "ok": False,
+    }
+    assert len(sent) == 4, "nothing sent when refused"
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="the library loads on Windows only")
+def test_the_library_checks_pids_from_stdin() -> None:
+    """wk_check_not_protected through the package: a PID that 4 doesn't divide first, then (Windows) the ancestors."""
+    assert _native.check_not_protected([8, 5], False) == 1  # WK_ERR_INVALID_ARGUMENT
+    assert _native.check_not_protected([4], True) == 10  # PID 4: WK_ERR_PROTECTED_MATCH
+    assert _native.check_not_protected([os.getpid()], True) == 10, "this process"
+
+
+def test_the_command_sends_to_what_a_search_finds(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[tuple[Any, dict[str, Any], bool, bool]] = []
+    result = {"value": a_tree("ok", 0, an_entry(pid=8), an_entry(pid=12, ok=False, status="no-such-process"))}
+
+    def stand_in(request: Any, search: dict[str, Any], all_matches: bool, allow_unknown: bool) -> wk.KillTreeResult:
+        calls.append((request, search, all_matches, allow_unknown))
+        return result["value"]
+
+    monkeypatch.setattr(cli, "_send_matching", stand_in)
+    assert main(["-SIGINT", "--name=a.exe", "--port=80", "--all", "--wait=100"]) == 0
+    request, search, all_matches, allow_unknown = calls[-1]
+    assert search == dict.fromkeys(("path", "directory", "command_line", "env_name", "env_value")) | {
+        "name": "a.exe",
+        "port": 80,
+    }
+    assert (all_matches, allow_unknown, request.pid, request.wait_ms) == (True, False, 0, 100)
+    out, _ = capsys.readouterr()
+    assert "Signal sent successfully. type: SIGINT | pid: 8" in out
+    assert "Process 12 has already exited." in out, "one that exited before its turn is done, as in a tree"
+
+    assert main(["-SIGINT", "--json", "--command-line=x y", "--directory=C:\\App", "--path=C:\\App\\a.exe"]) == 0
+    assert calls[-1][1] == {
+        "name": None,
+        "path": "C:\\App\\a.exe",
+        "directory": "C:\\App",
+        "command_line": "x y",
+        "port": 0,
+        "env_name": None,
+        "env_value": None,
+    }
+    data = json.loads(capsys.readouterr().out)
+    assert (data["list_status"], data["matches"], data["ok"]) == ("ok", [8, 12], True)
+    assert [r["status"] for r in data["results"]] == ["ok", "no-such-process"]
+    assert "skipped" not in data["results"][0], "each as one PID's result, as the exe"
+
+    several = an_entry(ok=False, method=None, status="several-matches")
+    result["value"] = a_tree(
+        "several-matches", 0, dataclasses.replace(several, pid=8), dataclasses.replace(several, pid=12)
+    )
+    assert main(["-SIGINT", "--name=a.exe"]) == 9
+    assert capsys.readouterr() == ("", "Error: 2 processes match: 8 12. Nothing was sent: --all signals all of them.\n")
+    assert main(["-SIGINT", "--json", "--name=a.exe"]) == 9
+    assert json.loads(capsys.readouterr().out) == {
+        "list_status": "several-matches",
+        "signal": "SIGINT",
+        "unopened": 0,
+        "matches": [8, 12],
+        "results": [],
+        "ok": False,
+    }
+    for listed, unopened, code, err in (
+        ("no-such-process", 0, 3, "Error: no process matches.\n"),
+        ("permission", 2, 4, "Error: 2 matching process(es) can't be opened by this process.\n"),
+        ("protected-match", 0, 9, "Error: one of the processes is windows-kill itself"),
+        ("ancestors-unknown", 0, 9, "Error: can't tell who started windows-kill"),
+    ):
+        result["value"] = a_tree(listed, unopened)
+        assert main(["-SIGINT", "--name=a.exe"]) == code, listed
+        assert capsys.readouterr().err.startswith(err), listed
+        assert main(["-SIGINT", "--json", "--name=a.exe"]) == code, listed
+        assert json.loads(capsys.readouterr().out)["list_status"] == listed
+
+    result["value"] = a_tree("ok", 1, an_entry(pid=8))
+    assert main(["-SIGINT", "--name=a.exe"]) == 4
+    assert "1 matching process(es) can't be opened by this process and won't be signaled" in capsys.readouterr().err
+    result["value"] = a_tree("ok", 0, an_entry(pid=8, exited=False))
+    assert main(["-SIGINT", "--wait=10", "--name=a.exe"]) == 8
+
+    result["value"] = a_tree("ok", 0, an_entry(pid=8))
+    assert main(["-SIGKILL", "--name=a.exe"]) == 0
+    assert not calls[-1][0].flags & _api._FLAG_ALLOW_TERMINATE, "refused by the library, as the exe, not ended"
+    assert main(["-SIGKILL", "--allow-terminate", "--allow-unknown-ancestors", "--name=a.exe"]) == 0
+    assert calls[-1][0].flags & _api._FLAG_ALLOW_TERMINATE
+    assert calls[-1][3] is True
+    assert main(["-SIGINT", "--env=WK_JOB=a=b"]) == 0
+    assert (calls[-1][1]["env_name"], calls[-1][1]["env_value"]) == ("WK_JOB", "a=b"), "split at the first ="
+    assert main(["-SIGINT", "--env=WK_JOB"]) == 0
+    assert (calls[-1][1]["env_name"], calls[-1][1]["env_value"]) == ("WK_JOB", None), "any value"
+    capsys.readouterr()
+    result["value"] = a_tree("system", 0)
+    monkeypatch.setattr(cli, "_is_wow64", lambda: False)
+    assert main(["-SIGINT", "--env=WK_JOB=secret-value"]) == 7
+    assert capsys.readouterr().err.startswith("Error: can't look for the processes: "), "a 64-bit Python"
+    monkeypatch.setattr(cli, "_is_wow64", lambda: True)
+    assert main(["-SIGINT", "--env=WK_JOB=secret-value"]) == 7
+    assert capsys.readouterr() == (
+        "",
+        "Error: a 32-bit windows-kill can't read the environment of 64-bit processes: use the x64 or ARM64 one. "
+        "Nothing was sent.\n",
+    )
+    assert main(["-SIGINT", "--name=a.exe"]) == 7
+    assert capsys.readouterr().err.startswith("Error: can't look for the processes: "), "not a search by --env"
+
+
+class HeldProcess:
+    def __init__(self, pid: int) -> None:
+        self.pid: int | None = pid
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_the_command_checks_or_sends_a_tree_to_each_match(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held: list[HeldProcess] = []
+
+    def find(**search: Any) -> tuple[str, list[HeldProcess], int]:
+        assert search["name"] == "a.exe"
+        held[:] = [HeldProcess(8), HeldProcess(12)]
+        return "ok", held, 0
+
+    def exists(pid: int, sig: object, **options: object) -> wk.KillResult:
+        assert not any(p.closed for p in held), "held while checked"
+        return a_result(pid=pid, signal=0)
+
+    trees: list[int] = []
+
+    def tree(pid: int, sig: object, **options: object) -> wk.KillTreeResult:
+        trees.append(pid)
+        return a_tree("ok", 0, an_entry(pid=pid))
+
+    monkeypatch.setattr(cli, "_find", find)
+    monkeypatch.setattr(cli, "kill", exists)
+    monkeypatch.setattr(cli, "kill_tree", tree)
+    assert main(["-0", "--name=a.exe"]) == 9, "several, without --all"
+    assert capsys.readouterr().err == "Error: 2 processes match: 8 12. Nothing was sent: --all signals all of them.\n"
+    assert all(p.closed for p in held)
+    assert main(["-0", "--json", "--all", "--name=a.exe"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (data["signal"], data["matches"], [r["pid"] for r in data["results"]]) == ("0", [8, 12], [8, 12])
+    assert all(p.closed for p in held)
+    assert main(["-SIGINT", "--tree", "--all", "--name=a.exe"]) == 0
+    assert trees == [8, 12]
+    assert "pid: 12" in capsys.readouterr().out
+    assert main(["-SIGINT", "--descendants-only", "--json", "--all", "--name=a.exe"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [r["list_status"] for r in data["results"]] == ["ok", "ok"]
 
 
 # ---- The library's load and cleanup paths, with stand-ins for the DLL ----------------------------------
@@ -1239,6 +1624,64 @@ def test_the_break_fallback_flag_and_note_match_the_header() -> None:
     assert sent.sent_break
     assert sent.ctrl_c_ignored
     assert not _api._from_native(flagged, _native.Outcome(pid=4)).sent_break
+
+
+@pytest.mark.parametrize("port", [-1, 65536, 2**32, 2**32 + 80])
+def test_searches_refuse_a_port_out_of_range(port: int) -> None:
+    # c_uint32 would wrap it: 2**32 + 80 would search port 80, and 2**32 any port
+    with pytest.raises(ValueError, match="0 to 65535"):
+        wk.find(port=port)
+    with pytest.raises(ValueError, match="0 to 65535"):
+        wk.kill_matching("SIGKILL", name="a.exe", port=port, all=True)
+
+
+@pytest.mark.parametrize("field", ["name", "path", "directory", "command_line", "env_name", "env_value"])
+def test_searches_refuse_text_with_nul(field: str) -> None:
+    texts: dict[str, Any] = {field: "a.exe\0b"}
+    with pytest.raises(ValueError, match="NUL"):  # C would read up to it and match more
+        wk.find(**texts)
+    with pytest.raises(ValueError, match="NUL"):
+        wk.kill_matching("SIGKILL", all=True, **texts)
+
+
+def test_the_match_struct_is_the_headers() -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    size = re.search(r"#define WK_MATCH_SIZE_4_0 \(sizeof\(void\*\) == 8 \? (\d+)u : (\d+)u\)", header)
+    assert size is not None
+    assert ctypes.sizeof(_native._Match) == int(size.group(1 if ctypes.sizeof(ctypes.c_void_p) == 8 else 2))
+
+
+def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    def open_matching(*args: Any) -> tuple[int, list[tuple[int, int]], int]:
+        seen.append(args[6])  # after the texts: name, path, directory, command_line, env_name, env_value
+        return 0, [], 0
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "open_matching", open_matching)
+    assert wk.find(name="a.exe", port=0) == []
+    assert wk.find(port=65535) == []
+    assert wk.find(name="a.exe") == []
+    assert seen == [0, 65535, 0]
+
+
+@pytest.mark.parametrize("port", ["80", True, 80.0])
+def test_searches_refuse_a_port_that_is_not_an_int(port: Any) -> None:
+    with pytest.raises(TypeError, match="port must be an int"):
+        wk.find(port=port)
+    with pytest.raises(TypeError, match="port must be an int"):
+        wk.kill_matching("SIGKILL", name="a.exe", port=port, all=True)
+
+
+def test_searches_check_their_arguments_before_the_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_api, "_IS_WINDOWS", False)
+    with pytest.raises(wk.WindowsKillError) as raised:
+        wk.find(name="a.exe", port=80)
+    assert raised.value.code == "ENOTSUP"
+    with pytest.raises(wk.WindowsKillError) as raised:
+        wk.kill_matching("SIGKILL", name="a.exe", port=80)
+    assert raised.value.code == "ENOTSUP"
 
 
 def _stop_service_awaited(name: str, **options: Any) -> wk.StopServiceResult:
@@ -1389,33 +1832,40 @@ def _kebab(c_name: str) -> str:
 
 def test_the_vectors_are_the_headers_values() -> None:
     header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
-    block = header[header.index("WK_OK = 0") : header.index("WK_ERR_BUFFER_TOO_SMALL")]
+    start = header.index("WK_OK = 0")
+    block = header[start : header.index("};", start)]
     statuses = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_(?:ERR_)?([A-Z_]+) = (\d+)", block)}
+    for left_out in (8, 9):  # buffer too small and cancelled: see the vectors' comment
+        del statuses[left_out]
     reasons = {int(v): _kebab(n) for n, v in re.findall(r"\bWK_REASON_([A-Z_]+) = (\d+)", header)}
     assert _vectors() == {"statuses": statuses, "reasons": {v: n for v, n in reasons.items() if v != 0}}
 
 
 def test_the_package_names_every_status_and_reason_as_the_vectors_do() -> None:
+    """The library names them (on Windows the real one, off it the stand-in from the vectors); the package's
+    KillStatus and KillReason must list the same names."""
     vectors = _vectors()
-    assert {v: _api._STATUS_NAMES[v] for v in vectors["statuses"]} == vectors["statuses"]
-    assert len(_api._STATUS_NAMES) == len(vectors["statuses"]) + 1  # and 8, buffer too small, as "system"
-    assert {v: _api._REASON_NAMES[v] for v in vectors["reasons"]} == vectors["reasons"]
-    assert len(_api._REASON_NAMES) == len(vectors["reasons"]) + 1  # and 0, none
+    assert set(typing.get_args(wk.KillStatus)) == set(vectors["statuses"].values())
+    assert set(typing.get_args(wk.KillReason)) == set(vectors["reasons"].values())
+    assert {v: _api._status_name(v) for v in vectors["statuses"]} == vectors["statuses"]
+    assert {v: _api._reason_name(v) for v in vectors["reasons"]} == vectors["reasons"]
+    assert [_api._status_name(v) for v in (8, 9, 13, -1)] == ["system"] * 4  # see the vectors' comment
+    assert [_api._reason_name(v) for v in (0, 10, -1)] == [None] * 3
 
 
-def test_the_command_line_json_names_are_the_vectors() -> None:
-    """The CLI's --json keys, which the PowerShell module reads."""
-    source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
-
-    def keys(function: str) -> list[str]:
-        body = source[source.index(f"const char* {function}(int32_t") :]
-        return re.findall(r'"([a-z-]+)"', body[: body.index("};")])
-
-    vectors = _vectors()
-    assert keys("status_key")[: len(vectors["statuses"])] == [
-        vectors["statuses"][v] for v in sorted(vectors["statuses"])
-    ]
-    assert keys("reason_key") == [vectors["reasons"][v] for v in sorted(vectors["reasons"])]
+def test_the_names_the_package_needs_before_the_library_loads_are_the_vectors() -> None:
+    """Arguments are checked off Windows too, where no library loads: those tables are the package's own."""
+    names = json.loads((_REPO / "tests" / "vectors" / "names.json").read_text(encoding="utf-8"))
+    assert names["signals"] == _api._SIGNAL_NUMBERS
+    assert {name: int(bit) for bit, name in names["methods"].items()} == _api._METHOD_BITS
+    assert {int(bit): name for bit, name in names["methods"].items()} == _api._BIT_METHODS
+    for spelling, sig in names["spellings"].items():
+        assert _native.signal_from_name(spelling) == sig, spelling
+    for text in names["not_signals"]:
+        assert _native.signal_from_name(text) == 0, text
+    assert _native.signal_from_name("INT\0") == 0
+    for status, code in names["exit_codes"].items():
+        assert _native.exit_code(int(status)) == code
 
 
 # ---- The two command lines: windows-kill.exe (cli/windows_kill_cli.cpp) and python -m windows_kill ----
@@ -1430,19 +1880,20 @@ def test_the_command_lines_print_the_same_help() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
     start = source.index("void print_help() {")
     text = _c_text(source, start, source.index("\n}\n", start))
-    # The searches and -: not in this package yet.
-    text = re.sub(r"  --name=NAME .*?(?=  --explain )", "", text, flags=re.DOTALL)
     assert text == cli._HELP + "\n"
 
 
 def test_the_command_lines_print_the_same_list_and_copyright() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
-    start = source.index("constexpr SignalName kSignals[] = {")
+    start = source.index("constexpr SignalHelp kSignals[] = {")
+    numbers = json.loads((_REPO / "tests" / "vectors" / "names.json").read_text(encoding="utf-8"))["signals"]
     lines = ["Available signal types"]
-    for long_name, short_name, text in re.findall(
-        r'\{"-(\w+)", (?:"-(\w+)"|nullptr), \w+, "([^"]*)"\}', source[start : source.index("};", start)]
-    ):
-        lines.append(f"\t({short_name}) ({long_name}) : {text}" if short_name else f"\t({long_name}) : {text}")
+    for name, text in re.findall(r'\{(?:0|WK_(\w+)), "([^"]*)"\}', source[start : source.index("};", start)]):
+        number = numbers[name] if name else 0  # 0: -0, which sends nothing
+        if number < 0x100:  # windows-kill's own range has no number (wk_signal)
+            lines.append(f"\t({number}) ({name or 0}) : {text}")
+        else:
+            lines.append(f"\t({name}) : {text}")
     assert "\n".join(lines) == cli._LIST
     cmake = (_REPO / "CMakeLists.txt").read_text(encoding="utf-8")
     copyright_line = re.search(r'set\(WK_COPYRIGHT "([^"]*)"\)', cmake)
@@ -1461,17 +1912,14 @@ def test_the_command_refuses_an_argument_that_is_not_utf16(capsys: pytest.Captur
 
 def test_the_command_lines_report_the_same_usage_errors() -> None:
     source = (_REPO / "cli" / "windows_kill_cli.cpp").read_text(encoding="utf-8")
-    placeholder = re.compile(r"%l?l?[sdu]")
+    placeholder = re.compile(r"%[lz]?l?[sdu]")
     in_c = set()
     for call in re.finditer(r"fprintf\(stderr,((?:\s*\"(?:[^\"\\]|\\.)*\")+)", source):
         text = _c_text(call.group(1), 0, len(call.group(1)))
         if text.endswith(" Use -h for help.\n"):
             in_c.add(placeholder.sub("{}", text.removesuffix(" Use -h for help.\n")))
-    # The searches and -: not in this package yet.
-    not_yet: tuple[str, ...] = ("A search ", "--all ", "--allow-unknown-ancestors ", "{} needs a value")
-    not_yet += ("Invalid pid on stdin", "No pid on stdin", "Invalid {} (use 1 to 65535)", "--explain explains")
-    not_yet += ("Too many pids on stdin", "Invalid text in ")
-    in_c = {text for text in in_c if not text.startswith(not_yet)}
+    # Not UTF-8: Python refuses an argument that isn't valid UTF-16 first, as the exe's wmain does.
+    in_c.discard("Invalid text in {} (not UTF-8).")
     tree = ast.parse(pathlib.Path(cli.__file__).read_text(encoding="utf-8"))
     in_python = set()
     for node in ast.walk(tree):
@@ -1479,6 +1927,8 @@ def test_the_command_lines_report_the_same_usage_errors() -> None:
             message = node.args[0]
             parts = message.values if isinstance(message, ast.JoinedStr) else [message]
             in_python.add("".join(str(p.value) if isinstance(p, ast.Constant) else "{}" for p in parts))
+    # A NUL: only main(argv) from code can pass one, never a command line.
+    in_python.discard("Argument {} has a NUL in it.")
     assert in_c == in_python
 
 
@@ -1504,12 +1954,26 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
     assert main(["-SIGINT", "--force-after=100", "1236"]) == 0  # a wait 5 s past the force, as the C tool's
     assert calls[-1]["force_after"] == 0.1
     assert calls[-1]["wait"] == 5.1
+    # At most an hour, as --wait: MS + 5000 up to 3595000, then 3600000.
+    for force_ms, wait in ((3594999, 3599.999), (3595000, 3600.0), (3595001, 3600.0), (3600000, 3600.0)):
+        assert main(["-SIGINT", f"--force-after={force_ms}", "1236"]) == 0
+        assert calls[-1]["wait"] == wait
+    timeouts: list[float] = []
+    monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
+    assert main(["-SIGINT", "--helper-timeout=30000", "1236"]) == 0
+    assert timeouts == [30.0]
     count = len(calls)
+    assert main(["-SIGINT", "--helper-timeout=0", "1236"]) == 1
+    assert main(["-SIGINT", "--helper-timeout=3600001", "1236"]) == 1
+    assert main(["-0", "--helper-timeout=500", "1236"]) == 1
     assert main(["-SIGCLOSE", "--close-ends-process=0", "1236"]) == 1
     assert main(["-SIGINT", "--end-batch-prompt", "1236"]) == 1
     assert len(calls) == count  # refused before anything is sent
     err = capsys.readouterr().err
     assert "Invalid --close-ends-process=0" in err
+    assert "Invalid --helper-timeout=0" in err
+    assert "-0 only checks that the process exists" in err
+    assert timeouts == [30.0]
     assert "--end-batch-prompt is for --tree and --descendants-only." in err
 
 
@@ -1669,6 +2133,7 @@ def test_the_command_prints_a_service_name_its_output_cannot_encode() -> None:
     code = (
         "import sys, windows_kill\n"
         "from windows_kill import __main__ as cli\n"
+        "cli._native.check_options = lambda *args: (0, args[4])  # no library here: the wait as given\n"
         "assert sys.stdout.errors == 'strict', 'an import leaves the output alone'\n"
         "sys.platform = 'win32'\n"
         "cli.stop_service = lambda name, **options: windows_kill.StopServiceResult(\n"
@@ -1726,7 +2191,7 @@ def test_a_tree_and_its_entries_are_logged(caplog: pytest.LogCaptureFixture) -> 
     tree = a_tree("ok", 1, an_entry(pid=5), an_entry(pid=6, skipped=True))
     with caplog.at_level(logging.DEBUG, logger="windows_kill"):
         _api._finish_tree(tree, False, True)
-    assert caplog.messages[0] == "kill_tree pid 4 signal SIGINT: list ok, ok True, 2 processes, 1 unopened"
+    assert caplog.messages[0] == "kill_tree pid 4 signal SIGINT: list ok, ok False, 2 processes, 1 unopened"
     assert caplog.messages[1].startswith("kill_tree entry pid 5")
     assert caplog.messages[2].startswith("kill_tree entry (skipped) pid 6")
 
@@ -1749,3 +2214,61 @@ def test_kill_tree_names_the_signal_it_does_not_take() -> None:
     with pytest.raises(wk.WindowsKillError, match="signal SIGHUP is not supported") as caught:
         wk.kill_tree(NO_SUCH_PID if IS_WINDOWS else NO_SUCH_PID + 1, "SIGHUP")
     assert caught.value.code == "EINVAL"
+
+
+# ---- Option rules: tests/vectors/options.json, the library's wk_check_options ----
+
+_OPTION_CASES = json.loads((_REPO / "tests" / "vectors" / "options.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", _OPTION_CASES, ids=[case["name"] for case in _OPTION_CASES])
+def test_the_package_checks_its_options_as_the_library_does(
+    case: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Python checks them itself, as it must off Windows, where kill() is os.kill and the library can't load.
+    seconds = {key: None if case.get(key) is None else case[key] / 1000 for key in ("wait_ms", "force_after_ms")}
+    options: dict[str, Any] = {
+        "wait": seconds["wait_ms"],
+        "force_after": seconds["force_after_ms"],
+        "close_ends_process": case["close_end_ms"] / 1000 if "close_end_ms" in case else None,
+        "allow_console_wide": case.get("allow_console_wide", False),
+        "descendants_only": case.get("descendants_only", False),
+        "end_batch_prompt": case.get("end_batch_prompt", False),
+    }
+    refused = r"force_after|close_ends_process|allow_console_wide|descendants_only"
+    if case["problem"] != "ok":
+        with pytest.raises(ValueError, match=refused):
+            _api._prepare(
+                NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
+            )
+        if case["call"] == "send":
+            # kill_matching takes kill()'s options: refused before anything is searched or sent.
+            monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+            with pytest.raises(ValueError, match=refused):
+                wk.kill_matching(case["signal"], name="wk-no-such-process.exe", **options)
+        return
+    request = _api._prepare(
+        NO_SUCH_PID, case["signal"], methods=None, trace=False, tree=case["call"] == "tree", **options
+    )
+    assert request.wait_ms == (-1 if case["wait"] is None else case["wait"])
+
+
+@pytest.mark.parametrize("case", _OPTION_CASES, ids=[case["name"] for case in _OPTION_CASES])
+def test_the_library_checks_options_as_the_vectors_say(case: dict[str, Any]) -> None:
+    """wk_check_options through the package, as the command uses it; off Windows, conftest's stand-in for it."""
+    problems = {"ok": 0, "close-end-range": 6, "close-end-signal": 7, "force-with-kill": 9, "wait-below-force": 10}
+    problems |= {"tree-only": 11, "not-for-tree": 12}
+    tree_flags = (0x1 if case.get("descendants_only") else 0) | (0x2 if case.get("end_batch_prompt") else 0)
+    problem, wait = _native.check_options(
+        _api._SIGNAL_NUMBERS[case["signal"]],
+        _api._METHOD_DEFAULT,
+        _api._FLAG_ALLOW_CONSOLE_WIDE if case.get("allow_console_wide") else 0,
+        case.get("close_end_ms", 0),
+        case.get("wait_ms", -1),
+        case.get("force_after_ms", -1),
+        tree_flags,
+        case["call"] == "tree",
+    )
+    assert problem == problems[case["problem"]]
+    if problem == 0:
+        assert wait == (-1 if case["wait"] is None else case["wait"])

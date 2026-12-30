@@ -19,6 +19,7 @@ from helpers import (
     IS_WINDOWS,
     NO_SUCH_PID,
     PYTHON,
+    STAYS,
     cleanup,
     logged,
     scratch,
@@ -29,6 +30,7 @@ from helpers import (
 )
 
 import windows_kill as wk
+from windows_kill import __main__ as cli
 
 pytestmark = pytest.mark.skipif(not IS_WINDOWS, reason="Windows only")
 
@@ -124,6 +126,12 @@ def test_sigkill_terminates(pids: list[int]) -> None:
     pids.append(pid)
     assert wk.kill(process, "SIGKILL", wait=15, ctrl_c_exit_code=True).exited is True
     assert process.wait(15) == 0xC000013A
+
+
+def test_set_helper_timeout_reaches_the_library() -> None:
+    wk.set_helper_timeout(3600)
+    wk.set_helper_timeout(0.001)
+    wk.set_helper_timeout(None)  # back to 10 s for the other tests
 
 
 def test_the_trace_goes_to_set_traces_callback_on_the_sending_thread(pids: list[int]) -> None:
@@ -326,6 +334,11 @@ def test_a_32_bit_target_from_x64(pids: list[int]) -> None:
     assert logged(log) == [f"{started[0]} SIGINT"]
 
 
+def test_the_command_asks_windows_whether_it_is_a_32_bit_python() -> None:
+    # The variable is set in a WOW64 process, and the tests' environment isn't cleaned.
+    assert cli._is_wow64() is ("PROCESSOR_ARCHITEW6432" in os.environ)
+
+
 def test_async_forms_run_on_threads_of_their_own(pids: list[int]) -> None:
     _, pid = start_stays()
     pids.append(pid)
@@ -502,3 +515,64 @@ def test_stop_service_of_a_missing_service() -> None:
     assert result.status == "no-such-process"
     assert result.method is None, "nothing was asked"
     assert result.win32_error == 1060
+
+
+def test_find_and_kill_matching_reach_only_the_processes_started_here(pids: list[int]) -> None:
+    # A token only these processes' command lines hold: a search never names a common program.
+    token = f"wk-match-{os.getpid()}-{time.monotonic_ns()}"
+    for _ in range(2):
+        process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+        pids.append(process.pid)
+    found = wk.find(command_line=token)
+    assert sorted(p.pid or 0 for p in found) == sorted(pids)
+    for p in found:
+        p.close()
+        assert p.pid is None
+    with pytest.raises(wk.WindowsKillError) as refused:
+        wk.kill_matching("SIGKILL", command_line=token)
+    assert refused.value.code == "ERR_WINDOWS_KILL_SEVERAL_MATCHES"
+    assert isinstance(refused.value.result, wk.KillTreeResult)
+    assert refused.value.result.list_status == "several-matches"
+    assert sorted(p.pid for p in refused.value.result.processes) == sorted(pids)  # which match, nothing sent
+    assert all(is_running(pid) for pid in pids)  # nothing was sent
+    result = wk.kill_matching("SIGKILL", command_line=token, all=True, wait=10)
+    assert result.ok
+    assert sorted(e.pid for e in result.processes) == sorted(pids)
+    assert wk.find(command_line=token) == []
+    with pytest.raises(ProcessLookupError):
+        wk.kill_matching("SIGKILL", command_line=token)
+
+
+def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None:
+    """python -m windows_kill with a search and with -, on processes started here only (a token in their command
+    lines; the search skips the command itself, whose command line holds it too)."""
+    token = f"wk-cli-{os.getpid()}-{time.monotonic_ns()}"
+    for _ in range(2):
+        process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+        pids.append(process.pid)
+
+    def command(*args: str, stdin: str = "") -> tuple[int, str, str]:
+        done = subprocess.run(
+            [sys.executable, "-m", "windows_kill", *args], input=stdin, capture_output=True, text=True, check=False
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    code, _, err = command("-SIGKILL", "--allow-terminate", f"--command-line={token}")
+    assert (code, err.startswith("Error: 2 processes match: ")) == (9, True), err
+    assert all(is_running(pid) for pid in pids), "several, without --all: nothing sent"
+    code, out, _ = command("-0", "--json", "-", stdin=f"{pids[0]}\n{pids[1]} {pids[0]}\n")
+    data = json.loads(out)
+    assert (code, data["list_status"], data["matches"], [r["ok"] for r in data["results"]]) == (
+        0,
+        "ok",
+        pids,
+        [True, True],
+    )
+    code, out, _ = command("-0", "-", stdin=str(os.getpid()))
+    assert code == 9, "the caller's ancestors are refused (wk_check_not_protected)"
+    code, out, _ = command(
+        "-SIGKILL", "--allow-terminate", "--wait=10000", "--all", "--json", f"--command-line={token}"
+    )
+    data = json.loads(out)
+    assert (code, data["ok"], sorted(data["matches"])) == (0, True, sorted(pids))
+    assert not any(is_running(pid) for pid in pids)

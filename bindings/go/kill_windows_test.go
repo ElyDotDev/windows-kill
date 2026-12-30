@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -94,6 +96,20 @@ func TestCtrlCAndTheWait(t *testing.T) {
 	out, err := Kill(context.Background(), uint32(cmd.Process.Pid), SigInt, &Options{Wait: 10 * time.Second})
 	if err != nil || !out.Waited || !out.Exited || out.Forced {
 		t.Fatalf("%+v %v", out, err)
+	}
+}
+
+func TestSetHelperTimeoutTakesUpToAnHour(t *testing.T) {
+	for _, bad := range []time.Duration{-time.Millisecond, time.Hour + time.Millisecond} {
+		var e *Error
+		if err := SetHelperTimeout(bad); !errors.As(err, &e) || e.Status != InvalidArgument {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+	for _, good := range []time.Duration{time.Hour, time.Nanosecond, 0} {
+		if err := SetHelperTimeout(good); err != nil {
+			t.Fatalf("%v: %v", good, err)
+		}
 	}
 }
 
@@ -588,5 +604,67 @@ func TestTheUIAccessFlagIsRead(t *testing.T) {
 	}
 	if !countsAsElevated(func(class uint32) (uint32, error) { return tokenFlag(0, class) }) {
 		t.Error("no token, and not elevated")
+	}
+}
+
+// withToken starts cmd.exe running ping, with token in its command line, in no console window.
+func withToken(t *testing.T, token string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(system32("cmd.exe"), "/d", "/c", "ping -n 30 127.0.0.1 >nul & rem "+token)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		KillTreeProcess(context.Background(), cmd.Process, SigKill, nil) // and its ping
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	return cmd
+}
+
+// Searches look only for a token these processes' command lines hold, never for a common program.
+func TestFindAndKillMatchingReachOnlyTheProcessesStartedHere(t *testing.T) {
+	token := "wk-match-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	started := []uint32{uint32(withToken(t, token).Process.Pid), uint32(withToken(t, token).Process.Pid)}
+	slices.Sort(started)
+	m := &Match{CommandLine: token}
+	pids := func(found *Matches) []uint32 {
+		var list []uint32
+		for _, p := range found.Processes {
+			list = append(list, p.PID)
+		}
+		slices.Sort(list)
+		return list
+	}
+	found, err := Find(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pids(found); !slices.Equal(got, started) {
+		t.Fatalf("found %v, started %v", got, started)
+	}
+	found.Close()
+
+	var e *Error
+	if _, err := KillMatching(context.Background(), m, SigKill, nil); !errors.As(err, &e) || e.Status != SeveralMatches {
+		t.Fatalf("several matches without All: %v", err)
+	}
+	for _, pid := range started {
+		if alive, _ := Exists(pid); !alive {
+			t.Fatalf("%d was signaled", pid)
+		}
+	}
+
+	all := &Match{CommandLine: token, All: true}
+	tree, err := KillMatching(context.Background(), all, SigKill, &Options{Wait: 10 * time.Second})
+	if err != nil || !tree.OK() || len(tree.Processes) != 2 {
+		t.Fatalf("%+v, %v", tree, err)
+	}
+	if found, err := Find(m); err != nil || len(found.Processes) != 0 {
+		t.Fatalf("still found: %+v, %v", found, err)
+	}
+	if _, err := KillMatching(context.Background(), all, SigKill, nil); !errors.As(err, &e) || e.Status != NoSuchProcess {
+		t.Fatalf("no match: %v", err)
 	}
 }

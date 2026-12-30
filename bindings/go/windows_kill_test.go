@@ -101,7 +101,7 @@ func TestAnUnknownStatusIsSystem(t *testing.T) {
 			t.Errorf("status(%d) = %d; want %d", raw, got, want)
 		}
 	}
-	unknown := processResult{pid: 1236, status: 10, exited: -1} // one a later library could add
+	unknown := processResult{pid: 1236, status: 99, exited: -1} // one a later library could add
 	_, err := unknown.result()
 	var e *Error
 	if !errors.As(err, &e) || e.Status != System || e.PID != 1236 {
@@ -126,17 +126,10 @@ func TestTimesRoundUpToWholeMilliseconds(t *testing.T) {
 	}
 }
 
-func TestATreeIsOKOnlyIfEveryProcessGotIt(t *testing.T) {
-	exited := KillResult{Waited: true, Exited: true}
-	gone := &Error{Status: NoSuchProcess}
-	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: exited}, {Err: gone}}}); !tree.OK() {
-		t.Error("a process that exited before its turn")
-	}
-	if tree := (KillTreeResult{Processes: []KillTreeEntry{{Result: KillResult{Waited: true}}}}); tree.OK() {
-		t.Error("still running after the wait")
-	}
-	if tree := (KillTreeResult{Unopened: 1}); tree.OK() {
-		t.Error("an unopened descendant")
+// The tree result's mirror has the library's ok field (4.0.0-beta.24), which OK() reports.
+func TestTreeResultHasTheLibrarysOK(t *testing.T) {
+	if size := unsafe.Sizeof(treeResult{}); size != 28 {
+		t.Errorf("treeResult is %d bytes, want 28", size)
 	}
 }
 
@@ -284,20 +277,43 @@ func TestKillTreeProcessRefusesNil(t *testing.T) {
 	}
 }
 
-// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+// The copy of the library's rule for a helper folder, against tests/vectors/helper-dirs.json, which the library is
+// checked against too (by its own tests and the Rust crate's).
 func TestOnlyAnAbsoluteFolderIsUnpackedTo(t *testing.T) {
-	good := []string{`C:\helpers`, `c:/helpers`, `\\server\share`, `//server/share/helpers/`, `\\.a\share`,
-		`C:\` + strings.Repeat("a", 32763)}
-	for _, path := range good {
-		if !isAbsoluteFolder(path) {
-			t.Errorf("refused: %.40s", path)
+	data, err := os.ReadFile(filepath.Join("..", "..", "tests", "vectors", "helper-dirs.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the vectors are in the repository, not in the downloaded module")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Accepted, Refused []string
+		Lengths           []struct {
+			Fill     string
+			Count    int
+			Accepted bool
 		}
 	}
-	bad := []string{"", `C:`, `1:\helpers`, `relative\helpers`, `\no-drive`, `\\server`, `\\server\`, `\\\share`,
-		`\\?\C:\helpers`, `//?/C:/helpers`, `\\.\C:\helpers`, `\\?\UNC\server\share`, `C:\` + strings.Repeat("a", 32767)}
-	for _, path := range bad {
-		if isAbsoluteFolder(path) {
-			t.Errorf("accepted: %.40s", path)
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]bool{}
+	for _, path := range vectors.Accepted {
+		cases[path] = true
+	}
+	for _, path := range vectors.Refused {
+		cases[path] = false
+	}
+	for _, l := range vectors.Lengths {
+		cases[`C:\`+strings.Repeat(l.Fill, l.Count)] = l.Accepted
+	}
+	if len(cases) < 30 {
+		t.Fatalf("%d cases", len(cases))
+	}
+	for path, want := range cases {
+		if isAbsoluteFolder(path) != want {
+			t.Errorf("%.40q: want %v", path, want)
 		}
 	}
 }

@@ -47,9 +47,13 @@ public class ScenarioTests
 
     static string Kebab(string name) => Regex.Replace(name, "(?<=[a-z0-9])([A-Z])", "-$1").ToLowerInvariant();
 
-    static int Start(string mode)
+    // The target's PID; with a variable, the target has it too (and its console's host).
+    static int Start(string mode, (string Name, string Value)? variable = null)
     {
-        using var p = Process.Start(new ProcessStartInfo(Target!, mode) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        var info = new ProcessStartInfo(Target!, mode) { RedirectStandardOutput = true, UseShellExecute = false };
+        if (variable is { } v)
+            info.Environment[v.Name] = v.Value;
+        using var p = Process.Start(info)!;
         string output = p.StandardOutput.ReadToEnd();
         p.WaitForExit();
         Assert.Equal(0, p.ExitCode);
@@ -65,7 +69,9 @@ public class ScenarioTests
         var s = Load().Single(x => x.GetProperty("name").GetString() == name);
         string Text(string key) => s.GetProperty(key).ToString();
         bool Has(string key) => s.TryGetProperty(key, out _);
-        int pid = Start(Text("target"));
+        // A match scenario's variable, made up per run: only its target has it, never this process.
+        var variable = ($"WK_SCENARIO_{Environment.ProcessId}_{Guid.NewGuid():N}", Guid.NewGuid().ToString("N"));
+        int pid = Start(Text("target"), Text("call") == "match" ? variable : null);
         var actual = new Dictionary<string, string>();
         if (Text("call") == "exists")
         {
@@ -92,7 +98,31 @@ public class ScenarioTests
                 BreakIfCtrlCIgnored = Has("break_if_ctrl_c_ignored") && s.GetProperty("break_if_ctrl_c_ignored").GetBoolean(),
                 DescendantsOnly = Has("descendants_only") && s.GetProperty("descendants_only").GetBoolean(),
             };
-            if (Text("call") == "tree")
+            if (Text("call") == "match")
+            {
+                var match = new ProcessMatch { EnvName = variable.Item1, EnvValue = variable.Item2, All = true };
+                try
+                {
+                    var found = ProcessKiller.KillMatching(match, signal, options);
+                    actual["ok"] = found.Ok.ToString().ToLowerInvariant();
+                    actual["status"] = "ok";
+                    actual["count"] = found.Processes.Count.ToString();
+                    Assert.All(found.Processes, p => Assert.True(p.ProcessId == pid && p.Result?.Exited == true,
+                        $"{p} (the target is {pid}, not its console's host)"));
+                }
+                catch (WindowsKillException e)
+                {
+                    actual["ok"] = "false";
+                    actual["status"] = Kebab(e.Status.ToString());
+                }
+                // A 32-bit process on 64-bit Windows can't read 64-bit environments.
+                if (Has("wow64") && Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess)
+                {
+                    Assert.Equal(Text("wow64"), actual["status"]);
+                    return;
+                }
+            }
+            else if (Text("call") == "tree")
             {
                 var tree = ProcessKiller.KillTree(pid, signal, options);
                 actual["ok"] = tree.Ok.ToString().ToLowerInvariant();

@@ -21,7 +21,7 @@ import (
 )
 
 // Version is the library version this package loads: a windows_kill.dll of another version is refused.
-const Version = "4.0.0-beta.23"
+const Version = "4.0.0-beta.24"
 
 // Signal is what to send.
 type Signal int32
@@ -178,14 +178,50 @@ const (
 	NotAttached       Status = 4 // the target has no console the console methods can reach
 	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
 	System            Status = 6 // an unexpected Windows error (Error.Win32Error), or a status this version doesn't know; the signal may have been sent (see Error)
+	// ProtectedMatch: a search (Find) matched this process, one that started it, or PID 0 or 4; nothing was found or
+	// sent. Added in 4.0.0-beta.24.
+	ProtectedMatch Status = 10
+	// AncestorsUnknown: a search can't tell who started this process (Git Bash), so a match could be one of them;
+	// nothing was found or sent (see Match.AllowUnknownAncestors). Added in 4.0.0-beta.24.
+	AncestorsUnknown Status = 11
+	// SeveralMatches: KillMatching found several processes and Match.All isn't set; nothing was sent. Added in
+	// 4.0.0-beta.24.
+	SeveralMatches Status = 12
 )
+
+// Match is what Find and KillMatching look for: processes by what they run or do instead of by PID. Every field that
+// is set (not empty, not 0) must match, and at least one must be set. Case is ignored, with no wildcards. Never found:
+// this process, the processes that started it, PID 0 and PID 4. Added in 4.0.0-beta.24.
+type Match struct {
+	Name        string // the program's file name, exactly: "node.exe"
+	Path        string // the program's full path, exactly
+	Directory   string // a folder the program is in, at any depth: C:\App finds C:\App\bin\b.exe, not C:\App2\c.exe
+	CommandLine string // text the command line contains; this process and the ones that started it are skipped
+	Port        uint16 // listens on this TCP port, IPv4 or IPv6; clients connected to it don't count
+	// EnvName: a variable in its environment, its name compared as Windows does (case ignored; no = in it). Children
+	// inherit it, so a program started with MY_JOB=123 is found with what it started. This process and the ones that
+	// started it are skipped. A process whose environment can't be read doesn't match. Needs a 64-bit build on 64-bit
+	// Windows: from a 32-bit one the error is System. Added in 4.0.0-beta.24.
+	EnvName string
+	// EnvValue, with EnvName: only where the variable has exactly this value (case counts).
+	EnvValue string
+
+	// All: KillMatching signals every process that matches; without it, several are refused (SeveralMatches), as the
+	// command line's --all.
+	All bool
+	// AllowUnknownAncestors searches even when who started this process can't be told (Git Bash; see
+	// AncestorsUnknown).
+	AllowUnknownAncestors bool
+}
 
 // status is s as a Status: one this version doesn't know is System, since new statuses are only errors.
 func status(s int32) Status {
-	if s < int32(InvalidArgument) || s > int32(System) {
-		return System
+	switch Status(s) {
+	case InvalidArgument, NoSuchProcess, Permission, NotAttached, MethodUnavailable, System, ProtectedMatch,
+		AncestorsUnknown, SeveralMatches:
+		return Status(s)
 	}
-	return Status(s)
+	return System
 }
 
 // Reason is why no method could deliver the signal. One this version doesn't know keeps the library's number.
@@ -261,23 +297,14 @@ type KillTreeResult struct {
 	// Unopened is how many descendants were found but not openable by this process (an elevated one, say):
 	// not signaled.
 	Unopened uint32
+
+	ok bool // the library's wk_tree_result.ok
 }
 
-// OK tells whether every process got the signal (or was skipped), none was left unopened, and with a wait,
-// all exited.
+// OK tells whether every process got the signal (or was skipped, or had exited before its turn), none was left
+// unopened, and with a wait, all exited. The library's rule.
 func (t *KillTreeResult) OK() bool {
-	if t.Unopened != 0 {
-		return false
-	}
-	for _, p := range t.Processes {
-		if e, ok := p.Err.(*Error); ok && e.Status == NoSuchProcess {
-			continue // exited before its turn
-		}
-		if p.Err != nil || (p.Result.Waited && !p.Result.Exited) {
-			return false
-		}
-	}
-	return true
+	return t.ok
 }
 
 // Check is what Explain says of one method.
@@ -501,12 +528,14 @@ type treeResult struct {
 	count      uint32
 	unopened   uint32
 	entrySize  uint32
+	ok         uint32 // 4.0.0-beta.24
 }
 
 const (
-	statusOK        = 0
-	statusRequested = 7
-	statusCancelled = 9
+	statusOK             = 0
+	statusRequested      = 7
+	statusCancelled      = 9
+	statusBufferTooSmall = 8
 
 	methodDefault        = 0x80000000
 	flagDebugTrace       = 0x01
@@ -526,6 +555,7 @@ const (
 	treeDescendantsOnly  = 0x01
 	treeEndBatchPrompt   = 0x02
 	closeEndMsMax        = 3600000
+	forSend              = 0 // wk_check_options' call, added in 4.0.0-beta.24
 )
 
 // ms is d in whole milliseconds, rounded up as the other packages do, so a positive time is never 0.
@@ -659,7 +689,8 @@ func countsAsElevated(tokenFlag func(class uint32) (uint32, error)) bool {
 }
 
 // isAbsoluteFolder tells whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path.
-// The library's own rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+// A copy of the library's rule for a helper folder (wk_check_helper_dir), as the folder is checked before the library
+// is loaded; tests/vectors/helper-dirs.json holds the two to the same cases.
 func isAbsoluteFolder(path string) bool {
 	separator := func(c byte) bool { return c == '\\' || c == '/' }
 	drive := len(path) >= 3 && path[0]|0x20 >= 'a' && path[0]|0x20 <= 'z' && path[1] == ':' && separator(path[2])

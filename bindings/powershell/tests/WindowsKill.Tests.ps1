@@ -120,7 +120,7 @@ Describe 'Send-ProcessSignal' {
         { Send-ProcessSignal 4294967292 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
     }
 
-    It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode and -CloseEndsProcess to the command line' {
+    It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode, -CloseEndsProcess and -HelperTimeout to the command line' {
         # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
@@ -146,6 +146,9 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--ctrl-c-exit-code'
                 Send-ProcessSignal 4 SIGCLOSE -CloseEndsProcess 2.5 | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--close-ends-process=2500'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--helper-timeout'
+                Send-ProcessSignal 4 SIGINT -HelperTimeout 30 | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--helper-timeout=30000'
                 # The confirmation text names the possible Ctrl+Break (-Verbose shows it; -WhatIf's goes to the host).
                 $said = Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -Verbose 4>&1 | Out-String
                 $said | Should -Match 'SIGBREAK instead'
@@ -221,6 +224,18 @@ Describe 'Send-ProcessSignal' {
         { Send-ProcessSignal 4 SIGINT -Method @() } | Should -Throw -ErrorId $refused
         { Send-ProcessSignal 4 SIGINT -ForceAfter -1 } | Should -Throw -ErrorId $refused
         { Send-ServiceStop x -ForceAfter -1 } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ServiceStop'
+    }
+
+    It 'refuses a quote or a NUL in the search texts, and a port outside 1 to 65535, before running the command line' {
+        $refused = 'ParameterArgumentValidationError,Send-ProcessSignal'
+        foreach ($text in 'a"b', "a`0b") {
+            { Send-ProcessSignal -Name $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+            { Send-ProcessSignal -Path $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+            { Send-ProcessSignal -Directory $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+            { Send-ProcessSignal -CommandLine $text -Signal SIGINT } | Should -Throw -ErrorId $refused
+        }
+        { Send-ProcessSignal -Port 0 -Signal SIGINT } | Should -Throw -ErrorId $refused
+        { Send-ProcessSignal -Port 65536 -Signal SIGINT } | Should -Throw -ErrorId $refused
     }
 
     It 'sends with the -Method it is given, and says so with -Trace' {
@@ -350,12 +365,12 @@ Describe 'Send-ProcessSignal' {
             $saved = $script:Exe
             $script:Exe = $stub
             try {
-                $e = Get-ProcessSignalExplanation 4 SIGCLOSE -CloseEndsProcess 2.5 -Method window, kernel32 -AllowEndSession -ErrorAction Stop
+                $e = Get-ProcessSignalExplanation 4 SIGCLOSE -CloseEndsProcess 2.5 -Method window, kernel32 -AllowEndSession -Wait 3 -ForceAfter 2 -ErrorAction Stop
                 $passed = Get-Content (Join-Path (Split-Path $stub) 'args.txt')
                 $passed | Should -Match '^--explain -SIGCLOSE --json '
                 $passed | Should -Match '--allow-end-session'
                 $passed | Should -Match '--method=window,kernel32'
-                $passed | Should -Match '--close-ends-process=2500 4$'
+                $passed | Should -Match '--close-ends-process=2500 --wait=3000 --force-after=2000 4$' # checked by the exe, then not used
                 ($e.Status, $e.Reason, $e.Machine, $e.CtrlCIgnored) | Should -Be @('method-unavailable', 'not-supported', 'x64', $null)
                 $e.Methods.PSObject.TypeNames[0] | Should -Be 'WindowsKill.MethodChecks'
                 ($e.Methods.Window.Check, $e.Methods.Window.Win32Error) | Should -Be @('refused', 5)
@@ -364,6 +379,39 @@ Describe 'Send-ProcessSignal' {
                 $script:Exe = $saved
             }
         }
+    }
+
+    It 'searches by -CommandLine, refuses several matches without -All, and signals them with it' {
+        # A token only these processes' command lines hold: a search never names a common program.
+        $token = "wk-match-$PID-$([guid]::NewGuid().ToString('N'))"
+        $targets = 1..2 | ForEach-Object {
+            $info = [System.Diagnostics.ProcessStartInfo]::new('cmd', "/d /c ping -n 30 127.0.0.1 >nul & rem $token")
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $p = [System.Diagnostics.Process]::Start($info)
+            $script:started.Add($p)
+            $p
+        }
+        $ids = @($targets.Id | Sort-Object)
+        $err = $null
+        Send-ProcessSignal -CommandLine $token -Signal SIGKILL -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].FullyQualifiedErrorId | Should -BeLike 'WindowsKill.Exit9*'
+        $err[0].TargetObject.ListStatus | Should -Be 'several-matches'
+        @($err[0].TargetObject.Matches | Sort-Object) | Should -Be $ids
+        $targets | ForEach-Object { $_.HasExited | Should -BeFalse } # nothing was sent
+        # -Tree: each cmd.exe and its ping, through the handles the search holds.
+        $result = Send-ProcessSignal -CommandLine $token -All -Tree -Signal SIGKILL -Wait 10
+        $result.Ok | Should -BeTrue
+        @($result.Matches | Sort-Object) | Should -Be $ids
+        $result.Results | ForEach-Object { $_.Ok | Should -BeTrue }
+        $targets | ForEach-Object { $_.WaitForExit(5000) | Should -BeTrue }
+        Send-ProcessSignal -CommandLine $token -Signal SIGKILL -ErrorVariable err -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $err[0].CategoryInfo.Category | Should -Be 'ObjectNotFound'
+    }
+
+    It 'refuses a search with no text or port, and a quote in a text' {
+        { Send-ProcessSignal -All -Signal SIGINT } | Should -Throw '*at least one of*'
+        { Send-ProcessSignal -Name 'a"b' -Signal SIGINT } | Should -Throw -ErrorId 'ParameterArgumentValidationError,Send-ProcessSignal'
     }
 
     It 'does nothing with -WhatIf' {

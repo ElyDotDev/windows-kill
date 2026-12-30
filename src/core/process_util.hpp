@@ -1,9 +1,11 @@
 #ifndef WK_CORE_PROCESS_UTIL_HPP
 #define WK_CORE_PROCESS_UTIL_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace wk::core {
@@ -28,11 +30,18 @@ std::uint32_t module_directory(std::wstring& out);
  */
 bool set_helper_directory(const wchar_t* directory);
 
+/* wk_set_helper_timeout: false above WK_CLOSE_END_MS_MAX; 0 is the default (kHelperTimeoutMs). Portable. */
+bool set_helper_timeout(std::uint32_t ms);
+
+/* How long run_helper waits for a helper before ending it, as wk_set_helper_timeout set it. */
+std::uint32_t helper_timeout_ms();
+
 /*
  * The check set_helper_directory makes: a drive path ("C:\...") or a UNC path with a server and a share
  * ("\\server\share..."), under 32767 characters. Portable, so it can be tested and fuzzed anywhere.
+ * Exported as wk_check_helper_dir.
  */
-bool is_helper_directory_path(const std::wstring& value);
+bool is_helper_directory_path(std::wstring_view value);
 
 /*
  * Which helper a method runs.
@@ -195,6 +204,35 @@ std::uint32_t parent_pid(void* process);
  * can't be read. Throws std::bad_alloc.
  */
 bool process_command_line(void* process, std::wstring& out);
+
+/*
+ * Whether the Windows environment block `block` ("NAME=VALUE\0...\0\0", `length` characters, perhaps more than the
+ * block) has the variable `name` (case ignored, as Windows looks it up: the first entry of that name) with `value`
+ * (exact; nullopt: any): 1 if it has, 0 if not, -1 if the block ends before that is known (no terminator). Portable.
+ */
+int env_block_match(const wchar_t* block, std::size_t length, std::wstring_view name,
+                    std::optional<std::wstring_view> value);
+
+/* The largest environment block read, in bytes: a larger one counts as unreadable. */
+constexpr std::size_t kEnvironmentCap = std::size_t{4} << 20;
+
+/* Fills `into` with the `bytes` bytes at `at` in the memory `context` stands for; false unless all of them are read. */
+using ReadMemoryFn = bool (*)(void* context, std::uintptr_t at, void* into, std::size_t bytes);
+
+/*
+ * The size in bytes, up to and with its \0\0, of the UTF-16 environment block at `address`, for a process whose
+ * EnvironmentSize isn't set: read by `read` a page at a time, none past a page's end before that page is needed and
+ * none past kEnvironmentCap bytes. Any address, an odd one too. 0 if a read fails or no \0\0 is found in those bytes.
+ * Portable.
+ */
+std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* context);
+
+/*
+ * env_block_match on the environment of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION and
+ * PROCESS_VM_READ), read from its memory: -1 if it can't be read (from a 32-bit process on 64-bit Windows, one whose
+ * pointer size differs). What is read is wiped before the return. Throws std::bad_alloc.
+ */
+int environment_match(void* process, std::wstring_view name, std::optional<std::wstring_view> value);
 
 /*
  * True if `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) was started from a console

@@ -1,8 +1,11 @@
 package io.github.elydotdev.windowskill;
 
+import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.WString;
+import com.sun.jna.ptr.IntByReference;
 import com.sun.jna.ptr.PointerByReference;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -17,12 +20,12 @@ import java.util.function.Function;
  * }</pre>
  */
 public final class ProcessKiller {
-    /** This package's version, which the library it loads must have: "4.0.0-beta.23". */
-    public static final String VERSION = "4.0.0-beta.23";
+    /** This package's version, which the library it loads must have: "4.0.0-beta.24". */
+    public static final String VERSION = "4.0.0-beta.24";
 
     private ProcessKiller() {}
 
-    /** The loaded library's version, as written in its header: "4.0.0-beta.23". */
+    /** The loaded library's version, as written in its header: "4.0.0-beta.24". */
     public static String libraryVersion() {
         return WkNative.lib().wk_version_string();
     }
@@ -72,8 +75,9 @@ public final class ProcessKiller {
     /**
      * What {@link #kill(long, Signal, KillOptions)} would do with the same arguments, and why; nothing is sent, no helper
      * started and no process ended. The process is opened and read. A send that would fail is the answer ({@link
-     * KillExplanation#error()}), not an exception of this call. The wait, {@code forceAfter} and {@code trace} of {@code
-     * options} don't apply, as nothing is sent. Added in 4.0.0-beta.22.
+     * KillExplanation#error()}), not an exception of this call. Options kill would refuse are refused there too
+     * ({@code INVALID_ARGUMENT}), the wait, {@code forceAfter} and the tree options included (since 4.0.0-beta.24);
+     * otherwise those and {@code trace} don't apply, as nothing is sent. Added in 4.0.0-beta.22.
      *
      * @throws IllegalArgumentException {@code pid} is not a process ID (0, negative, or over 32 bits), a time is negative
      *     or too long, or {@code closeEndsProcess} is zero
@@ -82,8 +86,15 @@ public final class ProcessKiller {
     public static KillExplanation explain(long pid, Signal signal, KillOptions options) {
         int id = pid32(pid);
         WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
         WkNative.Explanation e = new WkNative.Explanation();
-        WkNative.lib().wk_explain(id, signal.value, o, e);
+        // Refused as kill would refuse them (the library's wk_check_options), the wait and tree options included.
+        int status = WkNative.lib().wk_check_options(signal.value, o, w, WkNative.FOR_SEND, null);
+        if (status == WkNative.STATUS_OK) {
+            WkNative.lib().wk_explain(id, signal.value, o, e);
+        } else {
+            e.status = status; // nothing looked at: the rest stays unknown
+        }
         return explained(e, id);
     }
 
@@ -221,6 +232,123 @@ public final class ProcessKiller {
     }
 
     /**
+     * The processes that match {@code match}, held (see {@link MatchedProcess}): close each when done. No match is an
+     * empty list. Processes this account can't open are left out. Added in 4.0.0-beta.24.
+     *
+     * @throws WindowsKillException {@code PROTECTED_MATCH} or {@code ANCESTORS_UNKNOWN} when the search is refused,
+     *     with nothing found; {@code INVALID_ARGUMENT} for nothing set, an empty text or a port above 65535
+     * @throws IllegalArgumentException a text with a NUL in it
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static List<MatchedProcess> find(ProcessMatch match) {
+        return search(match).processes;
+    }
+
+    /**
+     * {@link #kill(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
+     *
+     * @throws IllegalStateException {@code process} is closed
+     */
+    public static KillResult kill(MatchedProcess process, Signal signal, KillOptions options) {
+        int sig = signal.value;
+        WkNative.Options o = options.raw(signal);
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.ProcessResult r = new WkNative.ProcessResult();
+        WkNative.lib().wk_send_wait_handle(process.handle(), sig, o, w, null, r);
+        return outcome(r);
+    }
+
+    /**
+     * {@link #killTree(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
+     *
+     * @throws IllegalStateException {@code process} is closed
+     */
+    public static KillTreeResult killTree(MatchedProcess process, Signal signal, KillOptions options) {
+        return killTreeCall(process.pid(), process.handle(), signal, options).apply(null);
+    }
+
+    /**
+     * Sends {@code signal} to the processes that match {@code match}, each through the handle the search holds, as
+     * {@link #kill(MatchedProcess, Signal, KillOptions)} does (the library's wk_send_matching; a wait and a force have
+     * one deadline for them all): one entry each in the result, as for a tree. Added in 4.0.0-beta.24.
+     *
+     * @throws WindowsKillException nothing was sent: several matches without {@link ProcessMatch#all} ({@code
+     *     SEVERAL_MATCHES}, as the command line's --all); no match ({@code NO_SUCH_PROCESS}, or {@code PERMISSION} if
+     *     some matched but couldn't be opened); or the search was refused, as for {@link #find}
+     */
+    public static KillTreeResult killMatching(ProcessMatch match, Signal signal, KillOptions options) {
+        WkNative.Options o = options.raw(signal); // wrong options first, before the search
+        WkNative.WaitOptions w = options.rawWait();
+        WkNative.Match m = rawMatch(match, match != null && match.all);
+        WkNative.Wk lib = WkNative.lib();
+        WkNative.TreeResult t = new WkNative.TreeResult();
+        PointerByReference entries = new PointerByReference();
+        lib.wk_send_matching(m, signal.value, o, w, null, entries, t);
+        return treeFrom(lib, entries, t, 0);
+    }
+
+    /** {@link #killMatching(ProcessMatch, Signal, KillOptions)} with the default options: no wait. */
+    public static KillTreeResult killMatching(ProcessMatch match, Signal signal) {
+        return killMatching(match, signal, KillOptions.defaults());
+    }
+
+    private static final class Found {
+        final List<MatchedProcess> processes = new ArrayList<>();
+        int unopened;
+    }
+
+    /** {@code match} as the library's struct; {@code all}: WK_MATCH_ALL. */
+    private static WkNative.Match rawMatch(ProcessMatch match, boolean all) {
+        if (match == null) {
+            throw new NullPointerException("match");
+        }
+        WkNative.Match m = new WkNative.Match();
+        m.flags = (all ? WkNative.MATCH_ALL : 0)
+                | (match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0);
+        m.port = match.port;
+        m.name = searchText("name", match.name);
+        m.path = searchText("path", match.path);
+        m.directory = searchText("directory", match.directory);
+        m.commandLine = searchText("commandLine", match.commandLine);
+        m.envName = searchText("envName", match.envName);
+        m.envValue = searchText("envValue", match.envValue);
+        return m;
+    }
+
+    private static WString searchText(String field, String text) {
+        if (text != null && text.indexOf('\0') >= 0) { // C would read only up to it, and match more
+            throw new IllegalArgumentException("windows-kill: the " + field + " to search for must not contain NUL");
+        }
+        return text == null ? null : new WString(text);
+    }
+
+    private static Found search(ProcessMatch match) {
+        WkNative.Match m = rawMatch(match, true);
+        WkNative.Wk lib = WkNative.lib();
+        Pointer[] handles = new Pointer[16];
+        IntByReference count = new IntByReference();
+        IntByReference unopened = new IntByReference();
+        int status;
+        for (int attempt = 0; ; attempt++) {
+            status = lib.wk_open_matching(m, handles, handles.length, count, unopened);
+            if (status != WkNative.STATUS_BUFFER_TOO_SMALL || attempt == 4) {
+                break;
+            }
+            handles = new Pointer[count.getValue() + 16]; // the list may grow meanwhile
+        }
+        if (status != WkNative.STATUS_OK) {
+            throw new WindowsKillException(status, 0, 0, 0, null);
+        }
+        WkNative.ProcessIds kernel32 = Native.load("kernel32", WkNative.ProcessIds.class);
+        Found found = new Found();
+        found.unopened = unopened.getValue();
+        for (int i = 0; i < count.getValue(); i++) {
+            found.processes.add(new MatchedProcess(kernel32.GetProcessId(handles[i]) & 0xFFFFFFFFL, handles[i]));
+        }
+        return found;
+    }
+
+    /**
      * {@link #killAsync(long, Signal, KillOptions)} for a {@code Process}, as {@link #kill(Process, Signal, KillOptions)}.
      *
      * @throws IllegalArgumentException as from {@link #killAsync(long, Signal, KillOptions)}, or not a process the JVM
@@ -275,6 +403,29 @@ public final class ProcessKiller {
             trace = callback;
             lib.wk_set_trace(callback != null ? ON_TRACE : null, null);
         }
+    }
+
+    /**
+     * Sets how long a send waits for a helper program to start and send the event, instead of 10 seconds: for a machine
+     * whose security software holds up new programs. Null goes back to 10 seconds. A helper that takes longer is ended,
+     * and the send fails with {@link KillStatus#SYSTEM} (win32Error 1460); no other method is tried, as the signal may
+     * have gone out. There is one for the whole process (the whole JVM), for the sends that start after this returns.
+     * Added in 4.0.0-beta.24.
+     *
+     * @param timeout above 0, at most an hour; a positive time is rounded up to whole milliseconds
+     * @throws IllegalArgumentException zero, negative or over an hour; nothing changes then
+     * @throws UnsupportedOperationException not on Windows
+     */
+    public static void setHelperTimeout(Duration timeout) {
+        int ms = 0;
+        if (timeout != null) {
+            if (timeout.isZero()) {
+                throw new IllegalArgumentException(
+                        "windows-kill: helperTimeout must be above 0, up to " + WkNative.CLOSE_END_MS_MAX + " ms");
+            }
+            ms = (int) KillOptions.ms(timeout, WkNative.CLOSE_END_MS_MAX, "helperTimeout");
+        }
+        WkNative.lib().wk_set_helper_timeout(ms);
     }
 
     /** Written so the JIT can't drop a reference before this point (Java 8 has no Reference.reachabilityFence). */
@@ -380,6 +531,11 @@ public final class ProcessKiller {
         } else {
             lib.wk_send_tree_handle(process, sig, o, w, cancel, entries, t);
         }
+        return treeFrom(lib, entries, t, id);
+    }
+
+    /** The library's array (freed here) and result as a KillTreeResult; {@code id} is the PID an exception names. */
+    private static KillTreeResult treeFrom(WkNative.Wk lib, PointerByReference entries, WkNative.TreeResult t, int id) {
         List<WkNative.ProcessResult> list = new ArrayList<>();
         Pointer array = entries.getValue();
         if (array != null) {
@@ -407,7 +563,7 @@ public final class ProcessKiller {
                 processes.add(new KillTreeEntry(p, false, null, e));
             }
         }
-        return new KillTreeResult(processes, t.unopened);
+        return new KillTreeResult(processes, t.unopened, t.ok != 0);
     }
 
     static KillResult outcome(WkNative.ProcessResult r) {

@@ -398,6 +398,15 @@ pub enum ErrorKind {
     System,
     /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
     Cancelled,
+    /// [`find`]: a process that matches is this process, one that started it, or PID 0 or 4; nothing was found or
+    /// sent. Added in 4.0.0-beta.24.
+    ProtectedMatch,
+    /// [`find`]: who started this process can't be told (Git Bash), so a match could be one of them; nothing was found
+    /// or sent ([`Match::allow_unknown_ancestors`]). Added in 4.0.0-beta.24.
+    AncestorsUnknown,
+    /// [`kill_matching`]: several processes match and [`Match::all`] isn't set; nothing was sent. Added in
+    /// 4.0.0-beta.24.
+    SeveralMatches,
 }
 
 /// Why no method could deliver the signal.
@@ -467,6 +476,9 @@ impl Error {
             sys::WK_ERR_NOT_ATTACHED => ErrorKind::NotAttached,
             sys::WK_ERR_METHOD_UNAVAILABLE => ErrorKind::MethodUnavailable,
             sys::WK_ERR_CANCELLED => ErrorKind::Cancelled,
+            sys::WK_ERR_PROTECTED_MATCH => ErrorKind::ProtectedMatch,
+            sys::WK_ERR_ANCESTORS_UNKNOWN => ErrorKind::AncestorsUnknown,
+            sys::WK_ERR_SEVERAL_MATCHES => ErrorKind::SeveralMatches,
             _ => ErrorKind::System,
         };
         let reason = Reason::from_raw(reason);
@@ -645,9 +657,10 @@ pub struct Explanation {
 }
 
 /// What [`kill`] would do with `signal` and `options`, and why; nothing is sent, no helper started and no process
-/// ended. The process is opened and read. A send that would fail is in [`Explanation::outcome`]. The wait,
-/// `force_after`, `trace` and `cancel` of `options` don't apply, as nothing is sent. Off Windows the outcome is
-/// [`ErrorKind::MethodUnavailable`] with [`Reason::NotSupported`]. Added in 4.0.0-beta.22.
+/// ended. The process is opened and read. A send that would fail is in [`Explanation::outcome`]. Options [`kill`] would
+/// refuse are refused here too ([`ErrorKind::InvalidArgument`]), the wait, `force_after` and tree options included
+/// (since 4.0.0-beta.24); otherwise the wait, `force_after`, `trace` and `cancel` don't apply, as nothing is sent. Off
+/// Windows the outcome is [`ErrorKind::MethodUnavailable`] with [`Reason::NotSupported`]. Added in 4.0.0-beta.22.
 pub fn explain(pid: u32, signal: Signal, options: &Options) -> Explanation {
     let mut e = sys::wk_explanation {
         struct_size: std::mem::size_of::<sys::wk_explanation>() as u32,
@@ -655,9 +668,11 @@ pub fn explain(pid: u32, signal: Signal, options: &Options) -> Explanation {
         others_on_console: -1,
         ..Default::default()
     };
-    let checked = options.raw(signal).and_then(|(opts, _)| {
-        if options.descendants_only || options.end_batch_prompt {
-            return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0));
+    // Refused as kill() would refuse them (the library's wk_check_options), wait and tree options included.
+    let checked = options.raw(signal).and_then(|(opts, wait)| {
+        let status = unsafe { sys::wk_check_options(signal.raw(), &opts, &wait, sys::WK_FOR_SEND, ptr::null_mut()) };
+        if status != sys::WK_OK {
+            return Err(Error::new(status, 0, 0, 0));
         }
         Ok(opts)
     });
@@ -770,16 +785,14 @@ pub struct KillTreeResult {
     pub processes: Vec<KillTreeEntry>,
     /// Descendants found but not openable by this process (an elevated one, say): not signaled.
     pub unopened: u32,
+    ok: bool, // the library's wk_tree_result.ok
 }
 
 impl KillTreeResult {
-    /// Every process got the signal (or was skipped), none was left unopened, and with a wait, all exited.
+    /// Every process got the signal (or was skipped, or had exited before its turn), none was left unopened, and with a
+    /// wait, all exited. The library's rule.
     pub fn ok(&self) -> bool {
-        self.unopened == 0
-            && self.processes.iter().all(|p| match &p.result {
-                Ok(o) => o.exited != Some(false),
-                Err(e) => e.kind == ErrorKind::NoSuchProcess, // exited before its turn
-            })
+        self.ok
     }
 }
 
@@ -839,6 +852,15 @@ fn kill_tree_root(process: *mut c_void, pid: u32, signal: Signal, options: &Opti
             sys::wk_send_tree_handle(process, sig, &opts, &wait, cancel, &mut entries, &mut t)
         }
     };
+    tree_result(entries, &t, pid)
+}
+
+/// The library's array and result as a [`KillTreeResult`]; the array is freed. `pid` is the one an [`Error`] names.
+fn tree_result(
+    entries: *mut sys::wk_process_result,
+    t: &sys::wk_tree_result,
+    pid: u32,
+) -> Result<KillTreeResult, Error> {
     let list: Vec<sys::wk_process_result> = if entries.is_null() {
         Vec::new()
     } else {
@@ -879,10 +901,225 @@ fn kill_tree_root(process: *mut c_void, pid: u32, signal: Signal, options: &Opti
     Ok(KillTreeResult {
         processes,
         unopened: t.unopened,
+        ok: t.ok != 0,
     })
 }
 
-/// The library's version, as written in its header: "4.0.0-beta.23".
+/// What [`find`] and [`kill_matching`] look for: processes by what they run or do instead of by PID. Every field that is
+/// set must match, and at least one must be set. Names and paths are compared case ignored, with no wildcards. Never
+/// found: this process, the processes that started it, PID 0 and PID 4 (see [`ErrorKind::ProtectedMatch`]). Added in
+/// 4.0.0-beta.24.
+#[derive(Clone, Debug, Default)]
+pub struct Match {
+    name: Option<String>,
+    path: Option<String>,
+    directory: Option<String>,
+    command_line: Option<String>,
+    env_name: Option<String>,
+    env_value: Option<String>,
+    port: u16,
+    all: bool,
+    allow_unknown_ancestors: bool,
+}
+
+impl Match {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The program's file name, exactly: `"node.exe"`.
+    pub fn name(mut self, name: &str) -> Self {
+        self.name = Some(name.to_owned());
+        self
+    }
+
+    /// The program's full path, exactly.
+    pub fn path(mut self, path: &str) -> Self {
+        self.path = Some(path.to_owned());
+        self
+    }
+
+    /// A folder the program is in, at any depth: `C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`.
+    pub fn directory(mut self, directory: &str) -> Self {
+        self.directory = Some(directory.to_owned());
+        self
+    }
+
+    /// Text the command line contains, case ignored. This process and the ones that started it are skipped, not
+    /// refused: the text is in their command lines too.
+    pub fn command_line(mut self, text: &str) -> Self {
+        self.command_line = Some(text.to_owned());
+        self
+    }
+
+    /// A variable in its environment, its name compared as Windows does (case ignored; no `=` in it). Children inherit
+    /// it, so a program started with `MY_JOB=123` is found with everything it started. This process and the ones that
+    /// started it are skipped, as for [`Match::command_line`]. A process whose environment can't be read (another
+    /// user's, an elevated one) doesn't match. Needs a 64-bit build on 64-bit Windows: from a 32-bit one it is
+    /// [`ErrorKind::System`]. Added in 4.0.0-beta.24.
+    pub fn env_name(mut self, name: &str) -> Self {
+        self.env_name = Some(name.to_owned());
+        self
+    }
+
+    /// With [`Match::env_name`]: only where the variable has exactly this value (case counts).
+    pub fn env_value(mut self, value: &str) -> Self {
+        self.env_value = Some(value.to_owned());
+        self
+    }
+
+    /// Listens on this TCP port, IPv4 or IPv6; clients connected to it don't count.
+    pub fn port(mut self, port: u16) -> Self {
+        self.port = port;
+        self
+    }
+
+    /// [`kill_matching`] signals every process that matches; without it, several are refused
+    /// ([`ErrorKind::SeveralMatches`]), as the command line's `--all`.
+    pub fn all(mut self, all: bool) -> Self {
+        self.all = all;
+        self
+    }
+
+    /// Search even when who started this process can't be told (Git Bash; see [`ErrorKind::AncestorsUnknown`]).
+    pub fn allow_unknown_ancestors(mut self, allow: bool) -> Self {
+        self.allow_unknown_ancestors = allow;
+        self
+    }
+}
+
+/// A process [`find`] found, held: while `handle` is open, its PID can't go to another process.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Found {
+    pub pid: u32,
+    /// For [`kill_handle`] and [`kill_tree_handle`].
+    pub handle: std::os::windows::io::OwnedHandle,
+}
+
+/// What [`find`] found.
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Matches {
+    pub processes: Vec<Found>,
+    /// Processes that match by name or port but that this process can't open (an elevated one, say).
+    pub unopened: u32,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetProcessId(process: *mut c_void) -> u32;
+}
+
+/// `m` as the library's struct, which points into `wide`'s strings: keep `wide` while it is used. `all`: WK_MATCH_ALL.
+#[cfg(windows)]
+fn raw_match(m: &Match, all: bool, wide: &mut [Option<Vec<u16>>; 6]) -> Result<sys::wk_match, Error> {
+    let texts = [
+        &m.name,
+        &m.path,
+        &m.directory,
+        &m.command_line,
+        &m.env_name,
+        &m.env_value,
+    ];
+    for (to, from) in wide.iter_mut().zip(texts) {
+        *to = match from {
+            None => None,
+            Some(s) if s.contains('\0') => return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // C would stop there
+            Some(s) => Some(s.encode_utf16().chain(std::iter::once(0)).collect()),
+        };
+    }
+    let ptr_of = |w: &Option<Vec<u16>>| w.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+    Ok(sys::wk_match {
+        struct_size: std::mem::size_of::<sys::wk_match>() as u32,
+        flags: if all { sys::WK_MATCH_ALL } else { 0 }
+            | if m.allow_unknown_ancestors {
+                sys::WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+            } else {
+                0
+            },
+        port: u32::from(m.port),
+        name: ptr_of(&wide[0]),
+        path: ptr_of(&wide[1]),
+        directory: ptr_of(&wide[2]),
+        command_line: ptr_of(&wide[3]),
+        env_name: ptr_of(&wide[4]),
+        env_value: ptr_of(&wide[5]),
+    })
+}
+
+/// The processes that match `m`, held (see [`Found`]): every one, whatever [`Match::all`] says. No match is `Ok` with
+/// none. `Err` with [`ErrorKind::ProtectedMatch`] or [`ErrorKind::AncestorsUnknown`] when the library refuses the
+/// search, with nothing found; [`ErrorKind::InvalidArgument`] for a `Match` with nothing set or an empty text. Added in
+/// 4.0.0-beta.24.
+#[cfg(windows)]
+pub fn find(m: &Match) -> Result<Matches, Error> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let mut wide = Default::default();
+    let raw = raw_match(m, true, &mut wide)?;
+    let (mut handles, mut count, mut unopened) = (vec![ptr::null_mut(); 16], 0u32, 0u32);
+    let mut status;
+    for attempt in 0.. {
+        status = unsafe {
+            sys::wk_open_matching(
+                &raw,
+                handles.as_mut_ptr(),
+                handles.len() as u32,
+                &mut count,
+                &mut unopened,
+            )
+        };
+        if status != sys::WK_ERR_BUFFER_TOO_SMALL || attempt == 4 {
+            if status != sys::WK_OK {
+                return Err(Error::new(status, 0, 0, 0));
+            }
+            break;
+        }
+        handles = vec![ptr::null_mut(); count as usize + 16]; // the list may grow meanwhile
+    }
+    let processes = handles[..count as usize]
+        .iter()
+        .map(|&h| Found {
+            pid: unsafe { GetProcessId(h) },
+            handle: unsafe { OwnedHandle::from_raw_handle(h) },
+        })
+        .collect();
+    Ok(Matches { processes, unopened })
+}
+
+/// Sends `signal` to the processes that match `m`, each through the handle the search holds, as [`kill_handle`] does
+/// (the library's `wk_send_matching`; a wait and a force have one deadline for them all): one entry each in the result.
+/// Several matches are refused unless [`Match::all`] is set ([`ErrorKind::SeveralMatches`], nothing sent), as the
+/// command line's `--all`. No match is [`ErrorKind::NoSuchProcess`], or [`ErrorKind::Permission`] if some matched but
+/// couldn't be opened. Added in 4.0.0-beta.24.
+#[cfg(windows)]
+pub fn kill_matching(m: &Match, signal: Signal, options: &Options) -> Result<KillTreeResult, Error> {
+    let mut wide = Default::default();
+    let raw = raw_match(m, m.all, &mut wide)?;
+    let (opts, wait) = options.raw(signal)?;
+    ensure_helpers();
+    let mut entries: *mut sys::wk_process_result = ptr::null_mut();
+    let mut t = sys::wk_tree_result {
+        struct_size: std::mem::size_of::<sys::wk_tree_result>() as u32,
+        entry_size: std::mem::size_of::<sys::wk_process_result>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        sys::wk_send_matching(
+            &raw,
+            signal.raw(),
+            &opts,
+            &wait,
+            options.raw_cancel(),
+            &mut entries,
+            &mut t,
+        )
+    };
+    tree_result(entries, &t, 0)
+}
+
+/// The library's version, as written in its header: "4.0.0-beta.24".
 pub fn library_version() -> String {
     text(unsafe { sys::wk_version_string() })
 }
@@ -996,6 +1233,24 @@ pub fn set_helper_dir(dir: &Path) -> Result<(), Error> {
     set_library_helper_dir(dir) // again: a first signal on another thread may have just set the cache
 }
 
+/// How long a send waits for a helper program to start and send the event, instead of 10 seconds: for a machine
+/// whose security software holds up new programs. `None` goes back to 10 seconds. At most an hour; a positive time is
+/// rounded up to whole milliseconds. Zero or longer is [`ErrorKind::InvalidArgument`], and nothing changes. A helper
+/// that takes longer is ended, and the send fails with [`ErrorKind::System`] (`win32_error` 1460); no other method is
+/// tried, as the signal may have gone out. One for the whole process, for the sends that start after it returns.
+/// Added in 4.0.0-beta.24.
+pub fn set_helper_timeout(timeout: Option<Duration>) -> Result<(), Error> {
+    let value = match timeout {
+        Some(d) if d.is_zero() => return Err(Error::new(sys::WK_ERR_INVALID_ARGUMENT, 0, 0, 0)), // 0 is the default in C
+        Some(d) => ms(d, sys::WK_CLOSE_END_MS_MAX)?,
+        None => 0,
+    };
+    match unsafe { sys::wk_set_helper_timeout(value) } {
+        sys::WK_OK => Ok(()),
+        status => Err(Error::new(status, 0, 0, 0)),
+    }
+}
+
 #[cfg(windows)]
 fn set_library_helper_dir(dir: &Path) -> Result<(), Error> {
     use std::os::windows::ffi::OsStrExt;
@@ -1087,23 +1342,22 @@ fn counts_as_elevated(token_flag: impl Fn(u32) -> Option<u32>) -> bool {
         .any(|class| token_flag(*class) != Some(0))
 }
 
-/// Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path. The library's own
-/// rule for a helper folder: is_helper_directory_path in src/core/process_util.cpp.
+/// Whether path is C:\... or \\server\share..., with either slash, and not a \\?\ or \\.\ path: the library's own
+/// rule for a helper folder, wk_check_helper_dir, given the path as the library would get it.
 fn is_absolute_folder(path: &Path) -> bool {
-    let text = path.to_string_lossy();
-    let path = text.as_bytes();
-    let separator = |c: u8| c == b'\\' || c == b'/';
-    let drive = path.len() >= 3 && path[0].is_ascii_alphabetic() && path[1] == b':' && separator(path[2]);
-    let mut unc = path.len() >= 5 && separator(path[0]) && separator(path[1]) && !separator(path[2]);
-    if unc {
-        let i = path[2..]
-            .iter()
-            .position(|c| separator(*c))
-            .map_or(path.len(), |n| n + 2);
-        let device = i == 3 && (path[2] == b'?' || path[2] == b'.');
-        unc = !device && i + 1 < path.len() && !separator(path[i + 1]);
+    #[cfg(windows)]
+    let mut wide: Vec<sys::wchar_t> = {
+        use std::os::windows::ffi::OsStrExt;
+        path.as_os_str().encode_wide().collect()
+    };
+    // Off Windows (tests only), the same UTF-16 code units, so lengths count as on Windows.
+    #[cfg(not(windows))]
+    let mut wide: Vec<sys::wchar_t> = path.to_string_lossy().encode_utf16().map(u32::from).collect();
+    if wide.contains(&0) {
+        return false; // C would read only up to the NUL
     }
-    (drive || unc) && text.encode_utf16().count() < 32767
+    wide.push(0);
+    unsafe { sys::wk_check_helper_dir(wide.as_ptr()) == sys::WK_OK }
 }
 
 fn write_helpers() -> Option<std::path::PathBuf> {
@@ -1238,8 +1492,11 @@ mod tests {
             out
         };
         let statuses = pairs("statuses");
-        assert_eq!(statuses.len(), 8);
-        for (raw, name) in statuses.into_iter().filter(|(raw, _)| (1..=6).contains(raw)) {
+        assert_eq!(statuses.len(), 11);
+        for (raw, name) in statuses
+            .into_iter()
+            .filter(|(raw, _)| (1..=6).contains(raw) || *raw >= 10)
+        {
             assert_eq!(kebab(format!("{:?}", Error::new(raw, 0, 0, 0).kind)), name);
         }
         let reasons = pairs("reasons");
@@ -1264,6 +1521,23 @@ mod tests {
         let too_long = Options::new().close_ends_process(Duration::from_secs(4000));
         let error = explain(1236, Signal::Close, &too_long).outcome.unwrap_err();
         assert_eq!((error.kind, error.pid), (ErrorKind::InvalidArgument, 1236));
+        // What kill() refuses, explain refuses (wk_check_options); a wait kill() takes is no error.
+        let refused = |signal, options: &Options| explain(1236, signal, options).outcome.unwrap_err().kind;
+        let second = Duration::from_secs(1);
+        assert_eq!(
+            refused(Signal::Kill, &Options::new().force_after(second)),
+            ErrorKind::InvalidArgument
+        );
+        let short_wait = Options::new().wait(second).force_after(second * 2);
+        assert_eq!(refused(Signal::Int, &short_wait), ErrorKind::InvalidArgument);
+        assert_eq!(
+            refused(Signal::Int, &Options::new().end_batch_prompt(true)),
+            ErrorKind::InvalidArgument
+        );
+        if cfg!(not(windows)) {
+            let waited = Options::new().wait(second * 2).force_after(second);
+            assert_eq!(refused(Signal::Int, &waited), ErrorKind::MethodUnavailable);
+        }
         if cfg!(not(windows)) {
             let e = explain(1236, Signal::Int, &Options::new());
             let error = e.outcome.unwrap_err();
@@ -1530,27 +1804,16 @@ mod tests {
         }
     }
 
-    /// A tree is ok when nothing was unopened and each process got the signal (or had exited) and, waited
-    /// for, exited.
+    /// A tree's ok is the library's.
     #[test]
-    fn a_tree_is_ok_only_when_every_process_is() {
-        let entry = |result| KillTreeEntry {
-            pid: 8,
-            skipped: false,
-            result,
-        };
-        let tree = |unopened, results: Vec<Result<KillResult, Error>>| KillTreeResult {
-            processes: results.into_iter().map(entry).collect(),
-            unopened,
-        };
-        let sent = |exited| outcome(&raw_result(sys::WK_OK, 0, exited));
-        let gone = || Err(Error::new(sys::WK_ERR_NO_SUCH_PROCESS, 8, 0, 0));
-        let refused = || Err(Error::new(sys::WK_ERR_PERMISSION, 8, 0, 5));
-        assert!(tree(0, vec![]).ok());
-        assert!(tree(0, vec![sent(-1), sent(1), gone()]).ok());
-        assert!(!tree(0, vec![sent(1), sent(0)]).ok()); // still running after the wait
-        assert!(!tree(0, vec![sent(1), refused()]).ok());
-        assert!(!tree(1, vec![sent(1)]).ok());
+    fn a_tree_is_ok_as_the_library_says() {
+        for ok in [0, 1] {
+            let t = sys::wk_tree_result {
+                ok,
+                ..Default::default()
+            };
+            assert_eq!(tree_result(ptr::null_mut(), &t, 8).unwrap().ok(), ok == 1);
+        }
     }
 
     #[test]
@@ -1600,37 +1863,56 @@ mod tests {
         }
     }
 
-    /// The same cases as the library's test of is_helper_directory_path (tests/unit_tests.cpp).
+    /// The library's rule for a helper folder, wk_check_helper_dir, against tests/vectors/helper-dirs.json, which Go's
+    /// and Java's copies of it are checked against too. Skipped in the published crate, which has no tests/.
     #[test]
     fn only_an_absolute_folder_is_written_to() {
-        let long = |length| format!("C:\\{}", "a".repeat(length));
-        for path in [
-            r"C:\helpers",
-            "c:/helpers",
-            r"\\server\share",
-            "//server/share/helpers/",
-            r"\\.a\share",
-            &long(32763),
-        ] {
-            assert!(is_absolute_folder(Path::new(path)), "{path}");
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/vectors/helper-dirs.json");
+        let Ok(json) = std::fs::read_to_string(path) else {
+            return;
+        };
+        // One string per line in "accepted" and "refused", with \\ the only escape; one object per line in "lengths".
+        let strings = |part: &str| -> Vec<String> {
+            let start = json.find(&format!("\"{part}\": [")).expect(part);
+            let block = &json[start..start + json[start..].find(']').unwrap()];
+            block
+                .lines()
+                .skip(1) // "accepted": [
+                .map(str::trim)
+                .filter(|l| l.starts_with('"'))
+                .map(|l| l.trim_end_matches(',').trim_matches('"').replace("\\\\", "\\"))
+                .collect()
+        };
+        let mut checked = 0;
+        for (part, want) in [("accepted", true), ("refused", false)] {
+            for path in strings(part) {
+                assert_eq!(is_absolute_folder(Path::new(&path)), want, "{part}: {path}");
+                checked += 1;
+            }
         }
-        for path in [
-            "",
-            "C:",
-            r"1:\helpers",
-            r"relative\helpers",
-            r"\no-drive",
-            r"\\server",
-            r"\\server\",
-            r"\\\share",
-            r"\\?\C:\helpers",
-            "//?/C:/helpers",
-            r"\\.\C:\helpers",
-            r"\\?\UNC\server\share",
-            &long(32767),
-        ] {
-            assert!(!is_absolute_folder(Path::new(path)), "{path}");
+        let start = json.find("\"lengths\": [").unwrap();
+        for line in json[start..]
+            .lines()
+            .skip(1)
+            .take_while(|l| l.trim_start().starts_with('{'))
+        {
+            let field = |name: &str| {
+                let rest = &line[line.find(&format!("\"{name}\": ")).expect(name) + name.len() + 4..];
+                rest[..rest.find([',', '}']).unwrap()]
+                    .trim()
+                    .trim_matches('"')
+                    .to_string()
+            };
+            let path = format!("C:\\{}", field("fill").repeat(field("count").parse().unwrap()));
+            assert_eq!(
+                is_absolute_folder(Path::new(&path)),
+                field("accepted") == "true",
+                "{line}"
+            );
+            checked += 1;
         }
+        assert!(checked >= 30, "{checked} cases");
+        assert!(!is_absolute_folder(Path::new("C:\\a\0b"))); // a NUL would cut the path short in C
     }
 
     /// A relative LOCALAPPDATA would put the helpers under the current folder: refused, with nothing written.
@@ -1670,6 +1952,19 @@ mod tests {
         unsafe { CloseHandle(token) };
         assert_eq!(flag, Some(0));
         assert!(counts_as_elevated(|class| token_flag(ptr::null_mut(), class)));
+    }
+
+    #[test]
+    fn the_helper_timeout_takes_up_to_an_hour() {
+        for bad in [Duration::ZERO, Duration::from_millis(3_600_001)] {
+            assert_eq!(
+                set_helper_timeout(Some(bad)).unwrap_err().kind,
+                ErrorKind::InvalidArgument
+            );
+        }
+        set_helper_timeout(Some(Duration::from_secs(3600))).unwrap();
+        set_helper_timeout(Some(Duration::from_nanos(1))).unwrap();
+        set_helper_timeout(None).unwrap();
     }
 
     #[cfg(windows)]

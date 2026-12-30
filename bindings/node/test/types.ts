@@ -58,8 +58,15 @@ async function accepted(): Promise<void> {
     use(delivered, noReason);
   } else {
     const why:
-      'no-such-process' | 'permission' | 'invalid-argument' | 'not-attached' | 'method-unavailable' | 'system' =
-      r.status;
+      | 'no-such-process'
+      | 'permission'
+      | 'invalid-argument'
+      | 'not-attached'
+      | 'method-unavailable'
+      | 'system'
+      | 'protected-match'
+      | 'ancestors-unknown'
+      | 'several-matches' = r.status;
     const requested: false = r.requested;
     use(why, requested);
   }
@@ -79,13 +86,14 @@ async function accepted(): Promise<void> {
     use(outcome, method, e.text);
   });
   windowsKill.setTrace(null);
+  windowsKill.setHelperTimeout(30000);
+  windowsKill.setHelperTimeout(null);
   const explained: wk.KillExplanation = explain(1234, 'SIGINT', { breakIfCtrlCIgnored: true, methods: ['kernel32'] });
   const check: wk.KillCheck = explained.helper.check;
   const firstMethod: wk.KillMethod | null = windowsKill.explain(child).method;
   const ignores: boolean | null = explained.ignoresCtrlC;
   use(check, firstMethod, ignores);
-  // @ts-expect-error explain sends nothing, so it has no wait
-  explain(1234, 'SIGINT', { wait: 1000 });
+  explain(1234, 'SIGINT', { wait: 1000, forceAfter: 500 }); // checked as killSync checks them, then ignored
   const stopped = windowsKill.stopServiceSync('Spooler', { reject: false });
   if (stopped.ok) {
     const asked: 'ok' | 'requested' = stopped.status;
@@ -122,6 +130,9 @@ async function accepted(): Promise<void> {
         case 'ERR_WINDOWS_KILL_NOT_ATTACHED':
         case 'ERR_WINDOWS_KILL_NO_METHOD':
         case 'ERR_WINDOWS_KILL_SYSTEM':
+        case 'ERR_WINDOWS_KILL_PROTECTED_MATCH':
+        case 'ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN':
+        case 'ERR_WINDOWS_KILL_SEVERAL_MATCHES':
           break;
         default: {
           const never: never = code; // every code handled
