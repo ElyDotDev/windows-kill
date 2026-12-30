@@ -17,6 +17,8 @@ On Windows, `Process.destroy()` and `ProcessHandle.destroy()` end a process on t
 </dependency>
 ```
 
+**Running as administrator?** In a JVM that runs elevated or with `uiAccess`, windows-kill refuses to load its DLL from the per-user cache folder and throws an `IllegalStateException`. Start the JVM with `-Dwindowskill.dir=<folder>`, a folder only administrators can write that holds the DLL and its helpers, and set JNA's two properties too: see [The library and its helpers](#the-library-and-its-helpers).
+
 ```java
 import io.github.elydotdev.windowskill.*;
 import java.time.Duration;
