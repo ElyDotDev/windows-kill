@@ -395,6 +395,8 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
     waited.reserve(room);
     gone.reserve(room);
     targets.reserve(room);
+    shells.reserve(room);
+    untracked.reserve(room);
     parents.reserve(room);
     late.handles.reserve(room - n);
     if ((wait.tree_flags & WK_TREE_END_BATCH_PROMPT) != 0) {
@@ -489,6 +491,8 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
                     gone.push_back(child);
                 }
                 targets.push_back(child);
+                shells.push_back(false);
+                untracked.push_back(false);
                 parents.push_back(wk::core::Tree::kTarget); /* never a skipped cmd.exe's */
                 results.push_back(r);
             }
