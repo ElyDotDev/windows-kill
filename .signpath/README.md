@@ -38,6 +38,8 @@ comes from the release's tag and this workflow's run, then approve it.
 - **Later:** *Collect the signed files* fails, as a job on a GitHub-hosted runner can't run for more than 6
   hours. Approve the request, then use **Re-run failed jobs** on the run. The job reads the same request
   again: no new build, no new request, no new approval. GitHub allows this for 30 days after the run started.
+- **SignPath never downloaded the files** (the job's error says so): it can't any more, as the submitting job's
+  token has ended. Cancel the request on signpath.io, then go on as for a denied one.
 - **Denied, canceled or failed:** that request is over. Run the job *Submit the files to SignPath* again (the
   button next to the job, or `gh run rerun --job <job id>`). It sends the same `unsigned` artifact as a new
   request, which needs a new approval.

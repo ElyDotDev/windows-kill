@@ -16,8 +16,8 @@ verdict() { # verdict <retrieved|signed> <status> <workflowStatus>
     case "$1:$2:$3" in
     *:Completed:*) echo ready ;;
     *:Failed:* | *:Denied:* | *:Canceled:*) echo failed ;;
-    signed:* | retrieved:*: | retrieved:*:Submitted | retrieved:*:RetrievingArtifact) echo wait ;;
-    *) echo ready ;;
+    retrieved:*:WaitingForApproval | retrieved:*:*Malware* | retrieved:*:QueuedForProcessing | retrieved:*:Processing) echo ready ;;
+    *) echo wait ;;
     esac
 }
 
@@ -33,6 +33,9 @@ expect retrieved '' '' wait
 expect retrieved Failed ArtifactRetrievalFailed failed
 expect retrieved WaitingForApproval WaitingForApproval ready
 expect retrieved InProgress QueuedForMalwareScanning ready
+expect retrieved InProgress ScanningForMalware ready
+expect retrieved InProgress Processing ready
+expect retrieved InProgress SomethingNew wait
 expect signed WaitingForApproval WaitingForApproval wait
 expect signed InProgress Processing wait
 expect signed '' '' wait
@@ -72,7 +75,11 @@ while :; do
         ;;
     esac
     if ((SECONDS >= seconds)); then
-        echo "::error::SignPath's request $id is still $status ($workflow). Approve it on signpath.io, then use \"Re-run failed jobs\": this same request is read again, with no new build or approval."
+        if [[ $(verdict retrieved "$status" "$workflow") == wait ]]; then
+            echo "::error::SignPath has not downloaded the files of request $id: $status ($workflow). If \"Collect the signed files\" says so too, it no longer can: cancel the request on signpath.io, then run the job \"Submit the files to SignPath\" again, not all jobs."
+        else
+            echo "::error::SignPath's request $id is still $status ($workflow). Approve it on signpath.io, then use \"Re-run failed jobs\": this same request is read again, with no new build or approval."
+        fi
         exit 1
     fi
     sleep 30
