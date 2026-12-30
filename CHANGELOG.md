@@ -5,7 +5,7 @@
 Still a beta: details may change before 4.0.0.
 
 ### Library
-- A search by environment (`wk_match.env_name`, the command line's `--env`, each package's option) checks that the process still uses the same environment block, at the same size, after copying it. If the block was replaced meanwhile, it is read once more instead of matching the old copy; if that read fails or the block is replaced again, the process counts as one whose environment can't be read. A block edited in place, at the same size, is still not noticed.
+- A search by environment (`wk_match.env_name`, the command line's `--env`, each package's option) checks that the process still reports the same environment block, by address and size, after copying it. If the block was replaced meanwhile, it is read once more instead of matching the old copy; if that read fails or the block is replaced again, the process counts as one whose environment can't be read. A block edited in place, with the same reported size, is still not noticed.
 
 ### npm and Python packages
 - `kill` and `killTree` (Python: `kill`, `kill_tree` and their async forms) given a `MatchedProcess` send through the handle the search holds (`wk_send_wait_handle`, `wk_send_tree_handle`), as .NET, Java, Go and Rust do, instead of by its PID. Each call holds its own copy of the handle, so a `close()` while a send runs (an awaited one, or from another thread in Python) can no longer free its PID before the library has opened the process. Results and errors are the same; a closed match is still refused with nothing sent.
