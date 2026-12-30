@@ -13,8 +13,6 @@ Still a beta: details may change before 4.0.0.
 
 ### Java package
 - The README says at the top that a JVM running elevated or with `uiAccess` needs `-Dwindowskill.dir`: it refuses the per-user cache folder.
-
-### Java package
 - `kill` and `killTree` given a `MatchedProcess` hold their own copy of its handle for the call, as the npm and Python packages do: a `close()` from another thread while a send runs can no longer close the handle the library is still using. Results and errors are otherwise the same: a closed match is still refused with nothing sent, and if Windows can't copy the handle, the call throws `WindowsKillException` with `SYSTEM` and the Windows error, also with nothing sent.
 
 ### Releases
@@ -22,6 +20,7 @@ Still a beta: details may change before 4.0.0.
 
 ### Project
 - New icon and logo: `windows-kill.exe` and the helper programs carry the new icon, and the README, the Chocolatey package and `resources/` use the new design. The old banners are gone.
+- Docs: [what security software may see, and how to allow windows-kill](docs/edr.md), the most common commands at the top of the README, a recipe to free a port, `pkill` and `pgrep` options next to windows-kill's, stopping a program with no window or console through a named event, and signals in a pseudoconsole.
 
 ## 4.0.0-beta.24
 
