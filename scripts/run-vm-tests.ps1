@@ -16,6 +16,8 @@ Left out:
 - cli_version, cli_version_copyright: the BUILD line shows the version, and cli_help checks the license line.
 - most of the command line's usage errors, and cli_list_numbers: Windows isn't asked anything, and CI runs them.
 
+The unit tests' vector checks need tests/vectors copied to <Dir>\vectors; without it they are skipped.
+
 Usage (in the folder with the binaries, or pass -Dir):
   powershell -ExecutionPolicy Bypass -File run-vm-tests.ps1 -Dir C:\wk [-TimeoutSec 120]
 
@@ -30,6 +32,8 @@ $scratch = Join-Path $Dir "test-scratch"
 New-Item -ItemType Directory -Force $scratch | Out-Null
 $resultsFile = Join-Path $Dir "test-results.txt"
 $results = New-Object System.Collections.Generic.List[string]
+# wk_unit_tests reads tests/vectors from here (run-vm-tests.sh copies it); without it, it skips those checks.
+$env:WK_VECTORS_DIR = Join-Path $Dir "vectors"
 $counts = @{ PASS = 0; FAIL = 0; TIMEOUT = 0 }
 $withSkips = 0
 $started = Get-Date

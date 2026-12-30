@@ -48,6 +48,7 @@ scp_() { "$ssh_dir/scp.exe" -i "$key" -o BatchMode=yes "$@"; }
 files=()
 while IFS= read -r f; do files+=("$f"); done < <(find "$build" -maxdepth 1 \( -name '*.exe' -o -name '*.dll' \) ! -name 'wk-helper-x86.exe')
 [[ "${#files[@]}" -gt 0 ]] || { echo "no binaries in $build"; exit 2; }
+vectors="$(cd "$here/../tests/vectors" && pwd)" || exit 2
 
 # Ends and deletes the VM's task, of any branch, then ends its test processes and waits until they have exited: they
 # would disturb the next run, and a process lets go of its files only then. The task first, or it starts more.
@@ -77,8 +78,9 @@ run_vm() {
     # shellcheck disable=SC2016 # the $ are PowerShell's, expanded on the VM
     ssh_ "$target" 'powershell -NoProfile -Command "for($i=0;$i -lt 5 -and (Test-Path '"$dir"'\*);$i++){ if ($i) { Start-Sleep -Seconds 2 }; Remove-Item -Recurse -Force '"$dir"'\* -ErrorAction SilentlyContinue }; exit [int](Test-Path '"$dir"'\*)"' >/dev/null 2>&1 \
         || { echo "  could not empty $dir"; return; }
-    scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null 2>&1 \
-        || { sleep 5; scp_ "${files[@]}" "$here/run-vm-tests.ps1" "$target:$scp_dir/" >/dev/null; } \
+    # tests/vectors goes to <dir>\vectors, where run-vm-tests.ps1 points the unit tests (WK_VECTORS_DIR).
+    scp_ -r "${files[@]}" "$here/run-vm-tests.ps1" "$vectors" "$target:$scp_dir/" >/dev/null 2>&1 \
+        || { sleep 5; scp_ -r "${files[@]}" "$here/run-vm-tests.ps1" "$vectors" "$target:$scp_dir/" >/dev/null; } \
         || { echo "  copy failed"; return; }
     if [[ -n "$x86" ]] && [[ -f "$x86/wk-helper-x86.exe" ]]; then
         scp_ "$x86/wk-helper-x86.exe" "$target:$scp_dir/" >/dev/null

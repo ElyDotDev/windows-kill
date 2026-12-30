@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <fstream>
@@ -94,9 +95,16 @@ void test_status_strings() {
     CHECK(std::strcmp(wk_status_string(999), "unknown status") == 0);
 }
 
-/* A tests/vectors file's text; empty where the build was copied without the sources (the VM runs). */
+/* The tests/vectors folder: WK_VECTORS_DIR in the environment (the VM runs copy it next to the binaries), else the
+ * source tree's, fixed at build time. */
+const char* vectors_dir() {
+    const char* dir = std::getenv("WK_VECTORS_DIR");
+    return dir != nullptr && *dir != '\0' ? dir : WK_VECTORS_DIR;
+}
+
+/* A tests/vectors file's text; empty where the folder isn't there. */
 std::string vector_file(const char* name) {
-    std::ifstream in(std::string(WK_VECTORS_DIR) + "/" + name, std::ios::binary);
+    std::ifstream in(std::string(vectors_dir()) + "/" + name, std::ios::binary);
     std::ostringstream text;
     text << in.rdbuf();
     return text.str();
@@ -160,7 +168,7 @@ void check_names() {
     const std::string results = vector_file("result-names.json");
     const std::string names = vector_file("names.json");
     if (results.empty() || names.empty()) {
-        std::printf("names: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        std::printf("names: skipped, no tests/vectors at %s\n", vectors_dir());
         return;
     }
     const auto statuses = vector_object(results, "statuses");
@@ -1681,7 +1689,7 @@ void check_helper_dirs() {
     using wk::core::is_helper_directory_path;
     const std::string file = vector_file("helper-dirs.json");
     if (file.empty()) {
-        std::printf("helper-dirs: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        std::printf("helper-dirs: skipped, no tests/vectors at %s\n", vectors_dir());
     } else {
         std::size_t checked = 0;
         for (const std::string& path : vector_list(file, "accepted")) {
@@ -1769,7 +1777,7 @@ void test_process_exists() {
 void check_options_vectors() {
     const std::string file = vector_file("options.json");
     if (file.empty()) {
-        std::printf("options: skipped, no tests/vectors at %s\n", WK_VECTORS_DIR);
+        std::printf("options: skipped, no tests/vectors at %s\n", vectors_dir());
         return;
     }
     static const std::map<std::string, wk_option_problem> problems = {{"ok", WK_OPTION_OK},
