@@ -551,6 +551,13 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
     with wk.MatchedProcess(8, 100) as other, pytest.raises(OSError, match="out of resources"):
         wk.kill(other, "SIGINT")
     assert calls == [("close", 100)]
+    # Nor does a call that sends nothing through it need a copy: signal 0, or a signal Windows doesn't have.
+    monkeypatch.setattr(_native, "exists", lambda pid: _native.Outcome(pid=pid, status=0))
+    with wk.MatchedProcess(8, 100) as other:
+        assert wk.kill(other, 0).ok
+        assert wk.kill(other, "SIGHUP", reject=False).status == "invalid-argument"
+        assert asyncio.run(wk.kill_async(other, "SIGHUP", reject=False)).status == "invalid-argument"
+        assert wk.kill_tree(other, "SIGHUP", reject=False, wait=1).list_status == "invalid-argument"
 
 
 def test_each_call_is_logged(caplog: pytest.LogCaptureFixture) -> None:

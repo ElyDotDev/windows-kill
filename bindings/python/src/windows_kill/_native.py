@@ -691,10 +691,10 @@ def close_handle(handle: int) -> None:
     library().close_handles((ctypes.c_void_p * 1)(handle), 1)
 
 
-def duplicate_handle(handle: int) -> int:
-    """A copy of a process handle, with the same rights, for one send to hold: a close() of the original meanwhile
-    leaves it open. Closed with close_handle. OSError if Windows refuses (out of handles)."""
-    if sys.platform != "win32":  # the caller checks; this tells mypy
+@functools.cache
+def _duplicate() -> Any:
+    """kernel32's DuplicateHandle, its prototype set once. Windows only."""
+    if sys.platform != "win32":  # duplicate_handle checks; this tells mypy
         raise OSError("duplicate_handle is supported on Windows only")
     duplicate = ctypes.WinDLL("kernel32", use_last_error=True).DuplicateHandle
     pointer = ctypes.c_void_p
@@ -708,6 +708,16 @@ def duplicate_handle(handle: int) -> int:
         ctypes.c_uint32,
     ]
     duplicate.restype = ctypes.c_int
+    return duplicate
+
+
+def duplicate_handle(handle: int) -> int:
+    """A copy of a process handle, with the same rights, for one send to hold: a close() of the original meanwhile
+    leaves it open. Closed with close_handle. OSError if Windows refuses (out of handles)."""
+    if sys.platform != "win32":  # the caller checks; this tells mypy
+        raise OSError("duplicate_handle is supported on Windows only")
+    duplicate = _duplicate()
+    pointer = ctypes.c_void_p
     current = pointer(-1)  # GetCurrentProcess()'s pseudo-handle
     copy = pointer()
     if not duplicate(current, handle, current, ctypes.byref(copy), 0, 0, 2):  # 2: DUPLICATE_SAME_ACCESS

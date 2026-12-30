@@ -1001,7 +1001,7 @@ def _send(
                 if pidfd is not None:
                     os.close(pidfd)
             return result
-        copy = copy or _copy_of(target)
+        copy = copy or _copy_of(target, request)
         try:
             outcome = _native.send(
                 request.pid,
@@ -1150,7 +1150,7 @@ def kill(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    copy = _copy_of(target)  # here: with a wait the send runs on a worker thread, after a close() could come
+    copy = _copy_of(target, request)  # here: with a wait the send runs on a worker thread, after a close() could come
     result = _interruptible(
         lambda cancel: _send(target, request, cancel, copy), request.wait_ms >= 0, None if copy is None else copy.close
     )
@@ -1222,9 +1222,11 @@ class MatchedProcess:
         return f"MatchedProcess(pid={self.pid})"
 
 
-def _copy_of(target: object) -> MatchedProcess | None:
-    """A copy of a MatchedProcess for one send (see MatchedProcess._copy); None for any other target."""
-    return target._copy() if isinstance(target, MatchedProcess) else None
+def _copy_of(target: object, request: _Request) -> MatchedProcess | None:
+    """A copy of a MatchedProcess for one send (see MatchedProcess._copy); None for any other target, and for a
+    request that sends nothing through it (signal 0, a signal Windows doesn't have), so those never fail on it."""
+    sends = _IS_WINDOWS and request.wk_signal is not None and not request.exists_check
+    return target._copy() if sends and isinstance(target, MatchedProcess) else None
 
 
 def _check_search(
@@ -1607,7 +1609,7 @@ def _tree(
         checked = _check_tree(target, request)
         if isinstance(checked, KillTreeResult):
             return checked
-        copy = copy or _copy_of(target)
+        copy = copy or _copy_of(target, request)
         try:
             outcome = _native.tree(
                 request.pid,
@@ -1670,7 +1672,7 @@ def kill_tree(
     )
     # Without a wait, end_batch_prompt may still watch a skipped cmd.exe for a few seconds.
     watches = request.wait_ms >= 0 or request.end_batch_prompt
-    copy = _copy_of(target)  # as in kill
+    copy = _copy_of(target, request)  # as in kill
     result = _interruptible(
         lambda cancel: _tree(target, request, cancel, copy), watches, None if copy is None else copy.close
     )
@@ -1788,7 +1790,7 @@ async def kill_async(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    copy = _copy_of(target)  # as in kill: the send runs on a thread of its own
+    copy = _copy_of(target, request)  # as in kill: the send runs on a thread of its own
     result = await _on_own_thread(
         lambda cancel: _send(target, request, cancel, copy), None if copy is None else copy.close
     )
@@ -1831,7 +1833,7 @@ async def kill_tree_async(
     checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts
     if isinstance(checked, KillTreeResult):
         return _finish_tree(checked, reject, request.include_root)
-    copy = _copy_of(target)  # as in kill_async
+    copy = _copy_of(target, request)  # as in kill_async
     result = await _on_own_thread(
         lambda cancel: _tree(target, request, cancel, copy), None if copy is None else copy.close
     )
