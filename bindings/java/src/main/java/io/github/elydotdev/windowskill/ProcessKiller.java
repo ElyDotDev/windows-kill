@@ -254,7 +254,9 @@ public final class ProcessKiller {
         WkNative.Options o = options.raw(signal);
         WkNative.WaitOptions w = options.rawWait();
         WkNative.ProcessResult r = new WkNative.ProcessResult();
-        WkNative.lib().wk_send_wait_handle(process.handle(), sig, o, w, null, r);
+        try (MatchedProcess held = process.copy()) {
+            WkNative.lib().wk_send_wait_handle(held.handle(), sig, o, w, null, r);
+        }
         return outcome(r);
     }
 
@@ -264,7 +266,9 @@ public final class ProcessKiller {
      * @throws IllegalStateException {@code process} is closed
      */
     public static KillTreeResult killTree(MatchedProcess process, Signal signal, KillOptions options) {
-        return killTreeCall(process.pid(), process.handle(), signal, options).apply(null);
+        try (MatchedProcess held = process.copy()) {
+            return killTreeCall(held.pid(), held.handle(), signal, options).apply(null);
+        }
     }
 
     /**
