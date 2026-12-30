@@ -26,4 +26,4 @@ With [uv](https://docs.astral.sh/uv/) and a network connection (the script downl
 uv run resources/build.py
 ```
 
-It writes every SVG and PNG, but not `app-icon.ico`. That one was rendered in Chrome and checked with Windows' own icon functions, and the script's renderer smooths the corners slightly differently. After a change to the icon's measurements, `uv run resources/build.py ico` writes a new one: check it on Windows.
+It writes every SVG and PNG, but not `app-icon.ico`. That one was rendered in Chrome and checked with Windows' own icon functions, and the script's renderer smooths the corners slightly differently. After any change to how the icon looks (its measurements, colors or drawing code), `uv run resources/build.py ico` writes a new one: check it on Windows.

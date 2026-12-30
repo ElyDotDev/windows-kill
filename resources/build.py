@@ -5,7 +5,7 @@
 """Builds the icon, logos and banners in this folder.
 
 Usage: uv run resources/build.py       the SVGs and PNGs (downloads Rubik from a pinned commit; no font is stored here)
-       uv run resources/build.py ico   app-icon.ico (only after a change to SPEC: README.md says why)
+       uv run resources/build.py ico   app-icon.ico (only after a change to how the icon looks: see README.md)
 """
 
 import io
