@@ -71,8 +71,8 @@ public final class WindowsKillException extends RuntimeException {
     /**
      * What else is known about the process: for a stopped service whose status then couldn't be read, {@link
      * KillResult#forced()} tells whether its process was ended; {@link KillResult#ctrlCIgnored()} is set for a {@link
-     * Signal#INT} that failed too. Null for a tree that couldn't be listed, and for {@code exists}. Added in
-     * 4.0.0-beta.21.
+     * Signal#INT} that failed too. Null for a tree that couldn't be listed, for {@code exists}, and for a {@link
+     * MatchedProcess} whose handle Windows couldn't copy for the send (nothing was sent). Added in 4.0.0-beta.21.
      */
     public KillResult result() {
         return result;
