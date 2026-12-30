@@ -11,7 +11,7 @@ Still a beta: details may change before 4.0.0.
 - `kill` and `killTree` (Python: `kill`, `kill_tree` and their async forms) given a `MatchedProcess` send through the handle the search holds (`wk_send_wait_handle`, `wk_send_tree_handle`), as .NET, Java, Go and Rust do, instead of by its PID. Each call holds its own copy of the handle, so a `close()` while a send runs (an awaited one, or from another thread in Python) can no longer free its PID before the library has opened the process. Results and errors are the same; a closed match is still refused with nothing sent.
 
 ### Java package
-- `kill` and `killTree` given a `MatchedProcess` hold their own copy of its handle for the call, as the npm and Python packages do: a `close()` from another thread while a send runs can no longer close the handle the library is still using. Results and errors are the same; a closed match is still refused with nothing sent.
+- `kill` and `killTree` given a `MatchedProcess` hold their own copy of its handle for the call, as the npm and Python packages do: a `close()` from another thread while a send runs can no longer close the handle the library is still using. Results and errors are otherwise the same: a closed match is still refused with nothing sent, and if Windows can't copy the handle, the call throws `WindowsKillException` with `SYSTEM` and the Windows error, also with nothing sent.
 
 ### Releases
 - Building, signing and packaging are separate jobs in `release.yml`, so a signing request can wait for its manual approval longer than the 6 hours a job can run: re-running the job that collects the signed files reads the same request, with no new build. Releases are still not signed.

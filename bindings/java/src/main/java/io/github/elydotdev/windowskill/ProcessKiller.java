@@ -248,6 +248,7 @@ public final class ProcessKiller {
      * {@link #kill(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
      *
      * @throws IllegalStateException {@code process} is closed
+     * @throws WindowsKillException also, with status {@code SYSTEM} and nothing sent, if Windows can't copy the handle
      */
     public static KillResult kill(MatchedProcess process, Signal signal, KillOptions options) {
         int sig = signal.value;
@@ -264,6 +265,7 @@ public final class ProcessKiller {
      * {@link #killTree(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
      *
      * @throws IllegalStateException {@code process} is closed
+     * @throws WindowsKillException also, with status {@code SYSTEM} and nothing sent, if Windows can't copy the handle
      */
     public static KillTreeResult killTree(MatchedProcess process, Signal signal, KillOptions options) {
         try (MatchedProcess held = process.copy()) {
