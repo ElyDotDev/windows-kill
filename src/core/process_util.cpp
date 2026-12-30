@@ -147,6 +147,64 @@ std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* c
     return result;
 }
 
+namespace {
+
+/* A block read from another process, wiped when it goes: an environment can hold secrets. */
+struct WipedBlock {
+    std::vector<wchar_t> chars;
+    WipedBlock() = default;
+    WipedBlock(const WipedBlock&) = delete;
+    WipedBlock& operator=(const WipedBlock&) = delete;
+    ~WipedBlock() {
+        for (volatile wchar_t& c : chars) { /* volatile, so it isn't left out */
+            c = 0;
+        }
+    }
+};
+
+} // namespace
+
+int env_match_from(EnvLocationFn locate, ReadMemoryFn read, void* context, std::wstring_view name,
+                   std::optional<std::wstring_view> value) {
+    /*
+     * Once more if the copy fails, the size is 0 (when it can't be measured) or out of range, the copy has no \0\0, or
+     * Environment or EnvironmentSize has changed once the copy is made: a block freed, cut short or replaced by another
+     * as it was read. A block changed in place, at the same address and with the same size, isn't seen: a copy that is
+     * well formed but mixes the block before and after a change is taken as it is. That affects only whether it
+     * matches, never memory safety, as every read is bounded.
+     */
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        std::uintptr_t environment = 0;
+        std::size_t stated = 0; /* EnvironmentSize */
+        if (!locate(context, environment, stated)) {
+            return -1;
+        }
+        const std::size_t size =
+            stated == 0 && environment != 0 ? measure_env_block(environment, read, context) : stated;
+        if (environment == 0 || size < 2 * sizeof(wchar_t) || size > kEnvironmentCap) {
+            continue;
+        }
+        WipedBlock block;
+        block.chars.resize(size / sizeof(wchar_t));
+        if (!read(context, environment, block.chars.data(), block.chars.size() * sizeof(wchar_t))) {
+            continue;
+        }
+        std::uintptr_t environment_after = 0;
+        std::size_t stated_after = 0;
+        if (!locate(context, environment_after, stated_after)) {
+            return -1;
+        }
+        if (environment_after != environment || stated_after != stated) {
+            continue;
+        }
+        const int found = env_block_match(block.chars.data(), block.chars.size(), name, value);
+        if (found >= 0) {
+            return found;
+        }
+    }
+    return -1;
+}
+
 } // namespace wk::core
 
 #if defined(_WIN32)
@@ -586,89 +644,63 @@ constexpr std::uintptr_t kEnvironmentSize64 = 0x3F0;
 constexpr std::uintptr_t kEnvironment32 = 0x48;
 constexpr std::uintptr_t kEnvironmentSize32 = 0x290;
 
-/* A block read from another process, wiped when it goes: an environment can hold secrets. */
-struct WipedBlock {
-    std::vector<wchar_t> chars;
-    WipedBlock() = default;
-    WipedBlock(const WipedBlock&) = delete;
-    WipedBlock& operator=(const WipedBlock&) = delete;
-    ~WipedBlock() { SecureZeroMemory(chars.data(), chars.size() * sizeof(wchar_t)); }
+/* The process environment_match reads, as the context of env_match_from's callbacks. */
+struct EnvTarget {
+    HANDLE handle;
+    NtQueryInformationProcessFn query;
+    bool wow64; /* a 32-bit process of this 64-bit one */
 };
 
-/* ReadMemoryFn for measure_env_block: `bytes` bytes of the process `context` at `at`, all of them or false. */
+/* EnvLocationFn: Environment and EnvironmentSize of the EnvTarget `context`, from its PEB's process parameters. */
+bool locate_env(void* context, std::uintptr_t& environment, std::size_t& size) {
+    const EnvTarget& target = *static_cast<const EnvTarget*>(context);
+    constexpr bool wide = sizeof(void*) == 8;
+    if (target.wow64) {
+        /* A 32-bit process of this 64-bit one: its 32-bit PEB and parameters, which its own code uses. */
+        ULONG_PTR peb32 = 0;
+        std::uint32_t parameters = 0;
+        std::uint32_t environment32 = 0;
+        std::uint32_t size32 = 0;
+        if (target.query(target.handle, kProcessWow64Information, &peb32, sizeof(peb32), nullptr) < 0 ||
+            !read_remote(target.handle, peb32 + kPebParameters32, parameters) ||
+            !read_remote(target.handle, std::uintptr_t{parameters} + kEnvironment32, environment32) ||
+            !read_remote(target.handle, std::uintptr_t{parameters} + kEnvironmentSize32, size32)) {
+            return false;
+        }
+        environment = environment32;
+        size = size32;
+        return true;
+    }
+    /* The same pointer size (x64, ARM64 and x64 emulated on ARM64 share the 64-bit layout). */
+    ProcessBasicInformation info{};
+    std::uintptr_t parameters = 0;
+    return target.query(target.handle, kProcessBasicInformation, &info, sizeof(info), nullptr) >= 0 &&
+           read_remote(target.handle,
+                       reinterpret_cast<std::uintptr_t>(info.peb) + (wide ? kPebParameters64 : kPebParameters32),
+                       parameters) &&
+           read_remote(target.handle, parameters + (wide ? kEnvironment64 : kEnvironment32), environment) &&
+           read_remote(target.handle, parameters + (wide ? kEnvironmentSize64 : kEnvironmentSize32), size);
+}
+
+/* ReadMemoryFn: `bytes` bytes of the EnvTarget `context` at `at`, all of them or false. */
 bool read_whole(void* context, std::uintptr_t at, void* into, std::size_t bytes) {
     SIZE_T read = 0;
-    return ReadProcessMemory(static_cast<HANDLE>(context), reinterpret_cast<LPCVOID>(at), into, bytes, &read) &&
+    return ReadProcessMemory(static_cast<const EnvTarget*>(context)->handle, reinterpret_cast<LPCVOID>(at), into, bytes,
+                             &read) &&
            read == bytes;
 }
 
 } // namespace
 
 int environment_match(void* process, std::wstring_view name, std::optional<std::wstring_view> value) {
-    const HANDLE handle = static_cast<HANDLE>(process);
-    const NtQueryInformationProcessFn query = query_process_fn();
-    if (query == nullptr || self_is_wow64()) {
+    EnvTarget target{static_cast<HANDLE>(process), query_process_fn(), false};
+    if (target.query == nullptr || self_is_wow64()) {
         return -1; /* a 32-bit process on 64-bit Windows can't read a 64-bit one (wk_open_matching refuses first) */
     }
-    constexpr bool wide = sizeof(void*) == 8;
-    bool wow64_target = false; /* a 32-bit process of this 64-bit one */
-    if constexpr (wide) {
-        wow64_target = process_is_wow64(process);
+    if constexpr (sizeof(void*) == 8) {
+        target.wow64 = process_is_wow64(process);
     }
-    /*
-     * Once more if a read fails, the size is 0 (when it can't be measured) or out of range, or the copy has no \0\0: a
-     * block freed or cut short as it was read. A copy that is well formed but mixes the block before and after a change
-     * is taken as it is: that affects only whether it matches, never memory safety, as every read is bounded.
-     */
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        std::uintptr_t environment = 0;
-        std::size_t size = 0;
-        if (wow64_target) {
-            /* A 32-bit process of this 64-bit one: its 32-bit PEB and parameters, which its own code uses. */
-            ULONG_PTR peb32 = 0;
-            std::uint32_t parameters = 0;
-            std::uint32_t environment32 = 0;
-            std::uint32_t size32 = 0;
-            if (query(handle, kProcessWow64Information, &peb32, sizeof(peb32), nullptr) < 0 ||
-                !read_remote(handle, peb32 + kPebParameters32, parameters) ||
-                !read_remote(handle, std::uintptr_t{parameters} + kEnvironment32, environment32) ||
-                !read_remote(handle, std::uintptr_t{parameters} + kEnvironmentSize32, size32)) {
-                return -1;
-            }
-            environment = environment32;
-            size = size32;
-        } else {
-            /* The same pointer size (x64, ARM64 and x64 emulated on ARM64 share the 64-bit layout). */
-            ProcessBasicInformation info{};
-            std::uintptr_t parameters = 0;
-            if (query(handle, kProcessBasicInformation, &info, sizeof(info), nullptr) < 0 ||
-                !read_remote(handle,
-                             reinterpret_cast<std::uintptr_t>(info.peb) + (wide ? kPebParameters64 : kPebParameters32),
-                             parameters) ||
-                !read_remote(handle, parameters + (wide ? kEnvironment64 : kEnvironment32), environment) ||
-                !read_remote(handle, parameters + (wide ? kEnvironmentSize64 : kEnvironmentSize32), size)) {
-                return -1;
-            }
-        }
-        if (size == 0 && environment != 0) {
-            size = measure_env_block(environment, read_whole, handle);
-        }
-        if (environment == 0 || size < 2 * sizeof(wchar_t) || size > kEnvironmentCap) {
-            continue;
-        }
-        WipedBlock block;
-        block.chars.resize(size / sizeof(wchar_t));
-        SIZE_T read = 0;
-        if (ReadProcessMemory(handle, reinterpret_cast<LPCVOID>(environment), block.chars.data(),
-                              block.chars.size() * sizeof(wchar_t), &read) &&
-            read == block.chars.size() * sizeof(wchar_t)) {
-            const int found = env_block_match(block.chars.data(), block.chars.size(), name, value);
-            if (found >= 0) {
-                return found;
-            }
-        }
-    }
-    return -1;
+    return env_match_from(locate_env, read_whole, &target, name, value);
 }
 
 std::uint32_t parent_pid(void* process) {
