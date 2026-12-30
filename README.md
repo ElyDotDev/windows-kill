@@ -39,7 +39,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
 
-4.0.0 is in beta (4.0.0-beta.24), so details may still change before the final release.
+4.0.0 is in beta (4.0.0-beta.25), so details may still change before the final release.
 
 **Why the releases go from beta.8 to beta.20:** we had said that releases from beta.9 on would be code-signed. Signing isn't ready yet, so we didn't publish beta.9 to beta.19. Beta.20 includes everything in them, and it isn't signed either; see the [code signing policy](#code-signing-policy).
 
@@ -207,7 +207,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_check_options` checks a send's options as the send itself does, with the same code, and sends nothing: `close_end_ms` only with `WK_SIGCLOSE`, no `force_after_ms` with `WK_SIGKILL`, a wait not less than `force_after_ms`, the tree flags only for a tree, and no `close_end_ms` or `WK_FLAG_ALLOW_CONSOLE_WIDE` for one. It says which rule is broken (`WK_OPTION_*`) and the wait the send would use (`force_after_ms` + 5000 when only that is given). It works off Windows too. The packages whose `explain` takes the send's options call it first, so `explain` refuses what the send would refuse. Added in 4.0.0-beta.24.
 - `wk_status_name`, `wk_reason_name`, `wk_signal_name` and `wk_method_name` give the names the command line's `--json` and the packages use (`no-such-process`, `flag-required`, `SIGINT`, `kernel32`), `wk_signal_from_name` and `wk_method_from_name` read them as the command line does (`INT`, `sigint` and `2` are all `WK_SIGINT`), and `wk_exit_code` gives the command line's exit code for a status.
 - `wk_check_not_protected` refuses a list of PIDs found some other way (read from a file, say) if it holds the caller, one of its ancestors, 0 or 4, as a search does; the command line's `-` (PIDs from stdin) uses it. `wk_check_helper_dir` says whether `wk_set_helper_dir` would take a folder, without setting it.
-- `wk_version_string()` returns the version, such as `4.0.0-beta.24`.
+- `wk_version_string()` returns the version, such as `4.0.0-beta.25`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
 
