@@ -21,7 +21,7 @@ Each step is a job of its own, and hands its files on as GitHub artifacts of the
 2. **Submit the files to SignPath** (`submit-signing`): `signpath/github-action-submit-signing-request`
    submits `unsigned`, and the job ends once SignPath has downloaded it. It doesn't wait for the signing. Its
    log and a notice on the run link to the request.
-3. **Collect the signed files** (`collect-signed`): `scripts/signing-request.sh` waits up to 5.5 hours for
+3. **Collect the signed files** (`collect-signed`): `scripts/signing-request.sh` waits up to 5 hours for
    the request, then uploads the signed files as the artifact `signed`.
 4. **Package and draft the release** (`release`): `scripts/signing.ps1 -Apply` checks that every signed file
    has a valid Authenticode signature, copies them over the build, and refreshes the copies made from them
@@ -34,7 +34,7 @@ With signing off, the jobs in steps 2 and 3 run and do nothing, and the build is
 With the `release-signing` policy, every request waits for a manual approval on signpath.io. Check there that it
 comes from the release's tag and this workflow's run, then approve it.
 
-- **Approved within 5.5 hours:** the release goes on by itself.
+- **Approved within 5 hours:** the release goes on by itself.
 - **Later:** *Collect the signed files* fails, as a job on a GitHub-hosted runner can't run for more than 6
   hours. Approve the request, then use **Re-run failed jobs** on the run. The job reads the same request
   again: no new build, no new request, no new approval. GitHub allows this for 30 days after the run started.

@@ -239,7 +239,7 @@ jobs:
       - name: Wait until SignPath has the files
         if: needs.build.outputs.sign == 'true'
         continue-on-error: true
-        timeout-minutes: 20 # a stalled status call can outlast the script's 900 seconds
+        timeout-minutes: 20 # a stalled status call can outlast the script's 900 seconds; collect-signed reports it
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -253,7 +253,7 @@ jobs:
     name: Collect the signed files
     needs: [build, submit-signing]
     runs-on: ubuntu-latest
-    timeout-minutes: 355 # GitHub ends a job at 360; the wait below stops at 330
+    timeout-minutes: 355 # GitHub ends a job at 360; the wait below stops at 300, or 326 if SignPath stalls
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -268,7 +268,7 @@ jobs:
           SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           REQUEST_ID: ${{ needs.submit-signing.outputs.request-id }}
         run: |
-          scripts/signing-request.sh signed "$REQUEST_ID" 19800 "$RUNNER_TEMP/signed.zip"
+          scripts/signing-request.sh signed "$REQUEST_ID" 18000 "$RUNNER_TEMP/signed.zip"
           unzip "$RUNNER_TEMP/signed.zip" -d signed
       - name: Upload the signed files
         if: needs.build.outputs.sign == 'true'

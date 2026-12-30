@@ -49,16 +49,17 @@ fi
 url="https://app.signpath.io/Api/v1/${SIGNPATH_ORGANIZATION_ID:?}/SigningRequests/$id"
 : "${SIGNPATH_API_TOKEN:?}"
 
-# The token goes in on stdin: a process's arguments are visible to others.
+# The token goes in on stdin: a process's arguments are visible to others. A call can take 15 minutes with its retries
+# (a status call 11), which the workflow's time limits allow for.
 get() {
-    curl -fsSL --proto '=https' --retry 8 --retry-all-errors --max-time 300 -H @- "$@" <<<"Authorization: Bearer $SIGNPATH_API_TOKEN"
+    curl -fsSL --proto '=https' --retry 8 --retry-all-errors --retry-max-time 600 --max-time 300 -H @- "$@" <<<"Authorization: Bearer $SIGNPATH_API_TOKEN"
 }
 
 last=''
 reply=$(mktemp) # a file, not stdout: curl's retry would add to the part of a reply it already wrote there
 trap 'rm -f "$reply"' EXIT
 while :; do
-    get -o "$reply" "$url/Status"
+    get --max-time 60 -o "$reply" "$url/Status"
     status=$(jq -r '.status // ""' "$reply")
     workflow=$(jq -r '.workflowStatus // ""' "$reply")
     [[ "$status $workflow" == "$last" ]] || echo "$(date -u +%H:%M:%S) $status ($workflow)"
