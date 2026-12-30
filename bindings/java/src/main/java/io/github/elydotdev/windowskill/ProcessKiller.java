@@ -248,13 +248,16 @@ public final class ProcessKiller {
      * {@link #kill(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
      *
      * @throws IllegalStateException {@code process} is closed
+     * @throws WindowsKillException also, with status {@code SYSTEM} and nothing sent, if Windows can't copy the handle
      */
     public static KillResult kill(MatchedProcess process, Signal signal, KillOptions options) {
         int sig = signal.value;
         WkNative.Options o = options.raw(signal);
         WkNative.WaitOptions w = options.rawWait();
         WkNative.ProcessResult r = new WkNative.ProcessResult();
-        WkNative.lib().wk_send_wait_handle(process.handle(), sig, o, w, null, r);
+        try (MatchedProcess held = process.copy()) {
+            WkNative.lib().wk_send_wait_handle(held.handle(), sig, o, w, null, r);
+        }
         return outcome(r);
     }
 
@@ -262,9 +265,12 @@ public final class ProcessKiller {
      * {@link #killTree(long, Signal, KillOptions)} through the handle {@link #find} holds. Added in 4.0.0-beta.24.
      *
      * @throws IllegalStateException {@code process} is closed
+     * @throws WindowsKillException also, with status {@code SYSTEM} and nothing sent, if Windows can't copy the handle
      */
     public static KillTreeResult killTree(MatchedProcess process, Signal signal, KillOptions options) {
-        return killTreeCall(process.pid(), process.handle(), signal, options).apply(null);
+        try (MatchedProcess held = process.copy()) {
+            return killTreeCall(held.pid(), held.handle(), signal, options).apply(null);
+        }
     }
 
     /**
