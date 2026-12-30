@@ -1097,7 +1097,7 @@ async function sendAsync(
   }
   const outcome = await cancelable(
     loadNative().send(
-      request.pid,
+      nativeTarget(target, request.pid),
       request.wkSignal,
       request.methods,
       request.flags,
@@ -1140,7 +1140,7 @@ function sendBlocking(target: KillTarget, signal: KillSignal, options: KillSyncO
     request,
     traced(
       loadNative().send(
-        request.pid,
+        nativeTarget(target, request.pid),
         request.wkSignal,
         request.methods,
         request.flags,
@@ -1479,7 +1479,7 @@ export async function killTree(
   }
   const tree = await cancelable(
     loadNative().tree(
-      request.pid,
+      nativeTarget(target, request.pid),
       wkSignal,
       request.methods,
       request.flags,
@@ -1510,7 +1510,7 @@ export function killTreeSync(
   }
   const tree = traced(
     loadNative().tree(
-      request.pid,
+      nativeTarget(target, request.pid),
       wkSignal,
       request.methods,
       request.flags,
@@ -1557,14 +1557,22 @@ export interface ProcessMatch {
   allowUnknownAncestors?: boolean | undefined;
 }
 
+/** A MatchedProcess's held handle, for the native send; undefined once closed. */
+let heldBy: (process: MatchedProcess) => object | undefined;
+
 /**
  * A process find found, held open: while it is, its PID can't go to another process, so kill, killTree and explain
- * given it reach the process that was found. close() it when done; pid is undefined from then on. Added in
- * 4.0.0-beta.24.
+ * given it reach the process that was found. kill and killTree send through the handle (since 4.0.0-beta.25), which
+ * a call under way keeps holding until it ends, even if close() is called meanwhile. close() it when done; pid is
+ * undefined from then on. Added in 4.0.0-beta.24.
  */
 export class MatchedProcess {
   readonly #pid: number;
   #held: object | undefined;
+
+  static {
+    heldBy = (process) => process.#held;
+  }
 
   /** @internal The package creates these. */
   constructor(pid: number, held: object) {
@@ -1583,6 +1591,14 @@ export class MatchedProcess {
       loadNative().closeMatched(held);
     }
   }
+}
+
+/**
+ * What the native send and tree take: a MatchedProcess's held handle, which the addon duplicates for the call (so a
+ * close() while it runs changes nothing), or else the PID.
+ */
+function nativeTarget(target: KillTarget, pid: number): number | object {
+  return (target instanceof MatchedProcess ? heldBy(target) : undefined) ?? pid;
 }
 
 function searchText(
