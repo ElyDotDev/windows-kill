@@ -217,7 +217,7 @@ function withAddon(members, body) {
     fs.existsSync = () => true;
     syncBuiltinESMExports();
     Module._load = () => addon;
-    const { explain, kill, killSync, killTree, killTreeSync, stopServiceSync } = await import('windows-kill');
+    const { explain, find, kill, killSync, killTree, killTreeSync, stopServiceSync } = await import('windows-kill');
     ${body}`;
   const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
@@ -306,6 +306,59 @@ test('a tree entry for no process keeps PID 0', () => {
         '(win32 error 1223)',
       noSuchPid, // a single send falls back to the PID it was given
     ],
+    stderr,
+  );
+});
+
+test('a MatchedProcess is sent through its held handle, explained by its PID, and refused once closed', () => {
+  // The stand-in records what each native call was given as its target: the held object, or a PID.
+  const { stdout, stderr } = withAddon(
+    `find: () => ({ status: 0, unopened: 0, processes: [{ pid: 8, held }] }),
+    closeMatched: (h) => calls.push(['closeMatched', h === held]),
+    send: (target, ...args) => answer('send', target, args[6], { pid: 8, skipped: false, status: 0, method: 1, win32Error: 0, reason: 0, notes: 0, exited: -1, forced: false }),
+    tree: (target, ...args) => answer('tree', target, args[6], { status: 0, win32Error: 0, unopened: 0, ok: true, entries: [
+      { pid: 8, skipped: false, status: 0, method: 1, win32Error: 0, reason: 0, notes: 0, exited: -1, forced: false },
+    ] }),
+    explain: (target) => (calls.push(['explain', target]), { status: 0, method: 1, win32Error: 0, reason: 0, notes: 0,
+      machine: 0, subsystem: 3, ignoresCtrlC: 0, othersOnConsole: 0,
+      kernel32: { check: 1, reason: 0, win32Error: 0 }, helper: { check: 0, reason: 0, win32Error: 0 },
+      window: { check: 0, reason: 0, win32Error: 0 }, terminate: { check: 0, reason: 0, win32Error: 0 } })`,
+    `
+    var held = {};
+    var calls = [];
+    function answer(name, target, async, outcome) {
+      calls.push([name, target === held ? 'held' : target]);
+      return async ? Object.assign(Promise.resolve(outcome), { cancel() {} }) : outcome;
+    }
+    const [match] = find({ commandLine: 'x' });
+    const results = [
+      killSync(match, 'SIGINT').pid,
+      (await kill(match, 'SIGINT')).pid,
+      killTreeSync(match, 'SIGINT').pid,
+      (await killTree(match, 'SIGINT')).pid,
+      explain(match, 'SIGINT').pid,
+      killSync({ pid: 8 }, 'SIGINT').pid,
+    ];
+    match.close();
+    for (const call of [() => killSync(match, 'SIGINT'), () => kill(match, 'SIGINT'), () => killTree(match, 'SIGINT')]) {
+      results.push(await Promise.resolve().then(call).then(() => 'sent', (error) => error.code));
+    }
+    console.log(JSON.stringify({ calls, results }));`,
+  );
+  assert.deepEqual(
+    JSON.parse(stdout || 'null'),
+    {
+      calls: [
+        ['send', 'held'],
+        ['send', 'held'],
+        ['tree', 'held'],
+        ['tree', 'held'],
+        ['explain', 8], // wk_explain has no handle form: the held PID is still the process's
+        ['send', 8],
+        ['closeMatched', true],
+      ],
+      results: [8, 8, 8, 8, 8, 8, 'ERR_INVALID_ARG_TYPE', 'ERR_INVALID_ARG_TYPE', 'ERR_INVALID_ARG_TYPE'],
+    },
     stderr,
   );
 });

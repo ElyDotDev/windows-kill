@@ -543,6 +543,31 @@ def test_find_and_kill_matching_reach_only_the_processes_started_here(pids: list
         wk.kill_matching("SIGKILL", command_line=token)
 
 
+def test_kill_and_kill_tree_send_through_a_matched_process(pids: list[int]) -> None:
+    token = f"wk-held-{os.getpid()}-{time.monotonic_ns()}"
+    for _ in range(2):
+        process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+        pids.append(process.pid)
+    found = sorted(wk.find(command_line=token), key=lambda p: p.pid or 0)
+    assert [p.pid for p in found] == sorted(pids)
+    first, second = found
+    with first, second:
+        pid = first.pid
+        result = asyncio.run(wk.kill_async(first, "SIGKILL", wait=10))
+        assert (result.ok, result.pid, result.exited) == (True, pid, True)
+        assert wk.kill(first, "SIGKILL", reject=False).status == "no-such-process", "exited, and still held"
+
+        root = second.pid
+        tree = wk.kill_tree(second, "SIGKILL", wait=10)
+        assert tree.ok
+        assert (tree.pid, [e.pid for e in tree.processes]) == (root, [root])
+        # The root has exited, but the match still holds it: its entry says so, and nothing goes to another process.
+        again = wk.kill_tree(second, "SIGKILL", reject=False)
+        assert [(e.pid, e.status) for e in again.processes] == [(root, "no-such-process")]
+    with pytest.raises(TypeError, match="no pid"):
+        wk.kill(first, "SIGKILL")
+
+
 def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None:
     """python -m windows_kill with a search and with -, on processes started here only (a token in their command
     lines; the search skips the command itself, whose command line holds it too)."""

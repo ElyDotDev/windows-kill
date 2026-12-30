@@ -976,39 +976,48 @@ def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
 # ---- The API ------------------------------------------------------------------------------------------
 
 
-def _send(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillResult:
-    if request.unsupported:  # wrong arguments first, then the process: the library's order
-        return _plain_result(request, "invalid-argument", None)
-    if _has_exited(target):
-        return _plain_result(request, "no-such-process", None)
-    if request.exists_check:
-        return _from_native(request, _native.exists(request.pid))
-    if request.wk_signal is None:
-        try:
-            pidfd = _open_pidfd(target, request.pid) if request.wait_ms >= 0 else None
-        except ProcessLookupError:
+def _send(
+    target: object, request: _Request, cancel: _native.Cancel | None = None, copy: MatchedProcess | None = None
+) -> KillResult:
+    """copy: _copy_of(target), made by the caller before it hands this to another thread; closed here. Else made
+    here (Python's windows-kill command, by PID)."""
+    with copy or contextlib.nullcontext():
+        if request.unsupported:  # wrong arguments first, then the process: the library's order
+            return _plain_result(request, "invalid-argument", None)
+        if _has_exited(target):
             return _plain_result(request, "no-such-process", None)
+        if request.exists_check:
+            return _from_native(request, _native.exists(request.pid))
+        if request.wk_signal is None:
+            try:
+                pidfd = _open_pidfd(target, request.pid) if request.wait_ms >= 0 else None
+            except ProcessLookupError:
+                return _plain_result(request, "no-such-process", None)
+            try:
+                result = _via_os_kill(request, pidfd)
+                if result.ok and request.wait_ms >= 0:
+                    result = _finish_off_windows(target, request, result, cancel, pidfd)
+            finally:
+                if pidfd is not None:
+                    os.close(pidfd)
+            return result
+        copy = copy or _copy_of(target, request)
         try:
-            result = _via_os_kill(request, pidfd)
-            if result.ok and request.wait_ms >= 0:
-                result = _finish_off_windows(target, request, result, cancel, pidfd)
+            outcome = _native.send(
+                request.pid,
+                request.wk_signal,
+                request.methods,
+                request.flags,
+                request.close_end_ms,
+                request.wait_ms,
+                request.force_after_ms,
+                cancel,
+                copy._handle if copy else None,
+            )
         finally:
-            if pidfd is not None:
-                os.close(pidfd)
-        return result
-    return _from_native(
-        request,
-        _native.send(
-            request.pid,
-            request.wk_signal,
-            request.methods,
-            request.flags,
-            request.close_end_ms,
-            request.wait_ms,
-            request.force_after_ms,
-            cancel,
-        ),
-    )
+            if copy is not None:
+                copy.close()
+        return _from_native(request, outcome)
 
 
 _log = logging.getLogger("windows_kill")
@@ -1037,14 +1046,22 @@ def _finish(result: KillResult, reject: bool) -> KillResult:
     return result
 
 
-def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _T:
+def _interruptible(
+    run: Callable[[_native.Cancel | None], _T], waits: bool, unused: Callable[[], object] | None = None
+) -> _T:
     """run(cancel), where Ctrl+C can end its wait. On Windows the wait is one native call, during which Python
     can't raise KeyboardInterrupt: so it runs on a worker thread while this one waits in short slices, and an
     exception here (Ctrl+C) sets cancel, which ends the wait at once (nothing is forced after it), then goes on.
-    Without a wait, or off Windows (where the wait is Python's own), run(None) here."""
+    Without a wait, or off Windows (where the wait is Python's own), run(None) here. unused() if run never runs
+    (Ctrl+C before it began): it frees what was made for run."""
     if not (_IS_WINDOWS and waits):
         return run(None)
-    cancel = _native.Cancel()
+    try:
+        cancel = _native.Cancel()
+    except BaseException:
+        if unused is not None:
+            unused()
+        raise
     outcome: list[Any] = []
     done = threading.Event()
     started = threading.Event()
@@ -1057,6 +1074,8 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
         try:
             if not cancel.flag.is_set():  # Ctrl+C came before it began: nothing is sent
                 outcome.append((run(cancel), None))
+            elif unused is not None:
+                unused()
         except BaseException as caught:  # noqa: BLE001 - re-raised in the calling thread
             outcome.append((None, caught))
         finally:
@@ -1075,6 +1094,8 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
             aborted = True
             started.set()
             cancel.close()
+            if unused is not None:
+                unused()
             raise
         cancel.set()
         started.set()  # again: Ctrl+C inside the first set() can come before it woke the worker
@@ -1129,7 +1150,11 @@ def kill(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    return _finish(_interruptible(lambda cancel: _send(target, request, cancel), request.wait_ms >= 0), reject)
+    copy = _copy_of(target, request)  # here: with a wait the send runs on a worker thread, after a close() could come
+    result = _interruptible(
+        lambda cancel: _send(target, request, cancel, copy), request.wait_ms >= 0, None if copy is None else copy.close
+    )
+    return _finish(result, reject)
 
 
 def exists(target: KillTarget) -> bool:
@@ -1154,21 +1179,32 @@ def exists(target: KillTarget) -> bool:
 
 class MatchedProcess:
     """A process find() found, held open: while it is, its PID can't go to another process, so kill(),
-    kill_tree() and explain() given it reach the process that was found. close() it, or use it in a with
-    block, when done; pid is None from then on. Added in 4.0.0b24."""
+    kill_tree() and explain() given it reach the process that was found. kill() and kill_tree() send through the
+    handle (since 4.0.0b25), which a call under way keeps holding until it ends, even if close() is called
+    meanwhile. close() it, or use it in a with block, when done; pid is None from then on. Added in 4.0.0b24."""
 
-    __slots__ = ("_handle", "_pid")
+    __slots__ = ("_handle", "_lock", "_pid")
 
     def __init__(self, pid: int, handle: int) -> None:
         self._pid = pid
         self._handle = handle
+        self._lock = threading.Lock()
 
     @property
     def pid(self) -> int | None:
         return self._pid if self._handle else None
 
+    def _copy(self) -> MatchedProcess:
+        """A copy, with a handle of its own, for one send to hold and close: a close() of this one meanwhile leaves
+        the process held. Under the lock, so the handle copied is never one close() has just closed."""
+        with self._lock:
+            if not self._handle:
+                raise TypeError("The target has no pid (a process that failed to start?)")
+            return MatchedProcess(self._pid, _native.duplicate_handle(self._handle))
+
     def close(self) -> None:
-        handle, self._handle = self._handle, 0
+        with self._lock:
+            handle, self._handle = self._handle, 0
         if handle:
             _native.close_handle(handle)
 
@@ -1184,6 +1220,13 @@ class MatchedProcess:
 
     def __repr__(self) -> str:
         return f"MatchedProcess(pid={self.pid})"
+
+
+def _copy_of(target: object, request: _Request) -> MatchedProcess | None:
+    """A copy of a MatchedProcess for one send (see MatchedProcess._copy); None for any other target, and for a
+    request that sends nothing through it (signal 0, a signal Windows doesn't have), so those never fail on it."""
+    sends = _IS_WINDOWS and request.wk_signal is not None and not request.exists_check
+    return target._copy() if sends and isinstance(target, MatchedProcess) else None
 
 
 def _check_search(
@@ -1558,22 +1601,32 @@ def _finish_tree(result: KillTreeResult, reject: bool, include_root: bool) -> Ki
     return result
 
 
-def _tree(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillTreeResult:
-    checked = _check_tree(target, request)
-    if isinstance(checked, KillTreeResult):
-        return checked
-    outcome = _native.tree(
-        request.pid,
-        checked,
-        request.methods,
-        request.flags,
-        request.include_root,
-        request.wait_ms,
-        request.force_after_ms,
-        cancel,
-        request.end_batch_prompt,
-    )
-    return _from_native_tree(request, outcome)
+def _tree(
+    target: object, request: _Request, cancel: _native.Cancel | None = None, copy: MatchedProcess | None = None
+) -> KillTreeResult:
+    """copy: as for _send."""
+    with copy or contextlib.nullcontext():
+        checked = _check_tree(target, request)
+        if isinstance(checked, KillTreeResult):
+            return checked
+        copy = copy or _copy_of(target, request)
+        try:
+            outcome = _native.tree(
+                request.pid,
+                checked,
+                request.methods,
+                request.flags,
+                request.include_root,
+                request.wait_ms,
+                request.force_after_ms,
+                cancel,
+                request.end_batch_prompt,
+                copy._handle if copy else None,
+            )
+        finally:
+            if copy is not None:
+                copy.close()
+        return _from_native_tree(request, outcome)
 
 
 def kill_tree(
@@ -1619,7 +1672,10 @@ def kill_tree(
     )
     # Without a wait, end_batch_prompt may still watch a skipped cmd.exe for a few seconds.
     watches = request.wait_ms >= 0 or request.end_batch_prompt
-    result = _interruptible(lambda cancel: _tree(target, request, cancel), watches)
+    copy = _copy_of(target, request)  # as in kill
+    result = _interruptible(
+        lambda cancel: _tree(target, request, cancel, copy), watches, None if copy is None else copy.close
+    )
     return _finish_tree(result, reject, request.include_root)
 
 
@@ -1639,12 +1695,18 @@ class _CancellingFuture(asyncio.Future):  # type: ignore[type-arg]
         return super().cancel(msg=msg)
 
 
-async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
+async def _on_own_thread(run: Callable[[_native.Cancel], _T], unused: Callable[[], object] | None = None) -> _T:
     """run(cancel) on a thread of its own, awaited: a long wait never holds up the event loop or its executor.
     Cancelling the awaiting task sets cancel, which ends the thread's wait at once (nothing is forced after
-    it); the signal, once sent, can't be taken back. The thread is not a daemon."""
+    it); the signal, once sent, can't be taken back. The thread is not a daemon. unused() if run never runs
+    (cancelled before it began, or the thread didn't start), as for _interruptible."""
     loop = asyncio.get_running_loop()
-    cancel = _native.Cancel()
+    try:
+        cancel = _native.Cancel()
+    except BaseException:
+        if unused is not None:
+            unused()
+        raise
     future: asyncio.Future[_T] = _CancellingFuture(cancel, loop)
 
     def settle(value: _T | None, error: BaseException | None) -> None:
@@ -1667,6 +1729,8 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
         try:
             if not cancel.flag.is_set():  # cancelled before it began: nothing is sent
                 value = run(cancel)
+            elif unused is not None:
+                unused()
         except BaseException as caught:  # noqa: BLE001 - handed to the awaiting coroutine
             error = caught
         finally:
@@ -1682,6 +1746,8 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
             aborted = True
             started.set()
             cancel.close()
+            if unused is not None:
+                unused()
         raise
     try:
         return await future
@@ -1724,7 +1790,10 @@ async def kill_async(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    result = await _on_own_thread(lambda cancel: _send(target, request, cancel))
+    copy = _copy_of(target, request)  # as in kill: the send runs on a thread of its own
+    result = await _on_own_thread(
+        lambda cancel: _send(target, request, cancel, copy), None if copy is None else copy.close
+    )
     return _finish(result, reject)
 
 
@@ -1764,7 +1833,10 @@ async def kill_tree_async(
     checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts
     if isinstance(checked, KillTreeResult):
         return _finish_tree(checked, reject, request.include_root)
-    result = await _on_own_thread(lambda cancel: _tree(target, request, cancel))
+    copy = _copy_of(target, request)  # as in kill_async
+    result = await _on_own_thread(
+        lambda cancel: _tree(target, request, cancel, copy), None if copy is None else copy.close
+    )
     return _finish_tree(result, reject, request.include_root)
 
 
