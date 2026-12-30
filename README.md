@@ -18,7 +18,7 @@ windows-kill -SIGINT 4320
 
 ```bash
 windows-kill -SIGINT 4320                                      # Ctrl+C to one process
-windows-kill -SIGINT --tree --force-after=5000 4320            # a whole `npm run` tree; end what is left after 5 s
+windows-kill -SIGINT --tree --force-after=5000 4320            # a whole `npm run` tree; after 5 s, end those that got it and still run
 windows-kill -SIGINT --port=3000                               # whatever listens on TCP port 3000
 windows-kill -SIGINT --name=node.exe --all                     # every node.exe
 windows-kill -SIGTERM --wait=10000 --force-after=8000 4320     # ask an app to close, end it after 8 s
