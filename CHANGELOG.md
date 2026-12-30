@@ -10,6 +10,9 @@ Still a beta: details may change before 4.0.0.
 ### Releases
 - Building, signing and packaging are separate jobs in `release.yml`, so a signing request can wait for its manual approval longer than the 6 hours a job can run: re-running the job that collects the signed files reads the same request, with no new build. Releases are still not signed.
 
+### Project
+- New icon and logo: `windows-kill.exe` and the helper programs carry the new icon, and the README, the Chocolatey package and `resources/` use the new design. The old banners are gone.
+
 ## 4.0.0-beta.24
 
 Still a beta: details may change before 4.0.0.

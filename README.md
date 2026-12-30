@@ -1,5 +1,8 @@
 # windows-kill
-![windows-kill – Send signal to process by PID in Windows, like POSIX kill](resources/windows-kill-big-banner.png?raw=true "windows-kill – Send signal to process by PID in Windows, like POSIX kill")
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="resources/header-dark.svg">
+  <img alt="windows-kill – Send signal to process by PID in Windows, like POSIX kill" src="resources/header-light.svg">
+</picture>
 
 ### Send signal to process by PID in Windows, like POSIX kill
 
