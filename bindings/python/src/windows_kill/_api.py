@@ -976,43 +976,47 @@ def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
 # ---- The API ------------------------------------------------------------------------------------------
 
 
-def _send(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillResult:
-    if request.unsupported:  # wrong arguments first, then the process: the library's order
-        return _plain_result(request, "invalid-argument", None)
-    if _has_exited(target):
-        return _plain_result(request, "no-such-process", None)
-    if request.exists_check:
-        return _from_native(request, _native.exists(request.pid))
-    if request.wk_signal is None:
-        try:
-            pidfd = _open_pidfd(target, request.pid) if request.wait_ms >= 0 else None
-        except ProcessLookupError:
+def _send(
+    target: object, request: _Request, cancel: _native.Cancel | None = None, copy: MatchedProcess | None = None
+) -> KillResult:
+    """copy: _copy_of(target), made by a caller that runs this on another thread; closed here. Else made here."""
+    with copy or contextlib.nullcontext():
+        if request.unsupported:  # wrong arguments first, then the process: the library's order
+            return _plain_result(request, "invalid-argument", None)
+        if _has_exited(target):
             return _plain_result(request, "no-such-process", None)
+        if request.exists_check:
+            return _from_native(request, _native.exists(request.pid))
+        if request.wk_signal is None:
+            try:
+                pidfd = _open_pidfd(target, request.pid) if request.wait_ms >= 0 else None
+            except ProcessLookupError:
+                return _plain_result(request, "no-such-process", None)
+            try:
+                result = _via_os_kill(request, pidfd)
+                if result.ok and request.wait_ms >= 0:
+                    result = _finish_off_windows(target, request, result, cancel, pidfd)
+            finally:
+                if pidfd is not None:
+                    os.close(pidfd)
+            return result
+        copy = copy or _copy_of(target)
         try:
-            result = _via_os_kill(request, pidfd)
-            if result.ok and request.wait_ms >= 0:
-                result = _finish_off_windows(target, request, result, cancel, pidfd)
+            outcome = _native.send(
+                request.pid,
+                request.wk_signal,
+                request.methods,
+                request.flags,
+                request.close_end_ms,
+                request.wait_ms,
+                request.force_after_ms,
+                cancel,
+                copy._handle if copy else None,
+            )
         finally:
-            if pidfd is not None:
-                os.close(pidfd)
-        return result
-    handle = target._hold() if isinstance(target, MatchedProcess) else None
-    try:
-        outcome = _native.send(
-            request.pid,
-            request.wk_signal,
-            request.methods,
-            request.flags,
-            request.close_end_ms,
-            request.wait_ms,
-            request.force_after_ms,
-            cancel,
-            handle,
-        )
-    finally:
-        if handle is not None:
-            _native.close_handle(handle)
-    return _from_native(request, outcome)
+            if copy is not None:
+                copy.close()
+        return _from_native(request, outcome)
 
 
 _log = logging.getLogger("windows_kill")
@@ -1173,13 +1177,13 @@ class MatchedProcess:
     def pid(self) -> int | None:
         return self._pid if self._handle else None
 
-    def _hold(self) -> int:
-        """A copy of the handle for one send, which the caller closes: a close() from another thread meanwhile
-        leaves the process held. Under the lock, so the handle copied is never one close() has just closed."""
+    def _copy(self) -> MatchedProcess:
+        """A copy, with a handle of its own, for one send to hold and close: a close() of this one meanwhile leaves
+        the process held. Under the lock, so the handle copied is never one close() has just closed."""
         with self._lock:
             if not self._handle:
                 raise TypeError("The target has no pid (a process that failed to start?)")
-            return _native.duplicate_handle(self._handle)
+            return MatchedProcess(self._pid, _native.duplicate_handle(self._handle))
 
     def close(self) -> None:
         with self._lock:
@@ -1199,6 +1203,11 @@ class MatchedProcess:
 
     def __repr__(self) -> str:
         return f"MatchedProcess(pid={self.pid})"
+
+
+def _copy_of(target: object) -> MatchedProcess | None:
+    """A copy of a MatchedProcess for one send (see MatchedProcess._copy); None for any other target."""
+    return target._copy() if isinstance(target, MatchedProcess) else None
 
 
 def _check_search(
@@ -1573,28 +1582,32 @@ def _finish_tree(result: KillTreeResult, reject: bool, include_root: bool) -> Ki
     return result
 
 
-def _tree(target: object, request: _Request, cancel: _native.Cancel | None = None) -> KillTreeResult:
-    checked = _check_tree(target, request)
-    if isinstance(checked, KillTreeResult):
-        return checked
-    handle = target._hold() if isinstance(target, MatchedProcess) else None
-    try:
-        outcome = _native.tree(
-            request.pid,
-            checked,
-            request.methods,
-            request.flags,
-            request.include_root,
-            request.wait_ms,
-            request.force_after_ms,
-            cancel,
-            request.end_batch_prompt,
-            handle,
-        )
-    finally:
-        if handle is not None:
-            _native.close_handle(handle)
-    return _from_native_tree(request, outcome)
+def _tree(
+    target: object, request: _Request, cancel: _native.Cancel | None = None, copy: MatchedProcess | None = None
+) -> KillTreeResult:
+    """copy: as for _send."""
+    with copy or contextlib.nullcontext():
+        checked = _check_tree(target, request)
+        if isinstance(checked, KillTreeResult):
+            return checked
+        copy = copy or _copy_of(target)
+        try:
+            outcome = _native.tree(
+                request.pid,
+                checked,
+                request.methods,
+                request.flags,
+                request.include_root,
+                request.wait_ms,
+                request.force_after_ms,
+                cancel,
+                request.end_batch_prompt,
+                copy._handle if copy else None,
+            )
+        finally:
+            if copy is not None:
+                copy.close()
+        return _from_native_tree(request, outcome)
 
 
 def kill_tree(
@@ -1745,7 +1758,8 @@ async def kill_async(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    result = await _on_own_thread(lambda cancel: _send(target, request, cancel))
+    copy = _copy_of(target)  # here, not on the thread: a close() once this awaits must not undo the call
+    result = await _on_own_thread(lambda cancel: _send(target, request, cancel, copy))
     return _finish(result, reject)
 
 
@@ -1785,7 +1799,8 @@ async def kill_tree_async(
     checked = _check_tree(target, request)  # ENOTSUP off Windows, before any thread starts
     if isinstance(checked, KillTreeResult):
         return _finish_tree(checked, reject, request.include_root)
-    result = await _on_own_thread(lambda cancel: _tree(target, request, cancel))
+    copy = _copy_of(target)  # as in kill_async
+    result = await _on_own_thread(lambda cancel: _tree(target, request, cancel, copy))
     return _finish_tree(result, reject, request.include_root)
 
 

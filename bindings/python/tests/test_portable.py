@@ -478,9 +478,25 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
         with pytest.raises(TypeError, match="no pid"):
             call(match, "SIGINT")
     with pytest.raises(TypeError, match="no pid"):
-        match._hold()  # a close() from another thread after the checks: no copy, nothing sent
+        match._copy()  # a close() from another thread after the checks: no copy, nothing sent
     match.close()
     assert calls == [], "nothing sent, and closed once"
+
+    # Closed once the awaited call has started, before its thread runs: the copy was made on the event loop.
+    async def close_while_sending(call: Callable[..., Any]) -> int:
+        with wk.MatchedProcess(8, 100) as closing:
+            task = asyncio.create_task(call(closing, "SIGINT"))
+            await asyncio.sleep(0)  # the call has started, and awaits its thread
+        return int((await task).pid)
+
+    for call in (wk.kill_async, wk.kill_tree_async):
+        calls.clear()
+        assert asyncio.run(close_while_sending(call)) == 8
+        name = "send" if call is wk.kill_async else "tree"
+        assert sorted(calls, key=str) == sorted(
+            [("duplicate", 100, calls[0][2]), ("close", 100), (name, 8, calls[0][2]), ("close", calls[0][2])], key=str
+        )
+    calls.clear()
 
     # A copy that can't be made sends nothing.
     def refuse(_: int) -> int:
