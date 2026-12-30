@@ -14,8 +14,8 @@
 #   -Test     with -Apply: a test certificate's signature passes too. Windows doesn't trust its root, so the
 #             signature is there and intact but not Valid. For a release dry run only.
 #
-# The release workflow runs it around the SignPath step, before anything is packaged, so the zips, the
-# npm package and the Python wheels all carry signed files.
+# The release workflow runs -Collect in its build job and -Apply in its packaging job, on the build handed over, before
+# anything is packaged, so the zips and every package carry signed files.
 param(
     [switch]$Collect,
     [switch]$Apply,
