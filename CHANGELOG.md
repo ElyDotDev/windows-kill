@@ -13,8 +13,6 @@ Still a beta: details may change before 4.0.0.
 
 ### Java package
 - The README says at the top that a JVM running elevated or with `uiAccess` needs `-Dwindowskill.dir`: it refuses the per-user cache folder.
-
-### Java package
 - `kill` and `killTree` given a `MatchedProcess` hold their own copy of its handle for the call, as the npm and Python packages do: a `close()` from another thread while a send runs can no longer close the handle the library is still using. Results and errors are otherwise the same: a closed match is still refused with nothing sent, and if Windows can't copy the handle, the call throws `WindowsKillException` with `SYSTEM` and the Windows error, also with nothing sent.
 
 ### Releases
