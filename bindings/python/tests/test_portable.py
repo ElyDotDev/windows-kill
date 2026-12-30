@@ -489,10 +489,9 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
             await asyncio.sleep(0)  # the call has started, and awaits its thread
         return int((await task).pid)
 
-    for call in (wk.kill_async, wk.kill_tree_async):
+    for name, async_call in (("send", wk.kill_async), ("tree", wk.kill_tree_async)):
         calls.clear()
-        assert asyncio.run(close_while_sending(call)) == 8
-        name = "send" if call is wk.kill_async else "tree"
+        assert asyncio.run(close_while_sending(async_call)) == 8
         assert sorted(calls, key=str) == sorted(
             [("duplicate", 100, calls[0][2]), ("close", 100), (name, 8, calls[0][2]), ("close", calls[0][2])], key=str
         )
