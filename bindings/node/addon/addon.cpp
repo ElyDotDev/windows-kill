@@ -848,8 +848,11 @@ napi_value js_find(napi_env env, napi_callback_info info) {
         }
         napi_value object;
         napi_value list;
-        WK_NAPI(napi_create_object(env, &object));
-        WK_NAPI(napi_create_array_with_length(env, count, &list));
+        if (napi_create_object(env, &object) != napi_ok ||
+            napi_create_array_with_length(env, count, &list) != napi_ok) {
+            wk_close_handles(handles.data(), count); /* not handed out: nothing else closes them */
+            return nullptr;
+        }
         bool built = set_number(env, object, "status", status) && set_number(env, object, "unopened", unopened);
         for (uint32_t i = 0; i < count; ++i) {
             auto* held = new Held{static_cast<HANDLE>(handles[i])};
