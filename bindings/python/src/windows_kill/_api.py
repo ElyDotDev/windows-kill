@@ -1046,11 +1046,14 @@ def _finish(result: KillResult, reject: bool) -> KillResult:
     return result
 
 
-def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _T:
+def _interruptible(
+    run: Callable[[_native.Cancel | None], _T], waits: bool, unused: Callable[[], object] | None = None
+) -> _T:
     """run(cancel), where Ctrl+C can end its wait. On Windows the wait is one native call, during which Python
     can't raise KeyboardInterrupt: so it runs on a worker thread while this one waits in short slices, and an
     exception here (Ctrl+C) sets cancel, which ends the wait at once (nothing is forced after it), then goes on.
-    Without a wait, or off Windows (where the wait is Python's own), run(None) here."""
+    Without a wait, or off Windows (where the wait is Python's own), run(None) here. unused() if run never runs
+    (Ctrl+C before it began): it frees what was made for run."""
     if not (_IS_WINDOWS and waits):
         return run(None)
     cancel = _native.Cancel()
@@ -1066,6 +1069,8 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
         try:
             if not cancel.flag.is_set():  # Ctrl+C came before it began: nothing is sent
                 outcome.append((run(cancel), None))
+            elif unused is not None:
+                unused()
         except BaseException as caught:  # noqa: BLE001 - re-raised in the calling thread
             outcome.append((None, caught))
         finally:
@@ -1084,6 +1089,8 @@ def _interruptible(run: Callable[[_native.Cancel | None], _T], waits: bool) -> _
             aborted = True
             started.set()
             cancel.close()
+            if unused is not None:
+                unused()
             raise
         cancel.set()
         started.set()  # again: Ctrl+C inside the first set() can come before it woke the worker
@@ -1139,7 +1146,10 @@ def kill(
         tree=False,
     )
     copy = _copy_of(target)  # here: with a wait the send runs on a worker thread, after a close() could come
-    return _finish(_interruptible(lambda cancel: _send(target, request, cancel, copy), request.wait_ms >= 0), reject)
+    result = _interruptible(
+        lambda cancel: _send(target, request, cancel, copy), request.wait_ms >= 0, None if copy is None else copy.close
+    )
+    return _finish(result, reject)
 
 
 def exists(target: KillTarget) -> bool:
@@ -1656,7 +1666,9 @@ def kill_tree(
     # Without a wait, end_batch_prompt may still watch a skipped cmd.exe for a few seconds.
     watches = request.wait_ms >= 0 or request.end_batch_prompt
     copy = _copy_of(target)  # as in kill
-    result = _interruptible(lambda cancel: _tree(target, request, cancel, copy), watches)
+    result = _interruptible(
+        lambda cancel: _tree(target, request, cancel, copy), watches, None if copy is None else copy.close
+    )
     return _finish_tree(result, reject, request.include_root)
 
 
@@ -1676,10 +1688,11 @@ class _CancellingFuture(asyncio.Future):  # type: ignore[type-arg]
         return super().cancel(msg=msg)
 
 
-async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
+async def _on_own_thread(run: Callable[[_native.Cancel], _T], unused: Callable[[], object] | None = None) -> _T:
     """run(cancel) on a thread of its own, awaited: a long wait never holds up the event loop or its executor.
     Cancelling the awaiting task sets cancel, which ends the thread's wait at once (nothing is forced after
-    it); the signal, once sent, can't be taken back. The thread is not a daemon."""
+    it); the signal, once sent, can't be taken back. The thread is not a daemon. unused() if run never runs
+    (cancelled before it began, or the thread didn't start), as for _interruptible."""
     loop = asyncio.get_running_loop()
     cancel = _native.Cancel()
     future: asyncio.Future[_T] = _CancellingFuture(cancel, loop)
@@ -1704,6 +1717,8 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
         try:
             if not cancel.flag.is_set():  # cancelled before it began: nothing is sent
                 value = run(cancel)
+            elif unused is not None:
+                unused()
         except BaseException as caught:  # noqa: BLE001 - handed to the awaiting coroutine
             error = caught
         finally:
@@ -1719,6 +1734,8 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T]) -> _T:
             aborted = True
             started.set()
             cancel.close()
+            if unused is not None:
+                unused()
         raise
     try:
         return await future
@@ -1762,7 +1779,9 @@ async def kill_async(
         tree=False,
     )
     copy = _copy_of(target)  # as in kill: the send runs on a thread of its own
-    result = await _on_own_thread(lambda cancel: _send(target, request, cancel, copy))
+    result = await _on_own_thread(
+        lambda cancel: _send(target, request, cancel, copy), None if copy is None else copy.close
+    )
     return _finish(result, reject)
 
 
@@ -1803,7 +1822,9 @@ async def kill_tree_async(
     if isinstance(checked, KillTreeResult):
         return _finish_tree(checked, reject, request.include_root)
     copy = _copy_of(target)  # as in kill_async
-    result = await _on_own_thread(lambda cancel: _tree(target, request, cancel, copy))
+    result = await _on_own_thread(
+        lambda cancel: _tree(target, request, cancel, copy), None if copy is None else copy.close
+    )
     return _finish_tree(result, reject, request.include_root)
 
 

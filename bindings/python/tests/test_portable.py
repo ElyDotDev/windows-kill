@@ -482,19 +482,44 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
     match.close()
     assert calls == [], "nothing sent, and closed once"
 
-    # Closed once the awaited call has started, before its thread runs: the copy was made on the event loop.
-    async def close_while_sending(call: Callable[..., Any]) -> int:
-        with wk.MatchedProcess(8, 100) as closing:
-            task = asyncio.create_task(call(closing, "SIGINT"))
-            await asyncio.sleep(0)  # the call has started, and awaits its thread
-        return int((await task).pid)
-
+    # Closed once the awaited call has started, while its thread is held before the send: the copy was made on the
+    # event loop, so the send still goes through it.
+    gate = threading.Event()
     for name, async_call in (("send", wk.kill_async), ("tree", wk.kill_tree_async)):
+        held = getattr(_api, f"_{name}")
+        monkeypatch.setattr(_api, f"_{name}", lambda *args, held=held: gate.wait(10) and held(*args))
+
+        async def close_while_sending(call: Callable[..., Any]) -> int:
+            with wk.MatchedProcess(8, 100) as closing:
+                task = asyncio.create_task(call(closing, "SIGINT"))
+                await asyncio.sleep(0)  # the call has started, and its thread waits at the gate
+            gate.set()
+            return int((await task).pid)
+
         calls.clear()
+        gate.clear()
         assert asyncio.run(close_while_sending(async_call)) == 8
-        assert sorted(calls, key=str) == sorted(
-            [("duplicate", 100, calls[0][2]), ("close", 100), (name, 8, calls[0][2]), ("close", calls[0][2])], key=str
-        )
+        copy = calls[0][2]
+        assert calls == [("duplicate", 100, copy), ("close", 100), (name, 8, copy), ("close", copy)]
+        monkeypatch.setattr(_api, f"_{name}", held)
+
+    # A copy whose send never runs (the thread can't start) is closed at once, not by the GC.
+    class NoThread:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    thread = threading.Thread
+    monkeypatch.setattr(threading, "Thread", NoThread)
+    for call in (_kill_awaited, _kill_tree_awaited, wk.kill, wk.kill_tree):
+        calls.clear()
+        with wk.MatchedProcess(8, 100) as unsent, pytest.raises(RuntimeError, match="can't start"):
+            call(unsent, "SIGINT", wait=1)
+        copy = calls[0][2]
+        assert calls == [("duplicate", 100, copy), ("close", copy), ("close", 100)]
+    monkeypatch.setattr(threading, "Thread", thread)
     calls.clear()
 
     # Blocking with a wait, the send runs on a worker thread: closed before that runs, the copy still sends.
@@ -503,7 +528,7 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
         calls.clear()
         with wk.MatchedProcess(8, 100) as closing:
 
-            def closed_first(run: Callable[[Any], Any], _: bool, closing: wk.MatchedProcess = closing) -> Any:
+            def closed_first(run: Callable[[Any], Any], *_: Any, closing: wk.MatchedProcess = closing) -> Any:
                 closing.close()
                 return run(None)
 
