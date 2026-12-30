@@ -199,6 +199,9 @@ class _Library:
             ctypes.POINTER(_ProcessResult),
         ]
         self.send_wait.restype = i32
+        self.send_wait_handle = dll.wk_send_wait_handle
+        self.send_wait_handle.argtypes = [handle, *self.send_wait.argtypes[1:]]
+        self.send_wait_handle.restype = i32
         self.send_tree = dll.wk_send_tree
         self.send_tree.argtypes = [
             u32,
@@ -210,6 +213,9 @@ class _Library:
             ctypes.POINTER(_TreeResult),
         ]
         self.send_tree.restype = i32
+        self.send_tree_handle = dll.wk_send_tree_handle
+        self.send_tree_handle.argtypes = [handle, *self.send_tree.argtypes[1:]]
+        self.send_tree_handle.restype = i32
         self.stop_service = dll.wk_stop_service
         self.stop_service.argtypes = [
             ctypes.c_wchar_p,
@@ -424,15 +430,18 @@ def send(
     wait_ms: int,
     force_after_ms: int = -1,
     cancel: Cancel | None = None,
+    handle: int | None = None,
 ) -> Outcome:
     """wk_send_wait: one send; with wait_ms >= 0, a wait on a handle held from before the send, and with
-    force_after_ms >= 0, SIGKILL to a process still running then (then, if ended, at least 1 s more to see it exit)."""
+    force_after_ms >= 0, SIGKILL to a process still running then (then, if ended, at least 1 s more to see it exit).
+    With handle, wk_send_wait_handle through it instead of pid."""
     lib = library()
     opts = _options(methods, flags, close_end_ms)
     wait = _wait_options(wait_ms, force_after_ms)
     result = _ProcessResult(ctypes.sizeof(_ProcessResult))
     native = cancel.native if cancel is not None else None
-    lib.send_wait(pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(result))
+    send, target = (lib.send_wait, pid) if handle is None else (lib.send_wait_handle, handle)
+    send(target, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(result))
     return _outcome(result)
 
 
@@ -529,9 +538,11 @@ def tree(
     force_after_ms: int = -1,
     cancel: Cancel | None = None,
     end_batch_prompt: bool = False,
+    handle: int | None = None,
 ) -> TreeOutcome:
     """wk_send_tree: the process's descendants, deepest first, then (include_root) the process, each signaled
-    on its own through a handle held from before the sends. Mirrors the CLI's --tree and --descendants-only."""
+    on its own through a handle held from before the sends. Mirrors the CLI's --tree and --descendants-only. With
+    handle, wk_send_tree_handle from the root it holds instead of pid."""
     lib = library()
     opts = _options(methods, flags, 0)
     tree_flags = (0 if include_root else _TREE_DESCENDANTS_ONLY) | (_TREE_END_BATCH_PROMPT if end_batch_prompt else 0)
@@ -539,10 +550,9 @@ def tree(
     native = cancel.native if cancel is not None else None
     entries = ctypes.POINTER(_ProcessResult)()
     result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
+    send, target = (lib.send_tree, pid) if handle is None else (lib.send_tree_handle, handle)
     try:  # the call inside: an interrupt as it returns must not leak the array it filled in
-        lib.send_tree(
-            pid, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result)
-        )
+        send(target, sig, ctypes.byref(opts), ctypes.byref(wait), native, ctypes.byref(entries), ctypes.byref(result))
         out = TreeOutcome(
             status=result.status, win32_error=result.win32_error, unopened=result.unopened, ok=result.ok != 0
         )
@@ -679,6 +689,30 @@ def check_options(
 
 def close_handle(handle: int) -> None:
     library().close_handles((ctypes.c_void_p * 1)(handle), 1)
+
+
+def duplicate_handle(handle: int) -> int:
+    """A copy of a process handle, with the same rights, for one send to hold: a close() of the original meanwhile
+    leaves it open. Closed with close_handle. OSError if Windows refuses (out of handles)."""
+    if sys.platform != "win32":  # the caller checks; this tells mypy
+        raise OSError("duplicate_handle is supported on Windows only")
+    duplicate = ctypes.WinDLL("kernel32", use_last_error=True).DuplicateHandle
+    pointer = ctypes.c_void_p
+    duplicate.argtypes = [
+        pointer,
+        pointer,
+        pointer,
+        ctypes.POINTER(pointer),
+        ctypes.c_uint32,
+        ctypes.c_int,
+        ctypes.c_uint32,
+    ]
+    duplicate.restype = ctypes.c_int
+    current = pointer(-1)  # GetCurrentProcess()'s pseudo-handle
+    copy = pointer()
+    if not duplicate(current, handle, current, ctypes.byref(copy), 0, 0, 2):  # 2: DUPLICATE_SAME_ACCESS
+        raise ctypes.WinError(ctypes.get_last_error())
+    return copy.value or 0
 
 
 _trace: Callable[[TraceEvent], object] | None = None

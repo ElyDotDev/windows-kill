@@ -996,9 +996,9 @@ def _send(target: object, request: _Request, cancel: _native.Cancel | None = Non
             if pidfd is not None:
                 os.close(pidfd)
         return result
-    return _from_native(
-        request,
-        _native.send(
+    handle = target._hold() if isinstance(target, MatchedProcess) else None
+    try:
+        outcome = _native.send(
             request.pid,
             request.wk_signal,
             request.methods,
@@ -1007,8 +1007,12 @@ def _send(target: object, request: _Request, cancel: _native.Cancel | None = Non
             request.wait_ms,
             request.force_after_ms,
             cancel,
-        ),
-    )
+            handle,
+        )
+    finally:
+        if handle is not None:
+            _native.close_handle(handle)
+    return _from_native(request, outcome)
 
 
 _log = logging.getLogger("windows_kill")
@@ -1154,21 +1158,32 @@ def exists(target: KillTarget) -> bool:
 
 class MatchedProcess:
     """A process find() found, held open: while it is, its PID can't go to another process, so kill(),
-    kill_tree() and explain() given it reach the process that was found. close() it, or use it in a with
-    block, when done; pid is None from then on. Added in 4.0.0b24."""
+    kill_tree() and explain() given it reach the process that was found. kill() and kill_tree() send through the
+    handle (since 4.0.0b25), which a call under way keeps holding until it ends, even if close() is called
+    meanwhile. close() it, or use it in a with block, when done; pid is None from then on. Added in 4.0.0b24."""
 
-    __slots__ = ("_handle", "_pid")
+    __slots__ = ("_handle", "_lock", "_pid")
 
     def __init__(self, pid: int, handle: int) -> None:
         self._pid = pid
         self._handle = handle
+        self._lock = threading.Lock()
 
     @property
     def pid(self) -> int | None:
         return self._pid if self._handle else None
 
+    def _hold(self) -> int:
+        """A copy of the handle for one send, which the caller closes: a close() from another thread meanwhile
+        leaves the process held. Under the lock, so the handle copied is never one close() has just closed."""
+        with self._lock:
+            if not self._handle:
+                raise TypeError("The target has no pid (a process that failed to start?)")
+            return _native.duplicate_handle(self._handle)
+
     def close(self) -> None:
-        handle, self._handle = self._handle, 0
+        with self._lock:
+            handle, self._handle = self._handle, 0
         if handle:
             _native.close_handle(handle)
 
@@ -1562,17 +1577,23 @@ def _tree(target: object, request: _Request, cancel: _native.Cancel | None = Non
     checked = _check_tree(target, request)
     if isinstance(checked, KillTreeResult):
         return checked
-    outcome = _native.tree(
-        request.pid,
-        checked,
-        request.methods,
-        request.flags,
-        request.include_root,
-        request.wait_ms,
-        request.force_after_ms,
-        cancel,
-        request.end_batch_prompt,
-    )
+    handle = target._hold() if isinstance(target, MatchedProcess) else None
+    try:
+        outcome = _native.tree(
+            request.pid,
+            checked,
+            request.methods,
+            request.flags,
+            request.include_root,
+            request.wait_ms,
+            request.force_after_ms,
+            cancel,
+            request.end_batch_prompt,
+            handle,
+        )
+    finally:
+        if handle is not None:
+            _native.close_handle(handle)
     return _from_native_tree(request, outcome)
 
 

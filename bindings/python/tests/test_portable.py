@@ -417,6 +417,77 @@ def test_a_signal_that_is_not_supported_comes_before_an_exited_process(
     assert sent == []
 
 
+def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """kill() and kill_tree(), blocking and awaited, send through a copy of the held handle, closed after the call;
+    explain() goes by the PID (wk_explain has no handle form); a closed match is refused before anything is sent."""
+    calls: list[tuple[object, ...]] = []
+    copies = iter(range(201, 300))
+
+    def duplicate(handle: int) -> int:
+        copy = next(copies)
+        calls.append(("duplicate", handle, copy))
+        return copy
+
+    def send(pid: int, *args: Any) -> _native.Outcome:
+        calls.append(("send", pid, args[-1]))
+        return _native.Outcome(pid=pid, status=0, method=1)
+
+    def tree(pid: int, *args: Any) -> _native.TreeOutcome:
+        calls.append(("tree", pid, args[-1]))
+        return _native.TreeOutcome(status=0, ok=True, entries=[_native.Outcome(pid=pid, status=0, method=1)])
+
+    def explain(pid: int, *_: Any) -> _native.Explanation:
+        calls.append(("explain", pid))
+        return _native.Explanation(ctypes.sizeof(_native.Explanation))
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "duplicate_handle", duplicate)
+    monkeypatch.setattr(_native, "close_handle", lambda handle: calls.append(("close", handle)))
+    monkeypatch.setattr(_native, "send", send)
+    monkeypatch.setattr(_native, "tree", tree)
+    monkeypatch.setattr(_native, "explain", explain)
+    # Fake handles, each closed in its with block while close_handle is the stand-in.
+    with wk.MatchedProcess(8, 100) as match:
+        assert wk.kill(match, "SIGINT").pid == 8
+        assert asyncio.run(wk.kill_async(match, "SIGINT")).pid == 8
+        assert wk.kill_tree(match, "SIGINT").pid == 8
+        assert asyncio.run(wk.kill_tree_async(match, "SIGINT")).pid == 8
+        assert wk.explain(match, "SIGINT").pid == 8
+        assert wk.kill(8, "SIGINT").pid == 8
+    assert calls == [
+        ("duplicate", 100, 201),
+        ("send", 8, 201),
+        ("close", 201),
+        ("duplicate", 100, 202),
+        ("send", 8, 202),
+        ("close", 202),
+        ("duplicate", 100, 203),
+        ("tree", 8, 203),
+        ("close", 203),
+        ("duplicate", 100, 204),
+        ("tree", 8, 204),
+        ("close", 204),
+        ("explain", 8),
+        ("send", 8, None),
+        ("close", 100),
+    ]
+    calls.clear()
+    for call in (wk.kill, _kill_awaited, wk.kill_tree, _kill_tree_awaited):
+        with pytest.raises(TypeError, match="no pid"):
+            call(match, "SIGINT")
+    match.close()
+    assert calls == [], "nothing sent, and closed once"
+
+    # A copy that can't be made sends nothing.
+    def refuse(_: int) -> int:
+        raise OSError(1450, "out of resources")
+
+    monkeypatch.setattr(_native, "duplicate_handle", refuse)
+    with wk.MatchedProcess(8, 100) as other, pytest.raises(OSError, match="out of resources"):
+        wk.kill(other, "SIGINT")
+    assert calls == [("close", 100)]
+
+
 def test_each_call_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.DEBUG, logger="windows_kill"):
         wk.kill(NO_SUCH_PID, "SIGINT", reject=False)
