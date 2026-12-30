@@ -374,7 +374,7 @@ bool locate_fake_env(void* context, std::uintptr_t& environment, std::size_t& si
     if (look == p.fail_at) {
         return false;
     }
-    std::tie(environment, size) = p.looks[std::min(look, p.looks.size() - 1)];
+    std::tie(environment, size) = p.looks[look < p.looks.size() ? look : p.looks.size() - 1];
     return true;
 }
 
