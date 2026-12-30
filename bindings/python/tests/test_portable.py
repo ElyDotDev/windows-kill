@@ -503,7 +503,7 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
         assert calls == [("duplicate", 100, copy), ("close", 100), (name, 8, copy), ("close", copy)]
         monkeypatch.setattr(_api, f"_{name}", held)
 
-    # A copy whose send never runs (the thread can't start) is closed at once, not by the GC.
+    # A copy whose send never runs (the wait's cancel or the thread can't be made) is closed at once, not by the GC.
     class NoThread:
         def __init__(self, **_: Any) -> None:
             pass
@@ -511,15 +511,19 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
         def start(self) -> None:
             raise RuntimeError("can't start new thread")
 
-    thread = threading.Thread
-    monkeypatch.setattr(threading, "Thread", NoThread)
-    for call in (_kill_awaited, _kill_tree_awaited, wk.kill, wk.kill_tree):
-        calls.clear()
-        with wk.MatchedProcess(8, 100) as unsent, pytest.raises(RuntimeError, match="can't start"):
-            call(unsent, "SIGINT", wait=1)
-        copy = calls[0][2]
-        assert calls == [("duplicate", 100, copy), ("close", copy), ("close", 100)]
-    monkeypatch.setattr(threading, "Thread", thread)
+    def no_cancel() -> None:
+        raise OSError(1450, "can't create the cancel event")
+
+    for owner, attribute, stand_in in ((threading, "Thread", NoThread), (_native, "Cancel", no_cancel)):
+        before = getattr(owner, attribute)
+        monkeypatch.setattr(owner, attribute, stand_in)
+        for call in (_kill_awaited, _kill_tree_awaited, wk.kill, wk.kill_tree):
+            calls.clear()
+            with wk.MatchedProcess(8, 100) as unsent, pytest.raises((RuntimeError, OSError), match="can't"):
+                call(unsent, "SIGINT", wait=1)
+            copy = calls[0][2]
+            assert calls == [("duplicate", 100, copy), ("close", copy), ("close", 100)]
+        monkeypatch.setattr(owner, attribute, before)
     calls.clear()
 
     # Blocking with a wait, the send runs on a worker thread: closed before that runs, the copy still sends.

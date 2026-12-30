@@ -1056,7 +1056,12 @@ def _interruptible(
     (Ctrl+C before it began): it frees what was made for run."""
     if not (_IS_WINDOWS and waits):
         return run(None)
-    cancel = _native.Cancel()
+    try:
+        cancel = _native.Cancel()
+    except BaseException:
+        if unused is not None:
+            unused()
+        raise
     outcome: list[Any] = []
     done = threading.Event()
     started = threading.Event()
@@ -1694,7 +1699,12 @@ async def _on_own_thread(run: Callable[[_native.Cancel], _T], unused: Callable[[
     it); the signal, once sent, can't be taken back. The thread is not a daemon. unused() if run never runs
     (cancelled before it began, or the thread didn't start), as for _interruptible."""
     loop = asyncio.get_running_loop()
-    cancel = _native.Cancel()
+    try:
+        cancel = _native.Cancel()
+    except BaseException:
+        if unused is not None:
+            unused()
+        raise
     future: asyncio.Future[_T] = _CancellingFuture(cancel, loop)
 
     def settle(value: _T | None, error: BaseException | None) -> None:
