@@ -7,6 +7,9 @@ Still a beta: details may change before 4.0.0.
 ### npm and Python packages
 - `kill` and `killTree` (Python: `kill`, `kill_tree` and their async forms) given a `MatchedProcess` send through the handle the search holds (`wk_send_wait_handle`, `wk_send_tree_handle`), as .NET, Java, Go and Rust do, instead of by its PID. Each call holds its own copy of the handle, so a `close()` while a send runs (an awaited one, or from another thread in Python) can no longer free its PID before the library has opened the process. Results and errors are the same; a closed match is still refused with nothing sent.
 
+### Project
+- New icon and logo: `windows-kill.exe` and the helper programs carry the new icon, and the README, the Chocolatey package and `resources/` use the new design. The old banners are gone.
+
 ## 4.0.0-beta.24
 
 Still a beta: details may change before 4.0.0.
