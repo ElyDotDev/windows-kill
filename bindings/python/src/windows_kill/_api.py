@@ -979,7 +979,8 @@ def _not_on_this_platform(what: str, pid: int) -> WindowsKillError:
 def _send(
     target: object, request: _Request, cancel: _native.Cancel | None = None, copy: MatchedProcess | None = None
 ) -> KillResult:
-    """copy: _copy_of(target), made by a caller that runs this on another thread; closed here. Else made here."""
+    """copy: _copy_of(target), made by the caller before it hands this to another thread; closed here. Else made
+    here (Python's windows-kill command, by PID)."""
     with copy or contextlib.nullcontext():
         if request.unsupported:  # wrong arguments first, then the process: the library's order
             return _plain_result(request, "invalid-argument", None)
@@ -1137,7 +1138,8 @@ def kill(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    return _finish(_interruptible(lambda cancel: _send(target, request, cancel), request.wait_ms >= 0), reject)
+    copy = _copy_of(target)  # here: with a wait the send runs on a worker thread, after a close() could come
+    return _finish(_interruptible(lambda cancel: _send(target, request, cancel, copy), request.wait_ms >= 0), reject)
 
 
 def exists(target: KillTarget) -> bool:
@@ -1653,7 +1655,8 @@ def kill_tree(
     )
     # Without a wait, end_batch_prompt may still watch a skipped cmd.exe for a few seconds.
     watches = request.wait_ms >= 0 or request.end_batch_prompt
-    result = _interruptible(lambda cancel: _tree(target, request, cancel), watches)
+    copy = _copy_of(target)  # as in kill
+    result = _interruptible(lambda cancel: _tree(target, request, cancel, copy), watches)
     return _finish_tree(result, reject, request.include_root)
 
 
@@ -1758,7 +1761,7 @@ async def kill_async(
         close_ends_process=close_ends_process,
         tree=False,
     )
-    copy = _copy_of(target)  # here, not on the thread: a close() once this awaits must not undo the call
+    copy = _copy_of(target)  # as in kill: the send runs on a thread of its own
     result = await _on_own_thread(lambda cancel: _send(target, request, cancel, copy))
     return _finish(result, reject)
 

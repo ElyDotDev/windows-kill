@@ -497,6 +497,23 @@ def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pyt
         )
     calls.clear()
 
+    # Blocking with a wait, the send runs on a worker thread: closed before that runs, the copy still sends.
+    interruptible = _api._interruptible
+    for name, call in (("send", wk.kill), ("tree", wk.kill_tree)):
+        calls.clear()
+        with wk.MatchedProcess(8, 100) as closing:
+
+            def closed_first(run: Callable[[Any], Any], _: bool, closing: wk.MatchedProcess = closing) -> Any:
+                closing.close()
+                return run(None)
+
+            monkeypatch.setattr(_api, "_interruptible", closed_first)
+            assert call(closing, "SIGINT", wait=1, reject=False).pid == 8
+        copy = calls[0][2]
+        assert calls == [("duplicate", 100, copy), ("close", 100), (name, 8, copy), ("close", copy)]
+    monkeypatch.setattr(_api, "_interruptible", interruptible)
+    calls.clear()
+
     # A copy that can't be made sends nothing.
     def refuse(_: int) -> int:
         raise OSError(1450, "out of resources")
