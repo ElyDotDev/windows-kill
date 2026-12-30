@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "windows_kill.h"
@@ -357,6 +358,70 @@ void test_measure_env_block() {
     CHECK(measure_fake(std::u16string(cap_chars - 2, u'a') + u"\0\0"s, 0x10000 + 4093, m) == wk::core::kEnvironmentCap);
     CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4093, m) == 0);
     CHECK(measure_fake(std::u16string(cap_chars - 1, u'a') + u"\0\0"s, 0x10000 + 4094, m) == 0);
+}
+
+/* A process for env_match_from: blocks at their addresses, and where its parameters point at each look. */
+struct FakeEnvProcess {
+    std::map<std::uintptr_t, std::wstring> blocks;
+    std::vector<std::pair<std::uintptr_t, std::size_t>> looks; /* Environment and EnvironmentSize; the last repeats */
+    std::size_t locates = 0;
+    std::size_t fail_at = SIZE_MAX; /* the look that fails */
+};
+
+bool locate_fake_env(void* context, std::uintptr_t& environment, std::size_t& size) {
+    FakeEnvProcess& p = *static_cast<FakeEnvProcess*>(context);
+    const std::size_t look = p.locates++;
+    if (look == p.fail_at) {
+        return false;
+    }
+    std::tie(environment, size) = p.looks[look < p.looks.size() ? look : p.looks.size() - 1];
+    return true;
+}
+
+bool read_fake_env(void* context, std::uintptr_t at, void* into, std::size_t bytes) {
+    const auto& blocks = static_cast<FakeEnvProcess*>(context)->blocks;
+    const auto block = blocks.find(at);
+    if (block == blocks.end() || bytes > block->second.size() * sizeof(wchar_t)) {
+        return false;
+    }
+    std::memcpy(into, block->second.data(), bytes);
+    return true;
+}
+
+int match_fake_env(FakeEnvProcess& p, std::wstring_view name, std::optional<std::wstring_view> value) {
+    p.locates = 0;
+    return wk::core::env_match_from(locate_fake_env, read_fake_env, &p, name, value);
+}
+
+/* env_match_from: a block replaced as it is copied is read again, once, and the copy is matched only if it held. */
+void test_env_match_from() {
+    using namespace std::string_literals;
+    constexpr std::uintptr_t a = 0x10000;
+    constexpr std::uintptr_t b = 0x20000;
+    const std::size_t a_size = 8 * sizeof(wchar_t);
+    const std::size_t b_size = 9 * sizeof(wchar_t);
+    FakeEnvProcess p;
+    p.blocks = {{a, L"FOO=1\0\0\0"s}, {b, L"FOO=22\0\0\0"s}};
+    p.looks = {{a, a_size}};
+    CHECK(match_fake_env(p, L"FOO", L"1") == 1 && p.locates == 2); /* looked at before and after the copy */
+    /* Replaced during the first copy: the second block is copied and matched, not the first. */
+    p.looks = {{a, a_size}, {b, b_size}};
+    CHECK(match_fake_env(p, L"FOO", L"22") == 1 && p.locates == 4);
+    CHECK(match_fake_env(p, L"FOO", L"1") == 0);
+    /* Only the size changed. */
+    p.looks = {{a, a_size}, {a, a_size - sizeof(wchar_t)}};
+    CHECK(match_fake_env(p, L"FOO", L"1") == 1 && p.locates == 4);
+    /* Replaced during both copies: unreadable. */
+    p.looks = {{a, a_size}, {b, b_size}, {b, b_size}, {a, a_size}};
+    CHECK(match_fake_env(p, L"FOO", std::nullopt) == -1 && p.locates == 4);
+    /* The look after the copy fails, as when the process ends: unreadable, not read again. */
+    p.looks = {{a, a_size}};
+    p.fail_at = 1;
+    CHECK(match_fake_env(p, L"FOO", std::nullopt) == -1 && p.locates == 2);
+    /* A failed copy is read again, as before. */
+    p.fail_at = SIZE_MAX;
+    p.looks = {{a, a_size + 64}, {a, a_size}};
+    CHECK(match_fake_env(p, L"FOO", L"1") == 1 && p.locates == 3);
 }
 
 /* wk_open_matching refuses bad arguments the same way on every platform, and clears its outputs. */
@@ -3078,6 +3143,7 @@ int main(int argc, char** argv) {
     test_tree_ok();
     test_env_block_match();
     test_measure_env_block();
+    test_env_match_from();
     test_open_matching_arguments();
     test_open_matching_finds();
     test_open_matching_environment();

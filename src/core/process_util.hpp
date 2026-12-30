@@ -227,6 +227,18 @@ using ReadMemoryFn = bool (*)(void* context, std::uintptr_t at, void* into, std:
  */
 std::size_t measure_env_block(std::uintptr_t address, ReadMemoryFn read, void* context);
 
+/* Sets `environment` and `size` to Environment and EnvironmentSize (bytes; 0: not set) of the process `context`. */
+using EnvLocationFn = bool (*)(void* context, std::uintptr_t& environment, std::size_t& size);
+
+/*
+ * environment_match's reading, through `locate` and `read` on the process `context`: the block at `environment`,
+ * `size` bytes long (measure_env_block when that's 0), copied and then given to env_block_match. -1 if `locate` fails,
+ * or if no well-formed copy is made in two attempts. What is read is wiped before the return. Throws std::bad_alloc.
+ * Portable.
+ */
+int env_match_from(EnvLocationFn locate, ReadMemoryFn read, void* context, std::wstring_view name,
+                   std::optional<std::wstring_view> value);
+
 /*
  * env_block_match on the environment of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION and
  * PROCESS_VM_READ), read from its memory: -1 if it can't be read (from a 32-bit process on 64-bit Windows, one whose
