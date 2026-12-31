@@ -229,6 +229,7 @@ windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
 windows-kill --explain -SIGINT 4320 # what would that do, and why? nothing is sent (since 4.0.0b22)
 windows-kill -s int 4320            # names in any case, with or without SIG, and after -s
 windows-kill -SIGINT --port=3000    # the process that listens on TCP port 3000 (since 4.0.0b24)
+windows-kill -SIGINT --port=3000 --ok-if-missing   # exit 0, not 3, if nothing listens there (since 4.0.0b26)
 windows-kill -SIGTERM --name=node.exe --all   # every node.exe; without --all, several are refused
 windows-kill -0 --name=node.exe --all --pids  # only the PIDs, one per line (since 4.0.0b26)
 windows-kill -0 --quiet 4320        # no output: only the exit code tells (since 4.0.0b26)

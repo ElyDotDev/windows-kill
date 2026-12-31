@@ -116,6 +116,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `--end-batch-prompt` | With a tree: end a `cmd.exe` that asks "Terminate batch job (Y/N)?". It watches within `--wait` (which `--force-after` sets), or for 5 seconds without one; a child that ends later leaves its shell at the prompt. It can't see the prompt, so it also ends an interactive `cmd.exe` whose child ended by Ctrl+C |
 | `--service=NAME` | Stop a Windows service, as `sc stop` does, instead of signaling a PID |
 | `--json` | Print the result as one JSON object on stdout |
+| `--ok-if-missing` | Exit 0 instead of 3 when there is nothing to signal; not with `-0` or `--service` |
 | `--pids` | With `-0` and a search, print only the PIDs found, one per line |
 | `--quiet` | Print no result: only the exit code tells |
 | `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |

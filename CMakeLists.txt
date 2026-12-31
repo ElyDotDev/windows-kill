@@ -469,6 +469,11 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_pids_with_signal 1 ARGS -SIGINT --pids --name=wk-x.exe EXPECT "--pids lists what a search finds")
     wk_cli_test(cli_pids_with_json 1 ARGS -0 --pids --json --name=wk-x.exe EXPECT "--pids lists what a search finds")
     wk_cli_test(cli_pids_with_service 1 ARGS --service=wk-x --pids EXPECT "--pids lists what a search finds")
+    # --ok-if-missing: not where the exit code is the answer (-0), nor for a service, whose name may be wrong.
+    wk_cli_test(cli_ok_if_missing_exists 1 ARGS -0 --ok-if-missing 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_ok_if_missing_exists_search 1 ARGS -0 --ok-if-missing --name=wk-x.exe EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_ok_if_missing_service 1 ARGS --service=wk-x --ok-if-missing EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_ok_if_missing_usage_error 1 ARGS -SIGINT --ok-if-missing 12x4 EXPECT "Invalid pid: 12x4")
     wk_cli_test(cli_quiet_with_json 1 ARGS -0 --quiet --json 1236 EXPECT "--quiet prints no result: not with --json or --pids")
     wk_cli_test(cli_quiet_with_pids 1 ARGS -0 --quiet --pids --name=wk-x.exe EXPECT "--quiet prints no result: not with --json or --pids")
     wk_cli_test(cli_quiet_usage_error 1 ARGS -SIGINT --quiet 12x4 EXPECT "Invalid pid: 12x4") # still said
@@ -485,7 +490,19 @@ if(WK_BUILD_TESTS)
                     EXPECT "\"list_status\":\"no-such-process\",\"signal\":\"SIGINT\",\"unopened\":0,\"matches\":\\[\\],\"results\":\\[\\],\"ok\":false")
         # windows-kill itself is never a match: -0 sends nothing, and the search is refused (exit 9).
         wk_cli_test(cli_search_self 9 ARGS -0 --allow-unknown-ancestors --path=$<TARGET_FILE:wk-cli> EXPECT "windows-kill itself, a program that started it")
+        # --ok-if-missing: exit 0 instead of 3, with the same output.
+        wk_cli_test(cli_ok_if_missing_pid 0 ARGS -SIGINT --ok-if-missing 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_ok_if_missing_json 0 ARGS -SIGINT --ok-if-missing --json 4294967292 EXPECT "^\\{\"ok\":false,.*\"status\":\"no-such-process\"")
+        wk_cli_test(cli_ok_if_missing_quiet 0 ARGS -SIGINT --ok-if-missing --quiet 4294967292 SILENT)
+        wk_cli_test(cli_ok_if_missing_explain 0 ARGS -SIGINT --ok-if-missing --explain 4294967292 EXPECT "Would fail: no such process")
+        wk_cli_test(cli_ok_if_missing_tree 0 ARGS -SIGINT --ok-if-missing --tree 4294967292 EXPECT "can't signal the tree of 4294967292: no such process")
+        wk_cli_test(cli_ok_if_missing_descendants 0 ARGS -SIGINT --ok-if-missing --descendants-only 4294967292 EXPECT "has no child processes, or doesn't exist")
+        wk_cli_test(cli_ok_if_missing_search 0 ARGS -SIGINT --ok-if-missing --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
+        wk_cli_test(cli_ok_if_missing_search_json 0 ARGS -SIGINT --ok-if-missing --allow-unknown-ancestors --name=wk-no-such-program-here.exe --json
+                    EXPECT "\"list_status\":\"no-such-process\",.*\"ok\":false")
     else()
+        # Another failure keeps its code: the Linux build has no method (6).
+        wk_cli_test(cli_ok_if_missing_other_failure 6 ARGS -SIGINT --ok-if-missing 4294967292 EXPECT "Error: ")
         wk_cli_test(cli_search_off_windows 1 ARGS -SIGINT --name=wk-x.exe EXPECT "supported on Windows only")
     endif()
 

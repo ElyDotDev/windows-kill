@@ -72,7 +72,13 @@ def _exit_code(status: str) -> int:
     return _native.exit_code(_native.status_names().index(status))
 
 
+def _unless_missing(code: int, ok_if_missing: bool) -> int:
+    """The exit code with --ok-if-missing: 0 when there was nothing to signal."""
+    return 0 if ok_if_missing and code == _NO_SUCH_PROCESS else code
+
+
 _USAGE = 1
+_NO_SUCH_PROCESS = 3
 _STILL_RUNNING = 8
 _SYSTEM = 7  # wk_exit_code(WK_ERR_SYSTEM), for when the library can't load
 _MAX_WAIT_MS = 3_600_000
@@ -173,6 +179,10 @@ Options:
                      the shell may then be found. Refused without it (exit 9)
   -                  in place of the pid: pids from stdin, separated by spaces or new
                      lines. The same rules as for a search, but several are taken
+  --ok-if-missing    exit 0 instead of 3 when there is nothing to signal: no process
+                     matches, no such pid, or no child for --descendants-only. The output
+                     is the same, --json too, and so is every other exit code. Not with
+                     -0 or --service
   --explain          say what the send would do and why, and send nothing: is the
                      process there, does it ignore Ctrl+C, which methods would be
                      tried. Exit 0 if nothing seen would stop the send, or else the
@@ -703,9 +713,11 @@ def _run_many(
     options: dict[str, object],
     as_json: bool,
     pids_only: bool,
+    ok_if_missing: bool,
 ) -> int:
     """A search, or (search None) PIDs from stdin: the processes, then the signal to each as to one PID. Returns the
-    exit code: as --tree's, the first failure's, or 0."""
+    exit code: as --tree's, the first failure's (--ok-if-missing: of those that aren't a missing process), or 0.
+    --json's "ok" doesn't depend on --ok-if-missing."""
     found: list[MatchedProcess] = []
     sent: KillTreeResult | None = None
     unopened = 0
@@ -746,9 +758,10 @@ def _run_many(
                 print(f"Error: {unopened} matching process(es) can't be opened by this process.", file=sys.stderr)
             else:
                 print("Error: no process matches.", file=sys.stderr)
-            return _exit_code(listed)
+            return _unless_missing(_exit_code(listed), ok_if_missing)
 
         code = 0
+        all_done = True
         if unopened:
             if not as_json:
                 print(
@@ -769,12 +782,13 @@ def _run_many(
                     one = _run_one(pid, sig, wait_ms, force_after_ms, dict(options), as_json)
             if out is not None:
                 results.append(json.loads(out.getvalue()))
-            if code == 0 and one != 0:
-                code = one
+            all_done = all_done and one == 0
+            if code == 0:
+                code = _unless_missing(one, ok_if_missing)
         if code == 0 and sent is not None and not sent.ok:  # the library's rule: with the rest fine, one still runs
             code = _STILL_RUNNING
         if as_json:
-            print(_search_json("ok", sig, unopened, pids, results, code == 0))
+            print(_search_json("ok", sig, unopened, pids, results, code == 0 and all_done))
         return code
     finally:
         for process in found:
@@ -969,7 +983,7 @@ def _main(argv: Sequence[str] | None) -> int:
     search: dict[str, Any] = dict.fromkeys(
         ("name", "path", "directory", "command_line", "port", "env_name", "env_value")
     )
-    all_matches = allow_unknown = False
+    all_matches = allow_unknown = ok_if_missing = False
     options: dict[str, object] = {"allow_terminate": False}
     rest = iter(args)
     for arg in rest:
@@ -1041,6 +1055,8 @@ def _main(argv: Sequence[str] | None) -> int:
             all_matches = True
         elif arg == "--allow-unknown-ancestors":
             allow_unknown = True
+        elif arg == "--ok-if-missing":
+            ok_if_missing = True
         elif arg == "--tree":
             tree = True
         elif arg == "--descendants-only":
@@ -1129,6 +1145,7 @@ def _main(argv: Sequence[str] | None) -> int:
             or searching
             or all_matches
             or allow_unknown
+            or ok_if_missing  # a service that isn't there is more likely a wrong name than nothing to stop
         ):
             return _usage(
                 "--service takes no signal or pid, and of the options only --wait, --force-after, "
@@ -1168,6 +1185,7 @@ def _main(argv: Sequence[str] | None) -> int:
         or force_after_ms is not None
         or set(options) - {"allow_terminate"}
         or options["allow_terminate"]
+        or ok_if_missing  # the exit code is -0's answer
     ):
         return _usage("-0 only checks that the process exists: no option but --json, --quiet and --pids goes with it.")
     if tree and children:
@@ -1200,14 +1218,17 @@ def _main(argv: Sequence[str] | None) -> int:
             options,
             as_json,
             pids_only,
+            ok_if_missing,
         )
     if explain:
-        return _run_explain(pid, sig, options, as_json)
+        return _unless_missing(_run_explain(pid, sig, options, as_json), ok_if_missing)
     if sig == "0":
         return _run_exists(pid, as_json)
     if tree or children:
-        return _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
-    return _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
+        code = _run_tree(pid, sig, tree, wait_ms, force_after_ms, options, as_json)
+    else:
+        code = _run_one(pid, sig, wait_ms, force_after_ms, options, as_json)
+    return _unless_missing(code, ok_if_missing)
 
 
 if __name__ == "__main__":

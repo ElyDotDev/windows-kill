@@ -593,6 +593,11 @@ def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None
         pids,
         [True, True],
     )
+    code, _, err = command("-SIGKILL", "--ok-if-missing", "-", stdin=f"4294967292 {pids[0]}")
+    assert (code, "Pid doesn't exist" in err) == (6, True), "the live one's failure: no --allow-terminate"
+    for args in (["4294967292"], ["--tree", "4294967292"], ["--explain", "4294967292"], [f"--name={token}.exe"]):
+        assert command("-SIGINT", *args)[0] == 3, args
+        assert command("-SIGINT", "--ok-if-missing", *args)[0] == 0, args
     code, out, _ = command("-0", "-", stdin=str(os.getpid()))
     assert code == 9, "the caller's ancestors are refused (wk_check_not_protected)"
     code, out, _ = command(
