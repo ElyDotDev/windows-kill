@@ -13,7 +13,7 @@
 
 #define FROZEN(expr) _Static_assert(expr, #expr)
 
-/* Every field is 4 bytes on every architecture: enums too. */
+/* Every field is 4 bytes on every architecture, enums too, but wk_process_details.started, which is 8. */
 FROZEN(sizeof(wk_signal) == 4 && sizeof(wk_status) == 4 && sizeof(wk_reason) == 4 && sizeof(wk_trace_outcome) == 4);
 
 FROZEN(sizeof(wk_options) == 16);
@@ -190,6 +190,19 @@ FROZEN(WK_OPTION_FORCE_WITH_KILL == 9u);
 FROZEN(WK_OPTION_WAIT_BELOW_FORCE == 10u);
 FROZEN(WK_OPTION_TREE_ONLY == 11u);
 FROZEN(WK_OPTION_NOT_FOR_TREE == 12u);
+/* wk_get_process_details, added in 4.0.0-beta.26. */
+FROZEN(sizeof(wk_process_details) == WK_PROCESS_DETAILS_SIZE_4_0);
+FROZEN(WK_PROCESS_DETAILS_SIZE_4_0 == 40u);
+FROZEN(offsetof(wk_process_details, struct_size) == 0);
+FROZEN(offsetof(wk_process_details, machine) == 4);
+FROZEN(offsetof(wk_process_details, subsystem) == 8);
+FROZEN(offsetof(wk_process_details, elevated) == 12);
+FROZEN(offsetof(wk_process_details, session) == 16);
+FROZEN(offsetof(wk_process_details, parent_pid) == 20);
+FROZEN(offsetof(wk_process_details, started) == 24);
+FROZEN(offsetof(wk_process_details, exited) == 32);
+FROZEN(offsetof(wk_process_details, path_size) == 36);
+FROZEN(WK_SESSION_UNKNOWN == 0xFFFFFFFFu);
 
 int main(void) {
 #if defined(_WIN32)
@@ -232,6 +245,8 @@ int main(void) {
         "wk_check_helper_dir",
         /* added in 4.0.0-beta.24: the option check */
         "wk_check_options",
+        /* Added in 4.0.0-beta.26. */
+        "wk_get_process_details",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {

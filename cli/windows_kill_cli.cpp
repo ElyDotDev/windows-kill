@@ -86,11 +86,9 @@
 #include <unordered_set>
 #include <vector>
 
-#if defined(_WIN32)
-#  include "core/process_util.hpp"
-#endif
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
 #  include "common/helper_codes.hpp"
+#  include "core/process_util.hpp"
 #  include "helper/wk_helper.hpp"
 
 #  include <string>
@@ -622,42 +620,35 @@ const char* program_key(uint32_t subsystem) {
 }
 
 #if defined(_WIN32)
-/* What -0 --json adds for a search's match, read through the handle the search holds; null for what can't be read. */
-void print_json_details(void* process, uint32_t pid) {
-    const MachineName* machine = find_machine(wk::core::running_machine(process));
+/* What -0 --json adds for a search's match (wk_get_process_details); null for what can't be read. */
+void print_json_details(const wk_process_details& details, const wchar_t* path) {
+    const MachineName* machine = find_machine(details.machine);
     std::printf(",\"machine\":");
     print_json_text(machine != nullptr ? machine->key : nullptr);
     std::printf(",\"program\":");
-    print_json_text(program_key(wk::core::image_subsystem(process)));
-    const std::optional<bool> elevated = wk::core::process_elevated(process);
-    std::printf(",\"elevated\":%s,\"session\":", elevated ? json_bool(*elevated) : "null");
-    if (DWORD session = 0; ProcessIdToSessionId(pid, &session)) {
-        std::printf("%lu", session);
+    print_json_text(program_key(details.subsystem));
+    std::printf(",\"elevated\":%s,\"session\":", details.elevated < 0 ? "null" : json_bool(details.elevated != 0));
+    if (details.session != WK_SESSION_UNKNOWN) {
+        std::printf("%lu", static_cast<unsigned long>(details.session));
     } else {
         std::printf("null");
     }
     std::printf(",\"started\":");
-    std::uint64_t started = 0;
-    SYSTEMTIME utc{};
-    bool known = wk::core::process_start_time(process, started);
-    if (known) {
-        const FILETIME time{static_cast<DWORD>(started), static_cast<DWORD>(started >> 32)};
-        known = FileTimeToSystemTime(&time, &utc) != FALSE;
-    }
-    if (known) {
+    const FILETIME time{static_cast<DWORD>(details.started), static_cast<DWORD>(details.started >> 32)};
+    if (SYSTEMTIME utc{}; details.started != 0 && FileTimeToSystemTime(&time, &utc)) {
         std::printf("\"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\"", utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute,
                     utc.wSecond, utc.wMilliseconds);
     } else {
         std::printf("null");
     }
     std::printf(",\"parent_pid\":");
-    if (const uint32_t parent = wk::core::parent_pid(process); parent != 0) {
-        std::printf("%lu", static_cast<unsigned long>(parent));
+    if (details.parent_pid != 0) {
+        std::printf("%lu", static_cast<unsigned long>(details.parent_pid));
     } else {
         std::printf("null");
     }
     std::printf(",\"path\":");
-    if (std::wstring path; wk::core::process_image_path(process, path)) {
+    if (details.path_size != 0) {
         print_json_wide(path);
     } else {
         std::printf("null");
@@ -666,42 +657,57 @@ void print_json_details(void* process, uint32_t pid) {
 #endif
 
 /*
- * -0: whether the process exists (wk_process_exists); nothing is sent. `process`: the handle a search holds on it, for
- * --json's details, or nullptr. Returns the exit code.
+ * -0: whether the process exists; nothing is sent. `process`: the handle a search holds on it, which then tells
+ * (wk_get_process_details, with --json's details), or nullptr (wk_process_exists by PID). Returns the exit code.
  */
 int run_exists(uint32_t pid, [[maybe_unused]] void* process = nullptr) {
-    wk_result r{};
-    /* Its status is in the result as well, which is read below. */
-    static_cast<void>(wk_process_exists(pid, &r));
     wk_process_result p{};
-    p.status = r.status;
-    p.win32_error = r.win32_error;
-    p.reason = r.reason;
     p.pid = pid;
     p.exited = -1;
+#if defined(_WIN32)
+    wk_process_details details{};
+    details.elevated = -1; /* unknown, should the call refuse the handle and write nothing */
+    details.session = WK_SESSION_UNKNOWN;
+    std::wstring path;
+    if (process != nullptr) {
+        path.resize(32768); /* enough for any path */
+        p.status = wk_get_process_details(process, &details, path.data(), static_cast<uint32_t>(path.size()));
+        if (p.status == WK_OK && details.exited == 1) {
+            p.status = WK_ERR_NO_SUCH_PROCESS;
+        }
+    } else
+#endif
+    {
+        wk_result r{};
+        /* Its status is in the result as well, which is read below. */
+        static_cast<void>(wk_process_exists(pid, &r));
+        p.status = r.status;
+        p.win32_error = r.win32_error;
+        p.reason = r.reason;
+    }
     if (g_quiet) {
-        return exit_for(r.status);
+        return exit_for(p.status);
     }
     if (g_json) {
         std::printf("{");
         print_json_fields(p, 0);
 #if defined(_WIN32)
         if (process != nullptr) {
-            print_json_details(process, pid);
+            print_json_details(details, path.c_str());
         }
 #endif
         std::printf("}%s", g_json_end);
-    } else if (r.status == WK_OK && g_pids) {
+    } else if (p.status == WK_OK && g_pids) {
         std::printf("%lu\n", static_cast<unsigned long>(pid));
-    } else if (r.status == WK_OK) {
+    } else if (p.status == WK_OK) {
         std::printf("Process %lu exists.\n", static_cast<unsigned long>(pid));
-    } else if (r.status == WK_ERR_PERMISSION) {
+    } else if (p.status == WK_ERR_PERMISSION) {
         std::fprintf(stderr, "Process %lu exists, but this account can't open it (win32 error %lu).\n",
-                     static_cast<unsigned long>(pid), static_cast<unsigned long>(r.win32_error));
+                     static_cast<unsigned long>(pid), static_cast<unsigned long>(p.win32_error));
     } else {
         print_result(p, 0, pid);
     }
-    return exit_for(r.status);
+    return exit_for(p.status);
 }
 
 struct NamedCheck {

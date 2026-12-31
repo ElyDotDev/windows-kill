@@ -22,6 +22,8 @@ from ._version import LIBRARY_VERSION
 
 # Values from include/windows_kill.h.
 WK_OK = 0
+WK_ERR_NO_SUCH_PROCESS = 2
+SESSION_UNKNOWN = 0xFFFFFFFF  # WK_SESSION_UNKNOWN
 _NO_WAIT = 0xFFFFFFFF  # WK_NO_WAIT and WK_NO_FORCE
 _MAX_WAIT = 0xFFFFFFFE  # WK_MAX_WAIT
 _METHOD_DEFAULT = 0x80000000  # WK_METHOD_DEFAULT
@@ -138,6 +140,22 @@ class Explanation(ctypes.Structure):
         ("helper", _MethodCheck),
         ("window", _MethodCheck),
         ("terminate", _MethodCheck),
+    ]
+
+
+class ProcessDetails(ctypes.Structure):
+    """wk_process_details, as the library fills it. Unknown: 0, but elevated and exited -1, session SESSION_UNKNOWN."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("machine", ctypes.c_uint32),
+        ("subsystem", ctypes.c_uint32),
+        ("elevated", ctypes.c_int32),
+        ("session", ctypes.c_uint32),
+        ("parent_pid", ctypes.c_uint32),
+        ("started", ctypes.c_uint64),
+        ("exited", ctypes.c_int32),
+        ("path_size", ctypes.c_uint32),
     ]
 
 
@@ -282,6 +300,9 @@ class _Library:
         self.explain = dll.wk_explain
         self.explain.argtypes = [u32, i32, ctypes.POINTER(_Options), ctypes.POINTER(Explanation)]
         self.explain.restype = i32
+        self.get_process_details = dll.wk_get_process_details
+        self.get_process_details.argtypes = [handle, ctypes.POINTER(ProcessDetails), ctypes.c_wchar_p, u32]
+        self.get_process_details.restype = i32
         self.status_string = dll.wk_status_string
         self.status_string.argtypes = [i32]
         self.status_string.restype = ctypes.c_char_p
@@ -462,6 +483,16 @@ def exists(pid: int) -> Outcome:
     result = _Result(ctypes.sizeof(_Result))
     library().process_exists(pid, ctypes.byref(result))
     return Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
+
+
+def process_details(handle: int) -> tuple[int, ProcessDetails, str | None]:
+    """wk_get_process_details: (status, what the process behind the handle is, its program's full path; None if
+    unknown)."""
+    # Unknown from the start: the library writes nothing if it refuses the handle.
+    details = ProcessDetails(ctypes.sizeof(ProcessDetails), elevated=-1, session=SESSION_UNKNOWN, exited=-1)
+    path = ctypes.create_unicode_buffer(32768)  # enough for any path
+    status = library().get_process_details(handle, ctypes.byref(details), path, len(path))
+    return status, details, path.value or None
 
 
 def explain(pid: int, sig: int, methods: int, flags: int, close_end_ms: int) -> Explanation:

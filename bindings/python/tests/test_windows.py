@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -585,6 +586,16 @@ def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None
     code, _, err = command("-SIGKILL", "--allow-terminate", f"--command-line={token}")
     assert (code, err.startswith("Error: 2 processes match: ")) == (9, True), err
     assert all(is_running(pid) for pid in pids), "several, without --all: nothing sent"
+    code, out, _ = command("-0", "--json", "--all", f"--command-line={token}")
+    results = json.loads(out)["results"]
+    assert (code, sorted(r["pid"] for r in results)) == (0, sorted(pids))
+    for r in results:
+        assert (r["status"], r["program"], r["parent_pid"]) == ("ok", "console", os.getpid())
+        assert r["machine"] in ("x64", "x86", "arm64")
+        assert isinstance(r["elevated"], bool)
+        assert isinstance(r["session"], int)
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r["started"])
+        assert r["path"].lower().endswith(".exe")
     code, out, _ = command("-0", "--json", "-", stdin=f"{pids[0]}\n{pids[1]} {pids[0]}\n")
     data = json.loads(out)
     assert (code, data["list_status"], data["matches"], [r["ok"] for r in data["results"]]) == (

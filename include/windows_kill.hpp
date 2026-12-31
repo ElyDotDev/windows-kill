@@ -19,6 +19,8 @@
  *   for (void* h : wk::open_matching(m)) { wk::try_send_handle(h, wk::signal::sigint); }
  *   wk::send_matching(m, wk::signal::sigint, {}, {10000});    // the same, and wait for them; m.all for several
  *
+ *   wk::process_details d = wk::get_process_details(h);       // its path, start time, parent...; sends nothing
+ *
  *   wk::explanation e = wk::explain(pid, wk::signal::sigint);   // what a send would do; sends nothing
  *
  *   wk::send_wait(pid, wk::signal::sigint, {}, {10000, 5000});  // wait 10 s, end it after 5 s
@@ -362,6 +364,49 @@ inline std::optional<bool> known(std::int32_t value) noexcept {
     e.window = detail::from_c(c.window);
     e.terminate = detail::from_c(c.terminate);
     return e;
+}
+
+/* What a process is (wk_process_details). Added in 4.0.0-beta.26. */
+struct process_details {
+    std::uint32_t machine = 0;            /* IMAGE_FILE_MACHINE_* of what it runs; 0: unknown */
+    std::uint32_t subsystem = 0;          /* IMAGE_SUBSYSTEM_*: 2 a GUI program, 3 a console program; 0: unknown */
+    std::optional<bool> elevated;         /* empty: unknown */
+    std::optional<std::uint32_t> session; /* the Windows session it runs in; empty: unknown */
+    std::uint32_t parent_pid = 0;         /* what started it, which may have exited since; 0: unknown */
+    std::uint64_t started = 0;            /* a FILETIME in one number: 100 ns units since 1601, UTC; 0: unknown */
+    std::optional<bool> exited;           /* empty: unknown, as the handle lacks SYNCHRONIZE */
+    std::wstring path;                    /* the program's full path; empty: unknown */
+};
+
+/*
+ * What the process behind a handle you hold is (wk_get_process_details; not closed): one of open_matching's or
+ * open_descendants', say. What can't be read is unknown, not an error. Throws wk::error for a handle that
+ * wk_send_handle refuses (invalid_argument), and off Windows (system). Added in 4.0.0-beta.26.
+ */
+[[nodiscard]] inline process_details get_process_details(void* process) {
+    process_details d;
+    d.path.resize(32768); /* enough for any path */
+    wk_process_details c{};
+    c.struct_size = static_cast<std::uint32_t>(sizeof(wk_process_details));
+    const wk_status status =
+        wk_get_process_details(process, &c, d.path.data(), static_cast<std::uint32_t>(d.path.size()));
+    if (status != WK_OK) {
+        wk::result r;
+        r.status = static_cast<wk::status>(status);
+        throw error(r);
+    }
+    d.path.resize(c.path_size == 0 ? 0 : c.path_size - 1);
+    d.path.shrink_to_fit();
+    d.machine = c.machine;
+    d.subsystem = c.subsystem;
+    d.elevated = detail::known(c.elevated);
+    if (c.session != WK_SESSION_UNKNOWN) {
+        d.session = c.session;
+    }
+    d.parent_pid = c.parent_pid;
+    d.started = c.started;
+    d.exited = detail::known(c.exited);
+    return d;
 }
 
 /* What to wait for after a send (wk_wait_options). The defaults: no wait, no force. */
