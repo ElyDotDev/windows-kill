@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import dataclasses
+import datetime
 import io
 import json
 import re
@@ -40,6 +41,7 @@ from ._api import (
     _explain,
     _find,
     _finish_tree,
+    _from_native,
     _prepare,
     _send,
     _send_matching,
@@ -296,10 +298,11 @@ def _refuse_options(problem: int, close_end_ms: int) -> int:
     return _USAGE
 
 
-def _json(value: KillResult | KillTreeResult, ok: bool) -> str:
+def _json(value: KillResult | KillTreeResult, ok: bool, details: dict[str, object] | None = None) -> str:
     data = dataclasses.asdict(value)
     data["ok"] = ok
     data.pop("skipped", None)  # a search's match is reported as one PID, not as a tree's entry
+    data.update(details or {})
     return json.dumps(data, separators=(",", ":"))
 
 
@@ -410,11 +413,40 @@ def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -
         print(f"Process {result.pid} is still running after {wait_ms} ms.")
 
 
-def _run_exists(pid: int, as_json: bool, pids_only: bool = False) -> int:
-    """-0: whether the process exists; nothing is sent. `pids_only`: --pids, its PID alone."""
-    result = dataclasses.replace(kill(pid, 0, reject=False), signal="0", method=None)
+def _details(d: _native.ProcessDetails, path: str | None) -> dict[str, object]:
+    """What -0 --json adds for a search's match, as the exe names it; None for what can't be read."""
+    machine = _MACHINES.get(d.machine)
+    started = None
+    if d.started:  # 100 ns units since 1601, UTC
+        utc = datetime.datetime(1601, 1, 1) + datetime.timedelta(microseconds=d.started // 10)
+        started = utc.isoformat(timespec="milliseconds") + "Z"
+    return {
+        "machine": machine[0] if machine else None,
+        "program": _PROGRAMS.get(d.subsystem),
+        "elevated": None if d.elevated < 0 else d.elevated != 0,
+        "session": None if d.session == _native.SESSION_UNKNOWN else d.session,
+        "started": started,
+        "parent_pid": d.parent_pid or None,
+        "path": path,
+    }
+
+
+def _run_exists(pid: int, as_json: bool, pids_only: bool = False, handle: int | None = None) -> int:
+    """-0: whether the process exists; nothing is sent. `pids_only`: --pids, its PID alone. `handle`: the one a search
+    holds on it, which then tells, with --json's details."""
+    details = None
+    if handle is None:
+        result = kill(pid, 0, reject=False)
+    else:
+        status, native, path = _native.process_details(handle)
+        if status == _native.WK_OK and native.exited == 1:
+            status = _native.WK_ERR_NO_SUCH_PROCESS
+        request = _prepare(pid, 0, wait=None, methods=None, trace=False, tree=False)
+        result = _from_native(request, _native.Outcome(pid=pid, status=status))
+        details = _details(native, path)
+    result = dataclasses.replace(result, signal="0", method=None)
     if as_json:
-        print(_json(result, result.ok))
+        print(_json(result, result.ok, details))
     elif result.ok:
         print(pid if pids_only else f"Process {pid} exists.")
     elif result.status == "permission":
@@ -762,7 +794,7 @@ def _run_many(
                 if sent is not None:
                     one = _report_match(sent.processes[i], wait_ms, force_after_ms, as_json)
                 elif sig == "0":
-                    one = _run_exists(pid, as_json, pids_only)
+                    one = _run_exists(pid, as_json, pids_only, found[i]._handle if found else None)
                 elif tree or children:
                     one = _run_tree(pid, sig, tree, wait_ms, force_after_ms, dict(options), as_json)
                 else:

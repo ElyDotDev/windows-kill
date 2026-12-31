@@ -68,9 +68,10 @@ extern "C" {
  *   - Reasons, notes, flags and methods may gain values. Treat unknown reasons and notes as opaque:
  *     print wk_reason_string(), ignore note bits you don't know. Passing a flag or method bit this
  *     library doesn't know is WK_ERR_INVALID_ARGUMENT, so a newer caller can tell an older DLL lacks it.
- *   - wk_options, wk_result, wk_explanation, wk_wait_options, wk_process_result, wk_tree_result and wk_match grow at
- * the end, versioned by struct_size (see each). Every 4.x library takes the 4.0 sizes. wk_trace_event grows at the end
- * too, but there the library fills the struct and the program only reads it (see its struct_size).
+ *   - wk_options, wk_result, wk_explanation, wk_wait_options, wk_process_result, wk_tree_result, wk_option_check,
+ * wk_match and wk_process_details grow at the end, versioned by struct_size (see each). Every 4.x library takes the 4.0
+ * sizes. wk_trace_event grows at the end too, but there the library fills the struct and the program only reads it (see
+ * its struct_size).
  *   - Values never change meaning or get reused, removed ones included.
  * Threads: wk_send and wk_send_handle may be called from several threads at once. They block: a
  * send can take up to the helper timeout (10 s unless wk_set_helper_timeout changed it), plus close_end_ms for
@@ -901,6 +902,53 @@ WK_API wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles,
  * `flags` bit other than WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; WK_ERR_SYSTEM if memory runs out, and off Windows.
  */
 WK_API wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, uint32_t flags);
+
+/* wk_process_details.session when it isn't known (0 is a session: the services'). Added in 4.0.0-beta.26. */
+#define WK_SESSION_UNKNOWN 0xFFFFFFFFu
+
+/* sizeof(wk_process_details) in 4.0, the layout struct_size 0 asks for. Added in 4.0.0-beta.26. */
+#define WK_PROCESS_DETAILS_SIZE_4_0 40u
+
+/* What a process is: what the command line's -0 --json says of each process a search finds. */
+typedef struct wk_process_details {
+    /*
+     * In: sizeof(wk_process_details), or 0 for the 4.0 layout. Out: the bytes filled, by the rules of
+     * wk_result.struct_size, with WK_PROCESS_DETAILS_SIZE_4_0 the smallest size.
+     */
+    uint32_t struct_size;
+    uint32_t machine;    /* what it runs: IMAGE_FILE_MACHINE_AMD64 (0x8664), _I386, _ARM64, ...; 0: unknown */
+    uint32_t subsystem;  /* IMAGE_SUBSYSTEM_WINDOWS_GUI (2), _CUI (3: a console program), ...; 0: unknown. How it was
+                            built, not whether it has a console now */
+    int32_t elevated;    /* 1: yes; 0: no; -1: unknown (another account's process may refuse to tell) */
+    uint32_t session;    /* the Windows session it runs in; WK_SESSION_UNKNOWN: unknown */
+    uint32_t parent_pid; /* the process that started it, which may have exited, and its PID gone to another process;
+                            0: unknown */
+    uint64_t started;    /* when it started, as a FILETIME in one number: 100 ns units since 1601, UTC; 0: unknown */
+    int32_t exited;      /* 1: it has exited; 0: it was still running once everything else here had been read;
+                            -1: unknown, as the handle lacks SYNCHRONIZE */
+    uint32_t path_size;  /* the characters `path` needs for the program's full path, its ending NUL included;
+                            0: the path is unknown */
+} wk_process_details;
+
+/*
+ * What the process behind a handle is. All of it is read from that process, never from another one given its PID: the
+ * PID can't be reused while the handle is open. For the handles of wk_open_matching and wk_open_descendants, or one of
+ * your own. Nothing is sent, and the handle is not closed. It needs PROCESS_QUERY_LIMITED_INFORMATION, and SYNCHRONIZE
+ * for `exited`. What can't be read is unknown (see each field) and not an error; more of it is for a process that has
+ * exited, whose path Windows may no longer tell. Added in 4.0.0-beta.26.
+ *
+ * `path` gets the full path of the program (QueryFullProcessImageNameW: C:\App\a.exe), ended with a NUL; it is empty
+ * when the path is unknown. `capacity` is its size in characters, and `details->path_size` the size needed. With
+ * `capacity` 0 only that is told (`path` may be NULL). If the path doesn't fit, the call returns
+ * WK_ERR_BUFFER_TOO_SMALL with `path` empty and `details` filled all the same. 32768 is enough for any path.
+ *
+ * WK_ERR_INVALID_ARGUMENT, with nothing written, for a NULL `details` or a bad struct_size, a NULL `path` with
+ * `capacity` above 0, and the handles wk_send_handle refuses: NULL, INVALID_HANDLE_VALUE (so GetCurrentProcess() too),
+ * one that isn't a process's or lacks PROCESS_QUERY_LIMITED_INFORMATION, and System's (PID 4). WK_ERR_SYSTEM, with
+ * every field unknown and `path` empty, if memory runs out, and off Windows.
+ */
+WK_API wk_status WK_CALL wk_get_process_details(void* process, wk_process_details* details, wchar_t* path,
+                                                uint32_t capacity);
 
 /*
  * Send, then wait: the "Ctrl+C, wait for it to exit, end it if it hasn't" every caller writes, done once

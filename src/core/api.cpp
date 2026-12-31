@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
 
 #include "abi.hpp"
 #include "dispatch.hpp"
@@ -142,6 +143,7 @@ using wk::core::valid_signal;
 
 static_assert(sizeof(wk_result) == WK_RESULT_SIZE_4_0, "wk_result grew: add a WK_RESULT_SIZE_ for the new layout");
 static_assert(sizeof(wk_explanation) == WK_EXPLANATION_SIZE_4_0 && sizeof(wk_method_check) == 12);
+static_assert(sizeof(wk_process_details) == WK_PROCESS_DETAILS_SIZE_4_0 && offsetof(wk_process_details, started) == 24);
 
 wk_result with_status(wk_status status) {
     wk_result r{};
@@ -287,6 +289,38 @@ wk_result exists_by_pid(uint32_t pid) {
 #endif
 }
 
+wk_process_details unknown_details() {
+    wk_process_details d{};
+    d.elevated = -1;
+    d.session = WK_SESSION_UNKNOWN;
+    d.exited = -1;
+    return d;
+}
+
+#if defined(_WIN32)
+/* wk_get_process_details: what can be read of `process`, the rest left unknown. Throws std::bad_alloc. */
+void read_details(void* process, wk_process_details& d, std::wstring& path) {
+    d.machine = wk::core::running_machine(process);
+    d.subsystem = wk::core::image_subsystem(process);
+    if (const std::optional<bool> elevated = wk::core::process_elevated(process)) {
+        d.elevated = *elevated ? 1 : 0;
+    }
+    d.session = wk::core::process_session(process).value_or(WK_SESSION_UNKNOWN);
+    d.parent_pid = wk::core::parent_pid(process);
+    if (!wk::core::process_start_time(process, d.started)) {
+        d.started = 0;
+    }
+    if (wk::core::process_image_path(process, path)) {
+        d.path_size = static_cast<std::uint32_t>(path.size() + 1);
+    }
+    /* Last: a process still running now was running while the rest was read. */
+    const wk::core::WaitState state = wk::core::poll_target(process);
+    if (state != wk::core::WaitState::CannotWait) {
+        d.exited = state == wk::core::WaitState::Exited ? 1 : 0;
+    }
+}
+#endif
+
 wk_result send_by_handle(void* process, wk_signal sig, const wk_options* opts) {
     if (!wk::core::valid_handle(process) || !valid_signal(sig)) {
         return invalid();
@@ -424,6 +458,34 @@ wk_status WK_CALL wk_explain(uint32_t pid, wk_signal sig, const wk_options* opts
         wk::core::copy_out(own, explanation, explanation->struct_size, WK_EXPLANATION_SIZE_4_0);
     }
     return own.status;
+}
+
+wk_status WK_CALL wk_get_process_details(void* process, wk_process_details* details, wchar_t* path, uint32_t capacity) {
+    if (details == nullptr || !wk::core::size_ok(details->struct_size, WK_PROCESS_DETAILS_SIZE_4_0) ||
+        (capacity != 0 && path == nullptr) || !wk::core::valid_handle(process)) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    wk_process_details own = unknown_details();
+    wk_status status = WK_ERR_SYSTEM; /* off Windows, or out of memory */
+    std::wstring text;
+#if defined(_WIN32)
+    const std::uint32_t pid = wk::core::target_pid(process);
+    if (pid == 0 || pid == 4) {
+        return WK_ERR_INVALID_ARGUMENT; /* as send_by_handle */
+    }
+    try {
+        read_details(process, own, text);
+        status = capacity != 0 && own.path_size > capacity ? WK_ERR_BUFFER_TOO_SMALL : WK_OK;
+    } catch (...) { /* std::bad_alloc */
+        own = unknown_details();
+    }
+#endif
+    if (capacity != 0) {
+        const std::size_t length = status == WK_OK ? text.copy(path, capacity - 1) : 0;
+        path[length] = L'\0';
+    }
+    wk::core::copy_out(own, details, details->struct_size, WK_PROCESS_DETAILS_SIZE_4_0);
+    return status;
 }
 
 wk_status WK_CALL wk_send_handle(void* process, wk_signal sig, const wk_options* opts, wk_result* result) {
