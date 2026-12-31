@@ -120,7 +120,7 @@ windows-kill -0 --wait=30s --tree 4320                 # it and everything under
 windows-kill -0 --wait=30s --name=node.exe --all       # every node.exe there is now
 ```
 
-- **What it waits for:** the processes there when it starts, all by one deadline. With `--tree` or `--descendants-only`, that is every process in the tree at that moment; one started later isn't waited for, nor one whose parent in the tree had already exited, since nothing links it to the tree any more. So start the wait before you ask the program to stop. PIDs from stdin (`-`) work too.
+- **What it waits for:** the processes there when it starts, all by one deadline. With `--tree` or `--descendants-only`, that is every process in the tree when it is listed, just after the command starts. One started later isn't waited for, nor one whose parent in the tree had already exited by then, since nothing links it to the tree any more: exit code 0 says nothing of those. So start the wait before you ask the program to stop, and leave it a moment, as nothing tells when the listing is done. PIDs from stdin (`-`) work too.
 - **A reused PID can't confuse it.** Each process is opened before the wait and held during it. A process that lets no one wait on it is reported as `permission` (exit code 4).
 - **`--json`** has `exited` for each process, as after a send, and a search's matches keep their details, except with `--tree` or `--descendants-only`. `--quiet` works as always. `--pids` doesn't go with `--wait`, nor does any option of a send, `--force-after` included.
 - In C it is `wk_open_process` and `wk_wait_handles`. The npm and Python packages' `windows-kill` commands take it too; the packages' functions don't have it yet.

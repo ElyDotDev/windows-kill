@@ -219,6 +219,20 @@ public:
         return at != by_pid_.end() && at->second.parent_pid == parent_pid ? at->second.started : 0;
     }
 
+    /* Adds to `list`, a snapshot taken later, the processes that exited in between: what they started may be in it. */
+    void add_exited(std::vector<Entry>& list) const {
+        std::unordered_map<DWORD, DWORD> parent_of;
+        for (const Entry& entry : list) {
+            parent_of.emplace(entry.pid, entry.parent_pid);
+        }
+        for (const auto& [pid, start] : by_pid_) {
+            const auto at = parent_of.find(pid);
+            if (at == parent_of.end() || at->second != start.parent_pid) { /* another parent: the PID was reused */
+                list.push_back(Entry{pid, start.parent_pid, false, false, true});
+            }
+        }
+    }
+
 private:
     std::unordered_map<DWORD, wk::core::ProcessStart> by_pid_;
 };
@@ -246,6 +260,7 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
     if (!list(first)) {
         return WK_ERR_SYSTEM;
     }
+    known_starts.add_exited(first);
     std::unordered_map<DWORD, std::vector<std::size_t>> children_of;
     for (std::size_t i = 0; i < first.size(); ++i) {
         children_of[first[i].parent_pid].push_back(i);
@@ -295,14 +310,14 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
                 continue; /* found: parent PIDs that loop, which reused PIDs can make */
             }
             const std::uint64_t known = known_starts.started(entry.pid, parent_pid);
-            HANDLE handle = OpenProcess(kDescendantAccess, FALSE, entry.pid);
+            HANDLE handle = entry.exited ? nullptr : OpenProcess(kDescendantAccess, FALSE, entry.pid);
             if (handle == nullptr) {
-                if (GetLastError() != ERROR_INVALID_PARAMETER) {
+                if (!entry.exited && GetLastError() != ERROR_INVALID_PARAMETER) {
                     if (!first_starts.before_parent(entry.pid, parent_start)) {
                         unopened.push_back(entry.pid); /* it exists, but this process can't open it */
                         mark_parent();
                     }
-                } else if (children_of.count(entry.pid) != 0) { /* exited since the snapshot: what it started */
+                } else if (children_of.count(entry.pid) != 0) { /* exited: what it started */
                     if (known == 0) {
                         unopened.push_back(entry.pid); /* nothing shows whose it was, so what it started isn't known */
                     } else if (known >= parent_start) {

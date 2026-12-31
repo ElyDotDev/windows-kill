@@ -259,9 +259,17 @@ A service that starts worker programs may stop without telling them: they keep r
 windows-kill -0 --wait=30s --tree <pid>
 ```
 
-An installer, a deployment script or a service manager asked the program to stop, and the next step has to wait until its files and ports are free. This sends nothing (since 4.0.0-beta.26): it waits until the process and everything under it have exited, and gives exit code 0, or 8 if any is still running after 30 seconds. Start it before the program is asked to stop, or as soon after as you can. Exit code 3 means the program had already exited; what it had started may still be running, and hold those files and ports. `--tree` means the processes there when the wait starts: not one started later, nor one whose parent had already exited.
+An installer, a deployment script or a service manager asked the program to stop, and the next step has to wait until its files and ports are free. This sends nothing (since 4.0.0-beta.26): it waits until the process and everything under it have exited, and gives exit code 0, or 8 if any is still running after 30 seconds. Start it a moment before the program is asked to stop: the tree is listed just after the command starts, and nothing tells when that is done. Exit code 3 means the program had already exited; what it had started may still be running, and hold those files and ports. `--tree` means the processes in that listing: exit code 0 says nothing of one started later, or one whose parent had already exited.
 
-For a Windows service, don't wait on its PID: use `windows-kill --service=MyService --wait=30s`, which asks it to stop and waits until it has.
+For a Windows service, don't wait on its PID: use `windows-kill --service=MyService --wait=30s`, which asks it to stop and waits until Windows reports it as stopped. Its process can take a moment longer to exit, and still hold files then; one it shares with other services goes on. To wait for the process itself, hold it from before the stop, from an elevated PowerShell:
+
+```powershell
+$id = (Get-CimInstance Win32_Service -Filter "Name='MyService'").ProcessId
+$process = Get-Process -Id $id
+$null = $process.Handle            # opens it, so its PID can't be reused
+Stop-Service MyService
+$process.WaitForExit(30000)        # True once it has exited
+```
 
 ## Stop the `w3wp.exe` of one IIS app pool
 

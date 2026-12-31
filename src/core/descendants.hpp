@@ -44,6 +44,7 @@ struct Entry {
     std::uint32_t parent_pid;
     bool console_host;
     bool shell;
+    bool exited = false; /* the walk's own: in the list of starts, and gone from the snapshot after it */
 };
 
 /* Fills `out` with every process; false if they couldn't be listed. The functions below take one, so that a unit test

@@ -2463,13 +2463,17 @@ void test_exited_during_walk() {
         process_start_time(leaf.hProcess, leaf_start)) {
         const std::uint32_t top = root.dwProcessId;
         const std::uint32_t last = leaf.dwProcessId;
+        bool in_first = true;
         const auto walk = [&](std::uint32_t between, bool in_second, std::vector<ProcessStart> starts,
                               std::size_t handles, const std::vector<std::uint32_t>& unopened) {
             const Entry above{top, GetCurrentProcessId(), false, false};
             const Entry gone{between, top, false, false};
             const Entry below{last, between, false, false};
-            g_processes = {above, gone, below};
             g_second = {above, below};
+            g_processes = g_second;
+            if (in_first) {
+                g_processes.push_back(gone);
+            }
             if (in_second) {
                 g_second.push_back(Entry{between, GetCurrentProcessId(), false, false}); /* another process's now */
             }
@@ -2494,6 +2498,12 @@ void test_exited_during_walk() {
         walk(held, false, {{held, middle_start, top}}, 1, {});
         walk(held, false, {}, 0, {last});
         walk(held, true, {{held, middle_start, top}}, 0, {}); /* there, with another parent: no descendant */
+
+        /* Exited after the list of starts, before the first list of processes. */
+        in_first = false;
+        walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}, leaf_known}, 1, {});
+        walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}}, 0, {last});
+        walk(kNoSuchPid, false, {{kNoSuchPid, root_start - 1, top}, leaf_known}, 0, {});
     }
     for (PROCESS_INFORMATION* process : {&root, &middle, &leaf}) {
         if (process->hProcess != nullptr) {
