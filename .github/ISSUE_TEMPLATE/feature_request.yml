@@ -1,0 +1,49 @@
+name: Feature request
+description: Something windows-kill can't do yet, or could do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. For a security problem, don't open an issue: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/develop/SECURITY.md).
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - Command line (windows-kill.exe)
+        - npm package
+        - Python package
+        - Rust crate
+        - Go module
+        - .NET package
+        - Java package
+        - PowerShell module
+        - C/C++ library
+        - Another package (winget, Chocolatey, Scoop, vcpkg, Conan, MSYS2)
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to do
+      description: The job, not the solution. For example "stop a dev server and everything it started, from a script", rather than "add an option".
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you tried, or use today
+      description: The command, code or other tool, and where it falls short. "Nothing yet" is fine.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and architecture
+      description: Only if it matters. For example Windows 11 24H2, x64.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: An option or function you have in mind, links, or examples. Take out anything private (paths, user names, tokens, internal hosts).
