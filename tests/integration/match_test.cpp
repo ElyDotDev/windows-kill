@@ -275,6 +275,50 @@ void test_searches(const std::wstring& tag) {
     CHECK(running(f));
     CHECK(run_cli(L"-0 --name=" + name + L" --json", out) == 0 && has(out, "\"matches\":[" + std::to_string(f.pid)));
     CHECK(running(f));
+    /* Each result's details, after the fields it always had: this test started the target, so they are its own. */
+    HANDLE own = nullptr;
+    CHECK(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own) != FALSE);
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    CHECK(GetTokenInformation(own, TokenElevation, &elevation, sizeof(elevation), &size) != FALSE);
+    CloseHandle(own);
+    DWORD session = 0;
+    CHECK(ProcessIdToSessionId(GetCurrentProcessId(), &session) != FALSE);
+    FILETIME created{};
+    FILETIME unused{};
+    SYSTEMTIME utc{};
+    CHECK(GetProcessTimes(f.child.info.hProcess, &created, &unused, &unused, &unused) != FALSE &&
+          FileTimeToSystemTime(&created, &utc) != FALSE);
+    char started[64];
+    std::snprintf(started, sizeof(started), "%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", utc.wYear, utc.wMonth, utc.wDay,
+                  utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds);
+    CHECK(has(out, "\"forced\":false,\"machine\":") && has(out, ",\"program\":\"console\",\"elevated\":"));
+    CHECK(has(out, std::string("\"elevated\":") + (elevation.TokenIsElevated != 0 ? "true" : "false") +
+                       ",\"session\":" + std::to_string(session) + ",\"started\":\"" + started +
+                       "\",\"parent_pid\":" + std::to_string(GetCurrentProcessId()) + ",\"path\":\""));
+    CHECK(has(out, "\\u005c" + std::string(name.begin(), name.end()) + "\"}]"));
+    /* The other forms of -0 keep the fields they had: one PID, and PIDs from stdin. */
+    CHECK(run_cli(L"-0 --json " + std::to_wstring(f.pid), out) == 0 && has(out, "\"forced\":false}"));
+    CHECK(run_cli(L"-0 --json -", out, std::to_string(f.pid)) == 0 && has(out, "\"forced\":false}]"));
+
+    /* --pids: the PIDs alone, one per line; --quiet: nothing, and the same exit code, also for a send. */
+    Target second;
+    CHECK(start_target(beside, L"", second));
+    const auto listed = [&out](const Target& t) {
+        return has("\n" + out, "\n" + std::to_string(t.pid) + "\r\n");
+    };
+    CHECK(run_cli(L"-0 --pids --all --name=" + name, out) == 0 && listed(f) && listed(second) &&
+          out.find_first_not_of("0123456789\r\n") == std::string::npos);
+    CHECK(run_cli(L"-0 --pids --name=" + name, out) == 9 && has(out, "2 processes match") && !listed(f));
+    CHECK(run_cli(L"-0 --quiet --name=" + name, out) == 9 && out.empty());
+    CHECK(run_cli(L"-0 --quiet --all --name=" + name, out) == 0 && out.empty());
+    CHECK(running(f) && running(second));
+    CHECK(run_cli(kKill + L"--quiet --wait=5000 " + std::to_wstring(second.pid), out) == 0 && out.empty() &&
+          ended(second));
+    CHECK(start_target(beside, L"", second));
+    CHECK(run_cli(kKill + L"--quiet --tree " + std::to_wstring(second.pid), out) == 0 && out.empty() && ended(second));
+    CHECK(start_target(top, L"", second));
+    CHECK(run_cli(kKill + L"--quiet --path=" + quoted(top), out) == 0 && out.empty() && ended(second));
 
     /* -: PIDs from stdin, several taken. */
     Target i;

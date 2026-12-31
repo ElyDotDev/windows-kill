@@ -24,7 +24,7 @@ windows-kill -SIGINT --name=node.exe --all                     # every node.exe
 windows-kill -SIGTERM --wait=10000 --force-after=8000 4320     # ask an app to close, end it after 8 s
 windows-kill -SIGINT --wait=10000 4320                         # Ctrl+C, then wait for it to exit (exit code 8: still running)
 windows-kill --service=MyService --wait=30000                  # stop a Windows service
-windows-kill -0 --name=node.exe --all --json                   # list what a search finds; nothing is sent
+windows-kill -0 --name=node.exe --all --pids                   # list the PIDs a search finds; nothing is sent
 windows-kill --explain -SIGINT 4320                            # what would it do, and why? nothing is sent
 ```
 
@@ -104,10 +104,16 @@ windows-kill --explain -SIGINT 4320   # what would that do, and why? nothing is 
 windows-kill -l                 # list the signals and their numbers (see docs/signals.md)
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
+windows-kill -0 --quiet 4320       # no output: only the exit code tells
 ```
 
 ### Stability in 4.x
 Scripts can rely on the exit codes, the option names and the `--json` keys: they don't change within 4.x. This is the command line's side of the library's 4.x promise in [`include/windows_kill.h`](include/windows_kill.h). A later 4.x may add `--json` keys and new values (statuses, reasons), so ignore keys you don't know, and treat a value you don't know as an error. The text meant for people, the messages on stderr and `-h`, isn't part of it and may change: [don't match it](docs/migration-from-v1.md#the-text-and-the-pid-check).
+
+### Output for scripts
+- **`--json`**: the result as one JSON object on stdout. Messages about the send aren't printed; usage errors still go to stderr.
+- **`--pids`** (since 4.0.0-beta.26): with `-0` and a search, only the PIDs found, one per line. Errors go to stderr, so stdout holds nothing else. Several matches still need `--all`. Not with a signal: a send's PIDs are in `matches` of its `--json`.
+- **`--quiet`** (since 4.0.0-beta.26): nothing about the result, on stdout or stderr: only the exit code tells. It goes with everything but `--json` and `--pids`. Usage errors (exit 1) are still printed, and so are the lines `--trace` asks for.
 
 ### Ctrl+C that seems to do nothing
 Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead, or, since 4.0.0-beta.12, let windows-kill do it: `--break-if-ctrl-c-ignored` (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `break_if_ctrl_c_ignored` and the like) sends Ctrl+Break when the target ignores Ctrl+C, and `sent_break` says so. The command line's text then says `type: SIGBREAK`, while its `--json` keeps the signal asked for, `"signal":"SIGINT"`, with `"sent_break":true`. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. Since 4.0.0-beta.16, `gui_program` (and the like) tells you the target was a GUI program; `SIGTERM` asks it to close instead.
@@ -165,7 +171,8 @@ Instead of a PID, a search: `--name=node.exe` (the program's file name, case ign
 ```bash
 windows-kill -SIGINT --port=3000 --wait=5000
 windows-kill -SIGTERM --directory=C:\MyApp --all   # every program of an app, before an update
-windows-kill -0 --name=node.exe --all --json      # which node.exe are running? nothing is sent
+windows-kill -0 --name=node.exe --all --pids      # which node.exe are running? their PIDs; nothing is sent
+windows-kill -0 --name=node.exe --all --json      # the same with details: path, start time, parent...
 some-command | windows-kill -SIGINT -
 ```
 
@@ -183,7 +190,7 @@ Safety rules, so a search can't end the wrong thing:
 - A 32-bit windows-kill can't read 64-bit processes: on 64-bit Windows, it refuses a search by `--env` (exit 7). Use the x64 or ARM64 one.
 - **The value you give is on windows-kill's command line, where other programs on the machine can see it.** Use a variable that holds no secret. windows-kill never prints an environment, or the value, in its output, `--json`, `--trace` or errors.
 
-With `--json`, a search prints one object: `list_status` (`ok`; `no-such-process` for no match, or `permission` when every match was one it couldn't open; `several-matches`, `protected-match`, `ancestors-unknown`; or, when the search itself failed, `invalid-argument`, `system` or, rarely, `buffer-too-small`), `matches` (the PIDs), `unopened`, `results` (one entry per process, as for one PID, or as for `--tree`) and `ok`. The processes on windows-kill's own console aren't counted as programs that started it: one your shell started in the background is a usual target. What a search sees of Git Bash's own programs: their name and path, and their command line with its arguments (Git for Windows and MSYS2 put them there; plain Cygwin doesn't, so there only the name and path match). In C it is `wk_open_matching` (the held handles) and `wk_send_matching` (each sent the signal, as here), in C++ `wk::open_matching` and `wk::send_matching`; several matches are `WK_ERR_SEVERAL_MATCHES` there unless `WK_MATCH_ALL` is set. The language packages have it too (`find` and `kill_matching`, in each package's own naming).
+With `--json`, a search prints one object: `list_status` (`ok`; `no-such-process` for no match, or `permission` when every match was one it couldn't open; `several-matches`, `protected-match`, `ancestors-unknown`; or, when the search itself failed, `invalid-argument`, `system` or, rarely, `buffer-too-small`), `matches` (the PIDs), `unopened`, `results` (one entry per process, as for one PID, or as for `--tree`) and `ok`. With `-0`, each entry in `results` also says what the process is (since 4.0.0-beta.26): `machine` (`x64`, `x86`, `arm64`, `arm`), `program` (`gui` or `console`: how it was built, not whether it has a console now, which only a send finds out), `elevated`, `session`, `started` (UTC, `2026-12-31T09:30:00.000Z`), `parent_pid` (that parent may have exited, and its PID gone to another process) and `path`. What can't be read is `null`. Python's `windows-kill` command doesn't have these. The processes on windows-kill's own console aren't counted as programs that started it: one your shell started in the background is a usual target. What a search sees of Git Bash's own programs: their name and path, and their command line with its arguments (Git for Windows and MSYS2 put them there; plain Cygwin doesn't, so there only the name and path match). In C it is `wk_open_matching` (the held handles) and `wk_send_matching` (each sent the signal, as here), in C++ `wk::open_matching` and `wk::send_matching`; several matches are `WK_ERR_SEVERAL_MATCHES` there unless `WK_MATCH_ALL` is set. The language packages have it too (`find` and `kill_matching`, in each package's own naming).
 
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program may refuse that, say), `--allow-console-wide` lets windows-kill try to send it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell then get it too. If Windows refuses that as well, the result is `permission`. windows-kill itself is never on that console.
