@@ -10,7 +10,7 @@ body:
     id: part
     attributes:
       label: Which part
-      options:
+      options: # the same list as in feature_request.yml
         - Command line (windows-kill.exe)
         - npm package
         - Python package
