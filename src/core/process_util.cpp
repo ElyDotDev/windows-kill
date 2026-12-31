@@ -817,8 +817,8 @@ namespace {
 
 /*
  * The start of SYSTEM_PROCESS_INFORMATION, which NtQuerySystemInformation returns for SystemProcessInformation, one
- * for each process. Microsoft documents the call, the class and the other fields used here, but not create_time: it is
- * in the bytes called Reserved1, so list_process_starts checks it.
+ * for each process. Microsoft documents the call, the class and the other fields used here, but not create_time and
+ * parent_pid: they are in what it calls Reserved1 and Reserved2, so list_process_starts checks them.
  */
 struct SystemProcessInformation {
     ULONG next_entry_offset; /* 0 in the last one */
@@ -832,6 +832,7 @@ struct SystemProcessInformation {
     void* image_name;
     LONG base_priority;
     ULONG_PTR pid;
+    ULONG_PTR parent_pid;
 };
 static_assert(offsetof(SystemProcessInformation, create_time) == 32);
 static_assert(offsetof(SystemProcessInformation, image_name_length) == 56); /* 8 + Reserved1[48] */
@@ -873,15 +874,17 @@ bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
         SystemProcessInformation info{};
         for (std::size_t at = 0; at + sizeof(info) <= size; at += info.next_entry_offset) {
             std::memcpy(&info, bytes + at, sizeof(info));
-            out.push_back(ProcessStart{static_cast<std::uint32_t>(info.pid), info.create_time});
+            out.push_back(ProcessStart{static_cast<std::uint32_t>(info.pid), info.create_time,
+                                       static_cast<std::uint32_t>(info.parent_pid)});
             if (info.next_entry_offset == 0) {
                 break;
             }
         }
-        /* create_time isn't documented: trusted only while it is right about this process. */
+        /* create_time and parent_pid aren't documented: trusted only while they are right about this process. */
         std::uint64_t self = 0;
-        const auto right = [&self](const ProcessStart& start) {
-            return start.pid == GetCurrentProcessId() && start.started == self;
+        const std::uint32_t parent = parent_pid(GetCurrentProcess());
+        const auto right = [&self, parent](const ProcessStart& start) {
+            return start.pid == GetCurrentProcessId() && start.started == self && start.parent_pid == parent;
         };
         if (process_start_time(GetCurrentProcess(), self) && std::any_of(out.begin(), out.end(), right)) {
             return true;

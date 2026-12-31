@@ -178,10 +178,11 @@ std::uint32_t target_pid(void* process);
 /* When `process` started, as a FILETIME in one number, and when it exited (0 while it runs). False if unreadable. */
 bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited = nullptr);
 
-/* When the process with this PID started, as process_start_time gives it; 0 if not known. */
+/* When the process with this PID started, as process_start_time gives it (0 if not known), and its parent's PID. */
 struct ProcessStart {
     std::uint32_t pid;
     std::uint64_t started;
+    std::uint32_t parent_pid = 0;
 };
 
 /*

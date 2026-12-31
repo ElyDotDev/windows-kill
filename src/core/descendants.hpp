@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "process_util.hpp"
 #include "windows_kill.h"
 
 namespace wk::core {
@@ -21,10 +22,13 @@ struct Tree {
     /* Per handle: it has a child not in `handles` (one it couldn't open, or one started during the walk). */
     std::vector<bool> untracked_children;
     bool root_untracked_children = false;
-    /* Per handle: the index in `handles` of its parent, or kTarget for the target's own children. */
+    /* Per handle: the index in `handles` of its parent, kTarget for the target's own children, or kExited when its
+       parent exited during the walk. */
     std::vector<std::size_t> parent;
     static constexpr std::size_t kTarget = static_cast<std::size_t>(-1);
-    std::vector<std::uint32_t> unopened; /* the PIDs of descendants it couldn't open */
+    static constexpr std::size_t kExited = static_cast<std::size_t>(-2);
+    /* The PIDs of descendants it couldn't open, or couldn't tell from another process, or tell what they started. */
+    std::vector<std::uint32_t> unopened;
 
     Tree() = default;
     ~Tree();
@@ -40,6 +44,7 @@ struct Entry {
     std::uint32_t parent_pid;
     bool console_host;
     bool shell;
+    bool exited = false; /* the walk's own: in the list of starts, and gone from the snapshot after it */
 };
 
 /* Fills `out` with every process; false if they couldn't be listed. The functions below take one, so that a unit test
@@ -47,8 +52,12 @@ struct Entry {
 using ListProcesses = bool (*)(std::vector<Entry>& out);
 bool list_processes(std::vector<Entry>& out);
 
+/* list_process_starts, or a unit test's own, as for ListProcesses. */
+using ListStarts = bool (*)(std::vector<ProcessStart>& out);
+
 /* Fills `tree` for `target` (a process handle with PROCESS_QUERY_LIMITED_INFORMATION). Windows only. */
-wk_status walk_tree(void* target, Tree& tree, ListProcesses list = list_processes);
+wk_status walk_tree(void* target, Tree& tree, ListProcesses list = list_processes,
+                    ListStarts list_starts = list_process_starts);
 
 /* Whether `process` has a running child now (one started after it), from a fresh snapshot; true when that
    can't be told. Windows only. */
