@@ -17,7 +17,7 @@
  *       -> { pid, status, method, win32Error, reason, notes, exited, forced }   (wk_stop_service)
  *   enableTrace()   (wk_set_trace, once: each call's trace lines to the call itself, see on_trace)
  *   setHelperTimeout(ms) -> status   (wk_set_helper_timeout)
- *   version() -> "4.0.0-beta.24"
+ *   version() -> "4.0.0-beta.25"
  *   cli(args) -> exit code   (the command line, cli.cpp: its output goes to this process's stdout and stderr)
  *
  * send, tree and stopService take one more argument, collect (default false): with WK_FLAG_DEBUG_TRACE and enableTrace,
@@ -105,6 +105,7 @@ struct Cancel {
 
 struct SendRequest {
     uint32_t pid = 0;
+    std::shared_ptr<void> process; /* a find()'s handle, this call's own copy (get_target): sent through it, not pid */
     wk_signal sig = 0;
     wk_options opts{};
     int64_t wait_ms = -1;
@@ -115,6 +116,7 @@ struct SendRequest {
 
 struct TreeRequest {
     uint32_t pid = 0;
+    std::shared_ptr<void> process; /* as SendRequest's */
     wk_signal sig = 0;
     wk_options opts{};
     uint32_t tree_flags = 0; /* WK_TREE_* */
@@ -181,11 +183,17 @@ SendOutcome from_library(const wk_process_result& r) {
     return out;
 }
 
-/* wk_send_wait: the library holds the process from before the send, waits, and forces if asked. */
+/* wk_send_wait (wk_send_wait_handle for a held process): the library holds the process from before the send, waits,
+   and forces if asked. */
 SendOutcome run_send(const SendRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, 0);
+    wk_cancel* cancel = request.cancel ? request.cancel->native : nullptr;
     wk_process_result r{};
-    wk_send_wait(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr, &r);
+    if (request.process) {
+        wk_send_wait_handle(request.process.get(), request.sig, &request.opts, &wait, cancel, &r);
+    } else {
+        wk_send_wait(request.pid, request.sig, &request.opts, &wait, cancel, &r);
+    }
     return from_library(r);
 }
 
@@ -197,7 +205,8 @@ SendOutcome run_service(const ServiceRequest& request) {
     return from_library(r);
 }
 
-/* wk_send_tree, which returns an array it allocated (allocated before anything is sent). */
+/* wk_send_tree (wk_send_tree_handle for a held root), which returns an array it allocated (allocated before anything
+   is sent). */
 TreeOutcome run_tree(const TreeRequest& request) {
     const wk_wait_options wait = wait_options(request.wait_ms, request.force_after_ms, request.tree_flags);
     TreeOutcome out;
@@ -205,8 +214,12 @@ TreeOutcome run_tree(const TreeRequest& request) {
     wk_tree_result tree{};
     tree.struct_size = sizeof(wk_tree_result);   /* with ok */
     tree.entry_size = sizeof(wk_process_result); /* the array is indexed */
-    wk_send_tree(request.pid, request.sig, &request.opts, &wait, request.cancel ? request.cancel->native : nullptr,
-                 &entries, &tree);
+    wk_cancel* cancel = request.cancel ? request.cancel->native : nullptr;
+    if (request.process) {
+        wk_send_tree_handle(request.process.get(), request.sig, &request.opts, &wait, cancel, &entries, &tree);
+    } else {
+        wk_send_tree(request.pid, request.sig, &request.opts, &wait, cancel, &entries, &tree);
+    }
     out.entries.reset(entries);
     out.status = tree.status;
     out.win32_error = tree.win32_error;
@@ -387,6 +400,44 @@ bool get_wait(napi_env env, napi_value value, int64_t* out) {
 
 bool get_bool(napi_env env, napi_value value, bool* out) {
     return napi_get_value_bool(env, value, out) == napi_ok;
+}
+
+/* A handle wk_open_matching opened, held by a JavaScript object: closeMatched closes it, or the GC does. */
+struct Held {
+    HANDLE process;
+};
+
+/*
+ * A send's target: a PID, or a find()'s { held }, whose handle is duplicated for the call: a close() or the GC while a
+ * Promise form runs can't close it under the library. False with an exception pending if neither.
+ */
+bool get_target(napi_env env, napi_value value, uint32_t* pid, std::shared_ptr<void>* process) {
+    napi_valuetype type = napi_undefined;
+    void* data = nullptr;
+    if (napi_typeof(env, value, &type) == napi_ok && type != napi_external && get_uint32(env, value, pid)) {
+        return true;
+    }
+    if (type != napi_external || napi_get_value_external(env, value, &data) != napi_ok ||
+        static_cast<Held*>(data)->process == nullptr) {
+        throw_type_error(env, "windows-kill: bad target for the native send (a PID, or an open match)");
+        return false;
+    }
+    HANDLE copy = nullptr;
+    if (DuplicateHandle(GetCurrentProcess(), static_cast<Held*>(data)->process, GetCurrentProcess(), &copy, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS) == 0) {
+        char text[96];
+        std::snprintf(text, sizeof text, "windows-kill: can't hold the process (win32 error %lu)", GetLastError());
+        napi_throw_error(env, nullptr, text);
+        return false;
+    }
+    try {
+        process->reset(copy, CloseHandle);
+    } catch (...) { // reset closed copy
+        napi_throw_error(env, nullptr, "windows-kill: out of memory");
+        return false;
+    }
+    *pid = GetProcessId(copy);
+    return true;
 }
 
 /* An argument that may be left out: false then. */
@@ -593,11 +644,14 @@ napi_value js_send(napi_env env, napi_callback_info info) {
     bool async = false;
     bool cancelled = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc < 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
-        !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
-        !get_uint32(env, argv[4], &request.opts.close_end_ms) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async) ||
-        (async && !get_bool(env, argv[8], &cancelled)) || !get_optional_bool(env, argv[9], &request.collect)) {
+    if (!get_target(env, argv[0], &request.pid, &request.process)) {
+        return nullptr;
+    }
+    if (argc < 8 || !get_uint32(env, argv[1], &sig) || !get_uint32(env, argv[2], &request.opts.methods) ||
+        !get_uint32(env, argv[3], &request.opts.flags) || !get_uint32(env, argv[4], &request.opts.close_end_ms) ||
+        !get_wait(env, argv[5], &request.wait_ms) || !get_wait(env, argv[6], &request.force_after_ms) ||
+        !get_bool(env, argv[7], &async) || (async && !get_bool(env, argv[8], &cancelled)) ||
+        !get_optional_bool(env, argv[9], &request.collect)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native send");
     }
     request.sig = static_cast<wk_signal>(sig);
@@ -706,11 +760,14 @@ napi_value js_tree(napi_env env, napi_callback_info info) {
     bool async = false;
     bool cancelled = false;
     request.opts.struct_size = sizeof(wk_options);
-    if (argc < 8 || !get_uint32(env, argv[0], &request.pid) || !get_uint32(env, argv[1], &sig) ||
-        !get_uint32(env, argv[2], &request.opts.methods) || !get_uint32(env, argv[3], &request.opts.flags) ||
-        !get_uint32(env, argv[4], &request.tree_flags) || !get_wait(env, argv[5], &request.wait_ms) ||
-        !get_wait(env, argv[6], &request.force_after_ms) || !get_bool(env, argv[7], &async) ||
-        (async && !get_bool(env, argv[8], &cancelled)) || !get_optional_bool(env, argv[9], &request.collect)) {
+    if (!get_target(env, argv[0], &request.pid, &request.process)) {
+        return nullptr;
+    }
+    if (argc < 8 || !get_uint32(env, argv[1], &sig) || !get_uint32(env, argv[2], &request.opts.methods) ||
+        !get_uint32(env, argv[3], &request.opts.flags) || !get_uint32(env, argv[4], &request.tree_flags) ||
+        !get_wait(env, argv[5], &request.wait_ms) || !get_wait(env, argv[6], &request.force_after_ms) ||
+        !get_bool(env, argv[7], &async) || (async && !get_bool(env, argv[8], &cancelled)) ||
+        !get_optional_bool(env, argv[9], &request.collect)) {
         return throw_type_error(env, "windows-kill: bad arguments to the native tree");
     }
     request.sig = static_cast<wk_signal>(sig);
@@ -742,11 +799,6 @@ bool get_optional_text(napi_env env, napi_value value, std::wstring* out, bool* 
     return napi_get_value_string_utf16(env, value, reinterpret_cast<char16_t*>(out->data()), length + 1, &length) ==
            napi_ok;
 }
-
-/* A handle wk_open_matching opened, held by a JavaScript object: closeMatched closes it, or the GC does. */
-struct Held {
-    HANDLE process;
-};
 
 void finalize_held(napi_env, void* data, void*) {
     auto* held = static_cast<Held*>(data);
@@ -796,8 +848,11 @@ napi_value js_find(napi_env env, napi_callback_info info) {
         }
         napi_value object;
         napi_value list;
-        WK_NAPI(napi_create_object(env, &object));
-        WK_NAPI(napi_create_array_with_length(env, count, &list));
+        if (napi_create_object(env, &object) != napi_ok ||
+            napi_create_array_with_length(env, count, &list) != napi_ok) {
+            wk_close_handles(handles.data(), count); /* not handed out: nothing else closes them */
+            return nullptr;
+        }
         bool built = set_number(env, object, "status", status) && set_number(env, object, "unopened", unopened);
         for (uint32_t i = 0; i < count; ++i) {
             auto* held = new Held{static_cast<HANDLE>(handles[i])};

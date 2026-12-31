@@ -862,3 +862,45 @@ test('find and killMatching reach only the processes started here', options, asy
   const none = wk.killMatchingSync({ commandLine: token }, 'SIGKILL', { reject: false });
   assert.equal(none.listStatus, 'no-such-process');
 });
+
+test(
+  'kill and killTree send through a MatchedProcess, held while a close() comes during the call',
+  options,
+  async (t) => {
+    const token = `wk-held-${process.pid}-${Date.now()}`;
+    const children = [0, 1].map(() => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', token]));
+    t.after(() => {
+      for (const child of children) child.kill();
+    });
+    await Promise.all(children.map((child) => new Promise((resolve) => child.once('spawn', resolve))));
+    const found = wk.find({ commandLine: token });
+    t.after(() => {
+      for (const p of found) p.close();
+    });
+    const [first, second] = [...found].sort((a, b) => (a.pid ?? 0) - (b.pid ?? 0));
+    assert.ok(first !== undefined && second !== undefined, 'both children found');
+    const ids = [first.pid, second.pid];
+
+    // Closed as soon as the call has started: the call holds its own handle, so the send still reaches the child.
+    const sending = wk.kill(first, 'SIGKILL', { wait: 10000 });
+    first.close();
+    const sent = await sending;
+    assert.deepEqual([sent.ok, sent.pid, sent.exited], [true, ids[0], true]);
+    await assert.rejects(wk.kill(first, 'SIGKILL'), { code: 'ERR_INVALID_ARG_TYPE' });
+
+    const tree = wk.killTreeSync(second, 'SIGKILL', { wait: 10000 });
+    assert.ok(tree.ok, JSON.stringify(tree));
+    assert.equal(tree.pid, ids[1]);
+    assert.deepEqual(
+      tree.processes.map((p) => p.pid),
+      [ids[1]],
+    );
+    // The root has exited, but the match still holds it: its entry says so, and nothing goes to another process.
+    const again = wk.killTreeSync(second, 'SIGKILL', { reject: false });
+    assert.deepEqual(
+      again.processes.map((p) => [p.pid, p.status]),
+      [[ids[1], 'no-such-process']],
+    );
+    assert.equal(wk.killSync(second, 'SIGKILL', { reject: false }).status, 'no-such-process');
+  },
+);

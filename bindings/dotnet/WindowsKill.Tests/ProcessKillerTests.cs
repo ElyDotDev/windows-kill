@@ -73,6 +73,78 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.Equal(KillStatus.NoSuchProcess, missing.Status);
     }
 
+    // A ping with a reply timeout of its own, which changes nothing here: a text to find it by.
+    private (Process Process, ProcessMatch Match) PingToFind()
+    {
+        var timeout = Random.Shared.Next(1_000_000_000, 2_000_000_000);
+        return (StartPing("ping", $"-n 30 -w {timeout} 127.0.0.1"), new ProcessMatch { CommandLine = $"-w {timeout}" });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void KillAndKillTreeSendThroughAMatchedProcess(bool tree)
+    {
+        var (p, match) = PingToFind();
+        var wait = new KillOptions { Wait = TimeSpan.FromSeconds(10) };
+        var closed = Assert.Single(ProcessKiller.Find(match).Processes);
+        closed.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => ProcessKiller.Kill(closed, Signal.Kill, wait));
+        Assert.Throws<ObjectDisposedException>(() => ProcessKiller.KillTree(closed, Signal.Kill, wait));
+        Assert.False(p.HasExited, "nothing was sent");
+
+        using var held = Assert.Single(ProcessKiller.Find(match).Processes);
+        if (tree)
+        {
+            var t = ProcessKiller.KillTree(held, Signal.Kill, wait);
+            Assert.True(t.Ok);
+            Assert.Equal(p.Id, Assert.Single(t.Processes).ProcessId);
+        }
+        else
+        {
+            var r = ProcessKiller.Kill(held, Signal.Kill, wait);
+            Assert.Equal((p.Id, (bool?)true), (r.ProcessId, r.Exited));
+        }
+        // It has exited, but the match still holds it: nothing goes to another process.
+        Assert.Equal(KillStatus.NoSuchProcess, Assert.Throws<WindowsKillException>(() => ProcessKiller.Kill(held, Signal.Kill, wait)).Status);
+        var again = Assert.Single(ProcessKiller.KillTree(held, Signal.Kill, wait).Processes);
+        Assert.Equal((p.Id, KillStatus.NoSuchProcess), (again.ProcessId, again.Error?.Status));
+    }
+
+    // A Dispose during a send, here from the trace's function, so after the signal and before the wait: the call keeps
+    // the SafeHandle open, so the wait and the forced end still reach the process.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AMatchedProcessDisposedDuringASendStaysHeldForIt(bool tree)
+    {
+        var (p, match) = PingToFind();
+        var options = new KillOptions { Trace = true, ForceAfter = TimeSpan.FromMilliseconds(300) };
+        using var held = Assert.Single(ProcessKiller.Find(match).Processes);
+        var disposed = false;
+        ProcessKiller.SetTrace(e =>
+        {
+            if (e.ProcessId != p.Id)
+                return;
+            held.Dispose();
+            disposed = true;
+        });
+        KillResult? r;
+        try
+        {
+            r = tree
+                ? Assert.Single(ProcessKiller.KillTree(held, Signal.Break, options).Processes).Result
+                : ProcessKiller.Kill(held, Signal.Break, options);
+        }
+        finally
+        {
+            ProcessKiller.SetTrace(null);
+        }
+        Assert.True(disposed, "disposed during the send");
+        Assert.Equal((p.Id, true, (bool?)true), (r?.ProcessId, r?.Forced, r?.Exited));
+        Assert.Throws<ObjectDisposedException>(() => ProcessKiller.Kill(held, Signal.Kill, options));
+    }
+
     // What a failed test left running, and what that started.
     public void Dispose()
     {

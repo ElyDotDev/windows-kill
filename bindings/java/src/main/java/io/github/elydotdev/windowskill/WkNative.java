@@ -30,6 +30,7 @@ final class WkNative {
     private WkNative() {}
 
     static final int STATUS_OK = 0;
+    static final int STATUS_SYSTEM = 6;
     static final int FOR_SEND = 0; // wk_check_options' call, added in 4.0.0-beta.24
     static final int STATUS_REQUESTED = 7;
     static final int STATUS_BUFFER_TOO_SMALL = 8;
@@ -520,6 +521,15 @@ final class WkNative {
             Pointer GetCurrentProcess();
 
             boolean CloseHandle(Pointer handle);
+
+            boolean DuplicateHandle(
+                    Pointer fromProcess,
+                    Pointer handle,
+                    Pointer toProcess,
+                    PointerByReference copy,
+                    int access,
+                    boolean inherit,
+                    int options);
         }
 
         static boolean elevated() {
@@ -558,6 +568,19 @@ final class WkNative {
             }
             return false;
         }
+    }
+
+    private static final int DUPLICATE_SAME_ACCESS = 2;
+
+    /** A copy of {@code pid}'s handle, with the same rights, closed with wk_close_handles. Windows only. */
+    static Pointer duplicateHandle(Pointer handle, long pid) {
+        Elevation.Kernel32 kernel32 = Native.load("kernel32", Elevation.Kernel32.class);
+        Pointer current = kernel32.GetCurrentProcess();
+        PointerByReference copy = new PointerByReference();
+        if (!kernel32.DuplicateHandle(current, handle, current, copy, 0, false, DUPLICATE_SAME_ACCESS)) {
+            throw new WindowsKillException(STATUS_SYSTEM, pid, 0, Native.getLastError(), null);
+        }
+        return copy.getValue();
     }
 
     /** GetProcessId, for a Java 8 Process. */

@@ -1,12 +1,12 @@
 [package]
 name = "windows-kill"
-version = "4.0.0-beta.24"
+version = "4.0.0-beta.25"
 edition = "2021"
 rust-version = "1.74"
 description = "Send Ctrl+C, Ctrl+Break, close and other signals to Windows processes, one process or a whole tree, then wait for them to exit or end them."
 license = "MIT"
 repository = "https://github.com/ElyDotDev/windows-kill"
-homepage = "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.24/bindings/rust#readme"
+homepage = "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.25/bindings/rust#readme"
 readme = "README.md"
 keywords = ["ctrl-c", "signal", "kill", "sigterm", "graceful-shutdown"]
 categories = ["os::windows-apis", "api-bindings"]

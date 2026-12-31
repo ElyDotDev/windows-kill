@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/badge/Python-%E2%89%A53.10-3776AB)](#install)
 [![Windows](https://img.shields.io/badge/Windows-x64%20%7C%20x86%20%7C%20arm64-0078D4)](#install)
 [![Typed](https://img.shields.io/badge/types-py.typed-3776AB)](#types)
-[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/LICENSE)
+[![License: MIT](https://img.shields.io/github/license/ElyDotDev/windows-kill)](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/LICENSE)
 
 `os.kill` that works on Windows.
 
@@ -28,7 +28,7 @@ pip install --pre windows-kill
 - **Windows 10 / Server 2016** or newer: x64, x86 (32-bit Python) and ARM64. Everything it needs comes in the wheel. On Linux and macOS a small pure-Python wheel installs, and `kill` uses `os.kill`.
 - No dependencies.
 
-4.x is in beta, so pip needs `--pre` for now. What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/CHANGELOG.md).
+4.x is in beta, so pip needs `--pre` for now. What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/CHANGELOG.md).
 
 ## Usage
 
@@ -87,11 +87,11 @@ Importing the package changes nothing and loads nothing: the library is loaded o
 | `"SIGKILL"` | 9 | Ends the process at once (TerminateProcess), with no cleanup. Its children keep running. |
 | `0` | 0 | Checks that the process exists, as `os.kill(pid, 0)` does on POSIX; nothing is sent. On Windows the library checks (`wk_process_exists`): a process this account can't open is `permission`. |
 
-A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are those of Windows' C runtime and Python's `signal` module (21 is `signal.SIGBREAK`), and of POSIX; see [Signal numbers](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/docs/signals.md#signal-numbers). Only Windows' Ctrl event values differ: pass `signal.CTRL_C_EVENT` itself, not its number, since a raw `0` is the existence check here, where `os.kill(pid, 0)` on Windows sends Ctrl+C. Off Windows, every signal `os.kill` accepts.
+A `signal.Signals` member works too: `signal.SIGINT`, and on Windows `signal.CTRL_C_EVENT` (as `"SIGINT"`) and `signal.CTRL_BREAK_EVENT` (as `"SIGBREAK"`). The numbers are those of Windows' C runtime and Python's `signal` module (21 is `signal.SIGBREAK`), and of POSIX; see [Signal numbers](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/docs/signals.md#signal-numbers). Only Windows' Ctrl event values differ: pass `signal.CTRL_C_EVENT` itself, not its number, since a raw `0` is the existence check here, where `os.kill(pid, 0)` on Windows sends Ctrl+C. Off Windows, every signal `os.kill` accepts.
 
 > A process started in a new process group (`creationflags=subprocess.CREATE_NEW_PROCESS_GROUP`) without a console of its own ignores Ctrl+C unless it turns it back on, and the send still succeeds. That includes anything such a process starts. The result's `ctrl_c_ignored` is then true (when it can be read). Send `"SIGBREAK"` to those, or pass `break_if_ctrl_c_ignored=True` to have it sent in that case.
 
-> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `force_after` and `kill_tree` send it nothing and raise `PermissionError`; in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/docs/security.md#what-you-can-expect).
+> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `force_after` and `kill_tree` send it nothing and raise `PermissionError`; in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/docs/security.md#what-you-can-expect).
 
 ### Options
 
@@ -156,7 +156,7 @@ So `except ProcessLookupError` and `except PermissionError` work as they do arou
 
 ### Process trees
 
-`kill_tree` is for a program started through `cmd /c`, a launcher or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `force_after`), it is ended too (since 4.0.0b22). It then comes after the given process in `processes`, with the method `"terminate"`. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). Windows only: elsewhere it raises `ENOTSUP`, or `EINVAL` for a signal that Windows doesn't have.
+`kill_tree` is for a program started through `cmd /c`, a launcher or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `force_after`), it is ended too (since 4.0.0b22). It then comes after the given process in `processes`, with the method `"terminate"`. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). Windows only: elsewhere it raises `ENOTSUP`, or `EINVAL` for a signal that Windows doesn't have.
 
 A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python's `KeyboardInterrupt` does), and waits. With `end_batch_prompt=True`, `kill_tree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced=True`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
@@ -177,7 +177,7 @@ It raises a `WindowsKillError`, with this object as `error.result`, when a proce
 
 Never found: this process, the processes that started it, PID 0 and PID 4. If one of them matches, the search raises `ERR_WINDOWS_KILL_PROTECTED_MATCH` and finds nothing, so a search for `python.exe` from a Python program ends nothing. A search by `command_line` skips them instead: the text is in their command lines too. When who started this process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited), it raises `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` unless `allow_unknown_ancestors=True`.
 
-`find` returns a `MatchedProcess` for each, held open: while it is, its PID can't go to another process, so `kill`, `kill_tree` and `explain` given it reach the process that was found. `close()` it, or use it in a `with` block, when done; its `pid` is `None` from then on. No match is `[]`.
+`find` returns a `MatchedProcess` for each, held open: while it is, its PID can't go to another process, so `kill`, `kill_tree` and `explain` given it reach the process that was found. `kill` and `kill_tree` (and their async forms) send through the handle itself (the library's `wk_send_wait_handle` and `wk_send_tree_handle`; since 4.0.0b25), and a send under way keeps the process held until it ends, even if `close()` comes meanwhile from another thread; `explain` reads it by its PID. For a root that has exited, still held, `kill_tree` signals the children it left running, and the root's own entry (its `pid` the match's; none with `descendants_only=True`) has status `"no-such-process"`. `close()` it, or use it in a `with` block, when done; its `pid` is `None` from then on. No match is `[]`.
 
 ```python
 import windows_kill
@@ -218,7 +218,7 @@ The package is typed (`py.typed`): `KillResult`, `KillTreeResult`, `KillTreeEntr
 
 ## Command line
 
-On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the standalone `windows-kill.exe`'s arguments, and gives the same exit codes and `--json` output: a PID, a service, a search (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `--env`, with `--all` and `--allow-unknown-ancestors`; since 4.0.0b24) or `-`, PIDs from stdin (since 4.0.0b24). A search with a signal is `kill_matching` (several matches are refused, exit 9, unless `--all`); with `-0`, `--tree` or `--descendants-only` it goes to each process `find` finds. PIDs from stdin are checked as the exe checks them (the library's `wk_check_not_protected`), then each is sent the signal as one PID given on the command line. Its option rules are the library's (`wk_check_options`), as in the exe. Its messages follow the exe's, but some errors are worded differently. `--wait` and `--force-after` take at most 3600000 ms (one hour), as in the exe; `kill()` and the other functions take up to about 49 days, as the library does. Unlike the exe, it doesn't turn on an elevated administrator's debug privilege (see [security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/docs/security.md)), so another account's process or a service's may refuse it where the exe gets through. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
+On Windows, the package installs a `windows-kill` command (also `python -m windows_kill`) that takes the standalone `windows-kill.exe`'s arguments, and gives the same exit codes and `--json` output: a PID, a service, a search (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `--env`, with `--all` and `--allow-unknown-ancestors`; since 4.0.0b24) or `-`, PIDs from stdin (since 4.0.0b24). A search with a signal is `kill_matching` (several matches are refused, exit 9, unless `--all`); with `-0`, `--tree` or `--descendants-only` it goes to each process `find` finds. PIDs from stdin are checked as the exe checks them (the library's `wk_check_not_protected`), then each is sent the signal as one PID given on the command line. Its option rules are the library's (`wk_check_options`), as in the exe. Its messages follow the exe's, but some errors are worded differently. `--wait` and `--force-after` take at most 3600000 ms (one hour), as in the exe; `kill()` and the other functions take up to about 49 days, as the library does. Unlike the exe, it doesn't turn on an elevated administrator's debug privilege (see [security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/docs/security.md)), so another account's process or a service's may refuse it where the exe gets through. Elsewhere the command only says that it works on Windows only, and exits with 1: use `kill()` there.
 
 ```sh
 windows-kill -SIGINT 4320
@@ -243,7 +243,7 @@ The wheel carries the [windows-kill](https://github.com/ElyDotDev/windows-kill) 
 - **Where that can't work,** a helper attaches to the target's console instead. It does that only when the target is alone on that console, or with `allow_console_wide`.
 - **SIGTERM** posts `WM_CLOSE` to the program's windows, or sends the console close event to a console program without one. **SIGKILL** calls TerminateProcess.
 
-The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/include/windows_kill.h) describe the methods and their limits. There is an [npm package](https://www.npmjs.com/package/windows-kill) with the same API for Node.js.
+The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/include/windows_kill.h) describe the methods and their limits. There is an [npm package](https://www.npmjs.com/package/windows-kill) with the same API for Node.js.
 
 ## Code signing policy
 
@@ -251,8 +251,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 ## Security
 
-Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/SECURITY.md).
+Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/SECURITY.md).
 
 ## License
 
-[MIT](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.24/LICENSE). Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev).
+[MIT](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.25/LICENSE). Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev).

@@ -47,7 +47,12 @@ class ProcessKillerTest {
      * first line that isn't empty, and before that reply.
      */
     private long startTarget() throws IOException {
-        target = new ProcessBuilder("ping", "-n", "60", "127.0.0.1")
+        return startTarget("4000"); // ping's own default
+    }
+
+    /** With this reply timeout, which changes nothing here: a number of its own is a text to find the process by. */
+    private long startTarget(String timeout) throws IOException {
+        target = new ProcessBuilder("ping", "-n", "60", "-w", timeout, "127.0.0.1")
                 .redirectErrorStream(true)
                 .start();
         BufferedReader out = new BufferedReader(new InputStreamReader(target.getInputStream(), StandardCharsets.UTF_8));
@@ -902,6 +907,97 @@ class ProcessKillerTest {
                     p.destroyForcibly(); // gone already
                 }
             }
+        }
+    }
+
+    /** The one process startTarget started with this timeout. */
+    private static MatchedProcess findTarget(long pid, String timeout) {
+        List<MatchedProcess> found = ProcessKiller.find(ProcessMatch.create().commandLine("-w " + timeout));
+        assertEquals(1, found.size(), found.toString());
+        assertEquals(pid, found.get(0).pid());
+        return found.get(0);
+    }
+
+    private static String uniqueTimeout() {
+        return String.valueOf(java.util.concurrent.ThreadLocalRandom.current().nextInt(1_000_000_000, 2_000_000_000));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void killAndKillTreeSendThroughAMatchedProcess() throws Exception {
+        KillOptions wait = KillOptions.defaults().waitFor(Duration.ofSeconds(10));
+        for (boolean tree : new boolean[] {false, true}) {
+            String timeout = uniqueTimeout();
+            long pid = startTarget(timeout);
+            MatchedProcess closed = findTarget(pid, timeout);
+            closed.close();
+            assertThrows(IllegalStateException.class, () -> ProcessKiller.kill(closed, Signal.KILL, wait));
+            assertThrows(IllegalStateException.class, () -> ProcessKiller.killTree(closed, Signal.KILL, wait));
+            assertTrue(target.isAlive(), "nothing was sent");
+
+            try (MatchedProcess held = findTarget(pid, timeout)) {
+                if (tree) {
+                    KillTreeResult t = ProcessKiller.killTree(held, Signal.KILL, wait);
+                    assertTrue(t.ok(), t.toString());
+                    assertEquals(1, t.processes().size());
+                    assertEquals(pid, t.processes().get(0).pid());
+                } else {
+                    KillResult r = ProcessKiller.kill(held, Signal.KILL, wait);
+                    assertEquals(pid, r.pid());
+                    assertEquals(Boolean.TRUE, r.exited());
+                }
+                // It has exited, but the match still holds it: nothing goes to another process.
+                WindowsKillException gone =
+                        assertThrows(WindowsKillException.class, () -> ProcessKiller.kill(held, Signal.KILL, wait));
+                assertEquals(KillStatus.NO_SUCH_PROCESS, gone.status());
+                KillTreeResult again = ProcessKiller.killTree(held, Signal.KILL, wait);
+                assertEquals(1, again.processes().size());
+                assertEquals(pid, again.processes().get(0).pid());
+                assertEquals(
+                        KillStatus.NO_SUCH_PROCESS,
+                        again.processes().get(0).error().status());
+            }
+        }
+    }
+
+    /**
+     * A close() during a send, here from the trace's function, so after the signal and before the wait: the call holds
+     * its own handle, so the wait and the forced end still reach the process.
+     */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void aMatchedProcessClosedDuringASendStaysHeldForIt() throws Exception {
+        KillOptions options = KillOptions.defaults().trace().forceAfter(Duration.ofMillis(300));
+        for (boolean tree : new boolean[] {false, true}) {
+            String timeout = uniqueTimeout();
+            long pid = startTarget(timeout);
+            MatchedProcess held = findTarget(pid, timeout);
+            List<TraceEvent> lines = new ArrayList<>(); // no lock: the function runs on this thread
+            ProcessKiller.setTrace(e -> {
+                if (e.pid() == pid) {
+                    lines.add(e);
+                    held.close();
+                }
+            });
+            KillResult r;
+            try {
+                if (tree) {
+                    KillTreeResult t = ProcessKiller.killTree(held, Signal.BREAK, options);
+                    assertTrue(t.ok(), t.toString());
+                    assertEquals(1, t.processes().size());
+                    r = t.processes().get(0).result();
+                } else {
+                    r = ProcessKiller.kill(held, Signal.BREAK, options);
+                }
+            } finally {
+                ProcessKiller.setTrace(null);
+                held.close();
+            }
+            assertFalse(lines.isEmpty(), "closed during the send");
+            assertEquals(pid, r.pid());
+            assertTrue(r.forced(), r.toString());
+            assertEquals(Boolean.TRUE, r.exited());
+            assertThrows(IllegalStateException.class, () -> ProcessKiller.kill(held, Signal.KILL, options));
         }
     }
 

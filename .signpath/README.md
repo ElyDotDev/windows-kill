@@ -12,17 +12,40 @@ Every Windows executable the release ships, for x86, x64 and ARM64: `windows-kil
 package's own `WindowsKill.dll`, one for all three. They are signed after the tests and before anything is
 packaged, so the zips and every package carry the signed files.
 
-1. `scripts/signing.ps1 -Collect` copies them to `to-sign/<arch>/` (`to-sign/dotnet/` for `WindowsKill.dll`).
-   The addon goes as `windows_kill.node.dll`, since SignPath signs PE files by their extension and doesn't
-   list `.node`.
-2. The folder is uploaded as the GitHub artifact `unsigned`, and
-   `signpath/github-action-submit-signing-request` submits it. With the `release-signing` policy, the
-   request waits for approval on signpath.io (up to an hour).
-3. `scripts/signing.ps1 -Apply` checks that every signed file has a valid Authenticode signature, copies
-   them back over the build, and refreshes the copies made from them (the helpers next to the addon, and
-   the x64 zip's `wk-helper-x86.exe`).
+Each step is a job of its own, and hands its files on as GitHub artifacts of the run:
 
-`artifact-configuration.xml` here describes that artifact to SignPath: every file must be present, each
+1. **Build and test** (`build`): `scripts/signing.ps1 -Collect` copies the files to `to-sign/<arch>/`
+   (`to-sign/dotnet/` for `WindowsKill.dll`), which is uploaded as the artifact `unsigned`. The addon goes as
+   `windows_kill.node.dll`, since SignPath signs PE files by their extension and doesn't list `.node`. The
+   rest of the build that packaging needs is the artifact `build`.
+2. **Submit the files to SignPath** (`submit-signing`): `signpath/github-action-submit-signing-request`
+   submits `unsigned`, and the job ends once SignPath has downloaded it. It doesn't wait for the signing. Its
+   log and a notice on the run link to the request.
+3. **Collect the signed files** (`collect-signed`): `scripts/signing-request.sh` waits up to 5 hours for
+   the request, then uploads the signed files as the artifact `signed`.
+4. **Package and draft the release** (`release`): `scripts/signing.ps1 -Apply` checks that every signed file
+   has a valid Authenticode signature, copies them over the build, and refreshes the copies made from them
+   (the helpers next to the addon, and the x64 zip's `wk-helper-x86.exe`).
+
+With signing off, the jobs in steps 2 and 3 run and do nothing, and the build is packaged as it is.
+
+### Approving a release's request
+
+With the `release-signing` policy, every request waits for a manual approval on signpath.io. Check there that it
+comes from the release's tag and this workflow's run, then approve it.
+
+- **Approved within 5 hours:** the release goes on by itself.
+- **Later:** *Collect the signed files* fails, as a job on a GitHub-hosted runner can't run for more than 6
+  hours. Approve the request, then use **Re-run failed jobs** on the run. The job reads the same request
+  again: no new build, no new request, no new approval. GitHub allows this for 30 days after the run started.
+- **SignPath never downloaded the files** (the job's error says so): it can't any more, as the submitting job's
+  token has ended. Cancel the request on signpath.io, then go on as for a denied one.
+- **Denied, canceled or failed:** that request is over. Run the job *Submit the files to SignPath* again (the
+  button next to the job, or `gh run rerun --job <job id>`). It sends the same `unsigned` artifact as a new
+  request, which needs a new approval.
+- **Re-run all jobs** builds again, and the new files need a new request and approval.
+
+`artifact-configuration.xml` here describes the artifact `unsigned` to SignPath: every file must be present, each
 must carry the product name `windows-kill` and the release's version (the `version` parameter, which the
 workflow passes from the tag, such as `4.0.0-beta.6`) in its version resource, and each is signed with
 Authenticode. The SignPath Foundation asks for these metadata restrictions.

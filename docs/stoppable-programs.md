@@ -325,6 +325,63 @@ Ctrl+C stops the running command, then runs the `clean` block ([added in PowerSh
 
 So stop a PowerShell script with Ctrl+C ([the recipe](recipes.md#stop-a-powershell-script-so-its-finally-and-clean-blocks-run)).
 
+## A program with no window and no console: a named event
+
+A background worker built as a GUI program, with no window and no console, has nothing that a close request can reach: Ctrl+C ends it at once unless it set up a handler, and `SIGTERM` finds no window (`no-window`). Give it a stop signal of its own: the program creates a named event and waits on it, and whoever wants it to stop opens that event and sets it. Put the PID in the name, so that each copy of the program has its own.
+
+In C:
+
+```c
+#include <stdio.h>
+#include <windows.h>
+
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR command_line, int show)
+{
+    wchar_t name[64];
+    swprintf(name, 64, L"Local\\myapp-shutdown-%lu", GetCurrentProcessId());
+    HANDLE stop = CreateEventW(NULL, TRUE, FALSE, name); // manual reset: it stays set for every thread
+    if (stop == NULL || GetLastError() == ERROR_ALREADY_EXISTS)
+        return 1; // no event, or one that another program made
+    while (WaitForSingleObject(stop, 1000) == WAIT_TIMEOUT) {
+        // a piece of your program's work, once a second
+    }
+    // save here
+    CloseHandle(stop);
+    return 0;
+}
+```
+
+In .NET:
+
+```csharp
+using var stop = new EventWaitHandle(false, EventResetMode.ManualReset,
+    $@"Local\myapp-shutdown-{Environment.ProcessId}", out bool created);
+if (!created) return 1; // another program made it
+while (!stop.WaitOne(1000))
+{
+    // a piece of your program's work, once a second
+}
+// save here
+return 0;
+```
+
+To stop it, here from PowerShell; in C, `OpenEventW(EVENT_MODIFY_STATE, FALSE, name)` and `SetEvent`:
+
+```powershell
+$id = 4320 # the program's PID
+$stop = [Threading.EventWaitHandle]::OpenExisting("Local\myapp-shutdown-$id")
+[void]$stop.Set()
+$stop.Dispose()
+Wait-Process -Id $id -Timeout 10 # an error if it's still running then
+```
+
+- **windows-kill doesn't set events today.** The program and whoever stops it agree on the name themselves. windows-kill can still end the program if it doesn't stop: `windows-kill -SIGKILL --allow-terminate <pid>`.
+- **`Local\` is the session's own namespace.** To stop the program from another session (a service, SSH), name the event `Global\...` on both sides ([Kernel object namespaces](https://learn.microsoft.com/en-us/windows/win32/termserv/kernel-object-namespaces)).
+- **Who may set it** is up to the event's security descriptor. By default that is about the program's own user, and a program that isn't elevated can't set an elevated one's event ([access rights](https://learn.microsoft.com/en-us/windows/win32/sync/synchronization-object-security-and-access-rights)).
+- **A console program doesn't need this**, even without a console: its Ctrl handler still runs when windows-kill sends Ctrl+C ([Programs without a console](signals.md#programs-without-a-console)).
+
+These examples follow Microsoft's docs; they weren't part of the test in [signals.md](signals.md).
+
 ## Test your handler
 
 Start your program in a console of its own and send it each event by its PID, then check that it saved. [windows-kill](../README.md#get-it) sends each one to that process only, so nothing else on its console notices:

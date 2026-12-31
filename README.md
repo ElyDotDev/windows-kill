@@ -1,5 +1,8 @@
 # windows-kill
-![windows-kill – Send signal to process by PID in Windows, like POSIX kill](resources/windows-kill-big-banner.png?raw=true "windows-kill – Send signal to process by PID in Windows, like POSIX kill")
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="resources/header-dark.svg">
+  <img alt="windows-kill – Send signal to process by PID in Windows, like POSIX kill" src="resources/header-light.svg">
+</picture>
 
 ### Send signal to process by PID in Windows, like POSIX kill
 
@@ -10,6 +13,22 @@ On Linux and macOS, `kill -INT 1234` politely asks a program to stop, and the pr
 ```
 windows-kill -SIGINT 4320
 ```
+
+## Common jobs
+
+```bash
+windows-kill -SIGINT 4320                                      # Ctrl+C to one process
+windows-kill -SIGINT --tree --force-after=5000 4320            # a whole `npm run` tree; after 5 s, end those that got it and still run
+windows-kill -SIGINT --port=3000                               # whatever listens on TCP port 3000
+windows-kill -SIGINT --name=node.exe --all                     # every node.exe
+windows-kill -SIGTERM --wait=10000 --force-after=8000 4320     # ask an app to close, end it after 8 s
+windows-kill -SIGINT --wait=10000 4320                         # Ctrl+C, then wait for it to exit (exit code 8: still running)
+windows-kill --service=MyService --wait=30000                  # stop a Windows service
+windows-kill -0 --name=node.exe --all --json                   # list what a search finds; nothing is sent
+windows-kill --explain -SIGINT 4320                            # what would it do, and why? nothing is sent
+```
+
+More, job by job: [Recipes](docs/recipes.md). Every option: [Using the command line](#using-the-command-line).
 
 ## Why I wrote it
 I'm a Node.js developer. Node can send signals to other processes by PID, and that works great on Linux and macOS. On Windows, though, sending even `SIGINT` or `SIGBREAK` (which Node says are supported there) kills the process immediately, handlers or not. One of my projects really needed graceful signals, so I went looking.
@@ -39,7 +58,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
 
-4.0.0 is in beta (4.0.0-beta.24), so details may still change before the final release.
+4.0.0 is in beta (4.0.0-beta.25), so details may still change before the final release.
 
 **Why the releases go from beta.8 to beta.20:** we had said that releases from beta.9 on would be code-signed. Signing isn't ready yet, so we didn't publish beta.9 to beta.19. Beta.20 includes everything in them, and it isn't signed either; see the [code signing policy](#code-signing-policy).
 
@@ -177,7 +196,7 @@ For Ctrl+C, Ctrl+Break and the console close, windows-kill starts a thread insid
 
 When that isn't possible, a helper attaches to the target's console and presses Ctrl+C there. Windows sends that to everyone on the console, so it's only used when the target is alone there, or when you ask for it with `--allow-console-wide`. The thread can start only in a program of windows-kill's own architecture, or, from x64, in a 32-bit one. For any other mix (a 32-bit windows-kill and a 64-bit program, an ARM64 windows-kill and an x64 or 32-bit program, an x64 windows-kill and an ARM64 program), this is the only way: Ctrl+C and Ctrl+Break reach the program if it has a console; the close and shutdown events are not supported (`method-unavailable`), nor is `SIGTERM` to a console program with no window of its own (it gets the close event, which needs the thread); and windows-kill can't tell whether the program ignores Ctrl+C, so `--break-if-ctrl-c-ignored` has nothing to go on. A program without a console can't get Ctrl+C or Ctrl+Break at all (`not-attached`). `SIGTERM` to a program's own windows, and `SIGKILL`, work whatever the architectures. So use the windows-kill of the target's architecture; on ARM64, the x64 build reaches x64 and 32-bit programs.
 
-Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`. Such software may also hold up a helper while it scans it: a send waits up to 10 s for a helper to start and answer, then ends it and fails with a system error (exit 7, `win32_error` 1460) and tries no other method, as the signal may have gone out. `--helper-timeout=MS` (up to 3600000) waits longer; in C it is `wk_set_helper_timeout`, and each package has its own.
+Security software (EDR, antivirus) may block or flag the thread windows-kill starts in another process. On such a machine, `--method=helper` (in the packages, the helper method alone) sends Ctrl+C and Ctrl+Break without it: the helper only attaches to the target's console, so the target must be alone on it, or you add `--allow-console-wide`. Such software may also hold up a helper while it scans it: a send waits up to 10 s for a helper to start and answer, then ends it and fails with a system error (exit 7, `win32_error` 1460) and tries no other method, as the signal may have gone out. `--helper-timeout=MS` (up to 3600000) waits longer; in C it is `wk_set_helper_timeout`, and each package has its own. [Security software](docs/edr.md) lists what such a tool may see, and how to allow windows-kill.
 
 `SIGTERM` closes the app's windows, and `SIGKILL` ends the process. [include/windows_kill.h](include/windows_kill.h) has every detail and limit. [Architecture](docs/architecture.md) walks through the pieces and a send step by step.
 
@@ -207,7 +226,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_check_options` checks a send's options as the send itself does, with the same code, and sends nothing: `close_end_ms` only with `WK_SIGCLOSE`, no `force_after_ms` with `WK_SIGKILL`, a wait not less than `force_after_ms`, the tree flags only for a tree, and no `close_end_ms` or `WK_FLAG_ALLOW_CONSOLE_WIDE` for one. It says which rule is broken (`WK_OPTION_*`) and the wait the send would use (`force_after_ms` + 5000 when only that is given). It works off Windows too. The packages whose `explain` takes the send's options call it first, so `explain` refuses what the send would refuse. Added in 4.0.0-beta.24.
 - `wk_status_name`, `wk_reason_name`, `wk_signal_name` and `wk_method_name` give the names the command line's `--json` and the packages use (`no-such-process`, `flag-required`, `SIGINT`, `kernel32`), `wk_signal_from_name` and `wk_method_from_name` read them as the command line does (`INT`, `sigint` and `2` are all `WK_SIGINT`), and `wk_exit_code` gives the command line's exit code for a status.
 - `wk_check_not_protected` refuses a list of PIDs found some other way (read from a file, say) if it holds the caller, one of its ancestors, 0 or 4, as a search does; the command line's `-` (PIDs from stdin) uses it. `wk_check_helper_dir` says whether `wk_set_helper_dir` would take a folder, without setting it.
-- `wk_version_string()` returns the version, such as `4.0.0-beta.24`.
+- `wk_version_string()` returns the version, such as `4.0.0-beta.25`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
 
@@ -273,7 +292,7 @@ This program will not transfer any information to other networked systems unless
 ## Contributing
 Contributions of every size are welcome. The [contributing guide](CONTRIBUTING.md) shows how to build, test and send a change.
 
-Also: the [architecture](docs/architecture.md), [security: what to expect and why](docs/security.md), the [roadmap](ROADMAP.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+Also: the [architecture](docs/architecture.md), [security: what to expect and why](docs/security.md), [security software](docs/edr.md), the [roadmap](ROADMAP.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 [MIT](LICENSE). Copyright (c) 2017-2026 Alireza (Ely) Dabirinejad (ElyDotDev).

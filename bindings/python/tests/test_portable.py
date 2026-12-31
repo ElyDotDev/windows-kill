@@ -417,6 +417,149 @@ def test_a_signal_that_is_not_supported_comes_before_an_exited_process(
     assert sent == []
 
 
+def test_a_matched_process_is_sent_through_a_copy_of_its_handle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """kill() and kill_tree(), blocking and awaited, send through a copy of the held handle, closed after the call;
+    explain() goes by the PID (wk_explain has no handle form); a closed match is refused before anything is sent."""
+    calls: list[tuple[object, ...]] = []
+    copies = iter(range(201, 300))
+
+    def duplicate(handle: int) -> int:
+        copy = next(copies)
+        calls.append(("duplicate", handle, copy))
+        return copy
+
+    def send(pid: int, *args: Any) -> _native.Outcome:
+        calls.append(("send", pid, args[-1]))
+        return _native.Outcome(pid=pid, status=0, method=1)
+
+    def tree(pid: int, *args: Any) -> _native.TreeOutcome:
+        calls.append(("tree", pid, args[-1]))
+        return _native.TreeOutcome(status=0, ok=True, entries=[_native.Outcome(pid=pid, status=0, method=1)])
+
+    def explain(pid: int, *_: Any) -> _native.Explanation:
+        calls.append(("explain", pid))
+        return _native.Explanation(ctypes.sizeof(_native.Explanation))
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "duplicate_handle", duplicate)
+    monkeypatch.setattr(_native, "close_handle", lambda handle: calls.append(("close", handle)))
+    monkeypatch.setattr(_native, "send", send)
+    monkeypatch.setattr(_native, "tree", tree)
+    monkeypatch.setattr(_native, "explain", explain)
+    # Fake handles, each closed in its with block while close_handle is the stand-in.
+    with wk.MatchedProcess(8, 100) as match:
+        assert wk.kill(match, "SIGINT").pid == 8
+        assert asyncio.run(wk.kill_async(match, "SIGINT")).pid == 8
+        assert wk.kill_tree(match, "SIGINT").pid == 8
+        assert asyncio.run(wk.kill_tree_async(match, "SIGINT")).pid == 8
+        assert wk.explain(match, "SIGINT").pid == 8
+        assert wk.kill(8, "SIGINT").pid == 8
+        assert wk.kill_tree(8, "SIGINT").pid == 8
+    assert calls == [
+        ("duplicate", 100, 201),
+        ("send", 8, 201),
+        ("close", 201),
+        ("duplicate", 100, 202),
+        ("send", 8, 202),
+        ("close", 202),
+        ("duplicate", 100, 203),
+        ("tree", 8, 203),
+        ("close", 203),
+        ("duplicate", 100, 204),
+        ("tree", 8, 204),
+        ("close", 204),
+        ("explain", 8),
+        ("send", 8, None),
+        ("tree", 8, None),
+        ("close", 100),
+    ]
+    calls.clear()
+    for call in (wk.kill, _kill_awaited, wk.kill_tree, _kill_tree_awaited):
+        with pytest.raises(TypeError, match="no pid"):
+            call(match, "SIGINT")
+    with pytest.raises(TypeError, match="no pid"):
+        match._copy()  # a close() from another thread after the checks: no copy, nothing sent
+    match.close()
+    assert calls == [], "nothing sent, and closed once"
+
+    # Closed once the awaited call has started, while its thread is held before the send: the copy was made on the
+    # event loop, so the send still goes through it.
+    gate = threading.Event()
+    for name, async_call in (("send", wk.kill_async), ("tree", wk.kill_tree_async)):
+        held = getattr(_api, f"_{name}")
+        monkeypatch.setattr(_api, f"_{name}", lambda *args, held=held: gate.wait(10) and held(*args))
+
+        async def close_while_sending(call: Callable[..., Any]) -> int:
+            with wk.MatchedProcess(8, 100) as closing:
+                task = asyncio.create_task(call(closing, "SIGINT"))
+                await asyncio.sleep(0)  # the call has started, and its thread waits at the gate
+            gate.set()
+            return int((await task).pid)
+
+        calls.clear()
+        gate.clear()
+        assert asyncio.run(close_while_sending(async_call)) == 8
+        copy = calls[0][2]
+        assert calls == [("duplicate", 100, copy), ("close", 100), (name, 8, copy), ("close", copy)]
+        monkeypatch.setattr(_api, f"_{name}", held)
+
+    # A copy whose send never runs (the wait's cancel or the thread can't be made) is closed at once, not by the GC.
+    class NoThread:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    def no_cancel() -> None:
+        raise OSError(1450, "can't create the cancel event")
+
+    for owner, attribute, stand_in in ((threading, "Thread", NoThread), (_native, "Cancel", no_cancel)):
+        before = getattr(owner, attribute)
+        monkeypatch.setattr(owner, attribute, stand_in)
+        for call in (_kill_awaited, _kill_tree_awaited, wk.kill, wk.kill_tree):
+            calls.clear()
+            with wk.MatchedProcess(8, 100) as unsent, pytest.raises((RuntimeError, OSError), match="can't"):
+                call(unsent, "SIGINT", wait=1)
+            copy = calls[0][2]
+            assert calls == [("duplicate", 100, copy), ("close", copy), ("close", 100)]
+        monkeypatch.setattr(owner, attribute, before)
+    calls.clear()
+
+    # Blocking with a wait, the send runs on a worker thread: closed before that runs, the copy still sends.
+    interruptible = _api._interruptible
+    for name, call in (("send", wk.kill), ("tree", wk.kill_tree)):
+        calls.clear()
+        with wk.MatchedProcess(8, 100) as closing:
+
+            def closed_first(run: Callable[[Any], Any], *_: Any, closing: wk.MatchedProcess = closing) -> Any:
+                closing.close()
+                return run(None)
+
+            monkeypatch.setattr(_api, "_interruptible", closed_first)
+            assert call(closing, "SIGINT", wait=1, reject=False).pid == 8
+        copy = calls[0][2]
+        assert calls == [("duplicate", 100, copy), ("close", 100), (name, 8, copy), ("close", copy)]
+    monkeypatch.setattr(_api, "_interruptible", interruptible)
+    calls.clear()
+
+    # A copy that can't be made sends nothing.
+    def refuse(_: int) -> int:
+        raise OSError(1450, "out of resources")
+
+    monkeypatch.setattr(_native, "duplicate_handle", refuse)
+    with wk.MatchedProcess(8, 100) as other, pytest.raises(OSError, match="out of resources"):
+        wk.kill(other, "SIGINT")
+    assert calls == [("close", 100)]
+    # Nor does a call that sends nothing through it need a copy: signal 0, or a signal Windows doesn't have.
+    monkeypatch.setattr(_native, "exists", lambda pid: _native.Outcome(pid=pid, status=0))
+    with wk.MatchedProcess(8, 100) as other:
+        assert wk.kill(other, 0).ok
+        assert wk.kill(other, "SIGHUP", reject=False).status == "invalid-argument"
+        assert asyncio.run(wk.kill_async(other, "SIGHUP", reject=False)).status == "invalid-argument"
+        assert wk.kill_tree(other, "SIGHUP", reject=False, wait=1).list_status == "invalid-argument"
+
+
 def test_each_call_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.DEBUG, logger="windows_kill"):
         wk.kill(NO_SUCH_PID, "SIGINT", reject=False)

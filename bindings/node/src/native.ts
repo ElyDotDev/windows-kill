@@ -82,7 +82,8 @@ export interface NativeMatches {
 
 export interface Native {
   send(
-    pid: number,
+    /** A PID, or a NativeMatches process's held, sent through its handle (wk_send_wait_handle). */
+    pid: number | object,
     signal: number,
     methods: number,
     flags: number,
@@ -95,7 +96,8 @@ export interface Native {
     collect?: boolean,
   ): NativeOutcome;
   send(
-    pid: number,
+    /** A PID, or a NativeMatches process's held, sent through its handle (wk_send_wait_handle). */
+    pid: number | object,
     signal: number,
     methods: number,
     flags: number,
@@ -108,7 +110,8 @@ export interface Native {
     collect?: boolean,
   ): Cancelable<NativeOutcome>;
   tree(
-    pid: number,
+    /** A PID, or a NativeMatches process's held, the root given by its handle (wk_send_tree_handle). */
+    pid: number | object,
     signal: number,
     methods: number,
     flags: number,
@@ -120,7 +123,8 @@ export interface Native {
     collect?: boolean,
   ): NativeTree;
   tree(
-    pid: number,
+    /** A PID, or a NativeMatches process's held, the root given by its handle (wk_send_tree_handle). */
+    pid: number | object,
     signal: number,
     methods: number,
     flags: number,

@@ -1,5 +1,27 @@
 # Changelog
 
+## 4.0.0-beta.25
+
+Still a beta: details may change before 4.0.0.
+
+### Library
+- A search by environment (`wk_match.env_name`, the command line's `--env`, each package's option) checks that the process still reports the same environment block, by address and size, after copying it. If the block was replaced meanwhile, it is read once more instead of matching the old copy; if that read fails or the block is replaced again, the process counts as one whose environment can't be read. A block edited in place, with the same reported size, is still not noticed.
+
+### npm and Python packages
+- `kill` and `killTree` (Python: `kill`, `kill_tree` and their async forms) given a `MatchedProcess` send through the handle the search holds (`wk_send_wait_handle`, `wk_send_tree_handle`), as .NET, Java, Go and Rust do, instead of by its PID. Each call holds its own copy of the handle, so a `close()` while a send runs (an awaited one, or from another thread in Python) can no longer free its PID before the library has opened the process. Results and errors are the same; a closed match is still refused with nothing sent.
+- npm: `find` closes the process handles it opened if Node.js can't create the result object; before, they stayed open until the process exited.
+
+### Java package
+- The README says at the top that a JVM running elevated or with `uiAccess` needs `-Dwindowskill.dir`: it refuses the per-user cache folder.
+- `kill` and `killTree` given a `MatchedProcess` hold their own copy of its handle for the call, as the npm and Python packages do: a `close()` from another thread while a send runs can no longer close the handle the library is still using. Results and errors are otherwise the same: a closed match is still refused with nothing sent, and if Windows can't copy the handle, the call throws `WindowsKillException` with `SYSTEM` and the Windows error, also with nothing sent.
+
+### Releases
+- Building, signing and packaging are separate jobs in `release.yml`, so a signing request can wait for its manual approval longer than the 6 hours a job can run: re-running the job that collects the signed files reads the same request, with no new build. Releases are still not signed.
+
+### Project
+- New icon and logo: `windows-kill.exe` and the helper programs carry the new icon, and the README, the Chocolatey package and `resources/` use the new design. The old banners are gone.
+- Docs: [what security software may see, and how to allow windows-kill](docs/edr.md), the most common commands at the top of the README, a recipe to free a port, `pkill` and `pgrep` options next to windows-kill's, stopping a program with no window or console through a named event, and signals in a pseudoconsole.
+
 ## 4.0.0-beta.24
 
 Still a beta: details may change before 4.0.0.

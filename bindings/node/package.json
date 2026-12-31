@@ -1,6 +1,6 @@
 {
   "name": "windows-kill",
-  "version": "4.0.0-beta.24",
+  "version": "4.0.0-beta.25",
   "description": "process.kill that works on Windows: send Ctrl+C, Ctrl+Break, close and terminate to a process or a process tree",
   "keywords": [
     "kill",
@@ -22,7 +22,7 @@
     "child-process",
     "graceful"
   ],
-  "homepage": "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.24/bindings/node#readme",
+  "homepage": "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.25/bindings/node#readme",
   "bugs": {
     "url": "https://github.com/ElyDotDev/windows-kill/issues"
   },
@@ -84,7 +84,7 @@
   },
   "overrides": {
     "@stryker-mutator/core": {
-      "minimatch": "11.0.15",
+      "minimatch": "11.0.25",
       "typed-rest-client": {
         "qs": "6.17.2"
       }

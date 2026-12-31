@@ -1,6 +1,7 @@
-# On a version tag (v4.0.0-beta.1, v4.0.0, ...): builds with MSVC, runs the same tests as CI (the
-# integration tests too, and ARM64 on an ARM64 runner), code-signs the executables through SignPath if
-# that is on (env.SIGN, see .signpath/README.md), packages one zip per architecture, the npm package (.tgz),
+# On a version tag (v4.0.0-beta.1, v4.0.0, ...): builds with MSVC and runs the same tests as CI (the
+# integration tests too, and ARM64 on an ARM64 runner) in `build`, code-signs the executables through SignPath
+# if that is on (env.SIGN, see .signpath/README.md) in `submit-signing` and `collect-signed`, and in `release`
+# packages one zip per architecture, the npm package (.tgz),
 # the Python wheels, the NuGet package and the PowerShell module's .nupkg with SHA-256 checksums and build
 # provenance, and creates a draft GitHub release to review and publish. Then it stages the npm package on
 # npmjs.com, where it goes public only when approved there with 2FA (npm stage approve), and publishes the
@@ -14,6 +15,9 @@
 # above is built, signed (once signing is on) and tested the same way, and each publish job runs its
 # registry's dry run instead, outside its environment. No release, attestation, tag or upload. With `smoke`
 # (an already-published tag), the smoke-test job then installs that version from the registries.
+#
+# Each job hands its files to the next as artifacts of this run, so "Re-run failed jobs" goes on from the job that
+# failed, with the same build. A job run again replaces its artifacts (overwrite).
 #
 # Actions are pinned to commits (this workflow can write to the repository); the comment names the
 # release each commit is.
@@ -35,7 +39,8 @@ env:
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
   PUBLISH: ${{ github.event_name == 'push' }} # false: a dry run
   # Code signing: dry runs once SIGNPATH_ORGANIZATION_ID is set (the test certificate), real releases only
-  # with SIGNPATH_SIGN_RELEASES 'true' too (the release certificate). See .signpath/README.md.
+  # with SIGNPATH_SIGN_RELEASES 'true' too (the release certificate). See .signpath/README.md. Only `build` reads
+  # it: the later jobs take its output, so a variable changed during a run can't leave them disagreeing.
   SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && (github.event_name != 'push' || vars.SIGNPATH_SIGN_RELEASES == 'true') }}
 
 permissions:
@@ -106,19 +111,14 @@ jobs:
         shell: pwsh
         run: ctest --test-dir build-msvc/arm64 -C Release --output-on-failure
 
-  release:
-    name: Build and draft the release
+  build:
+    name: Build and test
     needs: test-arm64
     runs-on: windows-latest
-    timeout-minutes: 120 # about 13 without signing, which waits up to an hour for its approval
-    permissions:
-      contents: write     # create the release
-      id-token: write     # sign the provenance attestation
-      attestations: write # store it
-      actions: read       # SignPath reads this run's details and downloads the unsigned artifact
-    env:
-      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
-      WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
+    timeout-minutes: 60
+    outputs:
+      sign: ${{ env.SIGN }}
+      unsigned-id: ${{ steps.unsigned.outputs.artifact-id }}
     steps:
       - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -133,6 +133,12 @@ jobs:
       - name: npm ci (bindings/node)
         working-directory: bindings/node
         run: npm ci --ignore-scripts
+      # Once releases are to be signed, a real one never goes out without it.
+      - name: Signing is set up
+        if: env.PUBLISH == 'true' && vars.SIGNPATH_SIGN_RELEASES == 'true' && vars.SIGNPATH_ORGANIZATION_ID == ''
+        run: |
+          echo "::error::SIGNPATH_SIGN_RELEASES is true, but SIGNPATH_ORGANIZATION_ID is not set (.signpath/README.md)"
+          exit 1
       - name: Build
         shell: pwsh
         run: ./scripts/build-msvc.ps1 -Out build-msvc -Node
@@ -155,23 +161,10 @@ jobs:
             ctest --test-dir "build-msvc/$arch" -C Release -L integration --output-on-failure
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-      # The .NET package's own DLL, before the signing below; packed further down with --no-build.
+      # The .NET package's own DLL, before the signing; `release` packs it with --no-build.
       - name: Build WindowsKill.dll
         shell: pwsh
         run: dotnet build bindings/dotnet/WindowsKill -c Release
-      # Code signing through SignPath (signpath.org, free for open source), before anything is packaged:
-      # the executables go up as a GitHub artifact, SignPath signs them with Authenticode, and the signed
-      # files replace the build's. env.SIGN says when; the setup is in .signpath/README.md.
-      - name: Version
-        id: version
-        shell: pwsh
-        run: Add-Content $env:GITHUB_OUTPUT "version=$($env:TAG.Substring(1))"
-      # Once releases are to be signed, a real one never goes out without it.
-      - name: Signing is set up
-        if: env.PUBLISH == 'true' && vars.SIGNPATH_SIGN_RELEASES == 'true' && vars.SIGNPATH_ORGANIZATION_ID == ''
-        run: |
-          echo "::error::SIGNPATH_SIGN_RELEASES is true, but SIGNPATH_ORGANIZATION_ID is not set (.signpath/README.md)"
-          exit 1
       - name: Collect the files to sign
         if: env.SIGN == 'true'
         shell: pwsh
@@ -184,8 +177,51 @@ jobs:
           name: unsigned
           path: to-sign/
           if-no-files-found: error
-      - name: Sign
-        if: env.SIGN == 'true'
+          overwrite: true
+      # What `release` packages and tests with, in the same folders there. Not signed yet: `release` puts the signed
+      # files over these.
+      - name: Upload the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: |
+            build-msvc/*/Release/windows-kill.exe
+            build-msvc/*/Release/windows_kill.dll
+            build-msvc/*/Release/windows_kill.lib
+            build-msvc/*/Release/wk-helper-*.exe
+            build-msvc/*/Release/wk_scenario_target.exe
+            build-msvc/*/node-prebuild/
+            bindings/dotnet/WindowsKill/bin/Release/
+          if-no-files-found: error
+          overwrite: true
+
+  # Code signing through SignPath (signpath.org, free for open source), before anything is packaged. A release's
+  # request waits for a manual approval, which can take longer than a job can run (6 hours). So this job only submits
+  # the files, and collect-signed waits; run again, that one reads the same request. The setup is in
+  # .signpath/README.md. With signing off, both jobs run and do nothing: a skipped job would skip every job after it.
+  submit-signing:
+    name: Submit the files to SignPath
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45 # above both steps' own limits: a job that times out would send a second request when run again
+    permissions:
+      contents: read
+      actions: read # SignPath reads this run's details and downloads the unsigned artifact
+    outputs:
+      request-id: ${{ steps.submit.outputs.signing-request-id }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; build steps can't read the token
+      - name: Version
+        id: version
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Submit
+        id: submit
+        if: needs.build.outputs.sign == 'true'
         uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -193,15 +229,93 @@ jobs:
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'windows-kill' }}
           # A dry run signs with the test certificate, so it never needs a release approval.
           signing-policy-slug: ${{ env.PUBLISH == 'true' && (vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing') || 'test-signing' }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600 # a release-signing request waits for manual approval
-          output-artifact-directory: signed
+          github-artifact-id: ${{ needs.build.outputs.unsigned-id }}
+          wait-for-completion: false
           # Every file's version resource must carry this version (artifact-configuration.xml).
           parameters: |
             version: ${{ toJSON(steps.version.outputs.version) }}
+      # SignPath downloads the files with this job's token, so the job stays until it has them. A failure here is left
+      # to collect-signed, which sees it too: this job run again would send a second request.
+      - name: Wait until SignPath has the files
+        if: needs.build.outputs.sign == 'true'
+        continue-on-error: true
+        timeout-minutes: 20 # a stalled status call can outlast the script's 900 seconds; collect-signed reports it
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          REQUEST_ID: ${{ steps.submit.outputs.signing-request-id }}
+          REQUEST_URL: ${{ steps.submit.outputs.signing-request-web-url }}
+        run: |
+          echo "::notice::SignPath's signing request: $REQUEST_URL (a release's needs an approval there)"
+          scripts/signing-request.sh retrieved "$REQUEST_ID" 900
+
+  collect-signed:
+    name: Collect the signed files
+    needs: [build, submit-signing]
+    runs-on: ubuntu-latest
+    timeout-minutes: 355 # GitHub ends a job at 360; the wait below stops at 300, or 326 if SignPath stalls
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; build steps can't read the token
+      - name: Wait for the signed files
+        if: needs.build.outputs.sign == 'true'
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          REQUEST_ID: ${{ needs.submit-signing.outputs.request-id }}
+        run: |
+          scripts/signing-request.sh signed "$REQUEST_ID" 18000 "$RUNNER_TEMP/signed.zip"
+          unzip "$RUNNER_TEMP/signed.zip" -d signed
+      - name: Upload the signed files
+        if: needs.build.outputs.sign == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: signed/
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Package and draft the release
+    needs: [build, collect-signed]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write     # create the release
+      id-token: write     # sign the provenance attestation
+      attestations: write # store it
+    env:
+      WK_SCENARIOS_REQUIRED: '1' # without their targets the shared scenarios fail, not skip
+      WK_CLI_REQUIRED: '1' # without windows-kill.exe to compare with, the npm command's tests fail, not skip
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit # records each outbound call; nothing blocked yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; build steps can't read the token
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false # a release never restores a cache another branch could have written
+          node-version: 24
+      - name: npm ci (bindings/node)
+        working-directory: bindings/node
+        run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build.outputs.sign == 'true'
+        with:
+          name: signed
+          path: signed
+      # Checks that every file is signed, then puts them over the build's.
       - name: Put the signed files in place
-        if: env.SIGN == 'true'
+        if: needs.build.outputs.sign == 'true'
         shell: pwsh
         run: |
           ./scripts/signing.ps1 -Apply -Build build-msvc -From signed -Test:($env:PUBLISH -ne 'true')
@@ -224,6 +338,7 @@ jobs:
           name: arm64-scenario-target
           path: build-msvc/arm64/Release/wk_scenario_target.exe
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
       # The npm package: the addon and helpers of each architecture (each checked to be there and built
       # for its machine), tested here on x64, packed into dist/ next to the zips and added to
@@ -250,11 +365,13 @@ jobs:
           name: arm64-zip
           path: dist/*-arm64.zip
           if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-package
           path: dist/*.tgz
           if-no-files-found: error
+          overwrite: true
       # The Python wheels: one per Windows architecture with its library and helpers (each checked to be
       # built for its machine), and the pure wheel for Linux and macOS. The x64 wheel is tested here.
       # Into dist/ next to the zips, and SHA256SUMS.txt.
@@ -299,6 +416,7 @@ jobs:
           name: python-wheels
           path: dist/*.whl
           if-no-files-found: error
+          overwrite: true
       # The Rust crate, the Go module and the NuGet package, each with the signed library and helpers, and
       # tested here on x64 as they ship (each test checks the library is the package's version). The
       # crate's and the module's files go to their publish jobs as artifacts; the .nupkg into dist/ next to
@@ -340,7 +458,9 @@ jobs:
           Remove-Item -Recurse wktest
           Pop-Location
           Push-Location bindings/dotnet
-          dotnet pack WindowsKill -c Release --no-build -o artifacts # as built above, and signed if this run signs
+          dotnet restore WindowsKill # pack needs its assets file, which `build` doesn't hand over
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet pack WindowsKill -c Release --no-build -o artifacts # as built in `build`, and signed if this run signs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet test WindowsKill.Tests -c Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -355,16 +475,19 @@ jobs:
             bindings/rust/native/
             bindings/rust/helpers/
           if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: go-bin
           path: bindings/go/bin/
           if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nuget-package
           path: dist/WindowsKill.*.nupkg # not the PowerShell module's
           if-no-files-found: error
+          overwrite: true
       # The PowerShell module with the signed windows-kill.exe of each architecture, tested here on x64 in
       # Windows PowerShell 5.1 and PowerShell 7 (the tests check the module is the release's version).
       - name: PowerShell module
@@ -410,16 +533,19 @@ jobs:
             bindings/java/pom.xml
             bindings/java/src/
           if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: powershell-module
           path: bindings/powershell/WindowsKill/
           if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: powershell-package
           path: ps-nupkg/*.nupkg
           if-no-files-found: error
+          overwrite: true
       # A signed statement that these files were built by this workflow from this commit:
       # gh attestation verify <file> --repo ElyDotDev/windows-kill
       # (dist/*.nupkg: the NuGet package and the PowerShell module's)
@@ -474,7 +600,7 @@ jobs:
           if ($env:TAG.Contains('-')) { $options += '--prerelease' }
           gh release create $env:TAG @files @options
 
-  # The ARM64 files this release ships, as built and signed in `release` (the zip and every package), tested on an ARM64
+  # The ARM64 files this release ships, as `release` packaged them (the zip and every package), tested on an ARM64
   # machine before anything is published.
   verify-arm64:
     name: Test the shipped ARM64 files on ARM64
@@ -754,7 +880,9 @@ jobs:
         working-directory: bindings/rust
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.login.outputs.token }}
-        run: cargo publish --allow-dirty $([ "$PUBLISH" = true ] || echo --dry-run)
+        run: |
+          # shellcheck disable=SC2046 # no argument at all when it publishes
+          cargo publish --allow-dirty $([ "$PUBLISH" = true ] || echo --dry-run)
       # cargo publish returns once the index lists the version; its cksum is the uploaded file's SHA-256.
       - name: crates.io has the attested crate
         if: env.PUBLISH == 'true'
