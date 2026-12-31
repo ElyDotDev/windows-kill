@@ -112,7 +112,7 @@ Scripts can rely on the exit codes, the option names and the `--json` keys: they
 
 ### Output for scripts
 - **`--json`**: the result as one JSON object on stdout. Messages about the send aren't printed; usage errors still go to stderr.
-- **`--pids`** (since 4.0.0-beta.26): with `-0` and a search, only the PIDs found, one per line. Errors go to stderr, so stdout holds nothing else. Several matches still need `--all`. Not with a signal: a send's PIDs are in `matches` of its `--json`.
+- **`--pids`** (since 4.0.0-beta.26): with `-0` and a search, only the PIDs found, one per line. Errors go to stderr, so stdout holds nothing else. Several matches still need `--all`. Not with a signal: with `--json`, a send to what a search finds has the PIDs in `matches`, and a send to one PID has it in `pid`.
 - **`--quiet`** (since 4.0.0-beta.26): nothing about the result, on stdout or stderr: only the exit code tells. It goes with everything but `--json` and `--pids`. Usage errors (exit 1) are still printed, and so are the lines `--trace` asks for.
 
 ### Ctrl+C that seems to do nothing
