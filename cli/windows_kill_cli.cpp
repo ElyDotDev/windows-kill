@@ -1627,10 +1627,9 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
     int code = kOk;
     if (unopened != 0) {
         if (!g_json) {
-            std::fprintf(stderr,
-                         "Error: %lu matching process(es) can't be opened by this process and won't be "
-                         "signaled.\n",
-                         static_cast<unsigned long>(unopened));
+            std::fprintf(stderr, "Error: %lu matching process(es) can't be opened by this process and won't be %s.\n",
+                         static_cast<unsigned long>(unopened),
+                         how.sig == 0 && how.wait_requested ? "waited for" : "signaled");
         }
         code = kPermission;
     }

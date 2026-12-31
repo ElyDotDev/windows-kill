@@ -890,8 +890,9 @@ def _run_many(
         code = 0
         if unopened:
             if not as_json:
+                missed = "waited for" if sig == "0" and wait_ms is not None else "signaled"
                 print(
-                    f"Error: {unopened} matching process(es) can't be opened by this process and won't be signaled.",
+                    f"Error: {unopened} matching process(es) can't be opened by this process and won't be {missed}.",
                     file=sys.stderr,
                 )
             code = _exit_code("permission")

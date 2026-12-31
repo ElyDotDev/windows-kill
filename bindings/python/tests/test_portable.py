@@ -1661,7 +1661,7 @@ def test_the_command_waits_for_exits_and_sends_nothing(
 
     def find(**search: Any) -> tuple[str, list[Any], int]:
         held.update((1008, 1020))
-        return "ok", [wk.MatchedProcess(8, 1008), wk.MatchedProcess(20, 1020)], 0
+        return "ok", [wk.MatchedProcess(8, 1008), wk.MatchedProcess(20, 1020)], unopened["value"]
 
     details = _native.ProcessDetails(elevated=-1, session=_native.SESSION_UNKNOWN, parent_pid=4320)
     monkeypatch.setattr(_native, "open_process", open_process)
@@ -1741,6 +1741,9 @@ def test_the_command_waits_for_exits_and_sends_nothing(
     data = json.loads(out)
     assert (code, data["ok"], waits) == (0, True, [([1028, 1024, 1008, 1020], 5)])
     assert [r["pid"] for r in data["results"]] == [8, 20]
+    unopened["value"] = 1
+    code, _, err = command("--wait=5", "--all", "--name=a.exe")
+    assert (code, "1 matching process(es) can't be opened by this process and won't be waited for" in err) == (4, True)
 
 
 def test_the_command_checks_or_sends_a_tree_to_each_match(

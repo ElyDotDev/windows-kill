@@ -934,7 +934,11 @@ inline tree_result send_matching(const match& m, signal sig, const options& opts
 [[nodiscard]] inline descendants open_process(std::uint32_t pid) {
     return detail::open_descendants([pid](void** handles, std::uint32_t, std::uint32_t* count, std::uint32_t*) {
         *count = 1;
-        return wk_open_process(pid, handles, nullptr);
+        wk_result r = detail::empty_c_result();
+        if (wk_open_process(pid, handles, &r) != WK_OK) {
+            throw error(detail::from_c(r)); /* here, for its win32_error and reason */
+        }
+        return WK_OK;
     });
 }
 

@@ -205,11 +205,20 @@ void test_wait_handles() {
         refused += e.status() == wk::status::invalid_argument ? 1 : 0;
     }
     try {
+        static_cast<void>(wk::open_process(4294967292u));
+    } catch (const wk::error& e) { /* with the C result's reason, not the status alone */
+#if defined(_WIN32)
+        refused += e.status() == wk::status::no_such_process ? 1 : 0;
+#else
+        refused += e.status() == wk::status::method_unavailable && e.reason() == wk::reason::not_supported ? 1 : 0;
+#endif
+    }
+    try {
         static_cast<void>(wk::wait_handles({nullptr}, WK_NO_WAIT));
     } catch (const wk::error& e) {
         refused += e.status() == wk::status::invalid_argument ? 1 : 0;
     }
-    CHECK(refused == 2);
+    CHECK(refused == 3);
 }
 
 /* An empty method list is refused rather than read as the default set. */
