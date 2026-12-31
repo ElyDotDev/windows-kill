@@ -9,7 +9,7 @@ More: https://github.com/ElyDotDev/windows-kill/blob/develop/CONTRIBUTING.md
 
 
 ## Checks
-<!-- Run the scripts for the languages you touched (c for src/, include/, cli/ and tests/), and name them. Put "n/a" next to a line that doesn't apply. -->
+<!-- Run the scripts for the languages you touched (c for C and C++, powershell for .ps1 files, also in tests/), and name them. Put "n/a" next to a line that doesn't apply. -->
 
 - [ ] `scripts/format.sh` and `scripts/check.sh` pass. Languages:
 - [ ] A test covers the new or fixed behavior
