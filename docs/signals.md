@@ -65,7 +65,7 @@ Things to know:
 
 ## A signal sent before the program is ready
 
-A program handles a signal only once its handler is registered: by its own `SetConsoleCtrlHandler`, Python's `signal.signal()`, Node.js's `process.on('SIGINT')`, or its runtime (.NET's host, for one) as it starts. A console signal that arrives before that gets Windows' default handler, which [ends the process](https://learn.microsoft.com/en-us/windows/console/handlerroutine) at once, with no cleanup, unless the process ignores Ctrl+C. It looks as if the handler didn't work, but it wasn't there yet.
+A program handles a signal only once its handler is registered: by its own `SetConsoleCtrlHandler`, Python's `signal.signal()`, Node.js's `process.on('SIGINT')`, or its runtime (.NET's host, for one) as it starts. What a console signal does before that depends on what is registered by then. With nothing yet, it gets Windows' default handler, which [ends the process](https://learn.microsoft.com/en-us/windows/console/handlerroutine) at once, with no cleanup, unless it is a Ctrl+C and the process ignores those. With only the runtime's own handler, the runtime's default applies: once Python has started, a Ctrl+C before the program's `signal.signal()` raises `KeyboardInterrupt`. Either way it looks as if the program's handler didn't work, but it wasn't there yet.
 
 In a test script, wait until the program is ready before you signal it: for a line in its log, a port that listens, or a file it writes. Have the program give that sign after it has registered its handlers, not before. A fixed sleep can be too short on a busy machine. [Test a shutdown handler on Windows CI](recipes.md#test-a-shutdown-handler-on-windows-ci) has an example.
 
@@ -89,7 +89,7 @@ This is the exit code of the program that got the signal, which its parent sees.
 | 1 | windows-kill ended it by force (`-SIGKILL`, `--force-after`) without `--ctrl-c-exit-code`. Many programs also exit with 1 for an error of their own. |
 | 0xC0000005 (3221225477), 0xC0000409 (3221226505) | A crash: an access violation, or a stack buffer overrun or other fail-fast. It may have happened in the shutdown handler itself. |
 
-The code alone doesn't prove that the cleanup ran, or that it didn't: Python exits with 0xC000013A after a `KeyboardInterrupt`, also when its `finally` blocks and `atexit` ran. Check what the program should have saved. Some tools show these codes as negative numbers: PowerShell's `$LASTEXITCODE` is -1073741510 for 0xC000013A.
+The code alone doesn't prove that the cleanup ran, or that it didn't: Python exits with 0xC000013A after a `KeyboardInterrupt` that the program doesn't catch, also when its `finally` blocks and `atexit` ran. A program that catches it exits with its own code, such as 0. Check what the program should have saved. Some tools show these codes as negative numbers: PowerShell's `$LASTEXITCODE` is -1073741510 for 0xC000013A.
 
 ## Programs without a console
 

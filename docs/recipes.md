@@ -270,6 +270,8 @@ windows-kill --explain -SIGINT <pid>
 windows-kill -SIGINT --name=w3wp.exe --command-line="-ap \"MyPool\"" --wait=30000
 ```
 
+The last command searches again: if IIS has replaced the worker process since, the signal goes to the new one. If the PID may have changed, run the first two again before you send.
+
 - **The quotes:** the outer ones keep the text together as one argument, and each `\"` is a quote inside it. Keep the inner ones: with the closing quote, `MyPool` doesn't match `MyPool2` too.
 - **In PowerShell,** `\"` doesn't escape a quote. Put `--%` after the program's name, and PowerShell passes the rest of the line as it is (a `$variable` in it isn't filled in):
 
@@ -280,7 +282,7 @@ windows-kill -SIGINT --name=w3wp.exe --command-line="-ap \"MyPool\"" --wait=3000
   In PowerShell 7.3 and later, `'--command-line=-ap "MyPool"'` works too; Windows PowerShell 5.1 loses its inner quotes.
 - **It usually needs an elevated prompt,** as `w3wp.exe` runs as the pool's own identity, not as you. A `w3wp.exe` that this account can't open is reported, with exit code 4.
 - **A pool with several worker processes** (a web garden, or one being recycled) has several matches: nothing is sent (exit code 9) unless you add `--all`.
-- **Don't count on a clean stop.** What `w3wp.exe` does with each signal wasn't tried here, and a program without a handler for it is ended at once. Read what `--explain` says, and test on a server that isn't in use.
+- **Don't count on a clean stop.** What `w3wp.exe` does with each signal wasn't tried here, and Windows ends a program without a handler for it at once, unless it is a Ctrl+C and the program ignores those. Read what `--explain` says, and test on a server that isn't in use.
 - **IIS didn't ask for this end,** so it may start a new worker process at the next request, and may count the end as a crash: after 5 within 5 minutes, by default, [rapid-fail protection](https://learn.microsoft.com/en-us/iis/configuration/system.applicationhost/applicationpools/add/failure) takes the pool out of service.
 
 ## Signal from SSH, a service, a scheduled task or another session
