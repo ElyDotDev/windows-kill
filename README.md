@@ -120,9 +120,9 @@ windows-kill -0 --wait=30s --tree 4320                 # it and everything under
 windows-kill -0 --wait=30s --name=node.exe --all       # every node.exe there is now
 ```
 
-- **What it waits for:** the processes there when it starts, all by one deadline. With `--tree` or `--descendants-only`, that is every process in the tree at that moment; one started later isn't waited for. PIDs from stdin (`-`) work too.
+- **What it waits for:** the processes there when it starts, all by one deadline. With `--tree` or `--descendants-only`, that is every process in the tree at that moment; one started later isn't waited for, nor one whose parent in the tree had already exited, since nothing links it to the tree any more. So start the wait before you ask the program to stop. PIDs from stdin (`-`) work too.
 - **A reused PID can't confuse it.** Each process is opened before the wait and held during it. A process that lets no one wait on it is reported as `permission` (exit code 4).
-- **`--json`** has `exited` for each process, as after a send, and a search's matches keep their details. `--quiet` works as always. `--pids` doesn't go with `--wait`, nor does any option of a send, `--force-after` included.
+- **`--json`** has `exited` for each process, as after a send, and a search's matches keep their details, except with `--tree` or `--descendants-only`. `--quiet` works as always. `--pids` doesn't go with `--wait`, nor does any option of a send, `--force-after` included.
 - In C it is `wk_open_process` and `wk_wait_handles`. The npm and Python packages' `windows-kill` commands take it too; the packages' functions don't have it yet.
 ### Nothing to stop is fine
 "Stop whatever holds port 3000, if anything", before a dev server starts: `--ok-if-missing` (since 4.0.0-beta.26) makes the exit code 0 instead of 3 when there is nothing to signal, so a script needn't sort out the 3 itself.

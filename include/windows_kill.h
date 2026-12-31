@@ -745,6 +745,9 @@ WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
  * ask again with a larger array (the tree may have grown meanwhile). `unopened`, if not NULL, is set to
  * the number of descendants found but not openable by this process (an elevated one, say); their own
  * children aren't looked for. That includes a process that grants query access but refuses SYNCHRONIZE.
+ * What a process started is found also when that process exits during the call (since 4.0.0-beta.26);
+ * if that can't be told from an unrelated process, it is counted in `unopened`, not left out. What a
+ * process that had exited before the call started isn't found: nothing links it to the tree any more.
  *
  * A process counts as a child only if its parent PID matches and it started after its parent, and
  * only if a second look, taken once it is held, still shows that parent: a PID reused by an unrelated

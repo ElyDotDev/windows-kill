@@ -259,17 +259,9 @@ A service that starts worker programs may stop without telling them: they keep r
 windows-kill -0 --wait=30s --tree <pid>
 ```
 
-An installer, a deployment script or a service manager asked the program to stop, and the next step has to wait until its files and ports are free. This sends nothing (since 4.0.0-beta.26): it waits until the process and everything under it have exited, and gives exit code 0, or 8 if any is still running after 30 seconds. Run it before the program is gone: a PID that doesn't exist any more is exit code 3, which may be fine here too. `--tree` means the processes there when the wait starts; one started later isn't waited for.
+An installer, a deployment script or a service manager asked the program to stop, and the next step has to wait until its files and ports are free. This sends nothing (since 4.0.0-beta.26): it waits until the process and everything under it have exited, and gives exit code 0, or 8 if any is still running after 30 seconds. Start it before the program is asked to stop, or as soon after as you can. Exit code 3 means the program had already exited; what it had started may still be running, and hold those files and ports. `--tree` means the processes there when the wait starts: not one started later, nor one whose parent had already exited.
 
-For a service's own process, take the PID before the stop, as Windows forgets it afterwards. In PowerShell:
-
-```powershell
-$id = (Get-CimInstance Win32_Service -Filter "Name='MyService'").ProcessId
-Stop-Service MyService -NoWait
-windows-kill -0 --wait=30s $id
-```
-
-A service counts as stopped before its process has exited, so files it had open can still be locked right after `Stop-Service`. A service that shares an `svchost.exe` with others is no use here: that process stays.
+For a Windows service, don't wait on its PID: use `windows-kill --service=MyService --wait=30s`, which asks it to stop and waits until it has.
 
 ## Stop the `w3wp.exe` of one IIS app pool
 

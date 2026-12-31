@@ -358,7 +358,7 @@ wk_status send_tree(HANDLE root, wk_signal sig, const wk_options* opts, std::uin
     std::vector<HANDLE> targets(tree.handles.begin(), tree.handles.end()); /* not owned: tree closes its own */
     std::vector<bool> shells = tree.shell_with_children;
     std::vector<bool> untracked = tree.untracked_children;
-    std::vector<std::size_t> parents = tree.parent; /* kTarget: the target, or none in the list */
+    std::vector<std::size_t> parents = tree.parent; /* kTarget: the target; kExited: none */
     if ((wait.tree_flags & WK_TREE_DESCENDANTS_ONLY) == 0) {
         for (std::size_t& parent : parents) {
             parent = parent == wk::core::Tree::kTarget ? targets.size() : parent;
