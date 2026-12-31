@@ -2311,6 +2311,8 @@ void test_system_pid_refused() {
                   WK_ERR_INVALID_ARGUMENT &&
               entries == nullptr);
         CHECK(wk_open_descendants_handle(system, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+        wk_process_details d{};
+        CHECK(wk_get_process_details(system, &d, nullptr, 0) == WK_ERR_INVALID_ARGUMENT);
         /* System is what a look at the handle tells: after the cancel (see wk_cancel), as for any other handle. */
         wk_cancel* cancel = wk_cancel_create();
         CHECK(cancel != nullptr);
@@ -2555,6 +2557,96 @@ void test_explain_arguments() {
 #else
     CHECK(wk_explain(0x7FFFFFF0u, WK_SIGINT, nullptr, &missing) == WK_ERR_METHOD_UNAVAILABLE);
     CHECK(missing.reason == WK_REASON_NOT_SUPPORTED);
+#endif
+}
+
+/* wk_get_process_details refuses bad arguments on every platform, with nothing written; off Windows it knows nothing.
+ */
+void test_process_details_arguments() {
+    int not_a_handle = 0;
+    void* const some = &not_a_handle;
+    wchar_t path[4] = L"abc";
+    wk_process_details d{};
+    d.machine = 77;
+    CHECK(wk_get_process_details(some, nullptr, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_get_process_details(nullptr, &d, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_get_process_details(kInvalidHandle, &d, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_get_process_details(some, &d, nullptr, 4) == WK_ERR_INVALID_ARGUMENT);
+    for (const std::uint32_t size : {WK_PROCESS_DETAILS_SIZE_4_0 - 4, WK_PROCESS_DETAILS_SIZE_4_0 + 2}) {
+        d.struct_size = size;
+        CHECK(wk_get_process_details(some, &d, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    }
+    CHECK(d.machine == 77 && path[0] == L'a');
+#if !defined(_WIN32)
+    struct Bigger {
+        wk_process_details base;
+        std::uint64_t future_field;
+    } bigger{};
+    bigger.base.struct_size = sizeof(Bigger);
+    bigger.future_field = 0xABCD;
+    CHECK(wk_get_process_details(some, &bigger.base, path, 4) == WK_ERR_SYSTEM && path[0] == L'\0');
+    CHECK(bigger.base.struct_size == sizeof(wk_process_details) && bigger.future_field == 0xABCD);
+    CHECK(bigger.base.machine == 0 && bigger.base.subsystem == 0 && bigger.base.elevated == -1);
+    CHECK(bigger.base.session == WK_SESSION_UNKNOWN && bigger.base.parent_pid == 0 && bigger.base.started == 0);
+    CHECK(bigger.base.exited == -1 && bigger.base.path_size == 0);
+#endif
+}
+
+/* wk_get_process_details on a copy of this test that it starts: running, a buffer too small, then exited. */
+void test_process_details() {
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    PROCESS_INFORMATION child{};
+    const bool started = start_copy(self, L"", child);
+    CHECK(started);
+    if (!started) {
+        return;
+    }
+    FILETIME created{};
+    FILETIME unused{};
+    CHECK(GetProcessTimes(child.hProcess, &created, &unused, &unused, &unused) != FALSE);
+    const std::uint64_t start = (std::uint64_t{created.dwHighDateTime} << 32) | created.dwLowDateTime;
+    DWORD session = 0;
+    CHECK(ProcessIdToSessionId(GetCurrentProcessId(), &session) != FALSE);
+    wchar_t file[MAX_PATH]; /* the path as Windows tells it of this process, which runs the same program */
+    DWORD length = MAX_PATH;
+    CHECK(QueryFullProcessImageNameW(GetCurrentProcess(), 0, file, &length) != FALSE);
+
+    std::wstring path(32768, L'x');
+    wk_process_details d{}; /* struct_size 0: the 4.0 layout */
+    CHECK(wk_get_process_details(child.hProcess, &d, path.data(), 32768) == WK_OK);
+    CHECK(d.struct_size == WK_PROCESS_DETAILS_SIZE_4_0);
+    CHECK(d.machine == wk::core::self_machine() && d.subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI);
+    CHECK(d.elevated == (wk::core::process_elevated(GetCurrentProcess()).value_or(false) ? 1 : 0));
+    CHECK(d.session == session && d.parent_pid == GetCurrentProcessId() && d.started == start && d.exited == 0);
+    CHECK(d.path_size == length + 1 && std::wcscmp(path.c_str(), file) == 0);
+
+    /* The exact size fits; one less doesn't, and the rest is told all the same; 0 only asks for the size. */
+    CHECK(wk_get_process_details(child.hProcess, &d, path.data(), length + 1) == WK_OK && path.c_str()[0] != L'\0');
+    path.assign(path.size(), L'x');
+    wk_process_details small{};
+    CHECK(wk_get_process_details(child.hProcess, &small, path.data(), length) == WK_ERR_BUFFER_TOO_SMALL);
+    CHECK(path[0] == L'\0' && path[1] == L'x' && small.path_size == length + 1 && small.started == start);
+    CHECK(wk_get_process_details(child.hProcess, &small, nullptr, 0) == WK_OK && small.path_size == length + 1);
+
+    /* Without SYNCHRONIZE, whether it has exited isn't known; without query access, the handle is refused. */
+    const HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, child.dwProcessId);
+    CHECK(query != nullptr && wk_get_process_details(query, &small, nullptr, 0) == WK_OK && small.exited == -1 &&
+          small.started == start);
+    CloseHandle(query);
+    const HANDLE wait_only = OpenProcess(SYNCHRONIZE, FALSE, child.dwProcessId);
+    CHECK(wait_only != nullptr && wk_get_process_details(wait_only, &small, nullptr, 0) == WK_ERR_INVALID_ARGUMENT);
+    CloseHandle(wait_only);
+
+    CHECK(TerminateProcess(child.hProcess, 0) != FALSE);
+    CHECK(WaitForSingleObject(child.hProcess, 5000) == WAIT_OBJECT_0);
+    wk_process_details gone{};
+    CHECK(wk_get_process_details(child.hProcess, &gone, path.data(), 32768) == WK_OK);
+    CHECK(gone.exited == 1 && gone.started == start && gone.parent_pid == GetCurrentProcessId());
+    CHECK((gone.path_size == 0) == (path[0] == L'\0')); /* Windows may no longer tell it */
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
 #endif
 }
 
@@ -3165,6 +3257,8 @@ int main(int argc, char** argv) {
     test_invalid_handle_value();
     test_system_pid_refused();
     test_process_starts();
+    test_process_details_arguments();
+    test_process_details();
     test_explain_arguments();
     test_explain_only_checks();
     test_trace();

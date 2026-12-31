@@ -163,6 +163,26 @@ void test_explain() {
     CHECK(none.terminate.check == wk::check::not_tried);
 }
 
+/* get_process_details gives what the C call does, unknown as empty, and throws for a handle it refuses. */
+void test_get_process_details() {
+    bool thrown = false;
+    try {
+#if defined(_WIN32)
+        const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+        CHECK(self != nullptr);
+        const wk::process_details d = wk::get_process_details(self);
+        CHECK(d.exited == false && d.started != 0 && d.subsystem == 3 && d.session.has_value());
+        CHECK(d.elevated.has_value() && d.path.size() > 4 && d.path.substr(d.path.size() - 4) == L".exe");
+        CloseHandle(self);
+#endif
+        static_cast<void>(wk::get_process_details(nullptr));
+    } catch (const wk::error& e) {
+        thrown = true;
+        CHECK(e.status() == wk::status::invalid_argument);
+    }
+    CHECK(thrown);
+}
+
 /* An empty method list is refused rather than read as the default set. */
 void test_empty_method_list() {
     wk::options opts;
@@ -429,6 +449,7 @@ int main() {
     test_null_handle();
     test_empty_method_list();
     test_explain();
+    test_get_process_details();
     test_close_end_needs_sigclose();
     test_error_message();
     test_cancel_not_made();

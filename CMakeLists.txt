@@ -267,7 +267,7 @@ if(WK_BUILD_TESTS)
     # What the command line says for a result that no test can bring about.
     add_executable(wk_cli_text_test tests/cli_text_test.cpp $<TARGET_OBJECTS:wk_core>)
     target_link_libraries(wk_cli_text_test PRIVATE ${WK_CORE_SYSTEM_LIBS})
-    target_include_directories(wk_cli_text_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(wk_cli_text_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_definitions(wk_cli_text_test PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
     add_test(NAME cli_text_not_looked COMMAND wk_cli_text_test)
     set_tests_properties(cli_text_not_looked PROPERTIES PASS_REGULAR_EXPRESSION

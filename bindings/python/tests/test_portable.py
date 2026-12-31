@@ -1614,6 +1614,7 @@ def test_the_command_sends_to_what_a_search_finds(
 class HeldProcess:
     def __init__(self, pid: int) -> None:
         self.pid: int | None = pid
+        self._handle = pid + 1000
         self.closed = False
 
     def close(self) -> None:
@@ -1630,9 +1631,23 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
         held[:] = [HeldProcess(8), HeldProcess(12)]
         return "ok", held, 0
 
-    def exists(pid: int, sig: object, **options: object) -> wk.KillResult:
+    exited: list[int] = []
+
+    def details(handle: int) -> tuple[int, _native.ProcessDetails, str | None]:
         assert not any(p.closed for p in held), "held while checked"
-        return a_result(pid=pid, signal=0)
+        if handle == 1012:  # nothing of it can be read
+            unknown = _native.ProcessDetails(elevated=-1, session=_native.SESSION_UNKNOWN, exited=-1)
+            return 0, unknown, None
+        known = _native.ProcessDetails(
+            machine=0x8664,
+            subsystem=3,
+            elevated=0,
+            session=0,
+            parent_pid=4320,
+            started=134432694001239999,
+            exited=int(handle in exited),
+        )
+        return 0, known, "C:\\é\\a.exe"
 
     trees: list[int] = []
 
@@ -1641,7 +1656,7 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
         return a_tree("ok", 0, an_entry(pid=pid))
 
     monkeypatch.setattr(cli, "_find", find)
-    monkeypatch.setattr(cli, "kill", exists)
+    monkeypatch.setattr(_native, "process_details", details)
     monkeypatch.setattr(cli, "kill_tree", tree)
     assert main(["-0", "--name=a.exe"]) == 9, "several, without --all"
     assert capsys.readouterr().err == "Error: 2 processes match: 8 12. Nothing was sent: --all signals all of them.\n"
@@ -1649,6 +1664,23 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
     assert main(["-0", "--json", "--all", "--name=a.exe"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert (data["signal"], data["matches"], [r["pid"] for r in data["results"]]) == ("0", [8, 12], [8, 12])
+    fields = ["machine", "program", "elevated", "session", "started", "parent_pid", "path"]
+    assert list(data["results"][0])[-8:] == ["forced", *fields], "after the fields it always had, as the exe"
+    assert [data["results"][0][f] for f in fields] == [
+        "x64",
+        "console",
+        False,
+        0,
+        "2027-01-01T09:30:00.123Z",
+        4320,
+        "C:\\é\\a.exe",
+    ]
+    assert [data["results"][1][f] for f in fields] == [None] * 7
+    exited.append(1008)
+    assert main(["-0", "--json", "--all", "--name=a.exe"]) == 3
+    data = json.loads(capsys.readouterr().out)
+    assert [r["status"] for r in data["results"]] == ["no-such-process", "ok"], "from the held handle"
+    exited.clear()
     assert main(["-0", "--pids", "--all", "--name=a.exe"]) == 0
     assert tuple(capsys.readouterr()) == ("8\n12\n", "")
     for args, code in ((["--all"], 0), ([], 9)):
@@ -1800,6 +1832,14 @@ def test_the_match_struct_is_the_headers() -> None:
     size = re.search(r"#define WK_MATCH_SIZE_4_0 \(sizeof\(void\*\) == 8 \? (\d+)u : (\d+)u\)", header)
     assert size is not None
     assert ctypes.sizeof(_native._Match) == int(size.group(1 if ctypes.sizeof(ctypes.c_void_p) == 8 else 2))
+
+
+def test_the_process_details_struct_is_the_headers() -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    size = re.search(r"#define WK_PROCESS_DETAILS_SIZE_4_0 (\d+)u", header)
+    assert size is not None
+    assert ctypes.sizeof(_native.ProcessDetails) == int(size.group(1))
+    assert _header_value("WK_SESSION_UNKNOWN") == _native.SESSION_UNKNOWN
 
 
 def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> None:
