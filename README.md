@@ -86,7 +86,7 @@ It works like POSIX `kill`: a signal and a PID. Signal names go in any case, wit
 | 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` couldn't end it. |
 | 9 | Refused for safety, nothing sent: a search found several processes without `--all`, or a process found or given is windows-kill itself, one that started it, or PID 0 or 4, or who started it can't be told (see [By name, port or folder](#by-name-port-or-folder)). |
 
-With several processes, as with `--tree`, `--descendants-only` or a search with `--all`, it's 0 only if every process got the signal (one that exited meanwhile counts), otherwise the first failure's code. With `--explain`, it's the code a send is known to fail with (3, 4, 6 or 7, never 5), otherwise 0.
+With several processes, as with `--tree`, `--descendants-only` or a search with `--all`, it's 0 only if every process got the signal (one that exited meanwhile counts), otherwise the first failure's code. With `-0 --wait`, it's 0 only if every one has exited. With `--explain`, it's the code a send is known to fail with (3, 4, 6 or 7, never 5), otherwise 0.
 
 ```bash
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
@@ -97,6 +97,7 @@ windows-kill -SIGTERM 4320 --wait=5s            # ask it to close, wait up to 5 
 windows-kill -SIGINT --force-after=5s 4320       # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
+windows-kill -0 --wait=30s 4320 # wait up to 30 s for it to exit: 0 once it has, 8 if it's still running; nothing is sent
 windows-kill -SIGINT --port=3000              # the process that listens on TCP port 3000
 windows-kill -SIGINT --name=myserver.exe      # by program name (several are refused without --all)
 windows-kill -SIGINT --env=MY_JOB=123 --all   # everything started with MY_JOB=123 in its environment
@@ -109,12 +110,26 @@ windows-kill -0 --quiet 4320       # no output: only the exit code tells
 
 `--wait`, `--force-after`, `--close-ends-process` and `--helper-timeout` take a whole number of milliseconds, or since 4.0.0-beta.26 a whole number with a unit right after it: `500ms`, `30s` or `5m`, in lowercase. There are no decimals, no combined times (`90s`, not `1m30s`) and no hours: the longest time is one hour, `60m`. `--json` always gives milliseconds.
 
+### Wait for a process without a signal
+`-0 --wait=MS` (since 4.0.0-beta.26) sends nothing and waits for the process to exit, for when something else asked it to stop. The exit code is 0 once it has exited, 8 if it's still running when the time is up, and 3 if it didn't exist to begin with.
+
+```bash
+windows-kill -0 --wait=30s 4320                        # one process
+windows-kill -0 --wait=30s --tree 4320                 # it and everything under it
+windows-kill -0 --wait=30s --name=node.exe --all       # every node.exe there is now
+```
+
+- **What it waits for:** the processes there when it starts, all by one deadline. With `--tree` or `--descendants-only`, that is every process in the tree at that moment; one started later isn't waited for. PIDs from stdin (`-`) work too.
+- **A reused PID can't confuse it.** Each process is opened before the wait and held during it. A process that lets no one wait on it is reported as `permission` (exit code 4).
+- **`--json`** has `exited` for each process, as after a send, and a search's matches keep their details. `--quiet` works as always. `--pids` doesn't go with `--wait`, nor does any option of a send, `--force-after` included.
+- In C it is `wk_open_process` and `wk_wait_handles`. The npm and Python packages' `windows-kill` commands take it too; the packages' functions don't have it yet.
+
 ### Stability in 4.x
 Scripts can rely on the exit codes, the option names and the `--json` keys: they don't change within 4.x. This is the command line's side of the library's 4.x promise in [`include/windows_kill.h`](include/windows_kill.h). A later 4.x may add `--json` keys and new values (statuses, reasons), so ignore keys you don't know, and treat a value you don't know as an error. The text meant for people, the messages on stderr and `-h`, isn't part of it and may change: [don't match it](docs/migration-from-v1.md#the-text-and-the-pid-check).
 
 ### Output for scripts
 - **`--json`**: the result as one JSON object on stdout. Messages about the send aren't printed; usage errors still go to stderr.
-- **`--pids`** (since 4.0.0-beta.26): with `-0` and a search, only the PIDs found, one per line. Errors go to stderr, so stdout holds nothing else. Several matches still need `--all`. Not with a signal: with `--json`, a send to what a search finds has the PIDs in `matches`, and a send to one PID has it in `pid`.
+- **`--pids`** (since 4.0.0-beta.26): with `-0` and a search, only the PIDs found, one per line. Errors go to stderr, so stdout holds nothing else. Several matches still need `--all`. Not with `--wait`. Not with a signal: with `--json`, a send to what a search finds has the PIDs in `matches`, and a send to one PID has it in `pid`.
 - **`--quiet`** (since 4.0.0-beta.26): nothing about the result, on stdout or stderr: only the exit code tells. It goes with everything but `--json` and `--pids`. Usage errors (exit 1) are still printed, and so are the lines `--trace` asks for.
 
 ### Ctrl+C that seems to do nothing
@@ -227,6 +242,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
 - `wk_explain` tells what `wk_send` would do with the same arguments, method by method, without sending anything.
 - `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
+- `wk_open_process` holds a process by PID, so the PID can't be given to another one, and `wk_wait_handles` waits for any number of held processes to exit, by one deadline, without sending anything: a process, `wk_open_descendants`' tree or `wk_open_matching`'s matches. In C++ they are `wk::open_process` and `wk::wait_handles`. The language packages don't have them yet. Added in 4.0.0-beta.26.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
 - `wk_open_matching` finds processes by name, path, folder, command line text, listening TCP port or environment variable, as held handles, and never returns the caller or its ancestors (see [By name, port or folder](#by-name-port-or-folder)); more than one is refused unless `WK_MATCH_ALL` is set. `wk_send_matching` sends a signal to each, with a wait and a force by one deadline for all.
 - `wk_get_process_details` tells what the process behind a handle is, one from `wk_open_matching` say: its machine type, GUI or console program, elevated or not, session, start time, parent PID, program path, and whether it has exited. What can't be read is marked unknown. In C++ it is `wk::get_process_details`. The language packages don't have it yet, but the `windows-kill` command of the npm and Python packages shows what it tells (`-0 --json` with a search). Added in 4.0.0-beta.26.

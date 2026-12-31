@@ -8,6 +8,8 @@
  *   - --tree --wait: all three get exactly one Ctrl+C and exit; the CLI exits 0.
  *   - --descendants-only --wait: the child and grandchild get one each, the root none; the CLI exits 0.
  *   - --descendants-only on a process without children: exit 3, nothing sent.
+ *   - -0 --wait with --tree and --descendants-only: exit 8 while they run, 0 once every process listed at the start
+ *     has exited, and no node gets a signal.
  *   - --tree on `cmd /c wrap.cmd`, whose batch file runs a node and then a line more: the node gets
  *     Ctrl+C, cmd.exe is skipped (sent Ctrl+C, it would ask "Terminate batch job (Y/N)?" and hang),
  *     and the batch file goes on to its last line and ends.
@@ -35,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <utility>
 
 #include "test_support.hpp"
@@ -190,6 +193,51 @@ void library_case() {
     /* The grandchild has no children. */
     CHECK(wk_open_descendants(tree.pids[2], handles, 4, &count, &unopened) == WK_OK);
     CHECK(count == 0);
+    end_tree(tree);
+}
+
+/* -0 --wait with a tree: it waits for the processes there at the start, and sends nothing. */
+void exit_wait_case(const std::wstring& cli) {
+    Tree tree;
+    if (!start_tree(L"exits", 2, tree)) {
+        ++failures;
+        return;
+    }
+    const std::wstring root = std::to_wstring(tree.pids[0]);
+    CHECK(run_cli(cli, L"-0 --tree --wait=300 " + root) == 8);
+    const std::wstring file = g_dir + L"\\exits.json";
+    CHECK(run_cli_to_file(cli, L"-0 --tree --json --wait=0 " + root, file) == 8);
+    std::string text = read_text(file);
+    CHECK(text.find("{\"ok\":false,\"list_status\":\"ok\",\"pid\":" + std::to_string(tree.pids[0]) +
+                    ",\"signal\":\"0\",") == 0);
+    std::size_t at = 0;
+    for (const int i : {2, 1, 0}) { /* deepest first, as a send */
+        at = text.find("\"pid\":" + std::to_string(tree.pids[i]) + ",\"signal\":\"0\",\"method\"", at);
+        CHECK(at != std::string::npos);
+    }
+    CHECK(text.find("\"exited\":true") == std::string::npos);
+
+    /* The two below the root exit during the wait: that is all of --descendants-only's, not all of --tree's. */
+    const auto end_later = [&tree](int first, int last) {
+        return std::thread([&tree, first, last] {
+            Sleep(3000);
+            for (int i = first; i <= last; ++i) {
+                TerminateProcess(tree.handles[i], 0);
+            }
+        });
+    };
+    std::thread ends = end_later(1, 2);
+    CHECK(run_cli(cli, L"-0 --descendants-only --wait=25s " + root) == 0);
+    ends.join();
+    CHECK(WaitForSingleObject(tree.handles[0], 0) == WAIT_TIMEOUT);
+    CHECK(run_cli(cli, L"-0 --descendants-only --wait=25s " + root) == 3); /* none is left */
+    CHECK(run_cli(cli, L"-0 --tree --wait=300 " + root) == 8);
+    ends = end_later(0, 0);
+    CHECK(run_cli(cli, L"-0 --tree --wait=25s " + root) == 0);
+    ends.join();
+    for (const std::wstring& name : tree.names) {
+        CHECK(signals_of(name) == 0);
+    }
     end_tree(tree);
 }
 
@@ -699,6 +747,8 @@ int wmain(int argc, wchar_t* argv[]) {
     children_case(cli);
     leaf_case(cli);
     took("tree, children, leaf");
+    exit_wait_case(cli);
+    took("-0 --wait");
     for (const Batch mode : {Batch::Exits0, Batch::CtrlCExitLeft, Batch::CtrlCExitEndWait, Batch::CtrlCExitEndNoWait,
                              Batch::IgnoresForced}) {
         batch_case(cli, mode);

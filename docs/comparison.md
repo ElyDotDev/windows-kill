@@ -129,6 +129,7 @@ On Linux, `pkill` and `pgrep` (procps-ng) find processes by a pattern. windows-k
 | `-INT`, `-TERM`, `-KILL`, `-9` | `-INT`, `-TERM`, `-KILL --allow-terminate`, `-9 --allow-terminate` | A signal must be given: there is no default. `-HUP`, `-QUIT`, `-USR1` and others that Windows has nothing for are refused. |
 | `pgrep -x node` | `-0 --name=node.exe --all --pids` | The PIDs alone, one per line (since 4.0.0-beta.26); without `--pids`, a sentence for each. With `--json` instead, each one's path, start time, parent and more. Exit code 3 when there is none (`pgrep`: 1). |
 | `pgrep -x node > /dev/null` (only the exit code) | `-0 --name=node.exe --all --quiet` | Errors aren't printed either, but usage errors are (since 4.0.0-beta.26). |
+| `pidwait -x node`, FreeBSD's `pwait 4320`, `tail --pid=4320 -f /dev/null` (wait for an exit) | `-0 --wait=60m --name=node.exe --all`, `-0 --wait=60m 4320` | Sends nothing (since 4.0.0-beta.26). There is always a limit, at most an hour; exit code 8 when it's reached. |
 | `-i` | always so | |
 | `-F app.pid` | `-SIGINT - < app.pid` | `-` reads PIDs from stdin (in `cmd` or bash; PowerShell has no `<`: `Get-Content app.pid \| windows-kill -SIGINT -`). |
 | `-P 4320` | `-SIGINT --descendants-only 4320` | Every process under it, not only its own children. It sends: it can't list them. |

@@ -604,6 +604,31 @@ def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None
         pids,
         [True, True],
     )
+    # -0 --wait: nothing is sent, so they go on; a tree of each is itself, and maybe a venv launcher's interpreter.
+    code, out, _ = command("-0", "--wait=100", "--json", "--all", f"--command-line={token}")
+    data = json.loads(out)
+    assert (code, data["ok"], [r["exited"] for r in data["results"]]) == (8, False, [False, False])
+    assert all(r["path"] for r in data["results"])
+    assert command("-0", "--wait=100", "--tree", str(pids[0]))[0] == 8
+    assert command("-0", "--wait=100", "4294967292")[0] == 3
+    assert all(is_running(pid) for pid in pids)
+    waiting = subprocess.Popen(
+        [sys.executable, "-m", "windows_kill", "-0", "--wait=30s", "--json", "-"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert waiting.stdin is not None
+    waiting.stdin.write(f"{pids[0]}")
+    waiting.stdin.close()
+    time.sleep(3)  # for it to have opened the process
+    assert wk.kill(pids[0], "SIGKILL", wait=10).exited
+    assert waiting.wait(20) == 0
+    assert waiting.stdout is not None
+    assert json.loads(waiting.stdout.read())["results"][0]["exited"] is True
+    waiting.stdout.close()
+    process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+    pids[0] = process.pid
     code, out, _ = command("-0", "-", stdin=str(os.getpid()))
     assert code == 9, "the caller's ancestors are refused (wk_check_not_protected)"
     code, out, _ = command(

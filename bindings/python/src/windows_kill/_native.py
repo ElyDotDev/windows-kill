@@ -297,6 +297,21 @@ class _Library:
         self.process_exists = dll.wk_process_exists
         self.process_exists.argtypes = [u32, ctypes.POINTER(_Result)]
         self.process_exists.restype = i32
+        self.open_process = dll.wk_open_process
+        self.open_process.argtypes = [u32, ctypes.POINTER(handle), ctypes.POINTER(_Result)]
+        self.open_process.restype = i32
+        self.open_descendants_handle = dll.wk_open_descendants_handle
+        self.open_descendants_handle.argtypes = [
+            handle,
+            ctypes.POINTER(handle),
+            u32,
+            ctypes.POINTER(u32),
+            ctypes.POINTER(u32),
+        ]
+        self.open_descendants_handle.restype = i32
+        self.wait_handles = dll.wk_wait_handles
+        self.wait_handles.argtypes = [ctypes.POINTER(handle), u32, u32, handle, ctypes.POINTER(i32)]
+        self.wait_handles.restype = i32
         self.explain = dll.wk_explain
         self.explain.argtypes = [u32, i32, ctypes.POINTER(_Options), ctypes.POINTER(Explanation)]
         self.explain.restype = i32
@@ -485,6 +500,23 @@ def exists(pid: int) -> Outcome:
     return Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
 
 
+def open_process(pid: int) -> tuple[Outcome, int]:
+    """wk_open_process: (as exists; the process, held, or 0 if it couldn't be). close_handle it."""
+    result = _Result(ctypes.sizeof(_Result))
+    held = ctypes.c_void_p()
+    library().open_process(pid, ctypes.byref(held), ctypes.byref(result))
+    outcome = Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
+    return outcome, held.value or 0
+
+
+def wait_handles(handles: list[int], wait_ms: int, cancel: Cancel | None = None) -> list[bool]:
+    """wk_wait_handles: one wait for all these processes to exit, nothing sent; whether each has."""
+    exited = (ctypes.c_int32 * len(handles))()
+    native = cancel.native if cancel is not None else None
+    library().wait_handles((ctypes.c_void_p * len(handles))(*handles), len(handles), wait_ms, native, exited)
+    return [e == 1 for e in exited]
+
+
 def process_details(handle: int) -> tuple[int, ProcessDetails, str | None]:
     """wk_get_process_details: (status, what the process behind the handle is, its program's full path; None if
     unknown)."""
@@ -628,11 +660,22 @@ def open_matching(
     each."""
     lib = library()
     match = _match(name, path, directory, command_line, env_name, env_value, port, True, allow_unknown_ancestors)
+    return _open_all(lambda *slots: lib.open_matching(ctypes.byref(match), *slots))
+
+
+def open_descendants(root: int) -> tuple[int, list[tuple[int, int]], int]:
+    """wk_open_descendants_handle: what open_matching returns, for the descendants of the process `root` holds, deepest
+    first."""
+    lib = library()
+    return _open_all(lambda *slots: lib.open_descendants_handle(root, *slots))
+
+
+def _open_all(open_some: Callable[..., int]) -> tuple[int, list[tuple[int, int]], int]:
     count, unopened = ctypes.c_uint32(), ctypes.c_uint32()
     capacity = 16
     for attempt in range(5):
         handles = (ctypes.c_void_p * capacity)()
-        status = lib.open_matching(ctypes.byref(match), handles, capacity, ctypes.byref(count), ctypes.byref(unopened))
+        status = open_some(handles, capacity, ctypes.byref(count), ctypes.byref(unopened))
         if status != _BUFFER_TOO_SMALL or attempt == 4:
             break
         capacity = count.value + 16  # the list may grow meanwhile

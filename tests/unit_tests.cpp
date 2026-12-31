@@ -2560,6 +2560,106 @@ void test_explain_arguments() {
 #endif
 }
 
+/* wk_open_process and wk_wait_handles refuse bad arguments on every platform, with nothing written. */
+void test_wait_handles_arguments() {
+    int not_a_handle = 0;
+    void* process = &not_a_handle;
+    wk_result r{};
+    CHECK(wk_open_process(0, &process, &r) == WK_ERR_INVALID_ARGUMENT && process == nullptr);
+    CHECK(r.status == WK_ERR_INVALID_ARGUMENT && r.struct_size == sizeof(wk_result));
+    CHECK(wk_open_process(1236, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    r.struct_size = 4;
+    CHECK(wk_open_process(1236, &process, &r) == WK_ERR_INVALID_ARGUMENT && process == nullptr);
+
+    void* handles[2] = {nullptr, kInvalidHandle};
+    std::int32_t exited[2] = {77, 77};
+    CHECK(wk_wait_handles(nullptr, 1, 0, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_wait_handles(handles, 1, 0, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_wait_handles(handles, 1, WK_NO_WAIT, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_wait_handles(handles, 2, 0, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(exited[0] == 77 && exited[1] == 77);
+#if defined(_WIN32)
+    CHECK(wk_wait_handles(nullptr, 0, 0, nullptr, nullptr) == WK_OK);
+    CHECK(wk_wait_handles(handles, 1, 0, nullptr, exited) == WK_OK && exited[0] == -1 && exited[1] == 77);
+#else
+    CHECK(wk_wait_handles(handles, 1, 0, nullptr, exited) == WK_ERR_SYSTEM && exited[0] == 77);
+    wk_result none{};
+    CHECK(wk_open_process(1236, &process, &none) == WK_ERR_METHOD_UNAVAILABLE && process == nullptr &&
+          none.reason == WK_REASON_NOT_SUPPORTED);
+#endif
+}
+
+/* wk_open_process and wk_wait_handles on two copies of this test that it starts: one exits during the wait. */
+void test_wait_handles() {
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    PROCESS_INFORMATION a{};
+    PROCESS_INFORMATION b{};
+    const bool started = start_copy(self, L"", a) && start_copy(self, L"", b);
+    CHECK(started);
+    if (!started) {
+        if (a.hProcess != nullptr) {
+            TerminateProcess(a.hProcess, 1);
+        }
+        return;
+    }
+    wk_result r{};
+    void* handles[3] = {};
+    CHECK(wk_open_process(a.dwProcessId, &handles[0], &r) == WK_OK && r.status == WK_OK && handles[0] != nullptr);
+    CHECK(wk_open_process(b.dwProcessId, &handles[2], nullptr) == WK_OK);
+    CHECK(GetProcessId(handles[0]) == a.dwProcessId);
+    std::int32_t exited[3] = {77, 77, 77};
+    CHECK(wk_wait_handles(handles, 3, 0, nullptr, exited) == WK_OK);
+    CHECK(exited[0] == 0 && exited[1] == -1 && exited[2] == 0);
+
+    /* The second exits: seen, though the first runs until the time is up. */
+    std::thread ends([&b] {
+        Sleep(200);
+        TerminateProcess(b.hProcess, 0);
+    });
+    ULONGLONG began = GetTickCount64();
+    CHECK(wk_wait_handles(handles, 3, 1500, nullptr, exited) == WK_OK);
+    CHECK(GetTickCount64() - began >= 1400);
+    ends.join();
+    CHECK(exited[0] == 0 && exited[1] == -1 && exited[2] == 1);
+
+    /* A cancel ends the wait at once, and the answers are still there; also one set before the call. */
+    wk_cancel* cancel = wk_cancel_create();
+    std::thread cancels([cancel] {
+        Sleep(200);
+        wk_cancel_set(cancel);
+    });
+    began = GetTickCount64();
+    exited[2] = 77;
+    CHECK(wk_wait_handles(handles, 3, 60000, cancel, exited) == WK_ERR_CANCELLED && exited[0] == 0 && exited[2] == 1);
+    CHECK(GetTickCount64() - began < 30000);
+    cancels.join();
+    CHECK(wk_wait_handles(&handles[2], 1, 60000, cancel, exited) == WK_OK && exited[0] == 1); /* the exit wins */
+    wk_cancel_free(cancel);
+
+    /* A handle that can't be waited on, or can't be asked for its PID, is refused, with nothing written. */
+    exited[0] = 77;
+    for (const DWORD access : {DWORD{PROCESS_QUERY_LIMITED_INFORMATION}, DWORD{SYNCHRONIZE}}) {
+        void* lacking = OpenProcess(access, FALSE, a.dwProcessId);
+        CHECK(lacking != nullptr && wk_wait_handles(&lacking, 1, 0, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+        wk_close_handles(&lacking, 1);
+    }
+    CHECK(exited[0] == 77);
+
+    /* Exited, and its PID still held by this test: gone, as for wk_process_exists. */
+    void* gone = nullptr;
+    CHECK(wk_open_process(b.dwProcessId, &gone, &r) == WK_ERR_NO_SUCH_PROCESS && gone == nullptr);
+    TerminateProcess(a.hProcess, 0);
+    CHECK(wk_wait_handles(handles, 3, 10000, nullptr, exited) == WK_OK && exited[0] == 1 && exited[2] == 1);
+    wk_close_handles(handles, 3);
+    for (const PROCESS_INFORMATION& p : {a, b}) {
+        CloseHandle(p.hThread);
+        CloseHandle(p.hProcess);
+    }
+#endif
+}
+
 /* wk_get_process_details refuses bad arguments on every platform, with nothing written; off Windows it knows nothing.
  */
 void test_process_details_arguments() {
@@ -3259,6 +3359,8 @@ int main(int argc, char** argv) {
     test_process_starts();
     test_process_details_arguments();
     test_process_details();
+    test_wait_handles_arguments();
+    test_wait_handles();
     test_explain_arguments();
     test_explain_only_checks();
     test_trace();

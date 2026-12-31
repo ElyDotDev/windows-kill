@@ -817,7 +817,7 @@ def test_the_command_checks_that_a_process_exists(
     assert main(["-0", "--json", "4"]) == 4
     data = json.loads(capsys.readouterr().out)
     assert (data["signal"], data["method"], data["status"], data["ok"]) == ("0", None, "permission", False)
-    assert main(["-0", "--wait=100", "4"]) == 1
+    assert main(["-0", "--tree", "4"]) == 1
     assert "-0 only checks that the process exists" in capsys.readouterr().err
     assert main(["-0", "--trace", "4"]) == 1
     assert "-0 only checks that the process exists" in capsys.readouterr().err
@@ -1361,7 +1361,12 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
         (["-SIGINT", "--env==secret"], "--env takes NAME or NAME=VALUE, both not empty"),
         (["-SIGINT", "--env=A="], "--env takes NAME or NAME=VALUE, both not empty"),
         (["-SIGINT", "--env=A=secret", "8"], "takes the place of the pid"),
-        (["-0", "--wait=10", "--name=a.exe"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--force-after=5", "--name=a.exe"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--trace", "8"], "or with --wait waits for it to exit"),
+        (["-0", "--wait=10", "--tree", "--end-batch-prompt", "8"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--tree", "--descendants-only", "8"], "can't be used together"),
+        (["-0", "--tree", "--name=a.exe"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--pids", "--name=a.exe"], '"matches", or --wait.'),
         (["-SIGINT", "--tree", "--allow-console-wide", "--name=a.exe"], "--tree and --descendants-only signal each"),
         (["-SIGINT", "--name=a.exe\0b"], "Argument 2 has a NUL in it."),  # main(argv) from code, not a traceback
         (["--service=a\0b"], "Argument 1 has a NUL in it."),
@@ -1620,6 +1625,122 @@ class HeldProcess:
 
     def close(self) -> None:
         self.closed = True
+
+
+def test_the_command_waits_for_exits_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """-0 --wait: one wait for everything, through handles opened (or found) before it and closed after it."""
+    status = {8: 0, 12: 2, 16: 3, 20: 0}
+    children = {8: [28, 24], 20: []}
+    unopened = {"value": 0}
+    running: set[int] = set()
+    held: set[int] = set()
+    waits: list[tuple[list[int], int]] = []
+
+    def open_process(pid: int) -> tuple[_native.Outcome, int]:
+        if status[pid] == 0:
+            held.add(pid + 1000)
+        return _native.Outcome(pid=pid, status=status[pid], win32_error=5 if status[pid] == 3 else 0), (
+            pid + 1000 if status[pid] == 0 else 0
+        )
+
+    def open_descendants(root: int) -> tuple[int, list[tuple[int, int]], int]:
+        assert root in held
+        found = [(pid, pid + 1000) for pid in children[root - 1000]]
+        held.update(handle for _, handle in found)
+        return 0, found, unopened["value"]
+
+    def wait_handles(handles: list[int], wait_ms: int, cancel: object) -> list[bool]:
+        assert set(handles) <= held
+        waits.append((handles, wait_ms))
+        return [handle - 1000 not in running for handle in handles]
+
+    def never(*args: object, **options: object) -> None:
+        raise AssertionError("nothing is sent")
+
+    def find(**search: Any) -> tuple[str, list[Any], int]:
+        held.update((1008, 1020))
+        return "ok", [wk.MatchedProcess(8, 1008), wk.MatchedProcess(20, 1020)], 0
+
+    details = _native.ProcessDetails(elevated=-1, session=_native.SESSION_UNKNOWN, parent_pid=4320)
+    monkeypatch.setattr(_native, "open_process", open_process)
+    monkeypatch.setattr(_native, "open_descendants", open_descendants)
+    monkeypatch.setattr(_native, "wait_handles", wait_handles)
+    monkeypatch.setattr(_native, "close_handle", held.remove)
+    monkeypatch.setattr(_native, "process_details", lambda handle: (0, details, "C:\\a.exe"))
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+    monkeypatch.setattr(cli, "_interruptible", lambda run, waits: run(None))
+    monkeypatch.setattr(cli, "_find", find)
+    for name in ("kill", "kill_tree", "_send", "_send_matching"):
+        monkeypatch.setattr(cli, name, never)
+
+    def command(*args: str) -> tuple[int, str, str]:
+        waits.clear()
+        code = main(["-0", *args])
+        assert not held, "every handle is closed"
+        return code, *capsys.readouterr()
+
+    assert command("--wait=30s", "8") == (0, "Process 8 has exited.\n", "")
+    assert waits == [([1008], 30000)]
+    running.add(8)
+    assert command("--wait=0", "8") == (8, "Process 8 is still running after 0 ms.\n", "")
+    assert command("--wait=0", "--quiet", "8") == (8, "", "")
+    code, out, _ = command("--wait=5", "--json", "8")
+    data = json.loads(out)
+    assert (code, data["ok"], data["signal"], data["status"], data["exited"]) == (8, True, "0", "ok", False)
+    assert list(data)[-1] == "forced"
+    assert command("--wait=5", "12") == (3, "", "Error: Pid doesn't exist.\n")
+    code, out, _ = command("--wait=5", "--json", "12")
+    assert (code, json.loads(out)["exited"], json.loads(out)["ok"]) == (3, None, False)
+    code, _, err = command("--wait=5", "16")
+    assert (code, "exists, but this account can't open it (win32 error 5)" in err) == (4, True)
+
+    # Trees: every process listed at the start, deepest first.
+    code, out, _ = command("--wait=5", "--tree", "8")
+    assert (code, waits) == (8, [([1028, 1024, 1008], 5)])
+    assert out.splitlines() == [
+        "Process 28 has exited.",
+        "Process 24 has exited.",
+        "Process 8 is still running after 5 ms.",
+    ]
+    assert command("--wait=5", "--descendants-only", "8")[0] == 0
+    code, out, _ = command("--wait=5", "--tree", "--json", "8")
+    data = json.loads(out)
+    assert list(data) == ["ok", "list_status", "pid", "signal", "unopened", "processes"]
+    assert (code, data["ok"], data["list_status"], data["pid"]) == (8, False, "ok", 8)
+    assert [(p["pid"], p["exited"], p["skipped"]) for p in data["processes"]] == [
+        (28, True, False),
+        (24, True, False),
+        (8, False, False),
+    ]
+    code, _, err = command("--wait=5", "--descendants-only", "20")
+    assert (code, "process 20 has no child processes, or doesn't exist" in err) == (3, True)
+    code, _, err = command("--wait=5", "--tree", "12")
+    assert (code, "can't wait for the tree of 12: " in err) == (3, True)
+    unopened["value"] = 1
+    code, _, err = command("--wait=5", "--descendants-only", "8")
+    assert (code, "1 child process(es) can't be opened by this process and won't be waited for" in err) == (4, True)
+    unopened["value"] = 0
+
+    # Several: one wait for all of them, and the first failure's code.
+    stdin(monkeypatch, b"12 8 20")
+    code, out, err = command("--wait=5", "-")
+    assert (code, waits, err) == (3, [([1008, 1020], 5)], "Error: Pid doesn't exist.\n")
+    assert "Process 20 has exited." in out
+    assert command("--wait=5", "--name=a.exe")[0] == 9, "several, without --all"
+    code, out, _ = command("--wait=5", "--all", "--json", "--name=a.exe")
+    data = json.loads(out)
+    assert (code, data["ok"], data["matches"], waits) == (8, False, [8, 20], [([1008, 1020], 5)])
+    assert [(r["exited"], r["path"], r["parent_pid"]) for r in data["results"]] == [
+        (False, "C:\\a.exe", 4320),
+        (True, "C:\\a.exe", 4320),
+    ]
+    running.clear()
+    code, out, _ = command("--wait=5", "--all", "--tree", "--json", "--name=a.exe")
+    data = json.loads(out)
+    assert (code, data["ok"], waits) == (0, True, [([1028, 1024, 1008, 1020], 5)])
+    assert [r["pid"] for r in data["results"]] == [8, 20]
 
 
 def test_the_command_checks_or_sends_a_tree_to_each_match(

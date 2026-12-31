@@ -41,6 +41,7 @@ const calls = [
   ['-SIGINT', N],
   ['--json', '-SIGINT', N],
   ['--json', '-0', N],
+  ['--json', '-0', '--wait=30s', '--tree', N],
   ['--explain', '-SIGINT', N],
   ['--json', '--explain', '-SIGINT', N],
   ['--json', '--tree', '-SIGINT', N],

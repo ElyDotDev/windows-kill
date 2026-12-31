@@ -2,7 +2,7 @@
  * wk_send_wait, wk_send_tree, their _handle forms and wk_cancel: a send, then the wait for the process to
  * exit, an optional forced end, and cancelling the wait from another thread. Built on the public API.
  * wk_stop_service: a service's SCM stop, with the same wait and force. wk_send_matching: a search's matches, each sent
- * the signal, forced and waited for as a tree's processes are.
+ * the signal, forced and waited for as a tree's processes are. wk_wait_handles: the wait alone, with nothing sent.
  */
 #include "windows_kill.h"
 
@@ -855,6 +855,44 @@ void WK_CALL wk_cancel_free(wk_cancel* cancel) {
     CloseHandle(cancel->event);
 #endif
     delete cancel;
+}
+
+wk_status WK_CALL wk_wait_handles(void* const* handles, uint32_t count, uint32_t wait_ms,
+                                  [[maybe_unused]] wk_cancel* cancel, int32_t* exited) {
+    if ((count != 0 && (handles == nullptr || exited == nullptr)) || wait_ms > WK_MAX_WAIT) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (handles[i] == nullptr) {
+            continue;
+        }
+        if (!wk::core::valid_handle(handles[i])) {
+            return WK_ERR_INVALID_ARGUMENT;
+        }
+#if defined(_WIN32)
+        if (wk::core::target_pid(handles[i]) == 0 ||
+            wk::core::poll_target(handles[i]) == wk::core::WaitState::CannotWait) {
+            return WK_ERR_INVALID_ARGUMENT;
+        }
+#endif
+    }
+#if defined(_WIN32)
+    const ULONGLONG deadline = GetTickCount64() + wait_ms;
+    bool cancelled = false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (handles[i] == nullptr) {
+            exited[i] = -1;
+            continue;
+        }
+        /* Past the deadline, or once cancelled, this only looks: wait_for tells an exit before a cancel. */
+        const Waited w = wait_for(static_cast<HANDLE>(handles[i]), cancel, left_until(deadline));
+        exited[i] = w == Waited::Exited ? 1 : 0;
+        cancelled = cancelled || w == Waited::Cancelled;
+    }
+    return cancelled ? WK_ERR_CANCELLED : WK_OK;
+#else
+    return WK_ERR_SYSTEM; /* no process handles off Windows */
+#endif
 }
 
 wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* opts, const wk_wait_options* wait,

@@ -189,6 +189,29 @@ void test_get_process_details() {
     CHECK(thrown);
 }
 
+/* open_process and wait_handles give what the C calls do, and throw for what they refuse. */
+void test_wait_handles() {
+#if defined(_WIN32)
+    const wk::descendants self = wk::open_process(GetCurrentProcessId());
+    CHECK(self.size() == 1);
+    const std::vector<std::int32_t> exited = wk::wait_handles({self[0], nullptr}, 0);
+    CHECK(exited.size() == 2 && exited[0] == 0 && exited[1] == -1);
+    CHECK(wk::wait_handles({self.begin(), self.end()}, 0).size() == 1);
+#endif
+    int refused = 0;
+    try {
+        static_cast<void>(wk::open_process(0));
+    } catch (const wk::error& e) {
+        refused += e.status() == wk::status::invalid_argument ? 1 : 0;
+    }
+    try {
+        static_cast<void>(wk::wait_handles({nullptr}, WK_NO_WAIT));
+    } catch (const wk::error& e) {
+        refused += e.status() == wk::status::invalid_argument ? 1 : 0;
+    }
+    CHECK(refused == 2);
+}
+
 /* An empty method list is refused rather than read as the default set. */
 void test_empty_method_list() {
     wk::options opts;
@@ -444,6 +467,7 @@ int main() {
     try {
         test_wait_tree_service();
         test_process_exists();
+        test_wait_handles();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++failures;

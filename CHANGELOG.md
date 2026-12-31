@@ -8,10 +8,12 @@ Still a beta: details may change before 4.0.0.
 - `--wait`, `--force-after`, `--close-ends-process` and `--helper-timeout` take a time with a unit too: `500ms`, `30s` or `5m`. A bare number is still milliseconds, the limits are the same (at most one hour, `60m`), and `--json` still gives milliseconds. No decimals, combined times (`1m30s`) or hours. Python's `windows-kill` command takes the same.
 - `--pids`, with `-0` and a search, prints only the PIDs found, one per line, as `pgrep` does. `--quiet` prints nothing about the result, on stdout or stderr: only the exit code tells. Also in the npm and Python packages' `windows-kill` command.
 - `-0 --json` with a search tells more about each process it finds, in new fields after the old ones: `machine`, `program`, `elevated`, `session`, `started`, `parent_pid` and `path`. Also in the npm and Python packages' `windows-kill` command.
+- `-0 --wait=MS` waits for a process to exit and sends nothing: exit code 0 once it has, 8 if it's still running, 3 if it didn't exist. Also for a search, PIDs from stdin, and `--tree` or `--descendants-only` (every process in the tree when the wait starts), all by one deadline and through held handles, so a reused PID can't confuse it. `--json` has `exited` for each. Not with `--pids`. Also in the npm and Python packages' `windows-kill` command.
 - `-0` with a search reads each match's status through the handle the search holds, not again by its PID.
 
 ### Library
 - `wk_get_process_details(process, details, path, capacity)` (C++: `wk::get_process_details`) tells what the process behind a handle is: its machine type, subsystem, elevation, session, start time, parent PID, program path, and whether it has exited. What can't be read is marked unknown. The command line's `-0 --json` uses it.
+- `wk_open_process(pid, process, result)` holds a process by PID, and `wk_wait_handles(handles, count, wait_ms, cancel, exited)` waits for held processes to exit, by one deadline, with nothing sent (C++: `wk::open_process`, `wk::wait_handles`). The command line's `-0 --wait` uses them.
 
 ### Project
 - Docs: [signals sent before a program is ready](docs/signals.md#a-signal-sent-before-the-program-is-ready), [what a program's exit code says after a signal](docs/signals.md#the-programs-exit-code-after-a-signal), and a recipe to stop the `w3wp.exe` of one IIS app pool.

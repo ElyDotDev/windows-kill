@@ -42,6 +42,7 @@ from ._api import (
     _find,
     _finish_tree,
     _from_native,
+    _interruptible,
     _prepare,
     _send,
     _send_matching,
@@ -101,7 +102,10 @@ Options:
   -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)
   -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it
                      exists but this account can't open it, 7 if opening it failed
-                     otherwise. Only --json, --quiet and --pids go with it
+                     otherwise. With --wait, wait up to MS for it to exit: 0 once it has,
+                     8 if it is still running. --tree or --descendants-only (only with
+                     --wait) waits for the processes in the tree at the start. Else only
+                     --json, --quiet and --pids go with it
   -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,
                      or -s 0. Names go in any case, with or without SIG: -INT, -int
   --method=LIST      methods to try: helper, kernel32, window, terminate.
@@ -126,7 +130,8 @@ Options:
                      is ended at once, with no cleanup; PowerShell stops in its
                      debugger instead (end it with -SIGCLOSE or -SIGTERM)
   --wait=MS          after a successful send or request, wait up to MS (at most 3600000)
-                     for the process to exit; exit 8 if it is still running
+                     for the process to exit; exit 8 if it is still running. With -0,
+                     nothing is sent before the wait
   --force-after=MS   if the process is still running MS after the signal, end it
                      (TerminateProcess), then wait for it to exit. --wait defaults
                      to MS + 5000. With --tree, MS counts from the last send, and
@@ -188,7 +193,7 @@ Options:
                      code is the same. "signal" is the one asked for: SIGINT, with
                      "sent_break": true, when Ctrl+Break went instead
   --pids             with -0 and a search: print only the pids found, one per line.
-                     Errors still go to stderr. Several still need --all
+                     Errors still go to stderr. Several still need --all. Not with --wait
   --quiet            print no result and no error of a send or a search: only the exit
                      code tells. Usage errors and --trace still go to stderr. Not
                      with --json or --pids
@@ -447,15 +452,117 @@ def _run_exists(pid: int, as_json: bool, pids_only: bool = False, handle: int | 
     result = dataclasses.replace(result, signal="0", method=None)
     if as_json:
         print(_json(result, result.ok, details))
-    elif result.ok:
-        print(pid if pids_only else f"Process {pid} exists.")
+    elif result.ok and pids_only:
+        print(pid)
+    else:
+        _report_exists(result)
+    return _exit_code(result.status)
+
+
+def _report_exists(result: KillResult) -> None:
+    if result.ok:
+        print(f"Process {result.pid} exists.")
     elif result.status == "permission":
         print(
-            f"Process {pid} exists, but this account can't open it (win32 error {result.win32_error}).", file=sys.stderr
+            f"Process {result.pid} exists, but this account can't open it (win32 error {result.win32_error}).",
+            file=sys.stderr,
         )
     else:
         _report(result)
-    return _exit_code(result.status)
+
+
+def _run_exit_wait(
+    pids: list[int], found: list[MatchedProcess], tree: bool, children: bool, wait_ms: int, as_json: bool
+) -> list[tuple[int, Any]]:
+    """-0 --wait: one wait for all of these to exit, or with --tree or --descendants-only for the processes in their
+    trees now; nothing is sent. `found`: a search's matches, held; else each PID is opened here, before the wait. Prints
+    the text; returns each one's exit code and --json result."""
+    held: list[MatchedProcess] = []  # closed here, unlike `found`
+    targets: list[tuple[KillResult, list[MatchedProcess], int, dict[str, object] | None]] = []
+    try:
+        opened: list[tuple[KillResult, MatchedProcess | None]] = []
+        for i, pid in enumerate(pids):
+            outcome, root = _native.Outcome(pid=pid), found[i] if found else None
+            if root is None:
+                outcome, handle = _native.open_process(pid)
+                if handle:
+                    root = MatchedProcess(pid, handle)
+                    held.append(root)
+            request = _prepare(pid, 0, wait=None, methods=None, trace=False, tree=False)
+            opened.append((dataclasses.replace(_from_native(request, outcome), signal="0", method=None), root))
+        for start, root in opened:
+            result = start
+            waited: list[MatchedProcess] = []
+            unopened, details = 0, None
+            if root is not None and (tree or children):
+                status, listed, unopened = _native.open_descendants(root._handle)
+                waited = [MatchedProcess(pid, handle) for pid, handle in listed]
+                held += waited
+                if status == _native.WK_OK and children and not waited and not unopened:
+                    status = _native.WK_ERR_NO_SUCH_PROCESS
+                result = dataclasses.replace(result, ok=status == _native.WK_OK, status=_status_name(status))
+            elif root is not None and found and as_json:  # now: an exited process's path can't be read
+                details = _details(*_native.process_details(root._handle)[1:])
+            if root is not None and result.ok and not children:
+                waited = [*waited, root]
+            targets.append((result, waited, unopened, details))
+        handles = [process._handle for _, waited, _, _ in targets for process in waited]
+        exited = iter(_interruptible(lambda cancel: _native.wait_handles(handles, wait_ms, cancel), wait_ms > 0))
+        reports = []
+        for result, waited, unopened, details in targets:
+            entries = [dataclasses.replace(result, pid=p._pid, exited=next(exited)) for p in waited]
+            code = _exit_code("permission" if unopened and result.ok else result.status)
+            if code == 0 and not all(entry.exited for entry in entries):
+                code = _STILL_RUNNING
+            reports.append((code, _report_exit_wait(result, entries, unopened, details, tree, children, code, as_json)))
+            for entry in () if as_json else entries:
+                _report_wait(entry, wait_ms, None)
+        return reports
+    finally:
+        for process in held:
+            process.close()
+
+
+def _report_exit_wait(
+    result: KillResult,
+    entries: list[KillResult],
+    unopened: int,
+    details: dict[str, object] | None,
+    tree: bool,
+    children: bool,
+    code: int,
+    as_json: bool,
+) -> dict[str, Any] | None:
+    """The --json result of one PID's -0 --wait, or its errors, printed as the exe words them."""
+    if as_json:
+        if not (tree or children):
+            single = entries[0] if entries else result
+            return dict(json.loads(_json(single, single.ok, details)))
+        processes = [{**dataclasses.asdict(entry), "skipped": False} for entry in entries]
+        return {
+            "ok": code == 0,
+            "list_status": result.status,
+            "pid": result.pid,
+            "signal": "0",
+            "unopened": unopened,
+            "processes": processes,
+        }
+    if result.status == "no-such-process" and children:
+        print(f"Error: process {result.pid} has no child processes, or doesn't exist.", file=sys.stderr)
+    elif not result.ok and (tree or children):
+        print(
+            f"Error: can't wait for the tree of {result.pid}: {_status_text(result.status)} (win32 error "
+            f"{result.win32_error}).",
+            file=sys.stderr,
+        )
+    elif not result.ok:
+        _report_exists(result)
+    if unopened:
+        print(
+            f"Error: {unopened} child process(es) can't be opened by this process and won't be waited for.",
+            file=sys.stderr,
+        )
+    return None
 
 
 # windows-kill.exe's names for IMAGE_FILE_MACHINE_* (in --json, then in text) and IMAGE_SUBSYSTEM_*.
@@ -789,7 +896,12 @@ def _run_many(
                 )
             code = _exit_code("permission")
         results: list[Any] = []
-        for i, pid in enumerate(pids):
+        exit_wait = sig == "0" and wait_ms is not None  # one wait for all, not one each
+        if exit_wait:
+            for one, data in _run_exit_wait(pids, found, tree, children, wait_ms or 0, as_json):
+                results.append(data)
+                code = code or one
+        for i, pid in enumerate([] if exit_wait else pids):
             with contextlib.redirect_stdout(io.StringIO()) if as_json else contextlib.nullcontext() as out:
                 if sent is not None:
                     one = _report_match(sent.processes[i], wait_ms, force_after_ms, as_json)
@@ -1139,10 +1251,10 @@ def _main(argv: Sequence[str] | None) -> int:
         return _usage("--allow-unknown-ancestors is for a search or pids from stdin (-).")
     if quiet and (as_json or pids_only):
         return _usage("--quiet prints no result: not with --json or --pids.")
-    if pids_only and (as_json or sig != "0" or not searching):
+    if pids_only and (as_json or sig != "0" or not searching or wait_ms is not None):
         return _usage(
             "--pids lists what a search finds: only with -0 and a search, and not with --json, which has the pids in "
-            '"matches".'
+            '"matches", or --wait.'
         )
     if quiet:  # as --json, whose text is for usage errors only, with the JSON dropped
         with contextlib.redirect_stdout(io.StringIO()):
@@ -1192,19 +1304,20 @@ def _main(argv: Sequence[str] | None) -> int:
             )
             return _USAGE
     if sig == "0" and (
-        tree
-        or children
+        ((tree or children) and wait_ms is None)
         or close_end_ms
         or helper_timeout_ms
-        or wait_ms is not None
         or force_after_ms is not None
         or set(options) - {"allow_terminate"}
         or options["allow_terminate"]
     ):
-        return _usage("-0 only checks that the process exists: no option but --json, --quiet and --pids goes with it.")
+        return _usage(
+            "-0 only checks that the process exists, or with --wait waits for it to exit: no option but --wait (with "
+            "it, --tree or --descendants-only), --json, --quiet and --pids goes with it."
+        )
     if tree and children:
         return _usage("--tree and --descendants-only can't be used together.")
-    if sig != "0":  # -0 takes no option (checked above), and is no signal of the library's
+    if sig != "0":  # -0's options are checked above, and it is no signal of the library's
         problem, wait_ms = _check_options(sig, options, close_end_ms, wait_ms, force_after_ms, tree, children)
         if problem:
             return _refuse_options(problem, close_end_ms)
@@ -1235,6 +1348,11 @@ def _main(argv: Sequence[str] | None) -> int:
         )
     if explain:
         return _run_explain(pid, sig, options, as_json)
+    if sig == "0" and wait_ms is not None:
+        [(code, data)] = _run_exit_wait([pid], [], tree, children, wait_ms, as_json)
+        if as_json:
+            print(json.dumps(data, separators=(",", ":")))
+        return code
     if sig == "0":
         return _run_exists(pid, as_json)
     if tree or children:
