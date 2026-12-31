@@ -1,6 +1,6 @@
 # Recipes
 
-Common jobs, with the command line and, where it helps, a package. Which signal a program acts on is in [Which handler each signal reaches](signals.md).
+Common jobs, with the command line and, where it helps, a package. Which signal a program acts on is in [Which handler each signal reaches](signals.md). Times are in milliseconds; since 4.0.0-beta.26, `--wait=10s` is the same as `--wait=10000`.
 
 ## Stop a PowerShell script so its `finally` and `clean` blocks run
 
