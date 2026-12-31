@@ -2625,18 +2625,18 @@ void test_process_details() {
     /* The exact size fits; one less doesn't, and the rest is told all the same; 0 only asks for the size. */
     CHECK(wk_get_process_details(child.hProcess, &d, path.data(), length + 1) == WK_OK && path.c_str()[0] != L'\0');
     path.assign(path.size(), L'x');
-    wk_process_details small{};
-    CHECK(wk_get_process_details(child.hProcess, &small, path.data(), length) == WK_ERR_BUFFER_TOO_SMALL);
-    CHECK(path[0] == L'\0' && path[1] == L'x' && small.path_size == length + 1 && small.started == start);
-    CHECK(wk_get_process_details(child.hProcess, &small, nullptr, 0) == WK_OK && small.path_size == length + 1);
+    wk_process_details partial{};
+    CHECK(wk_get_process_details(child.hProcess, &partial, path.data(), length) == WK_ERR_BUFFER_TOO_SMALL);
+    CHECK(path[0] == L'\0' && path[1] == L'x' && partial.path_size == length + 1 && partial.started == start);
+    CHECK(wk_get_process_details(child.hProcess, &partial, nullptr, 0) == WK_OK && partial.path_size == length + 1);
 
     /* Without SYNCHRONIZE, whether it has exited isn't known; without query access, the handle is refused. */
     const HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, child.dwProcessId);
-    CHECK(query != nullptr && wk_get_process_details(query, &small, nullptr, 0) == WK_OK && small.exited == -1 &&
-          small.started == start);
+    CHECK(query != nullptr && wk_get_process_details(query, &partial, nullptr, 0) == WK_OK && partial.exited == -1 &&
+          partial.started == start);
     CloseHandle(query);
     const HANDLE wait_only = OpenProcess(SYNCHRONIZE, FALSE, child.dwProcessId);
-    CHECK(wait_only != nullptr && wk_get_process_details(wait_only, &small, nullptr, 0) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wait_only != nullptr && wk_get_process_details(wait_only, &partial, nullptr, 0) == WK_ERR_INVALID_ARGUMENT);
     CloseHandle(wait_only);
 
     CHECK(TerminateProcess(child.hProcess, 0) != FALSE);
