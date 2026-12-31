@@ -9,9 +9,9 @@ More: https://github.com/ElyDotDev/windows-kill/blob/develop/CONTRIBUTING.md
 
 
 ## Checks
-<!-- Run the scripts for the languages you touched (c for src/, include/, cli/ and tests/), and name them here. Put "n/a" next to a line that doesn't apply. -->
+<!-- Run the scripts for the languages you touched (c for src/, include/, cli/ and tests/), and name them. Put "n/a" next to a line that doesn't apply. -->
 
-- [ ] `scripts/format.sh` and `scripts/check.sh`, for:
+- [ ] `scripts/format.sh` and `scripts/check.sh` pass. Languages:
 - [ ] A test covers the new or fixed behavior
 - [ ] A line in `CHANGELOG.md` under the newest version, if a user or contributor would notice the change
 
