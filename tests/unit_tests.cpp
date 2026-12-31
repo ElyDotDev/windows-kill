@@ -2454,8 +2454,9 @@ void test_exited_during_walk() {
     PROCESS_INFORMATION root{};
     PROCESS_INFORMATION middle{};
     PROCESS_INFORMATION leaf{};
-    const bool started =
-        start_locked_target(kOpen, root) && start_locked_target(kOpen, middle) && start_locked_target(kOpen, leaf);
+    bool started = start_locked_target(kOpen, root) && start_locked_target(kOpen, middle);
+    Sleep(100); /* so that `leaf` has a later start time */
+    started = started && start_locked_target(kOpen, leaf);
     std::uint64_t root_start = 0;
     std::uint64_t middle_start = 0;
     std::uint64_t leaf_start = 0;
@@ -2514,6 +2515,26 @@ void test_exited_during_walk() {
         CHECK(walk_tree(root.hProcess, reused, two_lists, made_up_starts) == WK_OK);
         CHECK(reused.handles.size() == 2 && reused.unopened.empty());
         CHECK(reused.handles.size() == 2 && GetProcessId(reused.handles[0]) == last && reused.parent[0] == 1);
+
+        /* `leaf` is now the new process with the PID, and `middle`, older than it, what the exited one started. */
+        const auto both_found = [&] {
+            g_second = g_processes;
+            Tree tree;
+            CHECK(walk_tree(root.hProcess, tree, two_lists, made_up_starts) == WK_OK);
+            CHECK(tree.handles.size() == 2 && tree.unopened.empty());
+            CHECK(tree.handles.size() == 2 && GetProcessId(tree.handles[0]) == held && tree.parent[0] == Tree::kExited);
+            CHECK(tree.handles.size() == 2 && GetProcessId(tree.handles[1]) == last && tree.parent[1] == Tree::kTarget);
+        };
+        const Entry above{top, GetCurrentProcessId(), false, false};
+        /* The same parent started both. */
+        g_processes = {above, Entry{last, top, false, false}, Entry{held, last, false, false}};
+        g_starts = {{last, root_start, top}, {held, middle_start, last}};
+        both_found();
+        /* Another parent, which has exited too, started the first one; the new one is seen before it. */
+        g_processes = {above, Entry{last, top, false, false}, Entry{kNoSuchPid, top, false, false},
+                       Entry{held, last, false, false}};
+        g_starts = {{kNoSuchPid, root_start, top}, {last, root_start, kNoSuchPid}, {held, middle_start, last}};
+        both_found();
     }
     for (PROCESS_INFORMATION* process : {&root, &middle, &leaf}) {
         if (process->hProcess != nullptr) {
@@ -2710,15 +2731,21 @@ void test_wait_handles() {
     CHECK(wk_wait_handles(handles, 3, 0, nullptr, exited) == WK_OK);
     CHECK(exited[0] == 0 && exited[1] == -1 && exited[2] == 0);
 
-    /* The second exits: seen, though the first runs until the time is up. */
+    /* The second exits during a wait for it, however late: the wait ends. */
     std::thread ends([&b] {
         Sleep(200);
         TerminateProcess(b.hProcess, 0);
     });
     ULONGLONG began = GetTickCount64();
-    CHECK(wk_wait_handles(handles, 3, 1500, nullptr, exited) == WK_OK);
-    CHECK(GetTickCount64() - began >= 1400);
+    CHECK(wk_wait_handles(&handles[2], 1, 60000, nullptr, &exited[2]) == WK_OK && exited[2] == 1);
+    CHECK(GetTickCount64() - began < 30000);
     ends.join();
+
+    /* With the first, which runs until the time is up: both are told. */
+    began = GetTickCount64();
+    exited[2] = 77;
+    CHECK(wk_wait_handles(handles, 3, 500, nullptr, exited) == WK_OK);
+    CHECK(GetTickCount64() - began >= 400);
     CHECK(exited[0] == 0 && exited[1] == -1 && exited[2] == 1);
 
     /* A cancel ends the wait at once, and the answers are still there; also one set before the call. */
