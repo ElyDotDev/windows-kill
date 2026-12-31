@@ -122,7 +122,7 @@ windows-kill -SIGINT --port=3000 --force-after=3s --ok-if-missing
 - **`--explain`** gives the code the send would give, so 0 too.
 - **Not with `-0`,** whose exit code is the answer, **nor with `--service`,** where a service that doesn't exist is more likely a wrong name: both are usage errors.
 
-The npm and Python packages' `windows-kill` commands take it too.
+The npm and Python packages' `windows-kill` commands take it too. The packages' functions have no such option: a missing process is an error there, and each package's README shows how to let only that one through.
 
 ### Stability in 4.x
 Scripts can rely on the exit codes, the option names and the `--json` keys: they don't change within 4.x. This is the command line's side of the library's 4.x promise in [`include/windows_kill.h`](include/windows_kill.h). A later 4.x may add `--json` keys and new values (statuses, reasons), so ignore keys you don't know, and treat a value you don't know as an error. The text meant for people, the messages on stderr and `-h`, isn't part of it and may change: [don't match it](docs/migration-from-v1.md#the-text-and-the-pid-check).

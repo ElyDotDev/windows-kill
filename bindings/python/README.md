@@ -152,7 +152,7 @@ A signal that wasn't delivered raises a `WindowsKillError`, an `OSError` with `c
 | `"ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN"` | | A search can't tell who started this process (Git Bash); nothing was found or sent (added in 4.0.0b24). |
 | `"ERR_WINDOWS_KILL_SEVERAL_MATCHES"` | | `kill_matching` found several processes without `all=True`; nothing was sent (added in 4.0.0b24). |
 
-So `except ProcessLookupError` and `except PermissionError` work as they do around `os.kill`. Invalid arguments raise `TypeError` or `ValueError`, `reject=False` or not.
+So `except ProcessLookupError` and `except PermissionError` work as they do around `os.kill`. Invalid arguments raise `TypeError` or `ValueError`, `reject=False` or not. If a missing process is fine, `except ProcessLookupError: pass` around the call lets only that through; `reject=False` would hide a permission or delivery failure too.
 
 ### Process trees
 
