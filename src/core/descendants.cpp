@@ -362,6 +362,12 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
         }
     }
 
+    /* A PID that two processes had is looked under twice: count each child once, and none that was opened after all. */
+    std::unordered_set<DWORD> counted;
+    std::erase_if(unopened, [&](DWORD pid) {
+        return found.count(pid) != 0 || !counted.insert(pid).second;
+    });
+
     if (nodes.empty()) {
         return WK_OK;
     }

@@ -2413,6 +2413,16 @@ void test_reused_parent_pid() {
         CHECK(walk_tree(parent.hProcess, with, made_up_list) == WK_OK);
         CHECK(with.handles.size() == 1 && with.unopened == only_newer && with.root_untracked_children);
 
+        /* `child` has the PID of an exited process with the same parent, so it is looked under twice: counted once. */
+        std::uint64_t parent_start = 0;
+        CHECK(process_start_time(parent.hProcess, parent_start));
+        g_processes = {root, opened, Entry{newer.dwProcessId, child.dwProcessId, false, false}};
+        g_starts = {{child.dwProcessId, parent_start, pid}};
+        Tree twice;
+        CHECK(walk_tree(parent.hProcess, twice, made_up_list, made_up_starts) == WK_OK);
+        CHECK(twice.handles.size() == 1 && twice.unopened == only_newer);
+        g_processes = {root, opened, reused, real, exited};
+
         /* A forced end's look. `opened` itself names another parent, this process, so it isn't handed out. */
         std::vector<void*> found;
         std::vector<std::uint32_t> unopened;
@@ -2454,9 +2464,10 @@ void test_exited_during_walk() {
     PROCESS_INFORMATION root{};
     PROCESS_INFORMATION middle{};
     PROCESS_INFORMATION leaf{};
+    PROCESS_INFORMATION newest{};
     bool started = start_locked_target(kOpen, root) && start_locked_target(kOpen, middle);
     Sleep(100); /* so that `leaf` has a later start time */
-    started = started && start_locked_target(kOpen, leaf);
+    started = started && start_locked_target(kOpen, leaf) && start_locked_target(kOpen, newest);
     std::uint64_t root_start = 0;
     std::uint64_t middle_start = 0;
     std::uint64_t leaf_start = 0;
@@ -2535,8 +2546,27 @@ void test_exited_during_walk() {
                        Entry{held, last, false, false}};
         g_starts = {{kNoSuchPid, root_start, top}, {last, root_start, kNoSuchPid}, {held, middle_start, last}};
         both_found();
+
+        /* What the new process with the PID started, or what either did, is found once and not counted as unopened. */
+        const auto finds = [&](std::vector<Entry> processes, std::vector<ProcessStart> starts, std::size_t handles) {
+            g_processes = std::move(processes);
+            g_second = g_processes;
+            g_starts = std::move(starts);
+            Tree tree;
+            CHECK(walk_tree(root.hProcess, tree, two_lists, made_up_starts) == WK_OK);
+            CHECK(tree.handles.size() == handles && tree.unopened.empty());
+        };
+        const Entry again{held, top, false, false};
+        const ProcessStart earlier{held, root_start, top};
+        finds({above, again}, {earlier}, 1);
+        finds({above, again, Entry{last, held, false, false}}, {earlier}, 2);
+        finds({above, again, Entry{kNoSuchPid, held, false, false}, Entry{last, kNoSuchPid, false, false}},
+              {earlier, {kNoSuchPid, middle_start, held}, leaf_known}, 2);
+        /* Looked under the exited one first, where nothing shows whose child `newest` is. */
+        finds({above, again, Entry{last, held, false, false}, Entry{newest.dwProcessId, last, false, false}},
+              {{held, middle_start, top}, {last, root_start, top}}, 3);
     }
-    for (PROCESS_INFORMATION* process : {&root, &middle, &leaf}) {
+    for (PROCESS_INFORMATION* process : {&root, &middle, &leaf, &newest}) {
         if (process->hProcess != nullptr) {
             end_target(*process);
         }
