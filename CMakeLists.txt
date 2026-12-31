@@ -297,6 +297,11 @@ if(WK_BUILD_TESTS)
         "{\"ok\":true,\"requested\":false,\"pid\":12,\"signal\":\"SIGBREAK\",[^{]*\"exited\":true,\"forced\":false,\"skipped\":false}\\]}[\r\n]+code 0[\r\n]+.*"
         "\"pid\":16,[^[]*\"ended_by\":null,[^\r\n]*[\r\n]+code 8[\r\n]+.*\"pid\":20,[^[]*\"ended_by\":null,[^\r\n]*[\r\n]+code 4")
     set_tests_properties(cli_text_escalated_json PROPERTIES PASS_REGULAR_EXPRESSION "${wk_escalated_json}")
+    if(WIN32)
+        add_test(NAME cli_text_escalate_failed COMMAND wk_cli_text_test escalate x y z json failed)
+        set_tests_properties(cli_text_escalate_failed PROPERTIES PASS_REGULAR_EXPRESSION
+            "\"pid\":4320,[^{]*\"status\":\"invalid-argument\",[^{]*{[^{]*\"pid\":4294967292,[^{]*\"status\":\"no-such-process\",[^{]*{[^{]*\"pid\":4324,[^{]*\"status\":\"invalid-argument\",[^{]*\"ok\":false}[\r\n]+code 2")
+    endif()
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
     target_link_libraries(wk_cpp_wrapper_test PRIVATE windows_kill)

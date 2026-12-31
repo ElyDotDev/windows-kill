@@ -2402,6 +2402,18 @@ def test_the_command_reports_an_escalation(monkeypatch: pytest.MonkeyPatch, caps
     assert (code, data["ok"], data["signal"], data["matches"]) == (0, True, "SIGINT", [8, 12])
     assert calls[-1][0] == [1008, 1012]
 
+    # The call fails as a whole, as cli_text_test's print_failed_call: in that order too, with the first one's code.
+    result["value"] = _native.Escalation(status=6)
+    for args in ([], ["--tree"]):
+        stdin(monkeypatch, b"8 40 12")
+        code, out, _ = command("--json", *args, "-")
+        assert code == 7
+        assert [(r["pid"], r["status"]) for r in json.loads(out)["results"]] == [
+            (8, "system"),
+            (40, "no-such-process"),
+            (12, "system"),
+        ]
+
 
 @pytest.mark.parametrize(
     ("args", "err"),

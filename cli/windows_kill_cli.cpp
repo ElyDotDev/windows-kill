@@ -1612,15 +1612,13 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
     };
     const std::unique_ptr<std::vector<void*>, decltype(close_all)> closer(&opened, close_all);
     std::vector<void*> targets;
-    std::vector<wk_process_result> failed; /* the ones no step was run for */
-    const auto fail = [&failed](uint32_t pid, wk_status status, uint32_t win32_error) {
-        wk_process_result r{};
-        r.struct_size = sizeof(r);
-        r.pid = pid;
-        r.status = status;
-        r.win32_error = win32_error;
-        r.exited = -1;
-        failed.push_back(r);
+    std::vector<wk_process_result> failed(pids.size()); /* by place in `pids`; struct_size 0: it didn't fail */
+    const auto fail = [&](std::size_t i, wk_status status, uint32_t win32_error) {
+        failed[i].struct_size = sizeof(wk_process_result);
+        failed[i].pid = pids[i];
+        failed[i].status = status;
+        failed[i].win32_error = win32_error;
+        failed[i].exited = -1;
     };
     for (std::size_t i = 0; i < pids.size(); ++i) {
         wk_result r{};
@@ -1629,7 +1627,7 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
         } else if (wk_open_process(pids[i], &opened[i], &r) == WK_OK) {
             targets.push_back(opened[i]);
         } else {
-            fail(pids[i], r.status, r.win32_error);
+            fail(i, r.status, r.win32_error);
         }
     }
     wk_tree_result t{};
@@ -1646,8 +1644,10 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
     }
     const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(array, wk_free_results);
     if (t.status != WK_OK) {
-        for (void* target : targets) {
-            fail(GetProcessId(static_cast<HANDLE>(target)), t.status, t.win32_error);
+        for (std::size_t i = 0; i < pids.size(); ++i) {
+            if (failed[i].struct_size == 0) {
+                fail(i, t.status, t.win32_error);
+            }
         }
     }
 
@@ -1684,19 +1684,15 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
     const auto process = [&](std::size_t i) {
         return Escalated{{array + i * how.steps.size(), how.steps.size()}, how.steps};
     };
-    /* In the order of `pids`, each failed one in its place; those of a tree have none, and come first. */
+    /* In the order of `pids`. A tree's processes have no place there: they come after the failed ones. */
     const auto each = [&](const auto& on_failed, const auto& on_process) {
-        std::size_t f = 0;
         std::size_t i = 0;
-        for (const uint32_t pid : pids) {
-            if (f < failed.size() && failed[f].pid == pid) {
-                on_failed(failed[f++]);
+        for (const wk_process_result& r : failed) {
+            if (r.struct_size != 0) {
+                on_failed(r);
             } else if (!tree && i < t.count) {
                 on_process(i++);
             }
-        }
-        for (; f < failed.size(); ++f) {
-            on_failed(failed[f]);
         }
         for (; i < t.count; ++i) {
             on_process(i);
@@ -1712,7 +1708,7 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
     if (many) {
         print_search_json("ok", first, unopened + t.unopened, pids);
     } else if (tree) {
-        print_tree_json(code == kOk, failed.empty() ? WK_OK : failed[0].status, pids[0], first, t.unopened);
+        print_tree_json(code == kOk, failed[0].status, pids[0], first, t.unopened);
     }
     const char* separator = "";
     each(

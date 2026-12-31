@@ -685,10 +685,12 @@ def _run_escalate(
             )
     several = tree or children or many
     results: list[Any] = []
-    # In the order of `pids`, each failed one in its place; those of a tree have none, and come first.
-    place = {} if tree or children else {pid: i for i, pid in enumerate(pids)}
+    # In the order of `pids`. A tree's processes have no place there: they come after the failed ones.
+    place = {pid: i for i, pid in enumerate(pids)}
     rows = [*(([(0, entry)], True) for entry in failed), *((row, False) for row in processes)]
-    for row, failed_open in sorted(rows, key=lambda r: place.get(r[0][0][1].pid, 0)):
+    for row, failed_open in sorted(
+        rows, key=lambda r: len(pids) if (tree or children) and not r[1] else place[r[0][0][1].pid]
+    ):
         entry = row[-1][1]
         codes.append(_exit_code(entry.status) if failed_open else _escalated_code(entry, several))
         if as_json:

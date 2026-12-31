@@ -601,6 +601,7 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             const std::size_t before = late.handles.size();
             DWORD look_error = 0;
             try {
+                /* Not the other roots: held since before the listing, so one under a target is itself in `targets`. */
                 look_error =
                     wk::core::open_new_children(gone, targets, roots[0], late.handles, kLateChildren, group.unopened);
             } catch (...) { /* out of memory: the results so far are kept */

@@ -4,8 +4,8 @@
  * needs a second Windows session), and, with the argument "service", a service stop whose wait failed after its
  * process was ended at --force-after; with "match x", a search's match that exited before its signal. CTest compares
  * the output. With "escalate x y z [json]", --escalate's text or JSON for made-up steps, which Python's
- * test_the_command_reports_an_escalation has too. With "read the times", it checks parse_ms instead, and the exit code
- * says whether it passed.
+ * test_the_command_reports_an_escalation has too; with one more argument (Windows), a call that failed. With "read the
+ * times", it checks parse_ms instead, and the exit code says whether it passed.
  */
 #define main wk_cli_main
 #define wmain wk_cli_wmain
@@ -119,7 +119,29 @@ void print_escalated() {
     }
 }
 
+#if defined(_WIN32)
+/*
+ * --escalate when a PID can't be opened and then wk_escalate fails as a whole: in the order of the PIDs, with the first
+ * one's code. Nothing can be sent: the library refuses the step's wait, and also a handle on the calling process.
+ */
+void print_failed_call() {
+    void* self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    Sending how{};
+    how.sig = WK_SIGINT;
+    how.steps = {{WK_SIGINT, WK_NO_WAIT}};
+    std::printf("code %d\n", run_escalate({4320, 4294967292u, 4324}, {self, nullptr, self}, how, true));
+    wk_close_handles(&self, 1);
+}
+#endif
+
 int main(int argc, char** /*argv*/) {
+#if defined(_WIN32)
+    if (argc > 6) {
+        g_json = true;
+        print_failed_call();
+        return 0;
+    }
+#endif
     if (argc > 4) {
         g_json = argc > 5;
         print_escalated();
