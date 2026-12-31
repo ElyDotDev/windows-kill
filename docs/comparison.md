@@ -127,6 +127,7 @@ On Linux, `pkill` and `pgrep` (procps-ng) find processes by a pattern. windows-k
 | `pkill node` (part of a name, or a regular expression) | not available | `--name` takes no pattern. |
 | `pkill -f server.js` | `-SIGTERM --command-line=server.js --all` | Plain text anywhere in the command line, case ignored; not a regular expression. |
 | `-INT`, `-TERM`, `-KILL`, `-9` | `-INT`, `-TERM`, `-KILL --allow-terminate`, `-9 --allow-terminate` | A signal must be given: there is no default. `-HUP`, `-QUIT`, `-USR1` and others that Windows has nothing for are refused. |
+| `pkill -INT -x node \|\| [ $? -eq 1 ]` (none is fine too) | `-SIGINT --name=node.exe --all --ok-if-missing` | Exit code 0 when nothing matches (since 4.0.0-beta.26). Without it, 3. `pkill`'s 1 also means that it could signal none of them; here that is still a failure (4, say). |
 | `pgrep -x node` | `-0 --name=node.exe --all --pids` | The PIDs alone, one per line (since 4.0.0-beta.26); without `--pids`, a sentence for each. With `--json` instead, each one's path, start time, parent and more. Exit code 3 when there is none (`pgrep`: 1). |
 | `pgrep -x node > /dev/null` (only the exit code) | `-0 --name=node.exe --all --quiet` | Errors aren't printed either, but usage errors are (since 4.0.0-beta.26). |
 | `-i` | always so | |

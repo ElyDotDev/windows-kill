@@ -50,6 +50,8 @@ A PID is an `int`, as `Process.Id` is, so it goes up to `int.MaxValue`; a negati
 
 A signal that wasn't sent throws `WindowsKillException` (with `Status`, `Reason`, `Win32Error` and `Result`). A status this version doesn't know is `KillStatus.System`, and a reason it doesn't know keeps the library's number. With `KillStatus.System` it may have been sent all the same: `Result.Method` is then the method whose outcome is unknown, and sending again could signal the process twice. `Result` has what else is known, as `Forced` for a stopped service whose status then couldn't be read; it is null for a tree that couldn't be listed (added in 4.0.0-beta.21). A process still running after the wait is no error: `outcome.Exited` is false. Cancelling the `CancellationToken` ends the wait at once and returns the outcome, and nothing is forced after it; a token already cancelled throws `OperationCanceledException` before anything is sent, or the exception for wrong arguments, which are checked first.
 
+If a missing process is fine, `catch (WindowsKillException e) when (e.Status == KillStatus.NoSuchProcess) { }` lets only that through. `StopService` gives the same error for a service that doesn't exist or isn't running.
+
 | Signal | On Windows |
 | --- | --- |
 | `Signal.Int` | Ctrl+C. |

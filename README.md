@@ -20,6 +20,7 @@ windows-kill -SIGINT 4320
 windows-kill -SIGINT 4320                                      # Ctrl+C to one process
 windows-kill -SIGINT --tree --force-after=5000 4320            # a whole `npm run` tree; after 5 s, end those that got it and still run
 windows-kill -SIGINT --port=3000                               # whatever listens on TCP port 3000
+windows-kill -SIGINT --port=3000 --ok-if-missing               # the same, and exit code 0 if nothing listens there
 windows-kill -SIGINT --name=node.exe --all                     # every node.exe
 windows-kill -SIGTERM --wait=10000 --force-after=8000 4320     # ask an app to close, end it after 8 s
 windows-kill -SIGINT --wait=10000 4320                         # Ctrl+C, then wait for it to exit (exit code 8: still running)
@@ -78,7 +79,7 @@ It works like POSIX `kill`: a signal and a PID. Signal names go in any case, wit
 | 0 | Sent. |
 | 1 | Usage error. |
 | 2 | Invalid argument. |
-| 3 | No such process. A search that finds nothing is 3, and so is `--descendants-only` with no child processes. |
+| 3 | No such process. A search that finds nothing is 3, and so is `--descendants-only` with no child processes. With `--ok-if-missing`, 0 instead. |
 | 4 | Permission denied. |
 | 5 | The target isn't attached to a console. |
 | 6 | No delivery method worked. |
@@ -108,6 +109,20 @@ windows-kill -0 --quiet 4320       # no output: only the exit code tells
 ```
 
 `--wait`, `--force-after`, `--close-ends-process` and `--helper-timeout` take a whole number of milliseconds, or since 4.0.0-beta.26 a whole number with a unit right after it: `500ms`, `30s` or `5m`, in lowercase. There are no decimals, no combined times (`90s`, not `1m30s`) and no hours: the longest time is one hour, `60m`. `--json` always gives milliseconds.
+
+### Nothing to stop is fine
+"Stop whatever holds port 3000, if anything", before a dev server starts: `--ok-if-missing` (since 4.0.0-beta.26) makes the exit code 0 instead of 3 when there is nothing to signal, so a script needn't sort out the 3 itself.
+
+```bash
+windows-kill -SIGINT --port=3000 --force-after=3s --ok-if-missing
+```
+
+- **What counts:** a search with no match, a PID that doesn't exist (with `--tree` too), and `--descendants-only` with no child processes. Of several PIDs from stdin (`-`), the missing ones don't count, and the exit code is the first other failure's, or 0. An empty stdin is still a usage error.
+- **Only the exit code changes.** The text still says that nothing matched, and `--json` is the same: `status` or `list_status` is `no-such-process`, and `ok` is `false`, also for PIDs from stdin when only some are missing. Every other exit code stays: 4 for a match this account can't open, say, or 9 for several.
+- **`--explain`** gives the code the send would give, so 0 too.
+- **Not with `-0`,** whose exit code is the answer, **nor with `--service`,** where a service that doesn't exist is more likely a wrong name: both are usage errors.
+
+The npm and Python packages' `windows-kill` commands take it too. The packages' functions have no such option: a missing process is an error there, and each package's README shows how to let only that one through.
 
 ### Stability in 4.x
 Scripts can rely on the exit codes, the option names and the `--json` keys: they don't change within 4.x. This is the command line's side of the library's 4.x promise in [`include/windows_kill.h`](include/windows_kill.h). A later 4.x may add `--json` keys and new values (statuses, reasons), so ignore keys you don't know, and treat a value you don't know as an error. The text meant for people, the messages on stderr and `-h`, isn't part of it and may change: [don't match it](docs/migration-from-v1.md#the-text-and-the-pid-check).

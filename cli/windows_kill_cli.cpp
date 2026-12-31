@@ -38,6 +38,7 @@
  *   --all              signal every process a search finds (several are refused without it)
  *   --allow-unknown-ancestors  search even when who started windows-kill can't be told (Git Bash)
  *   -                  in place of the PID: PIDs from stdin, separated by spaces or new lines
+ *   --ok-if-missing    exit 0 instead of 3 when there is nothing to signal; the output is the same
  *   --explain          say what the send would do and why; nothing is sent
  *   --trace            print each delivery attempt to stderr
  *   --json             print the result as one JSON object on stdout, and nothing else
@@ -353,6 +354,10 @@ void print_help() {
                 "                     the shell may then be found. Refused without it (exit 9)\n"
                 "  -                  in place of the pid: pids from stdin, separated by spaces or new\n"
                 "                     lines. The same rules as for a search, but several are taken\n"
+                "  --ok-if-missing    exit 0 instead of 3 when there is nothing to signal: no process\n"
+                "                     matches, no such pid, or no child for --descendants-only. The output\n"
+                "                     is the same, --json too, and so is every other exit code. Not with\n"
+                "                     -0 or --service\n"
                 "  --explain          say what the send would do and why, and send nothing: is the\n"
                 "                     process there, does it ignore Ctrl+C, which methods would be\n"
                 "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
@@ -418,6 +423,11 @@ void report_exit(const wk_process_result& r, unsigned long wait_ms) {
 
 int exit_for(wk_status status) {
     return wk_exit_code(status);
+}
+
+/* The exit code with --ok-if-missing: 0 when there was nothing to signal. */
+int unless_missing(int code, bool ok_if_missing) {
+    return ok_if_missing && code == kNoSuchProcess ? kOk : code;
 }
 
 /* -SIGCLOSE with --close-ends-process: the close was delivered, but ending the process failed, and it wasn't seen
@@ -1245,6 +1255,7 @@ struct Sending {
     bool wait_requested;
     unsigned long wait_ms;
     long force_after_ms;
+    bool ok_if_missing;
 };
 
 /* The search's text options, back in UTF-16. */
@@ -1340,7 +1351,8 @@ bool read_stdin_pids(std::vector<uint32_t>& out) {
 
 /*
  * A search or PIDs from stdin: the processes, then the signal to each, as to one PID, through the handle the search
- * holds. Returns the exit code: as --tree's, the first failure's, or 0.
+ * holds. Returns the exit code: as --tree's, the first failure's (--ok-if-missing: of those that aren't a missing
+ * process), or 0. --json's "ok" doesn't depend on --ok-if-missing.
  */
 int run_many(const Search* search, bool all, bool allow_unknown, const Sending& how) {
     const uint32_t match_flags = allow_unknown ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u;
@@ -1441,7 +1453,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
             return refuse(status, how.sig, !search->env_name.empty());
         }
         if (pids.empty()) {
-            const int code = unopened != 0 ? kPermission : kNoSuchProcess;
+            const int code = unopened != 0 ? kPermission : unless_missing(kNoSuchProcess, how.ok_if_missing);
             if (g_quiet) {
                 return code;
             }
@@ -1459,6 +1471,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
     }
 
     int code = kOk;
+    bool all_done = true;
     if (unopened != 0) {
         if (!g_json) {
             std::fprintf(stderr,
@@ -1484,8 +1497,9 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
                 ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt, how.wait_requested,
                            how.wait_ms, how.force_after_ms)
                 : run_single(pids[i], how.sig, how.opts, how.wait_requested, how.wait_ms, how.force_after_ms);
-        if (code == kOk && one != kOk) {
-            code = one;
+        all_done = all_done && one == kOk;
+        if (code == kOk) {
+            code = unless_missing(one, how.ok_if_missing);
         }
     }
     /* The library's rule, as in run_tree: with every send and the search fine, only a process still running is left. */
@@ -1494,7 +1508,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
     }
     if (json) {
         g_json_end = "\n";
-        std::printf("],\"ok\":%s}\n", json_bool(code == kOk));
+        std::printf("],\"ok\":%s}\n", json_bool(code == kOk && all_done));
     }
     return code;
 }
@@ -1532,6 +1546,7 @@ int run(int argc, char* argv[]) {
     unsigned long port = 0;
     bool all = false;           /* --all */
     bool allow_unknown = false; /* --allow-unknown-ancestors */
+    bool ok_if_missing = false; /* --ok-if-missing */
 
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
@@ -1664,6 +1679,10 @@ int run(int argc, char* argv[]) {
         }
         if (std::strcmp(arg, "--allow-unknown-ancestors") == 0) {
             allow_unknown = true;
+            continue;
+        }
+        if (std::strcmp(arg, "--ok-if-missing") == 0) {
+            ok_if_missing = true;
             continue;
         }
         if (std::strcmp(arg, "-") == 0) { /* PIDs from stdin, in place of the PID */
@@ -1803,7 +1822,8 @@ int run(int argc, char* argv[]) {
     if (service != nullptr) {
         if (signal || pid_text != nullptr || tree || children || end_prompt || close_end_ms != 0 ||
             helper_timeout_ms != 0 || methods != WK_METHOD_DEFAULT ||
-            (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0 || search || all || allow_unknown) {
+            (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0 || search || all || allow_unknown ||
+            ok_if_missing) { /* a service that isn't there is more likely a wrong name than nothing to stop */
             std::fprintf(stderr, "--service takes no signal or pid, and of the options only --wait, --force-after, "
                                  "--ctrl-c-exit-code, --trace, --json and --quiet. Use -h for help.\n");
             return kUsage;
@@ -1853,7 +1873,8 @@ int run(int argc, char* argv[]) {
 
     if (*signal == 0) {
         if (tree || children || end_prompt || close_end_ms != 0 || helper_timeout_ms != 0 || wait_requested ||
-            force_after_ms >= 0 || methods != WK_METHOD_DEFAULT || flags != 0) {
+            force_after_ms >= 0 || methods != WK_METHOD_DEFAULT || flags != 0 ||
+            ok_if_missing) { /* the exit code is -0's answer */
             std::fprintf(stderr, "-0 only checks that the process exists: no option but --json, --quiet and --pids "
                                  "goes with it. Use -h for help.\n");
             return kUsage;
@@ -1904,7 +1925,8 @@ int run(int argc, char* argv[]) {
             }
         }
         wanted.port = static_cast<uint32_t>(port);
-        const Sending how{*signal, opts, tree, children, end_prompt, wait_requested, wait_ms, force_after_ms};
+        const Sending how{*signal,        opts,    tree,           children,     end_prompt,
+                          wait_requested, wait_ms, force_after_ms, ok_if_missing};
         return run_many(search ? &wanted : nullptr, all, allow_unknown, how);
 #else
         std::fprintf(stderr, "A search and pids from stdin are supported on Windows only.\n");
@@ -1912,17 +1934,19 @@ int run(int argc, char* argv[]) {
 #endif
     }
     if (explain) {
-        return run_explain(pid, *signal, opts);
+        return unless_missing(run_explain(pid, *signal, opts), ok_if_missing);
     }
     if (tree || children) {
 #if defined(_WIN32)
-        return run_tree(pid, nullptr, *signal, opts, tree, end_prompt, wait_requested, wait_ms, force_after_ms);
+        return unless_missing(
+            run_tree(pid, nullptr, *signal, opts, tree, end_prompt, wait_requested, wait_ms, force_after_ms),
+            ok_if_missing);
 #else
         std::fprintf(stderr, "--tree and --descendants-only are supported on Windows only.\n");
         return kUsage;
 #endif
     }
-    return run_single(pid, *signal, opts, wait_requested, wait_ms, force_after_ms);
+    return unless_missing(run_single(pid, *signal, opts, wait_requested, wait_ms, force_after_ms), ok_if_missing);
 }
 
 } // namespace

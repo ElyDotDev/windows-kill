@@ -152,7 +152,7 @@ A signal that wasn't delivered raises a `WindowsKillError`, an `OSError` with `c
 | `"ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN"` | | A search can't tell who started this process (Git Bash); nothing was found or sent (added in 4.0.0b24). |
 | `"ERR_WINDOWS_KILL_SEVERAL_MATCHES"` | | `kill_matching` found several processes without `all=True`; nothing was sent (added in 4.0.0b24). |
 
-So `except ProcessLookupError` and `except PermissionError` work as they do around `os.kill`. Invalid arguments raise `TypeError` or `ValueError`, `reject=False` or not.
+So `except ProcessLookupError` and `except PermissionError` work as they do around `os.kill`. Invalid arguments raise `TypeError` or `ValueError`, `reject=False` or not. If a missing process is fine, `except ProcessLookupError: pass` around the call lets only that through; `reject=False` would hide a permission or delivery failure too. `stop_service` gives the same error for a service that doesn't exist or isn't running.
 
 ### Process trees
 
@@ -229,6 +229,7 @@ windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
 windows-kill --explain -SIGINT 4320 # what would that do, and why? nothing is sent (since 4.0.0b22)
 windows-kill -s int 4320            # names in any case, with or without SIG, and after -s
 windows-kill -SIGINT --port=3000    # the process that listens on TCP port 3000 (since 4.0.0b24)
+windows-kill -SIGINT --port=3000 --ok-if-missing   # exit 0, not 3, if nothing listens there (since 4.0.0b26)
 windows-kill -SIGTERM --name=node.exe --all   # every node.exe; without --all, several are refused
 windows-kill -0 --name=node.exe --all --pids  # only the PIDs, one per line (since 4.0.0b26)
 windows-kill -0 --quiet 4320        # no output: only the exit code tells (since 4.0.0b26)
