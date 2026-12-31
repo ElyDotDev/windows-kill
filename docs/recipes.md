@@ -475,4 +475,4 @@ What Ctrl+Break prints depends on the runtime:
 - **Go** prints nothing by itself on Windows: without `signal.Notify`, Ctrl+Break ends the program. With it, Ctrl+C and Ctrl+Break both arrive as `os.Interrupt`, so take the second one as "dump": `pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)`, from `runtime/pprof`, writes every goroutine's stack.
 - **.NET** has no built-in dump on Ctrl+Break either: it ends the program, or runs your `Console.CancelKeyPress` handler, which can log what the program was doing. For the stacks, run [`dotnet-stack`](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-stack) (`dotnet-stack report -p <pid>`) first, then the command above.
 
-For a program that needs no Ctrl+Break, `-SIGINT --force-after=10s` does the same in two steps.
+For a program that needs no Ctrl+Break, `-SIGINT --tree --force-after=10s <pid>` is shorter. Unlike `--escalate`, it never ends a process that Ctrl+C couldn't be sent to, nor a skipped `cmd.exe`.

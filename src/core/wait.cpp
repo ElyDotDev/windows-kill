@@ -423,9 +423,15 @@ wk_status list_group(std::span<const HANDLE> roots, bool tree, std::uint32_t tre
                                     : add(root, found.root_shell_with_children, found.root_untracked_children);
         for (std::size_t i = 0; i < at.size(); ++i) {
             const std::size_t parent = found.parent[i];
-            g.parents[at[i]] = parent == wk::core::Tree::kTarget   ? own
-                               : parent == wk::core::Tree::kExited ? parent
-                                                                   : at[parent];
+            const std::size_t now = parent == wk::core::Tree::kTarget   ? own
+                                    : parent == wk::core::Tree::kExited ? parent
+                                                                        : at[parent];
+            /* An earlier tree may know its parent where this one doesn't: a root left out, or one that has exited. */
+            std::size_t& known = g.parents[at[i]];
+            if (known == wk::core::Tree::kTarget ||
+                (known == wk::core::Tree::kExited && now != wk::core::Tree::kTarget)) {
+                known = now;
+            }
         }
     }
     return WK_OK;
@@ -500,12 +506,15 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
         results[i] = with_status(WK_OK, GetProcessId(targets[i]));
     }
 
-    /* Step `s` to each process that is still running. False if it reached none: there is nothing to wait for then. */
+    /* Step `s` to each process that is still running. False if there is nothing to wait for: it reached none. A skipped
+       cmd.exe gets its time when nothing failed: it may be running the rest of its batch file. */
     const auto send_step = [&](std::size_t s) {
         waited.clear();
         pending.clear();
         ended.clear();
         bool reached = false;
+        bool skipped = false;
+        bool failed = false;
         for (std::size_t i = 0; i < n; ++i) {
             ran[i] = !done[i];
             if (done[i]) {
@@ -515,6 +524,7 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             if ((sig == WK_SIGINT || sig == WK_SIGBREAK) && shells[i]) {
                 results[i].skipped = 1;
                 waited.push_back(i);
+                skipped = true;
                 continue;
             }
             wk_result sent{};
@@ -537,9 +547,11 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             if (wk_succeeded(sent.status) || maybe) {
                 waited.push_back(i);
                 reached = true;
+            } else if (!done[i]) {
+                failed = true;
             }
         }
-        return reached;
+        return reached || (skipped && !failed);
     };
 
     /*

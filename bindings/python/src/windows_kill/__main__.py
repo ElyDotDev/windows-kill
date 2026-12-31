@@ -698,7 +698,10 @@ def _run_escalate(
                 file=sys.stderr,
             )
     several = tree or children or many
-    codes += [_report_escalated(row, steps, several, as_json) for row in processes]
+    codes += [_escalated_code(row[-1][1], several) for row in processes]
+    if not as_json:
+        for row in processes:
+            _report_escalated(row, steps, several)
     code = next((c for c in (_unless_missing(c, many and ok_if_missing) for c in codes) if c), 0)
     if as_json:
         results: list[Any] = [{**dataclasses.asdict(e), "ended_by": None, "steps": []} for e in failed]
@@ -732,18 +735,19 @@ def _escalated_json(row: list[tuple[int, KillTreeEntry]]) -> dict[str, Any]:
     }
 
 
-def _report_escalated(
-    row: list[tuple[int, KillTreeEntry]], steps: list[tuple[str, int]], several: bool, as_json: bool
-) -> int:
-    """One process of --escalate, step by step, as the exe prints it. Returns its exit code: 0 once it has exited.
-    `several`: one of a tree or a search, where one that exited before its turn is done."""
+def _escalated_code(outcome: KillTreeEntry, several: bool) -> int:
+    """The exit code for one process of --escalate, from its last step: 0 once it has exited. `several`: one of a tree
+    or a search, where one that exited before its turn is done."""
+    if outcome.exited or (several and outcome.status == "no-such-process"):
+        return 0
+    return _STILL_RUNNING if outcome.ok else _exit_code(outcome.status)
+
+
+def _report_escalated(row: list[tuple[int, KillTreeEntry]], steps: list[tuple[str, int]], several: bool) -> None:
+    """One process of --escalate, step by step, as the exe prints it."""
     outcome = row[-1][1]
     pid = outcome.pid
-    missing = several and outcome.status == "no-such-process"
-    code = 0 if outcome.exited or missing else _STILL_RUNNING if outcome.ok else _exit_code(outcome.status)
-    if as_json:
-        return code
-    if missing:
+    if several and outcome.status == "no-such-process":
         print(f"Process {pid} has already exited.")
     elif row[0][0] > 0 and outcome.status == "ok":  # started after the listing, under a process KILL ended: ended too
         print(f"Process {pid} was started during the call by one that was ended: ending it.")
@@ -767,7 +771,6 @@ def _report_escalated(
                 print(f"Process {pid} is still running after {steps[s][1]} ms.")
     if outcome.exited is not None:
         print(f"Process {pid} {'has exited' if outcome.exited else 'is still running'}.")
-    return code
 
 
 # windows-kill.exe's names for IMAGE_FILE_MACHINE_* (in --json, then in text) and IMAGE_SUBSYSTEM_*.

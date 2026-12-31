@@ -529,6 +529,63 @@ bool write_ascii(const std::wstring& path, const std::wstring& wide) {
     return ok && written == text.size();
 }
 
+/*
+ * wk_escalate on two overlapping trees, without their roots: `cmd /c` above a batch file's cmd.exe above a node that
+ * ends by Ctrl+C. The second tree doesn't list the batch file's cmd.exe, but the first one's link from it to the node
+ * must stay: without it, WK_TREE_END_BATCH_PROMPT doesn't see that it is at its question.
+ */
+void overlapping_trees_case() {
+    DeleteFileW((g_dir + L"\\over.ready").c_str());
+    DeleteFileW((g_dir + L"\\over.after").c_str());
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring shell = std::wstring(system) + L"\\cmd.exe";
+    const std::wstring script = g_dir + L"\\over.cmd";
+    Child outer;
+    if (!write_ascii(script, L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir +
+                                 L"\" over 0 ctrl-c-exit\r\necho done> \"" + g_dir + L"\\over.after\"\r\n") ||
+        !launch(shell, L"/c \"\"" + shell + L"\" /c \"" + script + L"\"\"", CREATE_NEW_CONSOLE, outer)) {
+        std::fprintf(stderr, "could not write over.cmd or start cmd.exe\n");
+        ++failures;
+        return;
+    }
+    DWORD node_pid = 0;
+    void* node = nullptr;
+    void* roots[2] = {outer.info.hProcess, nullptr};
+    wk_process_details details{};
+    const bool found = read_pid(g_dir + L"\\over.ready", kReadyTimeoutMs, node_pid) &&
+                       wk_open_process(node_pid, &node, nullptr) == WK_OK &&
+                       wk_get_process_details(node, &details, nullptr, 0) == WK_OK && details.parent_pid != 0 &&
+                       wk_open_process(details.parent_pid, &roots[1], nullptr) == WK_OK;
+    CHECK(found && details.parent_pid != outer.info.dwProcessId);
+    if (found) {
+        Sleep(kSettleMs);
+        const wk_step step{WK_SIGINT, 10000};
+        wk_process_result* rows = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        CHECK(wk_escalate(roots, 2, &step, 1, nullptr, WK_FOR_TREE, WK_TREE_DESCENDANTS_ONLY | WK_TREE_END_BATCH_PROMPT,
+                          nullptr, &rows, &t) == WK_OK);
+        std::printf("overlapping trees: count=%u ok=%d\n", t.count, t.ok);
+        CHECK(t.count == 2 && t.ok == 1); /* the batch file's cmd.exe and the node, once each */
+        wk_free_results(rows);
+        CHECK(wait_for_exit(outer, 5000) != -1);
+        CHECK(GetFileAttributesW((g_dir + L"\\over.after").c_str()) == INVALID_FILE_ATTRIBUTES);
+    }
+    for (void* process : {node, roots[1], roots[0]}) { /* this test's own; most have exited */
+        if (process != nullptr) {
+            const HANDLE end = OpenProcess(PROCESS_TERMINATE, FALSE, GetProcessId(process));
+            if (end != nullptr) {
+                TerminateProcess(end, 1);
+                CloseHandle(end);
+            }
+        }
+    }
+    wk_close_handles(&node, 1);
+    wk_close_handles(&roots[1], 1);
+    release(outer);
+}
+
 /* outer.cmd starts a.cmd in the background and runs b.cmd: two batch shells side by side, under a third. */
 void side_by_side_case(const std::wstring& cli) {
     const std::wstring names[] = {L"a", L"b", L"outer"};
@@ -844,6 +901,7 @@ int wmain(int argc, wchar_t* argv[]) {
         batch_case(cli, mode);
     }
     side_by_side_case(cli);
+    overlapping_trees_case();
     took("batch files");
     force_after_last_send_case(cli);
     took("force after the last send");

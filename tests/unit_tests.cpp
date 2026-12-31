@@ -2843,14 +2843,15 @@ void test_escalate() {
     };
     PROCESS_INFORMATION kids[3]{};
     void* handles[4] = {};
-    bool started = true;
+    const std::wstring name = L"wk-escalate-ready-" + std::to_wstring(GetCurrentProcessId());
+    const HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
+    bool started = ready != nullptr;
     for (std::size_t i = 0; i < std::size(kids); ++i) {
-        started = started && start_copy(self, L"", kids[i]);
+        started = started && start_copy(self, name, kids[i]) && WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0;
         handles[i] = kids[i].hProcess;
     }
     CHECK(started);
     if (started) {
-        Sleep(1000); /* past the copies' start */
         wk_tree_result t{};
         /* Two processes, one of them twice. The first step fails, the second ends both, the third is not run. */
         handles[3] = kids[0].hProcess;
@@ -2889,6 +2890,9 @@ void test_escalate() {
             CloseHandle(p.hThread);
             CloseHandle(p.hProcess);
         }
+    }
+    if (ready != nullptr) {
+        CloseHandle(ready);
     }
 #endif
 }
@@ -3519,6 +3523,10 @@ void test_open_matching_environment_size() {}
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
+        if (const HANDLE ready = argc > 2 ? OpenEventA(EVENT_MODIFY_STATE, FALSE, argv[2]) : nullptr) {
+            SetEvent(ready); /* test_escalate's */
+            CloseHandle(ready);
+        }
         Sleep(30000); /* a target for test_routine_check, which ends it */
 #endif
         return 0;

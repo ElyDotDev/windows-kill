@@ -489,8 +489,8 @@ void test_one_wait(const std::wstring& tag, const std::wstring& gui_child) {
 }
 
 /*
- * --escalate with a search: each step to every match, then one wait for them all. The targets have no window, so TERM
- * can't be sent (recorded, and the next step at once); BREAK ends them, and KILL is never needed.
+ * --escalate with a search: each step to every match, then one wait for them all. TERM can't be sent with these methods
+ * (recorded, and the next step at once); BREAK ends them, and KILL is never needed.
  */
 void test_escalate(const std::wstring& tag) {
     const std::wstring name = L"wks" + tag + L".exe";
@@ -500,7 +500,8 @@ void test_escalate(const std::wstring& tag) {
     Target b;
     CHECK(start_target(exe, L"", a, false, CREATE_NO_WINDOW) && start_target(exe, L"", b, false, CREATE_NO_WINDOW));
     std::string out;
-    const std::wstring steps = L"--escalate=TERM:20s,BREAK:15s,KILL --allow-terminate --name=" + name;
+    const std::wstring steps =
+        L"--escalate=TERM:20s,BREAK:15s,KILL --allow-terminate --method=kernel32,terminate --name=" + name;
     CHECK(run_cli(steps, out) == 9 && has(out, "2 processes match") && running(a) && running(b));
     const ULONGLONG began = GetTickCount64();
     CHECK(run_cli(steps + L" --all --json", out) == 0 && has(out, "],\"ok\":true}"));
