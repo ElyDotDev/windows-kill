@@ -44,6 +44,9 @@ const calls = [
   ['--explain', '-SIGINT', N],
   ['--json', '--explain', '-SIGINT', N],
   ['--json', '--tree', '-SIGINT', N],
+  ['--ok-if-missing', '-SIGINT', N],
+  ['--ok-if-missing', '--json', '-SIGINT', N],
+  ['--ok-if-missing', '-0', N],
   ['--json', '--explain', '-int', N],
   ['--json', '--explain', '-s', 'SigBreak', N],
   ['--json', '-s', '0', N],
@@ -158,6 +161,10 @@ test('the command says its version, and refuses a bad PID', options, () => {
   const missing = run(cliJs, ['--json', '-SIGINT', N]);
   assert.equal(missing.status, 3);
   assert.equal(/** @type {{ ok: boolean }} */ (JSON.parse(missing.stdout)).ok, false);
+  const fine = run(cliJs, ['--json', '--ok-if-missing', '-SIGINT', N]);
+  assert.equal(fine.status, 0); // the exit code alone changes
+  assert.equal(fine.stdout, missing.stdout);
+  assert.equal(run(cliJs, ['--ok-if-missing', '-0', N]).status, 1);
   // Node.js hands an argument that isn't valid UTF-16 on as U+FFFD; the exe refuses the argument itself.
   const bad = run(cliJs, ['-SIGINT', '\uFFFD']);
   assert.equal(bad.status, 1);

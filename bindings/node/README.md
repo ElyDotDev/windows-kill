@@ -66,6 +66,7 @@ The package has the `windows-kill` command: the same command line as `windows-ki
 npx windows-kill@next -SIGINT 1234
 npx windows-kill@next -SIGTERM --wait=5000 --tree 1234
 npx windows-kill@next --json -SIGBREAK 1234
+npx windows-kill@next -SIGINT --port=3000 --ok-if-missing   # exit 0, not 3, if nothing listens there (since 4.0.0-beta.26)
 npx windows-kill@next --explain -SIGINT 1234   # what would that do? nothing is sent
 npm exec -- windows-kill@next -SIGINT 1234
 ```
@@ -179,6 +180,8 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 | `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
 
 `ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`), `reject: false` or not.
+
+If a missing process is fine, `catch (e) { if (e.code !== 'ESRCH') throw e; }` lets only that through; `reject: false` would hide a permission or delivery failure too. `stopService` gives the same error for a service that doesn't exist or isn't running.
 
 On Windows, an install whose addon can't be used gives a plain `Error` at the first call, `reject: false` or not, with one of these codes:
 
