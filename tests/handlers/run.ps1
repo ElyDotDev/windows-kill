@@ -336,7 +336,7 @@ foreach ($name in $launchers.Keys) {
 
 # The dump goes to the JVM's stdout: here, to a file as well.
 $dumping = "`"$java`" -XX:+UnlockDiagnosticVMOptions -XX:+LogVMOutput -XX:LogFile=`"<LOG>.dump`" -cp . Probe"
-Add-Recipe 'thread dump' $dumping (Get-RecipeCommand 'Get a thread dump') '^$' @{
+Add-Recipe 'thread dump' $dumping (Get-RecipeCommand 'Get a thread dump from') '^$' @{
     stays = $true; limit = 2; check = { param($log, $target)
         (Select-String -Path "$log.dump" -Pattern 'Full thread dump' -Quiet) -and
         ((& "$Runtimes\java\bin\jcmd.exe" $target.Id Thread.print | Out-String) -match 'Full thread dump')

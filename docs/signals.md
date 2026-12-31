@@ -75,7 +75,7 @@ A real console close gives the program's handler a few seconds, then Windows end
 
 **Don't add it for Python or Java**: the handler that Windows calls in them returns at once, so the program was ended before Python's `signal.signal()` handler or Java's shutdown hook ran. Without it, both ran. The .NET, Go, Node.js and tokio programs above got the same handler with it as without.
 
-Ctrl+C and Ctrl+Break have no time limit: the program decides when, or whether, to exit. `--wait` (`wait`) waits for the exit you asked for, and `--force-after` (`forceAfter`) ends a program that hasn't exited by then. Both start only once the signal went through: if it couldn't be sent, windows-kill reports that and ends nothing.
+Ctrl+C and Ctrl+Break have no time limit: the program decides when, or whether, to exit. `--wait` (`wait`) waits for the exit you asked for, and `--force-after` (`forceAfter`) ends a program that hasn't exited by then. Both start only once the signal went through: if it couldn't be sent, windows-kill reports that and ends nothing. `--escalate=INT:2s,BREAK:3s,KILL` gives a program several signals in turn, each with its own time, and goes on to the next one also when one couldn't be sent ([Several signals in turn](../README.md#several-signals-in-turn)).
 
 ## The program's exit code after a signal
 
@@ -86,7 +86,7 @@ This is the exit code of the program that got the signal, which its parent sees.
 | 0 | The program handled the signal and exited normally. |
 | 0xC000013A (3221225786, `STATUS_CONTROL_C_EXIT`) | Windows' default handler ended it, on Ctrl+C, Ctrl+Break or another console event. Or windows-kill did: a forced end with `--ctrl-c-exit-code`, or `--close-ends-process`. |
 | 130, 143 | Some runtimes and POSIX-style wrappers exit with 128 + the signal's number: 130 for `SIGINT` (2), 143 for `SIGTERM` (15). |
-| 1 | windows-kill ended it by force (`-SIGKILL`, `--force-after`) without `--ctrl-c-exit-code`. Many programs also exit with 1 for an error of their own. |
+| 1 | windows-kill ended it by force (`-SIGKILL`, `--force-after`, `--escalate`'s `KILL`) without `--ctrl-c-exit-code`. Many programs also exit with 1 for an error of their own. |
 | 0xC0000005 (3221225477), 0xC0000409 (3221226505) | A crash: an access violation, or a stack buffer overrun or other fail-fast. It may have happened in the shutdown handler itself. |
 
 The code alone doesn't prove that the cleanup ran, or that it didn't: Python exits with 0xC000013A after a `KeyboardInterrupt` that the program doesn't catch, also when its `finally` blocks and `atexit` ran. A program that catches it exits with its own code, such as 0. Check what the program should have saved. Some tools show these codes as negative numbers: PowerShell's `$LASTEXITCODE` is -1073741510 for 0xC000013A.

@@ -84,10 +84,10 @@ It works like POSIX `kill`: a signal and a PID. Signal names go in any case, wit
 | 5 | The target isn't attached to a console. |
 | 6 | No delivery method worked. |
 | 7 | System error. |
-| 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` couldn't end it. |
+| 8 | Still running: after `--wait` or `--escalate`'s last step, or `-SIGCLOSE --close-ends-process` couldn't end it. |
 | 9 | Refused for safety, nothing sent: a search found several processes without `--all`, or a process found or given is windows-kill itself, one that started it, or PID 0 or 4, or who started it can't be told (see [By name, port or folder](#by-name-port-or-folder)). |
 
-With several processes, as with `--tree`, `--descendants-only` or a search with `--all`, it's 0 only if every process got the signal (one that exited meanwhile counts), otherwise the first failure's code. With `-0 --wait`, it's 0 only if every one has exited. With `--explain`, it's the code a send is known to fail with (3, 4, 6 or 7, never 5), otherwise 0.
+With several processes, as with `--tree`, `--descendants-only` or a search with `--all`, it's 0 only if every process got the signal (one that exited meanwhile counts), otherwise the first failure's code. With `-0 --wait`, it's 0 only if every one has exited, and with `--escalate` too ([its exit codes](#several-signals-in-turn)). With `--explain`, it's the code a send is known to fail with (3, 4, 6 or 7, never 5), otherwise 0.
 
 ```bash
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
@@ -96,6 +96,7 @@ windows-kill -SIGCLOSE 4320     # console close
 windows-kill -SIGSHUTDOWN 4320  # shutdown event
 windows-kill -SIGTERM 4320 --wait=5s            # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5s 4320       # Ctrl+C; if it's still running 5 s later, end it
+windows-kill --escalate=INT:2s,BREAK:3s,KILL --allow-terminate 4320   # Ctrl+C, then Ctrl+Break, then end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill -0 --wait=30s 4320 # wait up to 30 s for it to exit: 0 once it has, 8 if it's still running; nothing is sent
@@ -174,6 +175,24 @@ The exit code is the one the send would fail with, 3, 4, 6 or 7 (a system error:
 
 ### Asking nicely, then insisting
 `--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, tries to end it. That can fail (a process may refuse the right to be ended); the failure is reported, and the process keeps running. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, MS counts from the end of the last send attempt, and every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which is never signaled or forced: it goes on when its children exit, and may not exit itself. A process the signal couldn't be sent to is reported, and never forced. A forced process exits with code 1; with `--ctrl-c-exit-code` (with `-SIGKILL` too) it exits with 0xC000013A, the code Ctrl+C gives, so a parent that checks sees it as interrupted. `--wait` and `--force-after` take at most 3600000 ms (one hour), as do Python's `windows-kill` command and PowerShell's `-Wait` and `-ForceAfter`; the library (`WK_MAX_WAIT`) and the other packages' options take up to 4294967294 ms, about 49 days.
+
+### Several signals in turn
+`--escalate=INT:2s,BREAK:3s,KILL` (since 4.0.0-beta.26) takes the place of the signal: Ctrl+C, then after 2 seconds Ctrl+Break, then after 3 more a forced end, each only if the process is still running. The usual reason is a hung program in CI: a JVM prints a thread dump on Ctrl+Break before it is ended ([recipe](docs/recipes.md#get-a-thread-dump-then-stop-it)).
+
+```bash
+windows-kill --escalate=INT:2s,BREAK:3s,KILL --allow-terminate 4320
+windows-kill --escalate=INT:10s,INT:5s,CLOSE:5s 4320            # Ctrl+C twice, then the close event; never by force
+windows-kill --escalate=TERM:10s,KILL:10s --allow-terminate --tree 4320
+```
+
+- **A step is a signal's name and a time,** `INT:2s`: how long the process has to exit before the next step. The time is as for `--wait`: milliseconds or with a unit, from 0 to one hour. Up to 16 steps, and a signal can come twice: many programs stop at once on a second Ctrl+C. `KILL` can only be the last step, needs `--allow-terminate`, and waits 5 seconds for the exit unless told otherwise.
+- **The process is held from before the first signal to the end,** so no step can reach a new process that got the same PID. Once it has exited, nothing more is sent.
+- **A step that can't be sent** (`BREAK` to a program without a console, say) is reported, and the next one is tried at once. That is unlike `--force-after`, which never ends a process the signal didn't reach.
+- **With `--tree`, `--descendants-only`, a search or PIDs from stdin,** each step goes to every process still running, then there is one wait for them all. The trees are listed once, before the first step. A `cmd.exe` with child processes is skipped by the `INT` and `BREAK` steps ([why](#terminate-batch-job-yn)) and waited for; any other step goes to it, so a last `KILL` ends one left at its question. `--end-batch-prompt` ends it in the step it asks in.
+- **The exit code** is 0 once every process has exited, whatever became of the single steps, and 8 if one is still running. If the last step itself couldn't be sent, it is that failure's code.
+- **`--json`** gives each process its last step's result, with the usual fields (`signal` is that step's), and after them `skipped`, `ended_by` (the signal it exited after, or `null`) and `steps`: the result of every step that was run for it, in order, each with its own `exited`. With several processes, the object around them is that of `--tree` or a search, and its `signal` is the first step's. With a search and `--tree` together, `results` has one entry per process, not one per tree.
+- It goes with no other signal, nor `-0`, `--wait`, `--force-after`, `--close-ends-process`, `--explain` or `--service`.
+- In C it is `wk_escalate`, in C++ `wk::escalate`. The npm and Python packages' `windows-kill` commands take it too; the packages' functions don't have it yet.
 
 ### Windows services
 `--service=NAME` stops a Windows service through the Service Control Manager, as `sc stop` does; NAME is its service name, as `sc query` shows. `--wait=MS` waits for it to stop, and `--force-after=MS` ends its process if it hasn't by then, only for a service with a process of its own. For a service that shares an `svchost` process, `--force-after` is refused and nothing is sent: leave it out, and the service stops without that process exiting. It is also refused for a service already starting or stopping, since Windows doesn't vouch for its process ID then. A service that doesn't answer the stop holds the call up: Windows gives it 30 seconds, on some machines minutes. The stop then counts as asked for, and `--wait` and `--force-after` start. `--force-after` then ends the process only if the service reports that it is stopping: one that hangs without reporting that is left running, and `--json` has `forced` and `exited` false, with `win32_error` 1053 (since 4.0.0-beta.22). It usually needs an elevated prompt. With `--json`, `method` is `"service"` once the stop was asked for, also when the command then failed, and `null` if nothing was asked. In the packages: `stop_service`, `stopService`, `StopService`, `Send-ServiceStop`.
@@ -259,6 +278,7 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_open_process` holds a process by PID, so the PID can't be given to another one, and `wk_wait_handles` waits for any number of held processes to exit, by one deadline, without sending anything: a process, `wk_open_descendants`' tree or `wk_open_matching`'s matches. In C++ they are `wk::open_process` and `wk::wait_handles`. The language packages don't have them yet. Added in 4.0.0-beta.26.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
 - `wk_open_matching` finds processes by name, path, folder, command line text, listening TCP port or environment variable, as held handles, and never returns the caller or its ancestors (see [By name, port or folder](#by-name-port-or-folder)); more than one is refused unless `WK_MATCH_ALL` is set. `wk_send_matching` sends a signal to each, with a wait and a force by one deadline for all.
+- `wk_escalate` sends several signals in turn to held processes or their trees, each step only to those still running, with a wait after each. In C++ it is `wk::escalate`. The language packages don't have it yet. Added in 4.0.0-beta.26.
 - `wk_get_process_details` tells what the process behind a handle is, one from `wk_open_matching` say: its machine type, GUI or console program, elevated or not, session, start time, parent PID, program path, and whether it has exited. What can't be read is marked unknown. In C++ it is `wk::get_process_details`. The language packages don't have it yet, but the `windows-kill` command of the npm and Python packages shows what it tells (`-0 --json` with a search). Added in 4.0.0-beta.26.
 - `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.
 - `wk_set_trace` gives the debug trace (`WK_FLAG_DEBUG_TRACE`, a line per attempt) to a function of yours instead of stderr, for a GUI program or a service. Its comment in the header says what that function may not do, and how long to keep what it uses. In C++ it is `wk::set_trace`; each language package has its own (`set_trace`, `setTrace` or `SetTrace`), and PowerShell's `-Trace` puts each line on the information stream.

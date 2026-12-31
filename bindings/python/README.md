@@ -224,6 +224,7 @@ On Windows, the package installs a `windows-kill` command (also `python -m windo
 windows-kill -SIGINT 4320
 windows-kill -SIGINT --tree --wait=5000 4320
 windows-kill -SIGINT --force-after=5000 4320   # end it if it's still running 5 s later
+windows-kill --escalate=INT:2s,BREAK:3s,KILL --allow-terminate 4320   # one after the other (since 4.0.0b26)
 windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
 windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
 windows-kill -0 --wait=30s 4320     # wait for it to exit; nothing is sent (since 4.0.0b26)
