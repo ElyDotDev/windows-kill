@@ -352,7 +352,7 @@ func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (Kil
 	return treeFrom(entries, t, 0)
 }
 
-// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.25".
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.26".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
 		return "", err
