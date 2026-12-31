@@ -127,7 +127,8 @@ On Linux, `pkill` and `pgrep` (procps-ng) find processes by a pattern. windows-k
 | `pkill node` (part of a name, or a regular expression) | not available | `--name` takes no pattern. |
 | `pkill -f server.js` | `-SIGTERM --command-line=server.js --all` | Plain text anywhere in the command line, case ignored; not a regular expression. |
 | `-INT`, `-TERM`, `-KILL`, `-9` | `-INT`, `-TERM`, `-KILL --allow-terminate`, `-9 --allow-terminate` | A signal must be given: there is no default. `-HUP`, `-QUIT`, `-USR1` and others that Windows has nothing for are refused. |
-| `pgrep -x node` | `-0 --name=node.exe --all`, with `--json` for scripts | It prints a sentence for each process; with `--json`, the PIDs are in `matches`. Exit code 3 when there is none (`pgrep`: 1). |
+| `pgrep -x node` | `-0 --name=node.exe --all --pids` | The PIDs alone, one per line (since 4.0.0-beta.26); without `--pids`, a sentence for each. With `--json` instead, each one's path, start time, parent and more. Exit code 3 when there is none (`pgrep`: 1). |
+| `pgrep -x node > /dev/null` (only the exit code) | `-0 --name=node.exe --all --quiet` | Errors aren't printed either, but usage errors are (since 4.0.0-beta.26). |
 | `-i` | always so | |
 | `-F app.pid` | `-SIGINT - < app.pid` | `-` reads PIDs from stdin (in `cmd` or bash; PowerShell has no `<`: `Get-Content app.pid \| windows-kill -SIGINT -`). |
 | `-P 4320` | `-SIGINT --descendants-only 4320` | Every process under it, not only its own children. It sends: it can't list them. |
