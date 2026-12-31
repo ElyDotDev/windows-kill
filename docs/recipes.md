@@ -253,6 +253,24 @@ windows-kill --service=MyService --wait=30000
 
 A service that starts worker programs may stop without telling them: they keep running, or are ended with it, with no cleanup. From an elevated prompt, send Ctrl+C to the service's children first, then stop the service. `--descendants-only` signals each process under the service's own one, not the service itself; its PID is in `sc queryex MyService`. The children run in session 0, with no desktop, and get Ctrl+C all the same. Tried with a service of the test's own, running as LocalSystem, that had started a Python program with a `SIGINT` handler: the handler ran, then the service stopped.
 
+## Wait for a program that something else is stopping
+
+```sh
+windows-kill -0 --wait=30s --tree <pid>
+```
+
+An installer, a deployment script or a service manager asked the program to stop, and the next step has to wait until its files and ports are free. This sends nothing (since 4.0.0-beta.26): it waits until the process and everything under it have exited, and gives exit code 0, or 8 if any is still running after 30 seconds. Start it a moment before the program is asked to stop: the tree is listed just after the command starts, and nothing tells when that is done. Exit code 3 means the program had already exited; what it had started may still be running, and hold those files and ports. `--tree` means the processes in that listing: exit code 0 says nothing of one started later, or one whose parent had already exited.
+
+For a Windows service, don't wait on its PID: use `windows-kill --service=MyService --wait=30s`, which asks it to stop and waits until Windows reports it as stopped. Its process can take a moment longer to exit, and still hold files then; one it shares with other services goes on. To wait for the process itself, hold it from before the stop, from an elevated PowerShell:
+
+```powershell
+$id = (Get-CimInstance Win32_Service -Filter "Name='MyService'").ProcessId
+$process = Get-Process -Id $id
+$null = $process.Handle            # opens it, so its PID can't be reused
+Stop-Service MyService
+$process.WaitForExit(30000)        # True once it has exited
+```
+
 ## Stop the `w3wp.exe` of one IIS app pool
 
 The usual way is IIS's own: `appcmd recycle apppool "MyPool"` or `appcmd stop apppool "MyPool"` ([appcmd](https://learn.microsoft.com/en-us/iis/get-started/getting-started-with-iis/getting-started-with-appcmdexe), in `%windir%\System32\inetsrv`), or Recycle and Stop in IIS Manager. This recipe is for when that isn't an option, or when you want to send the worker process a signal.

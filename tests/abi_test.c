@@ -247,6 +247,8 @@ int main(void) {
         "wk_check_options",
         /* Added in 4.0.0-beta.26. */
         "wk_get_process_details",
+        "wk_open_process",
+        "wk_wait_handles",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {

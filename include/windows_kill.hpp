@@ -20,6 +20,8 @@
  *   wk::send_matching(m, wk::signal::sigint, {}, {10000});    // the same, and wait for them; m.all for several
  *
  *   wk::process_details d = wk::get_process_details(h);       // its path, start time, parent...; sends nothing
+ *   auto p = wk::open_process(pid);                           // held, so its PID can't be reused
+ *   wk::wait_handles({p[0]}, 5000);                           // wait for it to exit; sends nothing
  *
  *   wk::explanation e = wk::explain(pid, wk::signal::sigint);   // what a send would do; sends nothing
  *
@@ -922,6 +924,42 @@ inline tree_result send_matching(const match& m, signal sig, const options& opts
     return detail::tree_send(sig, opts, wait, cancel_by, [&c](auto... rest) {
         return wk_send_matching(&c, rest...);
     });
+}
+
+/*
+ * Process `pid`, held (wk_open_process): one handle, [0], closed when the owner is destroyed. For wait_handles,
+ * send_handle and the other calls that take a handle; nothing is sent. Throws wk::error (no_such_process, permission,
+ * ...). Added in 4.0.0-beta.26.
+ */
+[[nodiscard]] inline descendants open_process(std::uint32_t pid) {
+    return detail::open_descendants([pid](void** handles, std::uint32_t, std::uint32_t* count, std::uint32_t*) {
+        *count = 1;
+        wk_result r = detail::empty_c_result();
+        if (wk_open_process(pid, handles, &r) != WK_OK) {
+            throw error(detail::from_c(r)); /* here, for its win32_error and reason */
+        }
+        return WK_OK;
+    });
+}
+
+/*
+ * Waits up to `wait_ms` for all of these processes together to exit (wk_wait_handles; not closed), and sends nothing.
+ * One answer per handle, in order: 1 exited, 0 still running, -1 for a null handle. A cancel ends the wait early, with
+ * the answers as they are then. For open_descendants' or open_matching's: wait_handles({d.begin(), d.end()}, 5000).
+ * Throws wk::error for a handle or wait_ms it refuses (invalid_argument), and off Windows (system). Added in
+ * 4.0.0-beta.26.
+ */
+inline std::vector<std::int32_t> wait_handles(const std::vector<void*>& handles, std::uint32_t wait_ms,
+                                              const cancel* cancel_by = nullptr) {
+    std::vector<std::int32_t> exited(handles.size(), -1);
+    const wk_status status = wk_wait_handles(handles.data(), static_cast<std::uint32_t>(handles.size()), wait_ms,
+                                             detail::to_c(cancel_by), exited.data());
+    if (status != WK_OK && status != WK_ERR_CANCELLED) {
+        wk::result r;
+        r.status = static_cast<wk::status>(status);
+        throw error(r);
+    }
+    return exited;
 }
 
 struct version_info {

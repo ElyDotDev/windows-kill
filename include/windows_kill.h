@@ -745,6 +745,9 @@ WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
  * ask again with a larger array (the tree may have grown meanwhile). `unopened`, if not NULL, is set to
  * the number of descendants found but not openable by this process (an elevated one, say); their own
  * children aren't looked for. That includes a process that grants query access but refuses SYNCHRONIZE.
+ * What a process started is found also when that process exits during the call (since 4.0.0-beta.26);
+ * if that can't be told from an unrelated process, it is counted in `unopened`, not left out. What a
+ * process that had exited before the call started isn't found: nothing links it to the tree any more.
  *
  * A process counts as a child only if its parent PID matches and it started after its parent, and
  * only if a second look, taken once it is held, still shows that parent: a PID reused by an unrelated
@@ -770,8 +773,21 @@ WK_API wk_status WK_CALL wk_open_descendants(uint32_t pid, void** handles, uint3
 WK_API wk_status WK_CALL wk_open_descendants_handle(void* process, void** handles, uint32_t capacity, uint32_t* count,
                                                     uint32_t* unopened);
 
-/* Closes `count` handles from wk_open_descendants or wk_open_matching and sets each to NULL. NULL entries are skipped.
+/*
+ * The process with this PID, held: `*process` gets a handle with PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE,
+ * what wk_wait_handles, wk_send_handle, wk_open_descendants_handle and wk_get_process_details need. While it is open
+ * the PID can't be reused, so what is done through it reaches that process. Close it with wk_close_handles (or
+ * CloseHandle). Nothing is sent. To wait for a process someone else asked to stop, open it, then wk_wait_handles.
+ *
+ * Returns what wk_process_exists would, with the same `result` (may be NULL), but for a process that refuses
+ * SYNCHRONIZE: it exists, and is WK_ERR_PERMISSION here (win32_error 5), as nothing could wait for it. `*process` is
+ * NULL unless the call returns WK_OK. A NULL `process` or a bad `result` struct_size is WK_ERR_INVALID_ARGUMENT. Added
+ * in 4.0.0-beta.26.
  */
+WK_API wk_status WK_CALL wk_open_process(uint32_t pid, void** process, wk_result* result);
+
+/* Closes `count` handles from wk_open_process, wk_open_descendants or wk_open_matching and sets each to NULL. NULL
+ * entries are skipped. */
 WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
 
 /*
@@ -981,6 +997,26 @@ WK_API void WK_CALL wk_cancel_free(wk_cancel* cancel);
 /* wk_send_tree: end a skipped cmd.exe left at "Terminate batch job (Y/N)?" (see wk_send_tree). Added in
    4.0.0-beta.14. */
 #define WK_TREE_END_BATCH_PROMPT 0x00000002u
+
+/*
+ * Waits for processes to exit, and sends nothing: up to `wait_ms` (0: only a look; at most WK_MAX_WAIT) for all of the
+ * `count` processes in `handles` together, so one that keeps running doesn't hold up the answer on the others. It waits
+ * on the handles themselves, so a PID given to another process meanwhile changes nothing. For the handles of
+ * wk_open_process, wk_open_descendants and wk_open_matching, or your own; they are not closed. What the command line's
+ * -0 --wait does. Added in 4.0.0-beta.26.
+ *
+ * exited[i] is set as wk_process_result.exited: 1 when handles[i]'s process has exited, 0 when it is still running, -1
+ * for a NULL handle, which is skipped. A process started after the handles were opened isn't waited for: a tree is the
+ * processes listed when it was opened.
+ *
+ * Returns WK_OK once all have exited or the time is up: `exited` says which. WK_ERR_CANCELLED when `cancel` (may be
+ * NULL) ended the wait before all had exited; `exited` is filled then too. WK_ERR_INVALID_ARGUMENT, with nothing
+ * waited for or written, for a NULL `handles` or `exited` with `count` above 0, a wait_ms of WK_NO_WAIT,
+ * INVALID_HANDLE_VALUE (so GetCurrentProcess() too), and a handle that isn't a process's or lacks
+ * PROCESS_QUERY_LIMITED_INFORMATION or SYNCHRONIZE. WK_ERR_SYSTEM off Windows, with nothing written.
+ */
+WK_API wk_status WK_CALL wk_wait_handles(void* const* handles, uint32_t count, uint32_t wait_ms, wk_cancel* cancel,
+                                         int32_t* exited);
 
 /*
  * The sizes of these structs in 4.0, the layouts a struct_size of 0 asks for, in every 4.x library. Added in

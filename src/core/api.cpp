@@ -289,6 +289,31 @@ wk_result exists_by_pid(uint32_t pid) {
 #endif
 }
 
+/* wk_open_process: exists_by_pid's answer, with the handle kept in `process` when it can be waited on. */
+wk_result open_by_pid(uint32_t pid, [[maybe_unused]] void*& process) {
+#if defined(_WIN32)
+    if (!wk::core::valid_pid(pid) && pid != 4) {
+        return invalid();
+    }
+    std::uint32_t open_error = 0;
+    void* opened = wk::core::open_target(pid, open_error);
+    if (opened == nullptr) {
+        return open_failed(open_error);
+    }
+    const wk::core::WaitState state = wk::core::poll_target(opened);
+    if (state == wk::core::WaitState::Running) {
+        process = opened;
+        return with_status(WK_OK);
+    }
+    const HeldTarget held(opened);
+    return state == wk::core::WaitState::CannotWait && !wk::core::target_exited(opened)
+               ? open_failed(5) /* ERROR_ACCESS_DENIED: opened without SYNCHRONIZE, which it refused */
+               : no_such_process();
+#else
+    return exists_by_pid(pid);
+#endif
+}
+
 wk_process_details unknown_details() {
     wk_process_details d{};
     d.elevated = -1;
@@ -438,6 +463,16 @@ wk_status WK_CALL wk_process_exists(uint32_t pid, wk_result* result) {
         return WK_ERR_INVALID_ARGUMENT;
     }
     return deliver(exists_by_pid(pid), result);
+}
+
+wk_status WK_CALL wk_open_process(uint32_t pid, void** process, wk_result* result) {
+    if (process != nullptr) {
+        *process = nullptr;
+    }
+    if (!result_size_ok(result)) {
+        return WK_ERR_INVALID_ARGUMENT;
+    }
+    return deliver(process != nullptr ? open_by_pid(pid, *process) : invalid(), result);
 }
 
 wk_status WK_CALL wk_explain(uint32_t pid, wk_signal sig, const wk_options* opts, wk_explanation* explanation) {

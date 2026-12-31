@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 import re
@@ -32,6 +34,7 @@ from helpers import (
 
 import windows_kill as wk
 from windows_kill import __main__ as cli
+from windows_kill import _native
 
 pytestmark = pytest.mark.skipif(not IS_WINDOWS, reason="Windows only")
 
@@ -609,6 +612,26 @@ def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None
     for args in (["4294967292"], ["--tree", "4294967292"], ["--explain", "4294967292"], [f"--name={token}.exe"]):
         assert command("-SIGINT", *args)[0] == 3, args
         assert command("-SIGINT", "--ok-if-missing", *args)[0] == 0, args
+    # -0 --wait: nothing is sent, so they go on; a tree of each is itself, and maybe a venv launcher's interpreter.
+    code, out, _ = command("-0", "--wait=100", "--json", "--all", f"--command-line={token}")
+    data = json.loads(out)
+    assert (code, data["ok"], [r["exited"] for r in data["results"]]) == (8, False, [False, False])
+    assert all(r["path"] for r in data["results"])
+    assert command("-0", "--wait=100", "--tree", str(pids[0]))[0] == 8
+    assert command("-0", "--wait=100", "4294967292")[0] == 3
+    assert all(is_running(pid) for pid in pids)
+    wait_handles = _native.wait_handles
+
+    def end_then_wait(handles: list[int], wait_ms: int, cancel: _native.Cancel | None) -> list[bool]:
+        assert wk.kill(pids[0], "SIGKILL", wait=10).exited  # the command holds it by now
+        return wait_handles(handles, wait_ms, cancel)
+
+    with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(io.StringIO()) as printed:
+        patch.setattr(_native, "wait_handles", end_then_wait)
+        assert cli.main(["-0", "--wait=30s", "--json", str(pids[0])]) == 0
+    assert json.loads(printed.getvalue())["exited"] is True
+    process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+    pids[0] = process.pid
     code, out, _ = command("-0", "-", stdin=str(os.getpid()))
     assert code == 9, "the caller's ancestors are refused (wk_check_not_protected)"
     code, out, _ = command(

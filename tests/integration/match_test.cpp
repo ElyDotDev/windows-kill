@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "test_support.hpp"
@@ -356,6 +357,74 @@ void test_searches(const std::wstring& tag) {
           has(out, "windows-kill itself, a program that started it"));
 }
 
+/* Ends `t`, one of this test's targets, after `ms`: long enough for windows-kill to have opened it and be waiting. */
+std::thread end_later(const Target& t, DWORD ms) {
+    return std::thread([process = t.child.info.hProcess, ms] {
+        Sleep(ms);
+        TerminateProcess(process, 0);
+    });
+}
+
+/* -0 --wait: one PID, a search and PIDs from stdin, that exit within the wait or don't. Nothing is sent. */
+void test_exit_wait(const std::wstring& tag) {
+    const std::wstring name = L"wke" + tag + L".exe";
+    const std::wstring exe = copy_of_self(g_dir + L"\\exits", name);
+    CHECK(!exe.empty());
+    Target a;
+    Target b;
+    CHECK(start_target(exe, L"", a) && start_target(exe, L"", b));
+    const std::string pid_a = std::to_string(a.pid);
+    const std::string pid_b = std::to_string(b.pid);
+    const std::string both = pid_a + "\n" + pid_b + "\n";
+    std::string out;
+
+    /* Still running: 8, one wait for them all, and they go on. */
+    CHECK(run_cli(L"-0 --wait=300 " + std::to_wstring(a.pid), out) == 8 &&
+          has(out, "Process " + pid_a + " is still running after 300 ms."));
+    CHECK(run_cli(L"-0 --wait=0 --json " + std::to_wstring(a.pid), out) == 8 && has(out, "{\"ok\":true,") &&
+          has(out, "\"signal\":\"0\"") && has(out, "\"exited\":false,\"forced\":false}"));
+    CHECK(run_cli(L"-0 --wait=0 --quiet " + std::to_wstring(a.pid), out) == 8 && out.empty());
+    CHECK(run_cli(L"-0 --wait=100 --name=" + name, out) == 9 && has(out, "2 processes match"));
+    ULONGLONG began = GetTickCount64();
+    CHECK(run_cli(L"-0 --wait=3s --all --name=" + name, out) == 8);
+    const ULONGLONG took = GetTickCount64() - began;
+    CHECK(took >= 2900 && took < 5900); /* one each would be 6 s */
+    CHECK(run_cli(L"-0 --wait=100 -", out, both) == 8);
+    CHECK(running(a) && running(b));
+
+    /* One of the two exits during the wait: both are told apart, with a search's details read before it. */
+    std::thread ends = end_later(b, 2000);
+    CHECK(run_cli(L"-0 --wait=5s --all --json --name=" + name, out) == 8 && has(out, "],\"ok\":false}"));
+    ends.join();
+    const auto entry = [&out](const std::string& pid) {
+        const std::size_t at = out.find("\"pid\":" + pid + ",");
+        return at == std::string::npos ? std::string() : out.substr(at, out.find('}', at) - at);
+    };
+    CHECK(has(entry(pid_a), "\"exited\":false") && has(entry(pid_b), "\"exited\":true"));
+    CHECK(has(entry(pid_b), "\"path\":\"") && has(entry(pid_b), "\"parent_pid\":"));
+
+    /* All exit within the wait: 0. PIDs from stdin: one that is gone already is 3, as -0 says, and the other waited
+     * for.
+     */
+    ends = end_later(a, 3000);
+    began = GetTickCount64();
+    CHECK(run_cli(L"-0 --wait=25s " + std::to_wstring(a.pid), out) == 0 &&
+          has(out, "Process " + pid_a + " has exited."));
+    CHECK(GetTickCount64() - began < 20000);
+    ends.join();
+    Target c;
+    CHECK(start_target(exe, L"", c));
+    ends = end_later(c, 3000);
+    CHECK(run_cli(L"-0 --wait=25s --name=" + name, out) == 0 && has(out, " has exited."));
+    ends.join();
+    Target d;
+    CHECK(start_target(exe, L"", d));
+    ends = end_later(d, 3000);
+    CHECK(run_cli(L"-0 --wait=25s -", out, std::to_string(d.pid) + " " + pid_a) == 3 &&
+          has(out, "Process " + std::to_string(d.pid) + " has exited.") && has(out, "Pid doesn't exist"));
+    ends.join();
+}
+
 /*
  * A search's sends are wk_send_matching's: every match is sent the signal first, then one wait for them all, so
  * --all --wait with three matches takes about one wait, not three. The targets are copies of wk_gui_child that refuse
@@ -632,6 +701,7 @@ int wmain(int argc, wchar_t* argv[]) {
     Job job; /* every target ends with it, whatever happens */
     g_job = &job;
     test_searches(tag);
+    test_exit_wait(tag);
     test_one_wait(tag, argv[3]);
     test_git_bash(tag);
     test_environment(tag, argc >= 5 ? argv[4] : nullptr);

@@ -102,7 +102,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `-SIGTERM`, `-15` | Ask the app to close: WM_CLOSE to its windows, or its close event for a console app |
 | `-SIGSHUTDOWN` | The shutdown event, to the target only, as when Windows shuts down or a container stops |
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
-| `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened |
+| `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened. With `--wait=MS`, wait for it to exit: 0 once it has, 8 if it's still running |
 | `--allow-console-wide` | If no allowed method can signal the target alone, let Ctrl+C / Ctrl+Break reach the other processes on its console (see above) |
 | `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
 | `--allow-thread-quit` | Let -SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only), so it may exit; add `--wait=MS` (`--wait=5000`, say) to know whether it did |
@@ -117,7 +117,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `--service=NAME` | Stop a Windows service, as `sc stop` does, instead of signaling a PID |
 | `--json` | Print the result as one JSON object on stdout |
 | `--ok-if-missing` | Exit 0 instead of 3 when there is nothing to signal; not with `-0` or `--service` |
-| `--pids` | With `-0` and a search, print only the PIDs found, one per line |
+| `--pids` | With `-0` and a search, print only the PIDs found, one per line. Not with `--wait` |
 | `--quiet` | Print no result: only the exit code tells |
 | `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |
 | `--explain` | Say what the send would do and why, and send nothing |

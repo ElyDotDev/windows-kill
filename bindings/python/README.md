@@ -226,6 +226,7 @@ windows-kill -SIGINT --tree --wait=5000 4320
 windows-kill -SIGINT --force-after=5000 4320   # end it if it's still running 5 s later
 windows-kill -SIGINT --json 4320    # the result as JSON, for scripts
 windows-kill -0 4320                # does it exist? exit 0 if so, 3 if not
+windows-kill -0 --wait=30s 4320     # wait for it to exit; nothing is sent (since 4.0.0b26)
 windows-kill --explain -SIGINT 4320 # what would that do, and why? nothing is sent (since 4.0.0b22)
 windows-kill -s int 4320            # names in any case, with or without SIG, and after -s
 windows-kill -SIGINT --port=3000    # the process that listens on TCP port 3000 (since 4.0.0b24)
