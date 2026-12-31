@@ -278,6 +278,7 @@ if(WK_BUILD_TESTS)
     add_test(NAME cli_text_match_exited COMMAND wk_cli_text_test match x)
     set_tests_properties(cli_text_match_exited PROPERTIES PASS_REGULAR_EXPRESSION
         "^Process 1236 has already exited\\.[\r\n]+code 0[\r\n]+$")
+    add_test(NAME cli_text_times COMMAND wk_cli_text_test read the times)
 
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
@@ -391,6 +392,12 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_pid_too_large 1 ARGS -SIGINT 4294967296 EXPECT "Invalid pid: 4294967296")
     wk_cli_test(cli_pid_with_sign 1 ARGS -SIGINT +1236 EXPECT "Invalid pid: \\+1236")
     wk_cli_test(cli_wait_too_long 1 ARGS -SIGINT 1236 --wait=3600001 EXPECT "Invalid --wait=3600001")
+    # A unit counts (3 s is more than 2000 ms), and only for a time.
+    wk_cli_test(cli_time_units 1 ARGS -SIGINT 1236 --wait=2000ms --force-after=3s EXPECT "--wait can't be less than --force-after")
+    wk_cli_test(cli_time_unknown_unit 1 ARGS -SIGINT 1236 --wait=1h EXPECT "Invalid --wait=1h \\(use 0 to 3600000 milliseconds, or a unit: 500ms, 30s, 5m\\)")
+    wk_cli_test(cli_time_too_long 1 ARGS -SIGINT 1236 --helper-timeout=61m EXPECT "Invalid --helper-timeout=61m")
+    wk_cli_test(cli_time_zero_close_end 1 ARGS -SIGCLOSE 1236 --close-ends-process=0s EXPECT "Invalid --close-ends-process=0s")
+    wk_cli_test(cli_port_with_unit 1 ARGS -SIGINT --port=3s EXPECT "Invalid --port=3s")
     wk_cli_test(cli_service_with_signal 1 ARGS --service=wk-x -SIGINT EXPECT "--service takes no signal or pid")
     wk_cli_test(cli_service_with_tree 1 ARGS --service=wk-x --tree EXPECT "--service takes no signal or pid")
     wk_cli_test(cli_service_empty 1 ARGS --service= EXPECT "--service needs a service name")
