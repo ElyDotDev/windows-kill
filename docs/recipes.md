@@ -253,6 +253,38 @@ windows-kill --service=MyService --wait=30000
 
 A service that starts worker programs may stop without telling them: they keep running, or are ended with it, with no cleanup. From an elevated prompt, send Ctrl+C to the service's children first, then stop the service. `--descendants-only` signals each process under the service's own one, not the service itself; its PID is in `sc queryex MyService`. The children run in session 0, with no desktop, and get Ctrl+C all the same. Tried with a service of the test's own, running as LocalSystem, that had started a Python program with a `SIGINT` handler: the handler ran, then the service stopped.
 
+## Stop the `w3wp.exe` of one IIS app pool
+
+The usual way is IIS's own: `appcmd recycle apppool "MyPool"` or `appcmd stop apppool "MyPool"` ([appcmd](https://learn.microsoft.com/en-us/iis/get-started/getting-started-with-iis/getting-started-with-appcmdexe), in `%windir%\System32\inetsrv`), or Recycle and Stop in IIS Manager. This recipe is for when that isn't an option, or when you want to send the worker process a signal.
+
+Every app pool's worker process is a `w3wp.exe`, with its pool's name on its command line: `w3wp.exe -ap "MyPool" ...`. Search for both, from an elevated prompt. `-0` first, which lists the match and sends nothing. In `cmd`:
+
+```bat
+windows-kill -0 --name=w3wp.exe --command-line="-ap \"MyPool\""
+```
+
+Then see what a signal would do to that PID, and send it:
+
+```bat
+windows-kill --explain -SIGINT <pid>
+windows-kill -SIGINT --name=w3wp.exe --command-line="-ap \"MyPool\"" --wait=30000
+```
+
+The last command searches again: if IIS has replaced the worker process since, the signal goes to the new one. If the PID may have changed, run the first two again before you send.
+
+- **The quotes:** the outer ones keep the text together as one argument, and each `\"` is a quote inside it. Keep the inner ones: with the closing quote, `MyPool` doesn't match `MyPool2` too.
+- **In PowerShell,** `\"` doesn't escape a quote. Put `--%` after the program's name, and PowerShell passes the rest of the line as it is (a `$variable` in it isn't filled in):
+
+  ```powershell
+  windows-kill --% -0 --name=w3wp.exe --command-line="-ap \"MyPool\""
+  ```
+
+  In PowerShell 7.3 and later, `'--command-line=-ap "MyPool"'` works too; Windows PowerShell 5.1 loses its inner quotes.
+- **It usually needs an elevated prompt,** as `w3wp.exe` runs as the pool's own identity, not as you. A `w3wp.exe` that this account can't open is reported, with exit code 4.
+- **A pool with several worker processes** (a web garden, or one being recycled) has several matches: nothing is sent (exit code 9) unless you add `--all`.
+- **Don't count on a clean stop.** What `w3wp.exe` does with each signal wasn't tried here, and Windows ends a program without a handler for it at once, unless it is a Ctrl+C and the program ignores those. Read what `--explain` says, and test on a server that isn't in use.
+- **IIS didn't ask for this end,** so it may start a new worker process at the next request, and may count the end as a crash: after 5 within 5 minutes, by default, [rapid-fail protection](https://learn.microsoft.com/en-us/iis/configuration/system.applicationhost/applicationpools/add/failure) takes the pool out of service.
+
 ## Signal from SSH, a service, a scheduled task or another session
 
 ```sh
