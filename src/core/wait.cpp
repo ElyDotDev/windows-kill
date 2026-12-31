@@ -516,6 +516,14 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
         ended.clear();
         bool reached = false;
         stuck.assign(n, false);
+        /* It exited since the last look: by the step before. */
+        const auto exited_before = [&](std::size_t i) {
+            wk_process_result& last = earlier[i * (step_count - 1) + s - 1];
+            last.exited = 1;
+            results[i] = last;
+            ran[i] = false;
+            done[i] = true;
+        };
         for (std::size_t i = 0; i < n; ++i) {
             ran[i] = !done[i];
             if (done[i]) {
@@ -523,18 +531,18 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             }
             results[i] = with_status(WK_OK, results[i].pid);
             if ((sig == WK_SIGINT || sig == WK_SIGBREAK) && shells[i]) {
+                if (s != 0 && WaitForSingleObject(targets[i], 0) == WAIT_OBJECT_0) {
+                    exited_before(i);
+                    continue;
+                }
                 results[i].skipped = 1;
                 waited.push_back(i);
                 continue;
             }
             wk_result sent{};
             wk_send_handle(targets[i], sig, opts, &sent);
-            if (sent.status == WK_ERR_NO_SUCH_PROCESS && s != 0) { /* it exited since the last look: by that step */
-                results[i] = earlier[i * (step_count - 1) + s - 1];
-                results[i].exited = 1;
-                earlier[i * (step_count - 1) + s - 1] = results[i];
-                ran[i] = false;
-                done[i] = true;
+            if (sent.status == WK_ERR_NO_SUCH_PROCESS && s != 0) {
+                exited_before(i);
             } else {
                 results[i] = from_send(sent, results[i].pid);
                 results[i].forced = sends.escalate && sig == WK_SIGKILL && wk_succeeded(sent.status) ? 1 : 0;
