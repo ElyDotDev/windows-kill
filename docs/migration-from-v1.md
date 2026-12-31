@@ -109,7 +109,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `--break-if-ctrl-c-ignored` | With -SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C (one without a Ctrl+Break handler is ended at once; PowerShell stops in its debugger instead: send -SIGCLOSE or -SIGTERM to end it) |
 | `--close-ends-process[=MS]` | With `-SIGCLOSE`, end the process after its handler, as a real console close does |
 | `--helper-timeout=MS` | Wait up to MS (default 10000, at most 3600000) for a helper process, then end it and exit 7 |
-| `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running |
+| `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running. MS, here and in the other options, is milliseconds, or since 4.0.0-beta.26 a whole number with a unit: `500ms`, `30s`, `5m` |
 | `--force-after=MS` | End the process (TerminateProcess) if it's still running MS after the signal; only if the signal got through, so it's no fallback for a signal that couldn't be sent |
 | `--ctrl-c-exit-code` | End a process with exit code 0xC000013A, as Ctrl+C does, instead of 1 |
 | `--tree`, `--descendants-only` | Signal the process and all its descendants, deepest first, each on its own; or the descendants only |

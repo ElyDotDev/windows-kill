@@ -1347,6 +1347,7 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
         (["-SIGINT", "--port=0"], "Invalid --port=0 (use 1 to 65535)."),
         (["-SIGINT", "--port=65536"], "Invalid --port=65536 (use 1 to 65535)."),
         (["-SIGINT", "--port=+80"], "Invalid --port=+80 (use 1 to 65535)."),
+        (["-SIGINT", "--port=3s"], "Invalid --port=3s (use 1 to 65535)."),
         (["-SIGINT", "--command-line="], "--command-line= needs a value."),
         (["--explain", "-SIGINT", "--name=a.exe"], "--explain explains one send to one pid"),
         (["--explain", "-SIGINT", "-"], "--explain explains one send to one pid"),
@@ -2166,7 +2167,29 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
     monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
     assert main(["-SIGINT", "--helper-timeout=30000", "1236"]) == 0
     assert timeouts == [30.0]
+    # A time may have a unit, as in the exe.
+    assert main(["-SIGINT", "--wait=1m", "--force-after=30s", "--helper-timeout=500ms", "1236"]) == 0
+    assert (calls[-1]["wait"], calls[-1]["force_after"], timeouts.pop()) == (60.0, 30.0, 0.5)
     count = len(calls)
+    for bad in (
+        "",
+        "s",
+        "ms",
+        "1h",
+        "1S",
+        "1mss",
+        "1m30s",
+        "1.5s",
+        "-1s",
+        "+1s",
+        " 1s",
+        "1 s",
+        "3601s",
+        "61m",
+        "\uff11s",
+    ):
+        assert main(["-SIGINT", f"--wait={bad}", "1236"]) == 1, bad
+    assert main(["-SIGCLOSE", "--close-ends-process=0s", "1236"]) == 1
     assert main(["-SIGINT", "--helper-timeout=0", "1236"]) == 1
     assert main(["-SIGINT", "--helper-timeout=3600001", "1236"]) == 1
     assert main(["-0", "--helper-timeout=500", "1236"]) == 1

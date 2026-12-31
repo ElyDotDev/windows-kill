@@ -192,6 +192,7 @@ Options:
   --quiet            print no result and no error of a send or a search: only the exit
                      code tells. Usage errors and --trace still go to stderr. Not
                      with --json or --pids
+MS is milliseconds, or a whole number with a unit: 500ms, 30s, 5m
 A process started in a new process group without a console of its own (and
 anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
 nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process."""
@@ -214,12 +215,20 @@ def _version() -> str:
     )
 
 
-def _ms(text: str, low: int, high: int) -> int | None:
-    """Milliseconds from digits only, as the exe takes them."""
+def _number(text: str, low: int, high: int) -> int | None:
+    """A whole number from digits only, as the exe takes it."""
     if not text.isascii() or not text.isdigit() or len(text) > 9:
         return None
     value = int(text)
     return value if low <= value <= high else None
+
+
+def _ms(text: str, low: int, high: int) -> int | None:
+    """Milliseconds from a whole number, alone or with ms, s or m right after it, as the exe takes them."""
+    digits = text.rstrip("ms")
+    scale = {"": 1, "ms": 1, "s": 1000, "m": 60_000}.get(text[len(digits) :])
+    value = None if scale is None else _number(digits, 0, high // scale)
+    return None if scale is None or value is None or value * scale < low else value * scale
 
 
 def _usage(message: str) -> int:
@@ -1028,29 +1037,29 @@ def _main(argv: Sequence[str] | None) -> int:
         elif arg.startswith("--wait="):
             wait_ms = _ms(arg[len("--wait=") :], 0, _MAX_WAIT_MS)
             if wait_ms is None:
-                return _usage(f"Invalid {arg} (use 0 to {_MAX_WAIT_MS} milliseconds).")
+                return _usage(f"Invalid {arg} (use 0 to {_MAX_WAIT_MS} milliseconds, or a unit: 500ms, 30s, 5m).")
         elif arg.startswith("--force-after="):
             force_after_ms = _ms(arg[len("--force-after=") :], 0, _MAX_WAIT_MS)
             if force_after_ms is None:
-                return _usage(f"Invalid {arg} (use 0 to {_MAX_WAIT_MS} milliseconds).")
+                return _usage(f"Invalid {arg} (use 0 to {_MAX_WAIT_MS} milliseconds, or a unit: 500ms, 30s, 5m).")
         elif arg == "--close-ends-process":
             close_end_ms = 5000
         elif arg.startswith("--close-ends-process="):
             value = _ms(arg[len("--close-ends-process=") :], 1, _MAX_CLOSE_END_MS)
             if value is None:
-                return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds).")
+                return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds, or a unit: 500ms, 30s, 5m).")
             close_end_ms = value
         elif arg.startswith("--helper-timeout="):
             value = _ms(arg[len("--helper-timeout=") :], 1, _MAX_CLOSE_END_MS)
             if value is None:
-                return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds).")
+                return _usage(f"Invalid {arg} (use 1 to {_MAX_CLOSE_END_MS} milliseconds, or a unit: 500ms, 30s, 5m).")
             helper_timeout_ms = value
         elif arg.startswith("--service="):
             service = arg[len("--service=") :]
             if not service:
                 return _usage("--service needs a service name.")
         elif arg.startswith("--port="):
-            search["port"] = _ms(arg[len("--port=") :], 1, 65535)
+            search["port"] = _number(arg[len("--port=") :], 1, 65535)
             if search["port"] is None:
                 return _usage(f"Invalid {arg} (use 1 to 65535).")
         elif arg.startswith(("--name=", "--path=", "--directory=", "--command-line=", "--env=")):
