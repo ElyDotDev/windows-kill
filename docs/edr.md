@@ -14,7 +14,7 @@ Some of what windows-kill does to reach a program looks, from outside, like what
 | Window messages to another program | `-SIGTERM` | `WM_CLOSE` to its windows, as `taskkill` without `/F` does. With `--allow-end-session`, the end-session messages an installer sends; with `--allow-thread-quit`, `WM_QUIT`. |
 | Many processes opened in a row | `--tree`, `--descendants-only`, and searches (`--name`, `--port`, `--path`, `--directory`, `--command-line`, `--env`) | Each process that may belong to the tree or match is opened, so that its PID can't be reused, then checked. A search also asks for the right to end them, for `--force-after`. |
 | Other processes' memory read | `--env` | Windows has no documented call for another process's environment, so it is read from memory. Only the variable asked for is compared; nothing read is printed or kept ([more](security.md#what-you-can-expect)). |
-| A process ended (`TerminateProcess`) | `-SIGKILL --allow-terminate`, `--force-after`, `--close-ends-process`, `--end-batch-prompt` | You asked for it. A helper that doesn't answer in time is ended too. |
+| A process ended (`TerminateProcess`) | `-SIGKILL --allow-terminate`, `--escalate` with `KILL`, `--force-after`, `--close-ends-process`, `--end-batch-prompt` | You asked for it. A helper that doesn't answer in time is ended too. |
 | The debug privilege turned on (`SeDebugPrivilege`) | `windows-kill.exe` or npm's `windows-kill` command, run elevated | So that an administrator can reach other accounts' processes. The library never does this ([more](security.md#what-you-can-expect)). |
 
 windows-kill writes nothing into another process's memory, loads no DLL into one, installs no driver or service, and makes no network connections.

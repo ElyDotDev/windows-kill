@@ -221,6 +221,25 @@ void test_wait_handles() {
     CHECK(refused == 3);
 }
 
+/* wk::escalate: its refusals; off Windows a call with fine arguments is a system error. */
+void test_escalate() {
+    int not_a_handle = 0;
+    const auto refused = [](const std::vector<void*>& handles, const std::vector<wk::step>& steps) {
+        try {
+            static_cast<void>(wk::escalate(handles, steps));
+        } catch (const wk::error& e) {
+            return e.status();
+        }
+        return wk::status::ok;
+    };
+    CHECK(refused({}, {{wk::signal::sigint, 10}}) == wk::status::invalid_argument);
+    CHECK(refused({&not_a_handle}, {}) == wk::status::invalid_argument);
+    CHECK(refused({&not_a_handle}, {{wk::signal::sigkill, 10}}) == wk::status::invalid_argument);
+#if !defined(_WIN32)
+    CHECK(refused({&not_a_handle}, {{wk::signal::sigint, 10}}) == wk::status::system);
+#endif
+}
+
 /* An empty method list is refused rather than read as the default set. */
 void test_empty_method_list() {
     wk::options opts;
@@ -477,6 +496,7 @@ int main() {
         test_wait_tree_service();
         test_process_exists();
         test_wait_handles();
+        test_escalate();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++failures;

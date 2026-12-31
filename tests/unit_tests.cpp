@@ -2814,6 +2814,146 @@ void test_wait_handles() {
 #endif
 }
 
+/* wk_escalate refuses bad arguments on every platform, with nothing sent; a cancel set before the call ends it. */
+void test_escalate_arguments() {
+    int not_a_handle = 0;
+    void* const some[2] = {&not_a_handle, nullptr};
+    const wk_step fine[2] = {{WK_SIGINT, 10}, {WK_SIGKILL, 10}};
+    const wk_step kill_first[2] = {{WK_SIGKILL, 10}, {WK_SIGINT, 10}};
+    const wk_step no_wait[1] = {{WK_SIGINT, WK_NO_WAIT}};
+    const wk_step no_signal[1] = {{static_cast<wk_signal>(0), 10}};
+    const wk_step no_flag[1] = {{WK_SIGSHUTDOWN, 10}};
+    std::vector<wk_step> many(WK_MAX_STEPS + 1, wk_step{WK_SIGINT, 10});
+    const wk_options kills{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+    const wk_options no_terminate{sizeof(wk_options), WK_METHOD_KERNEL32_LOOKUP, WK_FLAG_ALLOW_TERMINATE, 0};
+    const wk_options close_end{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 1000};
+    wk_process_result sentinel{};
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    wk_cancel* cancel = nullptr;
+    const auto call = [&](void* const* handles, std::uint32_t count, const wk_step* steps, std::uint32_t step_count,
+                          const wk_options* opts, std::uint32_t kind = WK_FOR_SEND, std::uint32_t tree_flags = 0) {
+        entries = &sentinel; /* set to NULL by every call */
+        t = {};
+        t.struct_size = sizeof(t);
+        const wk_status status =
+            wk_escalate(handles, count, steps, step_count, opts, kind, tree_flags, cancel, &entries, &t);
+        CHECK(status == t.status && entries == nullptr && t.count == 0 && t.ok == 0);
+        return status;
+    };
+    CHECK(call(nullptr, 1, fine, 2, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 0, fine, 2, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 2, fine, 2, &kills) == WK_ERR_INVALID_ARGUMENT); /* a NULL handle */
+    CHECK(call(some, 1, nullptr, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 0, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, many.data(), WK_MAX_STEPS + 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, kill_first, 2, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, no_wait, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, no_signal, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    /* SIGKILL without its flag or method: before the first signal, not once it is its turn. */
+    CHECK(call(some, 1, fine, 2, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &no_terminate) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &close_end) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &kills, 77) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &kills, WK_FOR_SEND, WK_TREE_DESCENDANTS_ONLY) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &kills, WK_FOR_TREE, 0x80000000u) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_escalate(some, 1, fine, 2, &kills, WK_FOR_SEND, 0, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_escalate(some, 1, fine, 2, &kills, WK_FOR_SEND, 0, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
+#if defined(_WIN32)
+    static_cast<void>(no_flag);
+    void* own = OpenProcess(PROCESS_ALL_ACCESS, FALSE, GetCurrentProcessId());
+    CHECK(call(&own, 1, no_wait, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(&own, 1, fine, 1, nullptr) == WK_ERR_INVALID_ARGUMENT); /* the calling process, with fine arguments */
+    wk_close_handles(&own, 1);
+#else
+    CHECK(call(some, 1, fine, 2, &kills) == WK_ERR_SYSTEM);
+    CHECK(call(some, 1, no_flag, 1, nullptr) == WK_ERR_SYSTEM); /* its own failure is in the step's result */
+    CHECK(call(some, 1, many.data(), WK_MAX_STEPS, &kills) == WK_ERR_SYSTEM);
+    cancel = wk_cancel_create();
+    wk_cancel_set(cancel);
+    CHECK(call(some, 1, fine, 2, &kills) == WK_ERR_CANCELLED);
+    wk_cancel_free(cancel);
+#endif
+}
+
+/*
+ * wk_escalate on copies of this test that it starts, each on a hidden console of its own. SIGTERM can't be sent with
+ * these methods, so its step fails and the next one runs at once; a Ctrl+Break ends a copy, which has no handler.
+ */
+void test_escalate() {
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const wk_options opts{sizeof(wk_options), WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE,
+                          0};
+    const auto run = [&](const std::vector<wk_step>& steps, void* const* handles, std::uint32_t count,
+                         wk_cancel* cancel, wk_tree_result& t) {
+        wk_process_result* entries = nullptr;
+        t = {};
+        t.struct_size = sizeof(t);
+        t.entry_size = sizeof(wk_process_result);
+        static_cast<void>(wk_escalate(handles, count, steps.data(), static_cast<std::uint32_t>(steps.size()), &opts,
+                                      WK_FOR_SEND, 0, cancel, &entries, &t));
+        const std::vector<wk_process_result> rows(entries, entries + (entries != nullptr ? t.count * steps.size() : 0));
+        wk_free_results(entries);
+        return rows;
+    };
+    PROCESS_INFORMATION kids[3]{};
+    void* handles[4] = {};
+    const std::wstring name = L"wk-escalate-ready-" + std::to_wstring(GetCurrentProcessId());
+    const HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
+    bool started = ready != nullptr;
+    for (std::size_t i = 0; i < std::size(kids); ++i) {
+        started = started && start_copy(self, name, kids[i]) && WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0;
+        handles[i] = kids[i].hProcess;
+    }
+    CHECK(started);
+    if (started) {
+        wk_tree_result t{};
+        /* Two processes, one of them twice. The first step fails, the second ends both, the third is not run. */
+        handles[3] = kids[0].hProcess;
+        void* const pair[3] = {handles[0], handles[1], handles[3]};
+        const ULONGLONG began = GetTickCount64();
+        auto rows = run({{WK_SIGTERM, 60000}, {WK_SIGBREAK, 20000}, {WK_SIGKILL, 5000}}, pair, 3, nullptr, t);
+        CHECK(GetTickCount64() - began < 50000); /* a step that reached no process doesn't wait */
+        CHECK(t.status == WK_OK && t.ok == 1 && t.count == 2 && rows.size() == 6);
+        for (std::size_t i = 0; rows.size() == 6 && i < 2; ++i) {
+            const wk_process_result* row = &rows[i * 3];
+            CHECK(row[0].struct_size == sizeof(wk_process_result) && row[0].pid == kids[i].dwProcessId);
+            CHECK(!wk_succeeded(row[0].status) && row[0].exited == 0 && row[0].forced == 0);
+            CHECK(row[1].status == WK_OK && row[1].exited == 1 && row[1].forced == 0);
+            CHECK(row[2].struct_size == 0 && row[2].pid == 0);
+            CHECK(WaitForSingleObject(kids[i].hProcess, 0) == WAIT_OBJECT_0);
+        }
+
+        /* Exited before the first step: that is its outcome, and it counts as done. */
+        rows = run({{WK_SIGBREAK, 1000}}, handles, 1, nullptr, t);
+        CHECK(t.status == WK_OK && t.ok == 1 && rows.size() == 1 && rows[0].status == WK_ERR_NO_SUCH_PROCESS &&
+              rows[0].exited == -1);
+
+        /* A cancel set before: nothing is sent. Then the last step ends the third one. */
+        wk_cancel* cancel = wk_cancel_create();
+        wk_cancel_set(cancel);
+        rows = run({{WK_SIGKILL, 5000}}, &handles[2], 1, cancel, t);
+        CHECK(t.status == WK_ERR_CANCELLED && rows.empty());
+        CHECK(WaitForSingleObject(kids[2].hProcess, 200) == WAIT_TIMEOUT);
+        wk_cancel_free(cancel);
+        rows = run({{WK_SIGTERM, 60000}, {WK_SIGKILL, 10000}}, &handles[2], 1, nullptr, t);
+        CHECK(t.ok == 1 && rows.size() == 2 && rows[1].status == WK_OK && rows[1].exited == 1 && rows[1].forced == 1);
+    }
+    for (const PROCESS_INFORMATION& p : kids) {
+        if (p.hProcess != nullptr) {
+            TerminateProcess(p.hProcess, 1);
+            CloseHandle(p.hThread);
+            CloseHandle(p.hProcess);
+        }
+    }
+    if (ready != nullptr) {
+        CloseHandle(ready);
+    }
+#endif
+}
+
 /* wk_get_process_details refuses bad arguments on every platform, with nothing written; off Windows it knows nothing.
  */
 void test_process_details_arguments() {
@@ -3440,6 +3580,10 @@ void test_open_matching_environment_size() {}
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
+        if (const HANDLE ready = argc > 2 ? OpenEventA(EVENT_MODIFY_STATE, FALSE, argv[2]) : nullptr) {
+            SetEvent(ready); /* test_escalate's */
+            CloseHandle(ready);
+        }
         Sleep(30000); /* a target for test_routine_check, which ends it */
 #endif
         return 0;
@@ -3515,6 +3659,8 @@ int main(int argc, char** argv) {
     test_process_details();
     test_wait_handles_arguments();
     test_wait_handles();
+    test_escalate_arguments();
+    test_escalate();
     test_explain_arguments();
     test_explain_only_checks();
     test_trace();

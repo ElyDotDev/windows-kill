@@ -458,3 +458,21 @@ windows-kill -SIGBREAK <pid>
 ```
 
 HotSpot prints a thread dump to the JVM's console on Ctrl+Break and keeps running, unless it was started with `-Xrs`. `jcmd <pid> Thread.print` does the same when the JDK's tools are at hand.
+
+## Get a thread dump, then stop it
+
+A program that hangs in CI should say where before it is ended. One command asks with Ctrl+C, then with Ctrl+Break, and ends what is left:
+
+```sh
+windows-kill --escalate=INT:10s,BREAK:5s,KILL --allow-terminate --tree <pid>
+```
+
+Each step goes only to processes still running, so one that stops on Ctrl+C is never sent the rest. The exit code is 0 once all have exited; `--json` says which step each exited after (`ended_by`).
+
+What Ctrl+Break prints depends on the runtime:
+
+- **Java:** HotSpot prints [a thread dump](#get-a-thread-dump-from-a-background-jvm) to the JVM's stdout and keeps running, so it lands in the job's log before the `KILL` step.
+- **Go** prints nothing by itself on Windows: without `signal.Notify`, Ctrl+Break ends the program. With it, Ctrl+C and Ctrl+Break both arrive as `os.Interrupt`, so take the second one as "dump": `pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)`, from `runtime/pprof`, writes every goroutine's stack.
+- **.NET** has no built-in dump on Ctrl+Break either: it ends the program, or runs your `Console.CancelKeyPress` handler, which can log what the program was doing. For the stacks, run [`dotnet-stack`](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-stack) (`dotnet-stack report -p <pid>`) first, then the command above.
+
+For a program that needs no Ctrl+Break, `-SIGINT --tree --force-after=10s <pid>` is shorter. Unlike `--escalate`, it never ends a process that Ctrl+C couldn't be sent to, nor a skipped `cmd.exe`.

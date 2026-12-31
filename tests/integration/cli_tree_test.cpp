@@ -26,6 +26,9 @@
  *     too, and in the --json output; with more than the library ends in one call, the rest is reported, exit 7. Also
  *     when the root has exited by itself before its turn.
  *   - -SIGINT --tree --force-after on a root that starts two processes at its Ctrl+C: ended too, each with its line.
+ *   - --escalate: a tree that exits on the first step; one process that ignores Ctrl+C and exits on Ctrl+Break; one
+ * that survives both and is ended by KILL; a batch file whose cmd.exe is left at "Terminate batch job (Y/N)?" by the
+ *     first step, and is ended by KILL.
  *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool, and
  *     -SIGSHUTDOWN to a 32-bit node, whose handler must get CTRL_SHUTDOWN_EVENT (the helper's event 4).
  *
@@ -290,8 +293,86 @@ void leaf_case(const std::wstring& cli) {
     end_tree(tree);
 }
 
+/* One root node, started with `mode` after its depth (0). */
+bool start_node_with(const wchar_t* name, const wchar_t* mode, Child& node) {
+    DeleteFileW((g_dir + L"\\" + name + L".ready").c_str());
+    DeleteFileW((g_dir + L"\\" + name + L".signals").c_str());
+    DWORD pid = 0;
+    if (!launch(g_node_exe, L"\"" + g_dir + L"\" " + name + L" 0" + mode, CREATE_NEW_CONSOLE, node)) {
+        return false;
+    }
+    if (!read_pid(g_dir + L"\\" + name + L".ready", kReadyTimeoutMs, pid)) {
+        TerminateProcess(node.info.hProcess, 1);
+        release(node);
+        return false;
+    }
+    return true;
+}
+
+void escalate_case(const std::wstring& cli) {
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring json = g_dir + L"\\escalate.json";
+    std::string out;
+    const auto run = [&](const std::wstring& args) { /* with its --json output, through cmd /c */
+                                                     DeleteFileW(json.c_str());
+                                                     const long code = run_cli(std::wstring(system) + L"\\cmd.exe",
+                                                                               L"/c \"\"" + cli + L"\" --json " + args +
+                                                                                   L" > \"" + json + L"\"\"");
+                                                     out = read_text(json);
+                                                     std::printf("%ls exit=%ld\n  %s\n", args.c_str(), code,
+                                                                 out.c_str());
+                                                     return code;
+    };
+    const auto has = [&out](const char* part) {
+        return out.find(part) != std::string::npos;
+    };
+
+    /* A tree that exits on the first step: no later one is sent. */
+    Tree tree;
+    if (start_tree(L"esc", 2, tree)) {
+        CHECK(run(L"--escalate=INT:15s,BREAK:15s,KILL --allow-terminate --tree " + std::to_wstring(tree.pids[0])) == 0);
+        CHECK(has("\"ended_by\":\"SIGINT\"") && !has("SIGBREAK") && !has("SIGKILL") && !has("\"ended_by\":null"));
+        for (int i = 0; i < 3; ++i) {
+            CHECK(signals_of(tree.names[i]) == 1 && exited(tree, i));
+        }
+        end_tree(tree);
+    } else {
+        ++failures;
+    }
+
+    /* One that ignores Ctrl+C: the next step's Ctrl+Break, the first signal it sees, ends it. */
+    Child node;
+    if (start_node_with(L"escbreak", L" ignore-ctrl-c", node)) {
+        CHECK(run(L"--escalate=INT:500ms,BREAK:15s,KILL --allow-terminate " + std::to_wstring(node.info.dwProcessId)) ==
+              0);
+        CHECK(has("\"ended_by\":\"SIGBREAK\"") && has("\"ctrl_c_ignored\":true") && !has("SIGKILL"));
+        CHECK(signals_of(L"escbreak") == 1 && wait_for_exit(node, 5000) == 0);
+        TerminateProcess(node.info.hProcess, 1);
+        release(node);
+    } else {
+        ++failures;
+    }
+
+    /* One that stays after both (late-on-exit starts nothing, with 0): without KILL it is still running (8), and KILL
+     * ends it. */
+    if (start_node_with(L"escstay", L" late-on-exit=0", node)) {
+        const std::wstring pid = std::to_wstring(node.info.dwProcessId);
+        CHECK(run(L"--escalate=INT:300,BREAK:300 " + pid) == 8);
+        CHECK(has("\"ended_by\":null") && has("\"exited\":false"));
+        CHECK(signals_of(L"escstay") == 2 && alive_after(node.info.hProcess, 0));
+        CHECK(run(L"--escalate=INT:300,BREAK:300,KILL --allow-terminate " + pid) == 0);
+        CHECK(has("\"ended_by\":\"SIGKILL\"") && has("\"forced\":true"));
+        CHECK(signals_of(L"escstay") == 4 && wait_for_exit(node, 5000) == 1);
+        TerminateProcess(node.info.hProcess, 1);
+        release(node);
+    } else {
+        ++failures;
+    }
+}
+
 /* How batch_case's node exits, and how the CLI is run. */
-enum class Batch { Exits0, CtrlCExitLeft, CtrlCExitEndWait, CtrlCExitEndNoWait, IgnoresForced };
+enum class Batch { Exits0, CtrlCExitLeft, CtrlCExitEndWait, CtrlCExitEndNoWait, IgnoresForced, Escalated };
 
 /* cmd /c wrap.cmd: a batch file that runs a node, then writes batch.after. */
 void batch_case(const std::wstring& cli, Batch mode) {
@@ -339,16 +420,21 @@ void batch_case(const std::wstring& cli, Batch mode) {
                                ? L" --end-batch-prompt --force-after=1000 --ctrl-c-exit-code --json"
                            : mode == Batch::CtrlCExitEndWait   ? L" --end-batch-prompt --wait=10000"
                            : mode == Batch::CtrlCExitEndNoWait ? L" --end-batch-prompt"
+                           : mode == Batch::Escalated          ? L""
                            : mode == Batch::CtrlCExitLeft      ? L"" /* a wait would report it still running */
                                                                : L" --wait=10000";
-    const std::wstring args = L"-SIGINT --tree " + std::to_wstring(cmd.info.dwProcessId) + extra;
+    const std::wstring sends =
+        mode == Batch::Escalated ? L"--escalate=INT:3s,BREAK:2s,KILL --allow-terminate" : L"-SIGINT";
+    const std::wstring args = sends + L" --tree " + std::to_wstring(cmd.info.dwProcessId) + extra;
     const std::wstring json = g_dir + L"\\batch.json";
     DeleteFileW(json.c_str());
     /* IgnoresForced: --json through cmd /c, to check the node was reported as ignoring Ctrl+C (the forced path). */
+    const ULONGLONG began = GetTickCount64();
     const long code =
         mode == Batch::IgnoresForced
             ? run_cli(std::wstring(system) + L"\\cmd.exe", L"/c \"\"" + cli + L"\" " + args + L" > \"" + json + L"\"\"")
             : run_cli(cli, args);
+    const ULONGLONG took = GetTickCount64() - began;
     const long cmd_exit = wait_for_exit(cmd, 5000);
     const bool went_on = GetFileAttributesW(after.c_str()) != INVALID_FILE_ATTRIBUTES;
     std::printf("--tree on cmd /c wrap.cmd (%ls%ls) exit=%ld node signals=%d cmd exit=0x%lX batch went on=%s\n",
@@ -365,6 +451,10 @@ void batch_case(const std::wstring& cli, Batch mode) {
         case Batch::CtrlCExitEndWait:
         case Batch::CtrlCExitEndNoWait: /* at the prompt: ended, as a Ctrl+C would have */
             CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
+            break;
+        case Batch::Escalated: /* skipped by the first two steps, ended by the third */
+            CHECK(cmd_exit == 1 && !went_on);
+            CHECK(took >= 4900); /* the second step sends nothing, and still gives the cmd.exe its time */
             break;
         case Batch::IgnoresForced: {
             CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
@@ -440,6 +530,63 @@ bool write_ascii(const std::wstring& path, const std::wstring& wide) {
     const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) != 0;
     CloseHandle(file);
     return ok && written == text.size();
+}
+
+/*
+ * wk_escalate on two overlapping trees, without their roots: `cmd /c` above a batch file's cmd.exe above a node that
+ * ends by Ctrl+C. The second tree doesn't list the batch file's cmd.exe, but the first one's link from it to the node
+ * must stay: without it, WK_TREE_END_BATCH_PROMPT doesn't see that it is at its question.
+ */
+void overlapping_trees_case() {
+    DeleteFileW((g_dir + L"\\over.ready").c_str());
+    DeleteFileW((g_dir + L"\\over.after").c_str());
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring shell = std::wstring(system) + L"\\cmd.exe";
+    const std::wstring script = g_dir + L"\\over.cmd";
+    Child outer;
+    if (!write_ascii(script, L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir +
+                                 L"\" over 0 ctrl-c-exit\r\necho done> \"" + g_dir + L"\\over.after\"\r\n") ||
+        !launch(shell, L"/c \"\"" + shell + L"\" /c \"" + script + L"\"\"", CREATE_NEW_CONSOLE, outer)) {
+        std::fprintf(stderr, "could not write over.cmd or start cmd.exe\n");
+        ++failures;
+        return;
+    }
+    DWORD node_pid = 0;
+    void* node = nullptr;
+    void* roots[2] = {outer.info.hProcess, nullptr};
+    wk_process_details details{};
+    const bool found = read_pid(g_dir + L"\\over.ready", kReadyTimeoutMs, node_pid) &&
+                       wk_open_process(node_pid, &node, nullptr) == WK_OK &&
+                       wk_get_process_details(node, &details, nullptr, 0) == WK_OK && details.parent_pid != 0 &&
+                       wk_open_process(details.parent_pid, &roots[1], nullptr) == WK_OK;
+    CHECK(found && details.parent_pid != outer.info.dwProcessId);
+    if (found) {
+        Sleep(kSettleMs);
+        const wk_step step{WK_SIGINT, 10000};
+        wk_process_result* rows = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        CHECK(wk_escalate(roots, 2, &step, 1, nullptr, WK_FOR_TREE, WK_TREE_DESCENDANTS_ONLY | WK_TREE_END_BATCH_PROMPT,
+                          nullptr, &rows, &t) == WK_OK);
+        std::printf("overlapping trees: count=%u ok=%d\n", t.count, t.ok);
+        CHECK(t.count == 2 && t.ok == 1); /* the batch file's cmd.exe and the node, once each */
+        wk_free_results(rows);
+        CHECK(wait_for_exit(outer, 5000) != -1);
+        CHECK(GetFileAttributesW((g_dir + L"\\over.after").c_str()) == INVALID_FILE_ATTRIBUTES);
+    }
+    for (void* process : {node, roots[1], roots[0]}) { /* this test's own; most have exited */
+        if (process != nullptr) {
+            const HANDLE end = OpenProcess(PROCESS_TERMINATE, FALSE, GetProcessId(process));
+            if (end != nullptr) {
+                TerminateProcess(end, 1);
+                CloseHandle(end);
+            }
+        }
+    }
+    wk_close_handles(&node, 1);
+    wk_close_handles(&roots[1], 1);
+    release(outer);
 }
 
 /* outer.cmd starts a.cmd in the background and runs b.cmd: two batch shells side by side, under a third. */
@@ -750,11 +897,14 @@ int wmain(int argc, wchar_t* argv[]) {
     took("tree, children, leaf");
     exit_wait_case(cli);
     took("-0 --wait");
+    escalate_case(cli);
+    took("--escalate");
     for (const Batch mode : {Batch::Exits0, Batch::CtrlCExitLeft, Batch::CtrlCExitEndWait, Batch::CtrlCExitEndNoWait,
-                             Batch::IgnoresForced}) {
+                             Batch::IgnoresForced, Batch::Escalated}) {
         batch_case(cli, mode);
     }
     side_by_side_case(cli);
+    overlapping_trees_case();
     took("batch files");
     force_after_last_send_case(cli);
     took("force after the last send");

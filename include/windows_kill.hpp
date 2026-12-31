@@ -22,6 +22,7 @@
  *   wk::process_details d = wk::get_process_details(h);       // its path, start time, parent...; sends nothing
  *   auto p = wk::open_process(pid);                           // held, so its PID can't be reused
  *   wk::wait_handles({p[0]}, 5000);                           // wait for it to exit; sends nothing
+ *   wk::escalate({p[0]}, {{wk::signal::sigint, 2000}, {wk::signal::sigbreak, 3000}}); // each only if still running
  *
  *   wk::explanation e = wk::explain(pid, wk::signal::sigint);   // what a send would do; sends nothing
  *
@@ -960,6 +961,77 @@ inline std::vector<std::int32_t> wait_handles(const std::vector<void*>& handles,
         throw error(r);
     }
     return exited;
+}
+
+/* One step of escalate: a signal, then how long the processes have to exit before the next. Added in 4.0.0-beta.26. */
+struct step {
+    signal sig;
+    std::uint32_t wait_ms;
+};
+
+/* What one step did to one process. Added in 4.0.0-beta.26. */
+struct step_result : process_result {
+    std::size_t step = 0; /* its index in the steps */
+};
+
+/* What escalate did. Added in 4.0.0-beta.26. */
+struct escalation_result {
+    /* One list per process, of the steps that were run for it, in order: the last one is its outcome (exited 1: it
+       exited after that step). Never empty. */
+    std::vector<std::vector<step_result>> processes;
+    std::uint32_t unopened = 0; /* as in tree_result */
+    bool ok = false;            /* every process has exited, and none is unopened */
+};
+
+/*
+ * Several signals in turn to the same held processes, each with its wait (wk_escalate; not closed):
+ *   auto p = wk::open_process(pid);
+ *   wk::escalate({p[0]}, {{wk::signal::sigint, 2000}, {wk::signal::sigbreak, 3000}, {wk::signal::sigkill, 5000}},
+ *                {wk::method::defaults, wk::flag::allow_terminate});
+ * With `trees`, to the tree of each; tree_flags as in wait_options. Throws wk::error when nothing was sent. A send that
+ * failed is in its step's result, so check them. Added in 4.0.0-beta.26.
+ */
+inline escalation_result escalate(const std::vector<void*>& handles, const std::vector<step>& steps,
+                                  const options& opts = {}, bool trees = false, std::uint32_t tree_flags = 0,
+                                  const cancel* cancel_by = nullptr) {
+    std::vector<wk_step> c_steps;
+    c_steps.reserve(steps.size());
+    for (const step& s : steps) {
+        c_steps.push_back({static_cast<wk_signal>(s.sig), s.wait_ms});
+    }
+    const wk_options c_opts = detail::to_c(opts);
+    wk_tree_result c_tree{};
+    c_tree.struct_size = static_cast<std::uint32_t>(sizeof(wk_tree_result));
+    c_tree.entry_size = static_cast<std::uint32_t>(sizeof(wk_process_result));
+    wk_process_result* c_entries = nullptr;
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_escalate(handles.data(), static_cast<std::uint32_t>(handles.size()), c_steps.data(),
+                                  static_cast<std::uint32_t>(c_steps.size()), &c_opts,
+                                  trees ? WK_FOR_TREE : WK_FOR_SEND, tree_flags, detail::to_c(cancel_by), &c_entries,
+                                  &c_tree));
+    const std::unique_ptr<wk_process_result, void (*)(wk_process_result*)> owned(c_entries, wk_free_results);
+    if (c_tree.status != WK_OK) {
+        wk::result r;
+        r.status = static_cast<wk::status>(c_tree.status);
+        r.win32_error = c_tree.win32_error;
+        throw error(r);
+    }
+    escalation_result out;
+    out.unopened = c_tree.unopened;
+    out.ok = c_tree.ok != 0;
+    out.processes.resize(c_tree.count);
+    for (std::size_t i = 0; i < out.processes.size(); ++i) {
+        for (std::size_t s = 0; s < steps.size(); ++s) {
+            const wk_process_result& c = c_entries[i * steps.size() + s];
+            if (c.struct_size != 0) {
+                step_result r;
+                static_cast<process_result&>(r) = detail::from_c(c);
+                r.step = s;
+                out.processes[i].push_back(r);
+            }
+        }
+    }
+    return out;
 }
 
 struct version_info {

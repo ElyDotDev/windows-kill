@@ -34,10 +34,12 @@ from ._api import (
     KillMethodCheck,
     KillReason,
     KillResult,
+    KillTreeEntry,
     KillTreeResult,
     MatchedProcess,
     _check_search,
     _describe,
+    _entry,
     _explain,
     _find,
     _finish_tree,
@@ -48,6 +50,7 @@ from ._api import (
     _send_matching,
     _status_name,
     _tree,
+    _tree_status,
     kill,
     kill_tree,
     set_helper_timeout,
@@ -86,6 +89,8 @@ _STILL_RUNNING = 8
 _SYSTEM = 7  # wk_exit_code(WK_ERR_SYSTEM), for when the library can't load
 _MAX_WAIT_MS = 3_600_000
 _MAX_CLOSE_END_MS = 3_600_000
+_KILL_WAIT_MS = 5000  # --escalate's KILL without a time
+_MAX_STEPS = 16  # WK_MAX_STEPS
 _MAX_STDIN_PIDS = 65536  # far more processes than Windows runs at once
 
 _HELP = """You should give the signal type and the pid to send the signal.
@@ -143,6 +148,15 @@ Options:
                      to MS + 5000. With --tree, MS counts from the last send, and
                      it ends each process the signal reached, except a skipped
                      cmd.exe
+  --escalate=STEPS   instead of a signal: several in turn, each with a wait, as in
+                     --escalate=INT:2s,BREAK:3s,KILL --allow-terminate. A step is a
+                     signal's name and how long to wait for an exit before the next one,
+                     which goes only to a process still running. A step that can't be
+                     sent is reported, and the next one tried at once. KILL can only be
+                     last, and waits 5s unless told. At most 16 steps. Exit 0 if every
+                     process has exited, 8 if one is still running, or the code of the
+                     last step's failure. Not with a signal, --wait, --force-after,
+                     --close-ends-process, --explain or --service
   --ctrl-c-exit-code  end a process (-SIGKILL, --force-after) with exit code
                      0xC000013A, as Ctrl+C does, instead of 1: its parent sees it
                      as interrupted
@@ -246,6 +260,20 @@ def _ms(text: str, low: int, high: int) -> int | None:
     return None if scale is None or value is None or value * scale < low else value * scale
 
 
+def _steps(text: str) -> list[tuple[str, int]] | None:
+    """--escalate's INT:2s,BREAK:3s,KILL as (signal, milliseconds), as the exe takes it: names only, and a time for each
+    but KILL. Whether KILL is last is the caller's to check."""
+    steps = []
+    for step in text.split(","):
+        name, colon, time = step.partition(":")
+        sig = None if name[:1].isdigit() else _native.signal_name(_native.signal_from_name(name))
+        wait_ms = _ms(time, 0, _MAX_WAIT_MS) if colon else _KILL_WAIT_MS if sig == "SIGKILL" else None
+        if sig is None or wait_ms is None:
+            return None
+        steps.append((sig, wait_ms))
+    return steps
+
+
 def _usage(message: str) -> int:
     print(f"{message} Use -h for help.", file=sys.stderr)
     return _USAGE
@@ -263,6 +291,18 @@ _OPTION_FLAGS = {
 }
 
 
+def _methods_and_flags(options: dict[str, object]) -> tuple[int, int]:
+    """The library's method and flag bits for the command's options."""
+    methods = 0 if "methods" in options else _METHOD_DEFAULT
+    for name in options.get("methods", ()):  # type: ignore[attr-defined]
+        methods |= _native.method_from_name(name)
+    return methods, sum(bit for key, bit in _OPTION_FLAGS.items() if options.get(key))
+
+
+def _tree_flags(children: bool, options: dict[str, object]) -> int:
+    return (0x1 if children else 0) | (0x2 if options.get("end_batch_prompt") else 0)  # WK_TREE_*
+
+
 def _check_options(
     sig: str,
     options: dict[str, object],
@@ -276,11 +316,7 @@ def _check_options(
     send uses: --wait, or --force-after + 5000 without it)."""
     if wait_ms is None and force_after_ms is not None:  # the default, capped as --wait is: at most an hour
         wait_ms = min(force_after_ms + 5000, _MAX_WAIT_MS)
-    methods = 0 if "methods" in options else _METHOD_DEFAULT
-    for name in options.get("methods", ()):  # type: ignore[attr-defined]
-        methods |= _native.method_from_name(name)
-    flags = sum(bit for key, bit in _OPTION_FLAGS.items() if options.get(key))
-    tree_flags = (0x1 if children else 0) | (0x2 if options.get("end_batch_prompt") else 0)  # WK_TREE_*
+    methods, flags = _methods_and_flags(options)
     problem, wait = _native.check_options(
         _SIGNAL_NUMBERS[sig],
         methods,
@@ -288,7 +324,7 @@ def _check_options(
         close_end_ms,
         -1 if wait_ms is None else wait_ms,
         -1 if force_after_ms is None else force_after_ms,
-        tree_flags,
+        _tree_flags(children, options),
         tree or children,
     )
     return problem, None if wait < 0 else wait
@@ -575,6 +611,172 @@ def _report_exit_wait(
     return None
 
 
+def _escalate(
+    pids: list[int],
+    found: list[MatchedProcess],
+    steps: list[tuple[str, int]],
+    tree: bool,
+    children: bool,
+    options: dict[str, object],
+) -> tuple[list[KillTreeEntry], list[list[tuple[int, KillTreeEntry]]], int]:
+    """--escalate (wk_escalate): the steps to all of these, or with --tree or --descendants-only to their trees.
+    `found`: a search's matches, held; else each PID is opened here, before the first step. Returns the ones no step was
+    run for, each process's steps, and how many of the trees' processes couldn't be opened."""
+    requests = [_prepare(4, sig, wait=None, methods=None, trace=False, tree=False) for sig, _ in steps]
+    failed: list[KillTreeEntry] = []
+    held: list[MatchedProcess] = []  # closed here, unlike `found`
+    try:
+        for pid in [] if found else pids:
+            outcome, handle = _native.open_process(pid)
+            if handle:
+                held.append(MatchedProcess(pid, handle))
+            else:
+                failed.append(_entry(requests[0], outcome))
+        targets = found or held
+        if not targets:
+            return failed, [], 0
+        numbers = [(_SIGNAL_NUMBERS[sig], wait_ms) for sig, wait_ms in steps]
+        methods, flags = _methods_and_flags(options)
+        done = _interruptible(
+            lambda cancel: _native.escalate(
+                [p._handle for p in targets],
+                numbers,
+                methods,
+                flags,
+                tree or children,
+                _tree_flags(children, options),
+                cancel,
+            ),
+            True,
+        )
+        if done.status != _native.WK_OK:
+            for p in targets:
+                outcome = _native.Outcome(pid=p._pid, status=done.status, win32_error=done.win32_error)
+                failed.append(_entry(requests[0], outcome))
+        return failed, [[(s, _entry(requests[s], o)) for s, o in row] for row in done.processes], done.unopened
+    finally:
+        for process in held:
+            process.close()
+
+
+def _run_escalate(
+    pids: list[int],
+    found: list[MatchedProcess],
+    steps: list[tuple[str, int]],
+    tree: bool,
+    children: bool,
+    options: dict[str, object],
+    as_json: bool,
+    many: bool,
+    ok_if_missing: bool,
+    unopened: int = 0,
+) -> int:
+    """--escalate, with its report, as the exe's run_escalate. `many`: a search or PIDs from stdin, whose one JSON
+    object it prints too; `unopened`: the search's."""
+    failed, processes, tree_unopened = _escalate(pids, found, steps, tree, children, options)
+    first = steps[0][0]
+    codes = [_exit_code("permission")] if unopened else []
+    if tree_unopened:
+        codes.append(_exit_code("permission"))
+        if not as_json:
+            print(
+                f"Error: {tree_unopened} child process(es) can't be opened by this process and won't be signaled.",
+                file=sys.stderr,
+            )
+    several = tree or children or many
+    results: list[Any] = []
+    # In the order of `pids`. A tree's processes have no place there: they come after the failed ones.
+    place = {pid: i for i, pid in enumerate(pids)}
+    rows = [*(([(0, entry)], True) for entry in failed), *((row, False) for row in processes)]
+    for row, failed_open in sorted(
+        rows, key=lambda r: len(pids) if (tree or children) and not r[1] else place[r[0][0][1].pid]
+    ):
+        entry = row[-1][1]
+        codes.append(_exit_code(entry.status) if failed_open else _escalated_code(entry, several))
+        if as_json:
+            if not failed_open:
+                results.append(_escalated_json(row))
+            elif many or not (tree or children):  # a tree's own failure is its list_status
+                results.append({**dataclasses.asdict(entry), "ended_by": None, "steps": []})
+        elif not failed_open:
+            _report_escalated(row, steps, several)
+        elif children and entry.status == "no-such-process":
+            print(f"Error: process {entry.pid} has no child processes, or doesn't exist.", file=sys.stderr)
+        elif tree or children:
+            print(
+                f"Error: can't signal the tree of {entry.pid}: {_status_text(entry.status)} (win32 error "
+                f"{entry.win32_error}); nothing sent.",
+                file=sys.stderr,
+            )
+        else:
+            _report(entry)
+    code = next((c for c in (_unless_missing(c, many and ok_if_missing) for c in codes) if c), 0)
+    if as_json:
+        if many:
+            print(_search_json("ok", first, unopened + tree_unopened, pids, results, not any(codes)))
+        elif tree or children:
+            data = {
+                "ok": code == 0,
+                "list_status": _tree_status(failed[0].status) if failed else "ok",
+                "pid": pids[0],
+                "signal": first,
+                "unopened": tree_unopened,
+                "processes": results,
+            }
+            print(json.dumps(data, separators=(",", ":")))
+        else:
+            print(json.dumps(results[0], separators=(",", ":")))
+    return code
+
+
+def _escalated_json(row: list[tuple[int, KillTreeEntry]]) -> dict[str, Any]:
+    """One process of --escalate: its last step's result, which step it exited after, and every step run for it."""
+    outcome = row[-1][1]
+    return {
+        **dataclasses.asdict(outcome),
+        "ended_by": outcome.signal if outcome.exited else None,
+        "steps": [dataclasses.asdict(entry) for _, entry in row],
+    }
+
+
+def _escalated_code(outcome: KillTreeEntry, several: bool) -> int:
+    """The exit code for one process of --escalate, from its last step: 0 once it has exited. `several`: one of a tree
+    or a search, where one that exited before its turn is done."""
+    if outcome.exited or (several and outcome.status == "no-such-process"):
+        return 0
+    return _STILL_RUNNING if outcome.ok else _exit_code(outcome.status)
+
+
+def _report_escalated(row: list[tuple[int, KillTreeEntry]], steps: list[tuple[str, int]], several: bool) -> None:
+    """One process of --escalate, step by step, as the exe prints it."""
+    outcome = row[-1][1]
+    pid = outcome.pid
+    if several and outcome.status == "no-such-process":
+        print(f"Process {pid} has already exited.")
+    elif row[0][0] > 0 and outcome.status == "ok":  # started after the listing, under a process KILL ended: ended too
+        print(f"Process {pid} was started during the call by one that was ended: ending it.")
+    else:
+        skipped = False
+        for s, entry in row:
+            if not entry.skipped:
+                _report(entry)
+            elif not skipped:
+                print(
+                    f"Skipped process {pid} (cmd.exe with child processes) for Ctrl+C and Ctrl+Break: it goes on when "
+                    'they exit; given one it would ask "Terminate batch job (Y/N)?" and wait.'
+                )
+                skipped = True
+            if entry.skipped and entry.forced:
+                print(
+                    f"Ending process {pid}: a child of it ended by Ctrl+C, so it was waiting at "
+                    '"Terminate batch job (Y/N)?".'
+                )
+            if entry is not outcome and entry.ok and not entry.skipped:
+                print(f"Process {pid} is still running after {steps[s][1]} ms.")
+    if outcome.exited is not None:
+        print(f"Process {pid} {'has exited' if outcome.exited else 'is still running'}.")
+
+
 # windows-kill.exe's names for IMAGE_FILE_MACHINE_* (in --json, then in text) and IMAGE_SUBSYSTEM_*.
 _MACHINES = {
     0x8664: ("x64", "64-bit"),
@@ -853,6 +1055,7 @@ def _run_many(
     as_json: bool,
     pids_only: bool,
     ok_if_missing: bool,
+    steps: list[tuple[str, int]],
 ) -> int:
     """A search, or (search None) PIDs from stdin: the processes, then the signal to each as to one PID. Returns the
     exit code: as --tree's, the first failure's (--ok-if-missing: of those that aren't a missing process), or 0.
@@ -868,11 +1071,11 @@ def _run_many(
             listed: str = _status_name(_native.check_not_protected(pids, allow_unknown))
             if listed != "ok":
                 return _refuse(listed, sig, as_json)
-        elif sig != "0" and not (tree or children):
+        elif sig != "0" and not (tree or children or steps):
             sent = _send_found(search, all_matches, allow_unknown, sig, wait_ms, dict(options))
             listed, unopened, pids = sent.list_status, sent.unopened, [p.pid for p in sent.processes]
         else:
-            # -0, --tree and --descendants-only for each match, which wk_send_matching doesn't do: held while sent.
+            # -0, --escalate, --tree and --descendants-only, which wk_send_matching doesn't do: held while sent.
             listed, found, unopened = _find(**search, allow_unknown_ancestors=allow_unknown)
             pids = [m.pid or 0 for m in found]
             if len(found) > 1 and not all_matches:
@@ -909,6 +1112,10 @@ def _run_many(
                     file=sys.stderr,
                 )
             code = _exit_code("permission")
+        if steps:
+            return _run_escalate(
+                pids, found, steps, tree, children, options, as_json, True, ok_if_missing, unopened=unopened
+            )
         results: list[Any] = []
         exit_wait = sig == "0" and wait_ms is not None  # one wait for all, not one each
         if exit_wait:
@@ -1130,6 +1337,7 @@ def _main(argv: Sequence[str] | None) -> int:
     )
     all_matches = allow_unknown = ok_if_missing = False
     options: dict[str, object] = {"allow_terminate": False}
+    steps: list[tuple[str, int]] = []
     rest = iter(args)
     for arg in rest:
         if arg == "-h":
@@ -1169,6 +1377,14 @@ def _main(argv: Sequence[str] | None) -> int:
             force_after_ms = _ms(arg[len("--force-after=") :], 0, _MAX_WAIT_MS)
             if force_after_ms is None:
                 return _usage(f"Invalid {arg} (use 0 to {_MAX_WAIT_MS} milliseconds, or a unit: 500ms, 30s, 5m).")
+        elif arg.startswith("--escalate="):
+            given_steps = _steps(arg[len("--escalate=") :])
+            if given_steps is None:
+                return _usage(
+                    f"Invalid {arg} (each step is a signal's name and a time of 0 to {_MAX_WAIT_MS} milliseconds, or "
+                    "with a unit, as in INT:2s,BREAK:3s,KILL; only KILL can go without)."
+                )
+            steps = given_steps
         elif arg == "--close-ends-process":
             close_end_ms = 5000
         elif arg.startswith("--close-ends-process="):
@@ -1246,6 +1462,24 @@ def _main(argv: Sequence[str] | None) -> int:
         else:
             pid_text = arg
 
+    if steps:
+        if sig or wait_ms is not None or force_after_ms is not None or close_end_ms or explain or service is not None:
+            return _usage(
+                "--escalate names its own signals and waits: not with a signal, --wait, --force-after, "
+                "--close-ends-process, --explain or --service."
+            )
+        if len(steps) > _MAX_STEPS:
+            return _usage(f"--escalate takes at most {_MAX_STEPS} steps.")
+        kills = [name == "SIGKILL" for name, _ in steps]
+        if any(kills[:-1]):
+            return _usage("--escalate: KILL ends the process, so it can only be the last step.")
+        # Before the first signal, not once the others have failed.
+        methods: Any = options.get("methods", ["terminate"])
+        if kills[-1] and not (options["allow_terminate"] and "terminate" in methods):
+            return _usage(
+                "--escalate: a KILL step needs --allow-terminate, and terminate in --method if that is given."
+            )
+        sig = steps[0][0]
     if explain and (
         service is not None or tree or children or options.get("end_batch_prompt") or options.get("trace") or sig == "0"
     ):  # --wait and --force-after are checked as for the send, below, then not used
@@ -1336,7 +1570,11 @@ def _main(argv: Sequence[str] | None) -> int:
         )
     if tree and children:
         return _usage("--tree and --descendants-only can't be used together.")
-    if sig != "0":  # -0's options are checked above, and it is no signal of the library's
+    for name, step_ms in steps:
+        problem, _ = _check_options(name, options, 0, step_ms, None, tree, children)
+        if problem:
+            return _refuse_options(problem, 0)
+    if sig != "0" and not steps:  # -0's options are checked above, and it is no signal of the library's
         problem, wait_ms = _check_options(sig, options, close_end_ms, wait_ms, force_after_ms, tree, children)
         if problem:
             return _refuse_options(problem, close_end_ms)
@@ -1365,7 +1603,11 @@ def _main(argv: Sequence[str] | None) -> int:
             as_json,
             pids_only,
             ok_if_missing,
+            steps,
         )
+    if steps:
+        code = _run_escalate([pid], [], steps, tree, children, options, as_json, False, ok_if_missing)
+        return _unless_missing(code, ok_if_missing)
     if explain:
         return _unless_missing(_run_explain(pid, sig, options, as_json), ok_if_missing)
     if sig == "0" and wait_ms is not None:
