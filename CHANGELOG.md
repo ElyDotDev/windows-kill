@@ -12,6 +12,9 @@ Still a beta: details may change before 4.0.0.
 ### Library
 - `wk_get_process_details(process, details, path, capacity)` (C++: `wk::get_process_details`) tells what the process behind a handle is: its machine type, subsystem, elevation, session, start time, parent PID, program path, and whether it has exited. What can't be read is marked unknown. The command line's `-0 --json` uses it.
 
+### Project
+- Docs: [signals sent before a program is ready](docs/signals.md#a-signal-sent-before-the-program-is-ready), [what a program's exit code says after a signal](docs/signals.md#the-programs-exit-code-after-a-signal), and a recipe to stop the `w3wp.exe` of one IIS app pool.
+
 ## 4.0.0-beta.25
 
 Still a beta: details may change before 4.0.0.
