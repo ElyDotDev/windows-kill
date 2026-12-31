@@ -93,8 +93,8 @@ windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
 windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -21)
 windows-kill -SIGCLOSE 4320     # console close
 windows-kill -SIGSHUTDOWN 4320  # shutdown event
-windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
-windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
+windows-kill -SIGTERM 4320 --wait=5s            # ask it to close, wait up to 5 s for it to exit
+windows-kill -SIGINT --force-after=5s 4320       # Ctrl+C; if it's still running 5 s later, end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill -SIGINT --port=3000              # the process that listens on TCP port 3000
@@ -105,6 +105,8 @@ windows-kill -l                 # list the signals and their numbers (see docs/s
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
 ```
+
+`--wait`, `--force-after`, `--close-ends-process` and `--helper-timeout` take a whole number of milliseconds, or since 4.0.0-beta.26 a whole number with a unit right after it: `500ms`, `30s` or `5m`, in lowercase. There are no decimals, no combined times (`90s`, not `1m30s`) and no hours: the longest time is one hour, `60m`. `--json` always gives milliseconds.
 
 ### Stability in 4.x
 Scripts can rely on the exit codes, the option names and the `--json` keys: they don't change within 4.x. This is the command line's side of the library's 4.x promise in [`include/windows_kill.h`](include/windows_kill.h). A later 4.x may add `--json` keys and new values (statuses, reasons), so ignore keys you don't know, and treat a value you don't know as an error. The text meant for people, the messages on stderr and `-h`, isn't part of it and may change: [don't match it](docs/migration-from-v1.md#the-text-and-the-pid-check).

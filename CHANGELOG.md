@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Command line
+- `--wait`, `--force-after`, `--close-ends-process` and `--helper-timeout` take a time with a unit too: `500ms`, `30s` or `5m`. A bare number is still milliseconds, the limits are the same (at most one hour, `60m`), and `--json` still gives milliseconds. No decimals, combined times (`1m30s`) or hours. Python's `windows-kill` command takes the same.
+
 ## 4.0.0-beta.25
 
 Still a beta: details may change before 4.0.0.

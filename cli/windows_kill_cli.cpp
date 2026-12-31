@@ -42,6 +42,8 @@
  *   --trace            print each delivery attempt to stderr
  *   --json             print the result as one JSON object on stdout, and nothing else
  *
+ * MS is milliseconds, or a whole number with a unit: 500ms, 30s, 5m.
+ *
  * Exit codes: 0 success; 1 usage; 2 invalid argument; 3 no such process; 4 permission denied;
  * 5 target not attached to a console; 6 no delivery method succeeded; 7 system error;
  * 8 still running (after --wait, or -SIGCLOSE --close-ends-process could not end it); 9 refused, nothing sent: a
@@ -177,10 +179,10 @@ const char* signal_name(wk_signal sig) {
 }
 
 /*
- * Parses a millisecond count in [min, max]. Digits only: strtoul would accept "-1" and wrap it to
+ * Parses a whole number in [min, max]. Digits only: strtoul would accept "-1" and wrap it to
  * INFINITE on Windows.
  */
-bool parse_ms(const char* digits, unsigned long min, unsigned long max, unsigned long& out) {
+bool parse_number(const char* digits, unsigned long min, unsigned long max, unsigned long& out) {
     bool ok = *digits != '\0' && std::strlen(digits) <= 9;
     unsigned long value = 0;
     for (const char* c = digits; ok && *c != '\0'; ++c) {
@@ -191,6 +193,22 @@ bool parse_ms(const char* digits, unsigned long min, unsigned long max, unsigned
         return false;
     }
     out = value;
+    return true;
+}
+
+/*
+ * Parses a time in [min, max] milliseconds: a whole number, alone (milliseconds) or with ms, s or m right after it.
+ * No h: the longest time is an hour, 60m.
+ */
+bool parse_ms(const char* text, unsigned long min, unsigned long max, unsigned long& out) {
+    const std::size_t digits = std::strspn(text, "0123456789");
+    const std::string_view unit = text + digits;
+    const unsigned long scale = unit.empty() || unit == "ms" ? 1 : unit == "s" ? 1000 : unit == "m" ? 60000 : 0;
+    unsigned long value = 0;
+    if (scale == 0 || !parse_number(std::string(text, digits).c_str(), 0, max / scale, value) || value * scale < min) {
+        return false;
+    }
+    out = value * scale;
     return true;
 }
 
@@ -341,6 +359,7 @@ void print_help() {
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
                 "                     code is the same. \"signal\" is the one asked for: SIGINT, with\n"
                 "                     \"sent_break\": true, when Ctrl+Break went instead\n"
+                "MS is milliseconds, or a whole number with a unit: 500ms, 30s, 5m\n"
                 "A process started in a new process group without a console of its own (and\n"
                 "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
                 "nothing happens. -SIGBREAK (or --break-if-ctrl-c-ignored) reaches such a process.\n");
@@ -1473,7 +1492,9 @@ int run(int argc, char* argv[]) {
         }
         if (std::strncmp(arg, "--wait=", 7) == 0) {
             if (!parse_ms(arg + 7, 0, kMaxWaitMs, wait_ms)) {
-                std::fprintf(stderr, "Invalid %s (use 0 to %lu milliseconds). Use -h for help.\n", arg, kMaxWaitMs);
+                std::fprintf(stderr,
+                             "Invalid %s (use 0 to %lu milliseconds, or a unit: 500ms, 30s, 5m). Use -h for help.\n",
+                             arg, kMaxWaitMs);
                 return kUsage;
             }
             wait_requested = true;
@@ -1482,7 +1503,9 @@ int run(int argc, char* argv[]) {
         if (std::strncmp(arg, "--force-after=", 14) == 0) {
             unsigned long value = 0;
             if (!parse_ms(arg + 14, 0, kMaxWaitMs, value)) {
-                std::fprintf(stderr, "Invalid %s (use 0 to %lu milliseconds). Use -h for help.\n", arg, kMaxWaitMs);
+                std::fprintf(stderr,
+                             "Invalid %s (use 0 to %lu milliseconds, or a unit: 500ms, 30s, 5m). Use -h for help.\n",
+                             arg, kMaxWaitMs);
                 return kUsage;
             }
             force_after_ms = static_cast<long>(value);
@@ -1495,8 +1518,9 @@ int run(int argc, char* argv[]) {
         if (std::strncmp(arg, "--close-ends-process=", 21) == 0) {
             unsigned long value = 0;
             if (!parse_ms(arg + 21, 1, WK_CLOSE_END_MS_MAX, value)) {
-                std::fprintf(stderr, "Invalid %s (use 1 to %lu milliseconds). Use -h for help.\n", arg,
-                             static_cast<unsigned long>(WK_CLOSE_END_MS_MAX));
+                std::fprintf(stderr,
+                             "Invalid %s (use 1 to %lu milliseconds, or a unit: 500ms, 30s, 5m). Use -h for help.\n",
+                             arg, static_cast<unsigned long>(WK_CLOSE_END_MS_MAX));
                 return kUsage;
             }
             close_end_ms = static_cast<uint32_t>(value);
@@ -1505,8 +1529,9 @@ int run(int argc, char* argv[]) {
         if (std::strncmp(arg, "--helper-timeout=", 17) == 0) {
             unsigned long value = 0;
             if (!parse_ms(arg + 17, 1, WK_CLOSE_END_MS_MAX, value)) {
-                std::fprintf(stderr, "Invalid %s (use 1 to %lu milliseconds). Use -h for help.\n", arg,
-                             static_cast<unsigned long>(WK_CLOSE_END_MS_MAX));
+                std::fprintf(stderr,
+                             "Invalid %s (use 1 to %lu milliseconds, or a unit: 500ms, 30s, 5m). Use -h for help.\n",
+                             arg, static_cast<unsigned long>(WK_CLOSE_END_MS_MAX));
                 return kUsage;
             }
             helper_timeout_ms = static_cast<uint32_t>(value);
@@ -1521,7 +1546,7 @@ int run(int argc, char* argv[]) {
             continue;
         }
         if (std::strncmp(arg, "--port=", 7) == 0) {
-            if (!parse_ms(arg + 7, 1, 65535, port)) {
+            if (!parse_number(arg + 7, 1, 65535, port)) {
                 std::fprintf(stderr, "Invalid %s (use 1 to 65535). Use -h for help.\n", arg);
                 return kUsage;
             }
