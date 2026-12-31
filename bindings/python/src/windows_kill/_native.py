@@ -488,7 +488,8 @@ def exists(pid: int) -> Outcome:
 def process_details(handle: int) -> tuple[int, ProcessDetails, str | None]:
     """wk_get_process_details: (status, what the process behind the handle is, its program's full path; None if
     unknown)."""
-    details = ProcessDetails(ctypes.sizeof(ProcessDetails))
+    # Unknown from the start: the library writes nothing if it refuses the handle.
+    details = ProcessDetails(ctypes.sizeof(ProcessDetails), elevated=-1, session=SESSION_UNKNOWN, exited=-1)
     path = ctypes.create_unicode_buffer(32768)  # enough for any path
     status = library().get_process_details(handle, ctypes.byref(details), path, len(path))
     return status, details, path.value or None

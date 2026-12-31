@@ -1842,6 +1842,19 @@ def test_the_process_details_struct_is_the_headers() -> None:
     assert _header_value("WK_SESSION_UNKNOWN") == _native.SESSION_UNKNOWN
 
 
+def test_process_details_of_a_refused_handle_are_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Lib:
+        def get_process_details(self, handle: int, details: object, path: object, capacity: int) -> int:
+            assert (handle, capacity) == (100, 32768)
+            return 1  # WK_ERR_INVALID_ARGUMENT, with nothing written
+
+    monkeypatch.setattr(_native, "library", Lib)
+    status, details, path = _native.process_details(100)
+    assert (status, details.struct_size, path) == (1, ctypes.sizeof(_native.ProcessDetails), None)
+    assert set(cli._details(details, path).values()) == {None}
+    assert details.exited == -1
+
+
 def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[int] = []
 

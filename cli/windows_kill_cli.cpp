@@ -637,6 +637,8 @@ int run_exists(uint32_t pid, [[maybe_unused]] void* process = nullptr) {
     p.exited = -1;
 #if defined(_WIN32)
     wk_process_details details{};
+    details.elevated = -1; /* unknown, should the call refuse the handle and write nothing */
+    details.session = WK_SESSION_UNKNOWN;
     std::wstring path;
     if (process != nullptr) {
         path.resize(32768); /* enough for any path */
