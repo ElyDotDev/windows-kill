@@ -35,7 +35,7 @@ inline bool valid_handle(const void* process) {
 constexpr std::uint32_t kMaxStructSize = 4096;
 
 /*
- * Every field of the public structs is 4 bytes, so a real struct_size is a multiple of 4. Any other
+ * Every field of the public structs is a multiple of 4 bytes, so a real struct_size is a multiple of 4. Any other
  * size ends inside a field and is refused, not rounded.
  */
 constexpr bool whole_fields(std::uint32_t struct_size) {

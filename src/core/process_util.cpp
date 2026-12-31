@@ -724,18 +724,38 @@ bool process_image_path(void* process, std::wstring& out) {
     return true;
 }
 
-std::optional<bool> process_elevated(void* process) {
+namespace {
+
+/* A DWORD-sized fact from the token of `process`; empty if it can't be read. */
+std::optional<DWORD> token_value(void* process, TOKEN_INFORMATION_CLASS what) {
     HANDLE opened = nullptr;
     if (!OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &opened)) {
         return std::nullopt;
     }
     const wk::common::UniqueHandle token{opened};
-    TOKEN_ELEVATION elevation{};
+    DWORD value = 0;
     DWORD size = 0;
-    if (!GetTokenInformation(token.get(), TokenElevation, &elevation, sizeof(elevation), &size)) {
+    if (!GetTokenInformation(token.get(), what, &value, sizeof(value), &size)) {
         return std::nullopt;
     }
-    return elevation.TokenIsElevated != 0;
+    return value;
+}
+
+} // namespace
+
+std::optional<bool> process_elevated(void* process) {
+    static_assert(sizeof(TOKEN_ELEVATION) == sizeof(DWORD));
+    const std::optional<DWORD> elevated = token_value(process, TokenElevation);
+    return elevated ? std::optional<bool>(*elevated != 0) : std::nullopt;
+}
+
+std::optional<std::uint32_t> process_session(void* process) {
+    if (const std::optional<DWORD> session = token_value(process, TokenSessionId)) {
+        return *session;
+    }
+    /* Another account's process may refuse its token. By PID then: the handle keeps it from being reused. */
+    DWORD session = 0;
+    return ProcessIdToSessionId(target_pid(process), &session) ? std::optional<std::uint32_t>(session) : std::nullopt;
 }
 
 bool process_command_line(void* process, std::wstring& out) {

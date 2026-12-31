@@ -205,6 +205,9 @@ bool process_image_path(void* process, std::wstring& out);
 /* Whether `process` (a HANDLE) runs elevated (TokenElevation); empty if that can't be read. Windows only. */
 std::optional<bool> process_elevated(void* process);
 
+/* The Windows session `process` (a HANDLE) runs in; empty if that can't be read. Windows only. */
+std::optional<std::uint32_t> process_session(void* process);
+
 /*
  * The command line of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION), read through the handle; false if it
  * can't be read. Throws std::bad_alloc.
