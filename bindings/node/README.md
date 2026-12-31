@@ -181,7 +181,7 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 
 `ESRCH`, `EPERM` and `EINVAL` are the codes `process.kill` uses. Invalid arguments reject (in the Sync forms, throw) with a `TypeError` or `RangeError` carrying Node's codes (`ERR_INVALID_ARG_TYPE`, `ERR_INVALID_ARG_VALUE`, `ERR_OUT_OF_RANGE`), `reject: false` or not.
 
-If a missing process is fine, `catch (e) { if (e.code !== 'ESRCH') throw e; }` lets only that through; `reject: false` would hide a permission or delivery failure too.
+If a missing process is fine, `catch (e) { if (e.code !== 'ESRCH') throw e; }` lets only that through; `reject: false` would hide a permission or delivery failure too. `stopService` gives the same error for a service that doesn't exist or isn't running.
 
 On Windows, an install whose addon can't be used gives a plain `Error` at the first call, `reject: false` or not, with one of these codes:
 

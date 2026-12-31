@@ -72,7 +72,7 @@ println!("pid {}, stopped: {:?}", outcome.pid, outcome.exited);
 
 A signal that wasn't sent is an `Error` (with `kind`, `reason`, `win32_error` and `result`). With `ErrorKind::System` it may have been sent all the same: the result's `method` is then the method whose outcome is unknown, and sending again could signal the process twice. `result` has what else is known, as `forced` for a stopped service whose status then couldn't be read; it is `None` for a tree that couldn't be listed (added in 4.0.0-beta.21).
 
-If a missing process is fine, a match arm `Err(e) if e.kind == windows_kill::ErrorKind::NoSuchProcess => {}` lets only that through.
+If a missing process is fine, a match arm `Err(e) if e.kind == windows_kill::ErrorKind::NoSuchProcess => {}` lets only that through. `stop_service` gives the same error for a service that doesn't exist or isn't running.
 
 | Signal | On Windows |
 | --- | --- |
