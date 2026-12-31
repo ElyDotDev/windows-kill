@@ -63,6 +63,12 @@ Things to know:
 - **Electron** ran none of its main process's `process.on()` signal listeners: a console signal ended it at once. Send `SIGTERM`, which closes its windows.
 - **A process in a process-isolated Windows container couldn't be signaled from the host by its PID**, only ended. In the container, `kernelbase.dll` is the image's own file, at another address than the host's, so the kernel32 method, `SIGCLOSE`, `SIGSHUTDOWN` and `SIGTERM` (to a console program) refuse with exit code 6, `routine-mismatch`, and nothing is sent: the target keeps running and doesn't crash. `--explain` foretells it. The helper is refused when it attaches to the target's console (Win32 error 5), so `SIGINT` and `SIGBREAK` end with exit code 4, `permission`. `SIGKILL --allow-terminate` ends it. Run windows-kill inside the container instead (`docker exec`): there all of them worked. Tried with windows-kill 4.0.0-beta.23 on Windows Server 2025 (Server Core, build 26100.33438), Docker 29.9.3 and `nanoserver:ltsc2025` (26100.34034), from an elevated caller. The image's revision differed from the host's: an image of the host's exact revision, a caller that isn't elevated and Hyper-V isolation weren't tried. The driver is [tests/isolation/container.ps1](../tests/isolation/container.ps1).
 
+## A signal sent before the program is ready
+
+A program handles a signal only once its handler is registered: by its own `SetConsoleCtrlHandler`, Python's `signal.signal()`, Node.js's `process.on('SIGINT')`, or its runtime (.NET's host, for one) as it starts. A console signal that arrives before that gets Windows' default handler, which [ends the process](https://learn.microsoft.com/en-us/windows/console/handlerroutine) at once, with no cleanup, unless the process ignores Ctrl+C. It looks as if the handler didn't work, but it wasn't there yet.
+
+In a test script, wait until the program is ready before you signal it: for a line in its log, a port that listens, or a file it writes. Have the program give that sign after it has registered its handlers, not before. A fixed sleep can be too short on a busy machine. [Test a shutdown handler on Windows CI](recipes.md#test-a-shutdown-handler-on-windows-ci) has an example.
+
 ## How long a handler has
 
 A real console close gives the program's handler a few seconds, then Windows ends the program. windows-kill's `SIGCLOSE` runs the handler in that one process only, and Windows doesn't end the program afterwards: a handler that says "I'll handle it" can keep it running (Python above kept running until its sleep was over, and Java until its shutdown hook was done). Add `--close-ends-process` (`closeEndsProcess`) to end the program once its handler returns, or after 5 seconds if it hasn't, as a real console close would: a handler that hands its cleanup to another thread and returns gets no more time; `--close-ends-process=MS` (`closeEndsProcess: MS`) sets another limit. It goes with `SIGCLOSE` only: with another signal it is refused and nothing is sent, and so is a time of 0. In C and C++, `close_end_ms` 0 means off, and in Go a zero `CloseEndsProcess` means not set.
@@ -70,6 +76,20 @@ A real console close gives the program's handler a few seconds, then Windows end
 **Don't add it for Python or Java**: the handler that Windows calls in them returns at once, so the program was ended before Python's `signal.signal()` handler or Java's shutdown hook ran. Without it, both ran. The .NET, Go, Node.js and tokio programs above got the same handler with it as without.
 
 Ctrl+C and Ctrl+Break have no time limit: the program decides when, or whether, to exit. `--wait` (`wait`) waits for the exit you asked for, and `--force-after` (`forceAfter`) ends a program that hasn't exited by then. Both start only once the signal went through: if it couldn't be sent, windows-kill reports that and ends nothing.
+
+## The program's exit code after a signal
+
+This is the exit code of the program that got the signal, which its parent sees. windows-kill's own exit codes say whether the signal was sent; they are [in this table](migration-from-v1.md#behavior-changes-to-check-first).
+
+| Exit code | What it usually means |
+|---|---|
+| 0 | The program handled the signal and exited normally. |
+| 0xC000013A (3221225786, `STATUS_CONTROL_C_EXIT`) | Windows' default handler ended it, on Ctrl+C, Ctrl+Break or another console event. Or windows-kill did: a forced end with `--ctrl-c-exit-code`, or `--close-ends-process`. |
+| 130, 143 | Some runtimes and POSIX-style wrappers exit with 128 + the signal's number: 130 for `SIGINT` (2), 143 for `SIGTERM` (15). |
+| 1 | windows-kill ended it by force (`-SIGKILL`, `--force-after`) without `--ctrl-c-exit-code`. Many programs also exit with 1 for an error of their own. |
+| 0xC0000005 (3221225477), 0xC0000409 (3221226505) | A crash: an access violation, or a stack buffer overrun or other fail-fast. It may have happened in the shutdown handler itself. |
+
+The code alone doesn't prove that the cleanup ran, or that it didn't: Python exits with 0xC000013A after a `KeyboardInterrupt`, also when its `finally` blocks and `atexit` ran. Check what the program should have saved. Some tools show these codes as negative numbers: PowerShell's `$LASTEXITCODE` is -1073741510 for 0xC000013A.
 
 ## Programs without a console
 
