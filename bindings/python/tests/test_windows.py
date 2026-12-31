@@ -604,6 +604,11 @@ def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None
         pids,
         [True, True],
     )
+    code, _, err = command("-SIGKILL", "--ok-if-missing", "-", stdin=f"4294967292 {pids[0]}")
+    assert (code, "Pid doesn't exist" in err) == (6, True), "the live one's failure: no --allow-terminate"
+    for args in (["4294967292"], ["--tree", "4294967292"], ["--explain", "4294967292"], [f"--name={token}.exe"]):
+        assert command("-SIGINT", *args)[0] == 3, args
+        assert command("-SIGINT", "--ok-if-missing", *args)[0] == 0, args
     # -0 --wait: nothing is sent, so they go on; a tree of each is itself, and maybe a venv launcher's interpreter.
     code, out, _ = command("-0", "--wait=100", "--json", "--all", f"--command-line={token}")
     data = json.loads(out)

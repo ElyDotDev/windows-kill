@@ -7,7 +7,7 @@
  *     wk_open_descendants_handle finds the same; wk_close_handles clears the array.
  *   - --tree --wait: all three get exactly one Ctrl+C and exit; the CLI exits 0.
  *   - --descendants-only --wait: the child and grandchild get one each, the root none; the CLI exits 0.
- *   - --descendants-only on a process without children: exit 3, nothing sent.
+ *   - --descendants-only on a process without children: exit 3 (0 with --ok-if-missing), nothing sent.
  *   - -0 --wait with --tree and --descendants-only: exit 8 while they run, 0 once every process listed at the start
  *     has exited, and no node gets a signal.
  *   - --tree on `cmd /c wrap.cmd`, whose batch file runs a node and then a line more: the node gets
@@ -284,6 +284,7 @@ void leaf_case(const std::wstring& cli) {
     const long code = run_cli(cli, L"-SIGINT --descendants-only " + std::to_wstring(tree.pids[0]));
     std::printf("--descendants-only on a leaf exit=%ld signals=%d\n", code, signals_of(tree.names[0]));
     CHECK(code == 3);
+    CHECK(run_cli(cli, L"-SIGINT --descendants-only --ok-if-missing " + std::to_wstring(tree.pids[0])) == 0);
     CHECK(signals_of(tree.names[0]) == 0);
     CHECK(alive_after(tree.handles[0], 0));
     end_tree(tree);

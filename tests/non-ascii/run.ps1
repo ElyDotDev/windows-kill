@@ -64,7 +64,7 @@ function Test-Target($p, [string]$dir) {
     $got -and $exited
 }
 
-# A probe that sends Ctrl+C by the helper alone (go/, rust/, Probe.java, probe.py, probe.cjs) to a new target.
+# A probe that sends Ctrl+C by the helper alone (go/, rust/, HelperProbe.java, probe.py, probe.cjs) to a new target.
 function Invoke-Probe([string]$file, [string]$before, [string]$after = '') {
     $dir = "$extra\Ziel $u"
     $p = Start-Target $dir
@@ -115,8 +115,8 @@ if ($AsUser) {
         "$line; files unpacked meanwhile: $written"
     }
     if (Test-Path $java) {
-        Invoke-Case java-unpack-profile { Invoke-Unpack $base 'java-*' $java "-cp $classes Probe" }
-        Invoke-Case java-unpack-odd { Invoke-Unpack $extra 'java-*' $java "-cp $classes Probe" }
+        Invoke-Case java-unpack-profile { Invoke-Unpack $base 'java-*' $java "-cp $classes HelperProbe" }
+        Invoke-Case java-unpack-odd { Invoke-Unpack $extra 'java-*' $java "-cp $classes HelperProbe" }
     } else {
         Write-Result "case java-unpack-profile: skipped: no $java"
         Write-Result "case java-unpack-odd: skipped: no $java"

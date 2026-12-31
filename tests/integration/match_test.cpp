@@ -324,6 +324,19 @@ void test_searches(const std::wstring& tag) {
     /* -: PIDs from stdin, several taken. */
     Target i;
     CHECK(start_target(beside, L"", i));
+    /* --ok-if-missing: a PID no process has doesn't count, but another failure does, also after it: -SIGKILL without
+       --allow-terminate is refused (6). --json's "ok" is as without it, and several matches are still refused. */
+    const std::string gone = "4294967292 ";
+    const std::wstring ok = L"--ok-if-missing ";
+    CHECK(run_cli(L"-SIGKILL -", out, gone + std::to_string(i.pid)) == 3);
+    CHECK(run_cli(L"-SIGKILL " + ok + L"-", out, gone + std::to_string(i.pid)) == 6 && has(out, "Pid doesn't exist"));
+    CHECK(run_cli(kKill + ok + L"-", out, gone) == 0 && has(out, "Pid doesn't exist"));
+    CHECK(run_cli(kKill + ok + L"--name=" + name, out) == 9);
+    CHECK(running(f) && running(i));
+    Target j;
+    CHECK(start_target(beside, L"", j));
+    CHECK(run_cli(kKill + ok + L"--json -", out, gone + std::to_string(j.pid)) == 0 && has(out, "],\"ok\":false}") &&
+          ended(j));
     CHECK(run_cli(kKill + L"-", out, std::to_string(f.pid) + "\r\n " + std::to_string(i.pid) + "\n") == 0);
     CHECK(ended(f) && ended(i));
     CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: each must be"));

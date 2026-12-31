@@ -1617,6 +1617,51 @@ def test_the_command_sends_to_what_a_search_finds(
     assert capsys.readouterr().err.startswith("Error: can't look for the processes: "), "not a search by --env"
 
 
+def test_the_command_with_ok_if_missing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """--ok-if-missing: exit code 0 instead of 3, with the same output; every other code as it is."""
+    status = {8: "ok", 12: "no-such-process", 16: "permission"}
+
+    def one(pid: int, sig: object, **options: object) -> wk.KillResult:
+        return a_result(pid=pid, signal=sig, ok=pid == 8, status=status[pid])
+
+    listed = {"value": a_tree("no-such-process")}
+    monkeypatch.setattr(cli, "kill", one)
+    monkeypatch.setattr(cli, "kill_tree", lambda *args, **options: listed["value"])
+    monkeypatch.setattr(cli, "_send_matching", lambda *args: listed["value"])
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+
+    def both(*args: str, pids: str = "") -> tuple[int, int]:
+        """The exit codes without the flag and with it; the output must be the same."""
+        codes, outputs = [], []
+        for flag in ([], ["--ok-if-missing"]):
+            stdin(monkeypatch, pids.encode())
+            codes.append(main(["-SIGINT", *flag, *args]))
+            outputs.append(tuple(capsys.readouterr()))
+        assert outputs[0] == outputs[1], args
+        assert any(outputs[0]) or "--quiet" in args
+        return codes[0], codes[1]
+
+    for extra in ([], ["--json"], ["--quiet"]):
+        assert both("12", *extra) == (3, 0)
+        assert both("16", *extra) == (4, 4)
+        assert both("--tree", "12", *extra) == (3, 0)
+        assert both("--descendants-only", "12", *extra) == (3, 0)
+        assert both("--name=a.exe", *extra) == (3, 0)
+        assert both("-", *extra, pids="12") == (3, 0)
+        assert both("-", *extra, pids="12 8") == (3, 0)
+        assert both("-", *extra, pids="12 16") == (3, 4), "a failure after a missing one still counts"
+    assert both("-", pids="") == (1, 1)
+    for name, unopened, code in (("permission", 1, 4), ("several-matches", 0, 9), ("protected-match", 0, 9)):
+        listed["value"] = a_tree(name, unopened)
+        assert both("--name=a.exe") == (code, code)
+    listed["value"] = a_tree("ok", 0, an_entry(pid=8, exited=False))
+    assert both("--wait=10", "--name=a.exe") == (8, 8)
+
+    for args in (["-0", "8"], ["-0", "--wait=5", "8"], ["-0", "--name=a.exe"], ["--service=x"]):
+        assert main([*args, "--ok-if-missing"]) == 1
+        assert " goes with it" in (err := capsys.readouterr().err) or "--service takes no" in err
+
+
 class HeldProcess:
     def __init__(self, pid: int) -> None:
         self.pid: int | None = pid
