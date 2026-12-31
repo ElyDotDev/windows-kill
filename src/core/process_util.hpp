@@ -199,6 +199,12 @@ bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, 
  */
 std::uint32_t parent_pid(void* process);
 
+/* The full path of the program `process` (a HANDLE) runs; false if it can't be read. Windows only. */
+bool process_image_path(void* process, std::wstring& out);
+
+/* Whether `process` (a HANDLE) runs elevated (TokenElevation); empty if that can't be read. Windows only. */
+std::optional<bool> process_elevated(void* process);
+
 /*
  * The command line of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION), read through the handle; false if it
  * can't be read. Throws std::bad_alloc.

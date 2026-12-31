@@ -96,18 +96,6 @@ bool full_path(const wchar_t* path, std::wstring& out) {
     return true;
 }
 
-/* The full path of the program `process` runs; false if it can't be read. */
-bool image_path(HANDLE process, std::wstring& out) {
-    out.assign(32768, L'\0');
-    auto size = static_cast<DWORD>(out.size());
-    if (!QueryFullProcessImageNameW(process, 0, out.data(), &size)) {
-        out.clear();
-        return false;
-    }
-    out.resize(size);
-    return true;
-}
-
 /*
  * Whether `process` runs an MSYS2 or Cygwin program: one with the runtime DLL next to it, as in Git's usr\bin, MSYS2's
  * usr\bin and Cygwin's bin. shortcut: a program whose runtime DLL is elsewhere on PATH isn't recognized; read its
@@ -115,7 +103,7 @@ bool image_path(HANDLE process, std::wstring& out) {
  */
 bool is_msys_program(HANDLE process) {
     std::wstring path;
-    if (!image_path(process, path)) {
+    if (!wk::core::process_image_path(process, path)) {
         return false;
     }
     const std::size_t slash = path.find_last_of(L'\\');
@@ -250,7 +238,7 @@ Held held_matches(HANDLE process, const Criteria& c, const std::vector<std::uint
     }
     if (!c.name.empty() || !c.path.empty() || !c.directory.empty() || !c.env_name.empty()) {
         std::wstring path;
-        if (!image_path(process, path)) {
+        if (!wk::core::process_image_path(process, path)) {
             /* Read only for the console host check: counted as an environment that can't be read is. */
             return c.name.empty() && c.path.empty() && c.directory.empty() ? Held::Unreadable : Held::No;
         }
