@@ -79,7 +79,7 @@ Ctrl+C and Ctrl+Break have no time limit: the program decides when, or whether, 
 
 ## The program's exit code after a signal
 
-This is the exit code of the program that got the signal, which its parent sees. windows-kill's own exit codes say whether the signal was sent; they are [in this table](migration-from-v1.md#behavior-changes-to-check-first).
+This is the exit code of the program that got the signal, which its parent sees. windows-kill's own exit codes say whether the signal was sent; they are [in the README](../README.md#using-the-command-line).
 
 | Exit code | What it usually means |
 |---|---|

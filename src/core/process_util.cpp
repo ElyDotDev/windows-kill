@@ -713,6 +713,31 @@ std::uint32_t parent_pid(void* process) {
     return static_cast<std::uint32_t>(info.parent_pid);
 }
 
+bool process_image_path(void* process, std::wstring& out) {
+    out.assign(32768, L'\0');
+    auto size = static_cast<DWORD>(out.size());
+    if (!QueryFullProcessImageNameW(static_cast<HANDLE>(process), 0, out.data(), &size)) {
+        out.clear();
+        return false;
+    }
+    out.resize(size);
+    return true;
+}
+
+std::optional<bool> process_elevated(void* process) {
+    HANDLE opened = nullptr;
+    if (!OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &opened)) {
+        return std::nullopt;
+    }
+    const wk::common::UniqueHandle token{opened};
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    if (!GetTokenInformation(token.get(), TokenElevation, &elevation, sizeof(elevation), &size)) {
+        return std::nullopt;
+    }
+    return elevation.TokenIsElevated != 0;
+}
+
 bool process_command_line(void* process, std::wstring& out) {
     constexpr int kProcessCommandLineInformation = 60; /* a UNICODE_STRING and its text; Windows 8.1 and later */
     struct UnicodeString {

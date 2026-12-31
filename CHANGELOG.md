@@ -4,6 +4,10 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Command line
+- `--pids`, with `-0` and a search, prints only the PIDs found, one per line, as `pgrep` does. `--quiet` prints nothing about the result, on stdout or stderr: only the exit code tells. Also in the npm and Python packages' `windows-kill` command.
+- `-0 --json` with a search tells more about each process it finds, in new fields after the old ones: `machine`, `program`, `elevated`, `session`, `started`, `parent_pid` and `path`. Not in the Python package's `windows-kill` command.
+
 ### Project
 - Docs: [signals sent before a program is ready](docs/signals.md#a-signal-sent-before-the-program-is-ready), [what a program's exit code says after a signal](docs/signals.md#the-programs-exit-code-after-a-signal), and a recipe to stop the `w3wp.exe` of one IIS app pool.
 
