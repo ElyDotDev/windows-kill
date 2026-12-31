@@ -272,7 +272,8 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
     UnopenedStarts first_starts;
     std::vector<Node>& nodes = opened.nodes;
     std::vector<std::uint64_t> starts;
-    std::unordered_set<DWORD> found;
+    std::unordered_set<DWORD> found; /* held */
+    std::unordered_set<DWORD> gone;  /* exited: apart, since a running process may have the PID by now */
     /* Breadth first: the target's children, then theirs. `next` walks the parents still to look under. */
     std::size_t next = 0;
     bool target_done = false;
@@ -320,9 +321,9 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
                 } else if (children_of.count(entry.pid) != 0) { /* exited: what it started */
                     if (known == 0) {
                         unopened.push_back(entry.pid); /* nothing shows whose it was, so what it started isn't known */
-                    } else if (known >= parent_start) {
+                    } else if (known >= parent_start && gone.count(entry.pid) == 0) {
                         nodes.push_back(Node{nullptr, entry.pid, entry.parent_pid, parent_index, false, true});
-                        found.insert(entry.pid);
+                        gone.insert(entry.pid);
                         starts.push_back(known);
                     }
                 }
@@ -375,9 +376,6 @@ wk_status find_descendants(HANDLE target, OpenedNodes& opened, std::vector<std::
         node.unsure = !node.descendant && (under_unsure || (exited && under));
         if (under_unsure && same_parent) {
             unopened.push_back(node.pid); /* running, and maybe a descendant */
-        }
-        if (node.handle == nullptr) {
-            found.erase(node.pid); /* not held: a new process may have this PID */
         }
         if (node.kept) {
             node.shell = second[entry->second].shell; /* taken after the open: the process held, not an earlier PID */

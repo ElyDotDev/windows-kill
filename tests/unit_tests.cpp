@@ -2504,6 +2504,16 @@ void test_exited_during_walk() {
         walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}, leaf_known}, 1, {});
         walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}}, 0, {last});
         walk(kNoSuchPid, false, {{kNoSuchPid, root_start - 1, top}, leaf_known}, 0, {});
+
+        /* The same, and a new process under `middle` has its PID by then: that one is found too. */
+        g_processes = {Entry{top, GetCurrentProcessId(), false, false}, Entry{held, top, false, false},
+                       Entry{last, held, false, false}, Entry{kNoSuchPid, last, false, false}};
+        g_second = g_processes;
+        g_starts = {{held, middle_start, top}, {last, root_start, top}};
+        Tree reused;
+        CHECK(walk_tree(root.hProcess, reused, two_lists, made_up_starts) == WK_OK);
+        CHECK(reused.handles.size() == 2 && reused.unopened.empty());
+        CHECK(reused.handles.size() == 2 && GetProcessId(reused.handles[0]) == last && reused.parent[0] == 1);
     }
     for (PROCESS_INFORMATION* process : {&root, &middle, &leaf}) {
         if (process->hProcess != nullptr) {

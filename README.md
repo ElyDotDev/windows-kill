@@ -112,7 +112,7 @@ windows-kill -0 --quiet 4320       # no output: only the exit code tells
 `--wait`, `--force-after`, `--close-ends-process` and `--helper-timeout` take a whole number of milliseconds, or since 4.0.0-beta.26 a whole number with a unit right after it: `500ms`, `30s` or `5m`, in lowercase. There are no decimals, no combined times (`90s`, not `1m30s`) and no hours: the longest time is one hour, `60m`. `--json` always gives milliseconds.
 
 ### Wait for a process without a signal
-`-0 --wait=MS` (since 4.0.0-beta.26) sends nothing and waits for the process to exit, for when something else asked it to stop. The exit code is 0 once it has exited, 8 if it's still running when the time is up, and 3 if it didn't exist to begin with.
+`-0 --wait=MS` (since 4.0.0-beta.26) sends nothing and waits for the process to exit, for when something else asked it to stop. The exit code is 0 once it has exited, 8 if it's still running when the time is up, and 3 if it was already gone when the command looked, just after it started.
 
 ```bash
 windows-kill -0 --wait=30s 4320                        # one process
