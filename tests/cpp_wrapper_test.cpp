@@ -165,16 +165,22 @@ void test_explain() {
 
 /* get_process_details gives what the C call does, unknown as empty, and throws for a handle it refuses. */
 void test_get_process_details() {
-    bool thrown = false;
-    try {
 #if defined(_WIN32)
-        const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
-        CHECK(self != nullptr);
+    const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
+    bool refused = false;
+    try {
         const wk::process_details d = wk::get_process_details(self);
         CHECK(d.exited == false && d.started != 0 && d.subsystem == 3 && d.session.has_value());
         CHECK(d.elevated.has_value() && d.path.size() > 4 && d.path.substr(d.path.size() - 4) == L".exe");
-        CloseHandle(self);
+    } catch (const wk::error&) {
+        refused = true;
+    }
+    CHECK(!refused);
+    CloseHandle(self);
 #endif
+    bool thrown = false;
+    try {
         static_cast<void>(wk::get_process_details(nullptr));
     } catch (const wk::error& e) {
         thrown = true;
