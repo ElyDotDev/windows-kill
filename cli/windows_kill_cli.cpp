@@ -1660,7 +1660,15 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
     if (unopened != 0) { /* said by the caller */
         add(kPermission);
     }
-    for (const wk_process_result& r : failed) {
+    if (t.unopened != 0) {
+        if (!g_json) {
+            std::fprintf(stderr,
+                         "Error: %lu child process(es) can't be opened by this process and won't be signaled.\n",
+                         static_cast<unsigned long>(t.unopened));
+        }
+        add(kPermission);
+    }
+    const auto report_failed = [&](const wk_process_result& r) {
         if (!g_json && how.children && r.status == WK_ERR_NO_SUCH_PROCESS) {
             std::fprintf(stderr, "Error: process %lu has no child processes, or doesn't exist.\n",
                          static_cast<unsigned long>(r.pid));
@@ -1672,21 +1680,31 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
             print_result(r, first, r.pid);
         }
         add(exit_for(r.status));
-    }
-    if (t.unopened != 0) {
-        if (!g_json) {
-            std::fprintf(stderr,
-                         "Error: %lu child process(es) can't be opened by this process and won't be signaled.\n",
-                         static_cast<unsigned long>(t.unopened));
-        }
-        add(kPermission);
-    }
+    };
     const auto process = [&](std::size_t i) {
         return Escalated{{array + i * how.steps.size(), how.steps.size()}, how.steps};
     };
-    for (std::size_t i = 0; i < t.count; ++i) {
+    /* In the order of `pids`, each failed one in its place; those of a tree have none, and come first. */
+    const auto each = [&](const auto& on_failed, const auto& on_process) {
+        std::size_t f = 0;
+        std::size_t i = 0;
+        for (const uint32_t pid : pids) {
+            if (f < failed.size() && failed[f].pid == pid) {
+                on_failed(failed[f++]);
+            } else if (!tree && i < t.count) {
+                on_process(i++);
+            }
+        }
+        for (; f < failed.size(); ++f) {
+            on_failed(failed[f]);
+        }
+        for (; i < t.count; ++i) {
+            on_process(i);
+        }
+    };
+    each(report_failed, [&](std::size_t i) {
         add(report_escalated(process(i), tree || many));
-    }
+    });
     if (!g_json || g_quiet) {
         return code;
     }
@@ -1697,19 +1715,20 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
         print_tree_json(code == kOk, failed.empty() ? WK_OK : failed[0].status, pids[0], first, t.unopened);
     }
     const char* separator = "";
-    if (many || !tree) { /* a tree's own failure is its list_status */
-        for (const wk_process_result& r : failed) {
-            std::printf("%s{", separator);
-            print_json_fields(r, first);
-            std::printf(",\"skipped\":false,\"ended_by\":null,\"steps\":[]}");
+    each(
+        [&](const wk_process_result& r) {
+            if (many || !tree) { /* a tree's own failure is its list_status */
+                std::printf("%s{", separator);
+                print_json_fields(r, first);
+                std::printf(",\"skipped\":false,\"ended_by\":null,\"steps\":[]}");
+                separator = ",";
+            }
+        },
+        [&](std::size_t i) {
+            std::printf("%s", separator);
+            print_json_escalated(process(i));
             separator = ",";
-        }
-    }
-    for (std::size_t i = 0; i < t.count; ++i) {
-        std::printf("%s", separator);
-        print_json_escalated(process(i));
-        separator = ",";
-    }
+        });
     if (many) {
         std::printf("],\"ok\":%s}\n", json_bool(code == kOk && all_done));
     } else {

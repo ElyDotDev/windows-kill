@@ -1318,8 +1318,9 @@ typedef struct wk_step {
  *   - Then one wait for all of them, up to wait_ms from the step's last send. It ends early once all have exited, and
  *     then no later step is run.
  *   - A send that fails (WK_ERR_NOT_ATTACHED, say) is in that step's result, and the next step still goes to that
- *     process. A step whose sends all failed doesn't wait. A send whose outcome isn't known (WK_ERR_SYSTEM
- *     with method_used set) counts as one that reached it.
+ *     process. A step whose sends all failed doesn't wait. One that skips a cmd.exe (below) does, unless a send to a
+ *     process under it failed. A send whose outcome isn't known (WK_ERR_SYSTEM with method_used set) counts as one
+ *     that reached it.
  *   - In a tree, a cmd.exe with children is skipped by the WK_SIGINT and WK_SIGBREAK steps, all of them, and waited for
  *     (see wk_send_tree; with WK_TREE_END_BATCH_PROMPT, each step's wait watches for its batch prompt). Any other step
  *     goes to it too: so a WK_SIGKILL step ends one that is left at the prompt.

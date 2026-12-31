@@ -515,8 +515,9 @@ void test_escalate(const std::wstring& tag) {
     /* PIDs from stdin: one that no process has keeps its code, and the other is still ended. */
     Target c;
     CHECK(start_target(exe, L"", c));
-    CHECK(run_cli(L"--escalate=KILL --allow-terminate --json -", out, "4294967292 " + std::to_string(c.pid)) == 3 &&
-          has(out, "\"ended_by\":null,\"steps\":[]") && has(out, "],\"ok\":false}"));
+    CHECK(run_cli(L"--escalate=KILL --allow-terminate --json -", out, std::to_string(c.pid) + " 4294967292") == 3 &&
+          out.find("{\"ok\":true") < out.find("{\"ok\":false") && has(out, "\"ended_by\":null,\"steps\":[]") &&
+          has(out, "],\"ok\":false}"));
     CHECK(ended(c));
 }
 

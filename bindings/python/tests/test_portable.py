@@ -2382,11 +2382,11 @@ def test_the_command_reports_an_escalation(monkeypatch: pytest.MonkeyPatch, caps
 
     # PIDs from stdin: one JSON object for them all.
     result["value"] = _native.Escalation(processes=ESCALATED[:2])
-    stdin(monkeypatch, b"8 12 40")
+    stdin(monkeypatch, b"8 40 12")
     code, out, _ = command("--json", "-")
     data = json.loads(out)
-    assert (code, data["ok"], data["matches"]) == (3, False, [8, 12, 40])
-    assert [r["pid"] for r in data["results"]] == [40, 8, 12]
+    assert (code, data["ok"], data["matches"]) == (3, False, [8, 40, 12])
+    assert [r["pid"] for r in data["results"]] == [8, 40, 12], "in the order given"
     stdin(monkeypatch, b"8 12 40")
     code, out, _ = command("--json", "--ok-if-missing", "-")
     assert (code, json.loads(out)["ok"]) == (0, False)

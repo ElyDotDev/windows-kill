@@ -676,11 +676,29 @@ def _run_escalate(
     failed, processes, tree_unopened = _escalate(pids, found, steps, tree, children, options)
     first = steps[0][0]
     codes = [_exit_code("permission")] if unopened else []
-    for entry in failed:
-        codes.append(_exit_code(entry.status))
+    if tree_unopened:
+        codes.append(_exit_code("permission"))
+        if not as_json:
+            print(
+                f"Error: {tree_unopened} child process(es) can't be opened by this process and won't be signaled.",
+                file=sys.stderr,
+            )
+    several = tree or children or many
+    results: list[Any] = []
+    # In the order of `pids`, each failed one in its place; those of a tree have none, and come first.
+    place = {} if tree or children else {pid: i for i, pid in enumerate(pids)}
+    rows = [*(([(0, entry)], True) for entry in failed), *((row, False) for row in processes)]
+    for row, failed_open in sorted(rows, key=lambda r: place.get(r[0][0][1].pid, 0)):
+        entry = row[-1][1]
+        codes.append(_exit_code(entry.status) if failed_open else _escalated_code(entry, several))
         if as_json:
-            continue
-        if children and entry.status == "no-such-process":
+            if not failed_open:
+                results.append(_escalated_json(row))
+            elif many or not (tree or children):  # a tree's own failure is its list_status
+                results.append({**dataclasses.asdict(entry), "ended_by": None, "steps": []})
+        elif not failed_open:
+            _report_escalated(row, steps, several)
+        elif children and entry.status == "no-such-process":
             print(f"Error: process {entry.pid} has no child processes, or doesn't exist.", file=sys.stderr)
         elif tree or children:
             print(
@@ -690,24 +708,8 @@ def _run_escalate(
             )
         else:
             _report(entry)
-    if tree_unopened:
-        codes.append(_exit_code("permission"))
-        if not as_json:
-            print(
-                f"Error: {tree_unopened} child process(es) can't be opened by this process and won't be signaled.",
-                file=sys.stderr,
-            )
-    several = tree or children or many
-    codes += [_escalated_code(row[-1][1], several) for row in processes]
-    if not as_json:
-        for row in processes:
-            _report_escalated(row, steps, several)
     code = next((c for c in (_unless_missing(c, many and ok_if_missing) for c in codes) if c), 0)
     if as_json:
-        results: list[Any] = [{**dataclasses.asdict(e), "ended_by": None, "steps": []} for e in failed]
-        if not many and (tree or children):
-            results = []  # a tree's own failure is its list_status
-        results += [_escalated_json(row) for row in processes]
         if many:
             print(_search_json("ok", first, unopened + tree_unopened, pids, results, not any(codes)))
         elif tree or children:

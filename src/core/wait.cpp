@@ -502,19 +502,20 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
     std::vector<wk_process_result> earlier(n * (step_count - 1)); /* the steps before; struct_size 0: not run */
     std::vector<bool> ran(n);                                     /* the current step was run for it */
     std::vector<bool> done(n);                                    /* seen to have exited: no further step */
+    std::vector<bool> stuck(n);                                   /* a step's send failed to one under this cmd.exe */
     for (std::size_t i = 0; i < n; ++i) {
         results[i] = with_status(WK_OK, GetProcessId(targets[i]));
     }
 
     /* Step `s` to each process that is still running. False if there is nothing to wait for: it reached none. A skipped
-       cmd.exe gets its time when nothing failed: it may be running the rest of its batch file. */
+       cmd.exe gets its time, as it may be running the rest of its batch file, unless a send to a process under it
+       failed: it waits for that one, which goes on. */
     const auto send_step = [&](std::size_t s) {
         waited.clear();
         pending.clear();
         ended.clear();
         bool reached = false;
-        bool skipped = false;
-        bool failed = false;
+        stuck.assign(n, false);
         for (std::size_t i = 0; i < n; ++i) {
             ran[i] = !done[i];
             if (done[i]) {
@@ -524,7 +525,6 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             if ((sig == WK_SIGINT || sig == WK_SIGBREAK) && shells[i]) {
                 results[i].skipped = 1;
                 waited.push_back(i);
-                skipped = true;
                 continue;
             }
             wk_result sent{};
@@ -547,11 +547,15 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             if (wk_succeeded(sent.status) || maybe) {
                 waited.push_back(i);
                 reached = true;
-            } else if (!done[i]) {
-                failed = true;
+            } else if (sent.status != WK_ERR_NO_SUCH_PROCESS) {
+                for (std::size_t p = parents[i]; p < n; p = parents[p]) {
+                    stuck[p] = true;
+                }
             }
         }
-        return reached || (skipped && !failed);
+        return reached || std::any_of(waited.begin(), waited.end(), [&](std::size_t i) {
+                   return !stuck[i];
+               });
     };
 
     /*

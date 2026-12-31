@@ -424,15 +424,17 @@ void batch_case(const std::wstring& cli, Batch mode) {
                            : mode == Batch::CtrlCExitLeft      ? L"" /* a wait would report it still running */
                                                                : L" --wait=10000";
     const std::wstring sends =
-        mode == Batch::Escalated ? L"--escalate=INT:5s,BREAK:500ms,KILL --allow-terminate" : L"-SIGINT";
+        mode == Batch::Escalated ? L"--escalate=INT:3s,BREAK:2s,KILL --allow-terminate" : L"-SIGINT";
     const std::wstring args = sends + L" --tree " + std::to_wstring(cmd.info.dwProcessId) + extra;
     const std::wstring json = g_dir + L"\\batch.json";
     DeleteFileW(json.c_str());
     /* IgnoresForced: --json through cmd /c, to check the node was reported as ignoring Ctrl+C (the forced path). */
+    const ULONGLONG began = GetTickCount64();
     const long code =
         mode == Batch::IgnoresForced
             ? run_cli(std::wstring(system) + L"\\cmd.exe", L"/c \"\"" + cli + L"\" " + args + L" > \"" + json + L"\"\"")
             : run_cli(cli, args);
+    const ULONGLONG took = GetTickCount64() - began;
     const long cmd_exit = wait_for_exit(cmd, 5000);
     const bool went_on = GetFileAttributesW(after.c_str()) != INVALID_FILE_ATTRIBUTES;
     std::printf("--tree on cmd /c wrap.cmd (%ls%ls) exit=%ld node signals=%d cmd exit=0x%lX batch went on=%s\n",
@@ -452,6 +454,7 @@ void batch_case(const std::wstring& cli, Batch mode) {
             break;
         case Batch::Escalated: /* skipped by the first two steps, ended by the third */
             CHECK(cmd_exit == 1 && !went_on);
+            CHECK(took >= 4900); /* the second step sends nothing, and still gives the cmd.exe its time */
             break;
         case Batch::IgnoresForced: {
             CHECK(cmd_exit == static_cast<long>(STATUS_CONTROL_C_EXIT) && !went_on);
