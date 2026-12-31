@@ -41,6 +41,8 @@
  *   --explain          say what the send would do and why; nothing is sent
  *   --trace            print each delivery attempt to stderr
  *   --json             print the result as one JSON object on stdout, and nothing else
+ *   --pids             with -0 and a search, print only the PIDs found, one per line
+ *   --quiet            print no result and no error of a send or search: only the exit code tells
  *
  * MS is milliseconds, or a whole number with a unit: 500ms, 30s, 5m.
  *
@@ -83,9 +85,11 @@
 #include <unordered_set>
 #include <vector>
 
+#if defined(_WIN32)
+#  include "core/process_util.hpp"
+#endif
 #if defined(_WIN32) && defined(WK_SELF_HELPER)
 #  include "common/helper_codes.hpp"
-#  include "core/process_util.hpp"
 #  include "helper/wk_helper.hpp"
 
 #  include <string>
@@ -100,6 +104,10 @@ constexpr uint32_t kDefaultCloseEndMs = 5000;
 
 /* --json: the result goes to stdout as JSON, and no other output is printed (usage errors still are). */
 bool g_json = false;
+/* --quiet: g_json is set too, so no text is printed, and the JSON isn't either. Set again by each run(). */
+bool g_quiet = false;
+/* --pids: -0 prints a match's PID alone. Set again by each run(). */
+bool g_pids = false;
 /* What follows each JSON object: a line's end, or nothing inside the results list of a search or of PIDs from stdin. */
 const char* g_json_end = "\n";
 
@@ -273,7 +281,7 @@ void print_help() {
                 "  -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)\n"
                 "  -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it\n"
                 "                     exists but this account can't open it, 7 if opening it failed\n"
-                "                     otherwise. Only --json goes with it\n"
+                "                     otherwise. Only --json, --quiet and --pids go with it\n"
                 "  -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,\n"
                 "                     or -s 0. Names go in any case, with or without SIG: -INT, -int\n"
                 "  --method=LIST      methods to try: helper, kernel32, window, terminate.\n"
@@ -359,6 +367,11 @@ void print_help() {
                 "  --json             print the result as one JSON object, for scripts; the exit\n"
                 "                     code is the same. \"signal\" is the one asked for: SIGINT, with\n"
                 "                     \"sent_break\": true, when Ctrl+Break went instead\n"
+                "  --pids             with -0 and a search: print only the pids found, one per line.\n"
+                "                     Errors still go to stderr. Several still need --all\n"
+                "  --quiet            print no result and no error of a send or a search: only the exit\n"
+                "                     code tells. Usage errors and --trace still go to stderr. Not\n"
+                "                     with --json or --pids\n"
                 "MS is milliseconds, or a whole number with a unit: 500ms, 30s, 5m\n"
                 "A process started in a new process group without a console of its own (and\n"
                 "anything it starts) ignores Ctrl+C: it is delivered and reported sent, but\n"
@@ -571,32 +584,6 @@ void print_json_fields(const wk_process_result& result, wk_signal sig) {
                 json_bool(forced));
 }
 
-/* -0: whether the process exists (wk_process_exists); nothing is sent. Returns the exit code. */
-int run_exists(uint32_t pid) {
-    wk_result r{};
-    /* Its status is in the result as well, which is read below. */
-    static_cast<void>(wk_process_exists(pid, &r));
-    wk_process_result p{};
-    p.status = r.status;
-    p.win32_error = r.win32_error;
-    p.reason = r.reason;
-    p.pid = pid;
-    p.exited = -1;
-    if (g_json) {
-        std::printf("{");
-        print_json_fields(p, 0);
-        std::printf("}%s", g_json_end);
-    } else if (r.status == WK_OK) {
-        std::printf("Process %lu exists.\n", static_cast<unsigned long>(pid));
-    } else if (r.status == WK_ERR_PERMISSION) {
-        std::fprintf(stderr, "Process %lu exists, but this account can't open it (win32 error %lu).\n",
-                     static_cast<unsigned long>(pid), static_cast<unsigned long>(r.win32_error));
-    } else {
-        print_result(p, 0, pid);
-    }
-    return exit_for(r.status);
-}
-
 /* The machine's --json name, and what the text calls it; nullptr for one that isn't known. */
 struct MachineName {
     uint32_t machine; /* IMAGE_FILE_MACHINE_* */
@@ -622,6 +609,89 @@ const MachineName* find_machine(uint32_t machine) {
 /* "gui" or "console" (IMAGE_SUBSYSTEM_WINDOWS_GUI and _CUI); nullptr for another, or one that couldn't be read. */
 const char* program_key(uint32_t subsystem) {
     return subsystem == 2 ? "gui" : subsystem == 3 ? "console" : nullptr;
+}
+
+#if defined(_WIN32)
+/* What -0 --json adds for a search's match, read through the handle the search holds; null for what can't be read. */
+void print_json_details(void* process, uint32_t pid) {
+    const MachineName* machine = find_machine(wk::core::running_machine(process));
+    std::printf(",\"machine\":");
+    print_json_text(machine != nullptr ? machine->key : nullptr);
+    std::printf(",\"program\":");
+    print_json_text(program_key(wk::core::image_subsystem(process)));
+    const std::optional<bool> elevated = wk::core::process_elevated(process);
+    std::printf(",\"elevated\":%s,\"session\":", elevated ? json_bool(*elevated) : "null");
+    if (DWORD session = 0; ProcessIdToSessionId(pid, &session)) {
+        std::printf("%lu", session);
+    } else {
+        std::printf("null");
+    }
+    std::printf(",\"started\":");
+    std::uint64_t started = 0;
+    SYSTEMTIME utc{};
+    bool known = wk::core::process_start_time(process, started);
+    if (known) {
+        const FILETIME time{static_cast<DWORD>(started), static_cast<DWORD>(started >> 32)};
+        known = FileTimeToSystemTime(&time, &utc) != FALSE;
+    }
+    if (known) {
+        std::printf("\"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\"", utc.wYear, utc.wMonth, utc.wDay, utc.wHour, utc.wMinute,
+                    utc.wSecond, utc.wMilliseconds);
+    } else {
+        std::printf("null");
+    }
+    std::printf(",\"parent_pid\":");
+    if (const uint32_t parent = wk::core::parent_pid(process); parent != 0) {
+        std::printf("%lu", static_cast<unsigned long>(parent));
+    } else {
+        std::printf("null");
+    }
+    std::printf(",\"path\":");
+    if (std::wstring path; wk::core::process_image_path(process, path)) {
+        print_json_wide(path);
+    } else {
+        std::printf("null");
+    }
+}
+#endif
+
+/*
+ * -0: whether the process exists (wk_process_exists); nothing is sent. `process`: the handle a search holds on it, for
+ * --json's details, or nullptr. Returns the exit code.
+ */
+int run_exists(uint32_t pid, [[maybe_unused]] void* process = nullptr) {
+    wk_result r{};
+    /* Its status is in the result as well, which is read below. */
+    static_cast<void>(wk_process_exists(pid, &r));
+    wk_process_result p{};
+    p.status = r.status;
+    p.win32_error = r.win32_error;
+    p.reason = r.reason;
+    p.pid = pid;
+    p.exited = -1;
+    if (g_quiet) {
+        return exit_for(r.status);
+    }
+    if (g_json) {
+        std::printf("{");
+        print_json_fields(p, 0);
+#if defined(_WIN32)
+        if (process != nullptr) {
+            print_json_details(process, pid);
+        }
+#endif
+        std::printf("}%s", g_json_end);
+    } else if (r.status == WK_OK && g_pids) {
+        std::printf("%lu\n", static_cast<unsigned long>(pid));
+    } else if (r.status == WK_OK) {
+        std::printf("Process %lu exists.\n", static_cast<unsigned long>(pid));
+    } else if (r.status == WK_ERR_PERMISSION) {
+        std::fprintf(stderr, "Process %lu exists, but this account can't open it (win32 error %lu).\n",
+                     static_cast<unsigned long>(pid), static_cast<unsigned long>(r.win32_error));
+    } else {
+        print_result(p, 0, pid);
+    }
+    return exit_for(r.status);
 }
 
 struct NamedCheck {
@@ -715,6 +785,9 @@ int run_explain(uint32_t pid, wk_signal asked, const wk_options& opts) {
     const wk_signal sig = (e.notes & WK_NOTE_SENT_BREAK) != 0 ? WK_SIGBREAK : asked;
     const NamedCheck checks[] = {
         {"kernel32", e.kernel32}, {"helper", e.helper}, {"window", e.window}, {"terminate", e.terminate}};
+    if (g_quiet) {
+        return exit_for(e.status);
+    }
     if (g_json) {
         print_explained_json(e, asked, pid, sig, checks);
         return exit_for(e.status);
@@ -795,7 +868,7 @@ void enable_debug_privilege() {
 /* --json for --tree and --descendants-only; returns code. list_status is about listing the tree, as in the packages. */
 int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened,
                 std::span<const wk_process_result> entries) {
-    if (!g_json) {
+    if (!g_json || g_quiet) {
         return code;
     }
     const wk_status listed = list_status == WK_OK || list_status == WK_ERR_NO_SUCH_PROCESS ||
@@ -862,6 +935,9 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
     int code = exit_for(r.status);
     if (wk_succeeded(r.status) && wait_requested) {
         code = r.exited == 1 ? kOk : kStillRunning;
+    }
+    if (g_quiet) {
+        return code;
     }
     if (g_json) {
         std::printf("{\"ok\":%s,\"requested\":%s,\"service\":", json_bool(wk_succeeded(r.status)),
@@ -1115,7 +1191,7 @@ int report_single(const wk_process_result& result, uint32_t pid, wk_signal sig, 
                          wk_status_string(result.status));
         }
     }
-    if (g_json) {
+    if (g_json && !g_quiet) {
         std::printf("{");
         print_json_fields(result, sig);
         std::printf("}%s", g_json_end);
@@ -1191,6 +1267,9 @@ void print_search_json(const char* status, wk_signal sig, uint32_t unopened, con
 
 /* Why nothing was sent, when the library refused the search or the PIDs (WK_ERR_PROTECTED_MATCH and the like). */
 int refuse(wk_status status, wk_signal sig, bool by_environment = false) {
+    if (g_quiet) {
+        return exit_for(status);
+    }
     if (g_json) {
         print_search_json(status_key(status), sig, 0, {});
         std::printf("],\"ok\":false}\n");
@@ -1337,6 +1416,9 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
             }
         }
         if (status == WK_ERR_SEVERAL_MATCHES) {
+            if (g_quiet) {
+                return kRefused;
+            }
             if (g_json) {
                 print_search_json("several-matches", how.sig, unopened, pids);
                 std::printf("],\"ok\":false}\n");
@@ -1354,6 +1436,9 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         }
         if (pids.empty()) {
             const int code = unopened != 0 ? kPermission : kNoSuchProcess;
+            if (g_quiet) {
+                return code;
+            }
             if (g_json) {
                 print_search_json(unopened != 0 ? "permission" : "no-such-process", how.sig, unopened, pids);
                 std::printf("],\"ok\":false}\n");
@@ -1377,17 +1462,18 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
         }
         code = kPermission;
     }
-    if (g_json) {
+    const bool json = g_json && !g_quiet;
+    if (json) {
         print_search_json("ok", how.sig, unopened, pids);
         g_json_end = "";
     }
     for (std::size_t i = 0; i < pids.size(); ++i) {
-        if (g_json && i != 0) {
+        if (json && i != 0) {
             std::printf(",");
         }
         const int one =
             sent           ? report_match(sent.get()[i], how.sig, how.wait_requested, how.wait_ms, how.force_after_ms)
-            : how.sig == 0 ? run_exists(pids[i])
+            : how.sig == 0 ? run_exists(pids[i], handles[i])
             : how.tree || how.children
                 ? run_tree(pids[i], handles[i], how.sig, how.opts, how.tree, how.end_prompt, how.wait_requested,
                            how.wait_ms, how.force_after_ms)
@@ -1400,7 +1486,7 @@ int run_many(const Search* search, bool all, bool allow_unknown, const Sending& 
     if (code == kOk && !sent_ok) {
         code = kStillRunning;
     }
-    if (g_json) {
+    if (json) {
         g_json_end = "\n";
         std::printf("],\"ok\":%s}\n", json_bool(code == kOk));
     }
@@ -1414,6 +1500,8 @@ namespace {
 
 /* The command line, its arguments in UTF-8 on Windows (see wmain). */
 int run(int argc, char* argv[]) {
+    g_quiet = false; /* the npm addon runs it more than once in a process */
+    g_pids = false;
     if (argc == 1) {
         std::fprintf(stderr, "Not enough argument. Use -h for help.\n");
         return kUsage;
@@ -1604,6 +1692,14 @@ int run(int argc, char* argv[]) {
             g_json = true;
             continue;
         }
+        if (std::strcmp(arg, "--pids") == 0) {
+            g_pids = true;
+            continue;
+        }
+        if (std::strcmp(arg, "--quiet") == 0) {
+            g_quiet = true;
+            continue;
+        }
         if (std::strncmp(arg, "--", 2) == 0) { /* every signal name has one dash */
             std::fprintf(stderr, "Unknown option %s. A value goes after =, as in --wait=5000. Use -h for help.\n", arg);
             return kUsage;
@@ -1681,6 +1777,17 @@ int run(int argc, char* argv[]) {
         return kUsage;
     }
 
+    if (g_quiet && (g_json || g_pids)) {
+        std::fprintf(stderr, "--quiet prints no result: not with --json or --pids. Use -h for help.\n");
+        return kUsage;
+    }
+    if (g_pids && (g_json || signal != 0 || !search)) {
+        std::fprintf(stderr, "--pids lists what a search finds: only with -0 and a search, and not with --json, which "
+                             "has the pids in \"matches\". Use -h for help.\n");
+        return kUsage;
+    }
+    g_json = g_json || g_quiet;
+
 #if defined(_WIN32)
     /* Once, before anything is opened: a retry after a refusal could send twice with --tree. For -0 too, so that it
        says "can't be opened" only of a process a send couldn't open either. */
@@ -1692,7 +1799,7 @@ int run(int argc, char* argv[]) {
             helper_timeout_ms != 0 || methods != WK_METHOD_DEFAULT ||
             (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0 || search || all || allow_unknown) {
             std::fprintf(stderr, "--service takes no signal or pid, and of the options only --wait, --force-after, "
-                                 "--ctrl-c-exit-code, --trace and --json. Use -h for help.\n");
+                                 "--ctrl-c-exit-code, --trace, --json and --quiet. Use -h for help.\n");
             return kUsage;
         }
         /* As wk_stop_service checks its wait: for WK_SIGTERM, with no options. */
@@ -1741,8 +1848,8 @@ int run(int argc, char* argv[]) {
     if (*signal == 0) {
         if (tree || children || end_prompt || close_end_ms != 0 || helper_timeout_ms != 0 || wait_requested ||
             force_after_ms >= 0 || methods != WK_METHOD_DEFAULT || flags != 0) {
-            std::fprintf(stderr, "-0 only checks that the process exists: no option but --json goes with it. "
-                                 "Use -h for help.\n");
+            std::fprintf(stderr, "-0 only checks that the process exists: no option but --json, --quiet and --pids "
+                                 "goes with it. Use -h for help.\n");
             return kUsage;
         }
         if (!many) {

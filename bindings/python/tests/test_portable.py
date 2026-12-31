@@ -1650,6 +1650,14 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
     assert main(["-0", "--json", "--all", "--name=a.exe"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert (data["signal"], data["matches"], [r["pid"] for r in data["results"]]) == ("0", [8, 12], [8, 12])
+    assert main(["-0", "--pids", "--all", "--name=a.exe"]) == 0
+    assert tuple(capsys.readouterr()) == ("8\n12\n", "")
+    for args, code in ((["--all"], 0), ([], 9)):
+        assert main(["-0", "--quiet", "--name=a.exe", *args]) == code
+        assert tuple(capsys.readouterr()) == ("", ""), "--quiet"
+    for args in (["-0", "--pids", "8"], ["-SIGINT", "--pids", "--name=a.exe"], ["-0", "--quiet", "--json", "8"]):
+        assert main(args) == 1
+        assert "not with --json" in capsys.readouterr().err
     assert all(p.closed for p in held)
     assert main(["-SIGINT", "--tree", "--all", "--name=a.exe"]) == 0
     assert trees == [8, 12]

@@ -99,7 +99,7 @@ Options:
   -SIGKILL | -9      forced kill (TerminateProcess; needs --allow-terminate)
   -0                 nothing is sent: exit 0 if the process exists, 3 if not, 4 if it
                      exists but this account can't open it, 7 if opening it failed
-                     otherwise. Only --json goes with it
+                     otherwise. Only --json, --quiet and --pids go with it
   -s NAME            the signal by name, as POSIX kill takes it: -s INT, -s SIGINT,
                      or -s 0. Names go in any case, with or without SIG: -INT, -int
   --method=LIST      methods to try: helper, kernel32, window, terminate.
@@ -185,6 +185,11 @@ Options:
   --json             print the result as one JSON object, for scripts; the exit
                      code is the same. "signal" is the one asked for: SIGINT, with
                      "sent_break": true, when Ctrl+Break went instead
+  --pids             with -0 and a search: print only the pids found, one per line.
+                     Errors still go to stderr. Several still need --all
+  --quiet            print no result and no error of a send or a search: only the exit
+                     code tells. Usage errors and --trace still go to stderr. Not
+                     with --json or --pids
 MS is milliseconds, or a whole number with a unit: 500ms, 30s, 5m
 A process started in a new process group without a console of its own (and
 anything it starts) ignores Ctrl+C: it is delivered and reported sent, but
@@ -405,13 +410,13 @@ def _report_wait(result: KillResult, wait_ms: int, force_after_ms: int | None) -
         print(f"Process {result.pid} is still running after {wait_ms} ms.")
 
 
-def _run_exists(pid: int, as_json: bool) -> int:
-    """-0: whether the process exists; nothing is sent."""
+def _run_exists(pid: int, as_json: bool, pids_only: bool = False) -> int:
+    """-0: whether the process exists; nothing is sent. `pids_only`: --pids, its PID alone."""
     result = dataclasses.replace(kill(pid, 0, reject=False), signal="0", method=None)
     if as_json:
         print(_json(result, result.ok))
     elif result.ok:
-        print(f"Process {pid} exists.")
+        print(pid if pids_only else f"Process {pid} exists.")
     elif result.status == "permission":
         print(
             f"Process {pid} exists, but this account can't open it (win32 error {result.win32_error}).", file=sys.stderr
@@ -697,6 +702,7 @@ def _run_many(
     force_after_ms: int | None,
     options: dict[str, object],
     as_json: bool,
+    pids_only: bool,
 ) -> int:
     """A search, or (search None) PIDs from stdin: the processes, then the signal to each as to one PID. Returns the
     exit code: as --tree's, the first failure's, or 0."""
@@ -756,7 +762,7 @@ def _run_many(
                 if sent is not None:
                     one = _report_match(sent.processes[i], wait_ms, force_after_ms, as_json)
                 elif sig == "0":
-                    one = _run_exists(pid, as_json)
+                    one = _run_exists(pid, as_json, pids_only)
                 elif tree or children:
                     one = _run_tree(pid, sig, tree, wait_ms, force_after_ms, dict(options), as_json)
                 else:
@@ -958,7 +964,7 @@ def _main(argv: Sequence[str] | None) -> int:
     force_after_ms: int | None = None
     close_end_ms = 0
     helper_timeout_ms = 0
-    tree = children = as_json = explain = False
+    tree = children = as_json = explain = pids_only = quiet = False
     service: str | None = None
     search: dict[str, Any] = dict.fromkeys(
         ("name", "path", "directory", "command_line", "port", "env_name", "env_value")
@@ -1047,6 +1053,10 @@ def _main(argv: Sequence[str] | None) -> int:
             options["trace"] = True
         elif arg == "--json":
             as_json = True
+        elif arg == "--pids":
+            pids_only = True
+        elif arg == "--quiet":
+            quiet = True
         elif arg.startswith("--"):  # every signal name has one dash
             return _usage(f"Unknown option {arg}. A value goes after =, as in --wait=5000.")
         elif arg.startswith("-") and arg != "-":  # - alone: PIDs from stdin, in place of the PID
@@ -1095,6 +1105,16 @@ def _main(argv: Sequence[str] | None) -> int:
         return _usage("--all is for a search: --name, --port, --path, --directory, --command-line or --env.")
     if allow_unknown and not searching and not from_stdin:
         return _usage("--allow-unknown-ancestors is for a search or pids from stdin (-).")
+    if quiet and (as_json or pids_only):
+        return _usage("--quiet prints no result: not with --json or --pids.")
+    if pids_only and (as_json or sig != "0" or not searching):
+        return _usage(
+            "--pids lists what a search finds: only with -0 and a search, and not with --json, which has the pids in "
+            '"matches".'
+        )
+    if quiet:  # as --json, whose text is for usage errors only, with the JSON dropped
+        with contextlib.redirect_stdout(io.StringIO()):
+            return _main(["--json" if arg == "--quiet" else arg for arg in args])
     if service is not None:
         allowed = {"allow_terminate", "trace", "ctrl_c_exit_code"}
         if (
@@ -1112,7 +1132,7 @@ def _main(argv: Sequence[str] | None) -> int:
         ):
             return _usage(
                 "--service takes no signal or pid, and of the options only --wait, --force-after, "
-                "--ctrl-c-exit-code, --trace and --json."
+                "--ctrl-c-exit-code, --trace, --json and --quiet."
             )
         # As wk_stop_service checks its wait: for SIGTERM, with no options.
         problem, wait_ms = _check_options("SIGTERM", {}, 0, wait_ms, force_after_ms, False, False)
@@ -1149,7 +1169,7 @@ def _main(argv: Sequence[str] | None) -> int:
         or set(options) - {"allow_terminate"}
         or options["allow_terminate"]
     ):
-        return _usage("-0 only checks that the process exists: no option but --json goes with it.")
+        return _usage("-0 only checks that the process exists: no option but --json, --quiet and --pids goes with it.")
     if tree and children:
         return _usage("--tree and --descendants-only can't be used together.")
     if sig != "0":  # -0 takes no option (checked above), and is no signal of the library's
@@ -1179,6 +1199,7 @@ def _main(argv: Sequence[str] | None) -> int:
             force_after_ms,
             options,
             as_json,
+            pids_only,
         )
     if explain:
         return _run_explain(pid, sig, options, as_json)
