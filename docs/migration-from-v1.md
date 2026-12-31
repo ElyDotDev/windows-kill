@@ -111,6 +111,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `--helper-timeout=MS` | Wait up to MS (default 10000, at most 3600000) for a helper process, then end it and exit 7 |
 | `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running. MS, here and in the other options, is milliseconds, or since 4.0.0-beta.26 a whole number with a unit: `500ms`, `30s`, `5m` |
 | `--force-after=MS` | End the process (TerminateProcess) if it's still running MS after the signal; only if the signal got through, so it's no fallback for a signal that couldn't be sent |
+| `--escalate=STEPS` | Instead of a signal: several in turn, each with a wait, as in `--escalate=INT:2s,BREAK:3s,KILL --allow-terminate` (since 4.0.0-beta.26) |
 | `--ctrl-c-exit-code` | End a process with exit code 0xC000013A, as Ctrl+C does, instead of 1 |
 | `--tree`, `--descendants-only` | Signal the process and all its descendants, deepest first, each on its own; or the descendants only |
 | `--end-batch-prompt` | With a tree: end a `cmd.exe` that asks "Terminate batch job (Y/N)?". It watches within `--wait` (which `--force-after` sets), or for 5 seconds without one; a child that ends later leaves its shell at the prompt. It can't see the prompt, so it also ends an interactive `cmd.exe` whose child ended by Ctrl+C |

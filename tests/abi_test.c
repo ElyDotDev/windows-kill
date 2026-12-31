@@ -203,6 +203,11 @@ FROZEN(offsetof(wk_process_details, started) == 24);
 FROZEN(offsetof(wk_process_details, exited) == 32);
 FROZEN(offsetof(wk_process_details, path_size) == 36);
 FROZEN(WK_SESSION_UNKNOWN == 0xFFFFFFFFu);
+/* wk_escalate, added in 4.0.0-beta.26. */
+FROZEN(sizeof(wk_step) == 8);
+FROZEN(offsetof(wk_step, sig) == 0);
+FROZEN(offsetof(wk_step, wait_ms) == 4);
+FROZEN(WK_MAX_STEPS == 16u);
 
 int main(void) {
 #if defined(_WIN32)
@@ -249,6 +254,7 @@ int main(void) {
         "wk_get_process_details",
         "wk_open_process",
         "wk_wait_handles",
+        "wk_escalate",
     };
     /* A call, so the import is kept and the DLL is loaded (a static build has none to look up). */
     if (wk_version() != WK_VERSION) {

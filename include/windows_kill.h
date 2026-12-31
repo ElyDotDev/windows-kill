@@ -1261,7 +1261,7 @@ WK_API wk_status WK_CALL wk_send_tree_handle(void* process, wk_signal sig, const
                                              const wk_wait_options* wait, wk_cancel* cancel,
                                              wk_process_result** entries, wk_tree_result* result);
 
-/* Frees an array wk_send_tree, wk_send_tree_handle or wk_send_matching returned. NULL is ignored. */
+/* Frees an array wk_send_tree, wk_send_tree_handle, wk_send_matching or wk_escalate returned. NULL is ignored. */
 WK_API void WK_CALL wk_free_results(wk_process_result* entries);
 
 /*
@@ -1292,6 +1292,66 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
 WK_API wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const wk_options* opts,
                                           const wk_wait_options* wait, wk_cancel* cancel, wk_process_result** entries,
                                           wk_tree_result* result);
+
+/* One step of wk_escalate: a signal, then how long the processes have to exit before the next step. It never grows.
+   Added in 4.0.0-beta.26. */
+typedef struct wk_step {
+    wk_signal sig;
+    uint32_t wait_ms; /* 0 to WK_MAX_WAIT; not WK_NO_WAIT */
+} wk_step;
+
+/* The most steps wk_escalate takes. Added in 4.0.0-beta.26. */
+#define WK_MAX_STEPS 16u
+
+/*
+ * Several signals in turn to the same held processes, each with a wait: "Ctrl+C, 2 s, Ctrl+Break, 3 s, then end it",
+ * what the command line's --escalate does. Added in 4.0.0-beta.26.
+ *
+ * `handles`: `count` (at least 1) process handles, such as wk_open_process, wk_open_matching or your own give. They are
+ * not closed. They need the rights wk_send_wait_handle's does. With `call` WK_FOR_SEND, those processes; with
+ * WK_FOR_TREE, the tree of each, listed once before the first step as wk_send_tree lists it, and `tree_flags` as in
+ * wk_wait_options (0 for WK_FOR_SEND). A process given twice, or in two of the trees, counts once.
+ *
+ * Each of the `step_count` steps (1 to WK_MAX_STEPS):
+ *   - Its signal goes to every process that is still running, as wk_send_handle sends it with `opts`. A signal can be
+ * in several steps: many programs stop at once on a second Ctrl+C.
+ *   - Then one wait for all of them, up to wait_ms from the step's last send. It ends early once all have exited, and
+ *     then no later step is run.
+ *   - A send that fails (WK_ERR_NOT_ATTACHED, say) is in that step's result, and the next step still goes to that
+ *     process. A step whose signal reached no process doesn't wait. A send whose outcome isn't known (WK_ERR_SYSTEM
+ *     with method_used set) counts as one that reached it.
+ *   - In a tree, a cmd.exe with children is skipped by the WK_SIGINT and WK_SIGBREAK steps, all of them, and waited for
+ *     (see wk_send_tree; with WK_TREE_END_BATCH_PROMPT, each step's wait watches for its batch prompt). Any other step
+ *     goes to it too: so a WK_SIGKILL step ends one that is left at the prompt.
+ *
+ * WK_SIGKILL can only be the last step, and needs WK_FLAG_ALLOW_TERMINATE and, in a list of methods,
+ * WK_METHOD_TERMINATE: without them the call is refused before the first signal. In a tree it also ends the children
+ * started since the listing, as in wk_send_tree. opts' close_end_ms must be 0.
+ *
+ * Results: *entries gets an array of result->count rows, one per process, of `step_count` results each, so step s of
+ * process i is at (i * step_count + s) * entry_size bytes. Free it with wk_free_results. The order is the handles', or
+ * for trees each one's as wk_send_tree gives it. Of each result:
+ *   - struct_size 0: the step wasn't run for that process, as it had exited (or, for a child started later, wasn't
+ *     there yet), or a cancel came first. All of the result is 0 then.
+ *   - Otherwise it is the step's send, as in wk_send_tree, with exited 1 if the process exited before the next step,
+ *     else 0, also when the send failed. WK_ERR_NO_SUCH_PROCESS, with exited -1, is only for one that had exited before
+ *     the first step. forced is 1 where a WK_SIGKILL step ended it.
+ *   - So the last result that was run is the process's outcome: exited 1 there says which step's signal, or its wait,
+ *     it exited after.
+ * result is filled as by wk_send_tree, but for ok: 1 when every process has exited and none is unopened, whatever
+ * became of the single sends. The array is allocated before anything is sent.
+ *
+ * A cancel ends the wait that is running, and no later step is run; a step that has begun goes to every process. Set
+ * before the first send, it is WK_ERR_CANCELLED.
+ *
+ * Returns result->status: WK_OK once the first step was run; WK_ERR_NO_SUCH_PROCESS for trees with
+ * WK_TREE_DESCENDANTS_ONLY and no descendants; WK_ERR_INVALID_ARGUMENT, with nothing sent, for the rules above, the
+ * ones wk_check_options tells for a step's signal, and a handle that is NULL, INVALID_HANDLE_VALUE, not a process's,
+ * without the rights, or the calling process's; WK_ERR_SYSTEM if the processes can't be listed, and off Windows.
+ */
+WK_API wk_status WK_CALL wk_escalate(void* const* handles, uint32_t count, const wk_step* steps, uint32_t step_count,
+                                     const wk_options* opts, uint32_t call, uint32_t tree_flags, wk_cancel* cancel,
+                                     wk_process_result** entries, wk_tree_result* result);
 
 /*
  * Stops a Windows service through the Service Control Manager, as `sc stop` does: SERVICE_CONTROL_STOP to the

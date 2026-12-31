@@ -138,6 +138,17 @@ On Linux, `pkill` and `pgrep` (procps-ng) find processes by a pattern. windows-k
 
 Without `--all`, several matches are refused, with their PIDs, and nothing is sent; `pkill` signals them all. windows-kill also searches by what they don't: `--port`, `--path`, `--directory` and `--env` ([By name, port or folder](../README.md#by-name-port-or-folder)).
 
+## timeout, systemd and docker stop
+
+On Linux, "ask, wait, then kill" is built into several tools. `--escalate` is the same for a process that already runs (since 4.0.0-beta.26):
+
+| Elsewhere | windows-kill | The difference |
+| --- | --- | --- |
+| `timeout -s INT -k 5 60 app` | `--escalate=INT:5s,KILL --allow-terminate 4320` | `timeout` starts the program and counts its 60 seconds too; windows-kill signals one that runs. |
+| systemd's `KillSignal=SIGINT`, `TimeoutStopSec=30`, then `SIGKILL` | `--escalate=INT:30s,KILL --allow-terminate --tree 4320` | systemd signals the unit's whole control group; `--tree` takes the process and its descendants. For a Windows service, use `--service`. |
+| `docker stop -t 10` | `--escalate=TERM:10s,KILL --allow-terminate 4320` | `TERM` closes windows, or gives a console program its close event; `INT` is often the better first step. |
+| `kill -INT 4320; sleep 2; kill -QUIT 4320; sleep 3; kill -KILL 4320` | `--escalate=INT:2s,BREAK:3s,KILL --allow-terminate 4320` | The next step comes as soon as the time is up, none once the process has exited, and a reused PID is never hit. |
+
 ## killport
 
 [killport](https://github.com/jkfran/killport) 2.0.4 (Rust) ends the processes listening on a port. It takes a signal (`-s`, `SIGKILL` by default), but on Windows it ignores it and calls TerminateProcess ([`src/windows.rs`](https://github.com/jkfran/killport/blob/v2.0.4/src/windows.rs)), so `-s sigint` ends the program at once too. windows-kill's command line looks up the port too (`windows-kill -SIGINT --port=3000`, since 4.0.0-beta.22), and sends the signal you asked for; since 4.0.0-beta.24 every package has the search too (`find` and `kill_matching`, in its own naming).

@@ -104,6 +104,10 @@ class _TreeResult(ctypes.Structure):
     ]
 
 
+class _Step(ctypes.Structure):
+    _fields_ = [("sig", ctypes.c_int32), ("wait_ms", ctypes.c_uint32)]
+
+
 class _Match(ctypes.Structure):
     _fields_ = [
         ("struct_size", ctypes.c_uint32),
@@ -199,6 +203,17 @@ class TreeOutcome:
     unopened: int = 0
     entries: list[Outcome] = field(default_factory=list)
     ok: bool = False  # the library's wk_tree_result.ok
+
+
+@dataclass
+class Escalation:
+    """What wk_escalate did."""
+
+    status: int = WK_OK
+    win32_error: int = 0
+    unopened: int = 0
+    processes: list[list[tuple[int, Outcome]]] = field(default_factory=list)
+    """Per process, the steps run for it: (the step's index, its outcome). Never empty."""
 
 
 class _Library:
@@ -312,6 +327,20 @@ class _Library:
         self.wait_handles = dll.wk_wait_handles
         self.wait_handles.argtypes = [ctypes.POINTER(handle), u32, u32, handle, ctypes.POINTER(i32)]
         self.wait_handles.restype = i32
+        self.escalate = dll.wk_escalate
+        self.escalate.argtypes = [
+            ctypes.POINTER(handle),
+            u32,
+            ctypes.POINTER(_Step),
+            u32,
+            ctypes.POINTER(_Options),
+            u32,
+            u32,
+            handle,
+            ctypes.POINTER(ctypes.POINTER(_ProcessResult)),
+            ctypes.POINTER(_TreeResult),
+        ]
+        self.escalate.restype = i32
         self.explain = dll.wk_explain
         self.explain.argtypes = [u32, i32, ctypes.POINTER(_Options), ctypes.POINTER(Explanation)]
         self.explain.restype = i32
@@ -515,6 +544,44 @@ def wait_handles(handles: list[int], wait_ms: int, cancel: Cancel | None = None)
     native = cancel.native if cancel is not None else None
     library().wait_handles((ctypes.c_void_p * len(handles))(*handles), len(handles), wait_ms, native, exited)
     return [e == 1 for e in exited]
+
+
+def escalate(
+    handles: list[int],
+    steps: list[tuple[int, int]],
+    methods: int,
+    flags: int,
+    tree: bool,
+    tree_flags: int,
+    cancel: Cancel | None = None,
+) -> Escalation:
+    """wk_escalate: each step's signal (sig, wait_ms) to the processes still running, or to their trees, then one wait
+    for all of them."""
+    lib = library()
+    opts = _options(methods, flags, 0)
+    native = cancel.native if cancel is not None else None
+    entries = ctypes.POINTER(_ProcessResult)()
+    result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
+    try:  # the call inside: an interrupt as it returns must not leak the array it filled in
+        lib.escalate(
+            (ctypes.c_void_p * len(handles))(*handles),
+            len(handles),
+            (_Step * len(steps))(*(_Step(sig, wait_ms) for sig, wait_ms in steps)),
+            len(steps),
+            ctypes.byref(opts),
+            1 if tree else 0,  # WK_FOR_TREE, WK_FOR_SEND
+            tree_flags,
+            native,
+            ctypes.byref(entries),
+            ctypes.byref(result),
+        )
+        out = Escalation(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
+        for i in range(result.count):
+            row = [entries[i * len(steps) + s] for s in range(len(steps))]
+            out.processes.append([(s, _outcome(r)) for s, r in enumerate(row) if r.struct_size])  # 0: not run
+    finally:
+        lib.free_results(entries)
+    return out
 
 
 def process_details(handle: int) -> tuple[int, ProcessDetails, str | None]:

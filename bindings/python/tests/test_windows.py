@@ -506,6 +506,46 @@ def test_the_command_forces_a_process_that_stays(pids: list[int]) -> None:
     assert (result["ok"], result["forced"], result["exited"]) == (True, True, True)
 
 
+def escalate(*args: str, code: int = 0) -> dict[str, object]:
+    done = subprocess.run(
+        [sys.executable, "-m", "windows_kill", "--allow-terminate", "--json", *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == code, (done.stdout, done.stderr)
+    return dict(json.loads(done.stdout))
+
+
+def test_the_command_escalates_to_a_break(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    result = escalate("--escalate=INT:300", str(pid), code=8)
+    assert (result["ok"], result["exited"], result["ended_by"]) == (True, False, None)
+    result = escalate("--escalate=INT:300ms,BREAK:15s,KILL", str(pid))
+    assert (result["signal"], result["ended_by"], result["exited"], result["forced"]) == (
+        "SIGBREAK",
+        "SIGBREAK",
+        True,
+        False,
+    )
+    steps = result["steps"]
+    assert isinstance(steps, list)
+    assert [(s["signal"], s["ok"], s["exited"]) for s in steps] == [("SIGINT", True, False), ("SIGBREAK", True, True)]
+    assert escalate("--escalate=INT:300", str(pid), code=3)["steps"] == []
+
+
+def test_the_command_escalates_on_a_tree(pids: list[int]) -> None:
+    _, started, log = start_child(depth=1)
+    pids.extend(started)
+    result = escalate("--escalate=INT:15s,BREAK:15s,KILL", "--tree", str(started[1]))
+    assert (result["ok"], result["list_status"], result["signal"]) == (True, "ok", "SIGINT")
+    processes = result["processes"]
+    assert isinstance(processes, list)
+    assert [(p["pid"], p["ended_by"], len(p["steps"])) for p in processes] == [(p, "SIGINT", 1) for p in started]
+    assert sorted(logged(log)) == sorted(f"{p} SIGINT" for p in started)
+
+
 def test_stop_service_of_a_missing_service() -> None:
     with pytest.raises(wk.WindowsKillError) as raised:
         wk.stop_service("wk-no-such-service-here")

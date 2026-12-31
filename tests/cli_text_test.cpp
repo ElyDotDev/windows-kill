@@ -3,7 +3,9 @@
  * couldn't look for later children), SIGTERM's failure for a window in another session (WK_REASON_OTHER_SESSION, which
  * needs a second Windows session), and, with the argument "service", a service stop whose wait failed after its
  * process was ended at --force-after; with "match x", a search's match that exited before its signal. CTest compares
- * the output. With "read the times", it checks parse_ms instead, and the exit code says whether it passed.
+ * the output. With "escalate x y z [json]", --escalate's text or JSON for made-up steps, which Python's
+ * test_the_command_reports_an_escalation has too. With "read the times", it checks parse_ms instead, and the exit code
+ * says whether it passed.
  */
 #define main wk_cli_main
 #define wmain wk_cli_wmain
@@ -75,7 +77,54 @@ int check_times() {
     return wrong;
 }
 
+/* A step's result: struct_size 0, "not run", unless it is made here. */
+wk_process_result ran(uint32_t pid, wk_status status, int32_t exited) {
+    wk_process_result r{};
+    r.struct_size = sizeof(r);
+    r.pid = pid;
+    r.status = status;
+    r.method_used = wk_succeeded(status) ? WK_METHOD_KERNEL32_LOOKUP : 0;
+    r.exited = exited;
+    return r;
+}
+
+/* --escalate=INT:2s,BREAK:3s,KILL's report of seven processes, with each one's exit code. */
+void print_escalated() {
+    const std::vector<wk_step> steps{{WK_SIGINT, 2000}, {WK_SIGBREAK, 3000}, {WK_SIGKILL, 5000}};
+    wk_process_result cmd = ran(24, WK_OK, 0);
+    cmd.skipped = 1;
+    cmd.method_used = 0;
+    wk_process_result killed = ran(24, WK_OK, 1);
+    killed.method_used = WK_METHOD_TERMINATE;
+    killed.forced = 1;
+    wk_process_result late = killed;
+    late.pid = 28;
+    const std::vector<std::vector<wk_process_result>> processes{
+        {ran(8, WK_OK, 1), {}, {}},                               /* exits on the first */
+        {ran(12, WK_OK, 0), ran(12, WK_OK, 1), {}},               /* on the second */
+        {ran(16, WK_ERR_NOT_ATTACHED, 0), ran(16, WK_OK, 0), {}}, /* cancelled before the third: still there */
+        {ran(20, WK_OK, 0), ran(20, WK_OK, 0), ran(20, WK_ERR_PERMISSION, 0)}, /* the last one fails */
+        {cmd, cmd, killed},                                                    /* a cmd.exe, skipped until KILL */
+        {{}, {}, late},                                                        /* started during the call */
+        {ran(32, WK_ERR_NO_SUCH_PROCESS, -1), {}, {}},                         /* gone before the first */
+    };
+    for (const auto& results : processes) {
+        const Escalated e{results, steps};
+        const int code = report_escalated(e, true);
+        if (g_json) {
+            print_json_escalated(e);
+            std::printf("\n");
+        }
+        std::printf("code %d\n", code);
+    }
+}
+
 int main(int argc, char** /*argv*/) {
+    if (argc > 4) {
+        g_json = argc > 5;
+        print_escalated();
+        return 0;
+    }
     if (argc > 3) {
         return check_times() == 0 ? 0 : 1;
     }

@@ -488,6 +488,37 @@ void test_one_wait(const std::wstring& tag, const std::wstring& gui_child) {
     }
 }
 
+/*
+ * --escalate with a search: each step to every match, then one wait for them all. The targets have no window, so TERM
+ * can't be sent (recorded, and the next step at once); BREAK ends them, and KILL is never needed.
+ */
+void test_escalate(const std::wstring& tag) {
+    const std::wstring name = L"wks" + tag + L".exe";
+    const std::wstring exe = copy_of_self(g_dir + L"\\steps", name);
+    CHECK(!exe.empty());
+    Target a;
+    Target b;
+    CHECK(start_target(exe, L"", a, false, CREATE_NO_WINDOW) && start_target(exe, L"", b, false, CREATE_NO_WINDOW));
+    std::string out;
+    const std::wstring steps = L"--escalate=TERM:20s,BREAK:15s,KILL --allow-terminate --name=" + name;
+    CHECK(run_cli(steps, out) == 9 && has(out, "2 processes match") && running(a) && running(b));
+    const ULONGLONG began = GetTickCount64();
+    CHECK(run_cli(steps + L" --all --json", out) == 0 && has(out, "],\"ok\":true}"));
+    CHECK(GetTickCount64() - began < 18000);
+    CHECK(ended(a) && ended(b));
+    CHECK(has(out, "\"signal\":\"SIGTERM\"") && has(out, "\"ended_by\":\"SIGBREAK\"") && !has(out, "SIGKILL"));
+    for (const Target& t : {a, b}) {
+        CHECK(has(out, "\"pid\":" + std::to_string(t.pid) + ",\"signal\":\"SIGBREAK\""));
+    }
+
+    /* PIDs from stdin: one that no process has keeps its code, and the other is still ended. */
+    Target c;
+    CHECK(start_target(exe, L"", c));
+    CHECK(run_cli(L"--escalate=KILL --allow-terminate --json -", out, "4294967292 " + std::to_string(c.pid)) == 3 &&
+          has(out, "\"ended_by\":null,\"steps\":[]") && has(out, "],\"ok\":false}"));
+    CHECK(ended(c));
+}
+
 /* Git Bash's bash.exe, or "" without it. */
 std::wstring git_bash() {
     /* ProgramW6432 first: a 32-bit test's ProgramFiles is Program Files (x86). */
@@ -703,6 +734,7 @@ int wmain(int argc, wchar_t* argv[]) {
     test_searches(tag);
     test_exit_wait(tag);
     test_one_wait(tag, argv[3]);
+    test_escalate(tag);
     test_git_bash(tag);
     test_environment(tag, argc >= 5 ? argv[4] : nullptr);
     if (failures != 0) {

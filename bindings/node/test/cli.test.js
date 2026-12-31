@@ -48,6 +48,8 @@ const calls = [
   ['--ok-if-missing', '-SIGINT', N],
   ['--ok-if-missing', '--json', '-SIGINT', N],
   ['--ok-if-missing', '-0', N],
+  ['--escalate=INT:2s,BREAK:3s,KILL', '--allow-terminate', '--json', N],
+  ['--escalate=INT:2s,KILL', N],
   ['--json', '--explain', '-int', N],
   ['--json', '--explain', '-s', 'SigBreak', N],
   ['--json', '-s', '0', N],
