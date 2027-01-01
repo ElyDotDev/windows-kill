@@ -814,8 +814,9 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
         }
     }
 
+    /* `results` only grows in a forced end, which `room` counts: the bound keeps every write inside `array` anyway. */
     bool all_gone = true;
-    for (std::size_t i = 0; i < results.size(); ++i) {
+    for (std::size_t i = 0; i < room && i < results.size(); ++i) {
         unsigned char* const row = array.get() + i * step_count * stride;
         for (std::size_t s = 0; i < n && s + 1 < step_count; ++s) {
             if (const wk_process_result& r = earlier[i * (step_count - 1) + s]; r.struct_size != 0) {
@@ -826,10 +827,10 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             copy_out(results[i], row + (step_count - 1) * stride, stride, WK_PROCESS_RESULT_SIZE_4_0);
         }
         all_gone = all_gone && (results[i].exited == 1 || results[i].status == WK_ERR_NO_SUCH_PROCESS);
+        ++t.count; /* the rows written; 0 until here */
     }
     t.unopened = static_cast<std::uint32_t>(group.unopened.size()); /* with those a look found */
     t.ok = all_gone && t.unopened == 0 ? 1 : 0;                     /* wk_escalate's; the others' is tree_ok */
-    t.count = static_cast<uint32_t>(results.size());
     entries = array.release();
     return t.status = WK_OK;
 }
