@@ -29,6 +29,8 @@
  *   - --escalate: a tree that exits on the first step; one process that ignores Ctrl+C and exits on Ctrl+Break; one
  * that survives both and is ended by KILL; a batch file whose cmd.exe is left at "Terminate batch job (Y/N)?" by the
  *     first step, and is ended by KILL.
+ *   - wk_escalate where the send to a batch file's node fails and one to another node goes through: its wait is over
+ *     once that one has exited, though the skipped cmd.exe runs on.
  *   - With a 32-bit wk_tree_node.exe (optional): --tree on a 32-bit root and child from this tool, and
  *     -SIGSHUTDOWN to a 32-bit node, whose handler must get CTRL_SHUTDOWN_EVENT (the helper's event 4).
  *
@@ -589,6 +591,67 @@ void overlapping_trees_case() {
     release(outer);
 }
 
+/*
+ * wk_escalate with the helper alone, which refuses a console that others are on: the Ctrl+C to a batch file's node
+ * fails, and one to a node with a console of its own goes through. The step is over once that node has exited: the
+ * skipped cmd.exe, which waits for the other, can't hold it to its full time.
+ */
+void stuck_shell_case() {
+    DeleteFileW((g_dir + L"\\stuck.ready").c_str());
+    wchar_t system[MAX_PATH] = {0};
+    GetSystemDirectoryW(system, MAX_PATH);
+    const std::wstring script = g_dir + L"\\stuck.cmd";
+    Child shell;
+    if (!write_ascii(script, L"@echo off\r\n\"" + g_node_exe + L"\" \"" + g_dir + L"\" stuck 0\r\n") ||
+        !launch(std::wstring(system) + L"\\cmd.exe", L"/c \"" + script + L"\"", CREATE_NEW_CONSOLE, shell)) {
+        std::fprintf(stderr, "could not write stuck.cmd or start cmd.exe\n");
+        ++failures;
+        return;
+    }
+    DWORD node_pid = 0;
+    void* node = nullptr;
+    Child alone;
+    const bool ready = read_pid(g_dir + L"\\stuck.ready", kReadyTimeoutMs, node_pid) &&
+                       wk_open_process(node_pid, &node, nullptr) == WK_OK && start_node_with(L"alone", L"", alone);
+    CHECK(ready);
+    if (ready) {
+        Sleep(kSettleMs);
+        void* const roots[2] = {shell.info.hProcess, alone.info.hProcess};
+        const wk_step step{WK_SIGINT, 20000};
+        const wk_options opts{sizeof(wk_options), WK_METHOD_HELPER_ATTACH, 0, 0};
+        wk_process_result* rows = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        t.entry_size = sizeof(wk_process_result);
+        const ULONGLONG began = GetTickCount64();
+        CHECK(wk_escalate(roots, 2, &step, 1, &opts, WK_FOR_TREE, WK_TREE_END_BATCH_PROMPT, nullptr, &rows, &t) ==
+              WK_OK);
+        const ULONGLONG waited = GetTickCount64() - began;
+        std::printf("a skipped cmd.exe over a failed send: count=%u ok=%d in %llu ms\n", t.count, t.ok, waited);
+        CHECK(waited < 15000);
+        CHECK(t.count == 3 && t.ok == 0);
+        if (t.count == 3) { /* the batch file's node, its cmd.exe, the node alone */
+            CHECK(!wk_succeeded(rows[0].status) && rows[0].exited == 0);
+            CHECK(rows[1].skipped == 1 && rows[1].exited == 0 && rows[1].forced == 0);
+            CHECK(wk_succeeded(rows[2].status) && rows[2].exited == 1);
+        }
+        wk_free_results(rows);
+    }
+    if (node != nullptr) { /* this test's own, as the two below */
+        if (const HANDLE end = OpenProcess(PROCESS_TERMINATE, FALSE, node_pid)) {
+            TerminateProcess(end, 1);
+            CloseHandle(end);
+        }
+        wk_close_handles(&node, 1);
+    }
+    for (Child* child : {&shell, &alone}) {
+        if (child->started) {
+            TerminateProcess(child->info.hProcess, 1);
+            release(*child);
+        }
+    }
+}
+
 /* outer.cmd starts a.cmd in the background and runs b.cmd: two batch shells side by side, under a third. */
 void side_by_side_case(const std::wstring& cli) {
     const std::wstring names[] = {L"a", L"b", L"outer"};
@@ -905,6 +968,7 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     side_by_side_case(cli);
     overlapping_trees_case();
+    stuck_shell_case();
     took("batch files");
     force_after_last_send_case(cli);
     took("force after the last send");

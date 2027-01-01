@@ -96,7 +96,7 @@ windows-kill -SIGCLOSE 4320     # console close
 windows-kill -SIGSHUTDOWN 4320  # shutdown event
 windows-kill -SIGTERM 4320 --wait=5s            # ask it to close, wait up to 5 s for it to exit
 windows-kill -SIGINT --force-after=5s 4320       # Ctrl+C; if it's still running 5 s later, end it
-windows-kill --escalate=INT:2s,BREAK:3s,KILL --allow-terminate 4320   # Ctrl+C, then Ctrl+Break, then end it
+windows-kill "--escalate=INT:2s,BREAK:3s,KILL" --allow-terminate 4320   # Ctrl+C, then Ctrl+Break, then end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
 windows-kill -0 --wait=30s 4320 # wait up to 30 s for it to exit: 0 once it has, 8 if it's still running; nothing is sent
@@ -180,14 +180,14 @@ The exit code is the one the send would fail with, 3, 4, 6 or 7 (a system error:
 `--escalate=INT:2s,BREAK:3s,KILL` (since 4.0.0-beta.26) takes the place of the signal: Ctrl+C, then after 2 seconds Ctrl+Break, then after 3 more a forced end, each only if the process is still running. The usual reason is a hung program in CI: a JVM prints a thread dump on Ctrl+Break before it is ended ([recipe](docs/recipes.md#get-a-thread-dump-then-stop-it)).
 
 ```bash
-windows-kill --escalate=INT:2s,BREAK:3s,KILL --allow-terminate 4320
-windows-kill --escalate=INT:10s,INT:5s,CLOSE:5s 4320            # Ctrl+C twice, then the close event; never by force
-windows-kill --escalate=TERM:10s,KILL:10s --allow-terminate --tree 4320
+windows-kill "--escalate=INT:2s,BREAK:3s,KILL" --allow-terminate 4320
+windows-kill "--escalate=INT:10s,INT:5s,CLOSE:5s" 4320          # Ctrl+C twice, then the close event; never by force
+windows-kill "--escalate=TERM:10s,KILL:10s" --allow-terminate --tree 4320
 ```
 
 - **A step is a signal's name and a time,** `INT:2s`: how long the process has to exit before the next step. The time is as for `--wait`: milliseconds or with a unit, from 0 to one hour. Up to 16 steps, and a signal can come twice: many programs stop at once on a second Ctrl+C. `KILL` can only be the last step, needs `--allow-terminate`, and waits 5 seconds for the exit unless told otherwise.
 - **The process is held from before the first signal to the end,** so no step can reach a new process that got the same PID. Once it has exited, nothing more is sent.
-- **A step that can't be sent** (`BREAK` to a program without a console, say) is reported, and the next one is tried at once. That is unlike `--force-after`, which never ends a process the signal didn't reach.
+- **A step that can't be sent** (`BREAK` to a program without a console, say) is reported, and the next step still goes to that process. If the step reached no process, the next one comes at once; if it reached another one (with `--tree`, say), the step's wait for that one comes first. A skipped `cmd.exe` (below) is waited for too, unless the signal couldn't be sent to a process under it. That is unlike `--force-after`, which never ends a process the signal didn't reach.
 - **With `--tree`, `--descendants-only`, a search or PIDs from stdin,** each step goes to every process still running, then there is one wait for them all. The trees are listed once, before the first step. A `cmd.exe` with child processes is skipped by the `INT` and `BREAK` steps ([why](#terminate-batch-job-yn)) and waited for; any other step goes to it, so a last `KILL` ends one left at its question. `--end-batch-prompt` ends it in the step it asks in.
 - **The exit code** is 0 once every process has exited, whatever became of the single steps, and 8 if one is still running. If the last step itself couldn't be sent, it is that failure's code.
 - **`--json`** gives each process its last step's result, with the usual fields (`signal` is that step's), and after them `skipped`, `ended_by` (the signal it exited after, or `null`) and `steps`: the result of every step that was run for it, in order, each with its own `exited`. With several processes, the object around them is that of `--tree` or a search, and its `signal` is the first step's. With a search and `--tree` together, `results` has one entry per process, not one per tree.

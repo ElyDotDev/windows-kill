@@ -66,7 +66,7 @@ The package has the `windows-kill` command: the same command line as `windows-ki
 npx windows-kill@next -SIGINT 1234
 npx windows-kill@next -SIGTERM --wait=5000 --tree 1234
 npx windows-kill@next --json -SIGBREAK 1234
-npx windows-kill@next --escalate=INT:2s,BREAK:3s,KILL --allow-terminate 1234   # one after the other (since 4.0.0-beta.26)
+npx windows-kill@next "--escalate=INT:2s,BREAK:3s,KILL" --allow-terminate 1234   # one after the other; PowerShell needs the quotes (since 4.0.0-beta.26)
 npx windows-kill@next -SIGINT --port=3000 --ok-if-missing   # exit 0, not 3, if nothing listens there (since 4.0.0-beta.26)
 npx windows-kill@next --explain -SIGINT 1234   # what would that do? nothing is sent
 npm exec -- windows-kill@next -SIGINT 1234
