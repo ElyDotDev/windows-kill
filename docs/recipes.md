@@ -464,7 +464,7 @@ HotSpot prints a thread dump to the JVM's console on Ctrl+Break and keeps runnin
 A program that hangs in CI should say where before it is ended. One command asks with Ctrl+C, then with Ctrl+Break, and ends what is left:
 
 ```sh
-windows-kill --escalate=INT:10s,BREAK:5s,KILL --allow-terminate --tree <pid>
+windows-kill "--escalate=INT:10s,BREAK:5s,KILL" --allow-terminate --tree <pid>
 ```
 
 Each step goes only to processes still running, so one that stops on Ctrl+C is never sent the rest. The exit code is 0 once all have exited; `--json` says which step each exited after (`ended_by`).
