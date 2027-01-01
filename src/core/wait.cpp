@@ -395,6 +395,9 @@ wk_status list_group(std::span<const HANDLE> roots, bool tree, std::uint32_t tre
             g.shells.push_back(shell);
             g.untracked.push_back(untracked);
             g.parents.push_back(wk::core::Tree::kTarget);
+        } else { /* a later walk may see a child that started since the earlier one */
+            g.shells[place->second] = g.shells[place->second] || shell;
+            g.untracked[place->second] = g.untracked[place->second] || untracked;
         }
         return place->second;
     };
@@ -650,6 +653,11 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
         }
     };
 
+    /* wk_escalate: a skipped cmd.exe that waits for a process the step's send failed to: watched and looked at, but no
+       reason to go on waiting, unless this call has ended it. */
+    const auto not_waited_for = [&](std::size_t i) {
+        return sends.escalate && results[i].skipped != 0 && results[i].forced == 0 && stuck[i];
+    };
     /*
      * WK_TREE_END_BATCH_PROMPT: a skipped cmd.exe whose every child is in the list (none it couldn't open or
      * that started during the walk) is watched until its children have exited, by `deadline`, then ended if it
@@ -687,7 +695,9 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
                 pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(k));
             }
             const DWORD left = left_until(deadline);
-            if (pending.empty() || left == 0) {
+            if (pending.empty() || left == 0 || std::all_of(waited.begin(), waited.end(), [&](std::size_t i) {
+                    return not_waited_for(i) || WaitForSingleObject(targets[i], 0) == WAIT_OBJECT_0;
+                })) {
                 break;
             }
             cancelled = wait_for(targets[pending.front()], cancel, left < kPromptPollMs ? left : kPromptPollMs) ==
@@ -756,11 +766,14 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             deadline = deadline > grace ? deadline : grace;
         }
         for (std::size_t k = 0; k < waited.size() && !cancelled; ++k) {
+            if (not_waited_for(waited[k])) {
+                continue;
+            }
             const Waited w = wait_for(targets[waited[k]], cancel, left_until(deadline));
             results[waited[k]].exited = w == Waited::Exited ? 1 : 0;
             cancelled = w == Waited::Cancelled;
         }
-        /* A cancel ends the wait, not the answer: the ones it didn't reach say whether they have exited. */
+        /* A cancel ends the wait, not the answer: the ones not waited for say whether they have exited. */
         for (const std::size_t i : waited) {
             if (results[i].exited < 0) {
                 results[i].exited = WaitForSingleObject(targets[i], 0) == WAIT_OBJECT_0 ? 1 : 0;

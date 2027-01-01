@@ -748,6 +748,9 @@ WK_API void WK_CALL wk_set_trace(wk_trace_fn fn, void* context);
  * What a process started is found also when that process exits during the call (since 4.0.0-beta.26);
  * if that can't be told from an unrelated process, it is counted in `unopened`, not left out. What a
  * process that had exited before the call started isn't found: nothing links it to the tree any more.
+ * One gap is left: a process that exits before the call's first snapshot is known only from a list of
+ * start times read just before it. If Windows doesn't give that list, or the process started after it
+ * was read, what that process started is left out, and not counted in `unopened`.
  *
  * A process counts as a child only if its parent PID matches and it started after its parent, and
  * only if a second look, taken once it is held, still shows that parent: a PID reused by an unrelated
@@ -1318,9 +1321,9 @@ typedef struct wk_step {
  *   - Then one wait for all of them, up to wait_ms from the step's last send. It ends early once all have exited, and
  *     then no later step is run.
  *   - A send that fails (WK_ERR_NOT_ATTACHED, say) is in that step's result, and the next step still goes to that
- *     process. A step whose sends all failed doesn't wait. One that skips a cmd.exe (below) does, unless a send to a
- *     process under it failed. A send whose outcome isn't known (WK_ERR_SYSTEM with method_used set) counts as one
- *     that reached it.
+ *     process. A step whose sends all failed doesn't wait. One that skips a cmd.exe (below) waits for it, unless a send
+ *     to a process under it failed: then the step doesn't wait, or go on waiting, for that cmd.exe alone.
+ *   - A send whose outcome isn't known (WK_ERR_SYSTEM with method_used set) counts as one that reached the process.
  *   - In a tree, a cmd.exe with children is skipped by the WK_SIGINT and WK_SIGBREAK steps, all of them, and waited for
  *     (see wk_send_tree; with WK_TREE_END_BATCH_PROMPT, each step's wait watches for its batch prompt). Any other step
  *     goes to it too: so a WK_SIGKILL step ends one that is left at the prompt.
