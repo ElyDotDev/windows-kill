@@ -739,8 +739,8 @@ void force_after_last_send_case() {
     wk::set_trace([&](const wk::trace_event& e) {
         if (e.signal == wk::signal::sigint && e.outcome == wk::trace_outcome::delivered) {
             ++sent;
-            Sleep(10);
             last_send = GetTickCount64();
+            Sleep(10);
         } else if (e.signal == wk::signal::sigkill && first_force == 0) {
             first_force = GetTickCount64();
         }
