@@ -1698,6 +1698,47 @@ def test_allow_critical_reaches_the_search_and_the_send(
     assert main(["--service=x", "--allow-critical"]) == 1
 
 
+@pytest.mark.parametrize("win32_error", [0, 5])
+def test_a_critical_process_is_named_in_the_errors(win32_error: int) -> None:
+    """What kill(), kill_tree() and the command say of one refused for want of allow_critical; 5: it can't be told."""
+    refused = a_result(pid=8, ok=False, status="protected-match", win32_error=win32_error)
+    error = _api._error_for(refused)
+    assert error is not None
+    assert error.code == "ERR_WINDOWS_KILL_PROTECTED_MATCH"
+    assert "allow_critical" in str(error)
+    assert ("can't be read (win32 error 5)" in str(error)) == (win32_error == 5)
+    tree_error = _api._tree_error_for(a_tree("protected-match", 0), True)
+    assert tree_error is not None
+    assert "allow_critical" in str(tree_error)
+    assert "can't list" not in str(tree_error)
+
+
+def test_find_passes_allow_critical_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[bool] = []
+
+    def open_matching(*args: Any) -> tuple[int, list[tuple[int, int]], int]:
+        seen.append(args[-1])
+        return 0, [], 0
+
+    monkeypatch.setattr(_api, "_IS_WINDOWS", True)
+    monkeypatch.setattr(_native, "open_matching", open_matching)
+    assert wk.find(name="a.exe") == []
+    assert wk.find(name="a.exe", allow_critical=True) == []
+    assert seen == [False, True]
+    with pytest.raises(TypeError, match="allow_critical"):
+        wk.find(name="a.exe", allow_critical=1)  # type: ignore[arg-type]
+    match = _native._match("a.exe", None, None, None, None, None, 0, True, True, True)
+    assert match.flags == 0x7, "WK_MATCH_ALL and both WK_MATCH_ALLOW_*"
+
+
+def test_the_command_names_a_critical_process_in_a_tree(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "kill_tree", lambda *args, **options: a_tree("protected-match", 0))
+    assert main(["-SIGINT", "--tree", "8"]) == 9
+    assert "--allow-critical signals it all the same" in capsys.readouterr().err
+
+
 class HeldProcess:
     def __init__(self, pid: int) -> None:
         self.pid: int | None = pid
