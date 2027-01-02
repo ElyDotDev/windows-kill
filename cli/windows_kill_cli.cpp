@@ -20,6 +20,7 @@
  *   --allow-console-wide  allow Ctrl+C / Ctrl+Break to reach every process on the target's console
  *   --allow-end-session  let SIGTERM ask an app with no visible window to close, as installers do
  *   --allow-thread-quit  let SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only)
+ *   --allow-critical   signal a critical system process too (csrss, wininit, services): its end crashes Windows
  *   --break-if-ctrl-c-ignored  with SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C
  *   --wait=MS          after a successful send or request, wait up to MS for the process to exit; with -0, only wait
  *   --force-after=MS   if the process is still running MS after the signal, end it (TerminateProcess)
@@ -52,12 +53,13 @@
  * 5 target not attached to a console; 6 no delivery method succeeded; 7 system error;
  * 8 still running (after --wait, or -SIGCLOSE --close-ends-process could not end it); 9 refused, nothing sent: a
  * search found several processes without --all, or a process found or given is windows-kill itself, one that started
- * it, or PID 0 or 4, or who started it can't be told. A search that finds nothing is 3; with several processes, as with
+ * it, or PID 0 or 4, or who started it can't be told, or a process is a critical system process. A search that finds
+ * nothing is 3; with several processes, as with
  * --tree: 0 only if all got the signal, otherwise the first failure's code. With --tree or
  * --descendants-only: 0 only if every process got the signal (one that exited meanwhile counts), otherwise the
  * first failure's code; --descendants-only with no child processes is 3. With --escalate: 0 only if every process has
  * exited, whatever became of the single sends; otherwise 8, or the last send's own failure. With --explain: the code of
- * a send that is known to fail (3, 4, 6 or 7; whether the target has a console, 5, can't be told without a send),
+ * a send that is known to fail (3, 4, 6, 7 or 9; whether the target has a console, 5, can't be told without a send),
  * otherwise 0.
  *
  * The library is built into this program (no windows_kill.dll), and with WK_SELF_HELPER the program
@@ -336,6 +338,10 @@ void print_help() {
                 "                     Message-only windows don't count; a console program gets its\n"
                 "                     close event instead. Without it, such a program is refused\n"
                 "                     (no-window)\n"
+                "  --allow-critical   signal a critical system process too (csrss, wininit,\n"
+                "                     services): its end crashes Windows. Without it, any signal to\n"
+                "                     one is refused (exit 9), and nothing is sent to a tree or a\n"
+                "                     search's matches if one of them is critical\n"
                 "  --break-if-ctrl-c-ignored  with -SIGINT, send Ctrl+Break instead to a\n"
                 "                     process that ignores Ctrl+C. One without a Ctrl+Break handler\n"
                 "                     is ended at once, with no cleanup; PowerShell stops in its\n"
@@ -389,7 +395,8 @@ void print_help() {
                 "                     on this command line: use a variable that holds no secret\n"
                 "                     Together, a process must match each of these. Several matches\n"
                 "                     are refused (exit 9) unless --all is given. Never windows-kill\n"
-                "                     itself, a program that started it, or PID 0 or 4: if one of\n"
+                "                     itself, a program that started it, or PID 0 or 4, nor a\n"
+                "                     critical system process without --allow-critical: if one of\n"
                 "                     them matches, nothing is sent (exit 9). --command-line and\n"
                 "                     --env skip windows-kill and the programs that started it\n"
                 "                     instead: TEXT is in their command lines, NAME in their\n"
@@ -407,7 +414,7 @@ void print_help() {
                 "  --explain          say what the send would do and why, and send nothing: is the\n"
                 "                     process there, does it ignore Ctrl+C, which methods would be\n"
                 "                     tried. Exit 0 if nothing seen would stop the send, or else the\n"
-                "                     code it would fail with (3, 4, 6 or 7). No promise: the process\n"
+                "                     code it would fail with (3, 4, 6, 7 or 9). No promise: the process\n"
                 "                     can change. --wait, --force-after and --helper-timeout are\n"
                 "                     checked as for the send, then not used. Not with --tree,\n"
                 "                     --descendants-only, --end-batch-prompt, --service, --trace, -0,\n"
@@ -512,6 +519,12 @@ const char* failure_hint(wk_reason reason, wk_signal sig) {
     return nullptr;
 }
 
+/* What a process is that is refused for want of --allow-critical (WK_ERR_PROTECTED_MATCH from a send). */
+const char* critical_text(uint32_t win32_error) {
+    return win32_error == 0 ? "a critical system process, whose end crashes Windows"
+                            : "a process that may be critical to Windows (that can't be read)";
+}
+
 void print_result(const wk_process_result& result, wk_signal asked, unsigned long pid) {
     const wk_signal sig = sent_signal(result, asked);
     if (result.status == WK_REQUESTED) {
@@ -567,6 +580,11 @@ void print_result(const wk_process_result& result, wk_signal asked, unsigned lon
                 std::fprintf(stderr, "Error: no delivery method succeeded: %s (try --trace).\n",
                              wk_reason_string(result.reason));
             }
+            break;
+        case WK_ERR_PROTECTED_MATCH:
+            std::fprintf(
+                stderr, "Error: process %lu is %s. Nothing was sent to it: --allow-critical signals it all the same.\n",
+                pid, critical_text(result.win32_error));
             break;
         default:
             if (pid == 0) { /* a tree's entry for no process (see wk_send_tree) */
@@ -913,6 +931,11 @@ void print_would(const wk_explanation& e, wk_signal sig, bool unsure, uint32_t c
             std::printf("Would fail: %s\n", hint);
             return;
         }
+        if (e.status == WK_ERR_PROTECTED_MATCH) {
+            std::printf("Would fail: it is %s. --allow-critical signals it all the same.\n",
+                        critical_text(e.win32_error));
+            return;
+        }
         std::printf("Would fail: %s", wk_status_string(e.status));
         if (e.reason != WK_REASON_NONE) {
             std::printf(": %s", wk_reason_string(e.reason));
@@ -1035,7 +1058,8 @@ void enable_debug_privilege() {
 /* The start of --json's object for a tree, up to its processes. `ok`: the exit code is 0. */
 void print_tree_json(bool ok, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened) {
     const wk_status listed = list_status == WK_OK || list_status == WK_ERR_NO_SUCH_PROCESS ||
-                                     list_status == WK_ERR_PERMISSION || list_status == WK_ERR_INVALID_ARGUMENT
+                                     list_status == WK_ERR_PERMISSION || list_status == WK_ERR_INVALID_ARGUMENT ||
+                                     list_status == WK_ERR_PROTECTED_MATCH
                                  ? list_status
                                  : WK_ERR_SYSTEM;
     std::printf("{\"ok\":%s,\"list_status\":\"%s\",\"pid\":%lu,\"signal\":\"%s\",\"unopened\":%lu,\"processes\":[",
@@ -1156,6 +1180,18 @@ int run_service(const char* name, uint32_t flags, bool wait_requested, unsigned 
     return code;
 }
 
+/* Why no process of a tree was sent anything, when its listing or the library refused it. */
+void print_tree_error(unsigned long pid, wk_status status, uint32_t win32_error) {
+    if (status == WK_ERR_PROTECTED_MATCH) {
+        std::fprintf(stderr,
+                     "Error: the tree of %lu has %s. Nothing was sent: --allow-critical signals it all the same.\n",
+                     pid, critical_text(win32_error));
+    } else {
+        std::fprintf(stderr, "Error: can't signal the tree of %lu: %s (win32 error %lu); nothing sent.\n", pid,
+                     wk_status_string(status), static_cast<unsigned long>(win32_error));
+    }
+}
+
 /*
  * --tree and --descendants-only: wk_send_tree (wk_send_tree_handle for a process a search found), which signals the
  * descendants deepest first, then (with --tree) the target, each through a handle held from before the sends; then the
@@ -1190,9 +1226,7 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
     }
     if (tree.status != WK_OK) {
         if (!g_json) {
-            std::fprintf(stderr, "Error: can't signal the tree of %lu: %s (win32 error %lu); nothing sent.\n",
-                         static_cast<unsigned long>(pid), wk_status_string(tree.status),
-                         static_cast<unsigned long>(tree.win32_error));
+            print_tree_error(static_cast<unsigned long>(pid), tree.status, tree.win32_error);
         }
         return finish_tree(exit_for(tree.status), tree.status, pid, sig, tree.unopened, {});
     }
@@ -1673,9 +1707,7 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
             std::fprintf(stderr, "Error: process %lu has no child processes, or doesn't exist.\n",
                          static_cast<unsigned long>(r.pid));
         } else if (!g_json && tree) {
-            std::fprintf(stderr, "Error: can't signal the tree of %lu: %s (win32 error %lu); nothing sent.\n",
-                         static_cast<unsigned long>(r.pid), wk_status_string(r.status),
-                         static_cast<unsigned long>(r.win32_error));
+            print_tree_error(static_cast<unsigned long>(r.pid), r.status, r.win32_error);
         } else if (!g_json) {
             print_result(r, first, r.pid);
         }
@@ -1742,8 +1774,9 @@ int refuse(wk_status status, wk_signal sig, bool by_environment = false) {
         print_search_json(status_key(status), sig, 0, {});
         std::printf("],\"ok\":false}\n");
     } else if (status == WK_ERR_PROTECTED_MATCH) {
-        std::fprintf(stderr, "Error: one of the processes is windows-kill itself, a program that started it, or PID 0 "
-                             "or 4 (System: Windows' web server, http.sys, listens as PID 4). Nothing was sent.\n");
+        std::fprintf(stderr, "Error: one of the processes is windows-kill itself, a program that started it, PID 0 or "
+                             "4 (System: Windows' web server, http.sys, listens as PID 4), or a critical system "
+                             "process, whose end crashes Windows (--allow-critical takes those). Nothing was sent.\n");
     } else if (status == WK_ERR_ANCESTORS_UNKNOWN) {
         std::fprintf(stderr,
                      "Error: can't tell who started windows-kill: an MSYS2 or Cygwin program above it (Git Bash) has a "
@@ -1802,11 +1835,10 @@ bool read_stdin_pids(std::vector<uint32_t>& out) {
 
 /*
  * A search or PIDs from stdin: the processes, then the signal to each, as to one PID, through the handle the search
- * holds. Returns the exit code: as --tree's, the first failure's (--ok-if-missing: of those that aren't a missing
- * process), or 0. --json's "ok" doesn't depend on --ok-if-missing.
+ * holds. `match_flags`: WK_MATCH_ALLOW_*. Returns the exit code: as --tree's, the first failure's (--ok-if-missing: of
+ * those that aren't a missing process), or 0. --json's "ok" doesn't depend on --ok-if-missing.
  */
-int run_many(const Search* search, bool all, bool allow_unknown, const Sending& how) {
-    const uint32_t match_flags = allow_unknown ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u;
+int run_many(const Search* search, bool all, uint32_t match_flags, const Sending& how) {
     std::vector<void*> handles;
     std::vector<uint32_t> pids;
     uint32_t unopened = 0;
@@ -1993,10 +2025,11 @@ int run(int argc, char* argv[]) {
     /* A search: --name, --path, --directory, --command-line (UTF-8 here, as every argument) and --port. */
     const char* search_text[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     unsigned long port = 0;
-    bool all = false;           /* --all */
-    bool allow_unknown = false; /* --allow-unknown-ancestors */
-    bool ok_if_missing = false; /* --ok-if-missing */
-    std::vector<wk_step> steps; /* --escalate */
+    bool all = false;            /* --all */
+    bool allow_unknown = false;  /* --allow-unknown-ancestors */
+    bool allow_critical = false; /* --allow-critical */
+    bool ok_if_missing = false;  /* --ok-if-missing */
+    std::vector<wk_step> steps;  /* --escalate */
 
     for (int i = 1; i < argc; ++i) {
         const char* arg = argv[i];
@@ -2035,6 +2068,10 @@ int run(int argc, char* argv[]) {
         }
         if (std::strcmp(arg, "--allow-thread-quit") == 0) {
             flags |= WK_FLAG_ALLOW_THREAD_QUIT;
+            continue;
+        }
+        if (std::strcmp(arg, "--allow-critical") == 0) {
+            allow_critical = true;
             continue;
         }
         if (std::strcmp(arg, "--break-if-ctrl-c-ignored") == 0) {
@@ -2299,6 +2336,9 @@ int run(int argc, char* argv[]) {
         return kUsage;
     }
     g_json = g_json || g_quiet;
+    if (allow_critical && signal != 0) { /* -0 sends nothing: for its search only, as a match flag */
+        flags |= WK_FLAG_ALLOW_CRITICAL;
+    }
 
 #if defined(_WIN32)
     /* Once, before anything is opened: a retry after a refusal could send twice with --tree. For -0 too, so that it
@@ -2361,10 +2401,11 @@ int run(int argc, char* argv[]) {
     if (*signal == 0) {
         if (((tree || children) && !wait_requested) || end_prompt || close_end_ms != 0 || helper_timeout_ms != 0 ||
             force_after_ms >= 0 || methods != WK_METHOD_DEFAULT || flags != 0 ||
-            ok_if_missing) { /* the exit code is -0's answer */
+            ok_if_missing || /* the exit code is -0's answer */
+            (allow_critical && !many)) {
             std::fprintf(stderr, "-0 only checks that the process exists, or with --wait waits for it to exit: no "
                                  "option but --wait (with it, --tree or --descendants-only), --json, --quiet and "
-                                 "--pids goes with it. Use -h for help.\n");
+                                 "--pids goes with it, and --allow-critical with a search or -. Use -h for help.\n");
             return kUsage;
         }
         if (!many && !wait_requested) {
@@ -2426,7 +2467,9 @@ int run(int argc, char* argv[]) {
             }
         }
         wanted.port = static_cast<uint32_t>(port);
-        return run_many(search ? &wanted : nullptr, all, allow_unknown, how);
+        const uint32_t match_flags =
+            (allow_unknown ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u) | (allow_critical ? WK_MATCH_ALLOW_CRITICAL : 0u);
+        return run_many(search ? &wanted : nullptr, all, match_flags, how);
 #else
         std::fprintf(stderr, "A search and pids from stdin are supported on Windows only.\n");
         return kUsage;

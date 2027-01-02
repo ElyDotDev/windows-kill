@@ -70,7 +70,8 @@ public enum KillStatus
     /// doesn't know. The signal may have been sent: see <see cref="WindowsKillException"/>.</summary>
     System = 6,
     /// <summary>A search (<see cref="ProcessKiller.Find"/>) matched this process, one that started it, or PID 0 or 4;
-    /// nothing was found or sent. Added in 4.0.0-beta.24.</summary>
+    /// or a search, a send or a tree has a critical system process in it (see <see cref="KillOptions.AllowCritical"/>;
+    /// since 4.0.0-beta.27). Nothing was found or sent. Added in 4.0.0-beta.24.</summary>
     ProtectedMatch = 10,
     /// <summary>A search can't tell who started this process (Git Bash), so a match could be one of them; nothing was
     /// found or sent (see <see cref="ProcessMatch.AllowUnknownAncestors"/>). Added in 4.0.0-beta.24.</summary>
@@ -135,6 +136,11 @@ public sealed record KillOptions
     /// its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it,
     /// such a program gives <see cref="KillReason.NoWindow"/>. Added in 4.0.0-beta.15.</summary>
     public bool AllowThreadQuit { get; init; }
+
+    /// <summary>Signal a critical system process too (csrss, wininit, services: its end crashes Windows). Without it, any
+    /// signal to one, or to one whose criticality can't be read, is refused with <see cref="KillStatus.ProtectedMatch"/>,
+    /// and so is a whole tree or search with one in it: nothing is sent. Added in 4.0.0-beta.27.</summary>
+    public bool AllowCritical { get; init; }
 
     /// <summary><see cref="Signal.Int"/> only: if the process ignores Ctrl+C, send <see cref="Signal.Break"/> instead,
     /// in the same call; <see cref="KillResult.SentBreak"/> says so. A process without a Ctrl+Break handler is ended
@@ -428,8 +434,8 @@ public sealed record KillTreeResult
 
 /// <summary>What <see cref="ProcessKiller.Find"/> and <see cref="ProcessKiller.KillMatching"/> look for: processes by
 /// what they run or do instead of by PID. Every property that is set must match, and at least one must be set. Case is
-/// ignored, with no wildcards. Never found: this process, the processes that started it, PID 0 and PID 4. Added in
-/// 4.0.0-beta.24.</summary>
+/// ignored, with no wildcards. Never found: this process, the processes that started it, PID 0 and PID 4, and critical
+/// system processes without <see cref="AllowCritical"/>. Added in 4.0.0-beta.24.</summary>
 public sealed record ProcessMatch
 {
     /// <summary>The program's file name, exactly: "node.exe".</summary>
@@ -465,6 +471,11 @@ public sealed record ProcessMatch
     /// <summary>Search even when who started this process can't be told (Git Bash; see
     /// <see cref="KillStatus.AncestorsUnknown"/>).</summary>
     public bool AllowUnknownAncestors { get; init; }
+
+    /// <summary>Find critical system processes too (see <see cref="KillStatus.ProtectedMatch"/>). A send to one still
+    /// needs <see cref="KillOptions.AllowCritical"/>, which is enough for <see cref="ProcessKiller.KillMatching"/>. Added
+    /// in 4.0.0-beta.27.</summary>
+    public bool AllowCritical { get; init; }
 }
 
 /// <summary>A process <see cref="ProcessKiller.Find"/> found, held: while <see cref="Handle"/> is open, its PID can't
@@ -835,7 +846,8 @@ public static class ProcessKiller
             return use(new Native.Match
             {
                 StructSize = (uint)Marshal.SizeOf<Native.Match>(),
-                Flags = (all ? Native.MatchAll : 0) | (match.AllowUnknownAncestors ? Native.MatchAllowUnknownAncestors : 0),
+                Flags = (all ? Native.MatchAll : 0) | (match.AllowUnknownAncestors ? Native.MatchAllowUnknownAncestors : 0) |
+                        (match.AllowCritical ? Native.MatchAllowCritical : 0),
                 Port = (uint)match.Port,
                 Name = texts[0],
                 Path = texts[1],
@@ -1112,6 +1124,7 @@ public static class ProcessKiller
             Flags = (o.Trace ? Native.FlagDebugTrace : 0) | (o.AllowConsoleWide ? Native.FlagAllowConsoleWide : 0) |
                     (o.AllowEndSession ? Native.FlagAllowEndSession : 0) |
                     (o.AllowThreadQuit ? Native.FlagAllowThreadQuit : 0) |
+                    (o.AllowCritical ? Native.FlagAllowCritical : 0) |
                     (o.BreakIfCtrlCIgnored ? Native.FlagBreakIfCtrlCIgnored : 0) |
                     (o.CtrlCExitCode ? Native.FlagCtrlCExitCode : 0) |
                     (signal == Signal.Kill ? Native.FlagAllowTerminate : 0), // naming Signal.Kill is the opt-in

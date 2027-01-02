@@ -15,7 +15,7 @@ import java.util.Set;
  */
 public final class KillOptions {
     private static final KillOptions DEFAULTS =
-            new KillOptions(null, null, false, null, null, false, false, false, false, false, false, false);
+            new KillOptions(null, null, false, null, null, false, false, false, false, false, false, false, false);
 
     private final Duration wait;
     private final Duration forceAfter;
@@ -29,6 +29,7 @@ public final class KillOptions {
     private final boolean endBatchPrompt;
     private final boolean ctrlCExitCode;
     private final boolean allowThreadQuit;
+    private final boolean allowCritical;
 
     private KillOptions(
             Duration wait,
@@ -42,7 +43,8 @@ public final class KillOptions {
             boolean breakIfCtrlCIgnored,
             boolean endBatchPrompt,
             boolean ctrlCExitCode,
-            boolean allowThreadQuit) {
+            boolean allowThreadQuit,
+            boolean allowCritical) {
         this.wait = wait;
         this.forceAfter = forceAfter;
         this.allowConsoleWide = allowConsoleWide;
@@ -55,6 +57,7 @@ public final class KillOptions {
         this.endBatchPrompt = endBatchPrompt;
         this.ctrlCExitCode = ctrlCExitCode;
         this.allowThreadQuit = allowThreadQuit;
+        this.allowCritical = allowCritical;
     }
 
     /** No wait, the default methods. */
@@ -80,7 +83,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /**
@@ -103,7 +107,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /**
@@ -123,7 +128,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** {@link #allowConsoleWide(boolean) allowConsoleWide(true)}. */
@@ -149,7 +155,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** {@link #allowEndSession(boolean) allowEndSession(true)}. */
@@ -175,12 +182,40 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                on);
+                on,
+                allowCritical);
     }
 
     /** {@link #allowThreadQuit(boolean) allowThreadQuit(true)}. */
     public KillOptions allowThreadQuit() {
         return allowThreadQuit(true);
+    }
+
+    /**
+     * Signal a critical system process too (csrss, wininit, services: its end crashes Windows). Without it, any signal to
+     * one, or to one whose criticality can't be read, is refused with {@link KillStatus#PROTECTED_MATCH}, and so is a
+     * whole tree or search with one in it: nothing is sent. Added in 4.0.0-beta.27.
+     */
+    public KillOptions allowCritical(boolean on) {
+        return new KillOptions(
+                wait,
+                forceAfter,
+                allowConsoleWide,
+                closeEndsProcess,
+                methods,
+                trace,
+                descendantsOnly,
+                allowEndSession,
+                breakIfCtrlCIgnored,
+                endBatchPrompt,
+                ctrlCExitCode,
+                allowThreadQuit,
+                on);
+    }
+
+    /** {@link #allowCritical(boolean) allowCritical(true)}. */
+    public KillOptions allowCritical() {
+        return allowCritical(true);
     }
 
     /**
@@ -201,7 +236,8 @@ public final class KillOptions {
                 on,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** {@link #breakIfCtrlCIgnored(boolean) breakIfCtrlCIgnored(true)}. */
@@ -228,7 +264,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** The delivery methods to try, in the library's order, instead of the default list. */
@@ -246,7 +283,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** Write each delivery attempt to stderr, or give it to the function set with {@link ProcessKiller#setTrace}. */
@@ -263,7 +301,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** {@link #trace(boolean) trace(true)}. */
@@ -288,7 +327,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** {@link #descendantsOnly(boolean) descendantsOnly(true)}. */
@@ -314,7 +354,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 on,
                 ctrlCExitCode,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** {@link #endBatchPrompt(boolean) endBatchPrompt(true)}. */
@@ -339,7 +380,8 @@ public final class KillOptions {
                 breakIfCtrlCIgnored,
                 endBatchPrompt,
                 on,
-                allowThreadQuit);
+                allowThreadQuit,
+                allowCritical);
     }
 
     /** {@link #ctrlCExitCode(boolean) ctrlCExitCode(true)}. */
@@ -356,6 +398,7 @@ public final class KillOptions {
                 | (breakIfCtrlCIgnored ? WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED : 0)
                 | (ctrlCExitCode ? WkNative.FLAG_CTRL_C_EXIT_CODE : 0)
                 | (allowThreadQuit ? WkNative.FLAG_ALLOW_THREAD_QUIT : 0)
+                | (allowCritical ? WkNative.FLAG_ALLOW_CRITICAL : 0)
                 | (signal == Signal.KILL ? WkNative.FLAG_ALLOW_TERMINATE : 0); // naming KILL is the opt-in
         if (closeEndsProcess != null) {
             if (closeEndsProcess.isZero()) { // to the library, 0 is "don't end it"

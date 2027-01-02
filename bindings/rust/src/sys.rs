@@ -48,6 +48,7 @@ pub const WK_FLAG_ALLOW_END_SESSION: u32 = 0x20;
 pub const WK_FLAG_BREAK_IF_CTRL_C_IGNORED: u32 = 0x40;
 pub const WK_FLAG_CTRL_C_EXIT_CODE: u32 = 0x80;
 pub const WK_FLAG_ALLOW_THREAD_QUIT: u32 = 0x100;
+pub const WK_FLAG_ALLOW_CRITICAL: u32 = 0x200;
 
 pub const WK_NOTE_OTHERS_MAY_HAVE_RECEIVED: u32 = 0x01;
 pub const WK_NOTE_PROCESS_NOT_ENDED: u32 = 0x02;
@@ -64,6 +65,7 @@ pub const WK_CLOSE_END_MS_MAX: u32 = 3_600_000;
 pub const WK_FOR_SEND: u32 = 0; // wk_check_options' call, added in 4.0.0-beta.24
 pub const WK_MATCH_ALLOW_UNKNOWN_ANCESTORS: u32 = 0x01;
 pub const WK_MATCH_ALL: u32 = 0x02;
+pub const WK_MATCH_ALLOW_CRITICAL: u32 = 0x04;
 
 #[repr(C)]
 pub struct wk_match {

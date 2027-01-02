@@ -48,6 +48,36 @@ bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, 
 
 bool g_self_helper = false;
 
+bool (*g_query_critical)(void* process, bool& critical, std::uint32_t& error) = [](void* process, bool& critical,
+                                                                                   std::uint32_t& error) {
+#if defined(_WIN32)
+    BOOL answer = FALSE;
+    if (!IsProcessCritical(process, &answer)) {
+        error = GetLastError();
+        return false;
+    }
+    critical = answer != FALSE;
+#else
+    static_cast<void>(process);
+    static_cast<void>(error);
+    critical = false;
+#endif
+    return true;
+};
+
+bool refused_as_critical(void* process, std::uint32_t& error) {
+    error = 0;
+    if (process == nullptr) {
+        return false;
+    }
+    bool critical = false;
+    if (g_query_critical(process, critical, error)) {
+        error = 0;
+        return critical;
+    }
+    return !target_exited(process); /* not known: refused, as a wrong guess would crash Windows */
+}
+
 namespace {
 std::atomic<std::uint32_t> g_helper_timeout_ms{wk::common::kHelperTimeoutMs};
 } // namespace

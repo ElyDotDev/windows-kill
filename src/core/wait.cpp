@@ -222,7 +222,8 @@ wk_result force(HANDLE process, std::uint32_t flags, wk_cancel* cancel) {
     if (cancel == nullptr || !cancel->set) {
         /* No trace and no wait under the lock: a write to a full stderr pipe, say, would hold up wk_cancel_set. */
         wk::core::Request request{GetProcessId(process), WK_SIGKILL,
-                                  WK_FLAG_ALLOW_TERMINATE | (flags & WK_FLAG_CTRL_C_EXIT_CODE)};
+                                  WK_FLAG_ALLOW_TERMINATE |
+                                      (flags & (WK_FLAG_CTRL_C_EXIT_CODE | WK_FLAG_ALLOW_CRITICAL))};
         request.process = process;
         request.exiting = &exiting;
         r = wk::core::dispatch_send(request, WK_METHOD_TERMINATE); /* fails if it has exited */
@@ -273,8 +274,10 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
         const bool by_this_call = r.forced != 0 || (r.skipped == 0 && wk_succeeded(r.status) && !ignored);
         ctrl_c_exit = ctrl_c_exit || (code == static_cast<DWORD>(STATUS_CONTROL_C_EXIT) && by_this_call);
     }
+    std::uint32_t error = 0;
     if (!ctrl_c_exit || WaitForSingleObject(targets[shell], 0) == WAIT_OBJECT_0 ||
-        wk::core::has_running_child(targets[shell])) {
+        wk::core::has_running_child(targets[shell]) ||
+        ((flags & WK_FLAG_ALLOW_CRITICAL) == 0 && wk::core::refused_as_critical(targets[shell], error))) {
         return false;
     }
     if (cancel != nullptr) {
@@ -282,7 +285,6 @@ bool end_at_batch_prompt(const std::vector<HANDLE>& targets, const std::vector<s
     }
     bool ended = false;
     bool tried = false;
-    std::uint32_t error = 0;
     if (cancel == nullptr || !cancel->set) {
         tried = true;
         const HANDLE p = static_cast<HANDLE>(
@@ -478,6 +480,12 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
     /* Descendants only, and there are none (none unopened either): nothing to signal, as for a missing process. */
     if (n == 0 && t.unopened == 0) {
         return t.status = WK_ERR_NO_SUCH_PROCESS;
+    }
+    /* All or nothing, as for a search: one critical process (see WK_FLAG_ALLOW_CRITICAL) and none gets a signal. */
+    if ((flags & WK_FLAG_ALLOW_CRITICAL) == 0 && std::any_of(targets.begin(), targets.end(), [&t](HANDLE target) {
+            return wk::core::refused_as_critical(target, t.win32_error);
+        })) {
+        return t.status = WK_ERR_PROTECTED_MATCH;
     }
     /* What a forced end may add: children the listing couldn't see, and a look that failed. */
     const bool ends = sends.tree && (sig == WK_SIGKILL || wait.force_ms != WK_NO_FORCE);
@@ -1362,6 +1370,10 @@ wk_process_result stop_service(const wchar_t* name, std::uint32_t flags, const W
         if (!pid_valid(held)) {
             return service_failed(ERROR_SERVICE_CANNOT_ACCEPT_CTRL, pid); /* began stopping meanwhile */
         }
+        wk_process_result refused = with_status(WK_ERR_PROTECTED_MATCH, pid);
+        if (wk::core::refused_as_critical(process.get(), refused.win32_error)) {
+            return refused; /* the force would be: said before the stop */
+        }
     }
     if (is_set(cancel)) {
         return with_status(WK_ERR_CANCELLED, pid);
@@ -1513,6 +1525,9 @@ wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const w
             t.status = WK_ERR_CANCELLED;
         } else {
 #if defined(_WIN32)
+            if ((flags & WK_FLAG_ALLOW_CRITICAL) != 0) {
+                m.flags |= WK_MATCH_ALLOW_CRITICAL; /* the send's flag is enough */
+            }
             unsigned char* array = nullptr;
             send_matching(m, sig, opts, flags, w, cancel, array, stride, t);
             *entries = reinterpret_cast<wk_process_result*>(array);

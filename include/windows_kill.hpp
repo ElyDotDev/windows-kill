@@ -119,6 +119,7 @@ enum class flag : std::uint32_t {
     allow_console_wide = WK_FLAG_ALLOW_CONSOLE_WIDE,
     allow_end_session = WK_FLAG_ALLOW_END_SESSION,
     allow_thread_quit = WK_FLAG_ALLOW_THREAD_QUIT,
+    allow_critical = WK_FLAG_ALLOW_CRITICAL,
     break_if_ctrl_c_ignored = WK_FLAG_BREAK_IF_CTRL_C_IGNORED,
     ctrl_c_exit_code = WK_FLAG_CTRL_C_EXIT_CODE,
 };
@@ -875,6 +876,7 @@ struct match {
     std::uint32_t port = 0;               /* a TCP port it listens on */
     bool all = false;                     /* WK_MATCH_ALL: every match; without it, several are several_matches */
     bool allow_unknown_ancestors = false; /* WK_MATCH_ALLOW_UNKNOWN_ANCESTORS */
+    bool allow_critical = false; /* WK_MATCH_ALLOW_CRITICAL; send_matching takes flag::allow_critical instead */
 };
 
 namespace detail {
@@ -886,7 +888,8 @@ inline wk_match to_c(const match& m) noexcept {
     };
     wk_match c{};
     c.struct_size = sizeof(c);
-    c.flags = (m.all ? WK_MATCH_ALL : 0u) | (m.allow_unknown_ancestors ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u);
+    c.flags = (m.all ? WK_MATCH_ALL : 0u) | (m.allow_unknown_ancestors ? WK_MATCH_ALLOW_UNKNOWN_ANCESTORS : 0u) |
+              (m.allow_critical ? WK_MATCH_ALLOW_CRITICAL : 0u);
     c.port = m.port;
     c.name = text(m.name);
     c.path = text(m.path);
@@ -900,10 +903,10 @@ inline wk_match to_c(const match& m) noexcept {
 } // namespace detail
 
 /*
- * The processes that match, as held handles; none is an empty list. Never this process or its ancestors: if one of them
- * matches, it throws wk::error with status::protected_match, and with status::ancestors_unknown when they can't be told
- * (Git Bash). More than one without m.all throws status::several_matches (since 4.0.0-beta.24). Throws wk::error for
- * the other errors too.
+ * The processes that match, as held handles; none is an empty list. Never this process or its ancestors, nor a critical
+ * system process without m.allow_critical: if one of them matches, it throws wk::error with status::protected_match,
+ * and with status::ancestors_unknown when they can't be told (Git Bash). More than one without m.all throws
+ * status::several_matches (since 4.0.0-beta.24). Throws wk::error for the other errors too.
  */
 [[nodiscard]] inline matches open_matching(const match& m) {
     const wk_match c = detail::to_c(m);

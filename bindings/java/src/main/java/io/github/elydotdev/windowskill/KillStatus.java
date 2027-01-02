@@ -18,8 +18,9 @@ public enum KillStatus {
      */
     SYSTEM,
     /**
-     * A search ({@link ProcessKiller#find}) matched this process, one that started it, or PID 0 or 4; nothing was found
-     * or sent. Added in 4.0.0-beta.24.
+     * A search ({@link ProcessKiller#find}) matched this process, one that started it, or PID 0 or 4; or a search, a send
+     * or a tree has a critical system process in it (see {@link KillOptions#allowCritical()}; since 4.0.0-beta.27).
+     * Nothing was found or sent. Added in 4.0.0-beta.24.
      */
     PROTECTED_MATCH,
     /**

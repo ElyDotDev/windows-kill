@@ -106,6 +106,7 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `--allow-console-wide` | If no allowed method can signal the target alone, let Ctrl+C / Ctrl+Break reach the other processes on its console (see above) |
 | `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
 | `--allow-thread-quit` | Let -SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only), so it may exit; add `--wait=MS` (`--wait=5000`, say) to know whether it did |
+| `--allow-critical` | Signal a critical system process too, whose end crashes Windows; without it that is refused (exit 9; since 4.0.0-beta.27) |
 | `--break-if-ctrl-c-ignored` | With -SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C (one without a Ctrl+Break handler is ended at once; PowerShell stops in its debugger instead: send -SIGCLOSE or -SIGTERM to end it) |
 | `--close-ends-process[=MS]` | With `-SIGCLOSE`, end the process after its handler, as a real console close does |
 | `--helper-timeout=MS` | Wait up to MS (default 10000, at most 3600000) for a helper process, then end it and exit 7 |

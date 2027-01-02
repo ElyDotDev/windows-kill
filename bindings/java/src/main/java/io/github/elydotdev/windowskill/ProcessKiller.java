@@ -310,7 +310,8 @@ public final class ProcessKiller {
         }
         WkNative.Match m = new WkNative.Match();
         m.flags = (all ? WkNative.MATCH_ALL : 0)
-                | (match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0);
+                | (match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0)
+                | (match.allowCritical ? WkNative.MATCH_ALLOW_CRITICAL : 0);
         m.port = match.port;
         m.name = searchText("name", match.name);
         m.path = searchText("path", match.path);

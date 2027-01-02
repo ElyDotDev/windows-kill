@@ -22,6 +22,7 @@ from typing import Any
 from . import _native
 from ._api import (
     _FLAG_ALLOW_CONSOLE_WIDE,
+    _FLAG_ALLOW_CRITICAL,
     _FLAG_ALLOW_END_SESSION,
     _FLAG_ALLOW_TERMINATE,
     _FLAG_ALLOW_THREAD_QUIT,
@@ -136,6 +137,10 @@ Options:
                      Message-only windows don't count; a console program gets its
                      close event instead. Without it, such a program is refused
                      (no-window)
+  --allow-critical   signal a critical system process too (csrss, wininit,
+                     services): its end crashes Windows. Without it, any signal to
+                     one is refused (exit 9), and nothing is sent to a tree or a
+                     search's matches if one of them is critical
   --break-if-ctrl-c-ignored  with -SIGINT, send Ctrl+Break instead to a
                      process that ignores Ctrl+C. One without a Ctrl+Break handler
                      is ended at once, with no cleanup; PowerShell stops in its
@@ -189,7 +194,8 @@ Options:
                      on this command line: use a variable that holds no secret
                      Together, a process must match each of these. Several matches
                      are refused (exit 9) unless --all is given. Never windows-kill
-                     itself, a program that started it, or PID 0 or 4: if one of
+                     itself, a program that started it, or PID 0 or 4, nor a
+                     critical system process without --allow-critical: if one of
                      them matches, nothing is sent (exit 9). --command-line and
                      --env skip windows-kill and the programs that started it
                      instead: TEXT is in their command lines, NAME in their
@@ -207,7 +213,7 @@ Options:
   --explain          say what the send would do and why, and send nothing: is the
                      process there, does it ignore Ctrl+C, which methods would be
                      tried. Exit 0 if nothing seen would stop the send, or else the
-                     code it would fail with (3, 4, 6 or 7). No promise: the process
+                     code it would fail with (3, 4, 6, 7 or 9). No promise: the process
                      can change. --wait, --force-after and --helper-timeout are
                      checked as for the send, then not used. Not with --tree,
                      --descendants-only, --end-batch-prompt, --service, --trace, -0,
@@ -286,6 +292,7 @@ _OPTION_FLAGS = {
     "allow_console_wide": _FLAG_ALLOW_CONSOLE_WIDE,
     "allow_end_session": _FLAG_ALLOW_END_SESSION,
     "allow_thread_quit": _FLAG_ALLOW_THREAD_QUIT,
+    "allow_critical": _FLAG_ALLOW_CRITICAL,
     "break_if_ctrl_c_ignored": _FLAG_BREAK_IF_CTRL_C_IGNORED,
     "ctrl_c_exit_code": _FLAG_CTRL_C_EXIT_CODE,
 }
@@ -388,6 +395,13 @@ def _not_ended(result: KillResult) -> bool:
     return result.process_not_ended and not result.exited
 
 
+def _critical_text(win32_error: int) -> str:
+    """What a process is that is refused for want of --allow-critical, as the exe says it."""
+    if win32_error == 0:
+        return "a critical system process, whose end crashes Windows"
+    return "a process that may be critical to Windows (that can't be read)"
+
+
 def _report(result: KillResult) -> None:
     """One process's line, as the exe prints it."""
     sent = "SIGBREAK" if result.sent_break else result.signal
@@ -432,6 +446,12 @@ def _report(result: KillResult) -> None:
         print("Not enough permission to send the signal.", file=sys.stderr)
     elif result.status == "not-attached":
         print("Error: the target process isn't attached to a console this tool can reach.", file=sys.stderr)
+    elif result.status == "protected-match":
+        print(
+            f"Error: process {result.pid} is {_critical_text(result.win32_error)}. Nothing was sent to it: "
+            "--allow-critical signals it all the same.",
+            file=sys.stderr,
+        )
     elif (hint := _hint(result.reason, result.signal)) is not None:
         print(f"Error: {hint}", file=sys.stderr)
     elif result.status != "method-unavailable" and result.pid != 0:  # pid 0: a tree's entry for no process
@@ -702,6 +722,12 @@ def _run_escalate(
             _report_escalated(row, steps, several)
         elif children and entry.status == "no-such-process":
             print(f"Error: process {entry.pid} has no child processes, or doesn't exist.", file=sys.stderr)
+        elif (tree or children) and entry.status == "protected-match":
+            print(
+                f"Error: the tree of {entry.pid} has {_critical_text(entry.win32_error)}. Nothing was sent: "
+                "--allow-critical signals it all the same.",
+                file=sys.stderr,
+            )
         elif tree or children:
             print(
                 f"Error: can't signal the tree of {entry.pid}: {_status_text(entry.status)} (win32 error "
@@ -793,6 +819,8 @@ def _would(e: KillExplanation, sig: str, unsure: bool, close_end_ms: int) -> str
         hint = _hint(e.reason, sig)
         if hint is not None:
             return f"Would fail: {hint}"
+        if e.status == "protected-match":
+            return f"Would fail: it is {_critical_text(e.win32_error)}. --allow-critical signals it all the same."
         line = f"Would fail: {_native.status_text(_native.status_names().index(e.status))}"
         if e.reason is not None:
             line += f": {_native.reason_text(_native.reason_names().index(e.reason))}"
@@ -994,8 +1022,9 @@ def _refuse(status: str, sig: str, as_json: bool, by_environment: bool = False) 
         print(_search_json(status, sig, 0, [], [], False))
     elif status == "protected-match":
         print(
-            "Error: one of the processes is windows-kill itself, a program that started it, or PID 0 or 4 (System: "
-            "Windows' web server, http.sys, listens as PID 4). Nothing was sent.",
+            "Error: one of the processes is windows-kill itself, a program that started it, PID 0 or 4 (System: "
+            "Windows' web server, http.sys, listens as PID 4), or a critical system process, whose end crashes Windows "
+            "(--allow-critical takes those). Nothing was sent.",
             file=sys.stderr,
         )
     elif status == "ancestors-unknown":
@@ -1060,6 +1089,7 @@ def _run_many(
     """A search, or (search None) PIDs from stdin: the processes, then the signal to each as to one PID. Returns the
     exit code: as --tree's, the first failure's (--ok-if-missing: of those that aren't a missing process), or 0.
     --json's "ok" doesn't depend on --ok-if-missing."""
+    allow_critical = bool(options.get("allow_critical"))
     found: list[MatchedProcess] = []
     sent: KillTreeResult | None = None
     unopened = 0
@@ -1068,7 +1098,7 @@ def _run_many(
             pids = _read_stdin_pids()
             if pids is None:
                 return _USAGE
-            listed: str = _status_name(_native.check_not_protected(pids, allow_unknown))
+            listed: str = _status_name(_native.check_not_protected(pids, allow_unknown, allow_critical))
             if listed != "ok":
                 return _refuse(listed, sig, as_json)
         elif sig != "0" and not (tree or children or steps):
@@ -1076,7 +1106,9 @@ def _run_many(
             listed, unopened, pids = sent.list_status, sent.unopened, [p.pid for p in sent.processes]
         else:
             # -0, --escalate, --tree and --descendants-only, which wk_send_matching doesn't do: held while sent.
-            listed, found, unopened = _find(**search, allow_unknown_ancestors=allow_unknown)
+            listed, found, unopened = _find(
+                **search, allow_unknown_ancestors=allow_unknown, allow_critical=allow_critical
+            )
             pids = [m.pid or 0 for m in found]
             if len(found) > 1 and not all_matches:
                 listed = "several-matches"  # wk_open_matching's rule without WK_MATCH_ALL, which _find sets
@@ -1205,6 +1237,12 @@ def _run_tree(
 
     if result.list_status == "no-such-process" and not include_root:
         print(f"Error: process {pid} has no child processes, or doesn't exist.", file=sys.stderr)
+    elif result.list_status == "protected-match":
+        print(
+            f"Error: the tree of {pid} has a process that is, or may be, critical to Windows. Nothing was sent: "
+            "--allow-critical signals it all the same.",
+            file=sys.stderr,
+        )
     elif result.list_status != "ok":
         print(f"Error: can't signal the tree of {pid} ({result.list_status}); nothing sent.", file=sys.stderr)
     if result.unopened:
@@ -1363,6 +1401,8 @@ def _main(argv: Sequence[str] | None) -> int:
             options["allow_end_session"] = True
         elif arg == "--allow-thread-quit":
             options["allow_thread_quit"] = True
+        elif arg == "--allow-critical":
+            options["allow_critical"] = True
         elif arg == "--break-if-ctrl-c-ignored":
             options["break_if_ctrl_c_ignored"] = True
         elif arg == "--ctrl-c-exit-code":
@@ -1560,13 +1600,14 @@ def _main(argv: Sequence[str] | None) -> int:
         or close_end_ms
         or helper_timeout_ms
         or force_after_ms is not None
-        or set(options) - {"allow_terminate"}
+        or set(options) - ({"allow_terminate", "allow_critical"} if many else {"allow_terminate"})
         or options["allow_terminate"]
         or ok_if_missing  # the exit code is -0's answer
     ):
         return _usage(
             "-0 only checks that the process exists, or with --wait waits for it to exit: no option but --wait (with "
-            "it, --tree or --descendants-only), --json, --quiet and --pids goes with it."
+            "it, --tree or --descendants-only), --json, --quiet and --pids goes with it, and --allow-critical "
+            "with a search or -."
         )
     if tree and children:
         return _usage("--tree and --descendants-only can't be used together.")

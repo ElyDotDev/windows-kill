@@ -916,6 +916,12 @@ def an_entry(**changes: Any) -> wk.KillTreeEntry:
             "--allow-thread-quit",
         ),
         ({"ok": False, "status": "no-such-process", "method": None}, "", "Error: "),
+        ({"ok": False, "status": "protected-match", "method": None}, "", "is a critical system process"),
+        (
+            {"ok": False, "status": "protected-match", "win32_error": 5},
+            "",
+            "that can't be read). Nothing was sent to it",
+        ),
         ({"gui_program": True}, "Signal sent successfully.", "the target is a GUI program"),
     ],
 )
@@ -1452,11 +1458,11 @@ def test_the_command_is_no_wow64_process_off_windows() -> None:
 def test_the_command_sends_to_each_pid_from_stdin(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    checked: list[tuple[list[int], bool]] = []
+    checked: list[tuple[list[int], bool, bool]] = []
     status = {"value": 0}
 
-    def check(pids: list[int], allow_unknown: bool) -> int:
-        checked.append((pids, allow_unknown))
+    def check(pids: list[int], allow_unknown: bool, allow_critical: bool) -> int:
+        checked.append((pids, allow_unknown, allow_critical))
         return status["value"]
 
     sent: list[tuple[int, object]] = []
@@ -1469,7 +1475,7 @@ def test_the_command_sends_to_each_pid_from_stdin(
     monkeypatch.setattr(cli, "kill", stand_in)
     stdin(monkeypatch, b"8\r\n12 8\n")
     assert main(["-SIGINT", "-"]) == 3, "the first failure's code"
-    assert checked == [([8, 12], False)], "each once, in order, through wk_check_not_protected"
+    assert checked == [([8, 12], False, False)], "each once, in order, through wk_check_not_protected"
     assert sent == [(8, "SIGINT"), (12, "SIGINT")]
     out, err = capsys.readouterr()
     assert "Signal sent successfully. type: SIGINT | pid: 8" in out
@@ -1477,7 +1483,7 @@ def test_the_command_sends_to_each_pid_from_stdin(
 
     stdin(monkeypatch, b"8 12")
     assert main(["-SIGINT", "--json", "--allow-unknown-ancestors", "-"]) == 3
-    assert checked[-1] == ([8, 12], True)
+    assert checked[-1] == ([8, 12], True, False)
     data = json.loads(capsys.readouterr().out)
     assert list(data) == ["list_status", "signal", "unopened", "matches", "results", "ok"]
     assert (data["list_status"], data["signal"], data["unopened"], data["matches"], data["ok"]) == (
@@ -1516,9 +1522,9 @@ def test_the_command_sends_to_each_pid_from_stdin(
 @pytest.mark.skipif(not IS_WINDOWS, reason="the library loads on Windows only")
 def test_the_library_checks_pids_from_stdin() -> None:
     """wk_check_not_protected through the package: a PID that 4 doesn't divide first, then (Windows) the ancestors."""
-    assert _native.check_not_protected([8, 5], False) == 1  # WK_ERR_INVALID_ARGUMENT
-    assert _native.check_not_protected([4], True) == 10  # PID 4: WK_ERR_PROTECTED_MATCH
-    assert _native.check_not_protected([os.getpid()], True) == 10, "this process"
+    assert _native.check_not_protected([8, 5], False, False) == 1  # WK_ERR_INVALID_ARGUMENT
+    assert _native.check_not_protected([4], True, True) == 10  # PID 4: WK_ERR_PROTECTED_MATCH
+    assert _native.check_not_protected([os.getpid()], True, False) == 10, "this process"
 
 
 def test_the_command_sends_to_what_a_search_finds(
@@ -1628,7 +1634,7 @@ def test_the_command_with_ok_if_missing(monkeypatch: pytest.MonkeyPatch, capsys:
     monkeypatch.setattr(cli, "kill", one)
     monkeypatch.setattr(cli, "kill_tree", lambda *args, **options: listed["value"])
     monkeypatch.setattr(cli, "_send_matching", lambda *args: listed["value"])
-    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown, allow_critical: 0)
 
     def both(*args: str, pids: str = "") -> tuple[int, int]:
         """The exit codes without the flag and with it; the output must be the same."""
@@ -1660,6 +1666,36 @@ def test_the_command_with_ok_if_missing(monkeypatch: pytest.MonkeyPatch, capsys:
     for args in (["-0", "8"], ["-0", "--wait=5", "8"], ["-0", "--name=a.exe"], ["--service=x"]):
         assert main([*args, "--ok-if-missing"]) == 1
         assert " goes with it" in (err := capsys.readouterr().err) or "--service takes no" in err
+
+
+def test_allow_critical_reaches_the_search_and_the_send(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--allow-critical with -0 is for a search or - only; PIDs from stdin are checked with it, then sent with it."""
+    checked: list[bool] = []
+
+    def check(pids: list[int], allow_unknown: bool, allow_critical: bool) -> int:
+        checked.append(allow_critical)
+        return 0 if allow_critical else 10  # WK_ERR_PROTECTED_MATCH
+
+    sent: list[object] = []
+
+    def stand_in(pid: int, sig: object, **options: object) -> wk.KillResult:
+        sent.append(options["allow_critical"])
+        return a_result(pid=pid)
+
+    monkeypatch.setattr(_native, "check_not_protected", check)
+    monkeypatch.setattr(cli, "kill", stand_in)
+    stdin(monkeypatch, b"8")
+    assert main(["-SIGINT", "-"]) == 9
+    assert sent == []
+    assert "critical system process" in capsys.readouterr().err
+    stdin(monkeypatch, b"8")
+    assert main(["-SIGINT", "--allow-critical", "-"]) == 0
+    assert (checked, sent) == ([False, True], [True])
+    assert main(["-0", "--allow-critical", "8"]) == 1
+    assert "--allow-critical with a search or -" in capsys.readouterr().err
+    assert main(["--service=x", "--allow-critical"]) == 1
 
 
 class HeldProcess:
@@ -1714,7 +1750,7 @@ def test_the_command_waits_for_exits_and_sends_nothing(
     monkeypatch.setattr(_native, "wait_handles", wait_handles)
     monkeypatch.setattr(_native, "close_handle", held.remove)
     monkeypatch.setattr(_native, "process_details", lambda handle: (0, details, "C:\\a.exe"))
-    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown, allow_critical: 0)
     monkeypatch.setattr(cli, "_interruptible", lambda run, waits: run(None))
     monkeypatch.setattr(cli, "_find", find)
     for name in ("kill", "kill_tree", "_send", "_send_matching"):
@@ -1944,6 +1980,9 @@ def test_the_ctrl_c_note_and_end_session_flag_match_the_header() -> None:
     assert _header_value("WK_FLAG_ALLOW_THREAD_QUIT") == _api._FLAG_ALLOW_THREAD_QUIT
     quit_request = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_thread_quit=True, tree=False)
     assert quit_request.flags == _header_value("WK_FLAG_ALLOW_THREAD_QUIT")
+    critical = _api._prepare(4, "SIGTERM", wait=None, methods=None, trace=False, allow_critical=True, tree=False)
+    assert critical.flags == _header_value("WK_FLAG_ALLOW_CRITICAL")
+    assert _header_value("WK_MATCH_ALLOW_CRITICAL") == _native._MATCH_ALLOW_CRITICAL
     noted = _api._from_native(request, _native.Outcome(pid=4, notes=_header_value("WK_NOTE_CTRL_C_IGNORED")))
     assert noted.ctrl_c_ignored
     assert not noted.process_not_ended
@@ -2313,7 +2352,7 @@ def test_the_command_reports_an_escalation(monkeypatch: pytest.MonkeyPatch, caps
     monkeypatch.setattr(_native, "open_process", open_process)
     monkeypatch.setattr(_native, "close_handle", held.remove)
     monkeypatch.setattr(_native, "escalate", stand_in)
-    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown, allow_critical: 0)
     monkeypatch.setattr(cli, "_interruptible", lambda run, waits: run(None))
     steps = "--escalate=INT:2s,Break:3000,KILL"
 
@@ -2478,10 +2517,17 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
         return a_result()
 
     monkeypatch.setattr(cli, "kill", stand_in)
-    args = ["--allow-end-session", "--allow-thread-quit", "--ctrl-c-exit-code", "--method=window,kernel32"]
+    args = [
+        "--allow-end-session",
+        "--allow-thread-quit",
+        "--allow-critical",
+        "--ctrl-c-exit-code",
+        "--method=window,kernel32",
+    ]
     assert main(["-SIGTERM", *args, "1236"]) == 0
     assert calls[-1]["allow_end_session"] is True
     assert calls[-1]["allow_thread_quit"] is True
+    assert calls[-1]["allow_critical"] is True
     assert calls[-1]["ctrl_c_exit_code"] is True
     assert calls[-1]["methods"] == ["window", "kernel32"]
     assert main(["-SIGCLOSE", "--close-ends-process=1500", "1236"]) == 0

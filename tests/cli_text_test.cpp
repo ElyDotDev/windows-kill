@@ -1,11 +1,12 @@
 /*
  * The command line's text for results that no test can bring about: a tree entry with PID 0 (a forced end that
  * couldn't look for later children), SIGTERM's failure for a window in another session (WK_REASON_OTHER_SESSION, which
- * needs a second Windows session), and, with the argument "service", a service stop whose wait failed after its
- * process was ended at --force-after; with "match x", a search's match that exited before its signal. CTest compares
- * the output. With "escalate x y z [json]", --escalate's text or JSON for made-up steps, which Python's
- * test_the_command_reports_an_escalation has too; with one more argument (Windows), a call that failed. With "read the
- * times", it checks parse_ms instead, and the exit code says whether it passed.
+ * needs a second Windows session), a critical process refused (never signaled, even in a test), and, with the argument
+ * "service", a service stop whose wait failed after its process was ended at --force-after; with "match x", a search's
+ * match that exited before its signal. CTest compares the output. With "escalate x y z [json]", --escalate's text or
+ * JSON for made-up steps, which Python's test_the_command_reports_an_escalation has too; with one more argument
+ * (Windows), a call that failed. With "read the times", it checks parse_ms instead, and the exit code says whether it
+ * passed.
  */
 #define main wk_cli_main
 #define wmain wk_cli_wmain
@@ -173,5 +174,10 @@ int main(int argc, char** /*argv*/) {
     other.status = WK_ERR_METHOD_UNAVAILABLE;
     other.reason = WK_REASON_OTHER_SESSION;
     print_result(other, WK_SIGTERM, 1236);
+    wk_process_result critical{};
+    critical.status = WK_ERR_PROTECTED_MATCH;
+    print_result(critical, WK_SIGKILL, 1240);
+    critical.win32_error = 5;
+    print_result(critical, WK_SIGKILL, 1244);
     return 0;
 }

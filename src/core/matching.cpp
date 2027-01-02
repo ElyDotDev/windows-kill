@@ -9,7 +9,8 @@
  *      process held, not an earlier one that had its PID.
  *      For a search by environment, each is opened with PROCESS_VM_READ too, its environment read from its memory
  *      (environment_match), and the handle returned without that right.
- *   4. If a match is this process, an ancestor, PID 0 or 4, nothing is returned (WK_ERR_PROTECTED_MATCH). A search by
+ *   4. If a match is this process, an ancestor, PID 0 or 4, or (without WK_MATCH_ALLOW_CRITICAL) a critical process,
+ *      nothing is returned (WK_ERR_PROTECTED_MATCH). A search by
  *      command line or environment skips this process and its ancestors instead: the search text is in their command
  *      lines, and the variable usually in their environments. A search by environment skips console hosts too: by the
  *      listing's name, then by the path read through the handle, as a console host may have taken a listed PID.
@@ -350,7 +351,10 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
         if (matched != Held::Yes) {
             continue;
         }
-        protected_match = protected_match || contains_pid(ancestry.pids, GetProcessId(process.handle.get()));
+        std::uint32_t error = 0;
+        protected_match =
+            protected_match || contains_pid(ancestry.pids, GetProcessId(process.handle.get())) ||
+            ((c.flags & WK_MATCH_ALLOW_CRITICAL) == 0 && wk::core::refused_as_critical(process.handle.get(), error));
         if (!drop_vm_read(process)) {
             found.clear();
             return WK_ERR_SYSTEM;
@@ -493,9 +497,9 @@ bool wk::core::valid_match(const wk_match* match, wk_match& out) {
     const bool none = out.port == 0 && out.name == nullptr && out.path == nullptr && out.directory == nullptr &&
                       out.command_line == nullptr && out.env_name == nullptr;
     const bool env_ok = out.env_name != nullptr ? std::wcschr(out.env_name, L'=') == nullptr : out.env_value == nullptr;
-    return (out.flags & ~(WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL)) == 0 && out.port <= 65535 && !none &&
-           !empty(out.name) && !empty(out.path) && !empty(out.directory) && !empty(out.command_line) &&
-           !empty(out.env_name) && !empty(out.env_value) && env_ok;
+    return (out.flags & ~(WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL | WK_MATCH_ALLOW_CRITICAL)) == 0 &&
+           out.port <= 65535 && !none && !empty(out.name) && !empty(out.path) && !empty(out.directory) &&
+           !empty(out.command_line) && !empty(out.env_name) && !empty(out.env_value) && env_ok;
 }
 
 extern "C" {
@@ -532,7 +536,8 @@ wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles, uint32
 }
 
 wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, uint32_t flags) {
-    if ((count != 0 && pids == nullptr) || (flags & ~WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) != 0) {
+    if ((count != 0 && pids == nullptr) ||
+        (flags & ~(WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALLOW_CRITICAL)) != 0) {
         return WK_ERR_INVALID_ARGUMENT;
     }
     for (uint32_t i = 0; i < count; ++i) {
@@ -551,6 +556,13 @@ wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, u
         for (uint32_t i = 0; i < count; ++i) {
             if (pids[i] == 0 || pids[i] == 4 || contains_pid(ancestry.pids, pids[i])) {
                 return WK_ERR_PROTECTED_MATCH;
+            }
+            if ((flags & WK_MATCH_ALLOW_CRITICAL) == 0) {
+                std::uint32_t error = 0; /* one that can't be opened can't be signaled: the send says so */
+                const UniqueHandle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pids[i])};
+                if (wk::core::refused_as_critical(process.get(), error)) {
+                    return WK_ERR_PROTECTED_MATCH;
+                }
             }
         }
         return WK_OK;

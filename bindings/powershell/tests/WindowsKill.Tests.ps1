@@ -120,7 +120,7 @@ Describe 'Send-ProcessSignal' {
         { Send-ProcessSignal 4294967292 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
     }
 
-    It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode, -CloseEndsProcess and -HelperTimeout to the command line' {
+    It 'passes -AllowEndSession, -AllowThreadQuit, -AllowCritical, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode, -CloseEndsProcess and -HelperTimeout to the command line' {
         # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
@@ -137,6 +137,9 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-thread-quit'
                 Send-ProcessSignal 4 SIGTERM -AllowThreadQuit | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-thread-quit'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-critical'
+                Send-ProcessSignal 4 SIGTERM -AllowCritical | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-critical'
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ctrl-c-ignored'
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ctrl-c-ignored'

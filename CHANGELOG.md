@@ -4,6 +4,9 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Everything
+- **A critical system process is refused by default.** When `csrss.exe`, `wininit.exe` or `services.exe` ends, Windows crashes, so a process Windows marks as critical now gets no signal at all, Ctrl+C included: the result is `protected-match` (exit code 9 on the command line), and nothing is sent. One in a tree, a search or `--escalate` refuses the whole call. A process for which Windows won't say is refused too. So `find` and `-0 --name=svchost.exe` from an elevated program are now refused, as one of those is critical. To allow it: `--allow-critical`, `WK_FLAG_ALLOW_CRITICAL` (`WK_MATCH_ALLOW_CRITICAL` for a search), `allowCritical` (npm, Java), `allow_critical` (Python, Rust), `AllowCritical` (Go, .NET) or `-AllowCritical` (PowerShell). See [security](docs/security.md#what-you-can-expect).
+
 ### Library
 - `wk_escalate` on trees no longer counts a process in `unopened` when it can't be opened by its PID but is signaled through a handle the caller passed. Before, `ok` was 0 though every process had exited.
 - `--escalate` with `--end-batch-prompt` (`WK_TREE_END_BATCH_PROMPT`) looks once more at a skipped `cmd.exe` after the last exit it waits for. Before, one could be left at "Terminate batch job (Y/N)?" if its last children exited just as the step ended.

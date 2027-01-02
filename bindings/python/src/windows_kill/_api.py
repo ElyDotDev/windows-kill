@@ -78,8 +78,9 @@ KillStatus = Literal[
     "ancestors-unknown",
     "several-matches",
 ]
-"""'protected-match' and 'ancestors-unknown': a search that was refused (see find); 'several-matches': an entry of
-kill_matching's when several match without all=True, nothing sent. Added in 4.0.0b24."""
+"""'protected-match' and 'ancestors-unknown': a search that was refused (see find), or for 'protected-match' also a
+send or a tree refused for a critical system process (see kill's allow_critical; since 4.0.0b27); 'several-matches':
+an entry of kill_matching's when several match without all=True, nothing sent. Added in 4.0.0b24."""
 KillTreeListStatus = Literal[
     "ok",
     "no-such-process",
@@ -125,7 +126,7 @@ WindowsKillErrorCode = Literal[
     "ERR_WINDOWS_KILL_NOT_ATTACHED",  # the target has no console this can reach
     "ERR_WINDOWS_KILL_NO_METHOD",  # no delivery method could send it; see error.reason
     "ERR_WINDOWS_KILL_SYSTEM",  # an unexpected Windows error; see error.win32_error
-    "ERR_WINDOWS_KILL_PROTECTED_MATCH",  # a search matched this process, one that started it, or PID 0 or 4
+    "ERR_WINDOWS_KILL_PROTECTED_MATCH",  # a critical system process, or a search matched this process, PID 0 or 4...
     "ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN",  # a search can't tell who started this process (Git Bash)
     "ERR_WINDOWS_KILL_SEVERAL_MATCHES",  # several processes match, without all=True
 ]
@@ -386,6 +387,7 @@ _FLAG_ALLOW_TERMINATE = 0x08
 _FLAG_ALLOW_CONSOLE_WIDE = 0x10
 _FLAG_ALLOW_END_SESSION = 0x20
 _FLAG_ALLOW_THREAD_QUIT = 0x100
+_FLAG_ALLOW_CRITICAL = 0x200
 _FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40
 _FLAG_CTRL_C_EXIT_CODE = 0x80
 _NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01
@@ -505,6 +507,7 @@ def _prepare(
     allow_console_wide: object = False,
     allow_end_session: object = False,
     allow_thread_quit: object = False,
+    allow_critical: object = False,
     break_if_ctrl_c_ignored: object = False,
     ctrl_c_exit_code: object = False,
     close_ends_process: object = None,
@@ -553,6 +556,8 @@ def _prepare(
         request.flags |= _FLAG_ALLOW_END_SESSION
     if _check_bool("allow_thread_quit", allow_thread_quit):
         request.flags |= _FLAG_ALLOW_THREAD_QUIT
+    if _check_bool("allow_critical", allow_critical):
+        request.flags |= _FLAG_ALLOW_CRITICAL
     if _check_bool("break_if_ctrl_c_ignored", break_if_ctrl_c_ignored):
         request.flags |= _FLAG_BREAK_IF_CTRL_C_IGNORED
     if _check_bool("ctrl_c_exit_code", ctrl_c_exit_code):
@@ -742,6 +747,9 @@ def _describe(result: KillResult) -> str:
             else _native.reason_text(_native.reason_names().index(result.reason))
         )
         return f"no delivery method succeeded for process {result.pid}: {why}"
+    if result.status == "protected-match":
+        unread = f", or that can't be read (win32 error {result.win32_error})" if result.win32_error else ""
+        return f"process {result.pid} is critical to Windows{unread}; allow_critical signals it all the same"
     return f"process {result.pid}: {result.status} (win32 error {result.win32_error})"
 
 
@@ -783,6 +791,11 @@ def _tree_error_for(result: KillTreeResult, include_root: bool) -> WindowsKillEr
                 if _IS_WINDOWS and result.pid & _native.PID_IGNORED_BITS
                 else f"signal {result.signal} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, "
                 "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
+            )
+        elif listed == "protected-match":
+            text = (
+                f"a process of the tree of {result.pid} is, or may be, critical to Windows; allow_critical signals it "
+                "all the same"
             )
         else:
             text = f"can't list the child processes of {result.pid}"
@@ -1120,6 +1133,7 @@ def kill(
     trace: bool = False,
     allow_end_session: bool = False,
     allow_thread_quit: bool = False,
+    allow_critical: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
 ) -> KillResult:
@@ -1133,7 +1147,11 @@ def kill(
     another process given the PID.
     `wait` then defaults to force_after + 5 and can't be less than it. With ctrl_c_exit_code, SIGKILL and
     force_after end the process with exit code 0xC000013A (STATUS_CONTROL_C_EXIT, as Ctrl+C does) instead
-    of 1, so its parent sees it as interrupted (added in 4.0.0b14)."""
+    of 1, so its parent sees it as interrupted (added in 4.0.0b14).
+
+    A critical system process (csrss, wininit, services: its end crashes Windows), or one whose criticality can't be
+    read, is refused with ERR_WINDOWS_KILL_PROTECTED_MATCH for any signal unless allow_critical (Windows; added in
+    4.0.0b27)."""
     reject = _check_bool("reject", reject)
     request = _prepare(
         target,
@@ -1144,6 +1162,7 @@ def kill(
         trace=trace,
         allow_end_session=allow_end_session,
         allow_thread_quit=allow_thread_quit,
+        allow_critical=allow_critical,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
@@ -1268,13 +1287,15 @@ def _find(
     allow_unknown_ancestors: bool,
     env_name: str | None = None,
     env_value: str | None = None,
+    allow_critical: bool = False,
 ) -> tuple[KillTreeListStatus, list[MatchedProcess], int]:
     port = _check_search(name, path, directory, command_line, port, env_name, env_value)
     allow_unknown = _check_bool("allow_unknown_ancestors", allow_unknown_ancestors)
+    allow_critical = _check_bool("allow_critical", allow_critical)
     if not _IS_WINDOWS:
         raise _not_on_this_platform("find is supported on Windows only", 0)
     status, found, unopened = _native.open_matching(
-        name, path, directory, command_line, env_name, env_value, port, allow_unknown
+        name, path, directory, command_line, env_name, env_value, port, allow_unknown, allow_critical
     )
     return _tree_status(_status_name(status)), [MatchedProcess(pid, handle) for pid, handle in found], unopened
 
@@ -1282,7 +1303,8 @@ def _find(
 def _search_error(status: KillTreeListStatus) -> WindowsKillError:
     code = _ERROR_CODES.get(status) or "ERR_WINDOWS_KILL_SYSTEM"
     texts = {
-        "protected-match": "a process that matches is this process, one that started it, or PID 0 or 4",
+        "protected-match": "a process that matches is this process, one that started it, PID 0 or 4, or a critical "
+        "system process (allow_critical takes those)",
         "ancestors-unknown": "can't tell who started this process (an MSYS2 or Cygwin program above it has a "
         "parent that has exited), so a match could be one of them; allow_unknown_ancestors searches all the same",
         "invalid-argument": "set at least one of name, path, directory, command_line, env_name and port (0 is "
@@ -1303,6 +1325,7 @@ def find(
     allow_unknown_ancestors: bool = False,
     env_name: str | None = None,
     env_value: str | None = None,
+    allow_critical: bool = False,
 ) -> list[MatchedProcess]:
     """The processes that match every argument given (at least one), held (see MatchedProcess): name, the
     program's file name ('node.exe'); path, its full path; directory, a folder it is in at any depth; command_line,
@@ -1310,11 +1333,14 @@ def find(
     case ignored), with exactly env_value if given (added in 4.0.0b24). Case ignored, no wildcards. No match is [].
 
     Never found: this process, the processes that started it, PID 0 and 4. If one of them matches, it raises
-    ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line or env_name skips them instead. It
+    ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line or env_name skips them instead. A
+    critical system process does the same unless allow_critical (added in 4.0.0b27); a send to one needs kill's. It
     raises ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told (Git Bash), unless
     allow_unknown_ancestors. Processes this account can't open (or, for env_name, read) are left out. Windows only:
     raises ENOTSUP elsewhere; env_name needs a 64-bit Python on 64-bit Windows. Added in 4.0.0b24."""
-    status, found, _ = _find(name, path, directory, command_line, port, allow_unknown_ancestors, env_name, env_value)
+    status, found, _ = _find(
+        name, path, directory, command_line, port, allow_unknown_ancestors, env_name, env_value, allow_critical
+    )
     if status != "ok":
         raise _search_error(status)
     return found
@@ -1532,6 +1558,7 @@ def explain(
     trace: bool = False,
     allow_end_session: bool = False,
     allow_thread_quit: bool = False,
+    allow_critical: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
 ) -> KillExplanation:
@@ -1550,6 +1577,7 @@ def explain(
         trace=trace,
         allow_end_session=allow_end_session,
         allow_thread_quit=allow_thread_quit,
+        allow_critical=allow_critical,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
@@ -1641,6 +1669,7 @@ def kill_tree(
     trace: bool = False,
     allow_end_session: bool = False,
     allow_thread_quit: bool = False,
+    allow_critical: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
     end_batch_prompt: bool = False,
@@ -1652,7 +1681,8 @@ def kill_tree(
     4.0.0b14). A process that exits
     before its turn counts as done. Raises a WindowsKillError, with the KillTreeResult as `result`, if any
     process could not be signaled, could not be opened, or (with wait) was still running; with reject False
-    it returns the KillTreeResult either way (check ok, and list_status for why nothing was sent).
+    it returns the KillTreeResult either way (check ok, and list_status for why nothing was sent). A critical system
+    process in the tree refuses it whole, unless allow_critical (see kill; added in 4.0.0b27).
     Windows only: raises ENOTSUP elsewhere."""
     reject = _check_bool("reject", reject)
     request = _prepare(
@@ -1664,6 +1694,7 @@ def kill_tree(
         trace=trace,
         allow_end_session=allow_end_session,
         allow_thread_quit=allow_thread_quit,
+        allow_critical=allow_critical,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         descendants_only=descendants_only,
@@ -1769,6 +1800,7 @@ async def kill_async(
     trace: bool = False,
     allow_end_session: bool = False,
     allow_thread_quit: bool = False,
+    allow_critical: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
 ) -> KillResult:
@@ -1784,6 +1816,7 @@ async def kill_async(
         trace=trace,
         allow_end_session=allow_end_session,
         allow_thread_quit=allow_thread_quit,
+        allow_critical=allow_critical,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         allow_console_wide=allow_console_wide,
@@ -1809,6 +1842,7 @@ async def kill_tree_async(
     trace: bool = False,
     allow_end_session: bool = False,
     allow_thread_quit: bool = False,
+    allow_critical: bool = False,
     break_if_ctrl_c_ignored: bool = False,
     ctrl_c_exit_code: bool = False,
     end_batch_prompt: bool = False,
@@ -1824,6 +1858,7 @@ async def kill_tree_async(
         trace=trace,
         allow_end_session=allow_end_session,
         allow_thread_quit=allow_thread_quit,
+        allow_critical=allow_critical,
         break_if_ctrl_c_ignored=break_if_ctrl_c_ignored,
         ctrl_c_exit_code=ctrl_c_exit_code,
         descendants_only=descendants_only,

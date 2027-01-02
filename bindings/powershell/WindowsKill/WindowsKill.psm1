@@ -115,7 +115,7 @@ function Send-ProcessSignal {
     node). The search parameters (-Name, -Port, -Path, -Directory, -CommandLine, -EnvName) go together: a process must
     match each one given. Case is ignored, with no wildcards. Never windows-kill itself, a program that started it, or
     PID 0 or 4: if one of them matches, nothing is sent (exit code 9; a search by -CommandLine or -EnvName skips them
-    instead). The search
+    instead). Nor a critical system process, without -AllowCritical. The search
     gives one result, with ListStatus, Matches (the PIDs) and Results (one per process). Added in 4.0.0-beta.24.
 
     .PARAMETER Port
@@ -182,6 +182,11 @@ function Send-ProcessSignal {
     .PARAMETER AllowThreadQuit
     SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop
     may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason no-window. Added in 4.0.0-beta.15.
+
+    .PARAMETER AllowCritical
+    Signal a critical system process too (csrss, wininit, services): its end crashes Windows. Without it, any signal to
+    one is refused (exit code 9), and so is a whole tree or search with one in it: nothing is sent. Added in
+    4.0.0-beta.27.
 
     .PARAMETER BreakIfCtrlCIgnored
     With SIGINT: if the process ignores Ctrl+C, send SIGBREAK instead (SentBreak says so). A process without
@@ -262,6 +267,7 @@ function Send-ProcessSignal {
         [switch]$AllowConsoleWide,
         [switch]$AllowEndSession,
         [switch]$AllowThreadQuit,
+        [switch]$AllowCritical,
         [switch]$BreakIfCtrlCIgnored,
         [switch]$CtrlCExitCode,
         [ValidateRange(0.001, 3600)]
@@ -287,6 +293,7 @@ function Send-ProcessSignal {
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($AllowThreadQuit) { $options.Add('--allow-thread-quit') }
+        if ($AllowCritical) { $options.Add('--allow-critical') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ctrl-c-ignored') }
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         if ($Method) { $options.Add("--method=$(($Method -join ',').ToLowerInvariant())") } # as -Signal: any case gets through
@@ -512,6 +519,7 @@ function Get-ProcessSignalExplanation {
         [switch]$AllowConsoleWide,
         [switch]$AllowEndSession,
         [switch]$AllowThreadQuit,
+        [switch]$AllowCritical,
         [switch]$BreakIfCtrlCIgnored,
         [switch]$CtrlCExitCode,
         [ValidateRange(0, 3600)]
@@ -536,6 +544,7 @@ function Get-ProcessSignalExplanation {
         if ($AllowConsoleWide) { $options.Add('--allow-console-wide') }
         if ($AllowEndSession) { $options.Add('--allow-end-session') }
         if ($AllowThreadQuit) { $options.Add('--allow-thread-quit') }
+        if ($AllowCritical) { $options.Add('--allow-critical') }
         if ($BreakIfCtrlCIgnored) { $options.Add('--break-if-ctrl-c-ignored') }
         if ($CtrlCExitCode) { $options.Add('--ctrl-c-exit-code') }
         if ($Method) { $options.Add("--method=$(($Method -join ',').ToLowerInvariant())") }
