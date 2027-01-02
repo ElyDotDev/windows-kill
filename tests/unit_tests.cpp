@@ -1451,8 +1451,9 @@ bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child, HANDLE
     std::vector<unsigned char> list(size);
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list.data());
     wchar_t command[] = L"wk_unit_tests --target";
+    const BOOL listed = InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
     const BOOL started =
-        InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size) &&
+        listed &&
         (parent == nullptr ||
          UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent,
                                    sizeof(parent), nullptr, nullptr)) &&
@@ -1462,6 +1463,9 @@ bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child, HANDLE
     if (!started) {
         std::fprintf(stderr, "could not start a locked target: %lu\n", GetLastError());
         ++failures;
+    }
+    if (listed) {
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
     }
     return started != FALSE;
 }
