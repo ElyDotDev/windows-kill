@@ -302,7 +302,8 @@ if(WK_BUILD_TESTS)
         set_tests_properties(cli_text_escalate_failed PROPERTIES PASS_REGULAR_EXPRESSION
             "\"pid\":4320,[^{]*\"status\":\"invalid-argument\",[^{]*{[^{]*\"pid\":4294967292,[^{]*\"status\":\"no-such-process\",[^{]*{[^{]*\"pid\":4324,[^{]*\"status\":\"invalid-argument\",[^{]*\"ok\":false}[\r\n]+code 2")
         add_test(NAME cli_trees_critical COMMAND wk_cli_text_test trees)
-        set_tests_properties(cli_trees_critical PROPERTIES TIMEOUT 120)
+        set_tests_properties(cli_trees_critical PROPERTIES TIMEOUT 120 PASS_REGULAR_EXPRESSION
+            "\"list_status\":\"protected-match\",\"signal\":\"SIGKILL\",\"unopened\":0,\"win32_error\":5,.*\"list_status\":\"protected-match\",\"pid\":[0-9]+,\"signal\":\"SIGKILL\",\"unopened\":0,\"win32_error\":5,.*trees ended")
     endif()
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
@@ -556,7 +557,7 @@ if(WK_BUILD_TESTS)
         # A name no process has: exit 3. --allow-unknown-ancestors, as ctest may run under Git Bash or MSYS2.
         wk_cli_test(cli_search_none 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
         wk_cli_test(cli_search_none_json 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe --json
-                    EXPECT "\"list_status\":\"no-such-process\",\"signal\":\"SIGINT\",\"unopened\":0,\"matches\":\\[\\],\"results\":\\[\\],\"ok\":false")
+                    EXPECT "\"list_status\":\"no-such-process\",\"signal\":\"SIGINT\",\"unopened\":0,\"win32_error\":0,\"matches\":\\[\\],\"results\":\\[\\],\"ok\":false")
         # windows-kill itself is never a match: -0 sends nothing, and the search is refused (exit 9).
         wk_cli_test(cli_search_none_critical 3 ARGS -0 --allow-critical --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
         wk_cli_test(cli_critical_missing 3 ARGS -SIGINT --allow-critical 4294967292 EXPECT "Error: Pid doesn't exist")

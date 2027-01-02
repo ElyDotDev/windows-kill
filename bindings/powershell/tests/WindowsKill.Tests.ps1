@@ -188,6 +188,28 @@ Describe 'Send-ProcessSignal' {
         }
     }
 
+    It 'keeps the Windows error of a tree or search refused as whether a process is critical is not known' {
+        $tree = Join-Path $TestDrive 'wk-tree-refused.cmd'
+        Set-Content $tree -Encoding Ascii -Value '@echo off', 'echo {"ok":false,"list_status":"protected-match","pid":4,"signal":"SIGINT","unopened":0,"win32_error":5,"processes":[]}', 'exit /b 9'
+        $search = Join-Path $TestDrive 'wk-search-refused.cmd'
+        Set-Content $search -Encoding Ascii -Value '@echo off', 'echo {"list_status":"protected-match","signal":"SIGINT","unopened":0,"win32_error":null,"matches":[],"results":[],"ok":false}', 'exit /b 9'
+        InModuleScope WindowsKill -Parameters @{ tree = $tree; search = $search } {
+            $saved = $script:Exe
+            try {
+                $script:Exe = $tree
+                Send-ProcessSignal 4 SIGINT -Tree -ErrorAction SilentlyContinue -ErrorVariable err
+                $err[0].TargetObject.Win32Error | Should -Be 5
+                $err[0].Exception.NativeErrorCode | Should -Be 5
+                $script:Exe = $search # null: not known
+                Send-ProcessSignal -Name a.exe -Signal SIGINT -ErrorAction SilentlyContinue -ErrorVariable err
+                $err[0].TargetObject.Win32Error | Should -BeNullOrEmpty
+                $err[0].Exception.NativeErrorCode | Should -Be 0
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
     It 'passes -Method, -Trace and -ForceAfter 0, and shows the trace' {
         # Stand-ins for the CLI: each writes a trace line to stderr. One succeeds, the other fails.
         $line = '>&2 echo [windows-kill] method=stub'

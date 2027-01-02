@@ -269,6 +269,11 @@ export type KillTreeEntry = KillResult & {
 interface KillTreeResultCommon {
   pid: number;
   signal: string | number;
+  /**
+   * The Windows error behind listStatus, 0 if none. With 'protected-match', 0 is a critical process (or, in a search,
+   * one it never picks); any other is why Windows couldn't say whether one is. Added in 4.0.0-beta.27.
+   */
+  win32Error: number;
   /** Deepest first, then the process itself (unless descendantsOnly), then children a forced end found later. */
   processes: KillTreeEntry[];
 }
@@ -412,7 +417,7 @@ export class WindowsKillError extends Error {
     this.pid = pid;
     this.result = result;
     this.reason = result !== undefined && 'reason' in result ? result.reason : null;
-    this.win32Error = result !== undefined && 'win32Error' in result ? result.win32Error : 0;
+    this.win32Error = result?.win32Error ?? 0;
   }
 }
 
@@ -781,6 +786,7 @@ function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
     pid: request.pid,
     signal: request.signal,
     unopened: t.unopened,
+    win32Error: t.win32Error,
     processes,
   } as KillTreeResult;
 }
@@ -902,7 +908,9 @@ function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKill
             ? `${result.pid} is not a PID Windows gives out`
             : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
           : listed === 'protected-match'
-            ? `a process of the tree of ${result.pid} is, or may be, critical to Windows; allowCritical signals it all the same`
+            ? `a process of the tree of ${result.pid} is critical to Windows` +
+              (result.win32Error === 0 ? '' : `, or that can't be read (win32 error ${result.win32Error})`) +
+              '; allowCritical signals it all the same'
             : `can't list the child processes of ${result.pid}`;
     return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, result.pid, result);
   }
@@ -1444,6 +1452,7 @@ function checkTree(target: KillTarget, request: Request): KillTreeResult | numbe
     pid: request.pid,
     signal: request.signal,
     unopened: 0,
+    win32Error: 0,
     processes: [],
   });
   if (request.wkSignal === undefined) {
@@ -1701,10 +1710,11 @@ function search(match: ProcessMatch): Search {
 }
 
 function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matches = 0): WindowsKillError {
+  const why = result === undefined || result.win32Error === 0 ? '' : ` (win32 error ${result.win32Error})`;
   const texts: Partial<Record<KillTreeListStatus, string>> = {
     'protected-match':
-      'a process that matches is this process, one that started it, PID 0 or 4, or a critical system process ' +
-      '(allowCritical takes those)',
+      'a process that matches is this process, one that started it, PID 0 or 4, or a critical system process, ' +
+      `or Windows can't say whether it is critical${why}; allowCritical takes the last two`,
     'ancestors-unknown':
       "can't tell who started this process (an MSYS2 or Cygwin program above it has a parent that has exited), " +
       'so a match could be one of them; allowUnknownAncestors searches all the same',

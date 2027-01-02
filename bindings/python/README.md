@@ -161,13 +161,14 @@ So `except ProcessLookupError` and `except PermissionError` work as they do arou
 
 A `cmd.exe` running a batch file is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped=True`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Python's `KeyboardInterrupt` does), and waits. With `end_batch_prompt=True`, `kill_tree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced=True`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
-It returns a `KillTreeResult` (`ok`, `list_status`, `pid`, `signal`, `unopened`, `processes`):
+It returns a `KillTreeResult` (`ok`, `list_status`, `pid`, `signal`, `unopened`, `win32_error`, `processes`):
 
 | Field | |
 | --- | --- |
 | `ok` | The outcome: every process was signaled (or skipped, or had exited), and with `wait`, every one exited. |
 | `list_status` | Only about listing the tree: `"ok"` when the process and its descendants were found, even if some couldn't be signaled; otherwise why nothing was sent. |
 | `unopened` | Descendants this process can't open (an elevated process, say), so not signaled. |
+| `win32_error` | The Windows error behind `list_status`, `0` if none. With `"protected-match"`, `0` is a critical process, and any other is why Windows couldn't say whether one is. Also in `error.win32_error`. Added in 4.0.0b27. |
 | `processes` | One `KillTreeEntry` (a `KillResult` plus `skipped`) per process, in the order sent. An entry with `pid` `0` is no process: a forced end couldn't look for children started later, so some may still be running. Its `status` is `"system"`, and `ok` is false (added in 4.0.0b22). |
 
 It raises a `WindowsKillError`, with this object as `error.result`, when a process couldn't be signaled, one couldn't be opened (`EPERM`), one was still running after `wait` (`ETIMEDOUT`), or the process wasn't found (`ESRCH`). With `reject=False` it returns the object instead.

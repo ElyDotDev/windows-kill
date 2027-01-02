@@ -611,6 +611,7 @@ def _report_exit_wait(
             "pid": result.pid,
             "signal": "0",
             "unopened": unopened,
+            "win32_error": result.win32_error,
             "processes": processes,
         }
     if result.status == "no-such-process" and children:
@@ -753,6 +754,7 @@ def _run_escalate(
                 "pid": pids[0],
                 "signal": first,
                 "unopened": tree_unopened,
+                "win32_error": failed[0].win32_error if failed else 0,
                 "processes": results,
             }
             print(json.dumps(data, separators=(",", ":")))
@@ -1004,9 +1006,25 @@ def _read_stdin_pids() -> list[int] | None:
     return list(pids)
 
 
-def _search_json(status: str, sig: str, unopened: int, pids: list[int], results: list[Any], ok: bool) -> str:
-    """The one JSON object of a search or of PIDs from stdin."""
-    data = {"list_status": status, "signal": sig, "unopened": unopened, "matches": pids, "results": results, "ok": ok}
+def _search_json(
+    status: str,
+    sig: str,
+    unopened: int,
+    pids: list[int],
+    results: list[Any],
+    ok: bool,
+    win32_error: int | None = 0,
+) -> str:
+    """The one JSON object of a search or of PIDs from stdin. win32_error None: not known."""
+    data = {
+        "list_status": status,
+        "signal": sig,
+        "unopened": unopened,
+        "win32_error": win32_error,
+        "matches": pids,
+        "results": results,
+        "ok": ok,
+    }
     return json.dumps(data, separators=(",", ":"))
 
 
@@ -1022,15 +1040,18 @@ def _is_wow64() -> bool:
     return bool(kernel32.IsWow64Process(kernel32.GetCurrentProcess(), ctypes.byref(wow64))) and bool(wow64.value)
 
 
-def _refuse(status: str, sig: str, as_json: bool, by_environment: bool = False) -> int:
-    """Why nothing was sent, when the library refused the search or the PIDs."""
+def _refuse(status: str, sig: str, as_json: bool, win32_error: int | None = None, by_environment: bool = False) -> int:
+    """Why nothing was sent, when the library refused the search or the PIDs. win32_error None: the library gave only a
+    status."""
     if as_json:
-        print(_search_json(status, sig, 0, [], [], False))
+        print(_search_json(status, sig, 0, [], [], False, win32_error))
     elif status == "protected-match":
+        why = f" (win32 error {win32_error})" if win32_error else ""
         print(
             "Error: one of the processes is windows-kill itself, a program that started it, PID 0 or 4 (System: "
-            "Windows' web server, http.sys, listens as PID 4), or a critical system process, whose end crashes Windows "
-            "(--allow-critical takes those). Nothing was sent.",
+            "Windows' web server, http.sys, listens as PID 4), or a critical system process, whose end crashes "
+            f"Windows, or Windows can't say whether it is critical{why}. Nothing was sent: --allow-critical takes a "
+            "process that is or may be critical.",
             file=sys.stderr,
         )
     elif status == "ancestors-unknown":
@@ -1149,7 +1170,13 @@ def _run_many(
                 )
             return _exit_code(listed)
         if listed not in ("ok", "no-such-process", "permission"):
-            return _refuse(listed, sig, as_json, search is not None and search["env_name"] is not None)
+            return _refuse(
+                listed,
+                sig,
+                as_json,
+                sent.win32_error if sent is not None else None,
+                search is not None and search["env_name"] is not None,
+            )
         if not pids:
             listed = "permission" if unopened else "no-such-process"
             if as_json:
@@ -1270,7 +1297,7 @@ def _run_tree(
         print(f"Error: process {pid} has no child processes, or doesn't exist.", file=sys.stderr)
     elif result.list_status == "protected-match":
         print(
-            f"Error: the tree of {pid} has a process that is, or may be, critical to Windows. Nothing was sent: "
+            f"Error: the tree of {pid} has {_critical_text(result.win32_error)}. Nothing was sent: "
             "--allow-critical signals it all the same.",
             file=sys.stderr,
         )

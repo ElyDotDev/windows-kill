@@ -142,10 +142,15 @@ void print_failed_call() {
 }
 
 uint32_t g_critical_pid = 0; /* the one process called critical; no real one is asked about */
+uint32_t g_query_error = 0;
 
 bool fake_critical(void* process, bool& critical, std::uint32_t& error) {
     error = 0;
     critical = GetProcessId(static_cast<HANDLE>(process)) == g_critical_pid;
+    if (g_query_error != 0) { /* then it can't be told of any */
+        error = g_query_error;
+        return false;
+    }
     return true;
 }
 
@@ -259,13 +264,25 @@ int check_trees_critical() {
         }
     }
     g_critical_pid = 0;
-    how.tree = true;
+    how.tree = false;
     how.children = false;
+    g_query_error = 5; /* not known: the JSON, which CTest compares, says why */
+    g_json = true;
+    const int by_search = run_many(&search, true, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS, how);
+    const int by_tree = run_tree(roots[0].dwProcessId, nullptr, how.sig, how.opts, true, false, false, 0, -1);
+    g_json = false;
+    g_query_error = 0;
+    if (by_search != kRefused || by_tree != kRefused || running() != 4) {
+        std::printf("not known: codes %d and %d, %d running\n", by_search, by_tree, running());
+        return 8;
+    }
+    how.tree = true;
     const int code = run_many(&search, true, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS, how);
     if (code != kOk || running() != 0) {
         std::printf("none critical: code %d, %d running\n", code, running());
         return 7;
     }
+    std::printf("trees ended\n");
     return 0;
 }
 #endif

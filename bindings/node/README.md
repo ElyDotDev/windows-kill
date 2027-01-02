@@ -199,13 +199,14 @@ On Windows, an install whose addon can't be used gives a plain `Error` at the fi
 
 A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Node.js without a `SIGINT` listener does), and waits. With `endBatchPrompt: true` (trees only, as `descendantsOnly`), `killTree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced: true`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
-It resolves `{ ok, listStatus, pid, signal, unopened, processes }`:
+It resolves `{ ok, listStatus, pid, signal, unopened, win32Error, processes }`:
 
 | Field | |
 | --- | --- |
 | `ok` | The outcome: every process was signaled (or skipped, or had exited), and with `wait`, every one exited. |
 | `listStatus` | Only about listing the tree: `'ok'` when the process and its descendants were found, even if some couldn't be signaled; otherwise why nothing was sent. |
 | `unopened` | Descendants this process can't open (an elevated process, say), so not signaled. |
+| `win32Error` | The Windows error behind `listStatus`, `0` if none. With `'protected-match'`, `0` is a critical process, and any other is why Windows couldn't say whether one is. Also in `error.win32Error`. Added in 4.0.0-beta.27. |
 | `processes` | One `KillResult` per process, plus `skipped`, in the order sent. An entry with `pid` `0` is no process: a forced end couldn't look for children started later, so some may still be running. Its `status` is `'system'`, and `ok` is false (added in 4.0.0-beta.22). |
 
 It rejects with a `WindowsKillError`, with this object as `error.result`, when a process couldn't be signaled, one couldn't be opened (`EPERM`), one was still running after `wait` (`ETIMEDOUT`), or the process wasn't found (`ESRCH`). With `reject: false` it resolves the object instead.

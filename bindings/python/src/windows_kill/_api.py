@@ -199,6 +199,9 @@ class KillTreeResult:
     signal: str | int
     unopened: int
     """Descendants this process can't open (an elevated process, say): not signaled."""
+    win32_error: int = 0
+    """The Windows error behind list_status, 0 if none. With 'protected-match', 0 is a critical process (or, in a
+    search, one it never picks); any other is why Windows couldn't say whether one is. Added in 4.0.0b27."""
     processes: tuple[KillTreeEntry, ...]
     """Deepest first, then the process itself (unless descendants_only), then children a forced end found later."""
 
@@ -290,7 +293,7 @@ class WindowsKillError(OSError):
         self.pid = pid
         self.result = result
         self.reason = result.reason if isinstance(result, KillResult) else None
-        self.win32_error = result.win32_error if isinstance(result, (KillResult, StopServiceResult)) else 0
+        self.win32_error = result.win32_error if result is not None else 0
 
     def __str__(self) -> str:
         return self.strerror or ""
@@ -680,6 +683,7 @@ def _from_native_tree(request: _Request, t: _native.TreeOutcome) -> KillTreeResu
         pid=request.pid,
         signal=request.signal,
         unopened=t.unopened,
+        win32_error=t.win32_error,
         processes=processes,
     )
 
@@ -793,9 +797,10 @@ def _tree_error_for(result: KillTreeResult, include_root: bool) -> WindowsKillEr
                 "SIGKILL, SIGCLOSE or SIGSHUTDOWN"
             )
         elif listed == "protected-match":
+            unread = f", or that can't be read (win32 error {result.win32_error})" if result.win32_error else ""
             text = (
-                f"a process of the tree of {result.pid} is, or may be, critical to Windows; allow_critical signals it "
-                "all the same"
+                f"a process of the tree of {result.pid} is critical to Windows{unread}; allow_critical signals it all "
+                "the same"
             )
         else:
             text = f"can't list the child processes of {result.pid}"
@@ -1300,11 +1305,12 @@ def _find(
     return _tree_status(_status_name(status)), [MatchedProcess(pid, handle) for pid, handle in found], unopened
 
 
-def _search_error(status: KillTreeListStatus) -> WindowsKillError:
+def _search_error(status: KillTreeListStatus, win32_error: int = 0) -> WindowsKillError:
     code = _ERROR_CODES.get(status) or "ERR_WINDOWS_KILL_SYSTEM"
+    why = f" (win32 error {win32_error})" if win32_error else ""
     texts = {
         "protected-match": "a process that matches is this process, one that started it, PID 0 or 4, or a critical "
-        "system process (allow_critical takes those)",
+        f"system process, or Windows can't say whether it is critical{why}; allow_critical takes the last two",
         "ancestors-unknown": "can't tell who started this process (an MSYS2 or Cygwin program above it has a "
         "parent that has exited), so a match could be one of them; allow_unknown_ancestors searches all the same",
         "invalid-argument": "set at least one of name, path, directory, command_line, env_name and port (0 is "
@@ -1431,7 +1437,7 @@ def _matching_error(result: KillTreeResult) -> WindowsKillError:
         )
         return _error(code, f"kill_matching {code}: {text}; nothing sent", None, result)
     if listed != "ok":
-        error = _search_error(listed)
+        error = _search_error(listed, result.win32_error)
         return _error(error.code, str(error).replace("find ", "kill_matching ", 1), None, result)
     failed = next((p for p in result.processes if not p.ok and p.status != "no-such-process"), None)
     if failed is not None:

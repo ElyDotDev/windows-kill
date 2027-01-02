@@ -217,7 +217,7 @@ function withAddon(members, body) {
     fs.existsSync = () => true;
     syncBuiltinESMExports();
     Module._load = () => addon;
-    const { explain, find, kill, killSync, killTree, killTreeSync, stopServiceSync } = await import('windows-kill');
+    const { explain, find, kill, killMatchingSync, killSync, killTree, killTreeSync, stopServiceSync } = await import('windows-kill');
     ${body}`;
   const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
@@ -367,7 +367,8 @@ test('allowCritical reaches the library, and its errors name it', () => {
   const { stdout, stderr } = withAddon(
     `find: (...args) => (flags.push(args[7]), { status: 10, unopened: 0, processes: [] }),
     send: (pid, signal, methods, sent) => (flags.push(sent), { pid, skipped: false, status: 10, method: 0, win32Error: pid === 8 ? 0 : 5, reason: 0, notes: 0, exited: -1, forced: false }),
-    tree: () => ({ status: 10, win32Error: 0, unopened: 0, ok: false, entries: [] })`,
+    tree: (pid) => ({ status: 10, win32Error: pid === 8 ? 0 : 5, unopened: 0, ok: false, entries: [] }),
+    sendMatching: () => ({ status: 10, win32Error: 5, unopened: 0, ok: false, entries: [] })`,
     `
     var flags = [];
     const said = [];
@@ -377,17 +378,20 @@ test('allowCritical reaches the library, and its errors name it', () => {
       () => killSync(8, 'SIGINT', { allowCritical: true }),
       () => killSync(12, 'SIGINT'),
       () => killTreeSync(8, 'SIGINT'),
+      () => killTreeSync(12, 'SIGINT'),
+      () => killMatchingSync({ name: 'a.exe' }, 'SIGINT'),
     ]) {
-      try { call(); } catch (error) { said.push([error.code, error.message.includes('allowCritical'), error.message.includes("can't be read")]); }
+      try { call(); } catch (error) { said.push([error.code, error.message.includes('allowCritical'), error.message.includes('(win32 error 5)'), error.win32Error]); }
     }
     console.log(JSON.stringify({ flags, said }));`,
   );
-  const refused = ['ERR_WINDOWS_KILL_PROTECTED_MATCH', true, false];
+  const refused = ['ERR_WINDOWS_KILL_PROTECTED_MATCH', true, false, 0];
+  const untold = ['ERR_WINDOWS_KILL_PROTECTED_MATCH', true, true, 5]; // not known whether it is critical
   assert.deepEqual(
     JSON.parse(stdout || 'null'),
     {
       flags: [2, 2 | 4, 0x200, 0], // WK_MATCH_ALL, WK_MATCH_ALLOW_CRITICAL; WK_FLAG_ALLOW_CRITICAL
-      said: [refused, refused, refused, ['ERR_WINDOWS_KILL_PROTECTED_MATCH', true, true], refused],
+      said: [refused, refused, refused, untold, refused, untold, untold],
     },
     stderr,
   );

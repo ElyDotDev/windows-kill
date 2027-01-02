@@ -1485,7 +1485,7 @@ def test_the_command_sends_to_each_pid_from_stdin(
     assert main(["-SIGINT", "--json", "--allow-unknown-ancestors", "-"]) == 3
     assert checked[-1] == ([8, 12], True, False)
     data = json.loads(capsys.readouterr().out)
-    assert list(data) == ["list_status", "signal", "unopened", "matches", "results", "ok"]
+    assert list(data) == ["list_status", "signal", "unopened", "win32_error", "matches", "results", "ok"]
     assert (data["list_status"], data["signal"], data["unopened"], data["matches"], data["ok"]) == (
         "ok",
         "SIGINT",
@@ -1512,6 +1512,7 @@ def test_the_command_sends_to_each_pid_from_stdin(
         "list_status": "protected-match",
         "signal": "SIGINT",
         "unopened": 0,
+        "win32_error": None,
         "matches": [],
         "results": [],
         "ok": False,
@@ -1575,6 +1576,7 @@ def test_the_command_sends_to_what_a_search_finds(
         "list_status": "several-matches",
         "signal": "SIGINT",
         "unopened": 0,
+        "win32_error": 0,
         "matches": [8, 12],
         "results": [],
         "ok": False,
@@ -1751,7 +1753,8 @@ def test_a_critical_process_in_a_later_tree_stops_every_send(
     assert command() == 9
     assert "critical system process" in capsys.readouterr().err
     assert command("--json") == 9
-    assert json.loads(capsys.readouterr().out)["list_status"] == "protected-match"
+    data = json.loads(capsys.readouterr().out)
+    assert (data["list_status"], data["win32_error"]) == ("protected-match", None)
     assert sent == []
     everyone = [8, 16, 20] if by == "-" else [8, 20]
     assert command("--allow-critical") == 0
@@ -1775,10 +1778,17 @@ def test_a_critical_process_is_named_in_the_errors(win32_error: int) -> None:
     assert error.code == "ERR_WINDOWS_KILL_PROTECTED_MATCH"
     assert "allow_critical" in str(error)
     assert ("can't be read (win32 error 5)" in str(error)) == (win32_error == 5)
-    tree_error = _api._tree_error_for(a_tree("protected-match", 0), True)
+    tree = dataclasses.replace(a_tree("protected-match", 0), win32_error=win32_error)
+    tree_error = _api._tree_error_for(tree, True)
     assert tree_error is not None
-    assert "allow_critical" in str(tree_error)
     assert "can't list" not in str(tree_error)
+    for whole in (tree_error, _api._matching_error(tree)):
+        assert whole.win32_error == win32_error
+        assert "allow_critical" in str(whole)
+        assert ("(win32 error 5)" in str(whole)) == (win32_error == 5)
+    outcome = _native.TreeOutcome(status=10, win32_error=win32_error, unopened=0, ok=False)
+    request = _api._prepare(8, "SIGINT", wait=None, methods=None, trace=False, tree=True)
+    assert _api._from_native_tree(request, outcome).win32_error == win32_error
 
 
 def test_find_passes_allow_critical_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1799,12 +1809,25 @@ def test_find_passes_allow_critical_on(monkeypatch: pytest.MonkeyPatch) -> None:
     assert match.flags == 0x7, "WK_MATCH_ALL and both WK_MATCH_ALLOW_*"
 
 
-def test_the_command_names_a_critical_process_in_a_tree(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("win32_error", [0, 5])
+def test_the_command_names_a_critical_process_in_a_tree_or_search(
+    win32_error: int, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "kill_tree", lambda *args, **options: a_tree("protected-match", 0))
+    """Or says that Windows can't tell; --json has the error behind it."""
+    refused = dataclasses.replace(a_tree("protected-match", 0), win32_error=win32_error)
+    monkeypatch.setattr(cli, "kill_tree", lambda *args, **options: refused)
+    monkeypatch.setattr(cli, "_send_matching", lambda *args: refused)
     assert main(["-SIGINT", "--tree", "8"]) == 9
-    assert "--allow-critical signals it all the same" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "--allow-critical signals it all the same" in err
+    assert ("may be critical" in err) == (win32_error == 5)
+    assert main(["-SIGINT", "--name=a.exe"]) == 9
+    err = capsys.readouterr().err
+    assert "or Windows can't say whether it is critical" in err
+    assert ("(win32 error 5)" in err) == (win32_error == 5)
+    for args in (["--tree", "8"], ["--name=a.exe"]):
+        assert main(["-SIGINT", "--json", *args]) == 9
+        assert json.loads(capsys.readouterr().out)["win32_error"] == win32_error
 
 
 @pytest.mark.parametrize(("pids", "said"), [([8], "the tree of 8 has a critical"), ([8, 12], "nothing was sent to 12")])
@@ -1909,7 +1932,7 @@ def test_the_command_waits_for_exits_and_sends_nothing(
     assert command("--wait=5", "--descendants-only", "8")[0] == 0
     code, out, _ = command("--wait=5", "--tree", "--json", "8")
     data = json.loads(out)
-    assert list(data) == ["ok", "list_status", "pid", "signal", "unopened", "processes"]
+    assert list(data) == ["ok", "list_status", "pid", "signal", "unopened", "win32_error", "processes"]
     assert (code, data["ok"], data["list_status"], data["pid"]) == (8, False, "ok", 8)
     assert [(p["pid"], p["exited"], p["skipped"]) for p in data["processes"]] == [
         (28, True, False),
@@ -2507,7 +2530,7 @@ def test_the_command_reports_an_escalation(monkeypatch: pytest.MonkeyPatch, caps
     )
     code, out, _ = command("--tree", "--json", "8")
     data = json.loads(out)
-    assert list(data) == ["ok", "list_status", "pid", "signal", "unopened", "processes"]
+    assert list(data) == ["ok", "list_status", "pid", "signal", "unopened", "win32_error", "processes"]
     assert (code, data["ok"], data["signal"]) == (0, True, "SIGINT")
     second = data["processes"][1]
     assert list(second)[-3:] == ["skipped", "ended_by", "steps"]

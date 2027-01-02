@@ -46,7 +46,7 @@ Windows PowerShell 5.1 and PowerShell 7, on x86, x64 and ARM64 Windows 10 / Serv
 
 It supports `-WhatIf` and `-Confirm`.
 
-A search gives one result, `WindowsKill.SearchResult`: `ListStatus` (`ok`, or why nothing was sent: `several-matches`, `protected-match`, `ancestors-unknown`, `no-such-process`, `permission`), `Matches` (the PIDs found), `Unopened`, `Results` (one `WindowsKill.KillResult` per process, or `WindowsKill.KillTreeResult` with `-Tree`) and `Ok`. A refused search is an error with the ID `WindowsKill.Exit9` and the category `InvalidOperation`, its result as the target object.
+A search gives one result, `WindowsKill.SearchResult`: `ListStatus` (`ok`, or why nothing was sent: `several-matches`, `protected-match`, `ancestors-unknown`, `no-such-process`, `permission`), `Matches` (the PIDs found), `Unopened`, `Win32Error` (the Windows error behind `ListStatus`, or 0; `$null` when it isn't known; added in 4.0.0-beta.27, as on a tree's result), `Results` (one `WindowsKill.KillResult` per process, or `WindowsKill.KillTreeResult` with `-Tree`) and `Ok`. A refused search is an error with the ID `WindowsKill.Exit9` and the category `InvalidOperation`, its result as the target object.
 
 ```powershell
 Send-ProcessSignal -Port 3000 -Signal SIGINT -Wait 10

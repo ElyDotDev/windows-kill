@@ -1057,23 +1057,26 @@ void enable_debug_privilege() {
 }
 
 /* The start of --json's object for a tree, up to its processes. `ok`: the exit code is 0. */
-void print_tree_json(bool ok, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened) {
+void print_tree_json(bool ok, wk_status list_status, uint32_t win32_error, unsigned long pid, wk_signal sig,
+                     uint32_t unopened) {
     const wk_status listed = list_status == WK_OK || list_status == WK_ERR_NO_SUCH_PROCESS ||
                                      list_status == WK_ERR_PERMISSION || list_status == WK_ERR_INVALID_ARGUMENT ||
                                      list_status == WK_ERR_PROTECTED_MATCH
                                  ? list_status
                                  : WK_ERR_SYSTEM;
-    std::printf("{\"ok\":%s,\"list_status\":\"%s\",\"pid\":%lu,\"signal\":\"%s\",\"unopened\":%lu,\"processes\":[",
-                json_bool(ok), status_key(listed), pid, signal_name(sig), static_cast<unsigned long>(unopened));
+    std::printf("{\"ok\":%s,\"list_status\":\"%s\",\"pid\":%lu,\"signal\":\"%s\",\"unopened\":%lu,\"win32_error\":%lu,"
+                "\"processes\":[",
+                json_bool(ok), status_key(listed), pid, signal_name(sig), static_cast<unsigned long>(unopened),
+                static_cast<unsigned long>(win32_error));
 }
 
 /* --json for --tree and --descendants-only; returns code. list_status is about listing the tree, as in the packages. */
-int finish_tree(int code, wk_status list_status, unsigned long pid, wk_signal sig, uint32_t unopened,
-                std::span<const wk_process_result> entries) {
+int finish_tree(int code, wk_status list_status, uint32_t win32_error, unsigned long pid, wk_signal sig,
+                uint32_t unopened, std::span<const wk_process_result> entries) {
     if (!g_json || g_quiet) {
         return code;
     }
-    print_tree_json(code == kOk, list_status, pid, sig, unopened);
+    print_tree_json(code == kOk, list_status, win32_error, pid, sig, unopened);
     for (std::size_t i = 0; i < entries.size(); ++i) {
         std::printf(i == 0 ? "{" : ",{");
         print_json_fields(entries[i], sig);
@@ -1223,13 +1226,13 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
             std::fprintf(stderr, "Error: process %lu has no child processes, or doesn't exist.\n",
                          static_cast<unsigned long>(pid));
         }
-        return finish_tree(kNoSuchProcess, tree.status, pid, sig, tree.unopened, {});
+        return finish_tree(kNoSuchProcess, tree.status, tree.win32_error, pid, sig, tree.unopened, {});
     }
     if (tree.status != WK_OK) {
         if (!g_json) {
             print_tree_error(static_cast<unsigned long>(pid), tree.status, tree.win32_error);
         }
-        return finish_tree(exit_for(tree.status), tree.status, pid, sig, tree.unopened, {});
+        return finish_tree(exit_for(tree.status), tree.status, tree.win32_error, pid, sig, tree.unopened, {});
     }
 
     int code = kOk;
@@ -1242,7 +1245,7 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
         code = kPermission;
     }
     if (entries.empty()) { /* every descendant unopened */
-        return finish_tree(code, WK_OK, pid, sig, tree.unopened, entries);
+        return finish_tree(code, WK_OK, 0, pid, sig, tree.unopened, entries);
     }
 
     /* Signaled, or skipped: --wait waits for those too. */
@@ -1308,7 +1311,7 @@ int run_tree(uint32_t pid, void* process, wk_signal sig, const wk_options& opts,
     if (code == kOk && tree.ok == 0) {
         code = kStillRunning;
     }
-    return finish_tree(code, WK_OK, pid, sig, tree.unopened, entries);
+    return finish_tree(code, WK_OK, 0, pid, sig, tree.unopened, entries);
 }
 #endif
 
@@ -1488,7 +1491,7 @@ int report_awaited(const Awaited& a, bool include_target, bool children, std::sp
     }
     if (p.status != WK_OK) {
         if (g_json) {
-            return finish_tree(exit_for(p.status), p.status, p.pid, 0, a.unopened, {});
+            return finish_tree(exit_for(p.status), p.status, p.win32_error, p.pid, 0, a.unopened, {});
         }
         if (p.status == WK_ERR_NO_SUCH_PROCESS && children) {
             std::fprintf(stderr, "Error: process %lu has no child processes, or doesn't exist.\n",
@@ -1518,7 +1521,7 @@ int report_awaited(const Awaited& a, bool include_target, bool children, std::sp
             code = kStillRunning;
         }
     }
-    return finish_tree(code, WK_OK, p.pid, 0, a.unopened, entries);
+    return finish_tree(code, WK_OK, 0, p.pid, 0, a.unopened, entries);
 }
 
 /*
@@ -1622,9 +1625,11 @@ struct Search {
  * The start of the one JSON object of a search or of PIDs from stdin: its status, the PIDs, and the opening of the
  * results list. "ok" comes last, once every process has had its turn.
  */
-void print_search_json(const char* status, wk_signal sig, uint32_t unopened, const std::vector<uint32_t>& pids) {
-    std::printf("{\"list_status\":\"%s\",\"signal\":\"%s\",\"unopened\":%lu,\"matches\":[", status, signal_name(sig),
-                static_cast<unsigned long>(unopened));
+void print_search_json(const char* status, wk_signal sig, uint32_t unopened, const std::vector<uint32_t>& pids,
+                       std::optional<uint32_t> win32_error = 0u) {
+    const std::string error = win32_error ? std::to_string(*win32_error) : "null"; /* null: not known */
+    std::printf("{\"list_status\":\"%s\",\"signal\":\"%s\",\"unopened\":%lu,\"win32_error\":%s,\"matches\":[", status,
+                signal_name(sig), static_cast<unsigned long>(unopened), error.c_str());
     for (std::size_t i = 0; i < pids.size(); ++i) {
         std::printf(i == 0 ? "%lu" : ",%lu", static_cast<unsigned long>(pids[i]));
     }
@@ -1746,7 +1751,7 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
     if (many) {
         print_search_json("ok", first, unopened + t.unopened, pids);
     } else if (tree) {
-        print_tree_json(code == kOk, failed[0].status, pids[0], first, t.unopened);
+        print_tree_json(code == kOk, failed[0].status, failed[0].win32_error, pids[0], first, t.unopened);
     }
     const char* separator = "";
     each(
@@ -1771,18 +1776,25 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
     return code;
 }
 
-/* Why nothing was sent, when the library refused the search or the PIDs (WK_ERR_PROTECTED_MATCH and the like). */
-int refuse(wk_status status, wk_signal sig, bool by_environment = false) {
+/* Why nothing was sent, when the library refused the search or the PIDs (WK_ERR_PROTECTED_MATCH and the like).
+   `win32_error`: nothing where the library gives only a status. */
+int refuse(wk_status status, wk_signal sig, std::optional<uint32_t> win32_error = std::nullopt,
+           bool by_environment = false) {
     if (g_quiet) {
         return exit_for(status);
     }
     if (g_json) {
-        print_search_json(status_key(status), sig, 0, {});
+        print_search_json(status_key(status), sig, 0, {}, win32_error);
         std::printf("],\"ok\":false}\n");
     } else if (status == WK_ERR_PROTECTED_MATCH) {
-        std::fprintf(stderr, "Error: one of the processes is windows-kill itself, a program that started it, PID 0 or "
-                             "4 (System: Windows' web server, http.sys, listens as PID 4), or a critical system "
-                             "process, whose end crashes Windows (--allow-critical takes those). Nothing was sent.\n");
+        const std::string why =
+            win32_error.value_or(0) != 0 ? " (win32 error " + std::to_string(*win32_error) + ")" : "";
+        std::fprintf(stderr,
+                     "Error: one of the processes is windows-kill itself, a program that started it, PID 0 or 4 "
+                     "(System: Windows' web server, http.sys, listens as PID 4), or a critical system process, whose "
+                     "end crashes Windows, or Windows can't say whether it is critical%s. Nothing was sent: "
+                     "--allow-critical takes a process that is or may be critical.\n",
+                     why.c_str());
     } else if (status == WK_ERR_ANCESTORS_UNKNOWN) {
         std::fprintf(stderr,
                      "Error: can't tell who started windows-kill: an MSYS2 or Cygwin program above it (Git Bash) has a "
@@ -1911,6 +1923,7 @@ int run_many(const Search* search, bool all, uint32_t match_flags, const Sending
         m.env_name = text(search->env_name);
         m.env_value = text(search->env_value);
         wk_status status = WK_OK;
+        std::optional<uint32_t> win32_error; /* wk_open_matching gives none */
         if (how.sig != 0 && !how.tree && !how.children && how.steps.empty()) {
             /* Every match is sent the signal first, then one wait (and --force-after) for all of them. */
             const wk_wait_options wait = wait_options(how.wait_requested, how.wait_ms, how.force_after_ms);
@@ -1922,6 +1935,7 @@ int run_many(const Search* search, bool all, uint32_t match_flags, const Sending
             sent.reset(entries);
             sent_ok = t.ok != 0;
             unopened = t.unopened;
+            win32_error = t.win32_error;
             for (uint32_t i = 0; i < t.count; ++i) {
                 pids.push_back(entries[i].pid); /* with several, the PIDs it refused: nothing was sent */
             }
@@ -1962,7 +1976,7 @@ int run_many(const Search* search, bool all, uint32_t match_flags, const Sending
             return kRefused;
         }
         if (status != WK_OK) {
-            return refuse(status, how.sig, !search->env_name.empty());
+            return refuse(status, how.sig, win32_error, !search->env_name.empty());
         }
         if (pids.empty()) {
             const int code = unopened != 0 ? kPermission : unless_missing(kNoSuchProcess, how.ok_if_missing);
