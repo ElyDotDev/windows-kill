@@ -1335,9 +1335,9 @@ def find(
     Never found: this process, the processes that started it, PID 0 and 4. If one of them matches, it raises
     ERR_WINDOWS_KILL_PROTECTED_MATCH and finds nothing; a search by command_line or env_name skips them instead. A
     critical system process that matches raises it in any search, unless allow_critical (added in 4.0.0b27); a send
-    to one needs kill's. It raises ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told (Git Bash), unless
-    allow_unknown_ancestors. Processes this account can't open (or, for env_name, read) are left out. Windows only:
-    raises ENOTSUP elsewhere; env_name needs a 64-bit Python on 64-bit Windows. Added in 4.0.0b24."""
+    to one needs kill's. It raises ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
+    (Git Bash), unless allow_unknown_ancestors. Processes this account can't open (or, for env_name, read) are left
+    out. Windows only: raises ENOTSUP elsewhere; env_name needs a 64-bit Python on 64-bit Windows. Added in 4.0.0b24."""
     status, found, _ = _find(
         name, path, directory, command_line, port, allow_unknown_ancestors, env_name, env_value, allow_critical
     )
