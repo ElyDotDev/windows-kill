@@ -127,13 +127,27 @@ On Linux, `pkill` and `pgrep` (procps-ng) find processes by a pattern. windows-k
 | `pkill node` (part of a name, or a regular expression) | not available | `--name` takes no pattern. |
 | `pkill -f server.js` | `-SIGTERM --command-line=server.js --all` | Plain text anywhere in the command line, case ignored; not a regular expression. |
 | `-INT`, `-TERM`, `-KILL`, `-9` | `-INT`, `-TERM`, `-KILL --allow-terminate`, `-9 --allow-terminate` | A signal must be given: there is no default. `-HUP`, `-QUIT`, `-USR1` and others that Windows has nothing for are refused. |
-| `pgrep -x node` | `-0 --name=node.exe --all`, with `--json` for scripts | It prints a sentence for each process; with `--json`, the PIDs are in `matches`. Exit code 3 when there is none (`pgrep`: 1). |
+| `pkill -INT -x node \|\| [ $? -eq 1 ]` (none is fine too) | `-SIGINT --name=node.exe --all --ok-if-missing` | Exit code 0 when nothing matches (since 4.0.0-beta.26). Without it, 3. `pkill`'s 1 also means that it could signal none of them; here that is still a failure (4, say). |
+| `pgrep -x node` | `-0 --name=node.exe --all --pids` | The PIDs alone, one per line (since 4.0.0-beta.26); without `--pids`, a sentence for each. With `--json` instead, each one's path, start time, parent and more. Exit code 3 when there is none (`pgrep`: 1). |
+| `pgrep -x node > /dev/null` (only the exit code) | `-0 --name=node.exe --all --quiet` | Errors aren't printed either, but usage errors are (since 4.0.0-beta.26). |
+| `pidwait -x node`, FreeBSD's `pwait 4320`, `tail --pid=4320 -f /dev/null` (wait for an exit) | `-0 --wait=60m --name=node.exe --all`, `-0 --wait=60m 4320` | Sends nothing (since 4.0.0-beta.26). There is always a limit, at most an hour; exit code 8 when it's reached. |
 | `-i` | always so | |
 | `-F app.pid` | `-SIGINT - < app.pid` | `-` reads PIDs from stdin (in `cmd` or bash; PowerShell has no `<`: `Get-Content app.pid \| windows-kill -SIGINT -`). |
 | `-P 4320` | `-SIGINT --descendants-only 4320` | Every process under it, not only its own children. It sends: it can't list them. |
 | `-u` (user), `-t` (terminal), `-n` (newest), `-o` (oldest), `-q` (a value sent with the signal) | not available yet | |
 
 Without `--all`, several matches are refused, with their PIDs, and nothing is sent; `pkill` signals them all. windows-kill also searches by what they don't: `--port`, `--path`, `--directory` and `--env` ([By name, port or folder](../README.md#by-name-port-or-folder)).
+
+## timeout, systemd and docker stop
+
+On Linux, "ask, wait, then kill" is built into several tools. `--escalate` is the same for a process that already runs (since 4.0.0-beta.26):
+
+| Elsewhere | windows-kill | The difference |
+| --- | --- | --- |
+| `timeout -s INT -k 5 60 app` | `--escalate=INT:5s,KILL --allow-terminate 4320` | `timeout` starts the program and counts its 60 seconds too; windows-kill signals one that runs. |
+| systemd's `KillSignal=SIGINT`, `TimeoutStopSec=30`, then `SIGKILL` | `--escalate=INT:30s,KILL --allow-terminate --tree 4320` | systemd signals the unit's whole control group; `--tree` takes the process and its descendants. For a Windows service, use `--service`. |
+| `docker stop -t 10` | `--escalate=TERM:10s,KILL --allow-terminate 4320` | `TERM` closes windows, or gives a console program its close event; `INT` is often the better first step. |
+| `kill -INT 4320; sleep 2; kill -QUIT 4320; sleep 3; kill -KILL 4320` | `--escalate=INT:2s,BREAK:3s,KILL --allow-terminate 4320` | The next step comes as soon as the time is up, none once the process has exited, and a reused PID is never hit. |
 
 ## killport
 

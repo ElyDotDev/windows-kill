@@ -20,11 +20,12 @@ windows-kill -SIGINT 4320
 windows-kill -SIGINT 4320                                      # Ctrl+C to one process
 windows-kill -SIGINT --tree --force-after=5000 4320            # a whole `npm run` tree; after 5 s, end those that got it and still run
 windows-kill -SIGINT --port=3000                               # whatever listens on TCP port 3000
+windows-kill -SIGINT --port=3000 --ok-if-missing               # the same, and exit code 0 if nothing listens there
 windows-kill -SIGINT --name=node.exe --all                     # every node.exe
 windows-kill -SIGTERM --wait=10000 --force-after=8000 4320     # ask an app to close, end it after 8 s
 windows-kill -SIGINT --wait=10000 4320                         # Ctrl+C, then wait for it to exit (exit code 8: still running)
 windows-kill --service=MyService --wait=30000                  # stop a Windows service
-windows-kill -0 --name=node.exe --all --json                   # list what a search finds; nothing is sent
+windows-kill -0 --name=node.exe --all --pids                   # list the PIDs a search finds; nothing is sent
 windows-kill --explain -SIGINT 4320                            # what would it do, and why? nothing is sent
 ```
 
@@ -58,7 +59,7 @@ I found [SendSignal](https://web.archive.org/web/20190419221403/http://www.laten
 
 Every one of these is maintained here and equally supported: built and tested on every change, and released together with the library, at the same version.
 
-4.0.0 is in beta (4.0.0-beta.25), so details may still change before the final release.
+4.0.0 is in beta (4.0.0-beta.26), so details may still change before the final release.
 
 **Why the releases go from beta.8 to beta.20:** we had said that releases from beta.9 on would be code-signed. Signing isn't ready yet, so we didn't publish beta.9 to beta.19. Beta.20 includes everything in them, and it isn't signed either; see the [code signing policy](#code-signing-policy).
 
@@ -78,25 +79,27 @@ It works like POSIX `kill`: a signal and a PID. Signal names go in any case, wit
 | 0 | Sent. |
 | 1 | Usage error. |
 | 2 | Invalid argument. |
-| 3 | No such process. A search that finds nothing is 3, and so is `--descendants-only` with no child processes. |
+| 3 | No such process. A search that finds nothing is 3, and so is `--descendants-only` with no child processes. With `--ok-if-missing`, 0 instead. |
 | 4 | Permission denied. |
 | 5 | The target isn't attached to a console. |
 | 6 | No delivery method worked. |
 | 7 | System error. |
-| 8 | Still running: after `--wait`, or `-SIGCLOSE --close-ends-process` couldn't end it. |
+| 8 | Still running: after `--wait` or `--escalate`'s last step, or `-SIGCLOSE --close-ends-process` couldn't end it. |
 | 9 | Refused for safety, nothing sent: a search found several processes without `--all`, or a process found or given is windows-kill itself, one that started it, or PID 0 or 4, or who started it can't be told (see [By name, port or folder](#by-name-port-or-folder)). |
 
-With several processes, as with `--tree`, `--descendants-only` or a search with `--all`, it's 0 only if every process got the signal (one that exited meanwhile counts), otherwise the first failure's code. With `--explain`, it's the code a send is known to fail with (3, 4, 6 or 7, never 5), otherwise 0.
+With several processes, as with `--tree`, `--descendants-only` or a search with `--all`, it's 0 only if every process got the signal (one that exited meanwhile counts), otherwise the first failure's code. With `-0 --wait`, it's 0 only if every one has exited, and with `--escalate` too ([its exit codes](#several-signals-in-turn)). With `--explain`, it's the code a send is known to fail with (3, 4, 6 or 7, never 5), otherwise 0.
 
 ```bash
 windows-kill -SIGINT 4320       # Ctrl+C          (or -2, -INT, -int, -s INT)
 windows-kill -SIGBREAK 4320     # Ctrl+Break      (or -21)
 windows-kill -SIGCLOSE 4320     # console close
 windows-kill -SIGSHUTDOWN 4320  # shutdown event
-windows-kill -SIGTERM 4320 --wait=5000          # ask it to close, wait up to 5 s for it to exit
-windows-kill -SIGINT --force-after=5000 4320     # Ctrl+C; if it's still running 5 s later, end it
+windows-kill -SIGTERM 4320 --wait=5s            # ask it to close, wait up to 5 s for it to exit
+windows-kill -SIGINT --force-after=5s 4320       # Ctrl+C; if it's still running 5 s later, end it
+windows-kill "--escalate=INT:2s,BREAK:3s,KILL" --allow-terminate 4320   # Ctrl+C, then Ctrl+Break, then end it
 windows-kill --allow-terminate -SIGKILL 4320     # end it now, no cleanup
 windows-kill -0 4320            # does it exist? exit 0 if so, 3 if not; nothing is sent
+windows-kill -0 --wait=30s 4320 # wait up to 30 s for it to exit: 0 once it has, 8 if it's still running; nothing is sent
 windows-kill -SIGINT --port=3000              # the process that listens on TCP port 3000
 windows-kill -SIGINT --name=myserver.exe      # by program name (several are refused without --all)
 windows-kill -SIGINT --env=MY_JOB=123 --all   # everything started with MY_JOB=123 in its environment
@@ -104,10 +107,45 @@ windows-kill --explain -SIGINT 4320   # what would that do, and why? nothing is 
 windows-kill -l                 # list the signals and their numbers (see docs/signals.md)
 windows-kill --version
 windows-kill -SIGINT --json 4320   # the result as one line of JSON, for scripts
+windows-kill -0 --quiet 4320       # no output: only the exit code tells
 ```
+
+`--wait`, `--force-after`, `--close-ends-process` and `--helper-timeout` take a whole number of milliseconds, or since 4.0.0-beta.26 a whole number with a unit right after it: `500ms`, `30s` or `5m`, in lowercase. There are no decimals, no combined times (`90s`, not `1m30s`) and no hours: the longest time is one hour, `60m`. `--json` always gives milliseconds.
+
+### Wait for a process without a signal
+`-0 --wait=MS` (since 4.0.0-beta.26) sends nothing and waits for the process to exit, for when something else asked it to stop. The exit code is 0 once it has exited, 8 if it's still running when the time is up, and 3 if it was already gone when the command looked, just after it started.
+
+```bash
+windows-kill -0 --wait=30s 4320                        # one process
+windows-kill -0 --wait=30s --tree 4320                 # it and everything under it
+windows-kill -0 --wait=30s --name=node.exe --all       # every node.exe there is now
+```
+
+- **What it waits for:** the processes there when it starts, all by one deadline. With `--tree` or `--descendants-only`, that is every process in the tree when it is listed, just after the command starts. One started later isn't waited for, nor one whose parent in the tree had already exited by then, since nothing links it to the tree any more: exit code 0 says nothing of those. So start the wait before you ask the program to stop, and leave it a moment, as nothing tells when the listing is done. PIDs from stdin (`-`) work too.
+- **A reused PID can't confuse it.** Each process is opened before the wait and held during it. A process that lets no one wait on it is reported as `permission` (exit code 4).
+- **`--json`** has `exited` for each process, as after a send, and a search's matches keep their details, except with `--tree` or `--descendants-only`. `--quiet` works as always. `--pids` doesn't go with `--wait`, nor does any option of a send, `--force-after` included.
+- In C it is `wk_open_process` and `wk_wait_handles`. The npm and Python packages' `windows-kill` commands take it too; the packages' functions don't have it yet.
+### Nothing to stop is fine
+"Stop whatever holds port 3000, if anything", before a dev server starts: `--ok-if-missing` (since 4.0.0-beta.26) makes the exit code 0 instead of 3 when there is nothing to signal, so a script needn't sort out the 3 itself.
+
+```bash
+windows-kill -SIGINT --port=3000 --force-after=3s --ok-if-missing
+```
+
+- **What counts:** a search with no match, a PID that doesn't exist (with `--tree` too), and `--descendants-only` with no child processes. Of several PIDs from stdin (`-`), the missing ones don't count, and the exit code is the first other failure's, or 0. An empty stdin is still a usage error.
+- **Only the exit code changes.** The text still says that nothing matched, and `--json` is the same: `status` or `list_status` is `no-such-process`, and `ok` is `false`, also for PIDs from stdin when only some are missing. Every other exit code stays: 4 for a match this account can't open, say, or 9 for several.
+- **`--explain`** gives the code the send would give, so 0 too.
+- **Not with `-0`,** with or without `--wait`, whose exit code is the answer, **nor with `--service`,** where a service that doesn't exist is more likely a wrong name: both are usage errors.
+
+The npm and Python packages' `windows-kill` commands take it too. The packages' functions have no such option: a missing process is an error there, and each package's README shows how to let only that one through.
 
 ### Stability in 4.x
 Scripts can rely on the exit codes, the option names and the `--json` keys: they don't change within 4.x. This is the command line's side of the library's 4.x promise in [`include/windows_kill.h`](include/windows_kill.h). A later 4.x may add `--json` keys and new values (statuses, reasons), so ignore keys you don't know, and treat a value you don't know as an error. The text meant for people, the messages on stderr and `-h`, isn't part of it and may change: [don't match it](docs/migration-from-v1.md#the-text-and-the-pid-check).
+
+### Output for scripts
+- **`--json`**: the result as one JSON object on stdout. Messages about the send aren't printed; usage errors still go to stderr.
+- **`--pids`** (since 4.0.0-beta.26): with `-0` and a search, only the PIDs found, one per line. Errors go to stderr, so stdout holds nothing else. Several matches still need `--all`. Not with `--wait`. Not with a signal: with `--json`, a send to what a search finds has the PIDs in `matches`, and a send to one PID has it in `pid`.
+- **`--quiet`** (since 4.0.0-beta.26): nothing about the result, on stdout or stderr: only the exit code tells. It goes with everything but `--json` and `--pids`. Usage errors (exit 1) are still printed, and so are the lines `--trace` asks for.
 
 ### Ctrl+C that seems to do nothing
 Some processes ignore Ctrl+C on purpose: anything started in a new process group without a console of its own (`CREATE_NEW_PROCESS_GROUP`, or Node's `spawn(..., { detached: true })`), everything those start, and programs launched from MSYS2's shell. windows-kill delivers it, but the program shrugs; since 4.0.0-beta.11 the result says so (`ctrl_c_ignored` and the like, and a warning from the command line). Send `SIGBREAK` to those instead, or, since 4.0.0-beta.12, let windows-kill do it: `--break-if-ctrl-c-ignored` (`WK_FLAG_BREAK_IF_CTRL_C_IGNORED`, `break_if_ctrl_c_ignored` and the like) sends Ctrl+Break when the target ignores Ctrl+C, and `sent_break` says so. The command line's text then says `type: SIGBREAK`, while its `--json` keeps the signal asked for, `"signal":"SIGINT"`, with `"sent_break":true`. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. A console signal (Ctrl+C, Ctrl+Break, close, shutdown) to a GUI program runs its own Ctrl handler if it set one up (a Python signal handler does; Electron 45 didn't run its `process.on()` signal handlers); if not, Windows ends it at once (exit code 0xC000013A), with no chance to save. Since 4.0.0-beta.16, `gui_program` (and the like) tells you the target was a GUI program; `SIGTERM` asks it to close instead.
@@ -138,6 +176,24 @@ The exit code is the one the send would fail with, 3, 4, 6 or 7 (a system error:
 ### Asking nicely, then insisting
 `--force-after=MS` sends the signal, and if the process is still running MS milliseconds later, tries to end it. That can fail (a process may refuse the right to be ended); the failure is reported, and the process keeps running. It's the usual "Ctrl+C, then kill" without a script around it, and safer: the process is held from before the signal, so the forced end can't hit a new process that got the same PID. With `--tree`, MS counts from the end of the last send attempt, and every process the signal reached that is still running by then is ended, except a skipped `cmd.exe` (see below), which is never signaled or forced: it goes on when its children exit, and may not exit itself. A process the signal couldn't be sent to is reported, and never forced. A forced process exits with code 1; with `--ctrl-c-exit-code` (with `-SIGKILL` too) it exits with 0xC000013A, the code Ctrl+C gives, so a parent that checks sees it as interrupted. `--wait` and `--force-after` take at most 3600000 ms (one hour), as do Python's `windows-kill` command and PowerShell's `-Wait` and `-ForceAfter`; the library (`WK_MAX_WAIT`) and the other packages' options take up to 4294967294 ms, about 49 days.
 
+### Several signals in turn
+`--escalate=INT:2s,BREAK:3s,KILL` (since 4.0.0-beta.26) takes the place of the signal: Ctrl+C, then after 2 seconds Ctrl+Break, then after 3 more a forced end, each only if the process is still running. The usual reason is a hung program in CI: a JVM prints a thread dump on Ctrl+Break before it is ended ([recipe](docs/recipes.md#get-a-thread-dump-then-stop-it)).
+
+```bash
+windows-kill "--escalate=INT:2s,BREAK:3s,KILL" --allow-terminate 4320
+windows-kill "--escalate=INT:10s,INT:5s,CLOSE:5s" 4320          # Ctrl+C twice, then the close event; never by force
+windows-kill "--escalate=TERM:10s,KILL:10s" --allow-terminate --tree 4320
+```
+
+- **A step is a signal's name and a time,** `INT:2s`: how long the process has to exit before the next step. The time is as for `--wait`: milliseconds or with a unit, from 0 to one hour. Up to 16 steps, and a signal can come twice: many programs stop at once on a second Ctrl+C. `KILL` can only be the last step, needs `--allow-terminate`, and waits 5 seconds for the exit unless told otherwise.
+- **The process is held from before the first signal to the end,** so no step can reach a new process that got the same PID. Once it has exited, nothing more is sent.
+- **A step that can't be sent** (`BREAK` to a program without a console, say) is reported, and the next step still goes to that process. If the step reached no process, the next one comes at once; if it reached another one (with `--tree`, say), the step's wait for that one comes first. A skipped `cmd.exe` (below) is waited for too, unless the signal couldn't be sent to a process under it. That is unlike `--force-after`, which never ends a process the signal didn't reach.
+- **With `--tree`, `--descendants-only`, a search or PIDs from stdin,** each step goes to every process still running, then there is one wait for them all. The trees are listed once, before the first step. A `cmd.exe` with child processes is skipped by the `INT` and `BREAK` steps ([why](#terminate-batch-job-yn)) and waited for; any other step goes to it, so a last `KILL` ends one left at its question. `--end-batch-prompt` ends it in the step it asks in.
+- **The exit code** is 0 once every process has exited, whatever became of the single steps, and 8 if one is still running. If the last step itself couldn't be sent, it is that failure's code.
+- **`--json`** gives each process its last step's result, with the usual fields (`signal` is that step's), and after them `skipped`, `ended_by` (the signal it exited after, or `null`) and `steps`: the result of every step that was run for it, in order, each with its own `exited`. With several processes, the object around them is that of `--tree` or a search, and its `signal` is the first step's. With a search and `--tree` together, `results` has one entry per process, not one per tree.
+- It goes with no other signal, nor `-0`, `--wait`, `--force-after`, `--close-ends-process`, `--explain` or `--service`.
+- In C it is `wk_escalate`, in C++ `wk::escalate`. The npm and Python packages' `windows-kill` commands take it too; the packages' functions don't have it yet.
+
 ### Windows services
 `--service=NAME` stops a Windows service through the Service Control Manager, as `sc stop` does; NAME is its service name, as `sc query` shows. `--wait=MS` waits for it to stop, and `--force-after=MS` ends its process if it hasn't by then, only for a service with a process of its own. For a service that shares an `svchost` process, `--force-after` is refused and nothing is sent: leave it out, and the service stops without that process exiting. It is also refused for a service already starting or stopping, since Windows doesn't vouch for its process ID then. A service that doesn't answer the stop holds the call up: Windows gives it 30 seconds, on some machines minutes. The stop then counts as asked for, and `--wait` and `--force-after` start. `--force-after` then ends the process only if the service reports that it is stopping: one that hangs without reporting that is left running, and `--json` has `forced` and `exited` false, with `win32_error` 1053 (since 4.0.0-beta.22). It usually needs an elevated prompt. With `--json`, `method` is `"service"` once the stop was asked for, also when the command then failed, and `null` if nothing was asked. In the packages: `stop_service`, `stopService`, `StopService`, `Send-ServiceStop`.
 
@@ -165,7 +221,8 @@ Instead of a PID, a search: `--name=node.exe` (the program's file name, case ign
 ```bash
 windows-kill -SIGINT --port=3000 --wait=5000
 windows-kill -SIGTERM --directory=C:\MyApp --all   # every program of an app, before an update
-windows-kill -0 --name=node.exe --all --json      # which node.exe are running? nothing is sent
+windows-kill -0 --name=node.exe --all --pids      # which node.exe are running? their PIDs; nothing is sent
+windows-kill -0 --name=node.exe --all --json      # the same with details: path, start time, parent...
 some-command | windows-kill -SIGINT -
 ```
 
@@ -183,7 +240,7 @@ Safety rules, so a search can't end the wrong thing:
 - A 32-bit windows-kill can't read 64-bit processes: on 64-bit Windows, it refuses a search by `--env` (exit 7). Use the x64 or ARM64 one.
 - **The value you give is on windows-kill's command line, where other programs on the machine can see it.** Use a variable that holds no secret. windows-kill never prints an environment, or the value, in its output, `--json`, `--trace` or errors.
 
-With `--json`, a search prints one object: `list_status` (`ok`; `no-such-process` for no match, or `permission` when every match was one it couldn't open; `several-matches`, `protected-match`, `ancestors-unknown`; or, when the search itself failed, `invalid-argument`, `system` or, rarely, `buffer-too-small`), `matches` (the PIDs), `unopened`, `results` (one entry per process, as for one PID, or as for `--tree`) and `ok`. The processes on windows-kill's own console aren't counted as programs that started it: one your shell started in the background is a usual target. What a search sees of Git Bash's own programs: their name and path, and their command line with its arguments (Git for Windows and MSYS2 put them there; plain Cygwin doesn't, so there only the name and path match). In C it is `wk_open_matching` (the held handles) and `wk_send_matching` (each sent the signal, as here), in C++ `wk::open_matching` and `wk::send_matching`; several matches are `WK_ERR_SEVERAL_MATCHES` there unless `WK_MATCH_ALL` is set. The language packages have it too (`find` and `kill_matching`, in each package's own naming).
+With `--json`, a search prints one object: `list_status` (`ok`; `no-such-process` for no match, or `permission` when every match was one it couldn't open; `several-matches`, `protected-match`, `ancestors-unknown`; or, when the search itself failed, `invalid-argument`, `system` or, rarely, `buffer-too-small`), `matches` (the PIDs), `unopened`, `results` (one entry per process, as for one PID, or as for `--tree`) and `ok`. With `-0`, each entry in `results` also says what the process is (since 4.0.0-beta.26): `machine` (`x64`, `x86`, `arm64`, `arm`), `program` (`gui` or `console`: how it was built, not whether it has a console now, which only a send finds out), `elevated`, `session`, `started` (UTC, `2026-12-31T09:30:00.000Z`), `parent_pid` (that parent may have exited, and its PID gone to another process) and `path`. What can't be read is `null`. In C it is `wk_get_process_details`. The processes on windows-kill's own console aren't counted as programs that started it: one your shell started in the background is a usual target. What a search sees of Git Bash's own programs: their name and path, and their command line with its arguments (Git for Windows and MSYS2 put them there; plain Cygwin doesn't, so there only the name and path match). In C it is `wk_open_matching` (the held handles) and `wk_send_matching` (each sent the signal, as here), in C++ `wk::open_matching` and `wk::send_matching`; several matches are `WK_ERR_SEVERAL_MATCHES` there unless `WK_MATCH_ALL` is set. The language packages have it too (`find` and `kill_matching`, in each package's own naming).
 
 ### When one process isn't enough
 By default only the target gets Ctrl+C. If it can't be reached alone (an elevated program may refuse that, say), `--allow-console-wide` lets windows-kill try to send it to the target's whole console, as typing Ctrl+C in that window would. Its children, siblings and the shell then get it too. If Windows refuses that as well, the result is `permission`. windows-kill itself is never on that console.
@@ -218,15 +275,18 @@ Always zero the `wk_result` you pass. Leftover garbage in it makes the call fail
 - `wk_send_handle` signals one by a handle you hold, so the PID can't be given to another process under you.
 - `wk_explain` tells what `wk_send` would do with the same arguments, method by method, without sending anything.
 - `wk_process_exists` tells whether a process exists, as POSIX `kill(pid, 0)` does, without sending anything.
+- `wk_open_process` holds a process by PID, so the PID can't be given to another one, and `wk_wait_handles` waits for any number of held processes to exit, by one deadline, without sending anything: a process, `wk_open_descendants`' tree or `wk_open_matching`'s matches. In C++ they are `wk::open_process` and `wk::wait_handles`. The language packages don't have them yet. Added in 4.0.0-beta.26.
 - `wk_open_descendants` lists a process's children and grandchildren, as handles you can signal one at a time.
 - `wk_open_matching` finds processes by name, path, folder, command line text, listening TCP port or environment variable, as held handles, and never returns the caller or its ancestors (see [By name, port or folder](#by-name-port-or-folder)); more than one is refused unless `WK_MATCH_ALL` is set. `wk_send_matching` sends a signal to each, with a wait and a force by one deadline for all.
+- `wk_escalate` sends several signals in turn to held processes or their trees, each step only to those still running, with a wait after each. In C++ it is `wk::escalate`. The language packages don't have it yet. Added in 4.0.0-beta.26.
+- `wk_get_process_details` tells what the process behind a handle is, one from `wk_open_matching` say: its machine type, GUI or console program, elevated or not, session, start time, parent PID, program path, and whether it has exited. What can't be read is marked unknown. In C++ it is `wk::get_process_details`. The language packages don't have it yet, but the `windows-kill` command of the npm and Python packages shows what it tells (`-0 --json` with a search). Added in 4.0.0-beta.26.
 - `wk_send_tree` signals a process and everything under it, and `wk_send_tree_handle` does so for a process you hold a handle to, also once that process has exited and left children running.
 - `wk_set_trace` gives the debug trace (`WK_FLAG_DEBUG_TRACE`, a line per attempt) to a function of yours instead of stderr, for a GUI program or a service. Its comment in the header says what that function may not do, and how long to keep what it uses. In C++ it is `wk::set_trace`; each language package has its own (`set_trace`, `setTrace` or `SetTrace`), and PowerShell's `-Trace` puts each line on the information stream.
 - `wk_set_helper_timeout` sets how long a send waits for a helper program, 10 s by default, for the whole process (`--helper-timeout=MS` on the command line). In C++ it is `wk::set_helper_timeout`; the packages have `set_helper_timeout` (Python, Rust), `setHelperTimeout` (npm, Java), `SetHelperTimeout` (Go, .NET) and `-HelperTimeout` (PowerShell).
 - `wk_check_options` checks a send's options as the send itself does, with the same code, and sends nothing: `close_end_ms` only with `WK_SIGCLOSE`, no `force_after_ms` with `WK_SIGKILL`, a wait not less than `force_after_ms`, the tree flags only for a tree, and no `close_end_ms` or `WK_FLAG_ALLOW_CONSOLE_WIDE` for one. It says which rule is broken (`WK_OPTION_*`) and the wait the send would use (`force_after_ms` + 5000 when only that is given). It works off Windows too. The packages whose `explain` takes the send's options call it first, so `explain` refuses what the send would refuse. Added in 4.0.0-beta.24.
 - `wk_status_name`, `wk_reason_name`, `wk_signal_name` and `wk_method_name` give the names the command line's `--json` and the packages use (`no-such-process`, `flag-required`, `SIGINT`, `kernel32`), `wk_signal_from_name` and `wk_method_from_name` read them as the command line does (`INT`, `sigint` and `2` are all `WK_SIGINT`), and `wk_exit_code` gives the command line's exit code for a status.
 - `wk_check_not_protected` refuses a list of PIDs found some other way (read from a file, say) if it holds the caller, one of its ancestors, 0 or 4, as a search does; the command line's `-` (PIDs from stdin) uses it. `wk_check_helper_dir` says whether `wk_set_helper_dir` would take a folder, without setting it.
-- `wk_version_string()` returns the version, such as `4.0.0-beta.25`.
+- `wk_version_string()` returns the version, such as `4.0.0-beta.26`.
 
 For C++17 there's a header-only wrapper, [include/windows_kill.hpp](include/windows_kill.hpp):
 

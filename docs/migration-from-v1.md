@@ -102,20 +102,24 @@ Don't match the text; it may change again. Use the exit code or `--json`.
 | `-SIGTERM`, `-15` | Ask the app to close: WM_CLOSE to its windows, or its close event for a console app |
 | `-SIGSHUTDOWN` | The shutdown event, to the target only, as when Windows shuts down or a container stops |
 | `-SIGKILL`, `-9` | TerminateProcess; needs `--allow-terminate` |
-| `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened |
+| `-0` | Send nothing: exit 0 if the process exists, 3 if not, 4 if it exists but can't be opened. With `--wait=MS`, wait for it to exit: 0 once it has, 8 if it's still running |
 | `--allow-console-wide` | If no allowed method can signal the target alone, let Ctrl+C / Ctrl+Break reach the other processes on its console (see above) |
 | `--allow-end-session` | Let -SIGTERM ask an app with no visible window (a tray app) to close, as an installer does |
 | `--allow-thread-quit` | Let -SIGTERM post WM_QUIT to a GUI program with no top-level window (a message loop only), so it may exit; add `--wait=MS` (`--wait=5000`, say) to know whether it did |
 | `--break-if-ctrl-c-ignored` | With -SIGINT, send Ctrl+Break instead to a process that ignores Ctrl+C (one without a Ctrl+Break handler is ended at once; PowerShell stops in its debugger instead: send -SIGCLOSE or -SIGTERM to end it) |
 | `--close-ends-process[=MS]` | With `-SIGCLOSE`, end the process after its handler, as a real console close does |
 | `--helper-timeout=MS` | Wait up to MS (default 10000, at most 3600000) for a helper process, then end it and exit 7 |
-| `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running |
+| `--wait=MS` | Wait up to MS for the process to exit; exit 8 if it's still running. MS, here and in the other options, is milliseconds, or since 4.0.0-beta.26 a whole number with a unit: `500ms`, `30s`, `5m` |
 | `--force-after=MS` | End the process (TerminateProcess) if it's still running MS after the signal; only if the signal got through, so it's no fallback for a signal that couldn't be sent |
+| `--escalate=STEPS` | Instead of a signal: several in turn, each with a wait, as in `--escalate=INT:2s,BREAK:3s,KILL --allow-terminate` (since 4.0.0-beta.26) |
 | `--ctrl-c-exit-code` | End a process with exit code 0xC000013A, as Ctrl+C does, instead of 1 |
 | `--tree`, `--descendants-only` | Signal the process and all its descendants, deepest first, each on its own; or the descendants only |
 | `--end-batch-prompt` | With a tree: end a `cmd.exe` that asks "Terminate batch job (Y/N)?". It watches within `--wait` (which `--force-after` sets), or for 5 seconds without one; a child that ends later leaves its shell at the prompt. It can't see the prompt, so it also ends an interactive `cmd.exe` whose child ended by Ctrl+C |
 | `--service=NAME` | Stop a Windows service, as `sc stop` does, instead of signaling a PID |
 | `--json` | Print the result as one JSON object on stdout |
+| `--ok-if-missing` | Exit 0 instead of 3 when there is nothing to signal; not with `-0` or `--service` |
+| `--pids` | With `-0` and a search, print only the PIDs found, one per line. Not with `--wait` |
+| `--quiet` | Print no result: only the exit code tells |
 | `--method=LIST` | Restrict the delivery methods: `kernel32`, `helper`, `window`, `terminate` |
 | `--explain` | Say what the send would do and why, and send nothing |
 | `--trace` | Print each delivery attempt to stderr |

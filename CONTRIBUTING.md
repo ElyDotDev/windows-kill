@@ -11,7 +11,7 @@ Found a security problem? Please don't open a public issue; see [SECURITY.md](SE
 ## Pull requests
 Pull requests are very welcome. For anything big, open an issue first so we can agree on the approach before you spend time on it.
 
-A change that adds or fixes behavior comes with a test that covers it, and CI must pass. Security problems go through [SECURITY.md](SECURITY.md), not a public issue or pull request.
+A change that adds or fixes behavior comes with a test that covers it, and CI must pass. Security problems go through [SECURITY.md](SECURITY.md), not a public issue or pull request. The pull request template lists what a pull request needs.
 
 ## Commit messages
 Commits and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, with the type one of `feat`, `fix`, `docs`, `test`, `ci`, `build`, `chore`, `refactor`, `perf`, `style` or `revert`, and an optional scope such as `cli`, `npm`, `python`, `rust`, `go`, `dotnet` or `packaging`. Add `!` after the type or scope for a breaking change. The title is at most 100 characters; the body, if any, says only what a reader of the history needs: the important changes and why.

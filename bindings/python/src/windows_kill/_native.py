@@ -22,6 +22,8 @@ from ._version import LIBRARY_VERSION
 
 # Values from include/windows_kill.h.
 WK_OK = 0
+WK_ERR_NO_SUCH_PROCESS = 2
+SESSION_UNKNOWN = 0xFFFFFFFF  # WK_SESSION_UNKNOWN
 _NO_WAIT = 0xFFFFFFFF  # WK_NO_WAIT and WK_NO_FORCE
 _MAX_WAIT = 0xFFFFFFFE  # WK_MAX_WAIT
 _METHOD_DEFAULT = 0x80000000  # WK_METHOD_DEFAULT
@@ -102,6 +104,10 @@ class _TreeResult(ctypes.Structure):
     ]
 
 
+class _Step(ctypes.Structure):
+    _fields_ = [("sig", ctypes.c_int32), ("wait_ms", ctypes.c_uint32)]
+
+
 class _Match(ctypes.Structure):
     _fields_ = [
         ("struct_size", ctypes.c_uint32),
@@ -138,6 +144,22 @@ class Explanation(ctypes.Structure):
         ("helper", _MethodCheck),
         ("window", _MethodCheck),
         ("terminate", _MethodCheck),
+    ]
+
+
+class ProcessDetails(ctypes.Structure):
+    """wk_process_details, as the library fills it. Unknown: 0, but elevated and exited -1, session SESSION_UNKNOWN."""
+
+    _fields_ = [
+        ("struct_size", ctypes.c_uint32),
+        ("machine", ctypes.c_uint32),
+        ("subsystem", ctypes.c_uint32),
+        ("elevated", ctypes.c_int32),
+        ("session", ctypes.c_uint32),
+        ("parent_pid", ctypes.c_uint32),
+        ("started", ctypes.c_uint64),
+        ("exited", ctypes.c_int32),
+        ("path_size", ctypes.c_uint32),
     ]
 
 
@@ -181,6 +203,17 @@ class TreeOutcome:
     unopened: int = 0
     entries: list[Outcome] = field(default_factory=list)
     ok: bool = False  # the library's wk_tree_result.ok
+
+
+@dataclass
+class Escalation:
+    """What wk_escalate did."""
+
+    status: int = WK_OK
+    win32_error: int = 0
+    unopened: int = 0
+    processes: list[list[tuple[int, Outcome]]] = field(default_factory=list)
+    """Per process, the steps run for it: (the step's index, its outcome). Never empty."""
 
 
 class _Library:
@@ -279,9 +312,41 @@ class _Library:
         self.process_exists = dll.wk_process_exists
         self.process_exists.argtypes = [u32, ctypes.POINTER(_Result)]
         self.process_exists.restype = i32
+        self.open_process = dll.wk_open_process
+        self.open_process.argtypes = [u32, ctypes.POINTER(handle), ctypes.POINTER(_Result)]
+        self.open_process.restype = i32
+        self.open_descendants_handle = dll.wk_open_descendants_handle
+        self.open_descendants_handle.argtypes = [
+            handle,
+            ctypes.POINTER(handle),
+            u32,
+            ctypes.POINTER(u32),
+            ctypes.POINTER(u32),
+        ]
+        self.open_descendants_handle.restype = i32
+        self.wait_handles = dll.wk_wait_handles
+        self.wait_handles.argtypes = [ctypes.POINTER(handle), u32, u32, handle, ctypes.POINTER(i32)]
+        self.wait_handles.restype = i32
+        self.escalate = dll.wk_escalate
+        self.escalate.argtypes = [
+            ctypes.POINTER(handle),
+            u32,
+            ctypes.POINTER(_Step),
+            u32,
+            ctypes.POINTER(_Options),
+            u32,
+            u32,
+            handle,
+            ctypes.POINTER(ctypes.POINTER(_ProcessResult)),
+            ctypes.POINTER(_TreeResult),
+        ]
+        self.escalate.restype = i32
         self.explain = dll.wk_explain
         self.explain.argtypes = [u32, i32, ctypes.POINTER(_Options), ctypes.POINTER(Explanation)]
         self.explain.restype = i32
+        self.get_process_details = dll.wk_get_process_details
+        self.get_process_details.argtypes = [handle, ctypes.POINTER(ProcessDetails), ctypes.c_wchar_p, u32]
+        self.get_process_details.restype = i32
         self.status_string = dll.wk_status_string
         self.status_string.argtypes = [i32]
         self.status_string.restype = ctypes.c_char_p
@@ -464,6 +529,71 @@ def exists(pid: int) -> Outcome:
     return Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
 
 
+def open_process(pid: int) -> tuple[Outcome, int]:
+    """wk_open_process: (as exists; the process, held, or 0 if it couldn't be). close_handle it."""
+    result = _Result(ctypes.sizeof(_Result))
+    held = ctypes.c_void_p()
+    library().open_process(pid, ctypes.byref(held), ctypes.byref(result))
+    outcome = Outcome(pid=pid, status=result.status, win32_error=result.win32_error, reason=result.reason)
+    return outcome, held.value or 0
+
+
+def wait_handles(handles: list[int], wait_ms: int, cancel: Cancel | None = None) -> list[bool]:
+    """wk_wait_handles: one wait for all these processes to exit, nothing sent; whether each has."""
+    exited = (ctypes.c_int32 * len(handles))()
+    native = cancel.native if cancel is not None else None
+    library().wait_handles((ctypes.c_void_p * len(handles))(*handles), len(handles), wait_ms, native, exited)
+    return [e == 1 for e in exited]
+
+
+def escalate(
+    handles: list[int],
+    steps: list[tuple[int, int]],
+    methods: int,
+    flags: int,
+    tree: bool,
+    tree_flags: int,
+    cancel: Cancel | None = None,
+) -> Escalation:
+    """wk_escalate: each step's signal (sig, wait_ms) to the processes still running, or to their trees, then one wait
+    for all of them."""
+    lib = library()
+    opts = _options(methods, flags, 0)
+    native = cancel.native if cancel is not None else None
+    entries = ctypes.POINTER(_ProcessResult)()
+    result = _TreeResult(ctypes.sizeof(_TreeResult), entry_size=ctypes.sizeof(_ProcessResult))
+    try:  # the call inside: an interrupt as it returns must not leak the array it filled in
+        lib.escalate(
+            (ctypes.c_void_p * len(handles))(*handles),
+            len(handles),
+            (_Step * len(steps))(*(_Step(sig, wait_ms) for sig, wait_ms in steps)),
+            len(steps),
+            ctypes.byref(opts),
+            1 if tree else 0,  # WK_FOR_TREE, WK_FOR_SEND
+            tree_flags,
+            native,
+            ctypes.byref(entries),
+            ctypes.byref(result),
+        )
+        out = Escalation(status=result.status, win32_error=result.win32_error, unopened=result.unopened)
+        for i in range(result.count):
+            row = [entries[i * len(steps) + s] for s in range(len(steps))]
+            out.processes.append([(s, _outcome(r)) for s, r in enumerate(row) if r.struct_size])  # 0: not run
+    finally:
+        lib.free_results(entries)
+    return out
+
+
+def process_details(handle: int) -> tuple[int, ProcessDetails, str | None]:
+    """wk_get_process_details: (status, what the process behind the handle is, its program's full path; None if
+    unknown)."""
+    # Unknown from the start: the library writes nothing if it refuses the handle.
+    details = ProcessDetails(ctypes.sizeof(ProcessDetails), elevated=-1, session=SESSION_UNKNOWN, exited=-1)
+    path = ctypes.create_unicode_buffer(32768)  # enough for any path
+    status = library().get_process_details(handle, ctypes.byref(details), path, len(path))
+    return status, details, path.value or None
+
+
 def explain(pid: int, sig: int, methods: int, flags: int, close_end_ms: int) -> Explanation:
     """wk_explain: what wk_send would do with these arguments. Nothing is sent."""
     opts = _options(methods, flags, close_end_ms)
@@ -597,11 +727,22 @@ def open_matching(
     each."""
     lib = library()
     match = _match(name, path, directory, command_line, env_name, env_value, port, True, allow_unknown_ancestors)
+    return _open_all(lambda *slots: lib.open_matching(ctypes.byref(match), *slots))
+
+
+def open_descendants(root: int) -> tuple[int, list[tuple[int, int]], int]:
+    """wk_open_descendants_handle: what open_matching returns, for the descendants of the process `root` holds, deepest
+    first."""
+    lib = library()
+    return _open_all(lambda *slots: lib.open_descendants_handle(root, *slots))
+
+
+def _open_all(open_some: Callable[..., int]) -> tuple[int, list[tuple[int, int]], int]:
     count, unopened = ctypes.c_uint32(), ctypes.c_uint32()
     capacity = 16
     for attempt in range(5):
         handles = (ctypes.c_void_p * capacity)()
-        status = lib.open_matching(ctypes.byref(match), handles, capacity, ctypes.byref(count), ctypes.byref(unopened))
+        status = open_some(handles, capacity, ctypes.byref(count), ctypes.byref(unopened))
         if status != _BUFFER_TOO_SMALL or attempt == 4:
             break
         capacity = count.value + 16  # the list may grow meanwhile

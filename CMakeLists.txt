@@ -278,7 +278,30 @@ if(WK_BUILD_TESTS)
     add_test(NAME cli_text_match_exited COMMAND wk_cli_text_test match x)
     set_tests_properties(cli_text_match_exited PROPERTIES PASS_REGULAR_EXPRESSION
         "^Process 1236 has already exited\\.[\r\n]+code 0[\r\n]+$")
-
+    add_test(NAME cli_text_times COMMAND wk_cli_text_test read the times)
+    add_test(NAME cli_text_escalated COMMAND wk_cli_text_test escalate x y z)
+    add_test(NAME cli_text_escalated_json COMMAND wk_cli_text_test escalate x y z json)
+    # Two parts of the text without a line from stderr, which CTest may put elsewhere.
+    set(wk_sent "Signal sent successfully\\. type: ")
+    string(CONCAT wk_escalated
+        "${wk_sent}SIGINT \\| pid: 12 \\| method: kernel32[\r\n]+Process 12 is still running after 2000 ms\\.[\r\n]+"
+        "${wk_sent}SIGBREAK \\| pid: 12 \\| method: kernel32[\r\n]+Process 12 has exited\\.[\r\n]+code 0[\r\n]+.*"
+        "Skipped process 24 \\(cmd\\.exe with child processes\\) [^\r\n]*[\r\n]+"
+        "${wk_sent}SIGKILL \\| pid: 24 \\| method: terminate[\r\n]+Process 24 has exited\\.[\r\n]+code 0[\r\n]+"
+        "Process 28 was started during the call by one that was ended: ending it\\.[\r\n]+Process 28 has exited\\.[\r\n]+code 0[\r\n]+"
+        "Process 32 has already exited\\.[\r\n]+code 0")
+    set_tests_properties(cli_text_escalated PROPERTIES PASS_REGULAR_EXPRESSION "${wk_escalated}")
+    string(CONCAT wk_escalated_json
+        "\"pid\":12,\"signal\":\"SIGBREAK\",[^[]*\"exited\":true,\"forced\":false,\"skipped\":false,\"ended_by\":\"SIGBREAK\",\"steps\":\\["
+        "{\"ok\":true,\"requested\":false,\"pid\":12,\"signal\":\"SIGINT\",[^{]*\"exited\":false,\"forced\":false,\"skipped\":false},"
+        "{\"ok\":true,\"requested\":false,\"pid\":12,\"signal\":\"SIGBREAK\",[^{]*\"exited\":true,\"forced\":false,\"skipped\":false}\\]}[\r\n]+code 0[\r\n]+.*"
+        "\"pid\":16,[^[]*\"ended_by\":null,[^\r\n]*[\r\n]+code 8[\r\n]+.*\"pid\":20,[^[]*\"ended_by\":null,[^\r\n]*[\r\n]+code 4")
+    set_tests_properties(cli_text_escalated_json PROPERTIES PASS_REGULAR_EXPRESSION "${wk_escalated_json}")
+    if(WIN32)
+        add_test(NAME cli_text_escalate_failed COMMAND wk_cli_text_test escalate x y z json failed)
+        set_tests_properties(cli_text_escalate_failed PROPERTIES PASS_REGULAR_EXPRESSION
+            "\"pid\":4320,[^{]*\"status\":\"invalid-argument\",[^{]*{[^{]*\"pid\":4294967292,[^{]*\"status\":\"no-such-process\",[^{]*{[^{]*\"pid\":4324,[^{]*\"status\":\"invalid-argument\",[^{]*\"ok\":false}[\r\n]+code 2")
+    endif()
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
     target_link_libraries(wk_cpp_wrapper_test PRIVATE windows_kill)
@@ -317,9 +340,9 @@ if(WK_BUILD_TESTS)
     # Each usage error must print its own message and exit 1. Matching the text (not just a non-zero exit)
     # means a parser that accepts the bad input fails these tests.
     function(wk_cli_test name code)
-        cmake_parse_arguments(T "" "" "ARGS;EXPECT" ${ARGN})
+        cmake_parse_arguments(T "SILENT" "" "ARGS;EXPECT" ${ARGN})
         list(JOIN T_ARGS " " args)
-        set(defs "-DEXE=$<TARGET_FILE:wk-cli>" "-DARGS=${args}" "-DCODE=${code}")
+        set(defs "-DEXE=$<TARGET_FILE:wk-cli>" "-DARGS=${args}" "-DCODE=${code}" "-DSILENT=${T_SILENT}")
         set(i 0)
         foreach(pattern IN LISTS T_EXPECT)
             list(APPEND defs "-DEXPECT${i}=${pattern}")
@@ -391,6 +414,12 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_pid_too_large 1 ARGS -SIGINT 4294967296 EXPECT "Invalid pid: 4294967296")
     wk_cli_test(cli_pid_with_sign 1 ARGS -SIGINT +1236 EXPECT "Invalid pid: \\+1236")
     wk_cli_test(cli_wait_too_long 1 ARGS -SIGINT 1236 --wait=3600001 EXPECT "Invalid --wait=3600001")
+    # A unit counts (3 s is more than 2000 ms), and only for a time.
+    wk_cli_test(cli_time_units 1 ARGS -SIGINT 1236 --wait=2000ms --force-after=3s EXPECT "--wait can't be less than --force-after")
+    wk_cli_test(cli_time_unknown_unit 1 ARGS -SIGINT 1236 --wait=1h EXPECT "Invalid --wait=1h \\(use 0 to 3600000 milliseconds, or a unit: 500ms, 30s, 5m\\)")
+    wk_cli_test(cli_time_too_long 1 ARGS -SIGINT 1236 --helper-timeout=61m EXPECT "Invalid --helper-timeout=61m")
+    wk_cli_test(cli_time_zero_close_end 1 ARGS -SIGCLOSE 1236 --close-ends-process=0s EXPECT "Invalid --close-ends-process=0s")
+    wk_cli_test(cli_port_with_unit 1 ARGS -SIGINT --port=3s EXPECT "Invalid --port=3s")
     wk_cli_test(cli_service_with_signal 1 ARGS --service=wk-x -SIGINT EXPECT "--service takes no signal or pid")
     wk_cli_test(cli_service_with_tree 1 ARGS --service=wk-x --tree EXPECT "--service takes no signal or pid")
     wk_cli_test(cli_service_empty 1 ARGS --service= EXPECT "--service needs a service name")
@@ -409,7 +438,26 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_service_with_helper_timeout 1 ARGS --service=wk-x --helper-timeout=500 EXPECT "--service takes no signal or pid")
     wk_cli_test(cli_force_after_sigkill 1 ARGS -SIGKILL --allow-terminate --force-after=100 1236 EXPECT "--force-after doesn't apply to -SIGKILL")
     wk_cli_test(cli_wait_below_force_after 1 ARGS -SIGINT --force-after=200 --wait=100 1236 EXPECT "--wait can't be less than --force-after")
-    wk_cli_test(cli_exists_with_wait 1 ARGS -0 --wait=100 1236 EXPECT "-0 only checks that the process exists")
+    # -0 --wait waits and sends nothing: no option of a send's goes with it, and --pids and a tree each have their rule.
+    wk_cli_test(cli_exists_wait_force_after 1 ARGS -0 --wait=200 --force-after=100 1236 EXPECT "-0 only checks that the process exists, or with --wait waits for it to exit")
+    wk_cli_test(cli_exists_wait_trace 1 ARGS -0 --wait=100 --trace 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_exists_wait_end_prompt 1 ARGS -0 --wait=100 --tree --end-batch-prompt 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_exists_wait_both_trees 1 ARGS -0 --wait=100 --tree --descendants-only 1236 EXPECT "--tree and --descendants-only can't be used together")
+    wk_cli_test(cli_exists_wait_pids 1 ARGS -0 --wait=100 --pids --name=wk-x.exe EXPECT "--pids lists what a search finds: only with -0 and a search, and not with .*, or --wait")
+    wk_cli_test(cli_exists_wait_unit 1 ARGS -0 --wait=1h 1236 EXPECT "Invalid --wait=1h")
+    if(WIN32)
+        wk_cli_test(cli_exists_wait_missing 3 ARGS -0 --wait=30s 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_exists_wait_missing_json 3 ARGS -0 --wait=30s --json 4294967292
+                    EXPECT "^\\{\"ok\":false,.*\"signal\":\"0\",.*\"status\":\"no-such-process\",.*\"exited\":null,\"forced\":false\\}")
+        wk_cli_test(cli_exists_wait_missing_tree 3 ARGS -0 --wait=30s --tree 4294967292 EXPECT "can't wait for the tree of 4294967292: no such process")
+        wk_cli_test(cli_exists_wait_missing_descendants 3 ARGS -0 --wait=30s --descendants-only 4294967292 EXPECT "has no child processes, or doesn't exist")
+        wk_cli_test(cli_exists_wait_missing_tree_json 3 ARGS -0 --wait=30s --tree --json 4294967292
+                    EXPECT "^\\{\"ok\":false,\"list_status\":\"no-such-process\",\"pid\":4294967292,\"signal\":\"0\",.*\"processes\":\\[\\]\\}")
+        wk_cli_test(cli_exists_wait_missing_quiet 3 ARGS -0 --wait=30s --quiet 4294967292 SILENT)
+        wk_cli_test(cli_exists_wait_search_none 3 ARGS -0 --wait=30s --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
+    else()
+        wk_cli_test(cli_exists_wait_off_windows 1 ARGS -0 --wait=100 1236 EXPECT "--wait is supported on Windows only")
+    endif()
     wk_cli_test(cli_exists_with_trace 1 ARGS -0 --trace 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_explain_with_exists 1 ARGS --explain -0 1236 EXPECT "--explain is about one send")
     # --wait and --force-after: checked as for the send (wk_check_options), then not used.
@@ -457,14 +505,73 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_explain_with_stdin 1 ARGS --explain -SIGINT - EXPECT "--explain explains one send to one pid")
     wk_cli_test(cli_service_with_search 1 ARGS --service=wk-x --name=wk-x.exe EXPECT "--service takes no signal or pid")
     wk_cli_test(cli_exists_search_tree 1 ARGS -0 --name=wk-x.exe --tree EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_pids_with_pid 1 ARGS -0 --pids 1236 EXPECT "--pids lists what a search finds: only with -0 and a search")
+    wk_cli_test(cli_pids_with_stdin 1 ARGS -0 --pids - EXPECT "--pids lists what a search finds")
+    wk_cli_test(cli_pids_with_signal 1 ARGS -SIGINT --pids --name=wk-x.exe EXPECT "--pids lists what a search finds")
+    wk_cli_test(cli_pids_with_json 1 ARGS -0 --pids --json --name=wk-x.exe EXPECT "--pids lists what a search finds")
+    wk_cli_test(cli_pids_with_service 1 ARGS --service=wk-x --pids EXPECT "--pids lists what a search finds")
+    # --ok-if-missing: not where the exit code is the answer (-0), nor for a service, whose name may be wrong.
+    wk_cli_test(cli_ok_if_missing_exists 1 ARGS -0 --ok-if-missing 1236 EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_ok_if_missing_exists_search 1 ARGS -0 --ok-if-missing --name=wk-x.exe EXPECT "-0 only checks that the process exists")
+    wk_cli_test(cli_ok_if_missing_exists_wait 1 ARGS -0 --wait=100 --ok-if-missing 1236 EXPECT "-0 only checks that the process exists, or with --wait")
+    wk_cli_test(cli_ok_if_missing_service 1 ARGS --service=wk-x --ok-if-missing EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_ok_if_missing_usage_error 1 ARGS -SIGINT --ok-if-missing 12x4 EXPECT "Invalid pid: 12x4")
+    wk_cli_test(cli_quiet_with_json 1 ARGS -0 --quiet --json 1236 EXPECT "--quiet prints no result: not with --json or --pids")
+    wk_cli_test(cli_quiet_with_pids 1 ARGS -0 --quiet --pids --name=wk-x.exe EXPECT "--quiet prints no result: not with --json or --pids")
+    wk_cli_test(cli_quiet_usage_error 1 ARGS -SIGINT --quiet 12x4 EXPECT "Invalid pid: 12x4") # still said
+    # --escalate: its steps, and what it can't be used with.
+    set(wk_bad_step "\\(each step is a signal's name and a time of 0 to 3600000 milliseconds")
+    wk_cli_test(cli_escalate_empty 1 ARGS --escalate= 1236 EXPECT "Invalid --escalate= ${wk_bad_step}")
+    wk_cli_test(cli_escalate_no_time 1 ARGS --escalate=INT,KILL --allow-terminate 1236 EXPECT "Invalid --escalate=INT,KILL ${wk_bad_step}")
+    wk_cli_test(cli_escalate_empty_step 1 ARGS --escalate=INT:2s, 1236 EXPECT "Invalid --escalate=INT:2s, ${wk_bad_step}")
+    wk_cli_test(cli_escalate_empty_time 1 ARGS --escalate=INT: 1236 EXPECT "Invalid --escalate=INT: ${wk_bad_step}")
+    wk_cli_test(cli_escalate_number 1 ARGS --escalate=2:2s 1236 EXPECT "Invalid --escalate=2:2s ${wk_bad_step}")
+    wk_cli_test(cli_escalate_unknown 1 ARGS --escalate=BOGUS:2s 1236 EXPECT "Invalid --escalate=BOGUS:2s ${wk_bad_step}")
+    wk_cli_test(cli_escalate_long_time 1 ARGS --escalate=INT:61m 1236 EXPECT "Invalid --escalate=INT:61m ${wk_bad_step}")
+    wk_cli_test(cli_escalate_many 1 ARGS --escalate=INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1,INT:1 1236
+                EXPECT "--escalate takes at most 16 steps")
+    wk_cli_test(cli_escalate_kill_first 1 ARGS --escalate=KILL,INT:2s --allow-terminate 1236 EXPECT "KILL ends the process, so it can only be the last step")
+    wk_cli_test(cli_escalate_kill_refused 1 ARGS --escalate=INT:2s,KILL 1236 EXPECT "a KILL step needs --allow-terminate")
+    wk_cli_test(cli_escalate_kill_method 1 ARGS --escalate=INT:2s,KILL --allow-terminate --method=kernel32 1236 EXPECT "a KILL step needs --allow-terminate, and terminate in --method")
+    foreach(other -SIGINT -0 --wait=5s --force-after=5s --close-ends-process --explain --service=wk-x)
+        string(REGEX REPLACE "[^A-Za-z0-9]" "_" name "${other}")
+        wk_cli_test(cli_escalate_with${name} 1 ARGS --escalate=INT:2s ${other} 1236 EXPECT "--escalate names its own signals and waits")
+    endforeach()
+    wk_cli_test(cli_escalate_tree_console_wide 1 ARGS --escalate=INT:2s --tree --allow-console-wide 1236 EXPECT "--tree and --descendants-only signal each")
+    wk_cli_test(cli_escalate_no_pid 1 ARGS --escalate=INT:2s EXPECT "Not enough argument")
+    if(NOT WIN32)
+        wk_cli_test(cli_escalate_off_windows 1 ARGS --escalate=INT:2s,sigbreak:500ms,KILL --allow-terminate 1236 EXPECT "--escalate is supported on Windows only")
+    endif()
+    # A result, for a PID no process has, with not a word: from -0, a send and --explain.
+    wk_cli_test(cli_quiet_exists ${wk_explain_code} ARGS -0 --quiet 4294967292 SILENT)
+    wk_cli_test(cli_quiet_send ${wk_explain_code} ARGS -SIGINT --quiet 4294967292 SILENT)
+    wk_cli_test(cli_quiet_explain ${wk_explain_code} ARGS -SIGINT --explain --quiet 4294967292 SILENT)
     if(WIN32)
+        wk_cli_test(cli_quiet_search_none 3 ARGS -0 --quiet --allow-unknown-ancestors --name=wk-no-such-program-here.exe SILENT)
+        wk_cli_test(cli_quiet_service_missing 3 ARGS --service=wk-no-such-service-here --quiet SILENT)
         # A name no process has: exit 3. --allow-unknown-ancestors, as ctest may run under Git Bash or MSYS2.
         wk_cli_test(cli_search_none 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
         wk_cli_test(cli_search_none_json 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe --json
                     EXPECT "\"list_status\":\"no-such-process\",\"signal\":\"SIGINT\",\"unopened\":0,\"matches\":\\[\\],\"results\":\\[\\],\"ok\":false")
         # windows-kill itself is never a match: -0 sends nothing, and the search is refused (exit 9).
         wk_cli_test(cli_search_self 9 ARGS -0 --allow-unknown-ancestors --path=$<TARGET_FILE:wk-cli> EXPECT "windows-kill itself, a program that started it")
+        wk_cli_test(cli_escalate_missing 3 ARGS --escalate=INT:2s 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_escalate_missing_json 0 ARGS --escalate=INT:2s --ok-if-missing --json 4294967292
+                    EXPECT "^\\{\"ok\":false,.*\"skipped\":false,\"ended_by\":null,\"steps\":\\[\\]\\}")
+        wk_cli_test(cli_escalate_missing_tree 3 ARGS --escalate=INT:2s --tree 4294967292 EXPECT "can't signal the tree of 4294967292: no such process")
+        # --ok-if-missing: exit 0 instead of 3, with the same output.
+        wk_cli_test(cli_ok_if_missing_pid 0 ARGS -SIGINT --ok-if-missing 4294967292 EXPECT "Error: Pid doesn't exist")
+        wk_cli_test(cli_ok_if_missing_json 0 ARGS -SIGINT --ok-if-missing --json 4294967292 EXPECT "^\\{\"ok\":false,.*\"status\":\"no-such-process\"")
+        wk_cli_test(cli_ok_if_missing_quiet 0 ARGS -SIGINT --ok-if-missing --quiet 4294967292 SILENT)
+        wk_cli_test(cli_ok_if_missing_explain 0 ARGS -SIGINT --ok-if-missing --explain 4294967292 EXPECT "Would fail: no such process")
+        wk_cli_test(cli_ok_if_missing_tree 0 ARGS -SIGINT --ok-if-missing --tree 4294967292 EXPECT "can't signal the tree of 4294967292: no such process")
+        wk_cli_test(cli_ok_if_missing_descendants 0 ARGS -SIGINT --ok-if-missing --descendants-only 4294967292 EXPECT "has no child processes, or doesn't exist")
+        wk_cli_test(cli_ok_if_missing_search 0 ARGS -SIGINT --ok-if-missing --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
+        wk_cli_test(cli_ok_if_missing_search_json 0 ARGS -SIGINT --ok-if-missing --allow-unknown-ancestors --name=wk-no-such-program-here.exe --json
+                    EXPECT "\"list_status\":\"no-such-process\",.*\"ok\":false")
     else()
+        # Another failure keeps its code: the Linux build has no method (6).
+        wk_cli_test(cli_ok_if_missing_other_failure 6 ARGS -SIGINT --ok-if-missing 4294967292 EXPECT "Error: ")
         wk_cli_test(cli_search_off_windows 1 ARGS -SIGINT --name=wk-x.exe EXPECT "supported on Windows only")
     endif()
 

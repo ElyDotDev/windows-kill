@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -31,6 +34,7 @@ from helpers import (
 
 import windows_kill as wk
 from windows_kill import __main__ as cli
+from windows_kill import _native
 
 pytestmark = pytest.mark.skipif(not IS_WINDOWS, reason="Windows only")
 
@@ -502,6 +506,46 @@ def test_the_command_forces_a_process_that_stays(pids: list[int]) -> None:
     assert (result["ok"], result["forced"], result["exited"]) == (True, True, True)
 
 
+def escalate(*args: str, code: int = 0) -> dict[str, object]:
+    done = subprocess.run(
+        [sys.executable, "-m", "windows_kill", "--allow-terminate", "--json", *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == code, (done.stdout, done.stderr)
+    return dict(json.loads(done.stdout))
+
+
+def test_the_command_escalates_to_a_break(pids: list[int]) -> None:
+    _, pid = start_stays()
+    pids.append(pid)
+    result = escalate("--escalate=INT:300", str(pid), code=8)
+    assert (result["ok"], result["exited"], result["ended_by"]) == (True, False, None)
+    result = escalate("--escalate=INT:300ms,BREAK:15s,KILL", str(pid))
+    assert (result["signal"], result["ended_by"], result["exited"], result["forced"]) == (
+        "SIGBREAK",
+        "SIGBREAK",
+        True,
+        False,
+    )
+    steps = result["steps"]
+    assert isinstance(steps, list)
+    assert [(s["signal"], s["ok"], s["exited"]) for s in steps] == [("SIGINT", True, False), ("SIGBREAK", True, True)]
+    assert escalate("--escalate=INT:300", str(pid), code=3)["steps"] == []
+
+
+def test_the_command_escalates_on_a_tree(pids: list[int]) -> None:
+    _, started, log = start_child(depth=1)
+    pids.extend(started)
+    result = escalate("--escalate=INT:15s,BREAK:15s,KILL", "--tree", str(started[1]))
+    assert (result["ok"], result["list_status"], result["signal"]) == (True, "ok", "SIGINT")
+    processes = result["processes"]
+    assert isinstance(processes, list)
+    assert [(p["pid"], p["ended_by"], len(p["steps"])) for p in processes] == [(p, "SIGINT", 1) for p in started]
+    assert sorted(logged(log)) == sorted(f"{p} SIGINT" for p in started)
+
+
 def test_stop_service_of_a_missing_service() -> None:
     with pytest.raises(wk.WindowsKillError) as raised:
         wk.stop_service("wk-no-such-service-here")
@@ -585,6 +629,16 @@ def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None
     code, _, err = command("-SIGKILL", "--allow-terminate", f"--command-line={token}")
     assert (code, err.startswith("Error: 2 processes match: ")) == (9, True), err
     assert all(is_running(pid) for pid in pids), "several, without --all: nothing sent"
+    code, out, _ = command("-0", "--json", "--all", f"--command-line={token}")
+    results = json.loads(out)["results"]
+    assert (code, sorted(r["pid"] for r in results)) == (0, sorted(pids))
+    for r in results:
+        assert (r["status"], r["program"], r["parent_pid"]) == ("ok", "console", os.getpid())
+        assert r["machine"] in ("x64", "x86", "arm64")
+        assert isinstance(r["elevated"], bool)
+        assert isinstance(r["session"], int)
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r["started"])
+        assert r["path"].lower().endswith(".exe")
     code, out, _ = command("-0", "--json", "-", stdin=f"{pids[0]}\n{pids[1]} {pids[0]}\n")
     data = json.loads(out)
     assert (code, data["list_status"], data["matches"], [r["ok"] for r in data["results"]]) == (
@@ -593,6 +647,31 @@ def test_the_command_searches_and_reads_pids_from_stdin(pids: list[int]) -> None
         pids,
         [True, True],
     )
+    code, _, err = command("-SIGKILL", "--ok-if-missing", "-", stdin=f"4294967292 {pids[0]}")
+    assert (code, "Pid doesn't exist" in err) == (6, True), "the live one's failure: no --allow-terminate"
+    for args in (["4294967292"], ["--tree", "4294967292"], ["--explain", "4294967292"], [f"--name={token}.exe"]):
+        assert command("-SIGINT", *args)[0] == 3, args
+        assert command("-SIGINT", "--ok-if-missing", *args)[0] == 0, args
+    # -0 --wait: nothing is sent, so they go on; a tree of each is itself, and maybe a venv launcher's interpreter.
+    code, out, _ = command("-0", "--wait=100", "--json", "--all", f"--command-line={token}")
+    data = json.loads(out)
+    assert (code, data["ok"], [r["exited"] for r in data["results"]]) == (8, False, [False, False])
+    assert all(r["path"] for r in data["results"])
+    assert command("-0", "--wait=100", "--tree", str(pids[0]))[0] == 8
+    assert command("-0", "--wait=100", "4294967292")[0] == 3
+    assert all(is_running(pid) for pid in pids)
+    wait_handles = _native.wait_handles
+
+    def end_then_wait(handles: list[int], wait_ms: int, cancel: _native.Cancel | None) -> list[bool]:
+        assert wk.kill(pids[0], "SIGKILL", wait=10).exited  # the command holds it by now
+        return wait_handles(handles, wait_ms, cancel)
+
+    with pytest.MonkeyPatch.context() as patch, contextlib.redirect_stdout(io.StringIO()) as printed:
+        patch.setattr(_native, "wait_handles", end_then_wait)
+        assert cli.main(["-0", "--wait=30s", "--json", str(pids[0])]) == 0
+    assert json.loads(printed.getvalue())["exited"] is True
+    process, _ = start_ready([PYTHON, "-c", STAYS, token], 1)
+    pids[0] = process.pid
     code, out, _ = command("-0", "-", stdin=str(os.getpid()))
     assert code == 9, "the caller's ancestors are refused (wk_check_not_protected)"
     code, out, _ = command(

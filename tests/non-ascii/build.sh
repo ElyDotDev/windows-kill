@@ -31,7 +31,7 @@ cp -r "$here/go" "$work/go-probe"
     --target-dir "$work/rust" && cp "$work/rust/x86_64-pc-windows-gnu/release/probe-rust.exe" "$to/")
 mvn -q -f "$repo/bindings/java/pom.xml" dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory="$to/java"
 javac --release 8 -nowarn -cp "$to/java/*" -d "$to/java/classes" \
-    $(find "$repo/bindings/java/src/main/java" -name '*.java') "$here/Probe.java"
+    $(find "$repo/bindings/java/src/main/java" -name '*.java') "$here/HelperProbe.java"
 mkdir -p "$to/java/classes/io/github/elydotdev/windowskill/native/x64"
 cp "$native"/* "$to/java/classes/io/github/elydotdev/windowskill/native/x64/"
 

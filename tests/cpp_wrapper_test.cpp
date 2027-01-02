@@ -163,6 +163,83 @@ void test_explain() {
     CHECK(none.terminate.check == wk::check::not_tried);
 }
 
+/* get_process_details gives what the C call does, unknown as empty, and throws for a handle it refuses. */
+void test_get_process_details() {
+#if defined(_WIN32)
+    const HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    CHECK(self != nullptr);
+    bool refused = false;
+    try {
+        const wk::process_details d = wk::get_process_details(self);
+        CHECK(d.exited == false && d.started != 0 && d.subsystem == 3 && d.session.has_value());
+        CHECK(d.elevated.has_value() && d.path.size() > 4 && d.path.substr(d.path.size() - 4) == L".exe");
+    } catch (const wk::error&) {
+        refused = true;
+    }
+    CHECK(!refused);
+    CloseHandle(self);
+#endif
+    bool thrown = false;
+    try {
+        static_cast<void>(wk::get_process_details(nullptr));
+    } catch (const wk::error& e) {
+        thrown = true;
+        CHECK(e.status() == wk::status::invalid_argument);
+    }
+    CHECK(thrown);
+}
+
+/* open_process and wait_handles give what the C calls do, and throw for what they refuse. */
+void test_wait_handles() {
+#if defined(_WIN32)
+    const wk::descendants self = wk::open_process(GetCurrentProcessId());
+    CHECK(self.size() == 1);
+    const std::vector<std::int32_t> exited = wk::wait_handles({self[0], nullptr}, 0);
+    CHECK(exited.size() == 2 && exited[0] == 0 && exited[1] == -1);
+    CHECK(wk::wait_handles({self.begin(), self.end()}, 0).size() == 1);
+#endif
+    int refused = 0;
+    try {
+        static_cast<void>(wk::open_process(0));
+    } catch (const wk::error& e) {
+        refused += e.status() == wk::status::invalid_argument ? 1 : 0;
+    }
+    try {
+        static_cast<void>(wk::open_process(4294967292u));
+    } catch (const wk::error& e) { /* with the C result's reason, not the status alone */
+#if defined(_WIN32)
+        refused += e.status() == wk::status::no_such_process ? 1 : 0;
+#else
+        refused += e.status() == wk::status::method_unavailable && e.reason() == wk::reason::not_supported ? 1 : 0;
+#endif
+    }
+    try {
+        static_cast<void>(wk::wait_handles({nullptr}, WK_NO_WAIT));
+    } catch (const wk::error& e) {
+        refused += e.status() == wk::status::invalid_argument ? 1 : 0;
+    }
+    CHECK(refused == 3);
+}
+
+/* wk::escalate: its refusals; off Windows a call with fine arguments is a system error. */
+void test_escalate() {
+    int not_a_handle = 0;
+    const auto refused = [](const std::vector<void*>& handles, const std::vector<wk::step>& steps) {
+        try {
+            static_cast<void>(wk::escalate(handles, steps));
+        } catch (const wk::error& e) {
+            return e.status();
+        }
+        return wk::status::ok;
+    };
+    CHECK(refused({}, {{wk::signal::sigint, 10}}) == wk::status::invalid_argument);
+    CHECK(refused({&not_a_handle}, {}) == wk::status::invalid_argument);
+    CHECK(refused({&not_a_handle}, {{wk::signal::sigkill, 10}}) == wk::status::invalid_argument);
+#if !defined(_WIN32)
+    CHECK(refused({&not_a_handle}, {{wk::signal::sigint, 10}}) == wk::status::system);
+#endif
+}
+
 /* An empty method list is refused rather than read as the default set. */
 void test_empty_method_list() {
     wk::options opts;
@@ -418,6 +495,8 @@ int main() {
     try {
         test_wait_tree_service();
         test_process_exists();
+        test_wait_handles();
+        test_escalate();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "unexpected exception: %s\n", e.what());
         ++failures;
@@ -429,6 +508,7 @@ int main() {
     test_null_handle();
     test_empty_method_list();
     test_explain();
+    test_get_process_details();
     test_close_end_needs_sigclose();
     test_error_message();
     test_cancel_not_made();

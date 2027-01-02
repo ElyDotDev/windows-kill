@@ -178,10 +178,11 @@ std::uint32_t target_pid(void* process);
 /* When `process` started, as a FILETIME in one number, and when it exited (0 while it runs). False if unreadable. */
 bool process_start_time(void* process, std::uint64_t& out, std::uint64_t* exited = nullptr);
 
-/* When the process with this PID started, as process_start_time gives it; 0 if not known. */
+/* When the process with this PID started, as process_start_time gives it (0 if not known), and its parent's PID. */
 struct ProcessStart {
     std::uint32_t pid;
     std::uint64_t started;
+    std::uint32_t parent_pid = 0;
 };
 
 /*
@@ -198,6 +199,15 @@ bool started_before(const std::vector<ProcessStart>& starts, std::uint32_t pid, 
  * read. Read through the handle, so it is this process's, not one of an earlier process with its PID.
  */
 std::uint32_t parent_pid(void* process);
+
+/* The full path of the program `process` (a HANDLE) runs; false if it can't be read. Windows only. */
+bool process_image_path(void* process, std::wstring& out);
+
+/* Whether `process` (a HANDLE) runs elevated (TokenElevation); empty if that can't be read. Windows only. */
+std::optional<bool> process_elevated(void* process);
+
+/* The Windows session `process` (a HANDLE) runs in; empty if that can't be read. Windows only. */
+std::optional<std::uint32_t> process_session(void* process);
 
 /*
  * The command line of `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION), read through the handle; false if it

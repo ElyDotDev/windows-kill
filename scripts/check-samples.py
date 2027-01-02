@@ -15,6 +15,7 @@ compiled npm and Java packages (node, java).
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -70,7 +71,9 @@ def command_lines(files: list[Path], program: list[str | Path], cwd: Path = REPO
             command = COMMAND.fullmatch(line.strip())  # a sample in a list is indented
             if command is None:
                 continue
-            args = [NO_SUCH_PID if re.fullmatch(r"\d+|<pid>", a) else a for a in command[1].split("#")[0].split()]
+            # As a shell splits it, quotes removed, but with the backslashes of Windows paths kept.
+            words = shlex.split(command[1].split("#")[0].replace("\\", "\\\\"))
+            args = [NO_SUCH_PID if re.fullmatch(r"\d+|<pid>", a) else a for a in words]
             run = subprocess.run([*program, *args], cwd=cwd, capture_output=True, text=True, timeout=60)
             # Exit code 1 is a refused command line. A service or a tree is refused here too, once its options were read.
             refused = run.returncode == 1 and "supported on Windows only" not in run.stderr

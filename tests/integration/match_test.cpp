@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "test_support.hpp"
@@ -275,10 +276,67 @@ void test_searches(const std::wstring& tag) {
     CHECK(running(f));
     CHECK(run_cli(L"-0 --name=" + name + L" --json", out) == 0 && has(out, "\"matches\":[" + std::to_string(f.pid)));
     CHECK(running(f));
+    /* Each result's details, after the fields it always had: this test started the target, so they are its own. */
+    HANDLE own = nullptr;
+    CHECK(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own) != FALSE);
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    CHECK(GetTokenInformation(own, TokenElevation, &elevation, sizeof(elevation), &size) != FALSE);
+    CloseHandle(own);
+    DWORD session = 0;
+    CHECK(ProcessIdToSessionId(GetCurrentProcessId(), &session) != FALSE);
+    FILETIME created{};
+    FILETIME unused{};
+    SYSTEMTIME utc{};
+    CHECK(GetProcessTimes(f.child.info.hProcess, &created, &unused, &unused, &unused) != FALSE &&
+          FileTimeToSystemTime(&created, &utc) != FALSE);
+    char started[64];
+    std::snprintf(started, sizeof(started), "%04u-%02u-%02uT%02u:%02u:%02u.%03uZ", utc.wYear, utc.wMonth, utc.wDay,
+                  utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds);
+    CHECK(has(out, "\"forced\":false,\"machine\":") && has(out, ",\"program\":\"console\",\"elevated\":"));
+    CHECK(has(out, std::string("\"elevated\":") + (elevation.TokenIsElevated != 0 ? "true" : "false") +
+                       ",\"session\":" + std::to_string(session) + ",\"started\":\"" + started +
+                       "\",\"parent_pid\":" + std::to_string(GetCurrentProcessId()) + ",\"path\":\""));
+    CHECK(has(out, "\\u005c" + std::string(name.begin(), name.end()) + "\"}]"));
+    /* The other forms of -0 keep the fields they had: one PID, and PIDs from stdin. */
+    CHECK(run_cli(L"-0 --json " + std::to_wstring(f.pid), out) == 0 && has(out, "\"forced\":false}"));
+    CHECK(run_cli(L"-0 --json -", out, std::to_string(f.pid)) == 0 && has(out, "\"forced\":false}]"));
+
+    /* --pids: the PIDs alone, one per line; --quiet: nothing, and the same exit code, also for a send. */
+    Target second;
+    CHECK(start_target(beside, L"", second));
+    const auto listed = [&out](const Target& t) {
+        return has("\n" + out, "\n" + std::to_string(t.pid) + "\r\n");
+    };
+    CHECK(run_cli(L"-0 --pids --all --name=" + name, out) == 0 && listed(f) && listed(second) &&
+          out.find_first_not_of("0123456789\r\n") == std::string::npos);
+    CHECK(run_cli(L"-0 --pids --name=" + name, out) == 9 && has(out, "2 processes match") && !listed(f));
+    CHECK(run_cli(L"-0 --quiet --name=" + name, out) == 9 && out.empty());
+    CHECK(run_cli(L"-0 --quiet --all --name=" + name, out) == 0 && out.empty());
+    CHECK(running(f) && running(second));
+    CHECK(run_cli(kKill + L"--quiet --wait=5000 " + std::to_wstring(second.pid), out) == 0 && out.empty() &&
+          ended(second));
+    CHECK(start_target(beside, L"", second));
+    CHECK(run_cli(kKill + L"--quiet --tree " + std::to_wstring(second.pid), out) == 0 && out.empty() && ended(second));
+    CHECK(start_target(top, L"", second));
+    CHECK(run_cli(kKill + L"--quiet --path=" + quoted(top), out) == 0 && out.empty() && ended(second));
 
     /* -: PIDs from stdin, several taken. */
     Target i;
     CHECK(start_target(beside, L"", i));
+    /* --ok-if-missing: a PID no process has doesn't count, but another failure does, also after it: -SIGKILL without
+       --allow-terminate is refused (6). --json's "ok" is as without it, and several matches are still refused. */
+    const std::string gone = "4294967292 ";
+    const std::wstring ok = L"--ok-if-missing ";
+    CHECK(run_cli(L"-SIGKILL -", out, gone + std::to_string(i.pid)) == 3);
+    CHECK(run_cli(L"-SIGKILL " + ok + L"-", out, gone + std::to_string(i.pid)) == 6 && has(out, "Pid doesn't exist"));
+    CHECK(run_cli(kKill + ok + L"-", out, gone) == 0 && has(out, "Pid doesn't exist"));
+    CHECK(run_cli(kKill + ok + L"--name=" + name, out) == 9);
+    CHECK(running(f) && running(i));
+    Target j;
+    CHECK(start_target(beside, L"", j));
+    CHECK(run_cli(kKill + ok + L"--json -", out, gone + std::to_string(j.pid)) == 0 && has(out, "],\"ok\":false}") &&
+          ended(j));
     CHECK(run_cli(kKill + L"-", out, std::to_string(f.pid) + "\r\n " + std::to_string(i.pid) + "\n") == 0);
     CHECK(ended(f) && ended(i));
     CHECK(run_cli(kKill + L"-", out, "12x4\n") == 1 && has(out, "Invalid pid on stdin: each must be"));
@@ -297,6 +355,74 @@ void test_searches(const std::wstring& tag) {
        even if it weren't. */
     CHECK(run_cli(L"-0 -", out, std::to_string(GetCurrentProcessId()) + "\n") == 9 &&
           has(out, "windows-kill itself, a program that started it"));
+}
+
+/* Ends `t`, one of this test's targets, after `ms`: long enough for windows-kill to have opened it and be waiting. */
+std::thread end_later(const Target& t, DWORD ms) {
+    return std::thread([process = t.child.info.hProcess, ms] {
+        Sleep(ms);
+        TerminateProcess(process, 0);
+    });
+}
+
+/* -0 --wait: one PID, a search and PIDs from stdin, that exit within the wait or don't. Nothing is sent. */
+void test_exit_wait(const std::wstring& tag) {
+    const std::wstring name = L"wke" + tag + L".exe";
+    const std::wstring exe = copy_of_self(g_dir + L"\\exits", name);
+    CHECK(!exe.empty());
+    Target a;
+    Target b;
+    CHECK(start_target(exe, L"", a) && start_target(exe, L"", b));
+    const std::string pid_a = std::to_string(a.pid);
+    const std::string pid_b = std::to_string(b.pid);
+    const std::string both = pid_a + "\n" + pid_b + "\n";
+    std::string out;
+
+    /* Still running: 8, one wait for them all, and they go on. */
+    CHECK(run_cli(L"-0 --wait=300 " + std::to_wstring(a.pid), out) == 8 &&
+          has(out, "Process " + pid_a + " is still running after 300 ms."));
+    CHECK(run_cli(L"-0 --wait=0 --json " + std::to_wstring(a.pid), out) == 8 && has(out, "{\"ok\":true,") &&
+          has(out, "\"signal\":\"0\"") && has(out, "\"exited\":false,\"forced\":false}"));
+    CHECK(run_cli(L"-0 --wait=0 --quiet " + std::to_wstring(a.pid), out) == 8 && out.empty());
+    CHECK(run_cli(L"-0 --wait=100 --name=" + name, out) == 9 && has(out, "2 processes match"));
+    ULONGLONG began = GetTickCount64();
+    CHECK(run_cli(L"-0 --wait=3s --all --name=" + name, out) == 8);
+    const ULONGLONG took = GetTickCount64() - began;
+    CHECK(took >= 2900 && took < 5900); /* one each would be 6 s */
+    CHECK(run_cli(L"-0 --wait=100 -", out, both) == 8);
+    CHECK(running(a) && running(b));
+
+    /* One of the two exits during the wait: both are told apart, with a search's details read before it. */
+    std::thread ends = end_later(b, 2000);
+    CHECK(run_cli(L"-0 --wait=5s --all --json --name=" + name, out) == 8 && has(out, "],\"ok\":false}"));
+    ends.join();
+    const auto entry = [&out](const std::string& pid) {
+        const std::size_t at = out.find("\"pid\":" + pid + ",");
+        return at == std::string::npos ? std::string() : out.substr(at, out.find('}', at) - at);
+    };
+    CHECK(has(entry(pid_a), "\"exited\":false") && has(entry(pid_b), "\"exited\":true"));
+    CHECK(has(entry(pid_b), "\"path\":\"") && has(entry(pid_b), "\"parent_pid\":"));
+
+    /* All exit within the wait: 0. PIDs from stdin: one that is gone already is 3, as -0 says, and the other waited
+     * for.
+     */
+    ends = end_later(a, 3000);
+    began = GetTickCount64();
+    CHECK(run_cli(L"-0 --wait=25s " + std::to_wstring(a.pid), out) == 0 &&
+          has(out, "Process " + pid_a + " has exited."));
+    CHECK(GetTickCount64() - began < 20000);
+    ends.join();
+    Target c;
+    CHECK(start_target(exe, L"", c));
+    ends = end_later(c, 3000);
+    CHECK(run_cli(L"-0 --wait=25s --name=" + name, out) == 0 && has(out, " has exited."));
+    ends.join();
+    Target d;
+    CHECK(start_target(exe, L"", d));
+    ends = end_later(d, 3000);
+    CHECK(run_cli(L"-0 --wait=25s -", out, std::to_string(d.pid) + " " + pid_a) == 3 &&
+          has(out, "Process " + std::to_string(d.pid) + " has exited.") && has(out, "Pid doesn't exist"));
+    ends.join();
 }
 
 /*
@@ -360,6 +486,39 @@ void test_one_wait(const std::wstring& tag, const std::wstring& gui_child) {
         CHECK(has(out, "\"pid\":" + std::to_string(pids[i]) + ",\"signal\":\"SIGTERM\""));
         CHECK(WaitForSingleObject(kids[i].info.hProcess, kExitTimeoutMs) == WAIT_OBJECT_0);
     }
+}
+
+/*
+ * --escalate with a search: each step to every match, then one wait for them all. TERM can't be sent with these methods
+ * (recorded, and the next step at once); BREAK ends them, and KILL is never needed.
+ */
+void test_escalate(const std::wstring& tag) {
+    const std::wstring name = L"wks" + tag + L".exe";
+    const std::wstring exe = copy_of_self(g_dir + L"\\steps", name);
+    CHECK(!exe.empty());
+    Target a;
+    Target b;
+    CHECK(start_target(exe, L"", a, false, CREATE_NO_WINDOW) && start_target(exe, L"", b, false, CREATE_NO_WINDOW));
+    std::string out;
+    const std::wstring steps =
+        L"--escalate=TERM:20s,BREAK:15s,KILL --allow-terminate --method=kernel32,terminate --name=" + name;
+    CHECK(run_cli(steps, out) == 9 && has(out, "2 processes match") && running(a) && running(b));
+    const ULONGLONG began = GetTickCount64();
+    CHECK(run_cli(steps + L" --all --json", out) == 0 && has(out, "],\"ok\":true}"));
+    CHECK(GetTickCount64() - began < 18000);
+    CHECK(ended(a) && ended(b));
+    CHECK(has(out, "\"signal\":\"SIGTERM\"") && has(out, "\"ended_by\":\"SIGBREAK\"") && !has(out, "SIGKILL"));
+    for (const Target& t : {a, b}) {
+        CHECK(has(out, "\"pid\":" + std::to_string(t.pid) + ",\"signal\":\"SIGBREAK\""));
+    }
+
+    /* PIDs from stdin: one that no process has keeps its code, and the other is still ended. */
+    Target c;
+    CHECK(start_target(exe, L"", c));
+    CHECK(run_cli(L"--escalate=KILL --allow-terminate --json -", out, std::to_string(c.pid) + " 4294967292") == 3 &&
+          out.find("{\"ok\":true") < out.find("{\"ok\":false") && has(out, "\"ended_by\":null,\"steps\":[]") &&
+          has(out, "],\"ok\":false}"));
+    CHECK(ended(c));
 }
 
 /* Git Bash's bash.exe, or "" without it. */
@@ -575,7 +734,9 @@ int wmain(int argc, wchar_t* argv[]) {
     Job job; /* every target ends with it, whatever happens */
     g_job = &job;
     test_searches(tag);
+    test_exit_wait(tag);
     test_one_wait(tag, argv[3]);
+    test_escalate(tag);
     test_git_bash(tag);
     test_environment(tag, argc >= 5 ? argv[4] : nullptr);
     if (failures != 0) {

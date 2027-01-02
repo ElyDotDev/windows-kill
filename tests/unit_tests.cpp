@@ -2311,6 +2311,8 @@ void test_system_pid_refused() {
                   WK_ERR_INVALID_ARGUMENT &&
               entries == nullptr);
         CHECK(wk_open_descendants_handle(system, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
+        wk_process_details d{};
+        CHECK(wk_get_process_details(system, &d, nullptr, 0) == WK_ERR_INVALID_ARGUMENT);
         /* System is what a look at the handle tells: after the cancel (see wk_cancel), as for any other handle. */
         wk_cancel* cancel = wk_cancel_create();
         CHECK(cancel != nullptr);
@@ -2343,6 +2345,20 @@ bool failed_list(std::vector<wk::core::Entry>&) {
 bool list_once(std::vector<wk::core::Entry>& out) {
     out.swap(g_processes);
     g_processes.clear();
+    return !out.empty();
+}
+
+/* g_processes, then g_second: a walk's two lists. */
+std::vector<wk::core::Entry> g_second;
+bool two_lists(std::vector<wk::core::Entry>& out) {
+    out = g_processes;
+    g_processes = g_second;
+    return true;
+}
+
+std::vector<wk::core::ProcessStart> g_starts;
+bool made_up_starts(std::vector<wk::core::ProcessStart>& out) {
+    out = g_starts;
     return !out.empty();
 }
 #endif
@@ -2397,6 +2413,16 @@ void test_reused_parent_pid() {
         CHECK(walk_tree(parent.hProcess, with, made_up_list) == WK_OK);
         CHECK(with.handles.size() == 1 && with.unopened == only_newer && with.root_untracked_children);
 
+        /* `child` has the PID of an exited process with the same parent, so it is looked under twice: counted once. */
+        std::uint64_t parent_start = 0;
+        CHECK(process_start_time(parent.hProcess, parent_start));
+        g_processes = {root, opened, Entry{newer.dwProcessId, child.dwProcessId, false, false}};
+        g_starts = {{child.dwProcessId, parent_start, pid}};
+        Tree twice;
+        CHECK(walk_tree(parent.hProcess, twice, made_up_list, made_up_starts) == WK_OK);
+        CHECK(twice.handles.size() == 1 && twice.unopened == only_newer);
+        g_processes = {root, opened, reused, real, exited};
+
         /* A forced end's look. `opened` itself names another parent, this process, so it isn't handed out. */
         std::vector<void*> found;
         std::vector<std::uint32_t> unopened;
@@ -2420,6 +2446,127 @@ void test_reused_parent_pid() {
               ERROR_NOT_ENOUGH_MEMORY);
     }
     for (PROCESS_INFORMATION* process : {&older, &parent, &child, &newer}) {
+        if (process->hProcess != nullptr) {
+            end_target(*process);
+        }
+    }
+#endif
+}
+
+/*
+ * A process that exits while its tree is listed: what it started is still found, if the list of starts shows that it
+ * was the target's descendant. If not, it is counted, never taken for a descendant nor left out without a word.
+ */
+void test_exited_during_walk() {
+#if defined(_WIN32)
+    using namespace wk::core;
+    constexpr const wchar_t* kOpen = L"D:(A;;GA;;;WD)";
+    PROCESS_INFORMATION root{};
+    PROCESS_INFORMATION middle{};
+    PROCESS_INFORMATION leaf{};
+    PROCESS_INFORMATION newest{};
+    bool started = start_locked_target(kOpen, root) && start_locked_target(kOpen, middle);
+    Sleep(100); /* so that `leaf` has a later start time */
+    started = started && start_locked_target(kOpen, leaf) && start_locked_target(kOpen, newest);
+    std::uint64_t root_start = 0;
+    std::uint64_t middle_start = 0;
+    std::uint64_t leaf_start = 0;
+    if (started && process_start_time(root.hProcess, root_start) && process_start_time(middle.hProcess, middle_start) &&
+        process_start_time(leaf.hProcess, leaf_start)) {
+        const std::uint32_t top = root.dwProcessId;
+        const std::uint32_t last = leaf.dwProcessId;
+        bool in_first = true;
+        const auto walk = [&](std::uint32_t between, bool in_second, std::vector<ProcessStart> starts,
+                              std::size_t handles, const std::vector<std::uint32_t>& unopened) {
+            const Entry above{top, GetCurrentProcessId(), false, false};
+            const Entry gone{between, top, false, false};
+            const Entry below{last, between, false, false};
+            g_second = {above, below};
+            g_processes = g_second;
+            if (in_first) {
+                g_processes.push_back(gone);
+            }
+            if (in_second) {
+                g_second.push_back(Entry{between, GetCurrentProcessId(), false, false}); /* another process's now */
+            }
+            g_starts = std::move(starts);
+            Tree tree;
+            CHECK(walk_tree(root.hProcess, tree, two_lists, made_up_starts) == WK_OK);
+            CHECK(tree.handles.size() == handles && tree.unopened == unopened);
+            CHECK(handles == 0 || (GetProcessId(tree.handles[0]) == last && tree.parent[0] == Tree::kExited));
+        };
+
+        /* Exited before it could be opened. */
+        const ProcessStart leaf_known{last, leaf_start, kNoSuchPid};
+        walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}, leaf_known}, 1, {});
+        walk(kNoSuchPid, false, {{kNoSuchPid, root_start - 1, top}, leaf_known}, 0, {}); /* an older one's child */
+        walk(kNoSuchPid, false, {{kNoSuchPid, leaf_start + 1, top}, leaf_known}, 0, {}); /* the leaf's is older */
+        walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, 4}, leaf_known}, 0, {kNoSuchPid});
+        walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}}, 0, {last});
+        walk(kNoSuchPid, false, {}, 0, {kNoSuchPid});
+
+        /* Exited once it was open: gone from the second list. */
+        const std::uint32_t held = middle.dwProcessId;
+        walk(held, false, {{held, middle_start, top}}, 1, {});
+        walk(held, false, {}, 0, {last});
+        walk(held, true, {{held, middle_start, top}}, 0, {}); /* there, with another parent: no descendant */
+
+        /* Exited after the list of starts, before the first list of processes. */
+        in_first = false;
+        walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}, leaf_known}, 1, {});
+        walk(kNoSuchPid, false, {{kNoSuchPid, middle_start, top}}, 0, {last});
+        walk(kNoSuchPid, false, {{kNoSuchPid, root_start - 1, top}, leaf_known}, 0, {});
+
+        /* The same, and a new process under `middle` has its PID by then: that one is found too. */
+        g_processes = {Entry{top, GetCurrentProcessId(), false, false}, Entry{held, top, false, false},
+                       Entry{last, held, false, false}, Entry{kNoSuchPid, last, false, false}};
+        g_second = g_processes;
+        g_starts = {{held, middle_start, top}, {last, root_start, top}};
+        Tree reused;
+        CHECK(walk_tree(root.hProcess, reused, two_lists, made_up_starts) == WK_OK);
+        CHECK(reused.handles.size() == 2 && reused.unopened.empty());
+        CHECK(reused.handles.size() == 2 && GetProcessId(reused.handles[0]) == last && reused.parent[0] == 1);
+
+        /* `leaf` is now the new process with the PID, and `middle`, older than it, what the exited one started. */
+        const auto both_found = [&] {
+            g_second = g_processes;
+            Tree tree;
+            CHECK(walk_tree(root.hProcess, tree, two_lists, made_up_starts) == WK_OK);
+            CHECK(tree.handles.size() == 2 && tree.unopened.empty());
+            CHECK(tree.handles.size() == 2 && GetProcessId(tree.handles[0]) == held && tree.parent[0] == Tree::kExited);
+            CHECK(tree.handles.size() == 2 && GetProcessId(tree.handles[1]) == last && tree.parent[1] == Tree::kTarget);
+        };
+        const Entry above{top, GetCurrentProcessId(), false, false};
+        /* The same parent started both. */
+        g_processes = {above, Entry{last, top, false, false}, Entry{held, last, false, false}};
+        g_starts = {{last, root_start, top}, {held, middle_start, last}};
+        both_found();
+        /* Another parent, which has exited too, started the first one; the new one is seen before it. */
+        g_processes = {above, Entry{last, top, false, false}, Entry{kNoSuchPid, top, false, false},
+                       Entry{held, last, false, false}};
+        g_starts = {{kNoSuchPid, root_start, top}, {last, root_start, kNoSuchPid}, {held, middle_start, last}};
+        both_found();
+
+        /* What the new process with the PID started, or what either did, is found once and not counted as unopened. */
+        const auto finds = [&](std::vector<Entry> processes, std::vector<ProcessStart> starts, std::size_t handles) {
+            g_processes = std::move(processes);
+            g_second = g_processes;
+            g_starts = std::move(starts);
+            Tree tree;
+            CHECK(walk_tree(root.hProcess, tree, two_lists, made_up_starts) == WK_OK);
+            CHECK(tree.handles.size() == handles && tree.unopened.empty());
+        };
+        const Entry again{held, top, false, false};
+        const ProcessStart earlier{held, root_start, top};
+        finds({above, again}, {earlier}, 1);
+        finds({above, again, Entry{last, held, false, false}}, {earlier}, 2);
+        finds({above, again, Entry{kNoSuchPid, held, false, false}, Entry{last, kNoSuchPid, false, false}},
+              {earlier, {kNoSuchPid, middle_start, held}, leaf_known}, 2);
+        /* Looked under the exited one first, where nothing shows whose child `newest` is. */
+        finds({above, again, Entry{last, held, false, false}, Entry{newest.dwProcessId, last, false, false}},
+              {{held, middle_start, top}, {last, root_start, top}}, 3);
+    }
+    for (PROCESS_INFORMATION* process : {&root, &middle, &leaf, &newest}) {
         if (process->hProcess != nullptr) {
             end_target(*process);
         }
@@ -2512,6 +2659,9 @@ void test_process_starts() {
     CHECK(list_process_starts(listed));
     CHECK(started_before(listed, child.dwProcessId, started + 1) &&
           !started_before(listed, child.dwProcessId, started));
+    CHECK(std::any_of(listed.begin(), listed.end(), [&child](const ProcessStart& s) {
+        return s.pid == child.dwProcessId && s.parent_pid == GetCurrentProcessId();
+    }));
     end_target(child);
 #else
     CHECK(!list_process_starts(listed) && listed.empty());
@@ -2555,6 +2705,342 @@ void test_explain_arguments() {
 #else
     CHECK(wk_explain(0x7FFFFFF0u, WK_SIGINT, nullptr, &missing) == WK_ERR_METHOD_UNAVAILABLE);
     CHECK(missing.reason == WK_REASON_NOT_SUPPORTED);
+#endif
+}
+
+/* wk_open_process and wk_wait_handles refuse bad arguments on every platform, with nothing written. */
+void test_wait_handles_arguments() {
+    int not_a_handle = 0;
+    void* process = &not_a_handle;
+    wk_result r{};
+    CHECK(wk_open_process(0, &process, &r) == WK_ERR_INVALID_ARGUMENT && process == nullptr);
+    CHECK(r.status == WK_ERR_INVALID_ARGUMENT && r.struct_size == sizeof(wk_result));
+    CHECK(wk_open_process(1236, nullptr, &r) == WK_ERR_INVALID_ARGUMENT);
+    r.struct_size = 4;
+    CHECK(wk_open_process(1236, &process, &r) == WK_ERR_INVALID_ARGUMENT && process == nullptr);
+
+    void* handles[2] = {nullptr, kInvalidHandle};
+    std::int32_t exited[2] = {77, 77};
+    CHECK(wk_wait_handles(nullptr, 1, 0, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_wait_handles(handles, 1, 0, nullptr, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_wait_handles(handles, 1, WK_NO_WAIT, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_wait_handles(handles, 2, 0, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(exited[0] == 77 && exited[1] == 77);
+#if defined(_WIN32)
+    CHECK(wk_wait_handles(nullptr, 0, 0, nullptr, nullptr) == WK_OK);
+    CHECK(wk_wait_handles(handles, 1, 0, nullptr, exited) == WK_OK && exited[0] == -1 && exited[1] == 77);
+#else
+    CHECK(wk_wait_handles(handles, 1, 0, nullptr, exited) == WK_ERR_SYSTEM && exited[0] == 77);
+    wk_result none{};
+    CHECK(wk_open_process(1236, &process, &none) == WK_ERR_METHOD_UNAVAILABLE && process == nullptr &&
+          none.reason == WK_REASON_NOT_SUPPORTED);
+#endif
+}
+
+/* wk_open_process and wk_wait_handles on two copies of this test that it starts: one exits during the wait. */
+void test_wait_handles() {
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    PROCESS_INFORMATION a{};
+    PROCESS_INFORMATION b{};
+    const bool started = start_copy(self, L"", a) && start_copy(self, L"", b);
+    CHECK(started);
+    if (!started) {
+        if (a.hProcess != nullptr) {
+            TerminateProcess(a.hProcess, 1);
+        }
+        return;
+    }
+    wk_result r{};
+    void* handles[3] = {};
+    CHECK(wk_open_process(a.dwProcessId, &handles[0], &r) == WK_OK && r.status == WK_OK && handles[0] != nullptr);
+    CHECK(wk_open_process(b.dwProcessId, &handles[2], nullptr) == WK_OK);
+    CHECK(GetProcessId(handles[0]) == a.dwProcessId);
+    std::int32_t exited[3] = {77, 77, 77};
+    CHECK(wk_wait_handles(handles, 3, 0, nullptr, exited) == WK_OK);
+    CHECK(exited[0] == 0 && exited[1] == -1 && exited[2] == 0);
+
+    /* The second exits during a wait for it, however late: the wait ends. */
+    std::thread ends([&b] {
+        Sleep(200);
+        TerminateProcess(b.hProcess, 0);
+    });
+    ULONGLONG began = GetTickCount64();
+    CHECK(wk_wait_handles(&handles[2], 1, 60000, nullptr, &exited[2]) == WK_OK && exited[2] == 1);
+    CHECK(GetTickCount64() - began < 30000);
+    ends.join();
+
+    /* With the first, which runs until the time is up: both are told. */
+    began = GetTickCount64();
+    exited[2] = 77;
+    CHECK(wk_wait_handles(handles, 3, 500, nullptr, exited) == WK_OK);
+    CHECK(GetTickCount64() - began >= 400);
+    CHECK(exited[0] == 0 && exited[1] == -1 && exited[2] == 1);
+
+    /* A cancel ends the wait at once, and the answers are still there; also one set before the call. */
+    wk_cancel* cancel = wk_cancel_create();
+    std::thread cancels([cancel] {
+        Sleep(200);
+        wk_cancel_set(cancel);
+    });
+    began = GetTickCount64();
+    exited[2] = 77;
+    CHECK(wk_wait_handles(handles, 3, 60000, cancel, exited) == WK_ERR_CANCELLED && exited[0] == 0 && exited[2] == 1);
+    CHECK(GetTickCount64() - began < 30000);
+    cancels.join();
+    CHECK(wk_wait_handles(&handles[2], 1, 60000, cancel, exited) == WK_OK && exited[0] == 1); /* the exit wins */
+    wk_cancel_free(cancel);
+
+    /* A handle that can't be waited on, or can't be asked for its PID, is refused, with nothing written. */
+    exited[0] = 77;
+    for (const DWORD access : {DWORD{PROCESS_QUERY_LIMITED_INFORMATION}, DWORD{SYNCHRONIZE}}) {
+        void* lacking = OpenProcess(access, FALSE, a.dwProcessId);
+        CHECK(lacking != nullptr && wk_wait_handles(&lacking, 1, 0, nullptr, exited) == WK_ERR_INVALID_ARGUMENT);
+        wk_close_handles(&lacking, 1);
+    }
+    CHECK(exited[0] == 77);
+
+    /* Exited, and its PID still held by this test: gone, as for wk_process_exists. */
+    void* gone = nullptr;
+    CHECK(wk_open_process(b.dwProcessId, &gone, &r) == WK_ERR_NO_SUCH_PROCESS && gone == nullptr);
+    TerminateProcess(a.hProcess, 0);
+    CHECK(wk_wait_handles(handles, 3, 10000, nullptr, exited) == WK_OK && exited[0] == 1 && exited[2] == 1);
+    wk_close_handles(handles, 3);
+    for (const PROCESS_INFORMATION& p : {a, b}) {
+        CloseHandle(p.hThread);
+        CloseHandle(p.hProcess);
+    }
+#endif
+}
+
+/* wk_escalate refuses bad arguments on every platform, with nothing sent; a cancel set before the call ends it. */
+void test_escalate_arguments() {
+    int not_a_handle = 0;
+    void* const some[2] = {&not_a_handle, nullptr};
+    const wk_step fine[2] = {{WK_SIGINT, 10}, {WK_SIGKILL, 10}};
+    const wk_step kill_first[2] = {{WK_SIGKILL, 10}, {WK_SIGINT, 10}};
+    const wk_step no_wait[1] = {{WK_SIGINT, WK_NO_WAIT}};
+    const wk_step no_signal[1] = {{static_cast<wk_signal>(0), 10}};
+    const wk_step no_flag[1] = {{WK_SIGSHUTDOWN, 10}};
+    std::vector<wk_step> many(WK_MAX_STEPS + 1, wk_step{WK_SIGINT, 10});
+    const wk_options kills{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+    const wk_options no_terminate{sizeof(wk_options), WK_METHOD_KERNEL32_LOOKUP, WK_FLAG_ALLOW_TERMINATE, 0};
+    const wk_options close_end{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 1000};
+    wk_process_result sentinel{};
+    wk_process_result* entries = nullptr;
+    wk_tree_result t{};
+    wk_cancel* cancel = nullptr;
+    const auto call = [&](void* const* handles, std::uint32_t count, const wk_step* steps, std::uint32_t step_count,
+                          const wk_options* opts, std::uint32_t kind = WK_FOR_SEND, std::uint32_t tree_flags = 0) {
+        entries = &sentinel; /* set to NULL by every call */
+        t = {};
+        t.struct_size = sizeof(t);
+        const wk_status status =
+            wk_escalate(handles, count, steps, step_count, opts, kind, tree_flags, cancel, &entries, &t);
+        CHECK(status == t.status && entries == nullptr && t.count == 0 && t.ok == 0);
+        return status;
+    };
+    CHECK(call(nullptr, 1, fine, 2, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 0, fine, 2, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 2, fine, 2, &kills) == WK_ERR_INVALID_ARGUMENT); /* a NULL handle */
+    CHECK(call(some, 1, nullptr, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 0, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, many.data(), WK_MAX_STEPS + 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, kill_first, 2, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, no_wait, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, no_signal, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    /* SIGKILL without its flag or method: before the first signal, not once it is its turn. */
+    CHECK(call(some, 1, fine, 2, nullptr) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &no_terminate) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &close_end) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &kills, 77) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &kills, WK_FOR_SEND, WK_TREE_DESCENDANTS_ONLY) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(some, 1, fine, 2, &kills, WK_FOR_TREE, 0x80000000u) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_escalate(some, 1, fine, 2, &kills, WK_FOR_SEND, 0, nullptr, nullptr, &t) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_escalate(some, 1, fine, 2, &kills, WK_FOR_SEND, 0, nullptr, &entries, nullptr) == WK_ERR_INVALID_ARGUMENT);
+#if defined(_WIN32)
+    static_cast<void>(no_flag);
+    void* own = OpenProcess(PROCESS_ALL_ACCESS, FALSE, GetCurrentProcessId());
+    CHECK(call(&own, 1, no_wait, 1, &kills) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(call(&own, 1, fine, 1, nullptr) == WK_ERR_INVALID_ARGUMENT); /* the calling process, with fine arguments */
+    wk_close_handles(&own, 1);
+#else
+    CHECK(call(some, 1, fine, 2, &kills) == WK_ERR_SYSTEM);
+    CHECK(call(some, 1, no_flag, 1, nullptr) == WK_ERR_SYSTEM); /* its own failure is in the step's result */
+    CHECK(call(some, 1, many.data(), WK_MAX_STEPS, &kills) == WK_ERR_SYSTEM);
+    cancel = wk_cancel_create();
+    wk_cancel_set(cancel);
+    CHECK(call(some, 1, fine, 2, &kills) == WK_ERR_CANCELLED);
+    wk_cancel_free(cancel);
+#endif
+}
+
+/*
+ * wk_escalate on copies of this test that it starts, each on a hidden console of its own. SIGTERM can't be sent with
+ * these methods, so its step fails and the next one runs at once; a Ctrl+Break ends a copy, which has no handler.
+ */
+void test_escalate() {
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    const wk_options opts{sizeof(wk_options), WK_METHOD_KERNEL32_LOOKUP | WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE,
+                          0};
+    const auto run = [&](const std::vector<wk_step>& steps, void* const* handles, std::uint32_t count,
+                         wk_cancel* cancel, wk_tree_result& t) {
+        wk_process_result* entries = nullptr;
+        t = {};
+        t.struct_size = sizeof(t);
+        t.entry_size = sizeof(wk_process_result);
+        static_cast<void>(wk_escalate(handles, count, steps.data(), static_cast<std::uint32_t>(steps.size()), &opts,
+                                      WK_FOR_SEND, 0, cancel, &entries, &t));
+        const std::vector<wk_process_result> rows(entries, entries + (entries != nullptr ? t.count * steps.size() : 0));
+        wk_free_results(entries);
+        return rows;
+    };
+    PROCESS_INFORMATION kids[3]{};
+    void* handles[4] = {};
+    const std::wstring name = L"wk-escalate-ready-" + std::to_wstring(GetCurrentProcessId());
+    const HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, name.c_str());
+    bool started = ready != nullptr;
+    for (std::size_t i = 0; i < std::size(kids); ++i) {
+        started = started && start_copy(self, name, kids[i]) && WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0;
+        handles[i] = kids[i].hProcess;
+    }
+    CHECK(started);
+    if (started) {
+        wk_tree_result t{};
+        /* Two processes, one of them twice. The first step fails, the second ends both, the third is not run. */
+        handles[3] = kids[0].hProcess;
+        void* const pair[3] = {handles[0], handles[1], handles[3]};
+        const ULONGLONG began = GetTickCount64();
+        auto rows = run({{WK_SIGTERM, 60000}, {WK_SIGBREAK, 20000}, {WK_SIGKILL, 5000}}, pair, 3, nullptr, t);
+        CHECK(GetTickCount64() - began < 50000); /* a step that reached no process doesn't wait */
+        CHECK(t.status == WK_OK && t.ok == 1 && t.count == 2 && rows.size() == 6);
+        for (std::size_t i = 0; rows.size() == 6 && i < 2; ++i) {
+            const wk_process_result* row = &rows[i * 3];
+            CHECK(row[0].struct_size == sizeof(wk_process_result) && row[0].pid == kids[i].dwProcessId);
+            CHECK(!wk_succeeded(row[0].status) && row[0].exited == 0 && row[0].forced == 0);
+            CHECK(row[1].status == WK_OK && row[1].exited == 1 && row[1].forced == 0);
+            CHECK(row[2].struct_size == 0 && row[2].pid == 0);
+            CHECK(WaitForSingleObject(kids[i].hProcess, 0) == WAIT_OBJECT_0);
+        }
+
+        /* Exited before the first step: that is its outcome, and it counts as done. */
+        rows = run({{WK_SIGBREAK, 1000}}, handles, 1, nullptr, t);
+        CHECK(t.status == WK_OK && t.ok == 1 && rows.size() == 1 && rows[0].status == WK_ERR_NO_SUCH_PROCESS &&
+              rows[0].exited == -1);
+
+        /* A cancel set before: nothing is sent. Then the last step ends the third one. */
+        wk_cancel* cancel = wk_cancel_create();
+        wk_cancel_set(cancel);
+        rows = run({{WK_SIGKILL, 5000}}, &handles[2], 1, cancel, t);
+        CHECK(t.status == WK_ERR_CANCELLED && rows.empty());
+        CHECK(WaitForSingleObject(kids[2].hProcess, 200) == WAIT_TIMEOUT);
+        wk_cancel_free(cancel);
+        rows = run({{WK_SIGTERM, 60000}, {WK_SIGKILL, 10000}}, &handles[2], 1, nullptr, t);
+        CHECK(t.ok == 1 && rows.size() == 2 && rows[1].status == WK_OK && rows[1].exited == 1 && rows[1].forced == 1);
+    }
+    for (const PROCESS_INFORMATION& p : kids) {
+        if (p.hProcess != nullptr) {
+            TerminateProcess(p.hProcess, 1);
+            CloseHandle(p.hThread);
+            CloseHandle(p.hProcess);
+        }
+    }
+    if (ready != nullptr) {
+        CloseHandle(ready);
+    }
+#endif
+}
+
+/* wk_get_process_details refuses bad arguments on every platform, with nothing written; off Windows it knows nothing.
+ */
+void test_process_details_arguments() {
+    int not_a_handle = 0;
+    void* const some = &not_a_handle;
+    wchar_t path[4] = L"abc";
+    wk_process_details d{};
+    d.machine = 77;
+    CHECK(wk_get_process_details(some, nullptr, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_get_process_details(nullptr, &d, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_get_process_details(kInvalidHandle, &d, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    CHECK(wk_get_process_details(some, &d, nullptr, 4) == WK_ERR_INVALID_ARGUMENT);
+    for (const std::uint32_t size : {WK_PROCESS_DETAILS_SIZE_4_0 - 4, WK_PROCESS_DETAILS_SIZE_4_0 + 2}) {
+        d.struct_size = size;
+        CHECK(wk_get_process_details(some, &d, path, 4) == WK_ERR_INVALID_ARGUMENT);
+    }
+    CHECK(d.machine == 77 && path[0] == L'a');
+#if !defined(_WIN32)
+    struct Bigger {
+        wk_process_details base;
+        std::uint64_t future_field;
+    } bigger{};
+    bigger.base.struct_size = sizeof(Bigger);
+    bigger.future_field = 0xABCD;
+    CHECK(wk_get_process_details(some, &bigger.base, path, 4) == WK_ERR_SYSTEM && path[0] == L'\0');
+    CHECK(bigger.base.struct_size == sizeof(wk_process_details) && bigger.future_field == 0xABCD);
+    CHECK(bigger.base.machine == 0 && bigger.base.subsystem == 0 && bigger.base.elevated == -1);
+    CHECK(bigger.base.session == WK_SESSION_UNKNOWN && bigger.base.parent_pid == 0 && bigger.base.started == 0);
+    CHECK(bigger.base.exited == -1 && bigger.base.path_size == 0);
+#endif
+}
+
+/* wk_get_process_details on a copy of this test that it starts: running, a buffer too small, then exited. */
+void test_process_details() {
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    PROCESS_INFORMATION child{};
+    const bool started = start_copy(self, L"", child);
+    CHECK(started);
+    if (!started) {
+        return;
+    }
+    FILETIME created{};
+    FILETIME unused{};
+    CHECK(GetProcessTimes(child.hProcess, &created, &unused, &unused, &unused) != FALSE);
+    const std::uint64_t start = (std::uint64_t{created.dwHighDateTime} << 32) | created.dwLowDateTime;
+    DWORD session = 0;
+    CHECK(ProcessIdToSessionId(GetCurrentProcessId(), &session) != FALSE);
+    wchar_t file[MAX_PATH]; /* the path as Windows tells it of this process, which runs the same program */
+    DWORD length = MAX_PATH;
+    CHECK(QueryFullProcessImageNameW(GetCurrentProcess(), 0, file, &length) != FALSE);
+
+    std::wstring path(32768, L'x');
+    wk_process_details d{}; /* struct_size 0: the 4.0 layout */
+    CHECK(wk_get_process_details(child.hProcess, &d, path.data(), 32768) == WK_OK);
+    CHECK(d.struct_size == WK_PROCESS_DETAILS_SIZE_4_0);
+    CHECK(d.machine == wk::core::self_machine() && d.subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI);
+    CHECK(d.elevated == (wk::core::process_elevated(GetCurrentProcess()).value_or(false) ? 1 : 0));
+    CHECK(d.session == session && d.parent_pid == GetCurrentProcessId() && d.started == start && d.exited == 0);
+    CHECK(d.path_size == length + 1 && std::wcscmp(path.c_str(), file) == 0);
+
+    /* The exact size fits; one less doesn't, and the rest is told all the same; 0 only asks for the size. */
+    CHECK(wk_get_process_details(child.hProcess, &d, path.data(), length + 1) == WK_OK && path.c_str()[0] != L'\0');
+    path.assign(path.size(), L'x');
+    wk_process_details partial{};
+    CHECK(wk_get_process_details(child.hProcess, &partial, path.data(), length) == WK_ERR_BUFFER_TOO_SMALL);
+    CHECK(path[0] == L'\0' && path[1] == L'x' && partial.path_size == length + 1 && partial.started == start);
+    CHECK(wk_get_process_details(child.hProcess, &partial, nullptr, 0) == WK_OK && partial.path_size == length + 1);
+
+    /* Without SYNCHRONIZE, whether it has exited isn't known; without query access, the handle is refused. */
+    const HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, child.dwProcessId);
+    CHECK(query != nullptr && wk_get_process_details(query, &partial, nullptr, 0) == WK_OK && partial.exited == -1 &&
+          partial.started == start);
+    CloseHandle(query);
+    const HANDLE wait_only = OpenProcess(SYNCHRONIZE, FALSE, child.dwProcessId);
+    CHECK(wait_only != nullptr && wk_get_process_details(wait_only, &partial, nullptr, 0) == WK_ERR_INVALID_ARGUMENT);
+    CloseHandle(wait_only);
+
+    CHECK(TerminateProcess(child.hProcess, 0) != FALSE);
+    CHECK(WaitForSingleObject(child.hProcess, 5000) == WAIT_OBJECT_0);
+    wk_process_details gone{};
+    CHECK(wk_get_process_details(child.hProcess, &gone, path.data(), 32768) == WK_OK);
+    CHECK(gone.exited == 1 && gone.started == start && gone.parent_pid == GetCurrentProcessId());
+    CHECK((gone.path_size == 0) == (path[0] == L'\0')); /* Windows may no longer tell it */
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
 #endif
 }
 
@@ -3094,6 +3580,10 @@ void test_open_matching_environment_size() {}
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--target") == 0) {
 #if defined(_WIN32)
+        if (const HANDLE ready = argc > 2 ? OpenEventA(EVENT_MODIFY_STATE, FALSE, argv[2]) : nullptr) {
+            SetEvent(ready); /* test_escalate's */
+            CloseHandle(ready);
+        }
         Sleep(30000); /* a target for test_routine_check, which ends it */
 #endif
         return 0;
@@ -3165,12 +3655,19 @@ int main(int argc, char** argv) {
     test_invalid_handle_value();
     test_system_pid_refused();
     test_process_starts();
+    test_process_details_arguments();
+    test_process_details();
+    test_wait_handles_arguments();
+    test_wait_handles();
+    test_escalate_arguments();
+    test_escalate();
     test_explain_arguments();
     test_explain_only_checks();
     test_trace();
     test_trace_threads();
     test_late_console_host();
     test_may_refuse_messages();
+    test_exited_during_walk();
     test_reused_parent_pid(); /* last: it gives up this process's privileges */
 
     if (failures != 0) {

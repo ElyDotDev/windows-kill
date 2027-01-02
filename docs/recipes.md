@@ -1,6 +1,6 @@
 # Recipes
 
-Common jobs, with the command line and, where it helps, a package. Which signal a program acts on is in [Which handler each signal reaches](signals.md).
+Common jobs, with the command line and, where it helps, a package. Which signal a program acts on is in [Which handler each signal reaches](signals.md). Times are in milliseconds; since 4.0.0-beta.26, `--wait=10s` is the same as `--wait=10000`.
 
 ## Stop a PowerShell script so its `finally` and `clean` blocks run
 
@@ -136,10 +136,10 @@ This fits apps that start tool servers with `npx` (MCP clients, for example): cl
 ## Free a port
 
 ```sh
-windows-kill -SIGINT --port=3000 --tree --wait=10000 --force-after=5000
+windows-kill -SIGINT --port=3000 --tree --wait=10000 --force-after=5000 --ok-if-missing
 ```
 
-This finds the process that listens on TCP port 3000, sends Ctrl+C to it and everything under it, and after 5 seconds tries to end each process that got the Ctrl+C and still runs. Exit code 0 means that all of it worked. A process that couldn't be sent the Ctrl+C is reported, not ended, and a `cmd.exe` with children is skipped ([Process trees](../README.md#process-trees)). If several processes listen on that port, nothing is sent (exit code 9) unless you add `--all`. One that this account can't open doesn't count there: the other one gets the signal, and the exit code is 4. `--tree` goes down from the listener, not up: a watcher above it (nodemon, say) may start it again, so then signal the watcher's PID with `--tree` instead.
+This finds the process that listens on TCP port 3000, sends Ctrl+C to it and everything under it, and after 5 seconds tries to end each process that got the Ctrl+C and still runs. Exit code 0 means that all of it worked, or that nothing listened there: without `--ok-if-missing` (since 4.0.0-beta.26), that is exit code 3. A process that couldn't be sent the Ctrl+C is reported, not ended, and a `cmd.exe` with children is skipped ([Process trees](../README.md#process-trees)). If several processes listen on that port, nothing is sent (exit code 9) unless you add `--all`. One that this account can't open doesn't count there: the other one gets the signal, and the exit code is 4. `--tree` goes down from the listener, not up: a watcher above it (nodemon, say) may start it again, so then signal the watcher's PID with `--tree` instead.
 
 Then check that nothing listens there any more:
 
@@ -252,6 +252,56 @@ windows-kill --service=MyService --wait=30000
 ```
 
 A service that starts worker programs may stop without telling them: they keep running, or are ended with it, with no cleanup. From an elevated prompt, send Ctrl+C to the service's children first, then stop the service. `--descendants-only` signals each process under the service's own one, not the service itself; its PID is in `sc queryex MyService`. The children run in session 0, with no desktop, and get Ctrl+C all the same. Tried with a service of the test's own, running as LocalSystem, that had started a Python program with a `SIGINT` handler: the handler ran, then the service stopped.
+
+## Wait for a program that something else is stopping
+
+```sh
+windows-kill -0 --wait=30s --tree <pid>
+```
+
+An installer, a deployment script or a service manager asked the program to stop, and the next step has to wait until its files and ports are free. This sends nothing (since 4.0.0-beta.26): it waits until the process and everything under it have exited, and gives exit code 0, or 8 if any is still running after 30 seconds. Start it a moment before the program is asked to stop: the tree is listed just after the command starts, and nothing tells when that is done. Exit code 3 means the program had already exited; what it had started may still be running, and hold those files and ports. `--tree` means the processes in that listing: exit code 0 says nothing of one started later, or one whose parent had already exited.
+
+For a Windows service, don't wait on its PID: use `windows-kill --service=MyService --wait=30s`, which asks it to stop and waits until Windows reports it as stopped. Its process can take a moment longer to exit, and still hold files then; one it shares with other services goes on. To wait for the process itself, hold it from before the stop, from an elevated PowerShell:
+
+```powershell
+$id = (Get-CimInstance Win32_Service -Filter "Name='MyService'").ProcessId
+$process = Get-Process -Id $id
+$null = $process.Handle            # opens it, so its PID can't be reused
+Stop-Service MyService
+$process.WaitForExit(30000)        # True once it has exited
+```
+
+## Stop the `w3wp.exe` of one IIS app pool
+
+The usual way is IIS's own: `appcmd recycle apppool "MyPool"` or `appcmd stop apppool "MyPool"` ([appcmd](https://learn.microsoft.com/en-us/iis/get-started/getting-started-with-iis/getting-started-with-appcmdexe), in `%windir%\System32\inetsrv`), or Recycle and Stop in IIS Manager. This recipe is for when that isn't an option, or when you want to send the worker process a signal.
+
+Every app pool's worker process is a `w3wp.exe`, with its pool's name on its command line: `w3wp.exe -ap "MyPool" ...`. Search for both, from an elevated prompt. `-0` first, which lists the match and sends nothing. In `cmd`:
+
+```bat
+windows-kill -0 --name=w3wp.exe --command-line="-ap \"MyPool\""
+```
+
+Then see what a signal would do to that PID, and send it:
+
+```bat
+windows-kill --explain -SIGINT <pid>
+windows-kill -SIGINT --name=w3wp.exe --command-line="-ap \"MyPool\"" --wait=30000
+```
+
+The last command searches again: if IIS has replaced the worker process since, the signal goes to the new one. If the PID may have changed, run the first two again before you send.
+
+- **The quotes:** the outer ones keep the text together as one argument, and each `\"` is a quote inside it. Keep the inner ones: with the closing quote, `MyPool` doesn't match `MyPool2` too.
+- **In PowerShell,** `\"` doesn't escape a quote. Put `--%` after the program's name, and PowerShell passes the rest of the line as it is (a `$variable` in it isn't filled in):
+
+  ```powershell
+  windows-kill --% -0 --name=w3wp.exe --command-line="-ap \"MyPool\""
+  ```
+
+  In PowerShell 7.3 and later, `'--command-line=-ap "MyPool"'` works too; Windows PowerShell 5.1 loses its inner quotes.
+- **It usually needs an elevated prompt,** as `w3wp.exe` runs as the pool's own identity, not as you. A `w3wp.exe` that this account can't open is reported, with exit code 4.
+- **A pool with several worker processes** (a web garden, or one being recycled) has several matches: nothing is sent (exit code 9) unless you add `--all`.
+- **Don't count on a clean stop.** What `w3wp.exe` does with each signal wasn't tried here, and Windows ends a program without a handler for it at once, unless it is a Ctrl+C and the program ignores those. Read what `--explain` says, and test on a server that isn't in use.
+- **IIS didn't ask for this end,** so it may start a new worker process at the next request, and may count the end as a crash: after 5 within 5 minutes, by default, [rapid-fail protection](https://learn.microsoft.com/en-us/iis/configuration/system.applicationhost/applicationpools/add/failure) takes the pool out of service.
 
 ## Signal from SSH, a service, a scheduled task or another session
 
@@ -408,3 +458,21 @@ windows-kill -SIGBREAK <pid>
 ```
 
 HotSpot prints a thread dump to the JVM's console on Ctrl+Break and keeps running, unless it was started with `-Xrs`. `jcmd <pid> Thread.print` does the same when the JDK's tools are at hand.
+
+## Get a thread dump, then stop it
+
+A program that hangs in CI should say where before it is ended. One command asks with Ctrl+C, then with Ctrl+Break, and ends what is left:
+
+```sh
+windows-kill "--escalate=INT:10s,BREAK:5s,KILL" --allow-terminate --tree <pid>
+```
+
+Each step goes only to processes still running, so one that stops on Ctrl+C is never sent the rest. The exit code is 0 once all have exited; `--json` says which step each exited after (`ended_by`).
+
+What Ctrl+Break prints depends on the runtime:
+
+- **Java:** HotSpot prints [a thread dump](#get-a-thread-dump-from-a-background-jvm) to the JVM's stdout and keeps running, so it lands in the job's log before the `KILL` step.
+- **Go** prints nothing by itself on Windows: without `signal.Notify`, Ctrl+Break ends the program. With it, Ctrl+C and Ctrl+Break both arrive as `os.Interrupt`, so take the second one as "dump": `pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)`, from `runtime/pprof`, writes every goroutine's stack.
+- **.NET** has no built-in dump on Ctrl+Break either: it ends the program, or runs your `Console.CancelKeyPress` handler, which can log what the program was doing. For the stacks, run [`dotnet-stack`](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-stack) (`dotnet-stack report -p <pid>`) first, then the command above.
+
+For a program that needs no Ctrl+Break, `-SIGINT --tree --force-after=10s <pid>` is shorter. Unlike `--escalate`, it never ends a process that Ctrl+C couldn't be sent to, nor a skipped `cmd.exe`.

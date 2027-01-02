@@ -713,6 +713,51 @@ std::uint32_t parent_pid(void* process) {
     return static_cast<std::uint32_t>(info.parent_pid);
 }
 
+bool process_image_path(void* process, std::wstring& out) {
+    out.assign(32768, L'\0');
+    auto size = static_cast<DWORD>(out.size());
+    if (!QueryFullProcessImageNameW(static_cast<HANDLE>(process), 0, out.data(), &size)) {
+        out.clear();
+        return false;
+    }
+    out.resize(size);
+    return true;
+}
+
+namespace {
+
+/* A DWORD-sized fact from the token of `process`; empty if it can't be read. */
+std::optional<DWORD> token_value(void* process, TOKEN_INFORMATION_CLASS what) {
+    HANDLE opened = nullptr;
+    if (!OpenProcessToken(static_cast<HANDLE>(process), TOKEN_QUERY, &opened)) {
+        return std::nullopt;
+    }
+    const wk::common::UniqueHandle token{opened};
+    DWORD value = 0;
+    DWORD size = 0;
+    if (!GetTokenInformation(token.get(), what, &value, sizeof(value), &size)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+} // namespace
+
+std::optional<bool> process_elevated(void* process) {
+    static_assert(sizeof(TOKEN_ELEVATION) == sizeof(DWORD));
+    const std::optional<DWORD> elevated = token_value(process, TokenElevation);
+    return elevated ? std::optional<bool>(*elevated != 0) : std::nullopt;
+}
+
+std::optional<std::uint32_t> process_session(void* process) {
+    if (const std::optional<DWORD> session = token_value(process, TokenSessionId)) {
+        return *session;
+    }
+    /* Another account's process may refuse its token. By PID then: the handle keeps it from being reused. */
+    DWORD session = 0;
+    return ProcessIdToSessionId(target_pid(process), &session) ? std::optional<std::uint32_t>(session) : std::nullopt;
+}
+
 bool process_command_line(void* process, std::wstring& out) {
     constexpr int kProcessCommandLineInformation = 60; /* a UNICODE_STRING and its text; Windows 8.1 and later */
     struct UnicodeString {
@@ -772,8 +817,8 @@ namespace {
 
 /*
  * The start of SYSTEM_PROCESS_INFORMATION, which NtQuerySystemInformation returns for SystemProcessInformation, one
- * for each process. Microsoft documents the call, the class and the other fields used here, but not create_time: it is
- * in the bytes called Reserved1, so list_process_starts checks it.
+ * for each process. Microsoft documents the call, the class and the other fields used here, but not create_time and
+ * parent_pid: they are in what it calls Reserved1 and Reserved2, so list_process_starts checks them.
  */
 struct SystemProcessInformation {
     ULONG next_entry_offset; /* 0 in the last one */
@@ -787,6 +832,7 @@ struct SystemProcessInformation {
     void* image_name;
     LONG base_priority;
     ULONG_PTR pid;
+    ULONG_PTR parent_pid;
 };
 static_assert(offsetof(SystemProcessInformation, create_time) == 32);
 static_assert(offsetof(SystemProcessInformation, image_name_length) == 56); /* 8 + Reserved1[48] */
@@ -828,15 +874,17 @@ bool list_process_starts(std::vector<ProcessStart>& out) noexcept {
         SystemProcessInformation info{};
         for (std::size_t at = 0; at + sizeof(info) <= size; at += info.next_entry_offset) {
             std::memcpy(&info, bytes + at, sizeof(info));
-            out.push_back(ProcessStart{static_cast<std::uint32_t>(info.pid), info.create_time});
+            out.push_back(ProcessStart{static_cast<std::uint32_t>(info.pid), info.create_time,
+                                       static_cast<std::uint32_t>(info.parent_pid)});
             if (info.next_entry_offset == 0) {
                 break;
             }
         }
-        /* create_time isn't documented: trusted only while it is right about this process. */
+        /* create_time and parent_pid aren't documented: trusted only while they are right about this process. */
         std::uint64_t self = 0;
-        const auto right = [&self](const ProcessStart& start) {
-            return start.pid == GetCurrentProcessId() && start.started == self;
+        const std::uint32_t parent = parent_pid(GetCurrentProcess());
+        const auto right = [&self, parent](const ProcessStart& start) {
+            return start.pid == GetCurrentProcessId() && start.started == self && start.parent_pid == parent;
         };
         if (process_start_time(GetCurrentProcess(), self) && std::any_of(out.begin(), out.end(), right)) {
             return true;

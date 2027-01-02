@@ -817,7 +817,7 @@ def test_the_command_checks_that_a_process_exists(
     assert main(["-0", "--json", "4"]) == 4
     data = json.loads(capsys.readouterr().out)
     assert (data["signal"], data["method"], data["status"], data["ok"]) == ("0", None, "permission", False)
-    assert main(["-0", "--wait=100", "4"]) == 1
+    assert main(["-0", "--tree", "4"]) == 1
     assert "-0 only checks that the process exists" in capsys.readouterr().err
     assert main(["-0", "--trace", "4"]) == 1
     assert "-0 only checks that the process exists" in capsys.readouterr().err
@@ -1347,6 +1347,7 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
         (["-SIGINT", "--port=0"], "Invalid --port=0 (use 1 to 65535)."),
         (["-SIGINT", "--port=65536"], "Invalid --port=65536 (use 1 to 65535)."),
         (["-SIGINT", "--port=+80"], "Invalid --port=+80 (use 1 to 65535)."),
+        (["-SIGINT", "--port=3s"], "Invalid --port=3s (use 1 to 65535)."),
         (["-SIGINT", "--command-line="], "--command-line= needs a value."),
         (["--explain", "-SIGINT", "--name=a.exe"], "--explain explains one send to one pid"),
         (["--explain", "-SIGINT", "-"], "--explain explains one send to one pid"),
@@ -1360,7 +1361,12 @@ def test_the_command_lists_a_tree_for_sigkill_without_allow_terminate(
         (["-SIGINT", "--env==secret"], "--env takes NAME or NAME=VALUE, both not empty"),
         (["-SIGINT", "--env=A="], "--env takes NAME or NAME=VALUE, both not empty"),
         (["-SIGINT", "--env=A=secret", "8"], "takes the place of the pid"),
-        (["-0", "--wait=10", "--name=a.exe"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--force-after=5", "--name=a.exe"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--trace", "8"], "or with --wait waits for it to exit"),
+        (["-0", "--wait=10", "--tree", "--end-batch-prompt", "8"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--tree", "--descendants-only", "8"], "can't be used together"),
+        (["-0", "--tree", "--name=a.exe"], "-0 only checks that the process exists"),
+        (["-0", "--wait=10", "--pids", "--name=a.exe"], '"matches", or --wait.'),
         (["-SIGINT", "--tree", "--allow-console-wide", "--name=a.exe"], "--tree and --descendants-only signal each"),
         (["-SIGINT", "--name=a.exe\0b"], "Argument 2 has a NUL in it."),  # main(argv) from code, not a traceback
         (["--service=a\0b"], "Argument 1 has a NUL in it."),
@@ -1611,13 +1617,178 @@ def test_the_command_sends_to_what_a_search_finds(
     assert capsys.readouterr().err.startswith("Error: can't look for the processes: "), "not a search by --env"
 
 
+def test_the_command_with_ok_if_missing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """--ok-if-missing: exit code 0 instead of 3, with the same output; every other code as it is."""
+    status = {8: "ok", 12: "no-such-process", 16: "permission"}
+
+    def one(pid: int, sig: object, **options: object) -> wk.KillResult:
+        return a_result(pid=pid, signal=sig, ok=pid == 8, status=status[pid])
+
+    listed = {"value": a_tree("no-such-process")}
+    monkeypatch.setattr(cli, "kill", one)
+    monkeypatch.setattr(cli, "kill_tree", lambda *args, **options: listed["value"])
+    monkeypatch.setattr(cli, "_send_matching", lambda *args: listed["value"])
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+
+    def both(*args: str, pids: str = "") -> tuple[int, int]:
+        """The exit codes without the flag and with it; the output must be the same."""
+        codes, outputs = [], []
+        for flag in ([], ["--ok-if-missing"]):
+            stdin(monkeypatch, pids.encode())
+            codes.append(main(["-SIGINT", *flag, *args]))
+            outputs.append(tuple(capsys.readouterr()))
+        assert outputs[0] == outputs[1], args
+        assert any(outputs[0]) or "--quiet" in args
+        return codes[0], codes[1]
+
+    for extra in ([], ["--json"], ["--quiet"]):
+        assert both("12", *extra) == (3, 0)
+        assert both("16", *extra) == (4, 4)
+        assert both("--tree", "12", *extra) == (3, 0)
+        assert both("--descendants-only", "12", *extra) == (3, 0)
+        assert both("--name=a.exe", *extra) == (3, 0)
+        assert both("-", *extra, pids="12") == (3, 0)
+        assert both("-", *extra, pids="12 8") == (3, 0)
+        assert both("-", *extra, pids="12 16") == (3, 4), "a failure after a missing one still counts"
+    assert both("-", pids="") == (1, 1)
+    for name, unopened, code in (("permission", 1, 4), ("several-matches", 0, 9), ("protected-match", 0, 9)):
+        listed["value"] = a_tree(name, unopened)
+        assert both("--name=a.exe") == (code, code)
+    listed["value"] = a_tree("ok", 0, an_entry(pid=8, exited=False))
+    assert both("--wait=10", "--name=a.exe") == (8, 8)
+
+    for args in (["-0", "8"], ["-0", "--wait=5", "8"], ["-0", "--name=a.exe"], ["--service=x"]):
+        assert main([*args, "--ok-if-missing"]) == 1
+        assert " goes with it" in (err := capsys.readouterr().err) or "--service takes no" in err
+
+
 class HeldProcess:
     def __init__(self, pid: int) -> None:
         self.pid: int | None = pid
+        self._handle = pid + 1000
         self.closed = False
 
     def close(self) -> None:
         self.closed = True
+
+
+def test_the_command_waits_for_exits_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """-0 --wait: one wait for everything, through handles opened (or found) before it and closed after it."""
+    status = {8: 0, 12: 2, 16: 3, 20: 0}
+    children = {8: [28, 24], 20: []}
+    unopened = {"value": 0}
+    running: set[int] = set()
+    held: set[int] = set()
+    waits: list[tuple[list[int], int]] = []
+
+    def open_process(pid: int) -> tuple[_native.Outcome, int]:
+        if status[pid] == 0:
+            held.add(pid + 1000)
+        return _native.Outcome(pid=pid, status=status[pid], win32_error=5 if status[pid] == 3 else 0), (
+            pid + 1000 if status[pid] == 0 else 0
+        )
+
+    def open_descendants(root: int) -> tuple[int, list[tuple[int, int]], int]:
+        assert root in held
+        found = [(pid, pid + 1000) for pid in children[root - 1000]]
+        held.update(handle for _, handle in found)
+        return 0, found, unopened["value"]
+
+    def wait_handles(handles: list[int], wait_ms: int, cancel: object) -> list[bool]:
+        assert set(handles) <= held
+        waits.append((handles, wait_ms))
+        return [handle - 1000 not in running for handle in handles]
+
+    def never(*args: object, **options: object) -> None:
+        raise AssertionError("nothing is sent")
+
+    def find(**search: Any) -> tuple[str, list[Any], int]:
+        held.update((1008, 1020))
+        return "ok", [wk.MatchedProcess(8, 1008), wk.MatchedProcess(20, 1020)], unopened["value"]
+
+    details = _native.ProcessDetails(elevated=-1, session=_native.SESSION_UNKNOWN, parent_pid=4320)
+    monkeypatch.setattr(_native, "open_process", open_process)
+    monkeypatch.setattr(_native, "open_descendants", open_descendants)
+    monkeypatch.setattr(_native, "wait_handles", wait_handles)
+    monkeypatch.setattr(_native, "close_handle", held.remove)
+    monkeypatch.setattr(_native, "process_details", lambda handle: (0, details, "C:\\a.exe"))
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+    monkeypatch.setattr(cli, "_interruptible", lambda run, waits: run(None))
+    monkeypatch.setattr(cli, "_find", find)
+    for name in ("kill", "kill_tree", "_send", "_send_matching"):
+        monkeypatch.setattr(cli, name, never)
+
+    def command(*args: str) -> tuple[int, str, str]:
+        waits.clear()
+        code = main(["-0", *args])
+        assert not held, "every handle is closed"
+        return code, *capsys.readouterr()
+
+    assert command("--wait=30s", "8") == (0, "Process 8 has exited.\n", "")
+    assert waits == [([1008], 30000)]
+    running.add(8)
+    assert command("--wait=0", "8") == (8, "Process 8 is still running after 0 ms.\n", "")
+    assert command("--wait=0", "--quiet", "8") == (8, "", "")
+    code, out, _ = command("--wait=5", "--json", "8")
+    data = json.loads(out)
+    assert (code, data["ok"], data["signal"], data["status"], data["exited"]) == (8, True, "0", "ok", False)
+    assert list(data)[-1] == "forced"
+    assert command("--wait=5", "12") == (3, "", "Error: Pid doesn't exist.\n")
+    code, out, _ = command("--wait=5", "--json", "12")
+    assert (code, json.loads(out)["exited"], json.loads(out)["ok"]) == (3, None, False)
+    code, _, err = command("--wait=5", "16")
+    assert (code, "exists, but this account can't open it (win32 error 5)" in err) == (4, True)
+
+    # Trees: every process listed at the start, deepest first.
+    code, out, _ = command("--wait=5", "--tree", "8")
+    assert (code, waits) == (8, [([1028, 1024, 1008], 5)])
+    assert out.splitlines() == [
+        "Process 28 has exited.",
+        "Process 24 has exited.",
+        "Process 8 is still running after 5 ms.",
+    ]
+    assert command("--wait=5", "--descendants-only", "8")[0] == 0
+    code, out, _ = command("--wait=5", "--tree", "--json", "8")
+    data = json.loads(out)
+    assert list(data) == ["ok", "list_status", "pid", "signal", "unopened", "processes"]
+    assert (code, data["ok"], data["list_status"], data["pid"]) == (8, False, "ok", 8)
+    assert [(p["pid"], p["exited"], p["skipped"]) for p in data["processes"]] == [
+        (28, True, False),
+        (24, True, False),
+        (8, False, False),
+    ]
+    code, _, err = command("--wait=5", "--descendants-only", "20")
+    assert (code, "process 20 has no child processes, or doesn't exist" in err) == (3, True)
+    code, _, err = command("--wait=5", "--tree", "12")
+    assert (code, "can't wait for the tree of 12: " in err) == (3, True)
+    unopened["value"] = 1
+    code, _, err = command("--wait=5", "--descendants-only", "8")
+    assert (code, "1 child process(es) can't be opened by this process and won't be waited for" in err) == (4, True)
+    unopened["value"] = 0
+
+    # Several: one wait for all of them, and the first failure's code.
+    stdin(monkeypatch, b"12 8 20")
+    code, out, err = command("--wait=5", "-")
+    assert (code, waits, err) == (3, [([1008, 1020], 5)], "Error: Pid doesn't exist.\n")
+    assert "Process 20 has exited." in out
+    assert command("--wait=5", "--name=a.exe")[0] == 9, "several, without --all"
+    code, out, _ = command("--wait=5", "--all", "--json", "--name=a.exe")
+    data = json.loads(out)
+    assert (code, data["ok"], data["matches"], waits) == (8, False, [8, 20], [([1008, 1020], 5)])
+    assert [(r["exited"], r["path"], r["parent_pid"]) for r in data["results"]] == [
+        (False, "C:\\a.exe", 4320),
+        (True, "C:\\a.exe", 4320),
+    ]
+    running.clear()
+    code, out, _ = command("--wait=5", "--all", "--tree", "--json", "--name=a.exe")
+    data = json.loads(out)
+    assert (code, data["ok"], waits) == (0, True, [([1028, 1024, 1008, 1020], 5)])
+    assert [r["pid"] for r in data["results"]] == [8, 20]
+    unopened["value"] = 1
+    code, _, err = command("--wait=5", "--all", "--name=a.exe")
+    assert (code, "1 matching process(es) can't be opened by this process and won't be waited for" in err) == (4, True)
 
 
 def test_the_command_checks_or_sends_a_tree_to_each_match(
@@ -1630,9 +1801,23 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
         held[:] = [HeldProcess(8), HeldProcess(12)]
         return "ok", held, 0
 
-    def exists(pid: int, sig: object, **options: object) -> wk.KillResult:
+    exited: list[int] = []
+
+    def details(handle: int) -> tuple[int, _native.ProcessDetails, str | None]:
         assert not any(p.closed for p in held), "held while checked"
-        return a_result(pid=pid, signal=0)
+        if handle == 1012:  # nothing of it can be read
+            unknown = _native.ProcessDetails(elevated=-1, session=_native.SESSION_UNKNOWN, exited=-1)
+            return 0, unknown, None
+        known = _native.ProcessDetails(
+            machine=0x8664,
+            subsystem=3,
+            elevated=0,
+            session=0,
+            parent_pid=4320,
+            started=134432694001239999,
+            exited=int(handle in exited),
+        )
+        return 0, known, "C:\\é\\a.exe"
 
     trees: list[int] = []
 
@@ -1641,7 +1826,7 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
         return a_tree("ok", 0, an_entry(pid=pid))
 
     monkeypatch.setattr(cli, "_find", find)
-    monkeypatch.setattr(cli, "kill", exists)
+    monkeypatch.setattr(_native, "process_details", details)
     monkeypatch.setattr(cli, "kill_tree", tree)
     assert main(["-0", "--name=a.exe"]) == 9, "several, without --all"
     assert capsys.readouterr().err == "Error: 2 processes match: 8 12. Nothing was sent: --all signals all of them.\n"
@@ -1649,6 +1834,31 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
     assert main(["-0", "--json", "--all", "--name=a.exe"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert (data["signal"], data["matches"], [r["pid"] for r in data["results"]]) == ("0", [8, 12], [8, 12])
+    fields = ["machine", "program", "elevated", "session", "started", "parent_pid", "path"]
+    assert list(data["results"][0])[-8:] == ["forced", *fields], "after the fields it always had, as the exe"
+    assert [data["results"][0][f] for f in fields] == [
+        "x64",
+        "console",
+        False,
+        0,
+        "2027-01-01T09:30:00.123Z",
+        4320,
+        "C:\\é\\a.exe",
+    ]
+    assert [data["results"][1][f] for f in fields] == [None] * 7
+    exited.append(1008)
+    assert main(["-0", "--json", "--all", "--name=a.exe"]) == 3
+    data = json.loads(capsys.readouterr().out)
+    assert [r["status"] for r in data["results"]] == ["no-such-process", "ok"], "from the held handle"
+    exited.clear()
+    assert main(["-0", "--pids", "--all", "--name=a.exe"]) == 0
+    assert tuple(capsys.readouterr()) == ("8\n12\n", "")
+    for args, code in ((["--all"], 0), ([], 9)):
+        assert main(["-0", "--quiet", "--name=a.exe", *args]) == code
+        assert tuple(capsys.readouterr()) == ("", ""), "--quiet"
+    for args in (["-0", "--pids", "8"], ["-SIGINT", "--pids", "--name=a.exe"], ["-0", "--quiet", "--json", "8"]):
+        assert main(args) == 1
+        assert "not with --json" in capsys.readouterr().err
     assert all(p.closed for p in held)
     assert main(["-SIGINT", "--tree", "--all", "--name=a.exe"]) == 0
     assert trees == [8, 12]
@@ -1792,6 +2002,27 @@ def test_the_match_struct_is_the_headers() -> None:
     size = re.search(r"#define WK_MATCH_SIZE_4_0 \(sizeof\(void\*\) == 8 \? (\d+)u : (\d+)u\)", header)
     assert size is not None
     assert ctypes.sizeof(_native._Match) == int(size.group(1 if ctypes.sizeof(ctypes.c_void_p) == 8 else 2))
+
+
+def test_the_process_details_struct_is_the_headers() -> None:
+    header = (_REPO / "include" / "windows_kill.h").read_text(encoding="utf-8")
+    size = re.search(r"#define WK_PROCESS_DETAILS_SIZE_4_0 (\d+)u", header)
+    assert size is not None
+    assert ctypes.sizeof(_native.ProcessDetails) == int(size.group(1))
+    assert _header_value("WK_SESSION_UNKNOWN") == _native.SESSION_UNKNOWN
+
+
+def test_process_details_of_a_refused_handle_are_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Lib:
+        def get_process_details(self, handle: int, details: object, path: object, capacity: int) -> int:
+            assert (handle, capacity) == (100, 32768)
+            return 1  # WK_ERR_INVALID_ARGUMENT, with nothing written
+
+    monkeypatch.setattr(_native, "library", Lib)
+    status, details, path = _native.process_details(100)
+    assert (status, details.struct_size, path) == (1, ctypes.sizeof(_native.ProcessDetails), None)
+    assert set(cli._details(details, path).values()) == {None}
+    assert details.exited == -1
 
 
 def test_searches_pass_port_0_and_65535_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2047,6 +2278,167 @@ def test_the_command_lines_print_the_same_list_and_copyright() -> None:
     )
 
 
+ESCALATED = [  # as tests/cli_text_test.cpp's print_escalated
+    [(0, _native.Outcome(pid=8, status=0, method=2, exited=1))],
+    [
+        (0, _native.Outcome(pid=12, status=0, method=2, exited=0)),
+        (1, _native.Outcome(pid=12, status=0, method=2, exited=1)),
+    ],
+    [
+        (0, _native.Outcome(pid=24, status=0, exited=0, skipped=True)),
+        (1, _native.Outcome(pid=24, status=0, exited=0, skipped=True)),
+        (2, _native.Outcome(pid=24, status=0, method=32, exited=1, forced=True)),
+    ],
+    [(2, _native.Outcome(pid=28, status=0, method=32, exited=1, forced=True))],
+    [(0, _native.Outcome(pid=32, status=2))],
+]
+
+
+def test_the_command_reports_an_escalation(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[tuple[Any, ...]] = []
+    held: list[int] = []
+    result = {"value": _native.Escalation(processes=ESCALATED)}
+
+    def open_process(pid: int) -> tuple[_native.Outcome, int]:
+        if pid == 40:
+            return _native.Outcome(pid=pid, status=2), 0
+        held.append(pid + 1000)
+        return _native.Outcome(pid=pid, status=0), pid + 1000
+
+    def stand_in(*args: Any) -> _native.Escalation:
+        assert set(args[0]) <= set(held)
+        calls.append(args[:-1])
+        return result["value"]
+
+    monkeypatch.setattr(_native, "open_process", open_process)
+    monkeypatch.setattr(_native, "close_handle", held.remove)
+    monkeypatch.setattr(_native, "escalate", stand_in)
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown: 0)
+    monkeypatch.setattr(cli, "_interruptible", lambda run, waits: run(None))
+    steps = "--escalate=INT:2s,Break:3000,KILL"
+
+    def command(*args: str) -> tuple[int, str, str]:
+        code = main([steps, "--allow-terminate", *args])
+        assert not held, "every handle is closed"
+        return code, *capsys.readouterr()
+
+    code, out, err = command("--tree", "8")
+    handles, numbers, methods, flags, tree, tree_flags = calls[-1]
+    assert (handles, numbers) == ([1008], [(2, 2000), (21, 3000), (9, 5000)]), "KILL waits 5 s unless told"
+    assert (methods, tree, tree_flags) == (_api._METHOD_DEFAULT, True, 0)
+    assert flags & _api._FLAG_ALLOW_TERMINATE
+    assert (code, err) == (0, "")
+    assert out == (
+        "Signal sent successfully. type: SIGINT | pid: 8 | method: kernel32\n"
+        "Process 8 has exited.\n"
+        "Signal sent successfully. type: SIGINT | pid: 12 | method: kernel32\n"
+        "Process 12 is still running after 2000 ms.\n"
+        "Signal sent successfully. type: SIGBREAK | pid: 12 | method: kernel32\n"
+        "Process 12 has exited.\n"
+        "Skipped process 24 (cmd.exe with child processes) for Ctrl+C and Ctrl+Break: it goes on when they exit; given "
+        'one it would ask "Terminate batch job (Y/N)?" and wait.\n'
+        "Signal sent successfully. type: SIGKILL | pid: 24 | method: terminate\n"
+        "Process 24 has exited.\n"
+        "Process 28 was started during the call by one that was ended: ending it.\n"
+        "Process 28 has exited.\n"
+        "Process 32 has already exited.\n"
+    )
+    code, out, _ = command("--tree", "--json", "8")
+    data = json.loads(out)
+    assert list(data) == ["ok", "list_status", "pid", "signal", "unopened", "processes"]
+    assert (code, data["ok"], data["signal"]) == (0, True, "SIGINT")
+    second = data["processes"][1]
+    assert list(second)[-3:] == ["skipped", "ended_by", "steps"]
+    assert (second["signal"], second["ended_by"]) == ("SIGBREAK", "SIGBREAK")
+    assert [(s["signal"], s["exited"]) for s in second["steps"]] == [("SIGINT", False), ("SIGBREAK", True)]
+    assert [p["ended_by"] for p in data["processes"]] == ["SIGINT", "SIGBREAK", "SIGKILL", "SIGKILL", None]
+    assert command("--tree", "--quiet", "8") == (0, "", "")
+
+    # One PID: its object alone. Still running is 8, a failed last send its own code, no such process 3.
+    result["value"] = _native.Escalation(processes=[[(0, _native.Outcome(pid=8, status=0, exited=0))]])
+    code, out, _ = command("--json", "8")
+    assert (code, json.loads(out)["ended_by"], len(json.loads(out)["steps"])) == (8, None, 1)
+    result["value"] = _native.Escalation(processes=[[(2, _native.Outcome(pid=8, status=3, exited=0))]])
+    assert command("8")[0] == 4
+    before = len(calls)
+    assert command("40") == (3, "", "Error: Pid doesn't exist.\n")
+    code, out, _ = command("--json", "--ok-if-missing", "40")
+    assert (code, json.loads(out)["ok"], json.loads(out)["steps"]) == (0, False, [])
+    assert len(calls) == before, "nothing is sent"
+
+    # A tree that can't be listed, and one with a process that can't be opened.
+    result["value"] = _native.Escalation(status=2)
+    assert command("--descendants-only", "8") == (
+        3,
+        "",
+        "Error: process 8 has no child processes, or doesn't exist.\n",
+    )
+    assert calls[-1][5] == 1
+    code, out, _ = command("--tree", "--json", "8")
+    assert (code, json.loads(out)["list_status"], json.loads(out)["processes"]) == (3, "no-such-process", [])
+    result["value"] = _native.Escalation(unopened=1, processes=ESCALATED[:1])
+    code, _, err = command("--tree", "8")
+    assert (code, "1 child process(es) can't be opened" in err) == (4, True)
+
+    # PIDs from stdin: one JSON object for them all.
+    result["value"] = _native.Escalation(processes=ESCALATED[:2])
+    stdin(monkeypatch, b"8 40 12")
+    code, out, _ = command("--json", "-")
+    data = json.loads(out)
+    assert (code, data["ok"], data["matches"]) == (3, False, [8, 40, 12])
+    assert [r["pid"] for r in data["results"]] == [8, 40, 12], "in the order given"
+    stdin(monkeypatch, b"8 12 40")
+    code, out, _ = command("--json", "--ok-if-missing", "-")
+    assert (code, json.loads(out)["ok"]) == (0, False)
+
+    # A search's matches are held by the search, and closed after it.
+    def find(**search: Any) -> tuple[str, list[Any], int]:
+        held.extend((1008, 1012))
+        return "ok", [wk.MatchedProcess(8, 1008), wk.MatchedProcess(12, 1012)], 0
+
+    monkeypatch.setattr(cli, "_find", find)
+    code, out, _ = command("--json", "--all", "--name=a.exe")
+    data = json.loads(out)
+    assert (code, data["ok"], data["signal"], data["matches"]) == (0, True, "SIGINT", [8, 12])
+    assert calls[-1][0] == [1008, 1012]
+
+    # The call fails as a whole, as cli_text_test's print_failed_call: in that order too, with the first one's code.
+    result["value"] = _native.Escalation(status=6)
+    for args in ([], ["--tree"]):
+        stdin(monkeypatch, b"8 40 12")
+        code, out, _ = command("--json", *args, "-")
+        assert code == 7
+        assert [(r["pid"], r["status"]) for r in json.loads(out)["results"]] == [
+            (8, "system"),
+            (40, "no-such-process"),
+            (12, "system"),
+        ]
+
+
+@pytest.mark.parametrize(
+    ("args", "err"),
+    [
+        (["--escalate=INT,KILL", "8"], "Invalid --escalate=INT,KILL (each step is a signal's name"),
+        (["--escalate=2:2s", "8"], "Invalid --escalate=2:2s"),
+        (["--escalate=INT:2s,", "8"], "Invalid --escalate=INT:2s,"),
+        (["--escalate=INT:", "8"], "Invalid --escalate=INT:"),
+        (["--escalate=INT:2s", "-0", "8"], "--escalate names its own signals and waits"),
+        (["--escalate=INT:2s", "--wait=5s", "8"], "--escalate names its own signals and waits"),
+        (["--escalate=INT:2s", "--explain", "8"], "--escalate names its own signals and waits"),
+        (["--escalate=INT:2s", "--service=x"], "--escalate names its own signals and waits"),
+        (["--escalate=" + ",".join(["INT:1"] * 17), "8"], "--escalate takes at most 16 steps."),
+        (["--escalate=KILL,INT:2s", "--allow-terminate", "8"], "--escalate: KILL ends the process"),
+        (["--escalate=INT:2s,KILL", "8"], "--escalate: a KILL step needs --allow-terminate"),
+        (["--escalate=KILL", "--allow-terminate", "--method=kernel32", "8"], "--escalate: a KILL step needs"),
+        (["--escalate=INT:2s"], "Not enough argument."),
+    ],
+)
+def test_the_command_checks_an_escalation(args: list[str], err: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(args) == 1
+    out, printed = capsys.readouterr()
+    assert (out, printed.startswith(err), printed.endswith(" Use -h for help.\n")) == ("", True, True), printed
+
+
 def test_the_command_refuses_an_argument_that_is_not_utf16(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["-SIGINT", "--service=A\ud800"]) == 1
     assert capsys.readouterr().err == "Argument 2 is not valid UTF-16. Use -h for help.\n"
@@ -2105,7 +2497,29 @@ def test_the_command_passes_its_options_on(monkeypatch: pytest.MonkeyPatch, caps
     monkeypatch.setattr(cli, "set_helper_timeout", timeouts.append)
     assert main(["-SIGINT", "--helper-timeout=30000", "1236"]) == 0
     assert timeouts == [30.0]
+    # A time may have a unit, as in the exe.
+    assert main(["-SIGINT", "--wait=1m", "--force-after=30s", "--helper-timeout=500ms", "1236"]) == 0
+    assert (calls[-1]["wait"], calls[-1]["force_after"], timeouts.pop()) == (60.0, 30.0, 0.5)
     count = len(calls)
+    for bad in (
+        "",
+        "s",
+        "ms",
+        "1h",
+        "1S",
+        "1mss",
+        "1m30s",
+        "1.5s",
+        "-1s",
+        "+1s",
+        " 1s",
+        "1 s",
+        "3601s",
+        "61m",
+        "\uff11s",
+    ):
+        assert main(["-SIGINT", f"--wait={bad}", "1236"]) == 1, bad
+    assert main(["-SIGCLOSE", "--close-ends-process=0s", "1236"]) == 1
     assert main(["-SIGINT", "--helper-timeout=0", "1236"]) == 1
     assert main(["-SIGINT", "--helper-timeout=3600001", "1236"]) == 1
     assert main(["-0", "--helper-timeout=500", "1236"]) == 1
