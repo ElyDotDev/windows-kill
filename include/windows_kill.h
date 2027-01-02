@@ -54,11 +54,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.26" makes this 4.0.0-beta.26; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.27" makes this 4.0.0-beta.27; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.26"
+#define WK_VERSION_PRERELEASE "beta.27"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -120,9 +120,12 @@ enum {
     /* The call's wk_cancel was set before anything was sent: nothing was (added in 4.0.0-beta.20). */
     WK_ERR_CANCELLED = 9,
     /*
-     * wk_open_matching: a process that matches is the caller itself, one of its ancestors, or PID 0 or 4; nothing is
-     * returned. Not for a search with command_line set, which skips the caller and its ancestors (added in
-     * 4.0.0-beta.22).
+     * Nothing is sent or returned, for the machine's or the caller's own safety (added in 4.0.0-beta.22):
+     *   - A search: a process that matches is the caller itself, one of its ancestors, PID 0 or 4, or a critical system
+     *     process (WK_MATCH_ALLOW_CRITICAL). A search with command_line or env_name set skips the caller and its
+     *     ancestors instead.
+     *   - Any send, since 4.0.0-beta.27: the target, or a process in its tree, is a critical system process, or that
+     *     can't be told (win32_error says why then). WK_FLAG_ALLOW_CRITICAL allows it.
      */
     WK_ERR_PROTECTED_MATCH = 10,
     /*
@@ -319,6 +322,22 @@ typedef uint32_t wk_method;
  * user interface and don't count. Added in 4.0.0-beta.15.
  */
 #define WK_FLAG_ALLOW_THREAD_QUIT 0x00000100u
+
+/*
+ * Lets a send reach a critical system process: one whose end crashes Windows at once (bug check CRITICAL_PROCESS_DIED),
+ * such as csrss.exe, wininit.exe, smss.exe, services.exe and some of the svchost.exe. Without it every signal to one is
+ * WK_ERR_PROTECTED_MATCH, with nothing sent, in every call that sends: Ctrl+C, Ctrl+Break and the close event too, as
+ * they end a process that has no handler for them, and start a thread in it. IsProcessCritical tells, through the
+ * handle the send holds; it needs only PROCESS_QUERY_LIMITED_INFORMATION, which every send has. If it can't tell, the
+ * process is refused in the same way, and win32_error says why (0: it is critical).
+ *   - wk_send_tree, wk_escalate: if one of the processes listed is critical, none is sent anything.
+ *   - wk_send_matching: a critical match refuses the whole search (see wk_match); this flag allows it there too.
+ *   - A child found later by a forced end is checked before it is ended, and so is a process before a forced end.
+ *   - wk_stop_service doesn't take it: with force_after_ms, a service whose process is critical is refused.
+ * Not checked: the other processes on a console, with WK_FLAG_ALLOW_CONSOLE_WIDE. Windows' own critical processes have
+ * no console. Added in 4.0.0-beta.27; before, nothing was refused for this.
+ */
+#define WK_FLAG_ALLOW_CRITICAL 0x00000200u
 
 typedef struct wk_options {
     /*
@@ -603,7 +622,7 @@ WK_API int32_t WK_CALL wk_exit_code(wk_status status);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.26", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.27", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */
@@ -813,6 +832,13 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
  * shouldn't signal them all. Added in 4.0.0-beta.24; before, wk_open_matching always returned every match.
  */
 #define WK_MATCH_ALL 0x00000002u
+/*
+ * wk_match.flags: WK_MATCH_ALLOW_CRITICAL takes critical system processes too (see WK_FLAG_ALLOW_CRITICAL). Without it,
+ * one that matches, or that may be critical as it can't be told, is WK_ERR_PROTECTED_MATCH for the whole search. It
+ * lets them be found, not signaled: a send to one still needs WK_FLAG_ALLOW_CRITICAL. For wk_send_matching that flag
+ * alone decides, and this one changes nothing. Added in 4.0.0-beta.27.
+ */
+#define WK_MATCH_ALLOW_CRITICAL 0x00000004u
 
 /* sizeof(wk_match) in 4.0, the layout struct_size 0 asks for: its pointers make it 36 bytes in a 32-bit program and 64
    in a 64-bit one (28 and 48 before 4.0.0-beta.24, which added env_name and env_value). struct_size 0 means the 4.0
@@ -881,15 +907,16 @@ typedef struct wk_match {
  * command line read through the handle, the port looked up again), so a PID reused meanwhile is never returned.
  *
  * Never returned: the calling process, its ancestors (its parent, that one's parent, and so on), PID 0 and PID 4
- * (System; Windows' own web server, http.sys, listens on its ports as PID 4). If one of them matches, the call returns
+ * (System; Windows' own web server, http.sys, listens on its ports as PID 4), and, since 4.0.0-beta.27, a critical
+ * system process without WK_MATCH_ALLOW_CRITICAL. If one of them matches, the call returns
  * WK_ERR_PROTECTED_MATCH and nothing at all, so a search for node.exe from a program that runs in Node.js ends nothing.
  * A search with command_line or env_name set skips the calling process and its ancestors instead (not returned, not
- * counted, no WK_ERR_PROTECTED_MATCH): the text searched for is in the caller's own command line, and often in a
- * parent's too (bash -c "...", cmd /c ..., powershell -Command ...), and the caller usually inherited the variable it
- * looks for. PID 0 and 4 can't match either: their command lines and environments can't be read.
- * The same with WK_ERR_ANCESTORS_UNKNOWN when the ancestors can't be told (see WK_MATCH_ALLOW_UNKNOWN_ANCESTORS),
- * whether or not anything matches. The processes on the caller's console are not counted as ancestors: a process the
- * caller's shell started in the background is a usual target.
+ * counted, no WK_ERR_PROTECTED_MATCH; a critical process still is one): the text searched for is in the caller's own
+ * command line, and often in a parent's too (bash -c "...", cmd /c ..., powershell -Command ...), and the caller
+ * usually inherited the variable it looks for. PID 0 and 4 can't match either: their command lines and environments
+ * can't be read. The same with WK_ERR_ANCESTORS_UNKNOWN when the ancestors can't be told (see
+ * WK_MATCH_ALLOW_UNKNOWN_ANCESTORS), whether or not anything matches. The processes on the caller's console are not
+ * counted as ancestors: a process the caller's shell started in the background is a usual target.
  *
  * `count`, `capacity` and BUFFER_TOO_SMALL work as for wk_open_descendants: `count` (required) gets the number found;
  * with `capacity` 0 only that (`handles` may be NULL); if they don't fit, WK_ERR_BUFFER_TOO_SMALL with `count` set to
@@ -911,14 +938,17 @@ WK_API wk_status WK_CALL wk_open_matching(const wk_match* match, void** handles,
 /*
  * wk_open_matching's refusals for PIDs found some other way: read from stdin, a file or a user, as the command line's
  * `-` reads them. Added in 4.0.0-beta.24. WK_ERR_PROTECTED_MATCH if one of the `count` PIDs in `pids` is the calling
- * process, one of its ancestors, 0 or 4; WK_ERR_ANCESTORS_UNKNOWN, before that, when the ancestors can't be told and
- * `flags` lacks WK_MATCH_ALLOW_UNKNOWN_ANCESTORS (see that flag); otherwise WK_OK, also for `count` 0. Nothing is
- * opened or sent. An ancestor started before the caller and still runs, so its PID can't name another process while
- * the caller runs; the other PIDs are only as good as when they were found (send through a held handle where you can).
+ * process, one of its ancestors, 0 or 4, or (since 4.0.0-beta.27) a critical system process and `flags` lacks
+ * WK_MATCH_ALLOW_CRITICAL; WK_ERR_ANCESTORS_UNKNOWN, before that, when the ancestors can't be told and `flags` lacks
+ * WK_MATCH_ALLOW_UNKNOWN_ANCESTORS (see that flag); otherwise WK_OK, also for `count` 0. Nothing is sent. A PID that
+ * can't be opened is not refused here: a send to it fails. An ancestor started before the caller and still runs, so its
+ * PID can't name another process while the caller runs; the other PIDs are only as good as when they were found (send
+ * through a held handle where you can).
  *
  * WK_ERR_INVALID_ARGUMENT, checked first, for a PID that isn't a multiple of 4 (Windows opens PID 5 as PID 4, and an
  * ancestor's PID + 1 as that ancestor; every send refuses such a PID too), a NULL `pids` with `count` above 0, or a
- * `flags` bit other than WK_MATCH_ALLOW_UNKNOWN_ANCESTORS; WK_ERR_SYSTEM if memory runs out, and off Windows.
+ * `flags` bit other than WK_MATCH_ALLOW_UNKNOWN_ANCESTORS and WK_MATCH_ALLOW_CRITICAL; WK_ERR_SYSTEM if memory runs
+ * out, and off Windows.
  */
 WK_API wk_status WK_CALL wk_check_not_protected(const uint32_t* pids, uint32_t count, uint32_t flags);
 
@@ -1160,7 +1190,8 @@ typedef struct wk_tree_result {
      * wk_result.struct_size, with WK_TREE_RESULT_SIZE_4_0 the smallest size.
      */
     uint32_t struct_size;
-    wk_status status; /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants) */
+    wk_status status; /* the listing: WK_OK, or why nothing was sent (as wk_open_descendants, or
+                         WK_ERR_PROTECTED_MATCH: see WK_FLAG_ALLOW_CRITICAL) */
     uint32_t win32_error;
     uint32_t count;    /* entries in the array the call returns */
     uint32_t unopened; /* descendants found but not openable by this process: not signaled, not ended */
@@ -1271,11 +1302,12 @@ WK_API void WK_CALL wk_free_results(wk_process_result* entries);
  * The processes wk_open_matching finds for `match`, each sent `sig` as wk_send_wait_handle sends it, through the handle
  * the search holds: what the command line does for a search. Added in 4.0.0-beta.24.
  *
- * The search's rules are wk_open_matching's: never the caller, its ancestors, PID 0 or 4 (WK_ERR_PROTECTED_MATCH),
- * WK_ERR_ANCESTORS_UNKNOWN, and more than one match without WK_MATCH_ALL is WK_ERR_SEVERAL_MATCHES. Then every match
- * is sent the signal first, in the search's order, and with a wait, as for a tree: every one still running at
- * force_after_ms is ended (one deadline for all, counted from the last send), then all are waited for by the one
- * overall deadline, so one slow process can't hold up the others. wait->tree_flags must be 0; opts as for wk_send.
+ * The search's rules are wk_open_matching's: never the caller, its ancestors, PID 0 or 4, nor a critical process
+ * without WK_FLAG_ALLOW_CRITICAL in opts (WK_ERR_PROTECTED_MATCH), WK_ERR_ANCESTORS_UNKNOWN, and more than one match
+ * without WK_MATCH_ALL is WK_ERR_SEVERAL_MATCHES. Then every match is sent the signal first, in the search's order, and
+ * with a wait, as for a tree: every one still running at force_after_ms is ended (one deadline for all, counted from
+ * the last send), then all are waited for by the one overall deadline, so one slow process can't hold up the others.
+ * wait->tree_flags must be 0; opts as for wk_send.
  *
  * Results, as for wk_send_tree: *entries gets an array of result->count results, entry_size bytes apart, one per match
  * in the search's order (NULL when there are none; free it with wk_free_results), and result->unopened the search's
@@ -1401,6 +1433,8 @@ WK_API wk_status WK_CALL wk_escalate(void* const* handles, uint32_t count, const
  *
  * Errors: WK_ERR_NO_SUCH_PROCESS for a service that doesn't exist (win32_error ERROR_SERVICE_DOES_NOT_EXIST) or
  * isn't running (ERROR_SERVICE_NOT_ACTIVE); WK_ERR_PERMISSION without the right to stop it;
+ * WK_ERR_PROTECTED_MATCH with force_after_ms for one whose process is a critical system process (nothing sent; see
+ * WK_FLAG_ALLOW_CRITICAL, which isn't taken here);
  * WK_ERR_METHOD_UNAVAILABLE for one that can't take a stop now (ERROR_DEPENDENT_SERVICES_RUNNING,
  * ERROR_INVALID_SERVICE_CONTROL, ERROR_SERVICE_CANNOT_ACCEPT_CTRL). A service already stopping is WK_REQUESTED.
  * WK_ERR_SYSTEM off Windows. Added in 4.0.0-beta.15.

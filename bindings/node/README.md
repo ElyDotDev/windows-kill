@@ -31,7 +31,7 @@ The package has no install script, so npm 12, which blocks install scripts by de
 - **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) reaches a native ARM64 console program only through the helper method: `SIGINT` and `SIGBREAK` work if it has a console, and `SIGCLOSE`, `SIGSHUTDOWN` and a `SIGTERM` to a console program without a window don't. It is the same the other way round, from an ARM64 build to x64 and 32-bit programs, so use the build of the target's architecture.
 - Everything comes prebuilt in the package: nothing compiles and nothing downloads. One build works on every Node.js version and in Electron.
 
-4.x is in beta under the `next` tag, and `latest` stays on 0.3.4 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/CHANGELOG.md).
+4.x is in beta under the `next` tag, and `latest` stays on 0.3.4 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/CHANGELOG.md).
 
 ## Usage
 
@@ -76,7 +76,7 @@ npm exec -- windows-kill@next -SIGINT 1234
 - `npm exec windows-kill -SIGINT 1234` doesn't work: npm takes `-SIGINT` for itself. Use `npx`, or `npm exec --` as above.
 - In PowerShell, quote a list: `windows-kill '--method=helper,kernel32' -SIGINT 1234`. Without the quotes, npm's PowerShell wrapper passes `helper kernel32`, and the command refuses it.
 - The command has your Node.js's architecture, not the machine's. An x64 Node.js on ARM64 Windows has the limits in [Install](#install), and a 32-bit Node.js can't reach 64-bit programs as a 64-bit one can ([how it works](https://github.com/ElyDotDev/windows-kill#how-it-works)).
-- It turns on the debug privilege, as `windows-kill.exe` does (the package's functions don't). Don't run it from an elevated prompt: npm's folders, which it runs from, can be changed by any program of yours. For elevated use, run `windows-kill.exe` from the release zip or Chocolatey ([security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/docs/security.md)).
+- It turns on the debug privilege, as `windows-kill.exe` does (the package's functions don't). Don't run it from an elevated prompt: npm's folders, which it runs from, can be changed by any program of yours. For elevated use, run `windows-kill.exe` from the release zip or Chocolatey ([security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/docs/security.md)).
 - An argument with the character U+FFFD is refused (exit code 1), which `windows-kill.exe` takes: Node.js turns an argument that isn't valid UTF-16 into U+FFFD before the command sees it, so the two can't be told apart, and either could name another service.
 - On Linux and macOS it says `windows-kill: this command works on Windows only. Here, use kill.` and exits with 1.
 
@@ -117,7 +117,7 @@ Off Windows, every signal `process.kill` accepts.
 
 > **Ctrl+C that does nothing?** A process started in a new process group without a console of its own ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. The result's `ctrlCIgnored` is then true (when it can be read). Send `SIGBREAK` to those, or pass `breakIfCtrlCIgnored: true` to have it sent in that case.
 
-> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `forceAfter` and `killTree` send it nothing and report `permission` (`EPERM`); in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/docs/security.md#what-you-can-expect).
+> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `forceAfter` and `killTree` send it nothing and report `permission` (`EPERM`); in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/docs/security.md#what-you-can-expect).
 
 ### Options
 
@@ -130,6 +130,7 @@ Off Windows, every signal `process.kill` accepts.
 | `allowConsoleWide` | `boolean` | When the target can only be reached through its console, signal every process on that console, as Ctrl+C typed in it would. This process is never signaled. Not for trees (`false` is accepted). |
 | `allowEndSession` | `boolean` | SIGTERM to an app with no visible window (a tray app): ask it to close the way an installer does, with the end-session messages to its hidden windows. Without it, such an app is refused with reason `'flag-required'`. |
 | `allowThreadQuit` | `boolean` | SIGTERM to a GUI program with no top-level window, only a message loop: post WM_QUIT to its threads, so the loop may end and it exit (wait to know). Never sent to a program with a top-level window (message-only windows don't count); a console program gets its close event instead. Without it, such a program is refused with reason `'no-window'`; one in another session is refused with `'other-session'` with it too. Added in 4.0.0-beta.15. |
+| `allowCritical` | `boolean` | Signal a critical system process too (csrss, wininit, services: its end crashes Windows). Without it, any signal to one, or to a process whose criticality can't be read, is refused with `ERR_WINDOWS_KILL_PROTECTED_MATCH`, and so is a whole tree or search that has one when it is listed: nothing is sent. Added in 4.0.0-beta.27. |
 | `breakIfCtrlCIgnored` | `boolean` | SIGINT to a process that ignores Ctrl+C: send SIGBREAK instead; `sentBreak` says so. A process without a Ctrl+Break handler is ended at once, with no cleanup. PowerShell (pwsh and powershell.exe) doesn't end on Ctrl+Break: it stops in its debugger and waits at a `[DBG]` prompt. Send `SIGCLOSE` or `SIGTERM` to end it. |
 | `ctrlCExitCode` | `boolean` | `SIGKILL` and `forceAfter` end the process with exit code 0xC000013A, as Ctrl+C does, instead of 1: its parent sees it as interrupted. Added in 4.0.0-beta.14. |
 | `closeEndsProcess` | `number \| boolean` | `SIGCLOSE` only: milliseconds (`true`: 5000) to wait for the close handler before ending the process; `false` doesn't end it. Not for trees (`false` is accepted). |
@@ -175,7 +176,7 @@ A signal that wasn't delivered makes `kill` reject with a `WindowsKillError` (`k
 | `ENOTSUP` | Not possible on this platform. |
 | `ERR_WINDOWS_KILL_NOT_ATTACHED` | No console it can reach. |
 | `ERR_WINDOWS_KILL_NO_METHOD` | No method could deliver it; see `error.reason`. |
-| `ERR_WINDOWS_KILL_PROTECTED_MATCH` | A search matched this process, one that started it, or PID 0 or 4; nothing was found or sent (added in 4.0.0-beta.24). |
+| `ERR_WINDOWS_KILL_PROTECTED_MATCH` | A search matched this process, one that started it, or PID 0 or 4; or a search, a send or a tree has a critical system process in it (see `allowCritical`; since 4.0.0-beta.27). Nothing was found or sent (added in 4.0.0-beta.24). A child that a forced end finds later is refused on its own, after the others were sent: the error's result says what was done. |
 | `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` | A search can't tell who started this process (Git Bash); nothing was found or sent (added in 4.0.0-beta.24). |
 | `ERR_WINDOWS_KILL_SEVERAL_MATCHES` | `killMatching` found several processes without `match.all`; nothing was sent (added in 4.0.0-beta.24). |
 | `ERR_WINDOWS_KILL_SYSTEM` | A Windows call failed; see `error.win32Error`. The signal may have been sent all the same, so sending it again could signal the process twice. |
@@ -194,17 +195,18 @@ On Windows, an install whose addon can't be used gives a plain `Error` at the fi
 
 ### Process trees
 
-`killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `forceAfter`), it is ended too (since 4.0.0-beta.22). It then comes after the given process in `processes`, with the method `'terminate'`. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). Windows only: elsewhere it rejects with `ENOTSUP`, or with `EINVAL` for a signal that Windows doesn't have.
+`killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `forceAfter`), it is ended too (since 4.0.0-beta.22). It then comes after the given process in `processes`, with the method `'terminate'`. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). Windows only: elsewhere it rejects with `ENOTSUP`, or with `EINVAL` for a signal that Windows doesn't have.
 
 A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Node.js without a `SIGINT` listener does), and waits. With `endBatchPrompt: true` (trees only, as `descendantsOnly`), `killTree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced: true`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
-It resolves `{ ok, listStatus, pid, signal, unopened, processes }`:
+It resolves `{ ok, listStatus, pid, signal, unopened, win32Error, processes }`:
 
 | Field | |
 | --- | --- |
 | `ok` | The outcome: every process was signaled (or skipped, or had exited), and with `wait`, every one exited. |
 | `listStatus` | Only about listing the tree: `'ok'` when the process and its descendants were found, even if some couldn't be signaled; otherwise why nothing was sent. |
 | `unopened` | Descendants this process can't open (an elevated process, say), so not signaled. |
+| `win32Error` | The Windows error behind `listStatus`, `0` if none. With `'protected-match'`, `0` is a critical process, and any other is why Windows couldn't say whether one is. Also in `error.win32Error`. Added in 4.0.0-beta.27. |
 | `processes` | One `KillResult` per process, plus `skipped`, in the order sent. An entry with `pid` `0` is no process: a forced end couldn't look for children started later, so some may still be running. Its `status` is `'system'`, and `ok` is false (added in 4.0.0-beta.22). |
 
 It rejects with a `WindowsKillError`, with this object as `error.result`, when a process couldn't be signaled, one couldn't be opened (`EPERM`), one was still running after `wait` (`ETIMEDOUT`), or the process wasn't found (`ESRCH`). With `reject: false` it resolves the object instead.
@@ -213,7 +215,7 @@ It rejects with a `WindowsKillError`, with this object as `error.result`, when a
 
 `find` and `killMatching` pick processes by what they run or do instead of by PID. The `match` object takes `name`, the program's file name (`'node.exe'`); `path`, its full path; `directory`, a folder it is in at any depth (`C:\App` finds `C:\App\bin\b.exe`, not `C:\App2\c.exe`); `commandLine`, text its command line contains; `envName`, a variable in its environment, with `envValue` only where it has exactly that value (Children inherit it, so a program started with `MY_JOB=123` is found with everything it started; the name is compared case ignored, as Windows does, the value exactly. Your own process and the ones that started it are skipped, as for the command line text, and so are console hosts. A process whose environment can't be read (another user's, an elevated one, a protected one) isn't found. It needs a 64-bit process on 64-bit Windows: a 32-bit one gets the system error. Nothing read, nor the value, is ever printed or returned.); `port`, a TCP port it listens on (not clients connected to it). A process must match each one given. Case is ignored, and there are no wildcards. The library's `wk_open_matching`; the command line's `--name`, `--path`, `--directory`, `--command-line`, `--env` and `--port`.
 
-Never found: this process, the processes that started it, PID 0 and PID 4. If one of them matches, the search throws `ERR_WINDOWS_KILL_PROTECTED_MATCH` and finds nothing, so a search for `node.exe` from a program that runs in Node.js ends nothing. A search by `commandLine` skips them instead: the text is in their command lines too. When who started this process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited), it throws `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` unless `allowUnknownAncestors: true`.
+Never found: this process, the processes that started it, PID 0 and PID 4. If one of them matches, the search throws `ERR_WINDOWS_KILL_PROTECTED_MATCH` and finds nothing, so a search for `node.exe` from a program that runs in Node.js ends nothing. A search by `commandLine` skips them instead: the text is in their command lines too. A critical system process that matches always refuses the whole search, by command line too (since 4.0.0-beta.27), unless `match.allowCritical` lets it be found; a send to one, or to a search's matches, needs the send's option of the same name. When who started this process can't be told (under Git Bash, MSYS2 or Cygwin, whose launcher may have exited), it throws `ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN` unless `allowUnknownAncestors: true`.
 
 `find` returns a `MatchedProcess` for each, held open: while it is, its PID can't go to another process, so `kill`, `killTree` and `explain` given it reach the process that was found. `kill` and `killTree` send through the handle itself (the library's `wk_send_wait_handle` and `wk_send_tree_handle`; since 4.0.0-beta.25), and a call under way keeps the process held until it ends, even if `close()` comes meanwhile; `explain` reads it by its PID. For a root that has exited, still held, `killTree` signals the children it left running, and the root's own entry (its `pid` the match's; none with `descendantsOnly`) has status `'no-such-process'`. `close()` it when done; its `pid` is `undefined` from then on. No match is `[]`.
 
@@ -261,7 +263,7 @@ The package carries the [windows-kill](https://github.com/ElyDotDev/windows-kill
 - **Where that can't work,** a helper attaches to the target's console instead. It does that only when the target is alone on that console, or with `allowConsoleWide`.
 - **SIGTERM** posts `WM_CLOSE` to the program's windows, or sends the console close event to a console program without one. **SIGKILL** calls TerminateProcess.
 
-The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/include/windows_kill.h) describe the methods and their limits.
+The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/include/windows_kill.h) describe the methods and their limits.
 
 ## Upgrading from 0.3
 
@@ -294,7 +296,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 ## Security
 
-Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/SECURITY.md).
+Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/SECURITY.md).
 
 ## License
 

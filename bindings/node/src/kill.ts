@@ -76,7 +76,10 @@ export type KillStatus =
   | 'not-attached'
   | 'method-unavailable'
   | 'system'
-  /** A search that was refused (see find; added in 4.0.0-beta.24). */
+  /**
+   * A search that was refused (see find; added in 4.0.0-beta.24). 'protected-match' is also a send or a tree refused
+   * for a critical system process (see allowCritical; since 4.0.0-beta.27).
+   */
   | 'protected-match'
   | 'ancestors-unknown'
   /** An entry of killMatching's when several match without match.all: nothing sent (added in 4.0.0-beta.24). */
@@ -130,6 +133,12 @@ export interface KillOptions {
    * reason 'no-window'. Windows only (added in 4.0.0-beta.15).
    */
   allowThreadQuit?: boolean | undefined;
+  /**
+   * Signal a critical system process too (csrss, wininit, services: its end crashes Windows). Without it, any signal
+   * to one, or to one whose criticality can't be read, is refused with status 'protected-match', and so is a whole tree
+   * or search with one in it: nothing is sent. Windows only (added in 4.0.0-beta.27).
+   */
+  allowCritical?: boolean | undefined;
   /**
    * SIGINT only: if the process ignores Ctrl+C (see ctrlCIgnored), send SIGBREAK instead, in the same call;
    * the result's sentBreak says so. A process without a Ctrl+Break handler is ended at once, with no cleanup,
@@ -260,6 +269,11 @@ export type KillTreeEntry = KillResult & {
 interface KillTreeResultCommon {
   pid: number;
   signal: string | number;
+  /**
+   * The Windows error behind listStatus, 0 if none. With 'protected-match', 0 is a critical process (or, in a search,
+   * one it never picks); any other is why Windows couldn't say whether one is. Added in 4.0.0-beta.27.
+   */
+  win32Error: number;
   /** Deepest first, then the process itself (unless descendantsOnly), then children a forced end found later. */
   processes: KillTreeEntry[];
 }
@@ -356,7 +370,7 @@ export type WindowsKillErrorCode =
   | 'ERR_WINDOWS_KILL_NOT_ATTACHED' // the target has no console this can reach
   | 'ERR_WINDOWS_KILL_NO_METHOD' // no delivery method could send it; see error.reason
   | 'ERR_WINDOWS_KILL_SYSTEM' // an unexpected Windows error; see error.win32Error
-  | 'ERR_WINDOWS_KILL_PROTECTED_MATCH' // a search matched this process, one that started it, or PID 0 or 4
+  | 'ERR_WINDOWS_KILL_PROTECTED_MATCH' // a critical system process (see allowCritical), or a search matched this process, one that started it, or PID 0 or 4
   | 'ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN' // a search can't tell who started this process (Git Bash)
   | 'ERR_WINDOWS_KILL_SEVERAL_MATCHES'; // several processes match, without match.all
 
@@ -403,7 +417,7 @@ export class WindowsKillError extends Error {
     this.pid = pid;
     this.result = result;
     this.reason = result !== undefined && 'reason' in result ? result.reason : null;
-    this.win32Error = result !== undefined && 'win32Error' in result ? result.win32Error : 0;
+    this.win32Error = result?.win32Error ?? 0;
   }
 }
 
@@ -451,6 +465,7 @@ const flagAllowEndSession = 0x20;
 const flagBreakIfCtrlCIgnored = 0x40;
 const flagCtrlCExitCode = 0x80;
 const flagAllowThreadQuit = 0x100;
+const flagAllowCritical = 0x200;
 const noteOthersMayHaveReceived = 0x01;
 const noteProcessNotEnded = 0x02;
 const noteCtrlCIgnored = 0x04;
@@ -667,6 +682,7 @@ function prepare(target: KillTarget, signal: unknown, rawOptions: unknown, tree:
   if (checkBool('allowConsoleWide', options.allowConsoleWide)) request.flags |= flagAllowConsoleWide;
   if (checkBool('allowEndSession', options.allowEndSession)) request.flags |= flagAllowEndSession;
   if (checkBool('allowThreadQuit', options.allowThreadQuit)) request.flags |= flagAllowThreadQuit;
+  if (checkBool('allowCritical', options.allowCritical)) request.flags |= flagAllowCritical;
   if (checkBool('breakIfCtrlCIgnored', options.breakIfCtrlCIgnored)) request.flags |= flagBreakIfCtrlCIgnored;
   if (checkBool('ctrlCExitCode', options.ctrlCExitCode)) request.flags |= flagCtrlCExitCode;
   if (options.methods !== undefined) {
@@ -770,6 +786,7 @@ function fromNativeTree(request: Request, t: NativeTree): KillTreeResult {
     pid: request.pid,
     signal: request.signal,
     unopened: t.unopened,
+    win32Error: t.win32Error,
     processes,
   } as KillTreeResult;
 }
@@ -836,6 +853,12 @@ function describe(result: KillResult): string {
         `no delivery method succeeded for process ${result.pid}: ` +
         (result.reason === null ? 'unknown reason' : loadNative().reasonString(reasonValue(result.reason)))
       );
+    case 'protected-match':
+      return (
+        `process ${result.pid} is critical to Windows` +
+        (result.win32Error === 0 ? '' : `, or that can't be read (win32 error ${result.win32Error})`) +
+        '; allowCritical signals it all the same'
+      );
     default:
       return `process ${result.pid}: ${result.status} (win32 error ${result.win32Error})`;
   }
@@ -884,7 +907,11 @@ function treeErrorFor(result: KillTreeResult, includeRoot: boolean): WindowsKill
           ? isWindows && result.pid % 4 !== 0
             ? `${result.pid} is not a PID Windows gives out`
             : `signal ${String(result.signal)} is not supported on Windows; use SIGINT, SIGBREAK, SIGTERM, SIGKILL, SIGCLOSE or SIGSHUTDOWN`
-          : `can't list the child processes of ${result.pid}`;
+          : listed === 'protected-match'
+            ? `a process of the tree of ${result.pid} is critical to Windows` +
+              (result.win32Error === 0 ? '' : `, or that can't be read (win32 error ${result.win32Error})`) +
+              '; allowCritical signals it all the same'
+            : `can't list the child processes of ${result.pid}`;
     return new WindowsKillError(code, `kill ${code}: ${text}; nothing sent`, result.pid, result);
   }
   const failed = result.processes.find((p) => !p.ok && !p.skipped && p.status !== 'no-such-process');
@@ -1425,6 +1452,7 @@ function checkTree(target: KillTarget, request: Request): KillTreeResult | numbe
     pid: request.pid,
     signal: request.signal,
     unopened: 0,
+    win32Error: 0,
     processes: [],
   });
   if (request.wkSignal === undefined) {
@@ -1555,6 +1583,11 @@ export interface ProcessMatch {
   all?: boolean | undefined;
   /** Search even when who started this process can't be told (Git Bash; see 'ancestors-unknown'). */
   allowUnknownAncestors?: boolean | undefined;
+  /**
+   * Find critical system processes too (see 'protected-match'). A send to one still needs KillOptions.allowCritical,
+   * which is enough for killMatching. Added in 4.0.0-beta.27.
+   */
+  allowCritical?: boolean | undefined;
 }
 
 /** A MatchedProcess's held handle, for the native send; undefined once closed. */
@@ -1624,7 +1657,7 @@ interface Search {
 interface CheckedMatch {
   texts: (string | null)[];
   port: number;
-  /** WK_MATCH_ALL and WK_MATCH_ALLOW_UNKNOWN_ANCESTORS as asked; find adds WK_MATCH_ALL. */
+  /** WK_MATCH_ALL and WK_MATCH_ALLOW_* as asked; find adds WK_MATCH_ALL. */
   flags: number;
 }
 
@@ -1639,7 +1672,7 @@ function checkMatch(match: ProcessMatch, name: string): CheckedMatch {
       `The match.port option must be an integer from 0 to 65535 (0: any). Received ${port}`,
     );
   }
-  for (const key of ['all', 'allowUnknownAncestors'] as const) {
+  for (const key of ['all', 'allowUnknownAncestors', 'allowCritical'] as const) {
     if (match[key] !== undefined && typeof match[key] !== 'boolean') {
       throw argError('ERR_INVALID_ARG_TYPE', `The match.${key} option must be a boolean`);
     }
@@ -1650,7 +1683,11 @@ function checkMatch(match: ProcessMatch, name: string): CheckedMatch {
   if (!isWindows) {
     throw notOnThisPlatform(`${name} is supported on Windows only`, 0);
   }
-  return { texts, port, flags: (match.all === true ? 2 : 0) | (match.allowUnknownAncestors === true ? 1 : 0) };
+  const flags =
+    (match.all === true ? 2 : 0) |
+    (match.allowUnknownAncestors === true ? 1 : 0) |
+    (match.allowCritical === true ? 4 : 0);
+  return { texts, port, flags };
 }
 
 function search(match: ProcessMatch): Search {
@@ -1673,8 +1710,11 @@ function search(match: ProcessMatch): Search {
 }
 
 function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matches = 0): WindowsKillError {
+  const why = result === undefined || result.win32Error === 0 ? '' : ` (win32 error ${result.win32Error})`;
   const texts: Partial<Record<KillTreeListStatus, string>> = {
-    'protected-match': 'a process that matches is this process, one that started it, or PID 0 or 4',
+    'protected-match':
+      'a process that matches is this process, one that started it, PID 0 or 4, or a critical system process, ' +
+      `or Windows can't say whether it is critical${why}; allowCritical takes the last two`,
     'ancestors-unknown':
       "can't tell who started this process (an MSYS2 or Cygwin program above it has a parent that has exited), " +
       'so a match could be one of them; allowUnknownAncestors searches all the same',
@@ -1694,7 +1734,7 @@ function searchError(listed: KillTreeListStatus, result?: KillTreeResult, matche
 /**
  * The processes that match, held (see MatchedProcess). No match is []. Throws a WindowsKillError with
  * ERR_WINDOWS_KILL_PROTECTED_MATCH when this process, one that started it, or PID 0 or 4 matches (a search by
- * commandLine or envName skips them instead), and ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
+ * commandLine or envName skips them instead) or, without allowCritical, a critical system process, and ERR_WINDOWS_KILL_ANCESTORS_UNKNOWN when who started this process can't be told
  * (Git Bash), unless allowUnknownAncestors. Processes this account can't open are left out. Windows only: throws
  * ENOTSUP elsewhere. Added in 4.0.0-beta.24.
  */

@@ -113,7 +113,10 @@ int reason_rank(wk_reason reason);
 /* Fixed dispatch order. Methods not enabled in the caller's mask are skipped. */
 const Strategy* strategies(std::size_t& count);
 
-/* Walks the enabled strategies in order. Fills `result` and returns it. */
+/*
+ * Walks the enabled strategies in order and returns the result. A critical process (refused_as_critical) is
+ * WK_ERR_PROTECTED_MATCH before any of them, unless the flags have WK_FLAG_ALLOW_CRITICAL.
+ */
 wk_result dispatch_send(const Request& request, std::uint32_t methods);
 
 /* Same as dispatch_send, but with the strategy table given. Unit tests use it to inject strategies. */

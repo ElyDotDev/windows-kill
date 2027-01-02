@@ -623,6 +623,17 @@ func withToken(t *testing.T, token string) *exec.Cmd {
 	return cmd
 }
 
+func TestMatchFlags(t *testing.T) {
+	m := &Match{Name: "a.exe", AllowUnknownAncestors: true}
+	if raw, err := rawMatch(m, false); err != nil || raw.flags != 1 {
+		t.Fatalf("WK_MATCH_ALLOW_UNKNOWN_ANCESTORS: %+v, %v", raw, err)
+	}
+	m = &Match{Name: "a.exe", AllowCritical: true}
+	if raw, err := rawMatch(m, true); err != nil || raw.flags != 2|4 {
+		t.Fatalf("WK_MATCH_ALL | WK_MATCH_ALLOW_CRITICAL: %+v, %v", raw, err)
+	}
+}
+
 // Searches look only for a token these processes' command lines hold, never for a common program.
 func TestFindAndKillMatchingReachOnlyTheProcessesStartedHere(t *testing.T) {
 	token := "wk-match-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)

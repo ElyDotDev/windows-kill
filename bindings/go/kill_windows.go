@@ -267,6 +267,9 @@ func rawMatch(m *Match, all bool) (*match, error) {
 	if m.AllowUnknownAncestors {
 		raw.flags |= 1 // WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
 	}
+	if m.AllowCritical {
+		raw.flags |= 4 // WK_MATCH_ALLOW_CRITICAL
+	}
 	for _, f := range []struct {
 		text string
 		to   **uint16
@@ -352,7 +355,7 @@ func KillMatching(ctx context.Context, m *Match, sig Signal, opts *Options) (Kil
 	return treeFrom(entries, t, 0)
 }
 
-// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.26".
+// LibraryVersion loads the library and returns its version, as written in its header: "4.0.0-beta.27".
 func LibraryVersion() (string, error) {
 	if err := load(); err != nil {
 		return "", err

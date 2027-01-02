@@ -25,7 +25,7 @@ constexpr std::uint32_t kKnownMethods = WK_METHOD_DEFAULT | WK_METHOD_HELPER_ATT
                                         WK_METHOD_WINDOW_CLOSE | WK_METHOD_TERMINATE;
 constexpr std::uint32_t kKnownFlags = WK_FLAG_DEBUG_TRACE | WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE |
                                       WK_FLAG_ALLOW_END_SESSION | WK_FLAG_BREAK_IF_CTRL_C_IGNORED |
-                                      WK_FLAG_CTRL_C_EXIT_CODE | WK_FLAG_ALLOW_THREAD_QUIT;
+                                      WK_FLAG_CTRL_C_EXIT_CODE | WK_FLAG_ALLOW_THREAD_QUIT | WK_FLAG_ALLOW_CRITICAL;
 
 /* A struct of `size` bytes (a buffer of exactly that, at least the header's own): the first fields, then a tail. */
 std::vector<std::uint8_t> make_struct(FuzzedDataProvider& in, std::uint32_t size, std::size_t own) {

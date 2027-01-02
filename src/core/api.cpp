@@ -82,7 +82,7 @@ constexpr std::uint32_t kKnownMethods = WK_METHOD_DEFAULT | WK_METHOD_HELPER_ATT
                                         WK_METHOD_WINDOW_CLOSE | WK_METHOD_TERMINATE;
 constexpr std::uint32_t kKnownFlags = WK_FLAG_DEBUG_TRACE | WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE |
                                       WK_FLAG_ALLOW_END_SESSION | WK_FLAG_BREAK_IF_CTRL_C_IGNORED |
-                                      WK_FLAG_CTRL_C_EXIT_CODE | WK_FLAG_ALLOW_THREAD_QUIT;
+                                      WK_FLAG_CTRL_C_EXIT_CODE | WK_FLAG_ALLOW_THREAD_QUIT | WK_FLAG_ALLOW_CRITICAL;
 
 using wk::core::whole_fields;
 
@@ -586,7 +586,8 @@ const char* WK_CALL wk_status_string(wk_status status) {
         case WK_ERR_CANCELLED:
             return "cancelled, nothing sent";
         case WK_ERR_PROTECTED_MATCH:
-            return "a match is this process, one of its ancestors, or PID 0 or 4; nothing returned";
+            return "refused for safety: a critical system process, whose end crashes Windows, or a match is this "
+                   "process, one of its ancestors, or PID 0 or 4; nothing sent or returned";
         case WK_ERR_ANCESTORS_UNKNOWN:
             return "who started this process can't be told (Git Bash, MSYS2, Cygwin); nothing returned";
         case WK_ERR_SEVERAL_MATCHES:

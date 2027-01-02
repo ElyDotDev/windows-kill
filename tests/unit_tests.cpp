@@ -450,7 +450,7 @@ void test_open_matching_arguments() {
     bad.port = 65536;
     CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     bad = m;
-    bad.flags = 4;
+    bad.flags = 8;
     CHECK(wk_open_matching(&bad, nullptr, 0, &count, nullptr) == WK_ERR_INVALID_ARGUMENT);
     for (const wchar_t* wk_match::* field :
          {&wk_match::name, &wk_match::path, &wk_match::directory, &wk_match::command_line}) {
@@ -1178,13 +1178,14 @@ void test_rejects_unknown_bits() {
         wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT | method, 0, 0};
         CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
     }
-    for (const std::uint32_t flag : {0x02u, 0x04u, 0x200u, 0x80000000u}) {
+    for (const std::uint32_t flag : {0x02u, 0x04u, 0x400u, 0x80000000u}) {
         wk_options opts{sizeof(wk_options), WK_METHOD_DEFAULT, flag, 0};
         CHECK(send_pid(kNoSuchPid, WK_SIGINT, &opts).status == WK_ERR_INVALID_ARGUMENT);
     }
     wk_options all{sizeof(wk_options), WK_METHOD_DEFAULT | WK_METHOD_TERMINATE,
                    WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CONSOLE_WIDE | WK_FLAG_ALLOW_END_SESSION |
-                       WK_FLAG_BREAK_IF_CTRL_C_IGNORED | WK_FLAG_CTRL_C_EXIT_CODE | WK_FLAG_ALLOW_THREAD_QUIT,
+                       WK_FLAG_BREAK_IF_CTRL_C_IGNORED | WK_FLAG_CTRL_C_EXIT_CODE | WK_FLAG_ALLOW_THREAD_QUIT |
+                       WK_FLAG_ALLOW_CRITICAL,
                    0};
     CHECK(send_pid(kNoSuchPid, WK_SIGINT, &all).status != WK_ERR_INVALID_ARGUMENT);
 }
@@ -1432,8 +1433,9 @@ void test_sigkill_without_flag() {
 /*
  * Starts this test as a sleeping target (--target) whose process object carries `sddl`, so opens of
  * it by PID get only what that DACL grants. The handle from CreateProcess still has full access.
+ * `parent`: the process it is a child of, instead of this one.
  */
-bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child) {
+bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child, HANDLE parent = nullptr) {
     wchar_t path[MAX_PATH];
     if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0) {
         return false;
@@ -1443,15 +1445,28 @@ bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child) {
         return false;
     }
     SECURITY_ATTRIBUTES locked{sizeof(locked), sd, FALSE};
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<unsigned char> list(size);
+    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list.data());
     wchar_t command[] = L"wk_unit_tests --target";
+    const BOOL listed = InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
     const BOOL started =
-        CreateProcessW(path, command, &locked, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child);
+        listed &&
+        (parent == nullptr ||
+         UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent,
+                                   sizeof(parent), nullptr, nullptr)) &&
+        CreateProcessW(path, command, &locked, nullptr, FALSE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                       nullptr, &startup.StartupInfo, &child);
     LocalFree(sd);
     if (!started) {
         std::fprintf(stderr, "could not start a locked target: %lu\n", GetLastError());
         ++failures;
+    }
+    if (listed) {
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
     }
     return started != FALSE;
 }
@@ -2454,6 +2469,43 @@ void test_reused_parent_pid() {
 }
 
 /*
+ * wk_escalate on the trees of a process and of its child, which can't be opened by its PID: signaled through the
+ * caller's handle, so not counted in unopened. With WK_TREE_DESCENDANTS_ONLY it isn't signaled, and counts.
+ */
+void test_root_under_another() {
+#if defined(_WIN32)
+    PROCESS_INFORMATION parent{};
+    PROCESS_INFORMATION child{};
+    if (start_locked_target(L"D:(A;;GA;;;WD)", parent) && start_locked_target(L"D:", child, parent.hProcess)) {
+        CHECK(!opens_everything(child.dwProcessId));
+        /* The parent twice: what its two walks can't open counts once. */
+        void* const roots[3] = {parent.hProcess, child.hProcess, parent.hProcess};
+        const wk_step step{WK_SIGKILL, 10000};
+        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
+        wk_process_result* rows = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        CHECK(wk_escalate(roots, 3, &step, 1, &opts, WK_FOR_TREE, WK_TREE_DESCENDANTS_ONLY, nullptr, &rows, &t) ==
+              WK_OK);
+        CHECK(t.count == 0 && t.unopened == 1 && t.ok == 0);
+        CHECK(WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT);
+        wk_free_results(rows);
+
+        t = {};
+        t.struct_size = sizeof(t);
+        CHECK(wk_escalate(roots, 3, &step, 1, &opts, WK_FOR_TREE, 0, nullptr, &rows, &t) == WK_OK);
+        CHECK(t.count == 2 && t.unopened == 0 && t.ok == 1);
+        wk_free_results(rows);
+    }
+    for (PROCESS_INFORMATION* process : {&child, &parent}) {
+        if (process->hProcess != nullptr) {
+            end_target(*process);
+        }
+    }
+#endif
+}
+
+/*
  * A process that exits while its tree is listed: what it started is still found, if the list of starts shows that it
  * was the target's descendant. If not, it is counted, never taken for a descendant nor left out without a word.
  */
@@ -3091,6 +3143,178 @@ void test_explain_only_checks() {
     CHECK(g_later_calls == 0);
 }
 
+/* The handle the fake query calls critical, the one it can't tell of, and whether it was asked at all. */
+const void* g_critical = nullptr;
+std::uint32_t g_critical_pid = 0;
+std::uint32_t g_query_error = 0;
+int g_queries = 0;
+
+bool fake_critical(void* process, bool& critical, std::uint32_t& error) {
+    ++g_queries;
+    error = g_query_error;
+    critical = process == g_critical || (g_critical_pid != 0 && wk::core::target_pid(process) == g_critical_pid);
+    return g_query_error == 0;
+}
+
+/* The query replaced while it lives: no test signals, or even looks for, a process that is really critical. */
+struct FakeCritical {
+    FakeCritical() { wk::core::g_query_critical = fake_critical; }
+    ~FakeCritical() {
+        wk::core::g_query_critical = real;
+        g_critical = nullptr;
+        g_critical_pid = 0;
+        g_query_error = 0;
+    }
+    FakeCritical(const FakeCritical&) = delete;
+    FakeCritical& operator=(const FakeCritical&) = delete;
+    decltype(wk::core::g_query_critical) real = wk::core::g_query_critical;
+};
+
+/* A critical process gets no signal at all: no method is run or checked. WK_FLAG_ALLOW_CRITICAL, and nothing is asked.
+ */
+void test_critical_is_refused() {
+    using namespace wk::core;
+    const auto sends = [](const Request&) {
+        return Outcome{Attempt::Delivered, 0};
+    };
+    const Strategy table[] = {{WK_METHOD_KERNEL32_LOOKUP, "counts", counting_later, sends}};
+#if defined(_WIN32)
+    void* target = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, GetCurrentProcessId());
+    bool critical = true;
+    std::uint32_t query_error = 0;
+    CHECK(g_query_critical(target, critical, query_error) && !critical); /* the real one, on this process */
+#else
+    int not_a_handle = 0;
+    void* target = &not_a_handle;
+#endif
+    const FakeCritical fake;
+    for (const wk_signal sig : {WK_SIGINT, WK_SIGBREAK, WK_SIGCLOSE, WK_SIGSHUTDOWN, WK_SIGTERM, WK_SIGKILL}) {
+        for (const std::uint32_t error : {0u, 5u}) { /* critical, and not known */
+            g_critical = error == 0 ? target : nullptr;
+            g_query_error = error;
+            Request request{1236, sig, WK_FLAG_ALLOW_TERMINATE};
+            request.process = target;
+            g_later_calls = 0;
+            const wk_result refused = dispatch_send_with(request, WK_METHOD_KERNEL32_LOOKUP, table, 1);
+            CHECK(refused.status == WK_ERR_PROTECTED_MATCH && refused.method_used == 0 &&
+                  refused.win32_error == error && refused.reason == WK_REASON_NONE);
+            wk_explanation e{};
+            dispatch_explain_with(request, WK_METHOD_KERNEL32_LOOKUP, table, 1, e);
+            CHECK(e.status == WK_ERR_PROTECTED_MATCH && e.method == 0 && e.win32_error == error &&
+                  e.kernel32.check == WK_CHECK_NOT_TRIED);
+            CHECK(g_later_calls == 0);
+
+            g_queries = 0;
+            request.flags |= WK_FLAG_ALLOW_CRITICAL;
+            static_cast<void>(dispatch_send_with(request, WK_METHOD_KERNEL32_LOOKUP, table, 1));
+            wk_explanation allowed{};
+            dispatch_explain_with(request, WK_METHOD_KERNEL32_LOOKUP, table, 1, allowed);
+            CHECK(g_later_calls == 1 && allowed.status == WK_OK && g_queries == 0);
+        }
+    }
+    g_critical = nullptr;
+    g_query_error = 0;
+    Request other{1236, WK_SIGINT, 0};
+    other.process = target;
+    g_later_calls = 0;
+    static_cast<void>(dispatch_send_with(other, WK_METHOD_KERNEL32_LOOKUP, table, 1));
+    CHECK(g_later_calls == 1); /* any other process gets its signal */
+#if defined(_WIN32)
+    CloseHandle(target);
+#endif
+}
+
+/*
+ * Every call that sends, on two copies of this test, one of them critical as far as the library can tell: neither gets
+ * anything from a call for both, and the flag lets it through. Only the copies are signaled.
+ */
+void test_critical_in_every_call() {
+#if defined(_WIN32)
+    wchar_t self[MAX_PATH];
+    CHECK(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0);
+    wchar_t temp[MAX_PATH];
+    CHECK(GetTempPathW(MAX_PATH, temp) != 0);
+    const std::wstring tag = std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    const std::wstring name = L"wkc" + tag + L".exe";
+    const std::wstring copy = std::wstring(temp) + name;
+    PROCESS_INFORMATION plain{};
+    PROCESS_INFORMATION critical{};
+    const bool ready =
+        CopyFileW(self, copy.c_str(), TRUE) && start_copy(copy, L"", plain) && start_copy(copy, L"", critical);
+    CHECK(ready);
+    if (ready) {
+        const FakeCritical fake;
+        g_critical_pid = critical.dwProcessId;
+        const wk_options kill{sizeof(wk_options), WK_METHOD_DEFAULT, WK_FLAG_ALLOW_TERMINATE, 0};
+        const wk_options allowed{sizeof(wk_options), WK_METHOD_DEFAULT,
+                                 WK_FLAG_ALLOW_TERMINATE | WK_FLAG_ALLOW_CRITICAL, 0};
+        const wk_wait_options wait{sizeof(wk_wait_options), 5000, WK_NO_FORCE, 0};
+        const auto both_running = [&] {
+            return WaitForSingleObject(plain.hProcess, 0) == WAIT_TIMEOUT &&
+                   WaitForSingleObject(critical.hProcess, 0) == WAIT_TIMEOUT;
+        };
+        CHECK(send_pid(critical.dwProcessId, WK_SIGKILL, &kill).status == WK_ERR_PROTECTED_MATCH);
+        CHECK(send_handle(critical.hProcess, WK_SIGINT, nullptr).status == WK_ERR_PROTECTED_MATCH);
+        CHECK(wk_send_wait(critical.dwProcessId, WK_SIGKILL, &kill, &wait, nullptr, nullptr) == WK_ERR_PROTECTED_MATCH);
+        CHECK(wk_explain(critical.dwProcessId, WK_SIGKILL, &kill, nullptr) == WK_ERR_PROTECTED_MATCH);
+
+        wk_process_result* entries = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        t.entry_size = sizeof(wk_process_result);
+        CHECK(wk_send_tree_handle(critical.hProcess, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) ==
+                  WK_ERR_PROTECTED_MATCH &&
+              entries == nullptr && t.count == 0 && t.ok == 0);
+        void* const pair[] = {plain.hProcess, critical.hProcess};
+        const wk_step step{WK_SIGKILL, 5000};
+        CHECK(wk_escalate(pair, 2, &step, 1, &kill, WK_FOR_SEND, 0, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
+              entries == nullptr && t.count == 0);
+
+        wk_match m{};
+        m.name = name.c_str();
+        std::vector<std::uint32_t> pids;
+        CHECK(match_pids(m, pids) == WK_ERR_PROTECTED_MATCH);
+        m.flags = WK_MATCH_ALLOW_CRITICAL;
+        CHECK(match_pids(m, pids) == WK_OK && pids.size() == 2);
+        m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
+              entries == nullptr && t.count == 0);
+        CHECK(t.win32_error == 0);
+        g_query_error = 5; /* it can't be told of any: the result says why */
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
+              entries == nullptr && t.win32_error == 5);
+        g_query_error = 0;
+        m.flags |= WK_MATCH_ALLOW_CRITICAL; /* without the send's flag it changes nothing: none is signaled */
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
+              entries == nullptr && t.count == 0);
+        m.flags &= ~WK_MATCH_ALLOW_CRITICAL;
+        const std::uint32_t given[] = {plain.dwProcessId, critical.dwProcessId};
+        CHECK(wk_check_not_protected(given, 2, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
+        CHECK(wk_check_not_protected(given, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);
+        CHECK(wk_check_not_protected(given, 2, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALLOW_CRITICAL) == WK_OK);
+        CHECK(both_running());
+
+        /* The send's flag alone is enough for a search. */
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &allowed, &wait, nullptr, &entries, &t) == WK_OK && t.count == 2 &&
+              t.ok == 1);
+        wk_free_results(entries);
+        CHECK(WaitForSingleObject(critical.hProcess, 0) == WAIT_OBJECT_0);
+        g_query_error = 5; /* one that has exited isn't refused, and leaves no error behind */
+        std::uint32_t error = 77;
+        CHECK(!wk::core::refused_as_critical(critical.hProcess, error) && error == 0);
+    }
+    for (PROCESS_INFORMATION* child : {&plain, &critical}) {
+        if (child->hProcess != nullptr) {
+            TerminateProcess(child->hProcess, 0);
+            WaitForSingleObject(child->hProcess, 5000);
+            CloseHandle(child->hThread);
+            CloseHandle(child->hProcess);
+        }
+    }
+    (void)DeleteFileW(copy.c_str());
+#endif
+}
+
 /* stderr in a file while it lives; text() is what was written, with stderr back in place. */
 class StderrToFile {
 public:
@@ -3663,12 +3887,15 @@ int main(int argc, char** argv) {
     test_escalate();
     test_explain_arguments();
     test_explain_only_checks();
+    test_critical_is_refused();
+    test_critical_in_every_call();
     test_trace();
     test_trace_threads();
     test_late_console_host();
     test_may_refuse_messages();
     test_exited_during_walk();
-    test_reused_parent_pid(); /* last: it gives up this process's privileges */
+    test_reused_parent_pid();  /* late: it gives up this process's privileges */
+    test_root_under_another(); /* after it: with them, an elevated run could open the child */
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

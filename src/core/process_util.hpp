@@ -61,6 +61,19 @@ extern bool g_self_helper;
 /* True if the process is a 32-bit process running under WOW64 on 64-bit Windows. */
 bool process_is_wow64(void* process);
 
+/*
+ * Asks Windows whether `process` (a HANDLE with PROCESS_QUERY_LIMITED_INFORMATION) is critical: false, with `error`
+ * set, if it can't be told. IsProcessCritical; a variable only so that a unit test can have a critical process without
+ * one.
+ */
+extern bool (*g_query_critical)(void* process, bool& critical, std::uint32_t& error);
+
+/*
+ * Whether `process` must not be signaled without WK_FLAG_ALLOW_CRITICAL: it is critical, so its end crashes Windows, or
+ * that can't be told, with the query's error in `error` (0 otherwise). False for nullptr and for one that has exited.
+ */
+bool refused_as_critical(void* process, std::uint32_t& error);
+
 /* True if this process is running under WOW64. */
 bool self_is_wow64();
 

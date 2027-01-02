@@ -20,12 +20,12 @@ import java.util.function.Function;
  * }</pre>
  */
 public final class ProcessKiller {
-    /** This package's version, which the library it loads must have: "4.0.0-beta.26". */
-    public static final String VERSION = "4.0.0-beta.26";
+    /** This package's version, which the library it loads must have: "4.0.0-beta.27". */
+    public static final String VERSION = "4.0.0-beta.27";
 
     private ProcessKiller() {}
 
-    /** The loaded library's version, as written in its header: "4.0.0-beta.26". */
+    /** The loaded library's version, as written in its header: "4.0.0-beta.27". */
     public static String libraryVersion() {
         return WkNative.lib().wk_version_string();
     }
@@ -310,7 +310,8 @@ public final class ProcessKiller {
         }
         WkNative.Match m = new WkNative.Match();
         m.flags = (all ? WkNative.MATCH_ALL : 0)
-                | (match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0);
+                | (match.allowUnknownAncestors ? WkNative.MATCH_ALLOW_UNKNOWN_ANCESTORS : 0)
+                | (match.allowCritical ? WkNative.MATCH_ALLOW_CRITICAL : 0);
         m.port = match.port;
         m.name = searchText("name", match.name);
         m.path = searchText("path", match.path);

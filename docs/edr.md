@@ -40,8 +40,8 @@ Prefer a rule for the one detection that fired, for the files or programs that n
 **By hash.** This is the strictest rule, and it has to be renewed with each release. The release's `SHA256SUMS.txt` has the hashes of the downloads (the zips and packages), not of the programs inside. So check the zip first, then take the hashes of what you unpacked from it:
 
 ```powershell
-Get-FileHash windows-kill-4.0.0-beta.26-x64.zip    # must be the one in SHA256SUMS.txt
-Expand-Archive windows-kill-4.0.0-beta.26-x64.zip -DestinationPath unpacked
+Get-FileHash windows-kill-4.0.0-beta.27-x64.zip    # must be the one in SHA256SUMS.txt
+Expand-Archive windows-kill-4.0.0-beta.27-x64.zip -DestinationPath unpacked
 Get-ChildItem unpacked -Recurse -Include *.exe, *.dll | Get-FileHash    # the hashes to allow
 ```
 

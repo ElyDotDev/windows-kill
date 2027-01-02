@@ -120,7 +120,7 @@ Describe 'Send-ProcessSignal' {
         { Send-ProcessSignal 4294967292 SIGINT -ErrorAction Stop } | Should -Throw '*no such process*'
     }
 
-    It 'passes -AllowEndSession, -AllowThreadQuit, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode, -CloseEndsProcess and -HelperTimeout to the command line' {
+    It 'passes -AllowEndSession, -AllowThreadQuit, -AllowCritical, -BreakIfCtrlCIgnored, -EndBatchPrompt, -CtrlCExitCode, -CloseEndsProcess and -HelperTimeout to the command line' {
         # A stand-in for the CLI that records its arguments and prints its JSON (redirect first: "4>" would name a handle).
         $stub = Join-Path $TestDrive 'wk-stub.cmd'
         Set-Content $stub -Encoding Ascii -Value '@echo off', '> "%~dp0args.txt" echo %*', ('echo {"ok":true,"requested":true,"pid":4,"signal":"SIGTERM","method":"window","status":"requested",' +
@@ -137,6 +137,9 @@ Describe 'Send-ProcessSignal' {
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-thread-quit'
                 Send-ProcessSignal 4 SIGTERM -AllowThreadQuit | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-thread-quit'
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--allow-critical'
+                Send-ProcessSignal 4 SIGTERM -AllowCritical | Out-Null
+                Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--allow-critical'
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Not -Match '--break-if-ctrl-c-ignored'
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored | Out-Null
                 Get-Content (Join-Path (Split-Path $stub) 'args.txt') | Should -Match '--break-if-ctrl-c-ignored'
@@ -179,6 +182,28 @@ Describe 'Send-ProcessSignal' {
                 $script:Exe = $failed
                 Send-ProcessSignal 4 SIGINT -BreakIfCtrlCIgnored -ErrorAction SilentlyContinue 3>&1 | Out-String |
                     Should -Not -Match 'ignores Ctrl\+C'
+            } finally {
+                $script:Exe = $saved
+            }
+        }
+    }
+
+    It 'keeps the Windows error of a tree or search refused as whether a process is critical is not known' {
+        $tree = Join-Path $TestDrive 'wk-tree-refused.cmd'
+        Set-Content $tree -Encoding Ascii -Value '@echo off', 'echo {"ok":false,"list_status":"protected-match","pid":4,"signal":"SIGINT","unopened":0,"win32_error":5,"processes":[]}', 'exit /b 9'
+        $search = Join-Path $TestDrive 'wk-search-refused.cmd'
+        Set-Content $search -Encoding Ascii -Value '@echo off', 'echo {"list_status":"protected-match","signal":"SIGINT","unopened":0,"win32_error":null,"matches":[],"results":[],"ok":false}', 'exit /b 9'
+        InModuleScope WindowsKill -Parameters @{ tree = $tree; search = $search } {
+            $saved = $script:Exe
+            try {
+                $script:Exe = $tree
+                Send-ProcessSignal 4 SIGINT -Tree -ErrorAction SilentlyContinue -ErrorVariable err
+                $err[0].TargetObject.Win32Error | Should -Be 5
+                $err[0].Exception.NativeErrorCode | Should -Be 5
+                $script:Exe = $search # null: not known
+                Send-ProcessSignal -Name a.exe -Signal SIGINT -ErrorAction SilentlyContinue -ErrorVariable err
+                $err[0].TargetObject.Win32Error | Should -BeNullOrEmpty
+                $err[0].Exception.NativeErrorCode | Should -Be 0
             } finally {
                 $script:Exe = $saved
             }

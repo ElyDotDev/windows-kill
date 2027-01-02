@@ -4,6 +4,8 @@ windows-kill sends what Windows has: Ctrl+C, Ctrl+Break, the console close event
 
 The short version: **`SIGINT` (Ctrl+C) is the one every runtime treats as "stop gracefully".** It runs Python's `KeyboardInterrupt` and `atexit`, .NET's `CancelKeyPress`, Go's `signal.Notify`, Java's shutdown hooks, and PowerShell's `finally` and `clean` blocks. Use the others when the target ignores Ctrl+C (see [Ctrl+C that seems to do nothing](../README.md#ctrlc-that-seems-to-do-nothing)) or listens for something else.
 
+**A critical system process gets none of them.** Since 4.0.0-beta.27, a process whose end crashes Windows (`csrss.exe`, `wininit.exe`) is refused for every signal, `SIGINT` included, unless you allow it (`--allow-critical`, `WK_FLAG_ALLOW_CRITICAL`): any of them ends a program that doesn't handle it. See [security](security.md#what-you-can-expect).
+
 ## Signal numbers
 
 The rule: a number is Windows' own where its C runtime has one (2, 15 and 21, as in Node.js and Python), otherwise POSIX's (9). Signals only windows-kill has take numbers from its own range, 0x100 to 0x1FF, which is reserved for them. 1, 3 and 6 never get a meaning other than POSIX's `SIGHUP`, `SIGQUIT` and `SIGABRT`. Elsewhere 21 is another signal (`SIGTTIN` on macOS and most Linux), so a number from there is best passed on by name. The command line takes these numbers (`-2`, `-9`, `-15`, `-21`) and the names, as POSIX `kill` does: in any case, with or without `SIG` (`-SIGINT`, `-INT`, `-int`), and after `-s` (`-s INT`, `-s SIGINT`, `-s 0`). Like POSIX's `-s`, which takes a name or 0, `-s` refuses a number: `-s 21` says to write `-21`. Each package takes its own names (see its README).
