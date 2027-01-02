@@ -1729,7 +1729,7 @@ def test_a_critical_process_in_a_later_tree_stops_every_send(
         return 10 if critical & set(pids) else 0  # WK_ERR_PROTECTED_MATCH
 
     def stand_in(pid: int, *args: Any, **options: Any) -> wk.KillTreeResult:
-        if not options["allow_critical"]:
+        if not options.get("allow_critical"):
             assert {1008, 1012, 1020, 1024} <= held, "held while the trees are signaled"
         sent.append(pid)
         return a_tree("ok", 0, an_entry(pid=pid))
@@ -1984,6 +1984,8 @@ def test_the_command_checks_or_sends_a_tree_to_each_match(
 
     monkeypatch.setattr(cli, "_find", find)
     monkeypatch.setattr(_native, "process_details", details)
+    monkeypatch.setattr(_native, "open_descendants", lambda root: (0, [], 0))
+    monkeypatch.setattr(_native, "check_not_protected", lambda pids, allow_unknown, allow_critical: 0)
     monkeypatch.setattr(cli, "kill_tree", tree)
     assert main(["-0", "--name=a.exe"]) == 9, "several, without --all"
     assert capsys.readouterr().err == "Error: 2 processes match: 8 12. Nothing was sent: --all signals all of them.\n"

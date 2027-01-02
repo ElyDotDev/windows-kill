@@ -17,6 +17,8 @@
 
 #if defined(_WIN32)
 #  include "../src/core/process_util.hpp" // g_query_critical
+
+#  include <io.h>
 #endif
 
 /* parse_ms with --wait's limits (0 to an hour), then with --helper-timeout's (from 1). Returns how many were wrong. */
@@ -245,7 +247,9 @@ int check_trees_critical() {
         for (const uint32_t critical : children) {
             g_critical_pid = critical;
             for (const Search* by : {static_cast<const Search*>(&search), static_cast<const Search*>(nullptr)}) {
-                std::rewind(stdin);
+                if (std::fseek(stdin, 0, SEEK_SET) != 0) {
+                    return 5;
+                }
                 const int code = run_many(by, true, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS, how);
                 if (code != kRefused || running() != 4) {
                     std::printf("code %d, %d running\n", code, running());
