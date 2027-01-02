@@ -722,6 +722,12 @@ def _run_escalate(
             _report_escalated(row, steps, several)
         elif children and entry.status == "no-such-process":
             print(f"Error: process {entry.pid} has no child processes, or doesn't exist.", file=sys.stderr)
+        elif len(pids) > 1 and entry.status == "protected-match":  # which one isn't known
+            print(
+                f"Error: nothing was sent to {entry.pid}: one of the processes, or of their trees, is or may be "
+                "critical to Windows. --allow-critical signals it all the same.",
+                file=sys.stderr,
+            )
         elif (tree or children) and entry.status == "protected-match":
             print(
                 f"Error: the tree of {entry.pid} has {_critical_text(entry.win32_error)}. Nothing was sent: "

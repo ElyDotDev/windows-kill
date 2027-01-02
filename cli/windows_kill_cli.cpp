@@ -1706,6 +1706,11 @@ int run_escalate(const std::vector<uint32_t>& pids, const std::vector<void*>& fo
         if (!g_json && how.children && r.status == WK_ERR_NO_SUCH_PROCESS) {
             std::fprintf(stderr, "Error: process %lu has no child processes, or doesn't exist.\n",
                          static_cast<unsigned long>(r.pid));
+        } else if (!g_json && pids.size() > 1 && r.status == WK_ERR_PROTECTED_MATCH) { /* which one isn't known */
+            std::fprintf(stderr,
+                         "Error: nothing was sent to %lu: one of the processes, or of their trees, is or may be "
+                         "critical to Windows. --allow-critical signals it all the same.\n",
+                         static_cast<unsigned long>(r.pid));
         } else if (!g_json && tree) {
             print_tree_error(static_cast<unsigned long>(r.pid), r.status, r.win32_error);
         } else if (!g_json) {

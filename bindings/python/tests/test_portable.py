@@ -1739,6 +1739,18 @@ def test_the_command_names_a_critical_process_in_a_tree(
     assert "--allow-critical signals it all the same" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("pids", "said"), [([8], "the tree of 8 has a critical"), ([8, 12], "nothing was sent to 12")])
+def test_an_escalation_blames_no_process_it_cannot_tell(
+    pids: list[int], said: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    refused = [an_entry(pid=pid, ok=False, status="protected-match") for pid in pids]
+    monkeypatch.setattr(cli, "_escalate", lambda *args: (refused, [], 0))
+    assert cli._run_escalate(pids, [], [("SIGINT", 0)], True, False, {}, False, len(pids) > 1, False) == 9
+    err = capsys.readouterr().err
+    assert said in err
+    assert ("the tree of" in err) == (len(pids) == 1)
+
+
 class HeldProcess:
     def __init__(self, pid: int) -> None:
         self.pid: int | None = pid
