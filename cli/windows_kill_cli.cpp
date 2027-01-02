@@ -1839,6 +1839,36 @@ bool read_stdin_pids(std::vector<uint32_t>& out) {
 }
 
 /*
+ * Before the first of several trees is signaled: WK_ERR_PROTECTED_MATCH if a process in any of them is critical, or why
+ * one couldn't be listed. `handles`: a search's matches, or nullptr for a PID that is opened here. What it opens goes
+ * to `held`: kept until the last send, so that no PID checked here can be reused.
+ */
+wk_status check_trees(const std::vector<uint32_t>& pids, const std::vector<void*>& handles, uint32_t match_flags,
+                      std::vector<void*>& held) {
+    std::vector<uint32_t> listed;
+    for (std::size_t i = 0; i < pids.size(); ++i) {
+        void* root = handles[i];
+        if (root == nullptr) {
+            if (wk_open_process(pids[i], &root, nullptr) != WK_OK || root == nullptr) {
+                continue; /* nothing can be sent to it either: its send says why */
+            }
+            held.push_back(root);
+        }
+        const std::size_t before = held.size();
+        const wk_status status = open_all(held, [&](void** slots, uint32_t capacity, uint32_t* count) {
+            return wk_open_descendants_handle(root, slots, capacity, count, nullptr);
+        });
+        if (status != WK_OK) {
+            return status;
+        }
+        for (std::size_t k = before; k < held.size(); ++k) {
+            listed.push_back(GetProcessId(static_cast<HANDLE>(held[k])));
+        }
+    }
+    return wk_check_not_protected(listed.data(), static_cast<uint32_t>(listed.size()), match_flags);
+}
+
+/*
  * A search or PIDs from stdin: the processes, then the signal to each, as to one PID, through the handle the search
  * holds. `match_flags`: WK_MATCH_ALLOW_*. Returns the exit code: as --tree's, the first failure's (--ok-if-missing: of
  * those that aren't a missing process), or 0. --json's "ok" doesn't depend on --ok-if-missing.
@@ -1851,6 +1881,8 @@ int run_many(const Search* search, bool all, uint32_t match_flags, const Sending
         wk_close_handles(list->data(), static_cast<uint32_t>(list->size()));
     };
     const std::unique_ptr<std::vector<void*>, decltype(close_all)> closer(&handles, close_all);
+    std::vector<void*> in_trees;
+    const std::unique_ptr<std::vector<void*>, decltype(close_all)> trees_closer(&in_trees, close_all);
     std::unique_ptr<wk_process_result, decltype(&wk_free_results)> sent(nullptr, &wk_free_results);
     bool sent_ok = true; /* the library's wk_tree_result.ok for a search's send */
     if (search == nullptr) {
@@ -1946,6 +1978,14 @@ int run_many(const Search* search, bool all, uint32_t match_flags, const Sending
                 std::fprintf(stderr, "Error: no process matches.\n");
             }
             return code;
+        }
+    }
+    /* Each tree is its own call below, which checks only itself; --escalate is one call for all of them. */
+    if (how.sig != 0 && (how.tree || how.children) && how.steps.empty() &&
+        (match_flags & WK_MATCH_ALLOW_CRITICAL) == 0) {
+        const wk_status checked = check_trees(pids, handles, match_flags, in_trees);
+        if (checked != WK_OK) {
+            return refuse(checked, how.sig);
         }
     }
 

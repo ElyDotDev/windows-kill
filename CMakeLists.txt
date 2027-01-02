@@ -301,6 +301,8 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_text_escalate_failed COMMAND wk_cli_text_test escalate x y z json failed)
         set_tests_properties(cli_text_escalate_failed PROPERTIES PASS_REGULAR_EXPRESSION
             "\"pid\":4320,[^{]*\"status\":\"invalid-argument\",[^{]*{[^{]*\"pid\":4294967292,[^{]*\"status\":\"no-such-process\",[^{]*{[^{]*\"pid\":4324,[^{]*\"status\":\"invalid-argument\",[^{]*\"ok\":false}[\r\n]+code 2")
+        add_test(NAME cli_trees_critical COMMAND wk_cli_text_test trees)
+        set_tests_properties(cli_trees_critical PROPERTIES TIMEOUT 120)
     endif()
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)

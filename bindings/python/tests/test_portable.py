@@ -1698,6 +1698,74 @@ def test_allow_critical_reaches_the_search_and_the_send(
     assert main(["--service=x", "--allow-critical"]) == 1
 
 
+@pytest.mark.parametrize("flag", ["--tree", "--descendants-only"])
+@pytest.mark.parametrize("by", ["--name=a.exe", "-"])
+def test_a_critical_process_in_a_later_tree_stops_every_send(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], by: str, flag: str
+) -> None:
+    """A search or - with a tree: every tree is listed and checked before the first send, and held until the last."""
+    held: set[int] = set()
+    critical = {24}
+    sent: list[object] = []
+    below = {1008: [(12, 1012)], 1020: [(24, 1024)]}
+    listing = {"status": 0}
+
+    def hold(*processes: tuple[int, int]) -> list[tuple[int, int]]:
+        held.update(handle for _, handle in processes)
+        return list(processes)
+
+    def find(**search: Any) -> tuple[str, list[Any], int]:
+        return "ok", [wk.MatchedProcess(*one) for one in hold((8, 1008), (20, 1020))], 0
+
+    def open_process(pid: int) -> tuple[_native.Outcome, int]:
+        if pid == 16:  # exited: its send says so
+            return _native.Outcome(pid=pid, status=2), 0
+        return _native.Outcome(pid=pid), hold((pid, 1000 + pid))[0][1]
+
+    def open_descendants(root: int) -> tuple[int, list[tuple[int, int]], int]:
+        return (listing["status"], [], 0) if listing["status"] else (0, hold(*below[root]), 0)
+
+    def check(pids: list[int], allow_unknown: bool, allow_critical: bool) -> int:
+        return 10 if critical & set(pids) else 0  # WK_ERR_PROTECTED_MATCH
+
+    def stand_in(pid: int, *args: Any, **options: Any) -> wk.KillTreeResult:
+        if not options["allow_critical"]:
+            assert {1008, 1012, 1020, 1024} <= held, "held while the trees are signaled"
+        sent.append(pid)
+        return a_tree("ok", 0, an_entry(pid=pid))
+
+    monkeypatch.setattr(cli, "_find", find)
+    monkeypatch.setattr(cli, "kill_tree", stand_in)
+    monkeypatch.setattr(_native, "open_process", open_process)
+    monkeypatch.setattr(_native, "open_descendants", open_descendants)
+    monkeypatch.setattr(_native, "check_not_protected", check)
+    monkeypatch.setattr(_native, "close_handle", held.remove)
+    extra = ["--all"] if by != "-" else []
+
+    def command(*args: str) -> int:
+        stdin(monkeypatch, b"8 16 20" if by == "-" else b"")
+        code = main(["-SIGINT", flag, by, *extra, *args])
+        assert not held, "every handle is closed"
+        return code
+
+    assert command() == 9
+    assert "critical system process" in capsys.readouterr().err
+    assert command("--json") == 9
+    assert json.loads(capsys.readouterr().out)["list_status"] == "protected-match"
+    assert sent == []
+    everyone = [8, 16, 20] if by == "-" else [8, 20]
+    assert command("--allow-critical") == 0
+    assert sent == everyone
+    sent.clear()
+    critical.clear()
+    assert command() == 0
+    assert sent == everyone
+    sent.clear()
+    listing["status"] = 6  # a tree that can't be listed can't be checked
+    assert command() != 0
+    assert sent == []
+
+
 @pytest.mark.parametrize("win32_error", [0, 5])
 def test_a_critical_process_is_named_in_the_errors(win32_error: int) -> None:
     """What kill(), kill_tree() and the command say of one refused for want of allow_critical; 5: it can't be told."""

@@ -1077,6 +1077,25 @@ def _send_found(
     return _send_matching(request, {**search, "port": _check_search(**search)}, all_matches, allow_unknown)
 
 
+def _check_trees(pids: list[int], found: list[MatchedProcess], allow_unknown: bool, held: list[MatchedProcess]) -> str:
+    """Before the first of several trees is signaled: "protected-match" if a process in any of them is critical, or why
+    one couldn't be listed. `found`: a search's matches; else each PID is opened here. What it opens goes to `held`:
+    kept until the last send, so that no PID checked here can be reused."""
+    listed: list[int] = []
+    for i, pid in enumerate(pids):
+        root = found[i]._handle if found else _native.open_process(pid)[1]
+        if not root:
+            continue  # nothing can be sent to it either: its send says why
+        if not found:
+            held.append(MatchedProcess(pid, root))
+        status, below, _ = _native.open_descendants(root)
+        held += [MatchedProcess(child, handle) for child, handle in below]
+        if status != _native.WK_OK:
+            return _status_name(status)
+        listed += [child for child, _ in below]
+    return _status_name(_native.check_not_protected(listed, allow_unknown, False))
+
+
 def _run_many(
     search: dict[str, Any] | None,
     all_matches: bool,
@@ -1097,6 +1116,7 @@ def _run_many(
     --json's "ok" doesn't depend on --ok-if-missing."""
     allow_critical = bool(options.get("allow_critical"))
     found: list[MatchedProcess] = []
+    in_trees: list[MatchedProcess] = []
     sent: KillTreeResult | None = None
     unopened = 0
     try:
@@ -1139,6 +1159,11 @@ def _run_many(
             else:
                 print("Error: no process matches.", file=sys.stderr)
             return _unless_missing(_exit_code(listed), ok_if_missing)
+        # Each tree is its own call below, which checks only itself; --escalate is one call for all of them.
+        if sig != "0" and (tree or children) and not steps and not allow_critical:
+            checked = _check_trees(pids, found, allow_unknown, in_trees)
+            if checked != "ok":
+                return _refuse(checked, sig, as_json)
 
         code = 0
         all_done = True
@@ -1181,7 +1206,7 @@ def _run_many(
             print(_search_json("ok", sig, unopened, pids, results, code == 0 and all_done))
         return code
     finally:
-        for process in found:
+        for process in found + in_trees:
             process.close()
 
 
