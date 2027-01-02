@@ -31,7 +31,7 @@ The package has no install script, so npm 12, which blocks install scripts by de
 - **Windows 10 / Server 2016** or newer: x64, ia32 (32-bit) and ARM64. On Linux and macOS it uses `process.kill`. On ARM64 Windows, an x64 Node.js or Electron (running emulated) reaches a native ARM64 console program only through the helper method: `SIGINT` and `SIGBREAK` work if it has a console, and `SIGCLOSE`, `SIGSHUTDOWN` and a `SIGTERM` to a console program without a window don't. It is the same the other way round, from an ARM64 build to x64 and 32-bit programs, so use the build of the target's architecture.
 - Everything comes prebuilt in the package: nothing compiles and nothing downloads. One build works on every Node.js version and in Electron.
 
-4.x is in beta under the `next` tag, and `latest` stays on 0.3.4 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/CHANGELOG.md).
+4.x is in beta under the `next` tag, and `latest` stays on 0.3.4 until 4.0.0 is out. Coming from 0.3? Your code keeps working; see [Upgrading from 0.3](#upgrading-from-03). What's new is in the [changelog](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/CHANGELOG.md).
 
 ## Usage
 
@@ -76,7 +76,7 @@ npm exec -- windows-kill@next -SIGINT 1234
 - `npm exec windows-kill -SIGINT 1234` doesn't work: npm takes `-SIGINT` for itself. Use `npx`, or `npm exec --` as above.
 - In PowerShell, quote a list: `windows-kill '--method=helper,kernel32' -SIGINT 1234`. Without the quotes, npm's PowerShell wrapper passes `helper kernel32`, and the command refuses it.
 - The command has your Node.js's architecture, not the machine's. An x64 Node.js on ARM64 Windows has the limits in [Install](#install), and a 32-bit Node.js can't reach 64-bit programs as a 64-bit one can ([how it works](https://github.com/ElyDotDev/windows-kill#how-it-works)).
-- It turns on the debug privilege, as `windows-kill.exe` does (the package's functions don't). Don't run it from an elevated prompt: npm's folders, which it runs from, can be changed by any program of yours. For elevated use, run `windows-kill.exe` from the release zip or Chocolatey ([security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/docs/security.md)).
+- It turns on the debug privilege, as `windows-kill.exe` does (the package's functions don't). Don't run it from an elevated prompt: npm's folders, which it runs from, can be changed by any program of yours. For elevated use, run `windows-kill.exe` from the release zip or Chocolatey ([security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/docs/security.md)).
 - An argument with the character U+FFFD is refused (exit code 1), which `windows-kill.exe` takes: Node.js turns an argument that isn't valid UTF-16 into U+FFFD before the command sees it, so the two can't be told apart, and either could name another service.
 - On Linux and macOS it says `windows-kill: this command works on Windows only. Here, use kill.` and exits with 1.
 
@@ -117,7 +117,7 @@ Off Windows, every signal `process.kill` accepts.
 
 > **Ctrl+C that does nothing?** A process started in a new process group without a console of its own ignores Ctrl+C unless it turns it back on, even though the send succeeds. That includes Node's `spawn` with `detached: true`, and anything such a process starts. The result's `ctrlCIgnored` is then true (when it can be read). Send `SIGBREAK` to those, or pass `breakIfCtrlCIgnored: true` to have it sent in that case.
 
-> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `forceAfter` and `killTree` send it nothing and report `permission` (`EPERM`); in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/docs/security.md#what-you-can-expect).
+> A process that lets itself be queried but not waited on (it refuses `SYNCHRONIZE`) gets a plain `kill`, but `wait`, `forceAfter` and `killTree` send it nothing and report `permission` (`EPERM`); in a tree, such a descendant is counted in `unopened` and not signaled. Your process with the debug privilege turned on is never refused this way. See [Security](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/docs/security.md#what-you-can-expect).
 
 ### Options
 
@@ -194,7 +194,7 @@ On Windows, an install whose addon can't be used gives a plain `Error` at the fi
 
 ### Process trees
 
-`killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `forceAfter`), it is ended too (since 4.0.0-beta.22). It then comes after the given process in `processes`, with the method `'terminate'`. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). Windows only: elsewhere it rejects with `ENOTSUP`, or with `EINVAL` for a signal that Windows doesn't have.
+`killTree` is for a program started through `cmd /c`, `npm run` or a watcher, where the PID you have is the wrapper's. It signals the process and its descendants, each on its own, deepest first and the given process last. While it works it holds every process open, so a PID reused meanwhile is never signaled. A process that exits before its turn counts as done. A process started after the listing isn't signaled, but when its parent is ended by force (`SIGKILL` or `forceAfter`), it is ended too (since 4.0.0-beta.22). It then comes after the given process in `processes`, with the method `'terminate'`. Under Git Bash, MSYS2 or Cygwin it misses what bash started through `sh`, a script or another MSYS program, such as npm's `npm`: [what to do](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/docs/recipes.md#a-tree-started-from-git-bash-msys2-or-cygwin). Windows only: elsewhere it rejects with `ENOTSUP`, or with `EINVAL` for a signal that Windows doesn't have.
 
 A `cmd.exe` running a batch file (`cmd /c`, `npm.cmd`) is skipped for `SIGINT` and `SIGBREAK`. Signaled, it would ask "Terminate batch job (Y/N)?" and wait for an answer; left alone, it goes on when its children exit, and may not exit itself. Its entry has `skipped: true`. It asks all the same when a child of it ends by Ctrl+C (exit code 0xC000013A, as Node.js without a `SIGINT` listener does), and waits. With `endBatchPrompt: true` (trees only, as `descendantsOnly`), `killTree` then ends it, watched for within `wait` or for 5 seconds without it, and its entry has `forced: true`. It's off by default: an interactive `cmd.exe` looks the same, and would be closed instead of going back to its prompt.
 
@@ -261,7 +261,7 @@ The package carries the [windows-kill](https://github.com/ElyDotDev/windows-kill
 - **Where that can't work,** a helper attaches to the target's console instead. It does that only when the target is alone on that console, or with `allowConsoleWide`.
 - **SIGTERM** posts `WM_CLOSE` to the program's windows, or sends the console close event to a console program without one. **SIGKILL** calls TerminateProcess.
 
-The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/include/windows_kill.h) describe the methods and their limits.
+The library's [README](https://github.com/ElyDotDev/windows-kill#readme) and [header](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/include/windows_kill.h) describe the methods and their limits.
 
 ## Upgrading from 0.3
 
@@ -294,7 +294,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 ## Security
 
-Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/SECURITY.md).
+Please report vulnerabilities privately: see [SECURITY.md](https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/SECURITY.md).
 
 ## License
 

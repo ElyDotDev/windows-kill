@@ -54,11 +54,11 @@ extern "C" {
 #define WK_VERSION_PATCH 0
 #define WK_VERSION ((WK_VERSION_MAJOR << 16) | (WK_VERSION_MINOR << 8) | WK_VERSION_PATCH)
 /*
- * Pre-release label: "beta.26" makes this 4.0.0-beta.26; "" for a release. Shown by the CLI and in the
+ * Pre-release label: "beta.27" makes this 4.0.0-beta.27; "" for a release. Shown by the CLI and in the
  * version resources. WK_VERSION and wk_version() carry the numbers only; wk_version_string() has the
  * label too.
  */
-#define WK_VERSION_PRERELEASE "beta.26"
+#define WK_VERSION_PRERELEASE "beta.27"
 
 /*
  * Compatibility within 4.x. The ABI (function signatures, struct layouts, the values below) is fixed
@@ -603,7 +603,7 @@ WK_API int32_t WK_CALL wk_exit_code(wk_status status);
 WK_API uint32_t WK_CALL wk_version(void);
 
 /*
- * The library's full version as text, with its pre-release label: "4.0.0-beta.26", or "4.0.0" for a
+ * The library's full version as text, with its pre-release label: "4.0.0-beta.27", or "4.0.0" for a
  * release, so a program can tell a beta from the release it precedes. Static, never NULL. Added in
  * 4.0.0-beta.3.
  */

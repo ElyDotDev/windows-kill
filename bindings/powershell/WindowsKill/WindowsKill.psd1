@@ -14,11 +14,11 @@
     AliasesToExport      = @()
     PrivateData          = @{
         PSData = @{
-            Prerelease   = 'beta26'
+            Prerelease   = 'beta27'
             Tags         = @('Windows', 'signal', 'Ctrl-C', 'CtrlC', 'Ctrl-Break', 'SIGINT', 'SIGTERM', 'kill', 'process', 'process-tree', 'taskkill', 'terminate', 'graceful', 'graceful-shutdown', 'GenerateConsoleCtrlEvent', 'PSEdition_Desktop', 'PSEdition_Core')
-            LicenseUri   = 'https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/LICENSE'
+            LicenseUri   = 'https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/LICENSE'
             ProjectUri   = 'https://github.com/ElyDotDev/windows-kill'
-            ReleaseNotes = 'https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/CHANGELOG.md'
+            ReleaseNotes = 'https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/CHANGELOG.md'
         }
     }
 }

@@ -25,7 +25,7 @@ A build provenance attestation is a signed statement, in GitHub's attestation st
 | npm | `windows-kill-<version>.tgz` | The release, or npm (`npm pack windows-kill@<version>`): the same file. |
 | Python | each `.whl` | The release, or PyPI (`pip download windows-kill==<version> --no-deps`): the same files. |
 | .NET | `WindowsKill.<version>.nupkg` | The release. nuget.org adds its own repository signature to each package, so its copy is not the attested file; its files inside are. |
-| PowerShell | `windows-kill-powershell-<version>.nupkg` | The release: the file uploaded to the PowerShell Gallery, which names it `WindowsKill.<version>.nupkg` (4.0.0-beta26 for 4.0.0-beta.26). |
+| PowerShell | `windows-kill-powershell-<version>.nupkg` | The release: the file uploaded to the PowerShell Gallery, which names it `WindowsKill.<version>.nupkg` (4.0.0-beta27 for 4.0.0-beta.27). |
 | Rust | `windows-kill-<version>.crate` | crates.io: `https://static.crates.io/crates/windows-kill/windows-kill-<version>.crate`. The release checks that crates.io's checksum for it, which Cargo checks each download against, is the attested crate's. |
 | Java | `windows-kill-<version>.jar`, `-sources.jar`, `-javadoc.jar` and `.pom` | Maven Central: `https://repo1.maven.org/maven2/io/github/elydotdev/windows-kill/<version>/`. |
 | Go | the module zip and its `.ziphash` | `go mod download -json github.com/ElyDotDev/windows-kill/bindings/go/v4@v<version>` prints the zip's path (`Zip`); the `.ziphash` is next to it. |

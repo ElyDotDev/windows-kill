@@ -33,10 +33,10 @@ classifiers = [
 windows-kill = "windows_kill.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.26/bindings/python#readme"
+Homepage = "https://github.com/ElyDotDev/windows-kill/tree/v4.0.0-beta.27/bindings/python#readme"
 Source = "https://github.com/ElyDotDev/windows-kill"
 Issues = "https://github.com/ElyDotDev/windows-kill/issues"
-Changelog = "https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.26/CHANGELOG.md"
+Changelog = "https://github.com/ElyDotDev/windows-kill/blob/v4.0.0-beta.27/CHANGELOG.md"
 
 [dependency-groups]
 # To build and test a wheel (the Windows CI jobs install only these). hatchling: as in [build-system], here so
