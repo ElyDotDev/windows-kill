@@ -911,6 +911,7 @@ class ProcessKillerTest {
             signaled.sort(null);
             assertEquals(ids, signaled);
             assertTrue(ProcessKiller.find(match).isEmpty());
+            assertTrue(ProcessKiller.find(match.allowCritical(true)).isEmpty()); // a flag the library knows
             WindowsKillException none =
                     assertThrows(WindowsKillException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
             assertEquals(KillStatus.NO_SUCH_PROCESS, none.status());

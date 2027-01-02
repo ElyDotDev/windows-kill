@@ -2064,6 +2064,23 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::NoSuchProcess);
         assert!(err.to_string().contains("pid 2147483632"), "{err}");
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn match_options_become_the_library_flags() {
+        let flags = |m: &Match, all| raw_match(m, all, &mut Default::default()).unwrap().flags;
+        let m = Match::new().name("a.exe");
+        assert_eq!(flags(&m, false), 0);
+        assert_eq!(
+            flags(&m.clone().allow_unknown_ancestors(true), false),
+            sys::WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+        );
+        assert_eq!(
+            flags(&m.allow_critical(true), true),
+            sys::WK_MATCH_ALL | sys::WK_MATCH_ALLOW_CRITICAL
+        );
+    }
+
     #[test]
     fn stop_service_checks_the_name() {
         for name in ["", "a\0b"] {
