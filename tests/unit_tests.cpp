@@ -1432,8 +1432,9 @@ void test_sigkill_without_flag() {
 /*
  * Starts this test as a sleeping target (--target) whose process object carries `sddl`, so opens of
  * it by PID get only what that DACL grants. The handle from CreateProcess still has full access.
+ * `parent`: the process it is a child of, instead of this one.
  */
-bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child) {
+bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child, HANDLE parent = nullptr) {
     wchar_t path[MAX_PATH];
     if (GetModuleFileNameW(nullptr, path, MAX_PATH) == 0) {
         return false;
@@ -1443,15 +1444,28 @@ bool start_locked_target(const wchar_t* sddl, PROCESS_INFORMATION& child) {
         return false;
     }
     SECURITY_ATTRIBUTES locked{sizeof(locked), sd, FALSE};
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<unsigned char> list(size);
+    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list.data());
     wchar_t command[] = L"wk_unit_tests --target";
+    const BOOL listed = InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size);
     const BOOL started =
-        CreateProcessW(path, command, &locked, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child);
+        listed &&
+        (parent == nullptr ||
+         UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent,
+                                   sizeof(parent), nullptr, nullptr)) &&
+        CreateProcessW(path, command, &locked, nullptr, FALSE, CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                       nullptr, &startup.StartupInfo, &child);
     LocalFree(sd);
     if (!started) {
         std::fprintf(stderr, "could not start a locked target: %lu\n", GetLastError());
         ++failures;
+    }
+    if (listed) {
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
     }
     return started != FALSE;
 }
@@ -2446,6 +2460,43 @@ void test_reused_parent_pid() {
               ERROR_NOT_ENOUGH_MEMORY);
     }
     for (PROCESS_INFORMATION* process : {&older, &parent, &child, &newer}) {
+        if (process->hProcess != nullptr) {
+            end_target(*process);
+        }
+    }
+#endif
+}
+
+/*
+ * wk_escalate on the trees of a process and of its child, which can't be opened by its PID: signaled through the
+ * caller's handle, so not counted in unopened. With WK_TREE_DESCENDANTS_ONLY it isn't signaled, and counts.
+ */
+void test_root_under_another() {
+#if defined(_WIN32)
+    PROCESS_INFORMATION parent{};
+    PROCESS_INFORMATION child{};
+    if (start_locked_target(L"D:(A;;GA;;;WD)", parent) && start_locked_target(L"D:", child, parent.hProcess)) {
+        CHECK(!opens_everything(child.dwProcessId));
+        /* The parent twice: what its two walks can't open counts once. */
+        void* const roots[3] = {parent.hProcess, child.hProcess, parent.hProcess};
+        const wk_step step{WK_SIGKILL, 10000};
+        const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
+        wk_process_result* rows = nullptr;
+        wk_tree_result t{};
+        t.struct_size = sizeof(t);
+        CHECK(wk_escalate(roots, 3, &step, 1, &opts, WK_FOR_TREE, WK_TREE_DESCENDANTS_ONLY, nullptr, &rows, &t) ==
+              WK_OK);
+        CHECK(t.count == 0 && t.unopened == 1 && t.ok == 0);
+        CHECK(WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT);
+        wk_free_results(rows);
+
+        t = {};
+        t.struct_size = sizeof(t);
+        CHECK(wk_escalate(roots, 3, &step, 1, &opts, WK_FOR_TREE, 0, nullptr, &rows, &t) == WK_OK);
+        CHECK(t.count == 2 && t.unopened == 0 && t.ok == 1);
+        wk_free_results(rows);
+    }
+    for (PROCESS_INFORMATION* process : {&child, &parent}) {
         if (process->hProcess != nullptr) {
             end_target(*process);
         }
@@ -3668,7 +3719,8 @@ int main(int argc, char** argv) {
     test_late_console_host();
     test_may_refuse_messages();
     test_exited_during_walk();
-    test_reused_parent_pid(); /* last: it gives up this process's privileges */
+    test_reused_parent_pid();  /* late: it gives up this process's privileges */
+    test_root_under_another(); /* after it: with them, an elevated run could open the child */
 
     if (failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);

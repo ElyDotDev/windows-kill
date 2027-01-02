@@ -401,6 +401,14 @@ wk_status list_group(std::span<const HANDLE> roots, bool tree, std::uint32_t tre
         }
         return place->second;
     };
+    const bool descendants_only = (tree_flags & WK_TREE_DESCENDANTS_ONLY) != 0;
+    /* A root that a walk of another root's tree couldn't open by its PID: signaled all the same, through the caller's
+       handle. That was held before the walk, so the PID is no other process's. */
+    const auto sent_as_root = [&](DWORD pid) {
+        return !descendants_only && std::any_of(roots.begin(), roots.end(), [&](HANDLE root) {
+            return GetProcessId(root) == pid;
+        });
+    };
     for (const HANDLE root : roots) {
         if (!tree) {
             add(root, false, false);
@@ -409,7 +417,7 @@ wk_status list_group(std::span<const HANDLE> roots, bool tree, std::uint32_t tre
         wk::core::Tree& found = g.trees.emplace_back();
         const wk_status listed = wk::core::walk_tree(root, found);
         for (const std::uint32_t pid : found.unopened) {
-            if (std::find(g.unopened.begin(), g.unopened.end(), pid) == g.unopened.end()) {
+            if (!sent_as_root(pid) && std::find(g.unopened.begin(), g.unopened.end(), pid) == g.unopened.end()) {
                 g.unopened.push_back(pid);
             }
         }
@@ -421,7 +429,7 @@ wk_status list_group(std::span<const HANDLE> roots, bool tree, std::uint32_t tre
         for (std::size_t i = 0; i < found.handles.size(); ++i) {
             at.push_back(add(found.handles[i], found.shell_with_children[i], found.untracked_children[i]));
         }
-        const std::size_t own = (tree_flags & WK_TREE_DESCENDANTS_ONLY) != 0
+        const std::size_t own = descendants_only
                                     ? wk::core::Tree::kTarget
                                     : add(root, found.root_shell_with_children, found.root_untracked_children);
         for (std::size_t i = 0; i < at.size(); ++i) {
@@ -677,6 +685,11 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
             }
         }
         while (!pending.empty() && !cancelled) {
+            /* Before the look at each cmd.exe, so that one follows the last exit waited for. */
+            const bool over = std::all_of(waited.begin(), waited.end(), [&](std::size_t i) {
+                return not_waited_for(i) || WaitForSingleObject(targets[i], 0) == WAIT_OBJECT_0;
+            });
+            const std::size_t ended_before = ended.size();
             for (std::size_t k = pending.size(); k-- > 0;) {
                 const std::size_t i = pending[k];
                 bool running = false;
@@ -695,9 +708,8 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
                 pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(k));
             }
             const DWORD left = left_until(deadline);
-            if (pending.empty() || left == 0 || std::all_of(waited.begin(), waited.end(), [&](std::size_t i) {
-                    return not_waited_for(i) || WaitForSingleObject(targets[i], 0) == WAIT_OBJECT_0;
-                })) {
+            /* One ended just now may leave the cmd.exe that ran it at its own question: looked at once more. */
+            if (pending.empty() || left == 0 || (over && ended.size() == ended_before)) {
                 break;
             }
             cancelled = wait_for(targets[pending.front()], cancel, left < kPromptPollMs ? left : kPromptPollMs) ==

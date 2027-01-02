@@ -4,6 +4,10 @@
 
 Still a beta: details may change before 4.0.0.
 
+### Library
+- `wk_escalate` on trees no longer counts a process in `unopened` when it can't be opened by its PID but is signaled through a handle the caller passed. Before, `ok` was 0 though every process had exited.
+- `--escalate` with `--end-batch-prompt` (`WK_TREE_END_BATCH_PROMPT`) looks once more at a skipped `cmd.exe` after the last exit it waits for. Before, one could be left at "Terminate batch job (Y/N)?" if its last children exited just as the step ended.
+
 ## 4.0.0-beta.26
 
 Still a beta: details may change before 4.0.0.
