@@ -3279,6 +3279,11 @@ void test_critical_in_every_call() {
         m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
         CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
               entries == nullptr && t.count == 0);
+        CHECK(t.win32_error == 0);
+        g_query_error = 5; /* it can't be told of any: the result says why */
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
+              entries == nullptr && t.win32_error == 5);
+        g_query_error = 0;
         m.flags |= WK_MATCH_ALLOW_CRITICAL; /* without the send's flag it changes nothing: none is signaled */
         CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
               entries == nullptr && t.count == 0);
@@ -3294,6 +3299,9 @@ void test_critical_in_every_call() {
               t.ok == 1);
         wk_free_results(entries);
         CHECK(WaitForSingleObject(critical.hProcess, 0) == WAIT_OBJECT_0);
+        g_query_error = 5; /* one that has exited isn't refused, and leaves no error behind */
+        std::uint32_t error = 77;
+        CHECK(!wk::core::refused_as_critical(critical.hProcess, error) && error == 0);
     }
     for (PROCESS_INFORMATION* child : {&plain, &critical}) {
         if (child->hProcess != nullptr) {

@@ -28,9 +28,11 @@ bool valid_match(const wk_match* match, wk_match& out);
 /*
  * The search for a valid_match `match`: `found` gets the matches' handles, in the order found, and `unopened` the count
  * wk_open_matching gives. More than one without WK_MATCH_ALL is WK_ERR_SEVERAL_MATCHES, with `found` still filled;
- * any other error leaves both empty. Throws std::bad_alloc.
+ * any other error leaves both empty. `error`: for WK_ERR_PROTECTED_MATCH, why Windows couldn't say whether a match is
+ * critical, else 0. Throws std::bad_alloc.
  */
-wk_status find_matching(const wk_match& match, std::vector<wk::common::UniqueHandle>& found, std::uint32_t& unopened);
+wk_status find_matching(const wk_match& match, std::vector<wk::common::UniqueHandle>& found, std::uint32_t& unopened,
+                        std::uint32_t& error);
 #endif
 
 } // namespace wk::core

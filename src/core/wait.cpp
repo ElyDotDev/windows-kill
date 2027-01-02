@@ -905,7 +905,7 @@ wk_status send_matching(const wk_match& match, wk_signal sig, const wk_options* 
                         const Wait& wait, wk_cancel* cancel, unsigned char*& entries, std::uint32_t stride,
                         wk_tree_result& t) {
     std::vector<wk::common::UniqueHandle> found;
-    const wk_status listed = wk::core::find_matching(match, found, t.unopened);
+    const wk_status listed = wk::core::find_matching(match, found, t.unopened, t.win32_error);
     if (listed != WK_OK && listed != WK_ERR_SEVERAL_MATCHES) {
         return t.status = listed;
     }

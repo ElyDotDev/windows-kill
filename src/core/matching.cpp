@@ -282,7 +282,8 @@ bool drop_vm_read(HeldProcess& p) {
 }
 
 /* The search itself (see the top of the file). `found` gets the matches' handles, which the caller then owns. */
-wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std::uint32_t& unopened) {
+wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std::uint32_t& unopened,
+                       std::uint32_t& error) {
     wk::core::Ancestry ancestry;
     wk::core::read_ancestry(ancestry);
     if (ancestry.unknown && (c.flags & WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == 0) {
@@ -351,7 +352,6 @@ wk_status find_matches(const Criteria& c, std::vector<UniqueHandle>& found, std:
         if (matched != Held::Yes) {
             continue;
         }
-        std::uint32_t error = 0;
         protected_match =
             protected_match || contains_pid(ancestry.pids, GetProcessId(process.handle.get())) ||
             ((c.flags & WK_MATCH_ALLOW_CRITICAL) == 0 && wk::core::refused_as_critical(process.handle.get(), error));
@@ -373,7 +373,8 @@ wk_status open_matching(const wk_match& match, void** handles, std::uint32_t cap
                         std::uint32_t* unopened) {
     std::vector<UniqueHandle> found;
     std::uint32_t not_opened = 0;
-    const wk_status status = wk::core::find_matching(match, found, not_opened);
+    std::uint32_t error = 0; /* not reported: there is no result to put it in */
+    const wk_status status = wk::core::find_matching(match, found, not_opened, error);
     if (status != WK_OK && status != WK_ERR_SEVERAL_MATCHES) {
         return status;
     }
@@ -399,7 +400,8 @@ wk_status open_matching(const wk_match& match, void** handles, std::uint32_t cap
 
 #if defined(_WIN32)
 
-wk_status wk::core::find_matching(const wk_match& match, std::vector<UniqueHandle>& found, std::uint32_t& unopened) {
+wk_status wk::core::find_matching(const wk_match& match, std::vector<UniqueHandle>& found, std::uint32_t& unopened,
+                                  std::uint32_t& error) {
     Criteria c;
     c.flags = match.flags;
     c.port = match.port;
@@ -426,7 +428,8 @@ wk_status wk::core::find_matching(const wk_match& match, std::vector<UniqueHandl
         c.directory += L'\\'; /* so that C:\App2 isn't taken for C:\App */
     }
     unopened = 0;
-    const wk_status status = find_matches(c, found, unopened);
+    error = 0;
+    const wk_status status = find_matches(c, found, unopened, error);
     if (status != WK_OK) {
         found.clear();
         unopened = 0;

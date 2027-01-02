@@ -75,7 +75,11 @@ bool refused_as_critical(void* process, std::uint32_t& error) {
         error = 0;
         return critical;
     }
-    return !target_exited(process); /* not known: refused, as a wrong guess would crash Windows */
+    if (target_exited(process)) {
+        error = 0;
+        return false;
+    }
+    return true; /* not known: refused, as a wrong guess would crash Windows */
 }
 
 namespace {
