@@ -125,6 +125,7 @@ pub struct Options {
     allow_console_wide: bool,
     allow_end_session: bool,
     allow_thread_quit: bool,
+    allow_critical: bool,
     break_if_ctrl_c_ignored: bool,
     ctrl_c_exit_code: bool,
     close_ends_process: Option<Duration>,
@@ -178,6 +179,14 @@ impl Options {
     /// program gives [`Reason::NoWindow`]. Added in 4.0.0-beta.15.
     pub fn allow_thread_quit(mut self, allow: bool) -> Self {
         self.allow_thread_quit = allow;
+        self
+    }
+
+    /// Signal a critical system process too (csrss, wininit, services: its end crashes Windows). Without it, any
+    /// signal to one, or to one whose criticality can't be read, is refused with [`ErrorKind::ProtectedMatch`], and so
+    /// is a whole tree or search with one in it: nothing is sent. Added in 4.0.0-beta.27.
+    pub fn allow_critical(mut self, allow: bool) -> Self {
+        self.allow_critical = allow;
         self
     }
 
@@ -253,6 +262,9 @@ impl Options {
         }
         if self.allow_thread_quit {
             flags |= sys::WK_FLAG_ALLOW_THREAD_QUIT;
+        }
+        if self.allow_critical {
+            flags |= sys::WK_FLAG_ALLOW_CRITICAL;
         }
         if self.break_if_ctrl_c_ignored {
             flags |= sys::WK_FLAG_BREAK_IF_CTRL_C_IGNORED;
@@ -398,8 +410,9 @@ pub enum ErrorKind {
     System,
     /// The call's [`Cancel`] was cancelled before anything was sent. Added in 4.0.0-beta.20.
     Cancelled,
-    /// [`find`]: a process that matches is this process, one that started it, or PID 0 or 4; nothing was found or
-    /// sent. Added in 4.0.0-beta.24.
+    /// [`find`]: a process that matches is this process, one that started it, or PID 0 or 4; or a search, a send or
+    /// a tree has a critical system process in it ([`Options::allow_critical`]; since 4.0.0-beta.27). Nothing was found
+    /// or sent. Added in 4.0.0-beta.24.
     ProtectedMatch,
     /// [`find`]: who started this process can't be told (Git Bash), so a match could be one of them; nothing was found
     /// or sent ([`Match::allow_unknown_ancestors`]). Added in 4.0.0-beta.24.
@@ -907,8 +920,8 @@ fn tree_result(
 
 /// What [`find`] and [`kill_matching`] look for: processes by what they run or do instead of by PID. Every field that is
 /// set must match, and at least one must be set. Names and paths are compared case ignored, with no wildcards. Never
-/// found: this process, the processes that started it, PID 0 and PID 4 (see [`ErrorKind::ProtectedMatch`]). Added in
-/// 4.0.0-beta.24.
+/// found: this process, the processes that started it, PID 0 and PID 4, and critical system processes without
+/// [`Match::allow_critical`] (see [`ErrorKind::ProtectedMatch`]). Added in 4.0.0-beta.24.
 #[derive(Clone, Debug, Default)]
 pub struct Match {
     name: Option<String>,
@@ -920,6 +933,7 @@ pub struct Match {
     port: u16,
     all: bool,
     allow_unknown_ancestors: bool,
+    allow_critical: bool,
 }
 
 impl Match {
@@ -986,6 +1000,13 @@ impl Match {
         self.allow_unknown_ancestors = allow;
         self
     }
+
+    /// Find critical system processes too (see [`ErrorKind::ProtectedMatch`]). A send to one still needs
+    /// [`Options::allow_critical`], which is enough for [`kill_matching`]. Added in 4.0.0-beta.27.
+    pub fn allow_critical(mut self, allow: bool) -> Self {
+        self.allow_critical = allow;
+        self
+    }
 }
 
 /// A process [`find`] found, held: while `handle` is open, its PID can't go to another process.
@@ -1036,6 +1057,11 @@ fn raw_match(m: &Match, all: bool, wide: &mut [Option<Vec<u16>>; 6]) -> Result<s
         flags: if all { sys::WK_MATCH_ALL } else { 0 }
             | if m.allow_unknown_ancestors {
                 sys::WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+            } else {
+                0
+            }
+            | if m.allow_critical {
+                sys::WK_MATCH_ALLOW_CRITICAL
             } else {
                 0
             },
@@ -1578,6 +1604,8 @@ mod tests {
         assert_eq!(sys::WK_FLAG_ALLOW_THREAD_QUIT, value("WK_FLAG_ALLOW_THREAD_QUIT"));
         let (quit, _) = Options::new().allow_thread_quit(true).raw(Signal::Term).unwrap();
         assert_eq!(quit.flags, sys::WK_FLAG_ALLOW_THREAD_QUIT);
+        assert_eq!(sys::WK_FLAG_ALLOW_CRITICAL, value("WK_FLAG_ALLOW_CRITICAL"));
+        assert_eq!(sys::WK_MATCH_ALLOW_CRITICAL, value("WK_MATCH_ALLOW_CRITICAL"));
         let r = sys::wk_process_result {
             status: sys::WK_OK,
             notes: sys::WK_NOTE_CTRL_C_IGNORED,
@@ -1679,6 +1707,7 @@ mod tests {
             .allow_console_wide(true)
             .allow_end_session(true)
             .allow_thread_quit(true)
+            .allow_critical(true)
             .ctrl_c_exit_code(true)
             .methods(&all)
             .descendants_only(true)
@@ -1689,6 +1718,7 @@ mod tests {
             | sys::WK_FLAG_ALLOW_CONSOLE_WIDE
             | sys::WK_FLAG_ALLOW_END_SESSION
             | sys::WK_FLAG_ALLOW_THREAD_QUIT
+            | sys::WK_FLAG_ALLOW_CRITICAL
             | sys::WK_FLAG_CTRL_C_EXIT_CODE;
         assert_eq!(opts.flags, flags);
         assert_eq!(opts.methods, all.iter().fold(0, |bits, m| bits | m.bit()));
@@ -2034,6 +2064,23 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::NoSuchProcess);
         assert!(err.to_string().contains("pid 2147483632"), "{err}");
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn match_options_become_the_library_flags() {
+        let flags = |m: &Match, all| raw_match(m, all, &mut Default::default()).unwrap().flags;
+        let m = Match::new().name("a.exe");
+        assert_eq!(flags(&m, false), 0);
+        assert_eq!(
+            flags(&m.clone().allow_unknown_ancestors(true), false),
+            sys::WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
+        );
+        assert_eq!(
+            flags(&m.allow_critical(true), true),
+            sys::WK_MATCH_ALL | sys::WK_MATCH_ALLOW_CRITICAL
+        );
+    }
+
     #[test]
     fn stop_service_checks_the_name() {
         for name in ["", "a\0b"] {

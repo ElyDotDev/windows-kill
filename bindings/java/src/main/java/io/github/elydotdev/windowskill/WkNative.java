@@ -36,12 +36,14 @@ final class WkNative {
     static final int STATUS_BUFFER_TOO_SMALL = 8;
     static final int MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x01;
     static final int MATCH_ALL = 0x02;
+    static final int MATCH_ALLOW_CRITICAL = 0x04;
     static final int METHOD_DEFAULT = 0x80000000;
     static final int FLAG_DEBUG_TRACE = 0x01;
     static final int FLAG_ALLOW_TERMINATE = 0x08;
     static final int FLAG_ALLOW_CONSOLE_WIDE = 0x10;
     static final int FLAG_ALLOW_END_SESSION = 0x20;
     static final int FLAG_ALLOW_THREAD_QUIT = 0x100;
+    static final int FLAG_ALLOW_CRITICAL = 0x200;
     static final int FLAG_BREAK_IF_CTRL_C_IGNORED = 0x40;
     static final int FLAG_CTRL_C_EXIT_CODE = 0x80;
     static final int NOTE_OTHERS_MAY_HAVE_RECEIVED = 0x01;

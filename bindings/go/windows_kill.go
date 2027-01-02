@@ -99,6 +99,11 @@ type Options struct {
 	// such a program gives ReasonNoWindow. Added in 4.0.0-beta.15.
 	AllowThreadQuit bool
 
+	// AllowCritical signals a critical system process too (csrss, wininit, services: its end crashes Windows). Without
+	// it, any signal to one, or to one whose criticality can't be read, is refused with ProtectedMatch, and so is a
+	// whole tree or search with one in it: nothing is sent. Added in 4.0.0-beta.27.
+	AllowCritical bool
+
 	// BreakIfCtrlCIgnored (SigInt only): if the process ignores Ctrl+C, send SigBreak instead, in the same
 	// call; Result.SentBreak says so. A process without a Ctrl+Break handler is ended at once, with no
 	// cleanup, which is why it's opt-in.
@@ -178,7 +183,8 @@ const (
 	NotAttached       Status = 4 // the target has no console the console methods can reach
 	MethodUnavailable Status = 5 // every enabled method failed before delivering; Error.Reason says why
 	System            Status = 6 // an unexpected Windows error (Error.Win32Error), or a status this version doesn't know; the signal may have been sent (see Error)
-	// ProtectedMatch: a search (Find) matched this process, one that started it, or PID 0 or 4; nothing was found or
+	// ProtectedMatch: a search (Find) matched this process, one that started it, or PID 0 or 4; or a search, a send or a
+	// tree has a critical system process in it (see Options.AllowCritical; since 4.0.0-beta.27). Nothing was found or
 	// sent. Added in 4.0.0-beta.24.
 	ProtectedMatch Status = 10
 	// AncestorsUnknown: a search can't tell who started this process (Git Bash), so a match could be one of them;
@@ -191,7 +197,8 @@ const (
 
 // Match is what Find and KillMatching look for: processes by what they run or do instead of by PID. Every field that
 // is set (not empty, not 0) must match, and at least one must be set. Case is ignored, with no wildcards. Never found:
-// this process, the processes that started it, PID 0 and PID 4. Added in 4.0.0-beta.24.
+// this process, the processes that started it, PID 0 and PID 4, and critical system processes without AllowCritical.
+// Added in 4.0.0-beta.24.
 type Match struct {
 	Name        string // the program's file name, exactly: "node.exe"
 	Path        string // the program's full path, exactly
@@ -212,6 +219,9 @@ type Match struct {
 	// AllowUnknownAncestors searches even when who started this process can't be told (Git Bash; see
 	// AncestorsUnknown).
 	AllowUnknownAncestors bool
+	// AllowCritical: Find may find critical system processes (see ProtectedMatch); a send to one still needs
+	// Options.AllowCritical, which is enough for KillMatching. Added in 4.0.0-beta.27.
+	AllowCritical bool
 }
 
 // status is s as a Status: one this version doesn't know is System, since new statuses are only errors.
@@ -545,6 +555,7 @@ const (
 	flagBreakIfIgnored   = 0x40
 	flagCtrlCExitCode    = 0x80
 	flagAllowThreadQuit  = 0x100
+	flagAllowCritical    = 0x200
 	noteOthersMayHave    = 0x01
 	noteProcessNotEnded  = 0x02
 	noteCtrlCIgnored     = 0x04
@@ -603,6 +614,9 @@ func (o *Options) raw(sig Signal) (*options, *waitOptions, bool) {
 	}
 	if o.AllowThreadQuit {
 		opts.flags |= flagAllowThreadQuit
+	}
+	if o.AllowCritical {
+		opts.flags |= flagAllowCritical
 	}
 	if o.BreakIfCtrlCIgnored {
 		opts.flags |= flagBreakIfIgnored

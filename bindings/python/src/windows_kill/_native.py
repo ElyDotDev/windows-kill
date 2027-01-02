@@ -695,7 +695,12 @@ def tree(
 
 _MATCH_ALLOW_UNKNOWN_ANCESTORS = 0x1
 _MATCH_ALL = 0x2
+_MATCH_ALLOW_CRITICAL = 0x4
 _BUFFER_TOO_SMALL = 8
+
+
+def _allow_flags(unknown_ancestors: bool, critical: bool) -> int:
+    return (_MATCH_ALLOW_UNKNOWN_ANCESTORS if unknown_ancestors else 0) | (_MATCH_ALLOW_CRITICAL if critical else 0)
 
 
 def _match(
@@ -708,8 +713,9 @@ def _match(
     port: int,
     all_matches: bool,
     allow_unknown_ancestors: bool,
+    allow_critical: bool = False,
 ) -> _Match:
-    flags = (_MATCH_ALL if all_matches else 0) | (_MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0)
+    flags = (_MATCH_ALL if all_matches else 0) | _allow_flags(allow_unknown_ancestors, allow_critical)
     return _Match(ctypes.sizeof(_Match), flags, port, name, path, directory, command_line, env_name, env_value)
 
 
@@ -722,11 +728,14 @@ def open_matching(
     env_value: str | None,
     port: int,
     allow_unknown_ancestors: bool,
+    allow_critical: bool,
 ) -> tuple[int, list[tuple[int, int]], int]:
     """wk_open_matching with WK_MATCH_ALL: (status, [(pid, handle)], unopened). The handles are held; close_handle
     each."""
     lib = library()
-    match = _match(name, path, directory, command_line, env_name, env_value, port, True, allow_unknown_ancestors)
+    match = _match(
+        name, path, directory, command_line, env_name, env_value, port, True, allow_unknown_ancestors, allow_critical
+    )
     return _open_all(lambda *slots: lib.open_matching(ctypes.byref(match), *slots))
 
 
@@ -802,10 +811,10 @@ def send_matching(
     return out
 
 
-def check_not_protected(pids: list[int], allow_unknown_ancestors: bool) -> int:
+def check_not_protected(pids: list[int], allow_unknown_ancestors: bool, allow_critical: bool) -> int:
     """wk_check_not_protected: WK_OK, or the status a search's rules refuse one of these PIDs with (the command
     line's -)."""
-    flags = _MATCH_ALLOW_UNKNOWN_ANCESTORS if allow_unknown_ancestors else 0
+    flags = _allow_flags(allow_unknown_ancestors, allow_critical)
     return int(library().check_not_protected((ctypes.c_uint32 * len(pids))(*pids), len(pids), flags))
 
 

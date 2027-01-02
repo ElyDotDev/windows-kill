@@ -227,6 +227,8 @@ public sealed class ProcessKillerTests : IDisposable
         Assert.Equal(Value(header, @"#define WK_TREE_END_BATCH_PROMPT (0x[0-9A-Fa-f]+)u"), Built("TreeEndBatchPrompt"));
         Assert.Equal(Value(header, @"#define WK_FLAG_CTRL_C_EXIT_CODE (0x[0-9A-Fa-f]+)u"), Built("FlagCtrlCExitCode"));
         Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_THREAD_QUIT (0x[0-9A-Fa-f]+)u"), Built("FlagAllowThreadQuit"));
+        Assert.Equal(Value(header, @"#define WK_FLAG_ALLOW_CRITICAL (0x[0-9A-Fa-f]+)u"), Built("FlagAllowCritical"));
+        Assert.Equal(Value(header, @"#define WK_MATCH_ALLOW_CRITICAL (0x[0-9A-Fa-f]+)u"), Built("MatchAllowCritical"));
         Assert.Equal((uint)Methods.Service, Value(header, @"#define WK_METHOD_SERVICE_CONTROL (0x[0-9A-Fa-f]+)u"));
         Assert.Equal((uint)Signal.Close, Value(header, @"WK_SIGCLOSE = 0x([0-9A-Fa-f]+)"));
         Assert.Equal((uint)Signal.Shutdown, Value(header, @"WK_SIGSHUTDOWN = 0x([0-9A-Fa-f]+)"));

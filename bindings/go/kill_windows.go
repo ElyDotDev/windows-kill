@@ -267,6 +267,9 @@ func rawMatch(m *Match, all bool) (*match, error) {
 	if m.AllowUnknownAncestors {
 		raw.flags |= 1 // WK_MATCH_ALLOW_UNKNOWN_ANCESTORS
 	}
+	if m.AllowCritical {
+		raw.flags |= 4 // WK_MATCH_ALLOW_CRITICAL
+	}
 	for _, f := range []struct {
 		text string
 		to   **uint16

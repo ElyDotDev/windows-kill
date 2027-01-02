@@ -87,6 +87,8 @@ class ProcessKillerTest {
         assertEquals(
                 WkNative.FLAG_ALLOW_THREAD_QUIT,
                 KillOptions.defaults().allowThreadQuit().raw(Signal.TERM).flags);
+        assertEquals(headerValue(header, "WK_FLAG_ALLOW_CRITICAL"), WkNative.FLAG_ALLOW_CRITICAL);
+        assertEquals(headerValue(header, "WK_MATCH_ALLOW_CRITICAL"), WkNative.MATCH_ALLOW_CRITICAL);
         WkNative.ProcessResult r = new WkNative.ProcessResult();
         r.notes = WkNative.NOTE_CTRL_C_IGNORED;
         KillResult o = new KillResult(r);
@@ -172,6 +174,7 @@ class ProcessKillerTest {
                 .allowConsoleWide(true)
                 .allowEndSession(true)
                 .allowThreadQuit(true)
+                .allowCritical(true)
                 .breakIfCtrlCIgnored(true)
                 .trace(true)
                 .ctrlCExitCode(true);
@@ -179,6 +182,7 @@ class ProcessKillerTest {
         int all = WkNative.FLAG_ALLOW_CONSOLE_WIDE
                 | WkNative.FLAG_ALLOW_END_SESSION
                 | WkNative.FLAG_ALLOW_THREAD_QUIT
+                | WkNative.FLAG_ALLOW_CRITICAL
                 | WkNative.FLAG_BREAK_IF_CTRL_C_IGNORED
                 | WkNative.FLAG_DEBUG_TRACE
                 | WkNative.FLAG_CTRL_C_EXIT_CODE;
@@ -186,6 +190,7 @@ class ProcessKillerTest {
         KillOptions off = on.allowConsoleWide(false)
                 .allowEndSession(false)
                 .allowThreadQuit(false)
+                .allowCritical(false)
                 .breakIfCtrlCIgnored(false)
                 .trace(false)
                 .ctrlCExitCode(false);
@@ -196,6 +201,7 @@ class ProcessKillerTest {
                         .allowConsoleWide()
                         .allowEndSession()
                         .allowThreadQuit()
+                        .allowCritical()
                         .breakIfCtrlCIgnored()
                         .trace()
                         .ctrlCExitCode()
@@ -320,17 +326,26 @@ class ProcessKillerTest {
                 .envValue("1")
                 .port(8080)
                 .all(true)
-                .allowUnknownAncestors(true);
+                .allowUnknownAncestors(true)
+                .allowCritical(true);
         assertEquals(
                 Arrays.asList("a.exe", "C:\\App\\a.exe", "C:\\App", "x y", "WK_JOB", "1"),
                 Arrays.asList(m.name, m.path, m.directory, m.commandLine, m.envName, m.envValue));
-        assertEquals(Arrays.asList(8080, true, true), Arrays.asList(m.port, m.all, m.allowUnknownAncestors));
+        assertEquals(
+                Arrays.asList(8080, true, true, true),
+                Arrays.asList(m.port, m.all, m.allowUnknownAncestors, m.allowCritical));
         assertNull(empty.envName, "a setter leaves the search it was called on as it was");
         ProcessMatch other = m.envName("WK_OTHER").port(0).all(false);
         assertEquals(
-                Arrays.asList("a.exe", "WK_OTHER", "1", 0, false, true),
+                Arrays.asList("a.exe", "WK_OTHER", "1", 0, false, true, true),
                 Arrays.asList(
-                        other.name, other.envName, other.envValue, other.port, other.all, other.allowUnknownAncestors));
+                        other.name,
+                        other.envName,
+                        other.envValue,
+                        other.port,
+                        other.all,
+                        other.allowUnknownAncestors,
+                        other.allowCritical));
     }
 
     /** From the call itself, not in the future: a caller who never looks at that would miss the mistake. */
@@ -896,6 +911,7 @@ class ProcessKillerTest {
             signaled.sort(null);
             assertEquals(ids, signaled);
             assertTrue(ProcessKiller.find(match).isEmpty());
+            assertTrue(ProcessKiller.find(match.allowCritical(true)).isEmpty()); // a flag the library knows
             WindowsKillException none =
                     assertThrows(WindowsKillException.class, () -> ProcessKiller.killMatching(match, Signal.KILL));
             assertEquals(KillStatus.NO_SUCH_PROCESS, none.status());

@@ -262,6 +262,17 @@ wk_result walk(const Request& request, std::uint32_t ctrl_c_note, const Strategy
     return result;
 }
 
+/* The answer for a critical process without WK_FLAG_ALLOW_CRITICAL, whatever the signal: most end one with no handler.
+ */
+std::optional<wk_result> critical_refusal(const Request& request) {
+    wk_result result{};
+    if ((request.flags & WK_FLAG_ALLOW_CRITICAL) != 0 || !refused_as_critical(request.process, result.win32_error)) {
+        return std::nullopt;
+    }
+    result.status = WK_ERR_PROTECTED_MATCH;
+    return result;
+}
+
 /* Where an explanation has a method's check. */
 wk_method_check& check_of(wk_explanation& explanation, wk_method method) {
     switch (method) {
@@ -287,6 +298,9 @@ wk_method_check to_check(const Outcome& outcome) {
 
 wk_result dispatch_send_with(const Request& caller_request, std::uint32_t methods, const Strategy* table,
                              std::size_t count) {
+    if (const std::optional<wk_result> refused = critical_refusal(caller_request)) {
+        return *refused;
+    }
     Request request = caller_request;
     const std::uint32_t ctrl_c_note = prepare(request, methods);
     return walk(request, ctrl_c_note, table, count, [&](std::size_t i) {
@@ -304,6 +318,11 @@ void dispatch_explain(const Request& request, std::uint32_t methods, wk_explanat
 
 void dispatch_explain_with(const Request& caller_request, std::uint32_t methods, const Strategy* table,
                            std::size_t count, wk_explanation& explanation) {
+    if (const std::optional<wk_result> refused = critical_refusal(caller_request)) {
+        explanation.status = refused->status;
+        explanation.win32_error = refused->win32_error;
+        return;
+    }
     Request request = caller_request;
     const std::uint32_t ctrl_c_note = prepare(request, methods);
     /* All of them, also those after the first that would send: a send gets there if that one fails. */

@@ -24,6 +24,7 @@ internal static partial class Native
     internal const uint FlagBreakIfCtrlCIgnored = 0x40;
     internal const uint FlagCtrlCExitCode = 0x80;
     internal const uint FlagAllowThreadQuit = 0x100;
+    internal const uint FlagAllowCritical = 0x200;
     internal const uint NoteOthersMayHaveReceived = 0x01;
     internal const uint NoteProcessNotEnded = 0x02;
     internal const uint NoteCtrlCIgnored = 0x04;
@@ -40,6 +41,7 @@ internal static partial class Native
     internal const int StatusCancelled = 9;
     internal const uint MatchAllowUnknownAncestors = 0x01;
     internal const uint MatchAll = 0x02;
+    internal const uint MatchAllowCritical = 0x04;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Match

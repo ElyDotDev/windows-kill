@@ -164,6 +164,9 @@ func TestCtrlCNoteAndEndSessionFlagMatchTheHeader(t *testing.T) {
 		q.flags != flagAllowThreadQuit {
 		t.Fatalf("AllowThreadQuit: flags %#x", q.flags)
 	}
+	if c, _, ok := (&Options{AllowCritical: true}).raw(SigTerm); !ok || c.flags != value("WK_FLAG_ALLOW_CRITICAL") {
+		t.Fatalf("AllowCritical: flags %#x", c.flags)
+	}
 	r := processResult{status: statusOK, notes: value("WK_NOTE_CTRL_C_IGNORED")}
 	out, err := r.result()
 	if err != nil || !out.CtrlCIgnored || out.ProcessNotEnded || out.OthersMayHaveReceived {

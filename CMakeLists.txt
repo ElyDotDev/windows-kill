@@ -271,7 +271,7 @@ if(WK_BUILD_TESTS)
     target_compile_definitions(wk_cli_text_test PRIVATE "WK_COPYRIGHT=\"${WK_COPYRIGHT}\"")
     add_test(NAME cli_text_not_looked COMMAND wk_cli_text_test)
     set_tests_properties(cli_text_not_looked PROPERTIES PASS_REGULAR_EXPRESSION
-        "^Error: can't look for children started later, so some may still be running \\(win32 error 8\\)\\.[\r\n]+Error: the target runs in another session, and a window in another session can't be reached from this one \\(nor can --allow-thread-quit reach it\\)\\. Run windows-kill in that session to close it with -SIGTERM\\. From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or -SIGCLOSE\\.[\r\n]+$")
+        "^Error: can't look for children started later, so some may still be running \\(win32 error 8\\)\\.[\r\n]+Error: the target runs in another session, and a window in another session can't be reached from this one \\(nor can --allow-thread-quit reach it\\)\\. Run windows-kill in that session to close it with -SIGTERM\\. From here, -SIGKILL --allow-terminate ends it, and a console program takes -SIGINT, -SIGBREAK or -SIGCLOSE\\.[\r\n]+Error: process 1240 is a critical system process, whose end crashes Windows\\. Nothing was sent to it: --allow-critical signals it all the same\\.[\r\n]+Error: process 1244 is a process that may be critical to Windows \\(that can't be read\\)\\. Nothing was sent to it: --allow-critical signals it all the same\\.[\r\n]+$")
     add_test(NAME cli_text_service_forced COMMAND wk_cli_text_test service)
     set_tests_properties(cli_text_service_forced PROPERTIES PASS_REGULAR_EXPRESSION
         "^Error: could not stop service x: system error \\(win32 error 8\\)\\.[\r\n]+Service x had not stopped after 100 ms: its process was ended\\.[\r\n]+$")
@@ -301,6 +301,9 @@ if(WK_BUILD_TESTS)
         add_test(NAME cli_text_escalate_failed COMMAND wk_cli_text_test escalate x y z json failed)
         set_tests_properties(cli_text_escalate_failed PROPERTIES PASS_REGULAR_EXPRESSION
             "\"pid\":4320,[^{]*\"status\":\"invalid-argument\",[^{]*{[^{]*\"pid\":4294967292,[^{]*\"status\":\"no-such-process\",[^{]*{[^{]*\"pid\":4324,[^{]*\"status\":\"invalid-argument\",[^{]*\"ok\":false}[\r\n]+code 2")
+        add_test(NAME cli_trees_critical COMMAND wk_cli_text_test trees)
+        set_tests_properties(cli_trees_critical PROPERTIES TIMEOUT 120 PASS_REGULAR_EXPRESSION
+            "\"list_status\":\"protected-match\",\"signal\":\"SIGKILL\",\"unopened\":0,\"win32_error\":5,.*\"list_status\":\"protected-match\",\"pid\":[0-9]+,\"signal\":\"SIGKILL\",\"unopened\":0,\"win32_error\":5,.*trees ended")
     endif()
     # The C++ wrapper, built as C++17 (its language floor). It links the library like a user would.
     add_executable(wk_cpp_wrapper_test tests/cpp_wrapper_test.cpp)
@@ -484,6 +487,8 @@ if(WK_BUILD_TESTS)
     wk_cli_test(cli_fullwidth_equals 1 ARGS -SIGINT --wait＝100 1236 EXPECT "Unknown option")
     wk_cli_test(cli_service_wait_below_force_after 1 ARGS --service=wk-x --force-after=200 --wait=100 EXPECT "--wait can't be less than --force-after")
     wk_cli_test(cli_service_with_method 1 ARGS --service=wk-x --method=kernel32 EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_service_with_critical 1 ARGS --service=wk-x --allow-critical EXPECT "--service takes no signal or pid")
+    wk_cli_test(cli_exists_with_critical 1 ARGS -0 --allow-critical 1236 EXPECT "--allow-critical with a search or -")
     wk_cli_test(cli_service_with_terminate 1 ARGS --service=wk-x --allow-terminate EXPECT "--service takes no signal or pid")
     wk_cli_test(cli_exists_with_tree 1 ARGS -0 --tree 1236 EXPECT "-0 only checks that the process exists")
     wk_cli_test(cli_exists_with_method 1 ARGS -0 --method=helper 1236 EXPECT "-0 only checks that the process exists")
@@ -552,8 +557,10 @@ if(WK_BUILD_TESTS)
         # A name no process has: exit 3. --allow-unknown-ancestors, as ctest may run under Git Bash or MSYS2.
         wk_cli_test(cli_search_none 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
         wk_cli_test(cli_search_none_json 3 ARGS -SIGINT --allow-unknown-ancestors --name=wk-no-such-program-here.exe --json
-                    EXPECT "\"list_status\":\"no-such-process\",\"signal\":\"SIGINT\",\"unopened\":0,\"matches\":\\[\\],\"results\":\\[\\],\"ok\":false")
+                    EXPECT "\"list_status\":\"no-such-process\",\"signal\":\"SIGINT\",\"unopened\":0,\"win32_error\":0,\"matches\":\\[\\],\"results\":\\[\\],\"ok\":false")
         # windows-kill itself is never a match: -0 sends nothing, and the search is refused (exit 9).
+        wk_cli_test(cli_search_none_critical 3 ARGS -0 --allow-critical --allow-unknown-ancestors --name=wk-no-such-program-here.exe EXPECT "Error: no process matches\\.")
+        wk_cli_test(cli_critical_missing 3 ARGS -SIGINT --allow-critical 4294967292 EXPECT "Error: Pid doesn't exist")
         wk_cli_test(cli_search_self 9 ARGS -0 --allow-unknown-ancestors --path=$<TARGET_FILE:wk-cli> EXPECT "windows-kill itself, a program that started it")
         wk_cli_test(cli_escalate_missing 3 ARGS --escalate=INT:2s 4294967292 EXPECT "Error: Pid doesn't exist")
         wk_cli_test(cli_escalate_missing_json 0 ARGS --escalate=INT:2s --ok-if-missing --json 4294967292
