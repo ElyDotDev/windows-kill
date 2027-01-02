@@ -325,7 +325,7 @@ typedef uint32_t wk_method;
 
 /*
  * Lets a send reach a critical system process: one whose end crashes Windows at once (bug check CRITICAL_PROCESS_DIED),
- * such as csrss.exe, wininit.exe, smss.exe, services.exe and one of the svchost.exe. Without it every signal to one is
+ * such as csrss.exe, wininit.exe, smss.exe, services.exe and some of the svchost.exe. Without it every signal to one is
  * WK_ERR_PROTECTED_MATCH, with nothing sent, in every call that sends: Ctrl+C, Ctrl+Break and the close event too, as
  * they end a process that has no handler for them, and start a thread in it. IsProcessCritical tells, through the
  * handle the send holds; it needs only PROCESS_QUERY_LIMITED_INFORMATION, which every send has. If it can't tell, the
