@@ -551,7 +551,8 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
                 continue;
             }
             wk_result sent{};
-            wk_send_handle(targets[i], sig, opts, &sent);
+            /* Its status is in `sent` as well. */
+            static_cast<void>(wk_send_handle(targets[i], sig, opts, &sent));
             if (sent.status == WK_ERR_NO_SUCH_PROCESS && s != 0) {
                 exited_before(i);
             } else {
@@ -627,7 +628,8 @@ wk_status send_group(std::span<const HANDLE> roots, const Sends& sends, const wk
                 } else {
                     wk_result sent{};
                     if (killing) {
-                        wk_send_handle(child, sig, opts, &sent);
+                        /* Its status is in `sent` as well. */
+                        static_cast<void>(wk_send_handle(child, sig, opts, &sent));
                     } else {
                         sent = force(child, flags, cancel);
                     }
@@ -920,7 +922,8 @@ wk_status send_matching(const wk_match& match, wk_signal sig, const wk_options* 
         }
         for (std::size_t i = 0; i < n; ++i) {
             wk_result sent{};
-            wk_send_handle(found[i].get(), sig, opts, &sent);
+            /* Its status is in `sent` as well. */
+            static_cast<void>(wk_send_handle(found[i].get(), sig, opts, &sent));
             results[i] = from_send(sent, results[i].pid);
         }
         if (wait.wait_ms != WK_NO_WAIT) {
@@ -997,7 +1000,8 @@ wk_status tree_call(void* process, std::uint32_t pid, wk_signal sig, const wk_op
         } else {
 #if defined(_WIN32)
             unsigned char* array = nullptr;
-            send_tree_to(process, pid, sig, opts, flags, w, cancel, array, stride, t);
+            /* Its status is in `t` as well. */
+            static_cast<void>(send_tree_to(process, pid, sig, opts, flags, w, cancel, array, stride, t));
             *entries = reinterpret_cast<wk_process_result*>(array);
 #else
             t.status = WK_ERR_SYSTEM;
@@ -1142,7 +1146,8 @@ wk_status WK_CALL wk_send_wait(uint32_t pid, wk_signal sig, const wk_options* op
                 return deliver(with_status(WK_ERR_CANCELLED, pid), result);
             }
             wk_result sent{};
-            wk_send_handle(held.handles[0], sig, opts, &sent);
+            /* Its status is in `sent` as well. */
+            static_cast<void>(wk_send_handle(held.handles[0], sig, opts, &sent));
             wk_process_result r = from_send(sent, pid);
             wait_one(held.handles[0], flags, w, cancel, r);
             return deliver(r, result);
@@ -1173,7 +1178,8 @@ wk_status WK_CALL wk_send_wait_handle(void* process, wk_signal sig, const wk_opt
         return deliver(with_status(WK_ERR_CANCELLED, pid), result);
     }
     wk_result sent{};
-    wk_send_handle(process, sig, opts, &sent);
+    /* Its status is in `sent` as well. */
+    static_cast<void>(wk_send_handle(process, sig, opts, &sent));
     wk_process_result r = from_send(sent, pid);
 #if defined(_WIN32)
     wait_one(static_cast<HANDLE>(process), flags, w, cancel, r);
@@ -1514,7 +1520,8 @@ wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const w
         } else {
 #if defined(_WIN32)
             unsigned char* array = nullptr;
-            send_matching(m, sig, opts, flags, w, cancel, array, stride, t);
+            /* Its status is in `t` as well. */
+            static_cast<void>(send_matching(m, sig, opts, flags, w, cancel, array, stride, t));
             *entries = reinterpret_cast<wk_process_result*>(array);
 #else
             t.status = WK_ERR_SYSTEM; /* no processes to look through off Windows */
@@ -1562,8 +1569,9 @@ wk_status WK_CALL wk_escalate(void* const* handles, uint32_t count, const wk_ste
             });
             if (usable) {
                 unsigned char* array = nullptr;
-                send_group(roots, {{steps, step_count}, true, call == WK_FOR_TREE}, opts, flags,
-                           {WK_NO_WAIT, WK_NO_FORCE, tree_flags}, cancel, array, stride, t);
+                /* Its status is in `t` as well. */
+                static_cast<void>(send_group(roots, {{steps, step_count}, true, call == WK_FOR_TREE}, opts, flags,
+                                             {WK_NO_WAIT, WK_NO_FORCE, tree_flags}, cancel, array, stride, t));
                 *entries = reinterpret_cast<wk_process_result*>(array);
             } else {
                 t.status = WK_ERR_INVALID_ARGUMENT;

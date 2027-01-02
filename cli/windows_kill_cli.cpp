@@ -1027,7 +1027,8 @@ void enable_debug_privilege() {
     debug.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
     if (LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &debug.Privileges[0].Luid) &&
         OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token)) {
-        AdjustTokenPrivileges(token, FALSE, &debug, 0, nullptr, nullptr);
+        /* Best effort: see above. */
+        static_cast<void>(AdjustTokenPrivileges(token, FALSE, &debug, 0, nullptr, nullptr));
         CloseHandle(token);
     }
 }
@@ -1065,8 +1066,8 @@ std::wstring wide_argument(const char* name) {
     std::wstring wide;
     if (length > 1) {
         wide.resize(static_cast<std::size_t>(length));
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide.data(), length);
-        wide.resize(static_cast<std::size_t>(length - 1));
+        const int written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wide.data(), length);
+        wide.resize(static_cast<std::size_t>(std::max<int>(written, 1) - 1)); /* without the \0; 0 written: it failed */
     }
     return wide;
 }
@@ -1084,8 +1085,8 @@ std::string shown_name(const std::wstring& wide) {
         return "?";
     }
     std::string out(static_cast<std::size_t>(length), '\0');
-    WideCharToMultiByte(page, no_best_fit, wide.c_str(), -1, out.data(), length, fallback, nullptr);
-    out.resize(static_cast<std::size_t>(length - 1));
+    const int written = WideCharToMultiByte(page, no_best_fit, wide.c_str(), -1, out.data(), length, fallback, nullptr);
+    out.resize(static_cast<std::size_t>(std::max<int>(written, 1) - 1)); /* as in wide_argument */
     return out;
 }
 
