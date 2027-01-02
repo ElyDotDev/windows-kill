@@ -2477,13 +2477,14 @@ void test_root_under_another() {
     PROCESS_INFORMATION child{};
     if (start_locked_target(L"D:(A;;GA;;;WD)", parent) && start_locked_target(L"D:", child, parent.hProcess)) {
         CHECK(!opens_everything(child.dwProcessId));
-        void* const roots[2] = {parent.hProcess, child.hProcess};
+        /* The parent twice: what its two walks can't open counts once. */
+        void* const roots[3] = {parent.hProcess, child.hProcess, parent.hProcess};
         const wk_step step{WK_SIGKILL, 10000};
         const wk_options opts{sizeof(wk_options), WK_METHOD_TERMINATE, WK_FLAG_ALLOW_TERMINATE, 0};
         wk_process_result* rows = nullptr;
         wk_tree_result t{};
         t.struct_size = sizeof(t);
-        CHECK(wk_escalate(roots, 2, &step, 1, &opts, WK_FOR_TREE, WK_TREE_DESCENDANTS_ONLY, nullptr, &rows, &t) ==
+        CHECK(wk_escalate(roots, 3, &step, 1, &opts, WK_FOR_TREE, WK_TREE_DESCENDANTS_ONLY, nullptr, &rows, &t) ==
               WK_OK);
         CHECK(t.count == 0 && t.unopened == 1 && t.ok == 0);
         CHECK(WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT);
@@ -2491,7 +2492,7 @@ void test_root_under_another() {
 
         t = {};
         t.struct_size = sizeof(t);
-        CHECK(wk_escalate(roots, 2, &step, 1, &opts, WK_FOR_TREE, 0, nullptr, &rows, &t) == WK_OK);
+        CHECK(wk_escalate(roots, 3, &step, 1, &opts, WK_FOR_TREE, 0, nullptr, &rows, &t) == WK_OK);
         CHECK(t.count == 2 && t.unopened == 0 && t.ok == 1);
         wk_free_results(rows);
     }
