@@ -2350,6 +2350,7 @@ int run(int argc, char* argv[]) {
         if (signal || pid_text != nullptr || tree || children || end_prompt || close_end_ms != 0 ||
             helper_timeout_ms != 0 || methods != WK_METHOD_DEFAULT ||
             (flags & ~(WK_FLAG_DEBUG_TRACE | WK_FLAG_CTRL_C_EXIT_CODE)) != 0 || search || all || allow_unknown ||
+            allow_critical ||
             ok_if_missing) { /* a service that isn't there is more likely a wrong name than nothing to stop */
             std::fprintf(stderr, "--service takes no signal or pid, and of the options only --wait, --force-after, "
                                  "--ctrl-c-exit-code, --trace, --json and --quiet. Use -h for help.\n");

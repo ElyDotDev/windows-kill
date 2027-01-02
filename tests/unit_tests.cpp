@@ -3279,6 +3279,10 @@ void test_critical_in_every_call() {
         m.flags = WK_MATCH_ALLOW_UNKNOWN_ANCESTORS | WK_MATCH_ALL;
         CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
               entries == nullptr && t.count == 0);
+        m.flags |= WK_MATCH_ALLOW_CRITICAL; /* without the send's flag it changes nothing: none is signaled */
+        CHECK(wk_send_matching(&m, WK_SIGKILL, &kill, nullptr, nullptr, &entries, &t) == WK_ERR_PROTECTED_MATCH &&
+              entries == nullptr && t.count == 0);
+        m.flags &= ~WK_MATCH_ALLOW_CRITICAL;
         const std::uint32_t given[] = {plain.dwProcessId, critical.dwProcessId};
         CHECK(wk_check_not_protected(given, 2, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_ERR_PROTECTED_MATCH);
         CHECK(wk_check_not_protected(given, 1, WK_MATCH_ALLOW_UNKNOWN_ANCESTORS) == WK_OK);

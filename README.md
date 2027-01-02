@@ -245,7 +245,7 @@ With `--json`, a search prints one object: `list_status` (`ok`; `no-such-process
 ### Critical system processes
 Windows marks a few of its own processes as critical (`csrss.exe`, `wininit.exe`, `services.exe`, some `svchost.exe`): when one ends, Windows crashes (a blue screen). Since 4.0.0-beta.27, windows-kill refuses to signal one, whatever the signal, and sends nothing (exit 9, `protected-match`). Ctrl+C is refused too: in a program that doesn't handle it, it ends the process like the others.
 
-- **All or nothing:** if one process of a `--tree`, or one match of a search, is critical, no other gets the signal either. So `-0 --name=svchost.exe --all` from an elevated prompt is refused as well.
+- **All or nothing:** if one process of a `--tree`, or one match of a search, is critical, no other gets the signal either. A search or `-` with `--tree` checks each tree just before its own send, so the trees before it may have got theirs. A child that a forced end finds later is refused on its own. So `-0 --name=svchost.exe --all` from an elevated prompt is refused as well.
 - **If Windows won't say** whether a process is critical, it is refused the same way.
 - **`--allow-critical`** signals it all the same. With `-0` it only goes with a search or `-`, to list such processes. `--service` doesn't take it: stopping a service the usual way isn't refused, but `--force-after` is for a service whose process is critical.
 

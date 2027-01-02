@@ -835,8 +835,8 @@ WK_API void WK_CALL wk_close_handles(void** handles, uint32_t count);
 /*
  * wk_match.flags: WK_MATCH_ALLOW_CRITICAL takes critical system processes too (see WK_FLAG_ALLOW_CRITICAL). Without it,
  * one that matches, or that may be critical as it can't be told, is WK_ERR_PROTECTED_MATCH for the whole search. It
- * lets them be found, not signaled: a send to one still needs WK_FLAG_ALLOW_CRITICAL, which alone is enough for
- * wk_send_matching. Added in 4.0.0-beta.27.
+ * lets them be found, not signaled: a send to one still needs WK_FLAG_ALLOW_CRITICAL. For wk_send_matching that flag
+ * alone decides, and this one changes nothing. Added in 4.0.0-beta.27.
  */
 #define WK_MATCH_ALLOW_CRITICAL 0x00000004u
 

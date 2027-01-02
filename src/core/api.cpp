@@ -586,8 +586,8 @@ const char* WK_CALL wk_status_string(wk_status status) {
         case WK_ERR_CANCELLED:
             return "cancelled, nothing sent";
         case WK_ERR_PROTECTED_MATCH:
-            return "refused: a critical system process (WK_FLAG_ALLOW_CRITICAL allows it), or a match is this process, "
-                   "one of its ancestors, or PID 0 or 4; nothing sent or returned";
+            return "refused for safety: a critical system process, whose end crashes Windows, or a match is this "
+                   "process, one of its ancestors, or PID 0 or 4; nothing sent or returned";
         case WK_ERR_ANCESTORS_UNKNOWN:
             return "who started this process can't be told (Git Bash, MSYS2, Cygwin); nothing returned";
         case WK_ERR_SEVERAL_MATCHES:

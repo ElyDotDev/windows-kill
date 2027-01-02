@@ -1525,9 +1525,9 @@ wk_status WK_CALL wk_send_matching(const wk_match* match, wk_signal sig, const w
             t.status = WK_ERR_CANCELLED;
         } else {
 #if defined(_WIN32)
-            if ((flags & WK_FLAG_ALLOW_CRITICAL) != 0) {
-                m.flags |= WK_MATCH_ALLOW_CRITICAL; /* the send's flag is enough */
-            }
+            /* The send's flag decides, alone: found but refused, a critical match would leave the others signaled. */
+            m.flags &= ~WK_MATCH_ALLOW_CRITICAL;
+            m.flags |= (flags & WK_FLAG_ALLOW_CRITICAL) != 0 ? WK_MATCH_ALLOW_CRITICAL : 0u;
             unsigned char* array = nullptr;
             send_matching(m, sig, opts, flags, w, cancel, array, stride, t);
             *entries = reinterpret_cast<wk_process_result*>(array);
