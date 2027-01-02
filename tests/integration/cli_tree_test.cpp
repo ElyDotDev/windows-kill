@@ -713,9 +713,10 @@ void side_by_side_case(const std::wstring& cli) {
 
 /*
  * wk_send_tree with force_after_ms, as --tree --force-after calls it, counts from the last send: a 40-process chain
- * whose nodes stay 1.5 s after their signal, forced at 500 ms. The last one sent to gets its 500 ms too. Timed by the
- * trace, which this process gets as the library sends: when a node's handler runs, or a line is read from the CLI,
- * depends on the machine's load. Each send is held up a little, so a clock started before them would be seen.
+ * whose nodes stay 1.5 s after their signal, forced at 500 ms. The last one sent to, the root, gets its 500 ms too; it
+ * doesn't exit by itself (late-on-exit=0), so there is always one to force. Timed by the trace, which this process gets
+ * as the library sends: when a node's handler runs, or a line is read from the CLI, depends on the machine's load. Each
+ * send is held up a little, so a clock started before them would be seen.
  */
 void force_after_last_send_case() {
     constexpr int kDepth = 39;
@@ -723,7 +724,8 @@ void force_after_last_send_case() {
     DeleteFileW(leaf.c_str());
     Child root;
     DWORD pid = 0;
-    if (!launch(g_node_exe, L"\"" + g_dir + L"\" late " + std::to_wstring(kDepth), CREATE_NEW_CONSOLE, root) ||
+    if (!launch(g_node_exe, L"\"" + g_dir + L"\" late " + std::to_wstring(kDepth) + L" late-on-exit=0",
+                CREATE_NEW_CONSOLE, root) ||
         !read_pid(leaf, 60000, pid)) {
         std::fprintf(stderr, "the late tree did not start\n");
         ++failures;
@@ -751,16 +753,13 @@ void force_after_last_send_case() {
     wk_tree_result t{};
     const ULONGLONG began = GetTickCount64();
     const wk_status status = wk_send_tree(root.info.dwProcessId, WK_SIGINT, &traced, &forcing, nullptr, &rows, &t);
-    const ULONGLONG ended = GetTickCount64();
     wk::set_trace(nullptr);
     wk_free_results(rows);
-    const bool forced = first_force != 0; /* none if this process was held up until they had all exited */
-    std::printf("tree, force_after_ms=500: status=%d ok=%d sent=%d in %llu ms, %s %lld ms after the last\n", status,
-                t.ok, sent, last_send - began, forced ? "forced" : "all exited",
-                static_cast<long long>((forced ? first_force : ended) - last_send));
+    std::printf("tree, force_after_ms=500: status=%d ok=%d sent=%d in %llu ms, forced %lld ms after the last\n", status,
+                t.ok, sent, last_send - began, static_cast<long long>(first_force - last_send));
     CHECK(status == WK_OK && t.ok == 1 && t.count == kDepth + 1);
     CHECK(sent == kDepth + 1);
-    CHECK((forced ? first_force : ended) >= last_send + 450); /* the tick counts in steps of up to 16 ms */
+    CHECK(first_force >= last_send + 450); /* the tick counts in steps of up to 16 ms */
     CHECK(WaitForSingleObject(root.info.hProcess, 5000) == WAIT_OBJECT_0);
     TerminateProcess(root.info.hProcess, 1);
     release(root);
